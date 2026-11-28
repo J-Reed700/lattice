@@ -2391,6 +2391,51 @@ async fn repetition_loop_in_stream_aborts_and_retries_with_loop_breaking_dry() {
     assert_eq!(second["dry_penalty_last_n"], json!(2048));
 }
 
+#[tokio::test]
+async fn structured_output_invalid_json_relaxes_greedy_sampling_on_retry() {
+    let error_event = format!(
+        "data: {}\n\n",
+        json!({
+            "error": {
+                "type": "structured_output_failed",
+                "message": "model did not return valid JSON: Expecting property name enclosed in double quotes"
+            }
+        })
+    );
+    let server = sequence_server(vec![
+        ResponseTemplate::new(200).set_body_string(error_event),
+        ResponseTemplate::new(200)
+            .set_body_string(stream_reply(json!({"content": "{\"ok\":true}"}), "stop")),
+    ])
+    .await;
+    let client = LlamaCppLlm::new(&settings(server.uri()), credential()).unwrap();
+    let request = legacy::completion(legacy::Completion {
+        input: vec![CompletionInput::Message {
+            role: "user".into(),
+            content: "Verify claim".into(),
+        }],
+        sampling: Some(SamplingOverride::deterministic()),
+        json_schema: Some(json!({
+            "type": "object",
+            "properties": {"ok": {"type": "boolean"}},
+            "required": ["ok"]
+        })),
+        ..Default::default()
+    });
+    let response = client.complete(&request).await.unwrap();
+    assert_eq!(response.text, "{\"ok\":true}");
+
+    let received = server.received_requests().await.unwrap();
+    assert_eq!(received.len(), 2);
+    let first: Value = serde_json::from_slice(&received[0].body).unwrap();
+    let second: Value = serde_json::from_slice(&received[1].body).unwrap();
+    assert_eq!(first["temperature"], json!(0.0));
+    assert_eq!(first["top_k"], json!(1));
+    assert_eq!(second["temperature"], json!(0.2));
+    assert_eq!(second["top_k"], json!(20));
+    assert_eq!(second["dry_allowed_length"], json!(24));
+}
+
 #[test]
 fn pure_whitespace_runaway_triggers_repetition_detector_while_normal_indentation_does_not() {
     let normal_json = format!(

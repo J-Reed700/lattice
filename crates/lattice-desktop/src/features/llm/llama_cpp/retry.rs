@@ -228,6 +228,24 @@ impl LlamaCppLlm {
                         object.insert("dry_base".into(), json!(1.75));
                         object.insert("dry_allowed_length".into(), json!(allowed_length));
                         object.insert("dry_penalty_last_n".into(), json!(2048));
+                        // Greedy deterministic decoding (`temperature: 0.0, top_k: 1`)
+                        // will otherwise emit the exact same malformed JSON token on
+                        // every retry of a non-repetition structured-output glitch.
+                        let retry_temp = (0.2 * attempt as f64).min(0.6);
+                        if object
+                            .get("temperature")
+                            .and_then(Value::as_f64)
+                            .is_some_and(|temp| temp < retry_temp)
+                        {
+                            object.insert("temperature".into(), json!(retry_temp));
+                        }
+                        if object
+                            .get("top_k")
+                            .and_then(Value::as_u64)
+                            .is_some_and(|top_k| top_k <= 1)
+                        {
+                            object.insert("top_k".into(), json!(20));
+                        }
                     }
                 }
                 // Dropping this future cancels both the request and backoff.

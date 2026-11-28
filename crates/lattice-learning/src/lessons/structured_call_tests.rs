@@ -1353,6 +1353,7 @@ async fn a_model_with_native_thinking_sends_one_request_with_thinking_on() -> Re
         Some(&schema())
     );
     assert_eq!(requests[0].thinking, ThinkingMode::On);
+    assert_eq!(requests[0].reasoning_effort.as_deref(), Some("medium"));
     assert_eq!(
         messages(&requests[0]),
         vec![("system", SYSTEM), ("user", PROMPT)]
@@ -1365,6 +1366,10 @@ async fn a_model_with_native_thinking_sends_one_request_with_thinking_on() -> Re
     let direct_requests = llm_direct.sent();
     assert_eq!(direct_requests.len(), 1);
     assert_eq!(direct_requests[0].thinking, ThinkingMode::On);
+    assert_eq!(
+        direct_requests[0].reasoning_effort.as_deref(),
+        Some("medium")
+    );
 
     // A classifier or non-reasoning call does not force ThinkingMode::On.
     let mut llm_plain = Recorder::new(32_000);
