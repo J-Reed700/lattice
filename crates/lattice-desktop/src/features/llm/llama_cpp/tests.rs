@@ -2414,7 +2414,9 @@ async fn structured_output_invalid_json_relaxes_greedy_sampling_on_retry() {
             role: "user".into(),
             content: "Verify claim".into(),
         }],
-        sampling: Some(SamplingOverride::deterministic()),
+        sampling: Some(
+            lattice_core::application::ports::llm_port::SamplingOverride::deterministic(),
+        ),
         json_schema: Some(json!({
             "type": "object",
             "properties": {"ok": {"type": "boolean"}},
