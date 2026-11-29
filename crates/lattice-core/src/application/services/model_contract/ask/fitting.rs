@@ -11,13 +11,9 @@ use crate::application::services::grounded_generation::{self, CallOptions};
 use crate::shared::error::Result;
 use serde_json::Value;
 
-/// Maximum serialized bytes of a JSON schema reminder attached to a `NOT_READ`
-/// correction so retries stay compact while still showing required keys and
-/// wrapper objects on backends that did not grammar-enforce the schema.
-const MAX_SCHEMA_REMINDER_BYTES: usize = 4_096;
-
-/// Enum arrays longer than this (such as large pointer-handle lists) are
-/// elided in the compact schema reminder so structural keys remain clear.
+/// Enum arrays longer than this (such as large pointer-handle lists that are
+/// already shown inline in the prompt) are elided in the schema reminder so
+/// structural keys and nesting stay clear.
 const MAX_SCHEMA_REMINDER_ENUM: usize = 12;
 
 /// The one place a request is built from what a contract says.
@@ -178,29 +174,219 @@ fn compact_schema_for_reminder(value: &mut Value) {
     }
 }
 
-/// Appends the compact JSON schema to a `NOT_READ` correction so a model whose
-/// backend did not grammar-enforce the schema sees the exact required keys and
-/// wrapper structure on retry.
-fn not_read_with_schema(sent: &Sent, told: &str) -> Option<String> {
+/// Attempts to parse JSON from a model reply (stripping optional markdown
+/// fences) so `NOT_READ` retries can pinpoint missing or misplaced fields.
+fn parse_json_for_diagnosis(text: &str) -> Option<Value> {
+    let trimmed = text.trim();
+    if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+        return Some(value);
+    }
+    let without_fence = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```"))
+        .and_then(|rest| rest.strip_suffix("```"))
+        .map(str::trim)?;
+    serde_json::from_str::<Value>(without_fence).ok()
+}
+
+fn value_matches_schema_type(value: &Value, expected: &str) -> bool {
+    match expected {
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "string" => value.is_string(),
+        "boolean" => value.is_boolean(),
+        "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
+        "number" => value.is_number(),
+        "null" => value.is_null(),
+        _ => true,
+    }
+}
+
+fn collect_schema_mismatches(
+    value: &Value,
+    schema: &Value,
+    path: &str,
+    mismatches: &mut Vec<String>,
+) {
+    let Some(schema_obj) = schema.as_object() else {
+        return;
+    };
+    if let Some(branches) = schema_obj
+        .get("oneOf")
+        .or_else(|| schema_obj.get("anyOf"))
+        .and_then(Value::as_array)
+    {
+        let matched = branches.iter().any(|branch| {
+            let mut probe = Vec::new();
+            collect_schema_mismatches(value, branch, path, &mut probe);
+            probe.is_empty()
+        });
+        if !matched {
+            mismatches.push(format!("{path}: does not match any allowed schema variant"));
+        }
+        return;
+    }
+    if let Some(expected_type) = schema_obj.get("type") {
+        let type_ok = match expected_type {
+            Value::String(ty) => value_matches_schema_type(value, ty),
+            Value::Array(types) => types
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|ty| value_matches_schema_type(value, ty)),
+            _ => true,
+        };
+        if !type_ok {
+            mismatches.push(format!("{path}: expected {expected_type}"));
+            return;
+        }
+    }
+    if let Some(allowed) = schema_obj.get("enum").and_then(Value::as_array) {
+        if !allowed.iter().any(|candidate| candidate == value) {
+            mismatches.push(format!("{path}: value is not in allowed enum"));
+            return;
+        }
+    }
+    if let Some(object) = value.as_object() {
+        if let Some(required) = schema_obj.get("required").and_then(Value::as_array) {
+            let missing: Vec<&str> = required
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|key| !object.contains_key(*key))
+                .collect();
+            if !missing.is_empty() {
+                mismatches.push(format!(
+                    "{path}: missing required field(s): {}",
+                    missing.join(", ")
+                ));
+            }
+        }
+        let properties = schema_obj.get("properties").and_then(Value::as_object);
+        if schema_obj
+            .get("additionalProperties")
+            .and_then(Value::as_bool)
+            == Some(false)
+        {
+            if let Some(props) = properties {
+                let unexpected: Vec<&str> = object
+                    .keys()
+                    .map(String::as_str)
+                    .filter(|key| !props.contains_key(*key))
+                    .collect();
+                if !unexpected.is_empty() {
+                    mismatches.push(format!(
+                        "{path}: unexpected field(s): {}",
+                        unexpected.join(", ")
+                    ));
+                }
+            }
+        }
+        if let Some(props) = properties {
+            for (key, prop_schema) in props {
+                if let Some(child) = object.get(key) {
+                    let child_path = if path == "root" {
+                        key.clone()
+                    } else {
+                        format!("{path}.{key}")
+                    };
+                    collect_schema_mismatches(child, prop_schema, &child_path, mismatches);
+                }
+            }
+        }
+    } else if let Some(array) = value.as_array() {
+        if let Some(min_items) = schema_obj.get("minItems").and_then(Value::as_u64) {
+            if (array.len() as u64) < min_items {
+                mismatches.push(format!(
+                    "{path}: has {} item(s), expected at least {min_items}",
+                    array.len()
+                ));
+            }
+        }
+        if let Some(max_items) = schema_obj.get("maxItems").and_then(Value::as_u64) {
+            if (array.len() as u64) > max_items {
+                mismatches.push(format!(
+                    "{path}: has {} item(s), expected at most {max_items}",
+                    array.len()
+                ));
+            }
+        }
+        if let Some(item_schema) = schema_obj.get("items") {
+            for (index, item) in array.iter().enumerate() {
+                collect_schema_mismatches(
+                    item,
+                    item_schema,
+                    &format!("{path}[{index}]"),
+                    mismatches,
+                );
+            }
+        }
+    }
+}
+
+/// Diffs a JSON reply against `schema` so a `NOT_READ` retry can name the
+/// exact missing, unexpected, or mistyped fields.
+pub(super) fn describe_schema_mismatches(text: &str, schema: &Value) -> Vec<String> {
+    let Some(value) = parse_json_for_diagnosis(text) else {
+        return Vec::new();
+    };
+    let mut mismatches = Vec::new();
+    collect_schema_mismatches(&value, schema, "root", &mut mismatches);
+    mismatches
+}
+
+/// Formats `told` with any structural mismatches found in `sent.text` and,
+/// when `include_schema` is true, the compacted JSON schema. Context-window
+/// fitting is handled by [`correction_for`] via [`fits`], never by a hardcoded
+/// byte cap.
+fn not_read_correction(sent: &Sent, told: &str, include_schema: bool) -> Option<String> {
     if told != NOT_READ {
         return None;
     }
     let schema = sent.request.schema.as_ref()?;
-    let mut compact = schema.as_json().clone();
-    compact_schema_for_reminder(&mut compact);
-    let rendered = serde_json::to_string(&compact).ok()?;
-    (rendered.len() <= MAX_SCHEMA_REMINDER_BYTES)
-        .then(|| format!("{told}\nFollow this exact JSON schema:\n{rendered}"))
+    let mismatches = describe_schema_mismatches(&sent.text, schema.as_json());
+    if !include_schema && mismatches.is_empty() {
+        return None;
+    }
+    let mut message = told.to_owned();
+    if !mismatches.is_empty() {
+        message.push_str("\nProblems with your previous answer:\n");
+        for issue in &mismatches {
+            message.push_str("- ");
+            message.push_str(issue);
+            message.push('\n');
+        }
+        message.pop();
+    }
+    if include_schema {
+        let mut compact = schema.as_json().clone();
+        compact_schema_for_reminder(&mut compact);
+        if let Ok(rendered) = serde_json::to_string(&compact) {
+            message.push_str("\nFollow this exact JSON schema:\n");
+            message.push_str(&rendered);
+        } else if mismatches.is_empty() {
+            return None;
+        }
+    }
+    Some(message)
 }
 
 /// The step that asks again after `sent`, quoting `told`; restated when the reply does not fit.
 pub(super) async fn correction_for(llm: &dyn LLMPort, sent: &Sent, told: &str) -> Option<Followup> {
-    if let Some(with_schema) = not_read_with_schema(sent, told) {
+    if let Some(with_schema) = not_read_correction(sent, told, true) {
         let corrected = sent.request.corrected(&sent.text, &with_schema);
         if fits(llm, &corrected).await {
             return Some(Followup(corrected));
         }
         let restated = sent.request.restated(&with_schema);
+        if fits(llm, &restated).await {
+            return Some(Followup(restated));
+        }
+    }
+    if let Some(with_mismatches) = not_read_correction(sent, told, false) {
+        let corrected = sent.request.corrected(&sent.text, &with_mismatches);
+        if fits(llm, &corrected).await {
+            return Some(Followup(corrected));
+        }
+        let restated = sent.request.restated(&with_mismatches);
         if fits(llm, &restated).await {
             return Some(Followup(restated));
         }
