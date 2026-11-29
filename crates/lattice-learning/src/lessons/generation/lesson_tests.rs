@@ -1339,3 +1339,16 @@ fn lesson_writer_prompts_forbid_inventing_company_internals_and_quiz_meta_talk()
         "{system}"
     );
 }
+
+#[test]
+fn evidence_ceiling_scales_with_topic_count_between_floor_and_cap() {
+    assert_eq!(evidence_ceiling(0), MIN_EVIDENCE_CEILING);
+    assert_eq!(evidence_ceiling(1), MIN_EVIDENCE_CEILING);
+    assert_eq!(evidence_ceiling(2), MIN_EVIDENCE_CEILING);
+    assert_eq!(evidence_ceiling(3), 20_480);
+    assert_eq!(evidence_ceiling(4), 24_576);
+    assert_eq!(evidence_ceiling(6), 32_768);
+    assert_eq!(evidence_ceiling(8), MAX_EVIDENCE_CEILING);
+    assert_eq!(evidence_ceiling(20), MAX_EVIDENCE_CEILING);
+    assert_eq!(evidence_ceiling(usize::MAX), MAX_EVIDENCE_CEILING);
+}

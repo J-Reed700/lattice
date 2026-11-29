@@ -862,6 +862,56 @@ fn one_of_omits_branches_whose_required_pointer_has_nothing_shown() {
     });
 }
 
+#[test]
+fn one_of_accepts_unwrapped_tagged_union_when_wrapper_key_is_absent() {
+    with_showing(2, 0, |showing| {
+        let wrapped = Written {
+            text: r#"{"items":[{"choice":{"kind":"plain","note":"wrapped"}},{"choice":{"kind":"pointing","at":"s1"}}]}"#,
+            ended: Ended::Complete,
+        };
+        let unwrapped = Written {
+            text: r#"{"items":[{"kind":"plain","note":"unwrapped"},{"kind":"pointing","at":"s2"}]}"#,
+            ended: Ended::Complete,
+        };
+        let invalid_wrapper = Written {
+            text: r#"{"items":[{"choice":null,"kind":"plain","note":"bad"}]}"#,
+            ended: Ended::Complete,
+        };
+        let unknown_kind = Written {
+            text: r#"{"items":[{"kind":"other","note":"nope"}]}"#,
+            ended: Ended::Complete,
+        };
+
+        let found_wrapped = <New<Chosen> as Listed>::read(&wrapped, showing);
+        assert_eq!(found_wrapped.left_out, 0);
+        assert_eq!(found_wrapped.items.len(), 2);
+
+        let found_unwrapped = <New<Chosen> as Listed>::read(&unwrapped, showing);
+        assert_eq!(found_unwrapped.left_out, 0);
+        assert_eq!(found_unwrapped.items.len(), 2);
+        assert_eq!(
+            found_unwrapped.items[0].choice,
+            Choice::Plain {
+                note: "unwrapped".into()
+            }
+        );
+        assert_eq!(
+            found_unwrapped.items[1].choice,
+            Choice::Pointing {
+                at: showing.shown::<Sheet>()[1].clone()
+            }
+        );
+
+        let found_invalid = <New<Chosen> as Listed>::read(&invalid_wrapper, showing);
+        assert_eq!(found_invalid.items.len(), 0);
+        assert_eq!(found_invalid.left_out, 1);
+
+        let found_unknown = <New<Chosen> as Listed>::read(&unknown_kind, showing);
+        assert_eq!(found_unknown.items.len(), 0);
+        assert_eq!(found_unknown.left_out, 1);
+    });
+}
+
 const STEPS: Count = Count("steps");
 
 /// A statement with a list whose length the request sets.
