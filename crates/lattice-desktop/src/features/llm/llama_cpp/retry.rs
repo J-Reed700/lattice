@@ -43,9 +43,10 @@ pub(super) fn prefill_allowance(size: &RequestSize) -> Duration {
     FIRST_FRAME_FLOOR + Duration::from_secs((tokens / PREFILL_FLOOR_TOKENS_PER_SEC) as u64)
 }
 
-/// Largest serialized JSON schema embedded into the prompt when dropping a
-/// failing `response_format` constraint on retry.
-const MAX_FALLBACK_SCHEMA_BYTES: usize = 8_192;
+/// Enum arrays longer than this (such as large pointer-handle lists already
+/// shown inline in the prompt) are elided when embedding a fallback schema so
+/// structural keys stay readable without duplicating hundreds of handle IDs.
+const MAX_FALLBACK_SCHEMA_ENUM: usize = 12;
 
 pub(super) enum Failure {
     Retry(AppError, Option<Duration>),
@@ -418,6 +419,27 @@ fn relax_greedy_sampling(object: &mut serde_json::Map<String, Value>, attempt: u
     }
 }
 
+fn compact_fallback_schema(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::Array(items)) = map.get("enum") {
+                if items.len() > MAX_FALLBACK_SCHEMA_ENUM {
+                    map.remove("enum");
+                }
+            }
+            for child in map.values_mut() {
+                compact_fallback_schema(child);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                compact_fallback_schema(item);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn drop_response_format_with_schema_prompt(object: &mut serde_json::Map<String, Value>) {
     let Some(removed) = object.remove("response_format") else {
         return;
@@ -425,8 +447,11 @@ fn drop_response_format_with_schema_prompt(object: &mut serde_json::Map<String, 
     let schema_text = removed
         .pointer("/json_schema/schema")
         .or_else(|| removed.get("schema"))
-        .and_then(|schema| serde_json::to_string(schema).ok())
-        .filter(|text| text.len() <= MAX_FALLBACK_SCHEMA_BYTES);
+        .and_then(|schema| {
+            let mut compact = schema.clone();
+            compact_fallback_schema(&mut compact);
+            serde_json::to_string(&compact).ok()
+        });
     let instruction = match schema_text {
         Some(schema_text) => format!(
             "Respond with a single valid JSON object matching this JSON schema (no markdown fences or commentary):\n{schema_text}"

@@ -660,6 +660,78 @@ async fn a_not_read_correction_includes_the_compact_json_schema_when_present() {
 }
 
 #[tokio::test]
+async fn a_not_read_correction_reports_missing_and_unexpected_fields_and_does_not_drop_large_schemas(
+) {
+    let script = Script::new(&[(r#"{"wrongKey": []}"#, STOP), (POINTS_AT_A_TILE, STOP)]);
+    let found = run_pointing(&script).await;
+    assert_eq!(found.items.len(), 1);
+    let retry_prompt = script.prompt(1);
+    assert!(
+        retry_prompt.contains("Problems with your previous answer:"),
+        "{retry_prompt}"
+    );
+    assert!(
+        retry_prompt.contains("root: missing required field(s): items"),
+        "{retry_prompt}"
+    );
+    assert!(
+        retry_prompt.contains("root: unexpected field(s): wrongKey"),
+        "{retry_prompt}"
+    );
+
+    let draft_like_schema = serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ideas", "guidedPractice", "independentPractice", "reflection", "recap", "questions"],
+        "properties": {
+            "ideas": {"type": "array", "minItems": 2, "maxItems": 3},
+            "guidedPractice": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["title", "body", "rubric"],
+                "properties": {
+                    "title": {"type": "string"},
+                    "body": {"type": "string"},
+                    "rubric": {"type": "array"}
+                }
+            },
+            "independentPractice": {"type": "object"},
+            "reflection": {"type": "object"},
+            "recap": {"type": "object"},
+            "questions": {"type": "array"}
+        }
+    });
+    let mismatches = super::fitting::describe_schema_mismatches(
+        r#"{"ideas": [1], "guidedPractice": {"title": "G", "body": "B"}, "rubric": []}"#,
+        &draft_like_schema,
+    );
+    assert!(
+        mismatches.iter().any(|m| m.contains(
+            "root: missing required field(s): independentPractice, reflection, recap, questions"
+        )),
+        "{mismatches:?}"
+    );
+    assert!(
+        mismatches
+            .iter()
+            .any(|m| m.contains("root: unexpected field(s): rubric")),
+        "{mismatches:?}"
+    );
+    assert!(
+        mismatches
+            .iter()
+            .any(|m| m.contains("ideas: has 1 item(s), expected at least 2")),
+        "{mismatches:?}"
+    );
+    assert!(
+        mismatches
+            .iter()
+            .any(|m| m.contains("guidedPractice: missing required field(s): rubric")),
+        "{mismatches:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_cut_off_answer_with_room_gets_exactly_one_larger_send() {
     let script = Script::new(&[("", LENGTH), ("fine", STOP)]);
     let settled = run_one(&script, &Input::of(&[])).await.unwrap();
