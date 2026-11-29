@@ -70,6 +70,21 @@ fn a_refusal_for_size_is_told_apart_from_other_failures() {
             "",
             "prompt is too long: 210000 tokens > 200000 maximum",
         ),
+        (
+            Some(400),
+            "invalid_request_error",
+            "the request needs 269762 prompt tokens, but the server's context holds 260096",
+        ),
+        (
+            Some(400),
+            "invalid_request_error",
+            "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).",
+        ),
+        (
+            Some(400),
+            "invalid_request_error",
+            "Input length (40000) is longer than max_model_len (32768).",
+        ),
         (Some(413), "", ""),
     ] {
         assert!(is_size_refusal(status, kind, message), "{message}");
@@ -81,6 +96,11 @@ fn a_refusal_for_size_is_told_apart_from_other_failures() {
             Some(400),
             "",
             "Unable to generate parser for this template.",
+        ),
+        (
+            Some(400),
+            "structured_output_failed",
+            "structured output exceeded max_tokens",
         ),
     ] {
         assert!(!is_size_refusal(status, kind, message), "{message}");

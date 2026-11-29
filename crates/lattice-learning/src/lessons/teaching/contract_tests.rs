@@ -2059,7 +2059,7 @@ async fn course_context_change_invalidates_clean_find_receipt() -> Result<()> {
 }
 
 #[tokio::test]
-async fn local_keeps_read_prompts_runs_contract_asks_sequentially() -> Result<()> {
+async fn contract_asks_run_concurrently_regardless_of_keeps_read_prompts() -> Result<()> {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Probe {
@@ -2136,7 +2136,7 @@ async fn local_keeps_read_prompts_runs_contract_asks_sequentially() -> Result<()
     let mut receipts = contract::Receipts::default();
     let ruled = contract::check(&local, &ctx, &candidate, &[], &mut receipts, &[&report]).await?;
     assert!(ruled.findings.is_empty());
-    assert_eq!(local.max_in_flight.load(Ordering::SeqCst), 1);
+    assert!(local.max_in_flight.load(Ordering::SeqCst) >= 2);
 
     let cloud = Probe {
         keeps_prompts: false,

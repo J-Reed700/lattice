@@ -2435,7 +2435,70 @@ async fn structured_output_invalid_json_relaxes_greedy_sampling_on_retry() {
     assert_eq!(first["top_k"], json!(1));
     assert_eq!(second["temperature"], json!(0.2));
     assert_eq!(second["top_k"], json!(20));
-    assert_eq!(second["dry_allowed_length"], json!(24));
+    assert_eq!(second["cache_prompt"], json!(false));
+    assert!(second.get("dry_multiplier").is_none());
+    assert!(second.get("frequency_penalty").is_none());
+    assert!(second.get("repeat_last_n").is_none());
+    assert!(second.get("response_format").is_some());
+}
+
+#[tokio::test]
+async fn repeated_structured_output_failure_drops_response_format_with_schema_prompt() {
+    let error_event = format!(
+        "data: {}\n\n",
+        json!({
+            "error": {
+                "type": "structured_output_failed",
+                "message": "model did not return valid JSON: Expecting value: line 1 column 122"
+            }
+        })
+    );
+    let server = sequence_server(vec![
+        ResponseTemplate::new(200).set_body_string(error_event.clone()),
+        ResponseTemplate::new(200).set_body_string(error_event),
+        ResponseTemplate::new(200)
+            .set_body_string(stream_reply(json!({"content": "{\"ok\":true}"}), "stop")),
+    ])
+    .await;
+    let client = LlamaCppLlm::new(&settings(server.uri()), credential()).unwrap();
+    let request = legacy::completion(legacy::Completion {
+        input: vec![
+            CompletionInput::Message {
+                role: "system".into(),
+                content: "Review the lesson carefully.".into(),
+            },
+            CompletionInput::Message {
+                role: "user".into(),
+                content: "Check quality".into(),
+            },
+        ],
+        json_schema: Some(json!({
+            "type": "object",
+            "properties": {"ok": {"type": "boolean"}},
+            "required": ["ok"]
+        })),
+        ..Default::default()
+    });
+    let response = client.complete(&request).await.unwrap();
+    assert_eq!(response.text, "{\"ok\":true}");
+
+    let received = server.received_requests().await.unwrap();
+    assert_eq!(received.len(), 3);
+    let first: Value = serde_json::from_slice(&received[0].body).unwrap();
+    let second: Value = serde_json::from_slice(&received[1].body).unwrap();
+    let third: Value = serde_json::from_slice(&received[2].body).unwrap();
+    assert!(first.get("response_format").is_some());
+    assert!(second.get("response_format").is_some());
+    assert_eq!(second["cache_prompt"], json!(false));
+    assert!(second.get("dry_multiplier").is_none());
+    assert!(second.get("frequency_penalty").is_none());
+    assert!(third.get("response_format").is_none());
+    assert_eq!(third["cache_prompt"], json!(false));
+    assert!(third.get("dry_multiplier").is_none());
+    assert!(third.get("frequency_penalty").is_none());
+    let system_prompt = third["messages"][0]["content"].as_str().unwrap();
+    assert!(system_prompt.contains("Review the lesson carefully."));
+    assert!(system_prompt.contains("\"required\":[\"ok\"]"));
 }
 
 #[test]

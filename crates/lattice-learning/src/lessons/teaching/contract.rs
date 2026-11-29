@@ -703,34 +703,19 @@ async fn check_with(
         let find_plan = receipts.as_deref().map_or(FindPlan::Full, |receipts| {
             receipts.find_plan(&current_course_digest, &current_parts)
         });
-        let (taught, found) = if llm.keeps_read_prompts() {
-            // Local llama-server shares one unified KV pool: run sequentially so
-            // planned and findings do not evict each other's prefix caches.
-            let taught = ask_planned(llm, &course, &lesson, &planned).await?;
-            let found =
-                ask_findings_for_plan(llm, &course, &lesson, &[], &parts, &find_plan).await?;
-            (taught, found)
-        } else {
-            futures::try_join!(
-                ask_planned(llm, &course, &lesson, &planned),
-                ask_findings_for_plan(llm, &course, &lesson, &[], &parts, &find_plan),
-            )?
-        };
+        let (taught, found) = futures::try_join!(
+            ask_planned(llm, &course, &lesson, &planned),
+            ask_findings_for_plan(llm, &course, &lesson, &[], &parts, &find_plan),
+        )?;
         (taught, found, Vec::new())
     } else {
         // Decide which reports are in scope before running `ask_findings` and
         // `confirm::settle`, so out-of-scope reports return immediately without
         // scanning the whole lesson.
-        let (taught, ruled) = if llm.keeps_read_prompts() {
-            let taught = ask_planned(llm, &course, &lesson, &planned).await?;
-            let ruled = ask_reports(llm, &lesson, &reports).await?;
-            (taught, ruled)
-        } else {
-            futures::try_join!(
-                ask_planned(llm, &course, &lesson, &planned),
-                ask_reports(llm, &lesson, &reports),
-            )?
-        };
+        let (taught, ruled) = futures::try_join!(
+            ask_planned(llm, &course, &lesson, &planned),
+            ask_reports(llm, &lesson, &reports),
+        )?;
         let outside = outside_of(&ruled);
         let decided_reports: Vec<Reported> = reports
             .iter()

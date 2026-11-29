@@ -309,17 +309,9 @@ async fn check_fidelity(
         });
     }
     let mut missing = Vec::new();
-    if llm.keeps_read_prompts() {
-        // Local llama-server shares a slot KV cache only when passage 1
-        // finishes warming the section prefix before passages 2..K run.
-        for check in checks {
-            missing.extend(check.await?);
-        }
-    } else {
-        let mut stream: futures::stream::FuturesUnordered<_> = checks.into_iter().collect();
-        while let Some(result) = stream.next().await {
-            missing.extend(result?);
-        }
+    let mut stream: futures::stream::FuturesUnordered<_> = checks.into_iter().collect();
+    while let Some(result) = stream.next().await {
+        missing.extend(result?);
     }
     missing.sort_by(|a, b| a.passage_id.cmp(&b.passage_id));
     Ok(CoverageUnit::from_missing(
@@ -386,27 +378,17 @@ pub(crate) async fn audit(
         ));
     };
     reviewed(audited.len());
-    if llm.keeps_read_prompts() {
-        // Local llama-server shares one unified KV pool across slots, so
-        // auditing one section at a time keeps its prefix hot across passages.
-        for unit in pending {
-            let checked = audit_one(llm, content, inventory, unit).await?;
-            audited.push(checked);
-            reviewed(audited.len());
-        }
-    } else {
-        let mut landing: futures::stream::FuturesUnordered<_> = pending
-            .into_iter()
-            .map(|unit| audit_one(llm, content, inventory, unit))
-            .collect();
-        // Fail fast once any section hits a fatal error: completed sections are
-        // already checkpointed as they land, and dropping `landing` cancels
-        // remaining in-flight work instead of draining doomed calls behind it.
-        while let Some(landed) = landing.next().await {
-            let checked = landed?;
-            audited.push(checked);
-            reviewed(audited.len());
-        }
+    let mut landing: futures::stream::FuturesUnordered<_> = pending
+        .into_iter()
+        .map(|unit| audit_one(llm, content, inventory, unit))
+        .collect();
+    // Fail fast once any section hits a fatal error: completed sections are
+    // already checkpointed as they land, and dropping `landing` cancels
+    // remaining in-flight work instead of draining doomed calls behind it.
+    while let Some(landed) = landing.next().await {
+        let checked = landed?;
+        audited.push(checked);
+        reviewed(audited.len());
     }
     audited.sort_by_key(|unit| unit.index);
     Ok(Coverage { units: audited })

@@ -441,7 +441,7 @@ fn fidelity_request_orders_section_constant_fields_before_target_passage() {
 }
 
 #[tokio::test]
-async fn local_models_run_same_section_fidelity_passages_sequentially() {
+async fn fidelity_passages_run_concurrently_regardless_of_keeps_read_prompts() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct LocalPromptCacheModel {
@@ -503,7 +503,7 @@ async fn local_models_run_same_section_fidelity_passages_sequentially() {
     let checked = check_fidelity(&model, &unit, None).await.unwrap();
     assert!(checked.complete);
     assert_eq!(model.calls.load(Ordering::SeqCst), 4);
-    assert_eq!(model.max_in_flight.load(Ordering::SeqCst), 1);
+    assert!(model.max_in_flight.load(Ordering::SeqCst) >= 2);
 }
 
 #[tokio::test]

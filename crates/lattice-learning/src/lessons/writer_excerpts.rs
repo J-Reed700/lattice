@@ -175,7 +175,7 @@ pub(super) async fn complete<T>(
         .await;
     };
     let build = |room: usize| request.with(Some(excerpts.within(room)));
-    let room = model_call::source_room(llm, &build(0), usize::MAX);
+    let room = model_call::source_room(llm, &build(0), generation::MAX_EVIDENCE_CEILING);
     let accept = &accept;
     generation::send_packed(
         llm,

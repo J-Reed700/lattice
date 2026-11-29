@@ -5,12 +5,6 @@ use crate::features::llm::engine::vision::not_set_up_to_see;
 use crate::features::llm::fitting::Fitted;
 use lattice_core::application::ports::llm_port::{tool_specs, ThinkingMode};
 
-/// Upper bound on total reply tokens (thinking + answer) for a llama.cpp
-/// thinking call so a large context window (128K–256K), `output_fills_window`,
-/// and 128K default `max_tokens` cannot let a single reasoning call spin
-/// unboundedly.
-pub(super) const MAX_THINKING_REPLY_TOKENS: u32 = 32_768;
-
 impl LlamaCppLlm {
     /// The mode the model runs `request` in: the user's pin first, then the
     /// model's own, then the request.
@@ -82,11 +76,6 @@ impl LlamaCppLlm {
         // and identifiers. DRY is activated only when retrying a confirmed
         // repetition loop (in `retry.rs`) with a high allowed-length floor.
         if let Some(max_tokens) = fitted.ceiling() {
-            let max_tokens = if thinks {
-                max_tokens.min(MAX_THINKING_REPLY_TOKENS)
-            } else {
-                max_tokens
-            };
             body.insert("max_tokens".into(), json!(max_tokens));
         }
         // Templates disagree on their default, and llama-server turns an

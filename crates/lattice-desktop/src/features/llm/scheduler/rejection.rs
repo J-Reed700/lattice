@@ -115,13 +115,35 @@ pub(crate) fn is_size_refusal(status: Option<u16>, kind: &str, message: &str) ->
                 "size",
                 "capacity",
                 "limit",
+                "holds",
+                "fits",
+                "available",
+                "needs",
+                "requires",
+                "smaller",
+                "overflow",
+                "exhaust",
             ]
             .iter()
             .any(|word| message.contains(word)))
+        || ((message.contains("prompt tokens") || message.contains("input token"))
+            && [
+                "exceed",
+                "holds",
+                "limit",
+                "maximum",
+                "more than",
+                "too ",
+                "needs",
+                "requires",
+            ]
+            .iter()
+            .any(|phrase| message.contains(phrase)))
         || [
             "too many tokens",
             "prompt is too long",
             "input is too long",
+            "max_model_len",
             "kv cache",
         ]
         .iter()
