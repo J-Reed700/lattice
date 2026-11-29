@@ -47,6 +47,30 @@ fn lesson_draft_brief() -> String {
 /// beyond its brief: about what `structured_call` adds to the two steps.
 const REASON_FIRST_STEP_TOKENS: usize = 512;
 
+/// Floor on the scaled evidence ceiling so narrow lessons (1–2 topics) still
+/// have ample room for covering passages and worked examples.
+const MIN_EVIDENCE_CEILING: usize = 16_384;
+
+/// Additional evidence tokens allocated per planned lesson topic as the lesson
+/// grows in scope.
+const EVIDENCE_TOKENS_PER_TOPIC: usize = 4_096;
+
+/// Upper bound on evidence tokens packed into a single lesson prompt (and
+/// carried forward into teaching review and repair), keeping large 128K–256K
+/// context windows from stuffing hundreds of kilobytes of off-topic reference
+/// pages into every authoring and repair round.
+pub(crate) const MAX_EVIDENCE_CEILING: usize = 40_960;
+
+/// Scales the evidence room ceiling with the lesson's planned topic count
+/// (`8K + 4K × topics`, clamped to `16K..=40K`). Models with smaller context
+/// windows stay below this ceiling naturally via [`model_call::source_room`].
+pub(super) fn evidence_ceiling(topic_count: usize) -> usize {
+    const BASE_EVIDENCE_CEILING: usize = 8_192;
+    BASE_EVIDENCE_CEILING
+        .saturating_add(topic_count.saturating_mul(EVIDENCE_TOKENS_PER_TOPIC))
+        .clamp(MIN_EVIDENCE_CEILING, MAX_EVIDENCE_CEILING)
+}
+
 /// The authoring policy. The authoring scope also carries every requirement,
 /// so a changed requirement alone keeps earlier drafts from being reused.
 const AUTHORING_POLICY: Protocol = protocol!("lesson-authoring", 1);
@@ -322,12 +346,13 @@ fn evidence_room(
     llm: &dyn LLMPort,
     skeleton: &str,
     output_tokens: usize,
+    ceiling: usize,
 ) -> Result<(usize, usize)> {
     let says = answer::request(skeleton, &[])?;
     let room = |reserve: usize| {
         let mut request = legacy::grounded(says.instructions.as_str(), says.task.as_str());
         *legacy::grounded_says(&mut request).output_tokens = reserve;
-        (model_call::source_room(llm, &request, usize::MAX), reserve)
+        (model_call::source_room(llm, &request, ceiling), reserve)
     };
     let brief = llm.count_tokens(&lesson_draft_brief()) + llm.count_tokens(CITATION_DRAFT_BRIEF);
     Ok(
@@ -383,7 +408,7 @@ pub async fn prepare_lesson_with_references<'a>(
     )?;
     // Refused before any research or model call is spent on this lesson: a
     // prompt that leaves no room for evidence has nothing to check it against.
-    if evidence_room(llm, &bare_prompt, output_tokens)?.0 == 0 {
+    if evidence_room(llm, &bare_prompt, output_tokens, MIN_EVIDENCE_CEILING)?.0 == 0 {
         return Err(model_call::window_too_small(
             llm,
             "This course's goal and the lesson brief leave no room for evidence",
@@ -427,6 +452,7 @@ pub async fn prepare_lesson_with_references<'a>(
                 policy,
             )?,
             output_tokens,
+            evidence_ceiling(topics.len()),
         )?;
         let mut gathered = evidence::gather(llm, references, &topics, room).await?;
         if gathered.is_empty() {

@@ -225,7 +225,7 @@ pub(crate) async fn complete_checked_request<T>(
     let one_step = || async {
         let mut direct_request = request.clone();
         if should_think_natively(llm, &direct_request, reasoning) {
-            direct_request.call.thinking = ThinkingMode::On;
+            enable_native_thinking(&mut direct_request);
         }
         let direct = Learning {
             call,
@@ -276,6 +276,17 @@ struct DraftPlan<'a> {
     /// The user message the draft reads, as the request renders it.
     prompt: String,
     key: String,
+}
+
+/// Enables native on-demand thinking on `request`, defaulting
+/// `reasoning_effort` to `"medium"` when unset so models whose template
+/// defaults omitted effort to `"xhigh"` (such as Qwen 3.8) use balanced
+/// reasoning instead of overthinking into tens of thousands of tokens.
+fn enable_native_thinking(request: &mut GroundedRequest) {
+    request.call.thinking = ThinkingMode::On;
+    if request.call.reasoning_effort.is_none() {
+        request.call.reasoning_effort = Some("medium".into());
+    }
 }
 
 /// Whether `request` should skip the two-step prose draft and instead run as
@@ -528,7 +539,7 @@ impl ask::Transport for Asking<'_> {
             drafted(llm, &request, self.progress, self.reasoning, DraftBy::Steps).await?
         else {
             if should_think_natively(llm, &request, self.reasoning) {
-                request.call.thinking = ThinkingMode::On;
+                enable_native_thinking(&mut request);
             }
             return self.step(llm, request, Step::Direct).await;
         };

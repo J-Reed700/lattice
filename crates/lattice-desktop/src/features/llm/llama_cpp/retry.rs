@@ -43,11 +43,23 @@ pub(super) fn prefill_allowance(size: &RequestSize) -> Duration {
     FIRST_FRAME_FLOOR + Duration::from_secs((tokens / PREFILL_FLOOR_TOKENS_PER_SEC) as u64)
 }
 
+/// Largest serialized JSON schema embedded into the prompt when dropping a
+/// failing `response_format` constraint on retry.
+const MAX_FALLBACK_SCHEMA_BYTES: usize = 8_192;
+
 pub(super) enum Failure {
     Retry(AppError, Option<Duration>),
+    RepetitionLoop(AppError),
     Permanent(AppError),
     /// The server reported a failure, in an HTTP status or inside the stream.
     Server(streaming::ServerFailure),
+}
+
+#[derive(Clone, Copy)]
+enum RetryKind {
+    Default,
+    RepetitionLoop,
+    StructuredOutputUnusable,
 }
 
 /// Tells prompt-processing events apart from generated tokens so that only the
@@ -136,6 +148,7 @@ impl LlamaCppLlm {
             // The last server failure's status and error type, to know the
             // same failure when it comes back.
             let mut previous: Option<(Option<u16>, String)> = None;
+            let mut structured_output_failures: usize = 0;
             let mut resend = Resend::new("llama.cpp", deadline, on_retry);
             loop {
                 let attempt = resend.attempt();
@@ -150,29 +163,63 @@ impl LlamaCppLlm {
                         &mut emitted,
                     )
                     .await;
-                let (error, retry_after) = match outcome {
+                let (error, retry_after, retry_kind) = match outcome {
                     Ok(response) => return Ok(response),
                     Err(Failure::Permanent(error)) => return Err(error),
-                    Err(Failure::Retry(error, retry_after)) => (error, retry_after),
+                    Err(Failure::Retry(error, retry_after)) => {
+                        (error, retry_after, RetryKind::Default)
+                    }
+                    Err(Failure::RepetitionLoop(error)) => (error, None, RetryKind::RepetitionLoop),
                     Err(Failure::Server(failure)) => {
                         let texts = rejection::request_texts(&body);
                         failure.log(&texts, attempt, size, window);
-                        if failure.refusal() {
-                            return Err(failure.rejected(&texts, Some((size, window)), false));
-                        }
-                        if failure.server_error() {
-                            let (status, kind) = failure.signature();
-                            if previous
-                                .as_ref()
-                                .is_some_and(|last| last.0 == status && last.1 == kind)
-                            {
-                                return Err(failure.rejected(&texts, Some((size, window)), true));
+                        let mut retry_kind = RetryKind::Default;
+                        match failure.structured_output_fault() {
+                            Some(rejection::StructuredOutputFault::CutOff) => {
+                                return Err(failure.error(&texts));
                             }
-                            previous = Some((status, kind.to_owned()));
-                        } else if !failure.outage() {
-                            return Err(failure.error(&texts));
+                            Some(rejection::StructuredOutputFault::UnusableOutput) => {
+                                structured_output_failures += 1;
+                                let can_drop_response_format = structured_output_failures == 2
+                                    && body.get("response_format").is_some();
+                                if structured_output_failures >= 3
+                                    || (structured_output_failures >= 2
+                                        && !can_drop_response_format)
+                                {
+                                    return Err(failure.error(&texts));
+                                }
+                                retry_kind = RetryKind::StructuredOutputUnusable;
+                            }
+                            Some(rejection::StructuredOutputFault::SchemaRejected) => {
+                                return Err(if failure.refusal() {
+                                    failure.rejected(&texts, Some((size, window)), false)
+                                } else {
+                                    failure.error(&texts)
+                                });
+                            }
+                            None if failure.refusal() => {
+                                return Err(failure.rejected(&texts, Some((size, window)), false));
+                            }
+                            None if failure.server_error() => {
+                                let (status, kind) = failure.signature();
+                                if previous
+                                    .as_ref()
+                                    .is_some_and(|last| last.0 == status && last.1 == kind)
+                                {
+                                    return Err(failure.rejected(
+                                        &texts,
+                                        Some((size, window)),
+                                        true,
+                                    ));
+                                }
+                                previous = Some((status, kind.to_owned()));
+                            }
+                            None if !failure.outage() => {
+                                return Err(failure.error(&texts));
+                            }
+                            None => {}
                         }
-                        (failure.error(&texts), failure.retry_after)
+                        (failure.error(&texts), failure.retry_after, retry_kind)
                     }
                 };
                 if self.process_exited() {
@@ -181,31 +228,61 @@ impl LlamaCppLlm {
                 // A failed inference may leave unusable server-side prompt
                 // state. Reprocess the same complete input on the next attempt;
                 // do not repeat a broken cached prefix. Network outages and
-                // rate limits keep cache reuse. When retrying a degenerate
-                // repetition loop, strengthen DRY sampling so the retry breaks
-                // out of the cycle while keeping prompt cache reuse.
-                if matches!(error, AppError::ServiceNotAvailable(_)) {
-                    if let Some(object) = body.as_object_mut() {
-                        object.insert("cache_prompt".into(), json!(false));
+                // rate limits keep cache reuse. Confirmed repetition loops add
+                // DRY + frequency penalty to break out of the cycle; server-side
+                // structured-output JSON failures never add DRY or frequency
+                // penalties (which distort repeated JSON syntax tokens), instead
+                // disabling prompt caching, relaxing greedy sampling, and
+                // falling back to an unconstrained schema-in-prompt retry if the
+                // grammar/parser fails twice in a row.
+                match retry_kind {
+                    RetryKind::RepetitionLoop => {
+                        if let Some(object) = body.as_object_mut() {
+                            let structured = object.contains_key("response_format");
+                            let allowed_length = if structured { 24 } else { 10 };
+                            let dry_multiplier =
+                                (0.6 + 0.2 * (attempt.saturating_sub(1)) as f64).min(1.2);
+                            let frequency_penalty = (0.15 * attempt as f64).min(0.6);
+                            object.insert("repeat_last_n".into(), json!(512));
+                            object.insert("frequency_penalty".into(), json!(frequency_penalty));
+                            object.insert("dry_multiplier".into(), json!(dry_multiplier));
+                            object.insert("dry_base".into(), json!(1.75));
+                            object.insert("dry_allowed_length".into(), json!(allowed_length));
+                            object.insert("dry_penalty_last_n".into(), json!(2048));
+                            relax_greedy_sampling(object, attempt);
+                        }
                     }
-                } else if matches!(error, AppError::ModelAnswerUnusable(_)) {
-                    // Break multi-sentence loops on retry by widening the
-                    // penalty window (`repeat_last_n`), adding escalating
-                    // frequency penalty, and enabling DRY with a higher floor
-                    // for schema-constrained JSON (so copied quotes stay intact)
-                    // than for free-form prose drafts.
-                    if let Some(object) = body.as_object_mut() {
-                        let structured = object.contains_key("response_format");
-                        let allowed_length = if structured { 24 } else { 10 };
-                        let dry_multiplier =
-                            (0.6 + 0.2 * (attempt.saturating_sub(1)) as f64).min(1.2);
-                        let frequency_penalty = (0.15 * attempt as f64).min(0.6);
-                        object.insert("repeat_last_n".into(), json!(512));
-                        object.insert("frequency_penalty".into(), json!(frequency_penalty));
-                        object.insert("dry_multiplier".into(), json!(dry_multiplier));
-                        object.insert("dry_base".into(), json!(1.75));
-                        object.insert("dry_allowed_length".into(), json!(allowed_length));
-                        object.insert("dry_penalty_last_n".into(), json!(2048));
+                    RetryKind::StructuredOutputUnusable => {
+                        if let Some(object) = body.as_object_mut() {
+                            for key in [
+                                "repeat_last_n",
+                                "frequency_penalty",
+                                "dry_multiplier",
+                                "dry_base",
+                                "dry_allowed_length",
+                                "dry_penalty_last_n",
+                            ] {
+                                object.remove(key);
+                            }
+                            object.insert("cache_prompt".into(), json!(false));
+                            relax_greedy_sampling(object, attempt);
+                            if structured_output_failures >= 2
+                                && object.contains_key("response_format")
+                            {
+                                tracing::warn!(
+                                    attempt,
+                                    "llama.cpp structured_output_failed persisted; dropping response_format and embedding schema in prompt"
+                                );
+                                drop_response_format_with_schema_prompt(object);
+                            }
+                        }
+                    }
+                    RetryKind::Default => {
+                        if matches!(error, AppError::ServiceNotAvailable(_)) {
+                            if let Some(object) = body.as_object_mut() {
+                                object.insert("cache_prompt".into(), json!(false));
+                            }
+                        }
                     }
                 }
                 // Dropping this future cancels both the request and backoff.
@@ -321,6 +398,83 @@ fn log_served(body: &Value, timings: Option<streaming::ServerTimings>) {
     );
 }
 
+fn relax_greedy_sampling(object: &mut serde_json::Map<String, Value>, attempt: usize) {
+    // Greedy deterministic decoding (`temperature: 0.0, top_k: 1`) would
+    // otherwise emit the exact same bad token sequence on retry.
+    let retry_temp = (0.2 * attempt as f64).min(0.6);
+    if object
+        .get("temperature")
+        .and_then(Value::as_f64)
+        .is_some_and(|temp| temp < retry_temp)
+    {
+        object.insert("temperature".into(), json!(retry_temp));
+    }
+    if object
+        .get("top_k")
+        .and_then(Value::as_u64)
+        .is_some_and(|top_k| top_k <= 1)
+    {
+        object.insert("top_k".into(), json!(20));
+    }
+}
+
+fn drop_response_format_with_schema_prompt(object: &mut serde_json::Map<String, Value>) {
+    let Some(removed) = object.remove("response_format") else {
+        return;
+    };
+    let schema_text = removed
+        .pointer("/json_schema/schema")
+        .or_else(|| removed.get("schema"))
+        .and_then(|schema| serde_json::to_string(schema).ok())
+        .filter(|text| text.len() <= MAX_FALLBACK_SCHEMA_BYTES);
+    let instruction = match schema_text {
+        Some(schema_text) => format!(
+            "Respond with a single valid JSON object matching this JSON schema (no markdown fences or commentary):\n{schema_text}"
+        ),
+        None => "Respond with a single valid JSON object matching the requested fields (no markdown fences or commentary).".to_owned(),
+    };
+    let Some(messages) = object.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    if let Some(text) = messages.iter_mut().find_map(|message| {
+        if message.get("role").and_then(Value::as_str) == Some("system") {
+            match message.get_mut("content") {
+                Some(Value::String(text)) => Some(text),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }) {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(&instruction);
+        return;
+    }
+    if let Some(user_message) = messages
+        .iter_mut()
+        .rev()
+        .find(|message| message.get("role").and_then(Value::as_str) == Some("user"))
+    {
+        match user_message.get_mut("content") {
+            Some(Value::String(text)) => {
+                if !text.is_empty() {
+                    text.push_str("\n\n");
+                }
+                text.push_str(&instruction);
+                return;
+            }
+            Some(Value::Array(parts)) => {
+                parts.push(json!({"type": "text", "text": instruction}));
+                return;
+            }
+            _ => {}
+        }
+    }
+    messages.insert(0, json!({"role": "system", "content": instruction}));
+}
+
 fn silent(wait: Duration) -> Failure {
     Failure::Permanent(AppError::ServiceNotAvailable(format!(
         "llama-server sent nothing for {}s before starting its answer",
@@ -381,7 +535,7 @@ where
             .push(chunk)
             .map_err(|error| match decoder.take_server_failure() {
                 Some(failure) => Failure::Server(failure),
-                None if decoder.repetition_loop() => Failure::Retry(error, None),
+                None if decoder.repetition_loop() => Failure::RepetitionLoop(error),
                 None => Failure::Permanent(error),
             })?;
         for text in deltas {

@@ -239,7 +239,7 @@ fn switching_from_draft_to_kept_shape_preserves_standing_section_digests() {
 }
 
 #[tokio::test]
-async fn local_keeps_read_prompts_runs_review_and_contract_sequentially() -> Result<()> {
+async fn review_and_contract_run_concurrently_regardless_of_keeps_read_prompts() -> Result<()> {
     use lattice_core::application::ports::llm_port::{CompletionRequest, CompletionResponse};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -323,7 +323,7 @@ async fn local_keeps_read_prompts_runs_review_and_contract_sequentially() -> Res
     let found = local_subject.find(&local, &pass).await?;
     assert!(found.findings.is_empty(), "{:?}", found.findings);
     assert!(local.calls.load(Ordering::SeqCst) >= 2);
-    assert_eq!(local.max_in_flight.load(Ordering::SeqCst), 1);
+    assert!(local.max_in_flight.load(Ordering::SeqCst) >= 2);
 
     let cloud = LocalProbe {
         keeps_prompts: false,

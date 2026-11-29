@@ -645,6 +645,21 @@ async fn an_unreadable_answer_is_corrected_once() {
 }
 
 #[tokio::test]
+async fn a_not_read_correction_includes_the_compact_json_schema_when_present() {
+    let script = Script::new(&[("not-json", STOP), (POINTS_AT_A_TILE, STOP)]);
+    let found = run_pointing(&script).await;
+    assert_eq!(found.items.len(), 1);
+    let retry_prompt = script.prompt(1);
+    assert!(retry_prompt.contains(NOT_READ), "{retry_prompt}");
+    assert!(
+        retry_prompt.contains("Follow this exact JSON schema:"),
+        "{retry_prompt}"
+    );
+    assert!(retry_prompt.contains("\"items\""), "{retry_prompt}");
+    assert!(retry_prompt.contains("\"tile\""), "{retry_prompt}");
+}
+
+#[tokio::test]
 async fn a_cut_off_answer_with_room_gets_exactly_one_larger_send() {
     let script = Script::new(&[("", LENGTH), ("fine", STOP)]);
     let settled = run_one(&script, &Input::of(&[])).await.unwrap();

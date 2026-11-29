@@ -261,8 +261,23 @@ impl<'r, 's> Fields<'r, 's> {
     }
 
     pub fn one_of<U: Union>(&mut self, name: &'static str) -> Option<U> {
-        let Some(Value::Object(object)) = self.value(name) else {
-            return self.fail(Why::NotRead);
+        let object = match self.value(name) {
+            Some(Value::Object(object)) => object,
+            Some(_) => return self.fail(Why::NotRead),
+            // Backends that do not grammar-constrain nested `anyOf` wrappers
+            // sometimes emit the tagged union fields directly on the enclosing
+            // object (e.g. `{"kind": "usedBeforeTaught", ...}` instead of
+            // `{"finding": {"kind": "usedBeforeTaught", ...}}`). Accept the
+            // enclosing object when it carries a valid variant tag for `U`.
+            None if self
+                .object
+                .get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|tag| U::forms().iter().any(|(known, _)| *known == tag)) =>
+            {
+                self.object
+            }
+            None => return self.fail(Why::NotRead),
         };
         let Some(kind) = object.get("kind").and_then(Value::as_str) else {
             return self.fail(Why::NotRead);

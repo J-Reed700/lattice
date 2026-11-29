@@ -272,20 +272,18 @@ impl Subject for LessonSubject<'_> {
         let blocking = holds_up_review(&structure, Some(&self.passes));
         self.held_up = blocking;
         let issues = if !blocking {
-            self.step(Step::CheckingKeys);
-            let question_issues = crate::question_review::check_for(
-                llm,
-                pass.value,
-                crate::question_review::Outcome::of_lesson(pass.authoring),
-                &companies,
-            )
-            .await?;
             let round = self.standing.round(pass.value);
             self.step(if round.as_ref().is_some_and(|round| round.first) {
                 Step::Reviewing
             } else {
                 Step::Rechecking
             });
+            let questions = crate::question_review::check_for(
+                llm,
+                pass.value,
+                crate::question_review::Outcome::of_lesson(pass.authoring),
+                &companies,
+            );
             let against_plan = contract::check(
                 llm,
                 pass.authoring,
@@ -294,7 +292,7 @@ impl Subject for LessonSubject<'_> {
                 &mut self.receipts,
                 &[],
             );
-            let (judged, plan_findings) = match &round {
+            let (question_issues, judged, plan_findings) = match &round {
                 Some(round) => {
                     let instructions = review_instructions(
                         &ReviewTexts::lesson(),
@@ -309,19 +307,15 @@ impl Subject for LessonSubject<'_> {
                         round.scope(),
                         crate::teaching_review::Remit::Lesson,
                     );
-                    let (judged, plan) = if llm.keeps_read_prompts() {
-                        // Local llama-server shares a unified KV pool: run sequentially
-                        // so review and contract checks do not evict each other's prefixes.
-                        let judged = review.await?;
-                        let plan = against_plan.await?;
-                        (judged, plan)
-                    } else {
-                        futures::try_join!(review, against_plan)?
-                    };
-                    (Some(judged), plan.findings)
+                    let (question_issues, judged, plan) =
+                        futures::try_join!(questions, review, against_plan)?;
+                    (question_issues, Some(judged), plan.findings)
                 }
                 // The reviewer has seen exactly this lesson: its findings stand.
-                None => (None, against_plan.await?.findings),
+                None => {
+                    let (question_issues, plan) = futures::try_join!(questions, against_plan)?;
+                    (question_issues, None, plan.findings)
+                }
             };
             let mut raised = Vec::new();
             if let (Some(round), Some(judged)) = (&round, judged) {

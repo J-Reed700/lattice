@@ -26,7 +26,9 @@ mod recall;
 #[cfg(test)]
 pub(crate) use lesson::scripted_lesson;
 pub use lesson::{lesson_schema, prepare_lesson, prepare_lesson_with_references};
-pub(crate) use lesson::{lesson_schema_counting, reads_as_lesson, reads_as_part};
+pub(crate) use lesson::{
+    lesson_schema_counting, reads_as_lesson, reads_as_part, MAX_EVIDENCE_CEILING,
+};
 pub use lesson_rules::lesson_rule_notes;
 pub(crate) use lesson_rules::{
     company_framing_findings, lesson_rules, prose_sentences, spec_consistency_findings,

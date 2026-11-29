@@ -1353,9 +1353,24 @@ async fn a_model_with_native_thinking_sends_one_request_with_thinking_on() -> Re
         Some(&schema())
     );
     assert_eq!(requests[0].thinking, ThinkingMode::On);
+    // `first_request()` explicitly sets `ANSWER_EFFORT` ("low"), which is preserved.
+    assert_eq!(requests[0].reasoning_effort.as_deref(), Some("low"));
     assert_eq!(
         messages(&requests[0]),
         vec![("system", SYSTEM), ("user", PROMPT)]
+    );
+
+    // When `reasoning_effort` is unset (as in `ask::` contracts), native thinking
+    // defaults to "medium" so models like Qwen 3.8 do not fall back to "xhigh".
+    let mut llm_unset = Recorder::new(32_000);
+    llm_unset.native_thinking = true;
+    let mut unset_request = first_request();
+    unset_request.call.reasoning_effort = None;
+    ask::Transport::send(&asking(authoring()), &llm_unset, unset_request).await?;
+    assert_eq!(llm_unset.sent()[0].thinking, ThinkingMode::On);
+    assert_eq!(
+        llm_unset.sent()[0].reasoning_effort.as_deref(),
+        Some("medium")
     );
 
     // Same behavior through `complete_reasoned_json` (`complete_checked_request`).
@@ -1365,6 +1380,7 @@ async fn a_model_with_native_thinking_sends_one_request_with_thinking_on() -> Re
     let direct_requests = llm_direct.sent();
     assert_eq!(direct_requests.len(), 1);
     assert_eq!(direct_requests[0].thinking, ThinkingMode::On);
+    assert_eq!(direct_requests[0].reasoning_effort.as_deref(), Some("low"));
 
     // A classifier or non-reasoning call does not force ThinkingMode::On.
     let mut llm_plain = Recorder::new(32_000);

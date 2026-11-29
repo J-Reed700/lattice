@@ -4,10 +4,21 @@
 use super::super::request::GroundedRequest;
 use super::super::shape::{Held, Schema, Shape};
 use super::super::shown::{Scope, Showing};
+use super::diagnostics::NOT_READ;
 use super::{Answered, Followup, Says, Sent};
 use crate::application::ports::llm_port::LLMPort;
 use crate::application::services::grounded_generation::{self, CallOptions};
 use crate::shared::error::Result;
+use serde_json::Value;
+
+/// Maximum serialized bytes of a JSON schema reminder attached to a `NOT_READ`
+/// correction so retries stay compact while still showing required keys and
+/// wrapper objects on backends that did not grammar-enforce the schema.
+const MAX_SCHEMA_REMINDER_BYTES: usize = 4_096;
+
+/// Enum arrays longer than this (such as large pointer-handle lists) are
+/// elided in the compact schema reminder so structural keys remain clear.
+const MAX_SCHEMA_REMINDER_ENUM: usize = 12;
 
 /// The one place a request is built from what a contract says.
 fn request_of(says: Says, schema: Option<Schema>, call: &CallOptions) -> GroundedRequest {
@@ -144,8 +155,56 @@ pub(super) async fn larger_if_room(llm: &dyn LLMPort, sent: &Sent) -> Option<Fol
     (grows && fits(llm, &larger).await).then_some(Followup(larger))
 }
 
+/// Strips oversized `enum` arrays from a schema clone so a `NOT_READ` reminder
+/// stays small while keeping every required property and wrapper object intact.
+fn compact_schema_for_reminder(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::Array(items)) = map.get("enum") {
+                if items.len() > MAX_SCHEMA_REMINDER_ENUM {
+                    map.remove("enum");
+                }
+            }
+            for child in map.values_mut() {
+                compact_schema_for_reminder(child);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                compact_schema_for_reminder(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Appends the compact JSON schema to a `NOT_READ` correction so a model whose
+/// backend did not grammar-enforce the schema sees the exact required keys and
+/// wrapper structure on retry.
+fn not_read_with_schema(sent: &Sent, told: &str) -> Option<String> {
+    if told != NOT_READ {
+        return None;
+    }
+    let schema = sent.request.schema.as_ref()?;
+    let mut compact = schema.as_json().clone();
+    compact_schema_for_reminder(&mut compact);
+    let rendered = serde_json::to_string(&compact).ok()?;
+    (rendered.len() <= MAX_SCHEMA_REMINDER_BYTES)
+        .then(|| format!("{told}\nFollow this exact JSON schema:\n{rendered}"))
+}
+
 /// The step that asks again after `sent`, quoting `told`; restated when the reply does not fit.
 pub(super) async fn correction_for(llm: &dyn LLMPort, sent: &Sent, told: &str) -> Option<Followup> {
+    if let Some(with_schema) = not_read_with_schema(sent, told) {
+        let corrected = sent.request.corrected(&sent.text, &with_schema);
+        if fits(llm, &corrected).await {
+            return Some(Followup(corrected));
+        }
+        let restated = sent.request.restated(&with_schema);
+        if fits(llm, &restated).await {
+            return Some(Followup(restated));
+        }
+    }
     let corrected = sent.request.corrected(&sent.text, told);
     if fits(llm, &corrected).await {
         return Some(Followup(corrected));
