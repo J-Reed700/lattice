@@ -366,6 +366,7 @@ impl Answered for AuthorProblem {
         let mut says = Says::new(format!("{SYSTEM}{FORM}"), task);
         says.history = history;
         says.output_tokens = PROBLEM_ANSWER_TOKENS;
+        says.output_fills_window = true;
         Ok(says)
     }
 

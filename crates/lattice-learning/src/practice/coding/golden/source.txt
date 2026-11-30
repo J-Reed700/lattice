@@ -283,8 +283,8 @@ Rules:
   "tool_choice": null,
   "include_reasoning": false,
   "sampling": null,
-  "thinking": "off",
-  "max_output_tokens": 8000,
+  "thinking": "on",
+  "max_output_tokens": 120307,
   "stop": [],
   "want_logprobs": false
 }
@@ -574,8 +574,8 @@ Rules:
   "tool_choice": null,
   "include_reasoning": false,
   "sampling": null,
-  "thinking": "off",
-  "max_output_tokens": 8000,
+  "thinking": "on",
+  "max_output_tokens": 120307,
   "stop": [],
   "want_logprobs": false
 }
@@ -865,8 +865,8 @@ Rules:
   "tool_choice": null,
   "include_reasoning": false,
   "sampling": null,
-  "thinking": "off",
-  "max_output_tokens": 8000,
+  "thinking": "on",
+  "max_output_tokens": 120307,
   "stop": [],
   "want_logprobs": false
 }
@@ -1158,8 +1158,8 @@ The learner will be handed one misreading as buggy code to repair, so write each
   "tool_choice": null,
   "include_reasoning": false,
   "sampling": null,
-  "thinking": "off",
-  "max_output_tokens": 8000,
+  "thinking": "on",
+  "max_output_tokens": 120252,
   "stop": [],
   "want_logprobs": false
 }
@@ -1451,8 +1451,8 @@ The learner will be handed one misreading as buggy code to repair, so write each
   "tool_choice": null,
   "include_reasoning": false,
   "sampling": null,
-  "thinking": "off",
-  "max_output_tokens": 8000,
+  "thinking": "on",
+  "max_output_tokens": 120251,
   "stop": [],
   "want_logprobs": false
 }
@@ -1744,8 +1744,8 @@ The learner will be handed one misreading as buggy code to repair, so write each
   "tool_choice": null,
   "include_reasoning": false,
   "sampling": null,
-  "thinking": "off",
-  "max_output_tokens": 8000,
+  "thinking": "on",
+  "max_output_tokens": 120252,
   "stop": [],
   "want_logprobs": false
 }
@@ -2035,8 +2035,8 @@ Rules:
   "tool_choice": null,
   "include_reasoning": false,
   "sampling": null,
-  "thinking": "off",
-  "max_output_tokens": 8000,
+  "thinking": "on",
+  "max_output_tokens": 120313,
   "stop": [],
   "want_logprobs": false
 }
@@ -2326,8 +2326,8 @@ Rules:
   "tool_choice": null,
   "include_reasoning": false,
   "sampling": null,
-  "thinking": "off",
-  "max_output_tokens": 8000,
+  "thinking": "on",
+  "max_output_tokens": 120307,
   "stop": [],
   "want_logprobs": false
 }
@@ -2623,8 +2623,8 @@ Fix the reference, or the cases that disagree with the statement. Answer the sam
   "tool_choice": null,
   "include_reasoning": false,
   "sampling": null,
-  "thinking": "off",
-  "max_output_tokens": 8000,
+  "thinking": "on",
+  "max_output_tokens": 119918,
   "stop": [],
   "want_logprobs": false
 }
@@ -2916,8 +2916,8 @@ The learner will be handed one misreading as buggy code to repair, so write each
   "tool_choice": null,
   "include_reasoning": false,
   "sampling": null,
-  "thinking": "off",
-  "max_output_tokens": 8000,
+  "thinking": "on",
+  "max_output_tokens": 120252,
   "stop": [],
   "want_logprobs": false
 }
@@ -3215,8 +3215,8 @@ Fix the reference, or the cases that disagree with the statement. Answer the sam
   "tool_choice": null,
   "include_reasoning": false,
   "sampling": null,
-  "thinking": "off",
-  "max_output_tokens": 8000,
+  "thinking": "on",
+  "max_output_tokens": 119863,
   "stop": [],
   "want_logprobs": false
 }

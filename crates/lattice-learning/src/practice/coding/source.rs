@@ -15,6 +15,7 @@ use crate::practice::session::author::{Author, Authored, Commission, Lesson};
 use crate::practice::session::builder::{build, BuildSteps, Built, Making, NothingStore, Target};
 use crate::practice::session::kind::Kind;
 use async_trait::async_trait;
+use lattice_core::application::ports::llm_port::ThinkingMode;
 use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::model_contract::ask::{self, ask, Refusal, Settled};
 use lattice_core::application::services::model_contract::shown::{Internal, Scope, Told};
@@ -158,6 +159,8 @@ impl Author for ProgramAuthor {
                 })
                 .collect(),
         };
+        let mut options = model_call::answer_options();
+        options.thinking = ThinkingMode::On;
         let settled = ask::<AuthorProblem>(
             commission.llm,
             &Asking {
@@ -166,7 +169,7 @@ impl Author for ProgramAuthor {
             },
             &mut Scope::for_question(),
             &input,
-            &model_call::answer_options(),
+            &options,
         )
         .await?;
         let answer = match settled {
