@@ -179,6 +179,19 @@ impl ServerFailure {
         matches!(self.status, Some(400 | 413 | 422))
     }
 
+    /// Whether the server refused the request specifically because it does not
+    /// support `logprobs` under its current configuration (for example,
+    /// llama-server with `--parallel > 1` only allows `logprobs` when
+    /// `max_tokens == 1`). Callers treat logprobs as optional and fall back to
+    /// parsing the written answer.
+    pub fn logprobs_unsupported(&self) -> bool {
+        self.refusal()
+            && self
+                .message
+                .as_deref()
+                .is_some_and(|message| message.to_ascii_lowercase().contains("logprobs"))
+    }
+
     /// Classifies a server-reported structured-output failure through the
     /// shared cross-backend classifier in [`rejection`].
     pub fn structured_output_fault(&self) -> Option<rejection::StructuredOutputFault> {

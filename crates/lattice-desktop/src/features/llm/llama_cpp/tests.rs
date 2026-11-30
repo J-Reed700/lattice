@@ -2522,3 +2522,61 @@ fn pure_whitespace_runaway_triggers_repetition_detector_while_normal_indentation
     );
     assert!(repetition::has_repetition_loop(&runaway));
 }
+
+#[tokio::test]
+async fn multi_slot_logprobs_rejection_retries_without_logprobs_and_remembers() {
+    let server = sequence_server(vec![
+        ResponseTemplate::new(400).set_body_json(json!({
+            "error": {
+                "type": "invalid_request_error",
+                "message": "logprobs is available with \"parallel\" (batch slots) only for max_tokens 1; run the server without \"--parallel\" for longer replies"
+            }
+        })),
+        ResponseTemplate::new(200)
+            .insert_header("content-type", "text/event-stream")
+            .set_body_string(
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"supported\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+            ),
+        ResponseTemplate::new(200)
+            .insert_header("content-type", "text/event-stream")
+            .set_body_string(
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"contradicted\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+            ),
+    ])
+    .await;
+
+    let client = LlamaCppLlm::new(&settings(server.uri()), credential()).unwrap();
+    let request = legacy::completion(legacy::Completion {
+        input: vec![CompletionInput::Message {
+            role: "user".into(),
+            content: "Check claim".into(),
+        }],
+        max_output_tokens: Some(4096),
+        want_logprobs: true,
+        no_time_limit: true,
+        ..Default::default()
+    });
+
+    let first = client.complete(&request).await.unwrap();
+    assert_eq!(first.text, "supported");
+    assert!(first.first_token_logprobs.is_none());
+
+    let second = client.complete(&request).await.unwrap();
+    assert_eq!(second.text, "contradicted");
+
+    let received = server.received_requests().await.unwrap();
+    assert_eq!(
+        received.len(),
+        3,
+        "second call should omit logprobs upfront"
+    );
+    let attempt1: Value = serde_json::from_slice(&received[0].body).unwrap();
+    let attempt2: Value = serde_json::from_slice(&received[1].body).unwrap();
+    let second_call: Value = serde_json::from_slice(&received[2].body).unwrap();
+    assert_eq!(attempt1["logprobs"], json!(true));
+    assert!(attempt1.get("top_logprobs").is_some());
+    assert!(attempt2.get("logprobs").is_none());
+    assert!(attempt2.get("top_logprobs").is_none());
+    assert!(second_call.get("logprobs").is_none());
+    assert!(second_call.get("top_logprobs").is_none());
+}

@@ -61,6 +61,7 @@ enum RetryKind {
     Default,
     RepetitionLoop,
     StructuredOutputUnusable,
+    DropLogprobs,
 }
 
 /// Tells prompt-processing events apart from generated tokens so that only the
@@ -150,6 +151,7 @@ impl LlamaCppLlm {
             // same failure when it comes back.
             let mut previous: Option<(Option<u16>, String)> = None;
             let mut structured_output_failures: usize = 0;
+            let mut dropped_logprobs = false;
             let mut resend = Resend::new("llama.cpp", deadline, on_retry);
             loop {
                 let attempt = resend.attempt();
@@ -197,6 +199,20 @@ impl LlamaCppLlm {
                                 } else {
                                     failure.error(&texts)
                                 });
+                            }
+                            None if !dropped_logprobs
+                                && body.get("logprobs").is_some()
+                                && failure.logprobs_unsupported() =>
+                            {
+                                dropped_logprobs = true;
+                                if body.get("max_tokens").and_then(Value::as_u64) != Some(1) {
+                                    self.multi_token_logprobs_unsupported
+                                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                                }
+                                tracing::info!(
+                                    "llama.cpp rejected logprobs on this server; retrying without logprobs"
+                                );
+                                retry_kind = RetryKind::DropLogprobs;
                             }
                             None if failure.refusal() => {
                                 return Err(failure.rejected(&texts, Some((size, window)), false));
@@ -277,6 +293,13 @@ impl LlamaCppLlm {
                                 drop_response_format_with_schema_prompt(object);
                             }
                         }
+                    }
+                    RetryKind::DropLogprobs => {
+                        if let Some(object) = body.as_object_mut() {
+                            object.remove("logprobs");
+                            object.remove("top_logprobs");
+                        }
+                        continue;
                     }
                     RetryKind::Default => {
                         if matches!(error, AppError::ServiceNotAvailable(_)) {
