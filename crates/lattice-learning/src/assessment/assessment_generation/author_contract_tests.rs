@@ -785,100 +785,39 @@ fn right_choice_rationale_is_cleared_by_read_options_and_rejected_by_validation(
 }
 
 #[test]
-fn authored_content_faults_for_catches_ungrounded_companies_and_invalid_smart_scopes() {
+fn authored_content_faults_for_catches_ungrounded_companies() {
     let company_faults = engine::checks::authored_content_faults_for(
         &candidate_with(
             LearningItemFormat::SingleChoice,
-            "Which capability would system/Binary.w permit Documo to do?",
-            "Documo\u{2019}s delivery service writes files.",
+            "Which step would the kitchen hand do for Maison Verdier?",
+            "Maison Verdier\u{2019}s pastry team laminates dough by hand.",
             vec![
                 String::new(),
-                "system/DocumentReference.r allows reading, while .w allows writing.".into(),
+                "Fold the butter into the dough.".into(),
                 "Wrong.".into(),
                 "Wrong.".into(),
             ],
         ),
-        "SMART v2 uses .c for create.",
-        &["Documo".to_owned()],
+        "Laminated dough alternates layers of butter and dough.",
+        &["Maison Verdier".to_owned()],
     );
     assert!(
-        company_faults.iter().any(|f| f.contains("Documo")),
-        "{company_faults:?}"
-    );
-    assert!(
-        company_faults.iter().any(|f| f.contains("system/Binary.w")),
+        company_faults.iter().any(|f| f.contains("Maison Verdier")),
         "{company_faults:?}"
     );
 
-    let distractor_ok = engine::checks::authored_content_faults_for(
-        &LearningAssessmentCandidate {
-            id: "id".into(),
-            outcome_ids: vec!["o".into()],
-            format: LearningItemFormat::SingleChoice,
-            difficulty: 2,
-            prompt: "Which SMART v2 scope requests create access on Binary?".into(),
-            options: vec![
-                "system/Binary.c".into(),
-                "system/Binary.w".into(),
-                "system/Binary.r".into(),
-                "system/Binary.d".into(),
-            ],
-            left: vec![],
-            source_version_ids: vec![],
-            rubric: vec![],
-            key: LearningAssessmentKey::Choice(0),
-            explanation: "SMART v2 uses .c for create; .w does not exist.".into(),
-            distractor_rationales: vec![
-                String::new(),
-                "system/Binary.w does not exist in SMART v2.".into(),
-                "system/Binary.r requests read access.".into(),
-                "system/Binary.d requests delete access.".into(),
-            ],
-        },
-        "SMART v2 uses .c for create.",
-        &["Documo".to_owned()],
+    // Path-like and dotted names are not judged by subject vocabulary.
+    let neutral = engine::checks::authored_content_faults_for(
+        &candidate_with(
+            LearningItemFormat::SingleChoice,
+            "Which file does the loader read first?",
+            "The loader reads config/app.toml before any override.",
+            vec![],
+        ),
+        "The loader reads config/app.toml first.",
+        &["Maison Verdier".to_owned()],
     );
-    assert!(distractor_ok.is_empty(), "{distractor_ok:?}");
-
-    let matching_faults = engine::checks::authored_content_faults_for(
-        &LearningAssessmentCandidate {
-            id: "match-id".into(),
-            outcome_ids: vec!["o".into()],
-            format: LearningItemFormat::Matching,
-            difficulty: 2,
-            prompt: "Match each SMART workflow with its scope.".into(),
-            left: vec![
-                "Read binary attachments".into(),
-                "Search observations".into(),
-                "Create documents".into(),
-            ],
-            options: vec![
-                "patient/Binary.rw".into(),
-                "patient/Observation.rs".into(),
-                "system/DocumentReference.c".into(),
-                "system/Binary.w".into(),
-            ],
-            source_version_ids: vec![],
-            rubric: vec![],
-            key: LearningAssessmentKey::Matching(vec![0, 1, 2]),
-            explanation: "Use SMART v2 granular scopes.".into(),
-            distractor_rationales: vec![],
-        },
-        "SMART v2 uses .r/.c/.u/.d/.s.",
-        &[],
-    );
-    assert!(
-        matching_faults
-            .iter()
-            .any(|f| f.contains("patient/Binary.rw")),
-        "{matching_faults:?}"
-    );
-    assert!(
-        !matching_faults
-            .iter()
-            .any(|f| f.contains("system/Binary.w")),
-        "{matching_faults:?}"
-    );
+    assert!(neutral.is_empty(), "{neutral:?}");
 }
 
 #[test]
@@ -909,7 +848,7 @@ fn single_passage_quote_picks_contiguous_verbatim_slice_and_rejects_disjoint_sho
 }
 
 #[test]
-fn authored_content_faults_catches_passage_meta_talk_and_scope_401_contradiction() {
+fn authored_content_faults_catches_passage_meta_talk() {
     let passage_ref = candidate_with(
         LearningItemFormat::SingleChoice,
         "What happens when Retry-After is missing?",
@@ -922,50 +861,18 @@ fn authored_content_faults_catches_passage_meta_talk_and_scope_401_contradiction
         "{meta_faults:?}"
     );
 
-    let wrong_status = candidate_with(
-        LearningItemFormat::SingleChoice,
-        "Which HTTP status code occurs when scopes are missing?",
-        "A 401 Unauthorized error stems from an invalid scope mismatch.",
-        vec![],
-    );
-    let status_faults = engine::checks::authored_content_faults_for(
-        &wrong_status,
-        "Insufficient scopes return HTTP 403 Forbidden with insufficient_scope.",
-        &[],
-    );
-    assert!(
-        status_faults.iter().any(|f| f.contains("403 Forbidden")),
-        "{status_faults:?}"
-    );
-
-    let ungrounded_scope_401 = engine::checks::authored_content_faults_for(
+    // Status-code claims are not judged by subject-specific rules.
+    let status = engine::checks::authored_content_faults_for(
         &candidate_with(
             LearningItemFormat::SingleChoice,
-            "Which status code indicates an unprovisioned SMART scope?",
-            "A 401 Unauthorized response indicates an invalid scope mismatch.",
+            "Which status does a server send for a missing page?",
+            "A 404 Not Found response is sent.",
             vec![],
         ),
-        "Unprovisioned SMART scopes fail authorization checks.",
+        "A missing page yields 404 Not Found.",
         &[],
     );
-    assert!(
-        ungrounded_scope_401
-            .iter()
-            .any(|f| f.contains("403 Forbidden")),
-        "{ungrounded_scope_401:?}"
-    );
-
-    let prompted_scope_401 = engine::checks::authored_content_faults_for(
-        &candidate_with(
-            LearningItemFormat::SingleChoice,
-            "An upstream gateway returns HTTP 401 on an invalid scope mismatch; how should the caller log it?",
-            "A 401 Unauthorized error occurred due to an invalid scope mismatch.",
-            vec![],
-        ),
-        "Unprovisioned SMART scopes fail authorization checks.",
-        &[],
-    );
-    assert!(prompted_scope_401.is_empty(), "{prompted_scope_401:?}");
+    assert!(status.is_empty(), "{status:?}");
 }
 
 #[test]

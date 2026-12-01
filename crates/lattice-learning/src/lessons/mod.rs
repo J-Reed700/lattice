@@ -17,6 +17,7 @@ pub mod generation_jobs;
 pub mod lesson_drafts;
 pub mod lesson_evidence;
 pub(crate) mod lesson_progress;
+pub(crate) mod prose;
 pub mod reference_collection;
 pub(crate) mod repeats;
 pub mod review_evidence;
@@ -27,7 +28,6 @@ mod rows_tests;
 #[cfg(test)]
 mod sentence_identity_tests;
 pub(crate) mod shape;
-pub mod spec_checks;
 pub(crate) mod structured_call;
 pub mod teaching;
 pub mod teaching_review;

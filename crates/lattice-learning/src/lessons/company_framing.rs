@@ -1,7 +1,7 @@
 //! Ungrounded external company/employer framing detection for Finding D.5 and
 //! scenario-local research filtering.
 
-use super::spec_checks::prose_without_fences;
+use super::prose::prose_without_fences;
 use crate::dto::LearningSourceDto;
 use lattice_core::shared::text::sentences;
 
@@ -9,6 +9,7 @@ use lattice_core::shared::text::sentences;
 #[path = "company_framing_tests.rs"]
 mod tests;
 
+/// Employment words that make a nearby `at`/`for` introduce an employer.
 const EMPLOYER_CUES: &[&str] = &[
     "role",
     "job",
@@ -18,17 +19,15 @@ const EMPLOYER_CUES: &[&str] = &[
     "onboarding",
     "offer",
     "career",
-    "team",
     "company",
     "employer",
     "organization",
     "organisation",
     "firm",
-    "startup",
-    "vendor",
-    "client",
+    "hired",
+    "applying",
+    "apply",
     "engineer",
-    "engineering",
     "architect",
     "developer",
     "manager",
@@ -41,15 +40,12 @@ const EMPLOYER_CUES: &[&str] = &[
     "consultant",
     "working",
     "work",
-    "hired",
-    "applying",
-    "apply",
-    "transitioning",
-    "moving",
-    "prepare",
-    "preparing",
+    "works",
+    "worked",
 ];
 
+/// Capitalised words that open a sentence or name a job, never an employer:
+/// English function words and generic workplace words only.
 const NON_COMPANY_TITLE_WORDS: &[&str] = &[
     "engineer",
     "engineering",
@@ -62,28 +58,13 @@ const NON_COMPANY_TITLE_WORDS: &[&str] = &[
     "scientist",
     "designer",
     "specialist",
+    "consultant",
     "role",
     "team",
-    "backend",
-    "frontend",
-    "fullstack",
-    "full",
-    "stack",
     "senior",
     "junior",
     "staff",
     "principal",
-    "integrations",
-    "integration",
-    "healthcare",
-    "clinical",
-    "software",
-    "data",
-    "systems",
-    "system",
-    "cloud",
-    "security",
-    "platform",
     "product",
     "project",
     "certification",
@@ -91,70 +72,37 @@ const NON_COMPANY_TITLE_WORDS: &[&str] = &[
     "course",
     "module",
     "lesson",
-    "services",
-    "service",
-    "app",
-    "launch",
-    "scale",
-    "rest",
-    "home",
-    "work",
-    "production",
-    "staging",
-    "local",
     "client",
-    "patient",
-    "user",
-    "portal",
-    "tenant",
-    "token",
-    "server",
-    "gateway",
-    "oauth",
-    "fhir",
-    "smart",
-    "ehr",
-    "connector",
-    "api",
-    "credentials",
-    "credential",
-    "webhook",
-    "webhooks",
-    "endpoint",
-    "endpoints",
-    "assertion",
-    "assertions",
-    "bundle",
-    "route",
-    "routes",
-    "handler",
-    "handlers",
-    "worker",
-    "workers",
-    "queue",
-    "store",
-    "schema",
-    "schemas",
-    "docker",
-    "kubernetes",
-    "linux",
-    "windows",
-    "mac",
-    "python",
-    "rust",
-    "javascript",
-    "typescript",
-    "java",
-    "go",
-    "react",
-    "node",
-    "postgres",
-    "postgresql",
-    "redis",
-    "kafka",
+    "work",
+    "home",
     "the",
     "a",
     "an",
+    "my",
+    "our",
+    "your",
+    "their",
+    "this",
+    "that",
+    "these",
+    "those",
+    "his",
+    "her",
+    "its",
+    "i",
+    "we",
+    "they",
+    "it",
+    "in",
+    "on",
+    "of",
+    "and",
+    "or",
+    "but",
+    "as",
+    "by",
+    "from",
+    "into",
 ];
 
 const CORPORATE_SUFFIXES: &[&str] = &[
@@ -230,18 +178,6 @@ const FACTUAL_VERBS: &[&str] = &[
     "allows",
     "allow",
     "allowed",
-    "authenticates",
-    "authenticate",
-    "authenticated",
-    "registers",
-    "register",
-    "registered",
-    "configures",
-    "configure",
-    "configured",
-    "deploys",
-    "deploy",
-    "deployed",
     "builds",
     "build",
     "built",
@@ -393,7 +329,7 @@ fn is_candidate_word(token: &str) -> bool {
     if NON_COMPANY_TITLE_WORDS.contains(&lower.as_str()) {
         return false;
     }
-    // Filter out pure uppercase technical acronyms (`FHIR`, `SMART`, `OAuth` has lowercase).
+    // Pure uppercase acronyms (all capitals, no lowercase) are not company names.
     let has_lower = clean.chars().any(|ch| ch.is_ascii_lowercase());
     has_lower || CORPORATE_SUFFIXES.contains(&lower.as_str())
 }
@@ -408,11 +344,21 @@ fn extract_named_companies(text: &str) -> Vec<String> {
             "joining" | "joined" | "company" | "employer"
         );
         let prep_trigger = match lower.as_str() {
-            "at" | "for" | "to" => window_has_cue(&raw_tokens, idx),
+            "at" | "for" => window_has_cue(&raw_tokens, idx),
+            // `applying to <Name>`: the preposition must directly follow the verb.
+            "to" => idx
+                .checked_sub(1)
+                .and_then(|prev| raw_tokens.get(prev))
+                .is_some_and(|prev| {
+                    matches!(
+                        clean_token(prev).to_ascii_lowercase().as_str(),
+                        "apply" | "applying" | "applied" | "hired"
+                    )
+                }),
             "with" => window_has_cue_matching(&raw_tokens, idx, |w| {
                 matches!(
                     w,
-                    "interview" | "interviewing" | "company" | "employer" | "firm" | "team"
+                    "interview" | "interviewing" | "company" | "employer" | "firm"
                 )
             }),
             _ => false,

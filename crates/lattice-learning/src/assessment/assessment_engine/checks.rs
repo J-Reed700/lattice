@@ -446,64 +446,6 @@ pub(crate) fn authored_content_faults_for(
             }
         }
     }
-    let scope_sources = (!quote.trim().is_empty()).then_some(quote);
-    let source_slice: &[&str] = match scope_sources {
-        Some(q) => &[q],
-        None => &[],
-    };
-    let right_indices: std::collections::HashSet<usize> = match &candidate.key {
-        LearningAssessmentKey::Choice(idx) => std::iter::once(*idx).collect(),
-        LearningAssessmentKey::Choices(idxs) => idxs.iter().copied().collect(),
-        LearningAssessmentKey::Matching(pairs) => pairs.iter().copied().collect(),
-        _ => std::collections::HashSet::new(),
-    };
-    let checked_for_scopes = std::iter::once(candidate.prompt.as_str())
-        .chain(
-            candidate
-                .options
-                .iter()
-                .enumerate()
-                .filter(|(idx, _)| right_indices.contains(idx))
-                .map(|(_, opt)| opt.as_str()),
-        )
-        .chain(candidate.left.iter().map(String::as_str))
-        .chain(std::iter::once(candidate.explanation.as_str()))
-        .chain(candidate.distractor_rationales.iter().map(String::as_str))
-        .chain(
-            candidate
-                .rubric
-                .iter()
-                .flat_map(|c| [c.title.as_str(), c.description.as_str()]),
-        );
-    for text in checked_for_scopes {
-        for fault in crate::lessons::spec_checks::smart_scope_faults(text, source_slice) {
-            if !faults.contains(&fault) {
-                faults.push(fault);
-            }
-        }
-    }
-    let mentions_403_quote = crate::lessons::spec_checks::mentions_403_scope_error(quote);
-    let claims_scope_401 = crate::lessons::spec_checks::asserts_401_for_scope_error(
-        &candidate.explanation.to_ascii_lowercase(),
-    ) || candidate
-        .options
-        .iter()
-        .enumerate()
-        .filter(|(idx, _)| right_indices.contains(idx))
-        .any(|(_, opt)| {
-            crate::lessons::spec_checks::asserts_401_for_scope_error(&opt.to_ascii_lowercase())
-        });
-    if claims_scope_401
-        && (mentions_403_quote || (!quote.contains("401") && !candidate.prompt.contains("401")))
-    {
-        faults.push(if mentions_403_quote {
-            "Claims HTTP `401` for a scope validation failure when the grounded lesson passage specifies `403 Forbidden`."
-                .into()
-        } else {
-            "Claims HTTP `401` for a scope validation failure when neither the grounded lesson passage nor the question prompt specifies `401` (`403 Forbidden` applies to insufficient scopes)."
-                .into()
-        });
-    }
     if !matches!(
         candidate.format,
         LearningItemFormat::SingleChoice
