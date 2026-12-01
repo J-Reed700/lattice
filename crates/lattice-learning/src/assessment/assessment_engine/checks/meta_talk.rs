@@ -5,7 +5,8 @@
 //! left-hand items, so the check reads those once into a [`Visible`] context:
 //! whether they embed material (a code fence, block quote, table or long
 //! quoted span) that a "passage" or "provided text" could mean, and whether
-//! they use the word "lesson" or "course" outside a meta-talk phrase.
+//! they use "lesson" or "course" as something with a referent of its own
+//! (see [`gives_referent`]) outside a meta-talk phrase.
 
 use crate::assessment_engine::LearningAssessmentCandidate;
 
@@ -64,8 +65,8 @@ impl Visible {
         let mut names_course = false;
         for part in &parts {
             let masked = mask_meta_phrases(part);
-            names_lesson |= contains_word(&masked, &["lesson", "lessons"]);
-            names_course |= contains_word(&masked, &["course", "courses"]);
+            names_lesson |= gives_referent(&masked, "lesson");
+            names_course |= gives_referent(&masked, "course");
         }
         Self {
             embeds_material,
@@ -130,12 +131,38 @@ fn mask_meta_phrases(text: &str) -> String {
     masked
 }
 
-fn contains_word(text: &str, words: &[&str]) -> bool {
-    words.iter().any(|word| {
-        text.match_indices(word).any(|(pos, _)| {
-            is_boundary(text[..pos].chars().next_back())
-                && is_boundary(text[pos + word.len()..].chars().next())
-        })
+/// Whether `masked` (the visible text with meta-talk phrases blanked) uses
+/// `noun` (or its plural) as something that has a referent of its own: "a
+/// 45-minute lesson", "Ms. Lee's lesson", "the lesson plan", "five courses".
+/// A mention that itself needs a referent does not count: a deictic one
+/// ("this lesson"), a bare definite one that ends its phrase ("according to
+/// the lesson,", "the lesson's"), and the idiom "of course".
+fn gives_referent(masked: &str, noun: &str) -> bool {
+    masked.match_indices(noun).any(|(pos, _)| {
+        let before = &masked[..pos];
+        let mut end = pos + noun.len();
+        let plural = masked[end..].starts_with('s');
+        if plural {
+            end += 1;
+        }
+        if !is_boundary(before.chars().next_back()) {
+            return false;
+        }
+        let next = masked[end..].chars().next();
+        if next.is_some_and(|c| c.is_ascii_alphanumeric()) {
+            return false;
+        }
+        let prev = before
+            .split_whitespace()
+            .next_back()
+            .unwrap_or_default()
+            .trim_matches(|c: char| !c.is_ascii_alphanumeric());
+        match prev {
+            "this" | "that" | "these" | "those" => false,
+            "the" => next.is_some_and(char::is_whitespace),
+            "of" => noun != "course" || plural,
+            _ => true,
+        }
     })
 }
 
@@ -252,6 +279,35 @@ mod tests {
             "> We hold these truths to be self-evident.\nWhat does the excerpt assert?",
             "Equality."
         ));
+    }
+
+    #[test]
+    fn a_bare_or_deictic_reference_does_not_ground_meta_talk() {
+        let explanation = "As covered in this lesson, plants absorb carbon dioxide.";
+        assert!(flagged(
+            "According to the lesson, which gas do plants absorb?",
+            explanation
+        ));
+        assert!(flagged(
+            "What does this lesson say plants absorb?",
+            explanation
+        ));
+        assert!(flagged(
+            "Of course, which planet is largest?",
+            "As explained in this course, Jupiter is the largest planet."
+        ));
+    }
+
+    #[test]
+    fn a_lesson_or_course_with_its_own_referent_grounds_the_phrase() {
+        for prompt in [
+            "Ms. Lee's lesson opens with a warm-up. What should come next in this lesson?",
+            "The lesson plan lists three goals. Which goal fits this lesson's warm-up?",
+            "A chef serves five courses. Which dish belongs in this course?",
+            "The order of courses in a formal dinner puts soup first. Which dish is served in this course?",
+        ] {
+            assert!(!flagged(prompt, "Because it is so."), "{prompt}");
+        }
     }
 
     #[test]
