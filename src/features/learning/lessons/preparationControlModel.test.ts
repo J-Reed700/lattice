@@ -250,6 +250,13 @@ describe('preparationControlModel', () => {
     expect(byId['l-3'].status).toBe('not_started');
     expect(byId['l-4'].status).toBe('queued');
     expect(byId['l-4'].job?.id).toBe('new-pending');
+    expect(model.otherActiveJobs).toHaveLength(1);
+    expect(model.otherActiveJobs[0]).toMatchObject({
+      job: expect.objectContaining({ id: 'quiz-job', kind: 'quiz_bank' }),
+      label: 'Quiz questions · Ended by update lesson',
+      lessonTitle: 'Ended by update lesson',
+    });
+    expect(model.globalPausableJobs.map((j) => j.id)).toContain('quiz-job');
   });
 
   it('orders active queue by rank ?? Infinity, then createdAt and assigns 1-based queueIndex', () => {

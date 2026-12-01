@@ -17,8 +17,9 @@ pub(crate) mod repository;
 mod store;
 pub use names::{format_name, parse_format, purpose_name, validate_scope};
 pub use store::{
-    course_facts_in, ensure_blueprint_in, ensure_blueprint_with, ensure_lesson_outcome_in,
-    latest_blueprint_in, lesson_quiz_formats_in, requirements_in, settings_in, BlueprintRef,
+    blueprint_state_with, course_facts_in, ensure_blueprint_in, ensure_blueprint_with,
+    ensure_lesson_outcome_in, latest_blueprint_in, lesson_quiz_formats_in, requirements_in,
+    settings_in, BlueprintRef,
 };
 
 /// A prepared or outline lesson, as a blueprint sees it.

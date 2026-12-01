@@ -450,7 +450,10 @@ async fn research<'a>(
 ) -> Result<Expansion<'a>> {
     let Round { gaps, hints, kind } = round;
     crate::lesson_progress::phase(
-        crate::lesson_progress::Phase::Research,
+        match kind {
+            Gaps::Claims => crate::lesson_progress::Phase::Research,
+            Gaps::Topics => crate::lesson_progress::Phase::References,
+        },
         match kind {
             Gaps::Claims => "Finding authoritative references for unresolved statements",
             Gaps::Topics => "Finding references for lesson topics no saved reference covers",

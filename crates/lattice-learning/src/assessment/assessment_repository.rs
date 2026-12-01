@@ -456,9 +456,19 @@ impl LearningAssessmentRepository {
         }
         Ok(())
     }
-    /// Module outcomes, one per line of each module's outcome list.
-    pub(crate) async fn ensure_outcomes(tx: &mut WriteTx, program_id: &str) -> Result<()> {
-        for module in sqlx::query("SELECT id,title,outcomes_json FROM learning_modules WHERE program_id=? ORDER BY ordinal").bind(program_id).fetch_all(&mut **tx).await? {
+    /// Missing module outcomes, one per line of each module's outcome list not yet saved.
+    pub(crate) async fn missing_outcomes_in(
+        connection: &mut SqliteConnection,
+        program_id: &str,
+    ) -> Result<Vec<(String, String, i64, String)>> {
+        let mut missing = Vec::new();
+        for module in sqlx::query(
+            "SELECT id,title,outcomes_json FROM learning_modules WHERE program_id=? ORDER BY ordinal",
+        )
+        .bind(program_id)
+        .fetch_all(&mut *connection)
+        .await?
+        {
             let module_id: String = module.get("id");
             let module_title: String = module.get("title");
             let outcomes: Vec<String> = decode(module.get("outcomes_json"))?;
@@ -467,11 +477,37 @@ impl LearningAssessmentRepository {
                 if title.is_empty() {
                     continue;
                 }
-                let existing: Option<String> = sqlx::query_scalar("SELECT id FROM learning_outcome_definitions WHERE program_id=? AND module_id=? AND ordinal=? AND lesson_id IS NULL").bind(program_id).bind(&module_id).bind(ordinal as i64).fetch_optional(&mut **tx).await?;
+                let existing: Option<String> = sqlx::query_scalar(
+                    "SELECT id FROM learning_outcome_definitions WHERE program_id=? AND module_id=? AND ordinal=? AND lesson_id IS NULL",
+                )
+                .bind(program_id)
+                .bind(&module_id)
+                .bind(ordinal as i64)
+                .fetch_optional(&mut *connection)
+                .await?;
                 if existing.is_none() {
-                    sqlx::query("INSERT INTO learning_outcome_definitions(id,program_id,module_id,lesson_id,title,description,ordinal,created_at) VALUES(?,?,?,NULL,?,?,?,?)").bind(uuid::Uuid::new_v4().to_string()).bind(program_id).bind(&module_id).bind(title).bind(format!("Outcome for {module_title}: {title}")).bind(ordinal as i64).bind(now()).execute(&mut **tx).await?;
+                    missing.push((module_id.clone(), module_title.clone(), ordinal as i64, title.to_owned()));
                 }
             }
+        }
+        Ok(missing)
+    }
+
+    /// Module outcomes, one per line of each module's outcome list.
+    pub(crate) async fn ensure_outcomes(tx: &mut WriteTx, program_id: &str) -> Result<()> {
+        for (module_id, module_title, ordinal, title) in
+            Self::missing_outcomes_in(tx, program_id).await?
+        {
+            sqlx::query("INSERT INTO learning_outcome_definitions(id,program_id,module_id,lesson_id,title,description,ordinal,created_at) VALUES(?,?,?,NULL,?,?,?,?)")
+                .bind(uuid::Uuid::new_v4().to_string())
+                .bind(program_id)
+                .bind(&module_id)
+                .bind(&title)
+                .bind(format!("Outcome for {module_title}: {title}"))
+                .bind(ordinal)
+                .bind(now())
+                .execute(&mut **tx)
+                .await?;
         }
         Ok(())
     }

@@ -85,6 +85,13 @@ pub(crate) struct EntryStats<H> {
     pub(crate) retired: bool,
 }
 
+/// Outcome of attempting to manually unload idle instances matching a predicate.
+pub(crate) enum UnloadOutcome<K, H> {
+    Unloaded(Vec<(K, EntryStats<H>)>),
+    Busy(Vec<H>),
+    NotLoaded,
+}
+
 /// An instance and its use, from [`InstancePool::snapshot`].
 pub(crate) struct Entry<K, V, H> {
     pub(crate) key: K,
@@ -213,6 +220,52 @@ where
             }
         }
         keys
+    }
+
+    /// Unload every live instance whose key satisfies `matches`, provided no
+    /// matching live or retired instance has in-flight holders. Drops the
+    /// removed values outside the pool lock so shutting down sidecar processes
+    /// never blocks pool callers.
+    pub(crate) fn unload_idle(&self, matches: impl Fn(&K) -> bool) -> UnloadOutcome<K, H> {
+        let (unloaded, _dropped_values) = {
+            let mut state = self.lock();
+            state
+                .retired
+                .retain(|(_, value, usage)| usage.in_flight() > 0 && value.strong_count() > 0);
+            let mut busy_holders = Vec::new();
+            let mut matching_keys = Vec::new();
+            for (key, slot) in &state.live {
+                if !matches(key) {
+                    continue;
+                }
+                matching_keys.push(key.clone());
+                if slot.usage.in_flight() > 0 {
+                    busy_holders.extend(slot.usage.stats(false).holders);
+                }
+            }
+            for (key, value, usage) in &state.retired {
+                if matches(key) && usage.in_flight() > 0 && value.strong_count() > 0 {
+                    busy_holders.extend(usage.stats(true).holders);
+                }
+            }
+            if !busy_holders.is_empty() {
+                return UnloadOutcome::Busy(busy_holders);
+            }
+            if matching_keys.is_empty() {
+                return UnloadOutcome::NotLoaded;
+            }
+            self.epoch.fetch_add(1, Ordering::SeqCst);
+            let mut unloaded = Vec::with_capacity(matching_keys.len());
+            let mut removed_values = Vec::with_capacity(matching_keys.len());
+            for key in matching_keys {
+                if let Some(slot) = state.live.remove(&key) {
+                    unloaded.push((key, slot.usage.stats(false)));
+                    removed_values.push(slot.value);
+                }
+            }
+            (unloaded, removed_values)
+        };
+        UnloadOutcome::Unloaded(unloaded)
     }
 
     /// Unload idle servers, least recently used first, until at least

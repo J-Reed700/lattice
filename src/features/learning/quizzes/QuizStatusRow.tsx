@@ -24,7 +24,19 @@ export function QuizStatusActions({ status, launcher, lessonPrepared = true, onO
     <button type="button" onClick={() => launcher.resume(status)} className={smallPrimary}><Play size={14} aria-hidden="true" /> Resume</button>
     <button type="button" disabled={busy} onClick={() => void launcher.startFresh(status)} className={textLink}>Start fresh</button>
   </>;
-  if (status.bankStatus === 'preparing' && !status.attempts) return <button type="button" disabled className={quietPill}>Preparing…</button>;
+  if (status.bankStatus === 'preparing' && !status.attempts) return <>
+    <button type="button" disabled className={quietPill}>Preparing…</button>
+    {status.preparingJobId && (
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => void launcher.cancelBank(status)}
+        className={textLink}
+      >
+        {busy ? 'Cancelling…' : 'Cancel'}
+      </button>
+    )}
+  </>;
   if (status.bankStatus === 'not_prepared' || status.bankStatus === 'failed') {
     if (kind === 'lesson' && !lessonPrepared) return onOpenLesson ? <button type="button" onClick={onOpenLesson} className={textLink}><BookOpen size={14} aria-hidden="true" /> Prepare the lesson</button> : null;
     return <button type="button" disabled={busy} onClick={() => void launcher.prepareBank(status)} className={quietPill}>{busy ? 'Starting…' : status.bankStatus === 'failed' ? 'Try again' : prepareLabel[kind]}</button>;

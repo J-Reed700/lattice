@@ -1934,6 +1934,17 @@ async warmUpLearningModel() : Promise<Result<null, ApiError>> {
 }
 },
 /**
+ * Offload every idle loaded instance of a local model to reclaim memory.
+ */
+async unloadLocalModel(modelId: string) : Promise<Result<boolean, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:model|unload_local_model", { modelId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The models loaded right now, with who holds each.
  */
 async listLoadedModels() : Promise<Result<LoadedModelDto[], ApiError>> {
@@ -13156,6 +13167,7 @@ export type CommandArgs = {
 	truncate_conversation_after: { request: TruncateConversationAfterRequestDto };
 	unbookmark_conversation_message: { request: UnbookmarkConversationMessageRequestDto };
 	undo_learning_course_plan_entry: { request: UndoCoursePlanEntryRequestDto };
+	unload_local_model: { modelId: string };
 	update_conversation_space: { request: UpdateConversationSpaceRequestDto };
 	update_daily_note_content: { request: UpdateDailyNoteContentRequestDto };
 	update_journal: { request: UpdateConversationJournalRequestDto };
@@ -13635,6 +13647,7 @@ export type CommandResults = {
 	truncate_conversation_after: TruncateConversationAfterResponseDto;
 	unbookmark_conversation_message: RenameConversationResponseDto;
 	undo_learning_course_plan_entry: CoursePlanViewDto;
+	unload_local_model: boolean;
 	update_conversation_space: ConversationSpaceDto;
 	update_daily_note_content: null;
 	update_journal: ConversationJournalDto;

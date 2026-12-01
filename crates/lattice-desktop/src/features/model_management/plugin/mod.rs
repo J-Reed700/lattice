@@ -80,6 +80,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::warm_up_active_chat_model,
             commands::warm_up_active_utility_model,
             commands::warm_up_learning_model,
+            commands::unload_local_model,
             commands::list_loaded_models,
             commands::warmup_status,
             commands::last_learning_window_shortfall,

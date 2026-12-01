@@ -716,3 +716,45 @@ async fn a_refresh_and_a_reimport_record_provenance_for_their_new_versions() -> 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn blank_web_titles_fall_back_before_saving() -> Result<()> {
+    let course = course().await?;
+    let url = "https://spring.io/guides/gs/cloud-circuit-breaker/";
+    let text = article("circuit-breaker", 10);
+
+    let mut blank_page =
+        super::test_support::reference_page(url, &text, page_signals(url, json!({})));
+    blank_page.output.title = Some(String::new());
+    let captured = super::capture::web_capture(blank_page, url, "   ".to_owned());
+    assert_eq!(captured.title, url);
+    course
+        .library
+        .add_selected_once(
+            NewLearningSource {
+                operation_id: &id(),
+                source_id: &id(),
+                version_id: &id(),
+                program_id: &course.program_id,
+                kind: LearningSourceKind::Web,
+                operation_kind: "add_web",
+                origin: url,
+                requested_url: Some(url),
+                freshness: LearningSourcePolicy::Fixed,
+            },
+            captured,
+            lattice_core::shared::hash::sha256_hex(&text),
+            Some("fallback title"),
+        )
+        .await?;
+
+    let mut whitespace_page =
+        super::test_support::reference_page(url, &text, page_signals(url, json!({})));
+    whitespace_page.output.title = Some("   \n\t ".to_owned());
+    let mut blank_url_page = whitespace_page;
+    blank_url_page.output.url = String::new();
+    let captured_blank_url = super::capture::web_capture(blank_url_page, "   ", String::new());
+    assert_eq!(captured_blank_url.title, "Web reference");
+
+    Ok(())
+}

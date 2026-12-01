@@ -269,11 +269,20 @@ pub(super) struct Part {
 }
 
 fn part_of(fields: &mut Fields<'_, '_>) -> Option<Part> {
+    let title = fields.text("title")?;
+    let body = fields.text("body")?;
+    let cites = fields.cite::<Quoted>("cites");
+    let cited: Vec<Cited> = fields.list("citations")?;
+    let cites = fields.require_some(
+        "cites",
+        cites,
+        cited.iter().flat_map(|c| c.cites.iter().cloned()),
+    )?;
     Some(Part {
-        title: fields.text("title")?,
-        body: fields.text("body")?,
-        cites: fields.cite_some("cites")?,
-        cited: fields.list("citations")?,
+        title,
+        body,
+        cites,
+        cited,
     })
 }
 
@@ -427,14 +436,26 @@ impl Authored for Question {
     }
 
     fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        let kind = fields.word("kind")?;
+        let prompt = fields.text("prompt")?;
+        let wrong = fields.list("wrong")?;
+        let right = fields.text("right")?;
+        let explanation = fields.text("explanation")?;
+        let cites = fields.cite::<Quoted>("cites");
+        let cited: Vec<Cited> = fields.list("citations")?;
+        let cites = fields.require_some(
+            "cites",
+            cites,
+            cited.iter().flat_map(|c| c.cites.iter().cloned()),
+        )?;
         Some(Self {
-            kind: fields.word("kind")?,
-            prompt: fields.text("prompt")?,
-            wrong: fields.list("wrong")?,
-            right: fields.text("right")?,
-            explanation: fields.text("explanation")?,
-            cites: fields.cite_some("cites")?,
-            cited: fields.list("citations")?,
+            kind,
+            prompt,
+            wrong,
+            right,
+            explanation,
+            cites,
+            cited,
         })
     }
 }

@@ -16,6 +16,16 @@ pub struct Place {
     pub(super) entry: usize,
 }
 
+/// Joins a field segment onto a JSON path (`""` + `"cites"` -> `"cites"`,
+/// `"ideas[0]"` + `"sections"` -> `"ideas[0].sections"`).
+fn child_path(parent: &str, segment: &str) -> String {
+    if parent.is_empty() {
+        segment.to_owned()
+    } else {
+        format!("{parent}.{segment}")
+    }
+}
+
 /// The fields of one statement as the model wrote them. An accessor returns
 /// `None` when its field cannot be used and records why; the first reason
 /// recorded is the statement's.
@@ -28,6 +38,7 @@ pub struct Fields<'r, 's> {
     /// Evidence pointers that did not resolve: traced, and they cost nothing else.
     pub(super) lost_cites: usize,
     place: usize,
+    path: String,
 }
 
 impl<'r, 's> Fields<'r, 's> {
@@ -36,6 +47,15 @@ impl<'r, 's> Fields<'r, 's> {
         showing: &'r Showing<'s>,
         item: Option<&'r Name>,
     ) -> Self {
+        Self::of_path(object, showing, item, String::new())
+    }
+
+    fn of_path(
+        object: &'r serde_json::Map<String, serde_json::Value>,
+        showing: &'r Showing<'s>,
+        item: Option<&'r Name>,
+        path: String,
+    ) -> Self {
         Self {
             object,
             showing,
@@ -43,6 +63,7 @@ impl<'r, 's> Fields<'r, 's> {
             why: None,
             lost_cites: 0,
             place: 0,
+            path,
         }
     }
 
@@ -133,11 +154,38 @@ impl<'r, 's> Fields<'r, 's> {
     /// the statement is refused and the model is told why.
     pub fn cite_some<K: Kind>(&mut self, name: &'static str) -> Option<Vec<Picked<K>>> {
         let cites = self.cite::<K>(name);
+        self.require_some(name, cites, std::iter::empty())
+    }
+
+    /// Requires at least one valid `K` cite when the request shows any `K`,
+    /// recovering from deduplicated `fallback` handles when `cites` is empty.
+    pub fn require_some<K: Kind>(
+        &mut self,
+        name: &'static str,
+        mut cites: Vec<Picked<K>>,
+        fallback: impl IntoIterator<Item = Picked<K>>,
+    ) -> Option<Vec<Picked<K>>> {
+        if cites.is_empty() {
+            for picked in fallback {
+                if !cites.contains(&picked) {
+                    cites.push(picked);
+                }
+            }
+        }
         if cites.is_empty() && !self.showing.shown::<K>().is_empty() {
-            let why = Why::Refused(format!(
-                "{name} names none of the things shown: name at least one."
-            ));
-            return self.fail(why);
+            let msg = if self.path.is_empty() {
+                format!("{name} names none of the things shown: name at least one.")
+            } else {
+                let field_path = child_path(&self.path, name);
+                let hint = self
+                    .showing
+                    .shown::<K>()
+                    .first()
+                    .map(|first| format!(" Use shown handles such as {}.", first.handle))
+                    .unwrap_or_default();
+                format!("{field_path} names none of the things shown: name at least one.{hint}")
+            };
+            return self.fail(Why::Refused(msg));
         }
         Some(cites)
     }
@@ -177,7 +225,7 @@ impl<'r, 's> Fields<'r, 's> {
         let Some(Value::Object(object)) = self.value(name) else {
             return self.fail(Why::NotRead);
         };
-        self.nested(object)
+        self.nested(object, child_path(&self.path, name))
     }
 
     /// The new things of a nested list. Nested in a statement, the list
@@ -186,12 +234,13 @@ impl<'r, 's> Fields<'r, 's> {
         let Some(Value::Array(elements)) = self.value(name) else {
             return self.fail(Why::NotRead);
         };
+        let list_path = child_path(&self.path, name);
         let mut read = Vec::with_capacity(elements.len());
-        for element in elements {
+        for (index, element) in elements.iter().enumerate() {
             let Some(object) = element.as_object() else {
                 return self.fail(Why::NotRead);
             };
-            read.push(self.nested::<V>(object)?);
+            read.push(self.nested::<V>(object, format!("{list_path}[{index}]"))?);
         }
         Some(read)
     }
@@ -207,8 +256,9 @@ impl<'r, 's> Fields<'r, 's> {
         let Some(Value::Array(entries)) = self.value(name) else {
             return self.fail(Why::NotRead);
         };
+        let list_path = child_path(&self.path, name);
         let mut read: Vec<(Picked<C>, V)> = Vec::new();
-        for entry in entries {
+        for (index, entry) in entries.iter().enumerate() {
             let Some(object) = entry.as_object() else {
                 return self.fail(Why::NotRead);
             };
@@ -219,7 +269,7 @@ impl<'r, 's> Fields<'r, 's> {
                 trace("unplaced-entry", Some(written));
                 continue;
             };
-            let value = self.nested::<V>(object)?;
+            let value = self.nested::<V>(object, format!("{list_path}[{index}]"))?;
             match read.iter().find(|(held, _)| *held == own) {
                 Some((_, first)) if *first != value => {
                     let why =
@@ -292,7 +342,12 @@ impl<'r, 's> Fields<'r, 's> {
         if !U::forms().iter().any(|(tag, _)| *tag == kind) {
             return self.fail(Why::NotRead);
         }
-        let mut inner = Fields::of(object, self.showing, self.item);
+        let mut inner = Fields::of_path(
+            object,
+            self.showing,
+            self.item,
+            child_path(&self.path, name),
+        );
         let read = U::read(kind, &mut inner);
         self.absorb(&inner, read)
     }
@@ -404,8 +459,8 @@ impl<'r, 's> Fields<'r, 's> {
         trace("lost-cite", written);
     }
 
-    fn nested<V: Authored>(&mut self, object: &'r Map<String, Value>) -> Option<V> {
-        let mut inner = Fields::of(object, self.showing, self.item);
+    fn nested<V: Authored>(&mut self, object: &'r Map<String, Value>, path: String) -> Option<V> {
+        let mut inner = Fields::of_path(object, self.showing, self.item, path);
         let read = V::read(&mut inner);
         self.absorb(&inner, read)
     }

@@ -194,6 +194,7 @@ function renderDrawer(overrides: Partial<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
   waitsForIndex: string | null;
+  planJobs: PreparationJobWithRank[];
   onOpenLesson: (module: LearningModuleDto, lessonId: string) => void;
   onReview: (programId: string, lessonId: string) => void;
 }> = {}) {
@@ -213,7 +214,7 @@ function renderDrawer(overrides: Partial<{
       open={overrides.open ?? true}
       onOpenChange={onOpenChange}
       program={program}
-      planJobs={jobs}
+      planJobs={overrides.planJobs ?? jobs}
       programRevision={15}
       waitsForIndex={overrides.waitsForIndex ?? null}
       paceMinutes={4}
@@ -426,6 +427,37 @@ describe('LessonPreparationControlCenter', () => {
     await user.click(screen.getByRole('button', { name: 'Logical Clocks' }));
     expect(onOpenLesson).toHaveBeenCalledWith(program.modules[0], 'l-ready');
     expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    unmount();
+    client.clear();
+  });
+
+  it('surfaces active quiz_bank jobs with Pause button and includes them in Pause all', async () => {
+    const user = userEvent.setup();
+    const quizJob = makeJob({
+      id: 'j-quiz',
+      kind: 'quiz_bank',
+      status: 'running',
+      progressMessage: "Writing this lesson's quiz questions",
+      lessonIds: ['l-ready'],
+      createdAt: 500,
+    });
+    const { client, unmount } = renderDrawer({
+      planJobs: [quizJob],
+    });
+
+    const section = screen.getByRole('region', { name: 'Other active course jobs' });
+    expect(within(section).getByText('Quiz questions · Logical Clocks')).toBeVisible();
+    await user.click(within(section).getByRole('button', { name: 'Pause Quiz questions · Logical Clocks' }));
+    expect(api.cancelJob).toHaveBeenCalledWith(expect.objectContaining({
+      programId: 'program-1',
+      jobId: 'j-quiz',
+      expectedRevision: 15,
+    }));
+
+    api.cancelJob.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Pause all' }));
+    expect(api.cancelJob).toHaveBeenCalledWith(expect.objectContaining({ jobId: 'j-quiz' }));
 
     unmount();
     client.clear();

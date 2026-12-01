@@ -5,7 +5,7 @@
 //! validated for full text, is returned.
 use crate::lessons::structured_call::Asking;
 use crate::references::admission;
-use crate::references::trust::capture::web_capture;
+use crate::references::trust::capture::{pick_non_empty, web_capture};
 use crate::source_library::CapturedLearningSource;
 use lattice_core::application::contracts::web::{
     ResolvedOwnerDto, WebSearchInput, WebSearchResult,
@@ -802,11 +802,13 @@ pub(crate) async fn capture(
     result: &WebSearchResult,
 ) -> Result<Option<CapturedLearningSource>> {
     let page = web.fetch_reference_page(&result.url).await?;
-    let title = page
-        .output
-        .title
-        .clone()
-        .unwrap_or_else(|| result.title.clone());
+    let title = pick_non_empty([
+        page.output.title.as_deref(),
+        Some(result.title.as_str()),
+        Some(page.output.url.as_str()),
+        Some(result.url.as_str()),
+    ])
+    .unwrap_or_else(|| "Web reference".to_owned());
     let captured = web_capture(page, &result.url, title);
     if crate::sources::validate_capture(&captured).is_err() {
         return Ok(None);

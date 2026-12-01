@@ -732,6 +732,102 @@ async fn a_not_read_correction_reports_missing_and_unexpected_fields_and_does_no
 }
 
 #[tokio::test]
+async fn anyof_mismatches_report_branch_details_and_refused_includes_problems_without_schema() {
+    let anyof_schema = serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items"],
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["finding"],
+                    "properties": {
+                        "finding": {
+                            "anyOf": [
+                                {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["kind", "statement", "otherStatement"],
+                                    "properties": {
+                                        "kind": {"type": "string", "enum": ["contradiction"]},
+                                        "statement": {"type": "string", "enum": ["u1", "u2"]},
+                                        "otherStatement": {"type": "string", "enum": ["u1", "u2"]}
+                                    }
+                                },
+                                {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["kind", "words", "what"],
+                                    "properties": {
+                                        "kind": {"type": "string", "enum": ["unseen"]},
+                                        "words": {"type": "string", "enum": ["u1", "u2"]},
+                                        "what": {"type": "string"}
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    let bad_reply = serde_json::json!({
+        "items": [
+            {"finding": {"kind": "contradiction", "statement": "BAD", "otherStatement": "u1"}},
+            {"finding": {"kind": "unseen", "words": "u2", "what": false}}
+        ]
+    })
+    .to_string();
+
+    let mismatches = super::fitting::describe_schema_mismatches(&bad_reply, &anyof_schema);
+    assert!(
+        mismatches.iter().any(|m| m.contains(
+            r#"items[0].finding.statement: value "BAD" is not in allowed enum ["u1", "u2"]"#
+        )),
+        "{mismatches:?}"
+    );
+    assert!(
+        mismatches
+            .iter()
+            .any(|m| m.contains(r#"items[1].finding.what: expected "string", got boolean"#)),
+        "{mismatches:?}"
+    );
+
+    let mut request = GroundedRequest::of("sys".into(), "task".into());
+    request.schema =
+        Some(crate::application::services::model_contract::shape::Schema::made(anyof_schema));
+    let refused_prompt = super::fitting::correction_for(
+        &Script::new(&[]),
+        &Sent {
+            request,
+            text: bad_reply,
+            finish: Finish::Complete,
+            usage: Usage::default(),
+        },
+        "cites names none of the things shown: name at least one. Answer again.",
+    )
+    .await
+    .unwrap();
+    let user_msg = refused_prompt.request().task();
+    assert!(
+        user_msg.contains("Problems with your previous answer:"),
+        "{user_msg}"
+    );
+    assert!(
+        user_msg.contains("items[0].finding.statement"),
+        "{user_msg}"
+    );
+    assert!(
+        !user_msg.contains("Follow this exact JSON schema:"),
+        "{user_msg}"
+    );
+}
+
+#[tokio::test]
 async fn a_cut_off_answer_with_room_gets_exactly_one_larger_send() {
     let script = Script::new(&[("", LENGTH), ("fine", STOP)]);
     let settled = run_one(&script, &Input::of(&[])).await.unwrap();

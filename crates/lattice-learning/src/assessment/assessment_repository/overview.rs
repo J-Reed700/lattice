@@ -9,9 +9,8 @@ use super::{
 use crate::dto::*;
 use crate::persistence::now;
 use crate::quiz_bank_jobs::QUIZ_BANK;
-use crate::quiz_blueprints;
+use crate::quiz_blueprints::{self, BlueprintRef, CourseFacts, DesiredBlueprint};
 use lattice_core::shared::error::{AppError, Result};
-use lattice_core::shared::persistence::WriteTx;
 use lattice_core::shared::runtime::jobs::JobStatus;
 use sqlx::{Row, SqliteConnection};
 use std::collections::HashSet;
@@ -46,20 +45,39 @@ async fn bank_job(
     Ok(row.map(|r| (r.get("id"), r.get("status"))))
 }
 
+type ResolvedScope = Option<(BlueprintRef, DesiredBlueprint)>;
+
+struct ResolvedLessonScope {
+    id: String,
+    title: String,
+    scope: ResolvedScope,
+}
+
+struct ResolvedModuleScope {
+    id: String,
+    title: String,
+    lessons: Vec<ResolvedLessonScope>,
+    scope: ResolvedScope,
+}
+
+struct ResolvedOverviewScopes {
+    facts: CourseFacts,
+    settings: LearningQuizSettingsDto,
+    modules: Vec<ResolvedModuleScope>,
+    exam: ResolvedScope,
+}
+
 impl LearningAssessmentRepository {
     async fn quiz_status_in(
-        tx: &mut WriteTx,
+        connection: &mut SqliteConnection,
         program_id: &str,
         scope: LearningQuizScopeDto,
         fallback_title: String,
-        course: (&quiz_blueprints::CourseFacts, &LearningQuizSettingsDto),
+        ensured: ResolvedScope,
         bank: &[StoredCandidate],
         exposed: &HashSet<String>,
     ) -> Result<LearningQuizStatusDto> {
-        let ensured =
-            quiz_blueprints::ensure_blueprint_with(tx, program_id, &scope, course.0, course.1)
-                .await?;
-        let job = bank_job(tx, program_id, &scope).await?;
+        let job = bank_job(connection, program_id, &scope).await?;
         let job_status = job.as_ref().and_then(|(_, s)| JobStatus::parse(s));
         let preparing_job_id = job
             .as_ref()
@@ -69,7 +87,7 @@ impl LearningAssessmentRepository {
             .bind(program_id)
             .bind(scope_kind_name(scope.kind))
             .bind(&scope.id)
-            .fetch_all(&mut **tx)
+            .fetch_all(&mut *connection)
             .await?
             .iter()
             .map(attempt)
@@ -104,7 +122,7 @@ impl LearningAssessmentRepository {
             .bind(program_id)
             .bind(scope_kind_name(scope.kind))
             .bind(&scope.id)
-            .fetch_optional(&mut **tx)
+            .fetch_optional(&mut *connection)
             .await?;
         let active_form_id: Option<String> = active.as_ref().map(|r| r.get("id"));
         let active_form_started_at: Option<i64> = active.as_ref().map(|r| r.get("created_at"));
@@ -141,7 +159,7 @@ impl LearningAssessmentRepository {
                 preparing_job_id,
             });
         };
-        let requirements = quiz_blueprints::requirements_in(tx, &blueprint).await?;
+        let requirements = quiz_blueprints::requirements_in(connection, &blueprint).await?;
         let state = bank_state(&requirements, bank, exposed);
         let form_size: usize = requirements.iter().map(|r| r.count).sum();
         let bank_status = if preparing_job_id.is_some() {
@@ -196,8 +214,191 @@ impl LearningAssessmentRepository {
         })
     }
 
+    async fn try_read_only_scopes(
+        connection: &mut SqliteConnection,
+        program_id: &str,
+    ) -> Result<Option<ResolvedOverviewScopes>> {
+        let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM learning_programs WHERE id=?")
+            .bind(program_id)
+            .fetch_optional(&mut *connection)
+            .await?;
+        if exists.is_none() {
+            return Err(AppError::NotFound("Learning program not found".into()));
+        }
+        if !Self::missing_outcomes_in(connection, program_id)
+            .await?
+            .is_empty()
+        {
+            return Ok(None);
+        }
+        let facts = quiz_blueprints::course_facts_in(connection, program_id).await?;
+        if facts
+            .lessons
+            .iter()
+            .any(|lesson| lesson.prepared && lesson.outcome_id.is_none())
+        {
+            return Ok(None);
+        }
+        let settings = quiz_blueprints::settings_in(connection, program_id).await?;
+        let mut modules = Vec::with_capacity(facts.modules.len());
+        for module in &facts.modules {
+            let mut lessons = Vec::new();
+            for lesson in facts.lessons.iter().filter(|l| l.module_id == module.id) {
+                let scope = LearningQuizScopeDto {
+                    kind: LearningQuizScopeKind::Lesson,
+                    id: Some(lesson.id.clone()),
+                };
+                let (ok, resolved) = quiz_blueprints::blueprint_state_with(
+                    connection, program_id, &scope, &facts, &settings,
+                )
+                .await?;
+                if !ok {
+                    return Ok(None);
+                }
+                lessons.push(ResolvedLessonScope {
+                    id: lesson.id.clone(),
+                    title: lesson.title.clone(),
+                    scope: resolved,
+                });
+            }
+            let module_scope = LearningQuizScopeDto {
+                kind: LearningQuizScopeKind::Module,
+                id: Some(module.id.clone()),
+            };
+            let (ok, module_resolved) = quiz_blueprints::blueprint_state_with(
+                connection,
+                program_id,
+                &module_scope,
+                &facts,
+                &settings,
+            )
+            .await?;
+            if !ok {
+                return Ok(None);
+            }
+            modules.push(ResolvedModuleScope {
+                id: module.id.clone(),
+                title: module.title.clone(),
+                lessons,
+                scope: module_resolved,
+            });
+        }
+        let exam_scope = LearningQuizScopeDto {
+            kind: LearningQuizScopeKind::Course,
+            id: None,
+        };
+        let (ok, exam) = quiz_blueprints::blueprint_state_with(
+            connection,
+            program_id,
+            &exam_scope,
+            &facts,
+            &settings,
+        )
+        .await?;
+        if !ok {
+            return Ok(None);
+        }
+        Ok(Some(ResolvedOverviewScopes {
+            facts,
+            settings,
+            modules,
+            exam,
+        }))
+    }
+
+    async fn assemble_overview_in(
+        connection: &mut SqliteConnection,
+        program_id: &str,
+        resolved: ResolvedOverviewScopes,
+    ) -> Result<LearningQuizOverviewDto> {
+        let bank = Box::pin(Self::bank_in(connection, program_id)).await?;
+        let exposed = Self::exposed_in(connection, program_id).await?;
+        let mut modules = Vec::with_capacity(resolved.modules.len());
+        let mut quizzes_passed = 0;
+        let mut quizzes_total = 0;
+        for module in resolved.modules {
+            let mut lessons = Vec::with_capacity(module.lessons.len());
+            for lesson in module.lessons {
+                let quiz = Box::pin(Self::quiz_status_in(
+                    connection,
+                    program_id,
+                    LearningQuizScopeDto {
+                        kind: LearningQuizScopeKind::Lesson,
+                        id: Some(lesson.id.clone()),
+                    },
+                    format!("Lesson quiz: {}", lesson.title),
+                    lesson.scope,
+                    &bank,
+                    &exposed,
+                ))
+                .await?;
+                quizzes_total += 1;
+                if quiz.verdict == LearningQuizVerdict::Passed {
+                    quizzes_passed += 1;
+                }
+                lessons.push(LearningLessonQuizDto {
+                    lesson_id: lesson.id,
+                    quiz,
+                });
+            }
+            let test = Box::pin(Self::quiz_status_in(
+                connection,
+                program_id,
+                LearningQuizScopeDto {
+                    kind: LearningQuizScopeKind::Module,
+                    id: Some(module.id.clone()),
+                },
+                format!("Module test: {}", module.title),
+                module.scope,
+                &bank,
+                &exposed,
+            ))
+            .await?;
+            modules.push(LearningModuleQuizzesDto {
+                module_id: module.id,
+                test,
+                lessons,
+            });
+        }
+        let exam = Box::pin(Self::quiz_status_in(
+            connection,
+            program_id,
+            LearningQuizScopeDto {
+                kind: LearningQuizScopeKind::Course,
+                id: None,
+            },
+            format!("Course exam: {}", resolved.facts.program_title),
+            resolved.exam,
+            &bank,
+            &exposed,
+        ))
+        .await?;
+        let outcomes = Self::outcomes_in(connection, program_id).await?;
+        let evidence = Self::evidence_in(connection, program_id).await?;
+        let follow_ups = Self::follow_ups_in(connection, program_id).await?;
+        Ok(LearningQuizOverviewDto {
+            program_id: program_id.into(),
+            settings: resolved.settings,
+            exam,
+            modules,
+            quizzes_passed,
+            quizzes_total,
+            outcomes,
+            evidence,
+            follow_ups,
+        })
+    }
+
     pub async fn overview(&self, program_id: &str) -> Result<LearningQuizOverviewDto> {
         uuid(program_id, "program")?;
+        let mut read = self.db.begin_read().await?;
+        if let Some(resolved) = Self::try_read_only_scopes(&mut read, program_id).await? {
+            let overview = Self::assemble_overview_in(&mut read, program_id, resolved).await?;
+            read.commit().await?;
+            return Ok(overview);
+        }
+        read.commit().await?;
+
         let mut tx = self.db.begin_write().await?;
         let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM learning_programs WHERE id=?")
             .bind(program_id)
@@ -219,84 +420,70 @@ impl LearningAssessmentRepository {
                 .await?;
         }
         let settings = quiz_blueprints::settings_in(&mut tx, program_id).await?;
-        let bank = Box::pin(Self::bank_in(&mut tx, program_id)).await?;
-        let exposed = Self::exposed_in(&mut tx, program_id).await?;
         let facts = quiz_blueprints::course_facts_in(&mut tx, program_id).await?;
-        let mut modules = Vec::new();
-        let mut quizzes_passed = 0;
-        let mut quizzes_total = 0;
+        let mut modules = Vec::with_capacity(facts.modules.len());
         for module in &facts.modules {
             let mut lessons = Vec::new();
             for lesson in facts.lessons.iter().filter(|l| l.module_id == module.id) {
-                let quiz = Box::pin(Self::quiz_status_in(
+                let resolved = quiz_blueprints::ensure_blueprint_with(
                     &mut tx,
                     program_id,
-                    LearningQuizScopeDto {
+                    &LearningQuizScopeDto {
                         kind: LearningQuizScopeKind::Lesson,
                         id: Some(lesson.id.clone()),
                     },
-                    format!("Lesson quiz: {}", lesson.title),
-                    (&facts, &settings),
-                    &bank,
-                    &exposed,
-                ))
+                    &facts,
+                    &settings,
+                )
                 .await?;
-                quizzes_total += 1;
-                if quiz.verdict == LearningQuizVerdict::Passed {
-                    quizzes_passed += 1;
-                }
-                lessons.push(LearningLessonQuizDto {
-                    lesson_id: lesson.id.clone(),
-                    quiz,
+                lessons.push(ResolvedLessonScope {
+                    id: lesson.id.clone(),
+                    title: lesson.title.clone(),
+                    scope: resolved,
                 });
             }
-            let test = Box::pin(Self::quiz_status_in(
+            let module_resolved = quiz_blueprints::ensure_blueprint_with(
                 &mut tx,
                 program_id,
-                LearningQuizScopeDto {
+                &LearningQuizScopeDto {
                     kind: LearningQuizScopeKind::Module,
                     id: Some(module.id.clone()),
                 },
-                format!("Module test: {}", module.title),
-                (&facts, &settings),
-                &bank,
-                &exposed,
-            ))
+                &facts,
+                &settings,
+            )
             .await?;
-            modules.push(LearningModuleQuizzesDto {
-                module_id: module.id.clone(),
-                test,
+            modules.push(ResolvedModuleScope {
+                id: module.id.clone(),
+                title: module.title.clone(),
                 lessons,
+                scope: module_resolved,
             });
         }
-        let exam = Box::pin(Self::quiz_status_in(
+        let exam = quiz_blueprints::ensure_blueprint_with(
             &mut tx,
             program_id,
-            LearningQuizScopeDto {
+            &LearningQuizScopeDto {
                 kind: LearningQuizScopeKind::Course,
                 id: None,
             },
-            format!("Course exam: {}", facts.program_title),
-            (&facts, &settings),
-            &bank,
-            &exposed,
-        ))
+            &facts,
+            &settings,
+        )
         .await?;
-        let outcomes = Self::outcomes_in(&mut tx, program_id).await?;
-        let evidence = Self::evidence_in(&mut tx, program_id).await?;
-        let follow_ups = Self::follow_ups_in(&mut tx, program_id).await?;
+        let overview = Self::assemble_overview_in(
+            &mut tx,
+            program_id,
+            ResolvedOverviewScopes {
+                facts,
+                settings,
+                modules,
+                exam,
+            },
+        )
+        .await?;
         tx.commit().await?;
-        Ok(LearningQuizOverviewDto {
-            program_id: program_id.into(),
-            settings,
-            exam,
-            modules,
-            quizzes_passed,
-            quizzes_total,
-            outcomes,
-            evidence,
-            follow_ups,
-        })
+        Ok(overview)
     }
 
     pub async fn update_settings(

@@ -87,16 +87,40 @@ export type BulkActionEligibility = {
   resettableIds: string[];
 };
 
+export type OtherCourseJobRow = {
+  job: PreparationJobWithRank;
+  label: string;
+  detail: string;
+  lessonTitle: string | null;
+};
+
 export type PreparationControlModel = {
   rows: LessonPreparationRow[];
   modules: ModulePreparationGroup[];
   counts: PreparationStatusCounts;
   queue: PreparationJobWithRank[];
+  otherActiveJobs: OtherCourseJobRow[];
   globalPausableJobs: PreparationJobWithRank[];
   globalResumableJobs: PreparationJobWithRank[];
   globalRetryableJobs: PreparationJobWithRank[];
   globalNotStartedIds: string[];
 };
+
+function otherJobLabel(
+  job: PreparationJobWithRank,
+  lessonTitle: string | null,
+): string {
+  switch (job.kind) {
+    case 'quiz_bank':
+      return lessonTitle ? `Quiz questions · ${lessonTitle}` : 'Quiz questions';
+    case 'course_plan':
+      return 'Planning topics';
+    case 'quiz_grading':
+      return lessonTitle ? `Grading quiz · ${lessonTitle}` : 'Grading quiz';
+    default:
+      return job.kind.replace(/_/g, ' ');
+  }
+}
 
 function compareQueueJobs(a: PreparationJobWithRank, b: PreparationJobWithRank): number {
   const rankA = a.rank ?? Number.POSITIVE_INFINITY;
@@ -296,14 +320,41 @@ export function buildPreparationControlModel(
     });
   });
 
+  const lessonTitles = new Map<string, string>();
+  for (const module of program.modules) {
+    for (const lesson of module.lessons) {
+      lessonTitles.set(lesson.id, lesson.title);
+    }
+  }
+  const otherActiveJobs: OtherCourseJobRow[] = planJobs
+    .filter(
+      (job): job is PreparationJobWithRank =>
+        !job.endedByUpdate
+        && job.kind !== 'lesson_preparation'
+        && (job.status === 'running' || job.status === 'pending'),
+    )
+    .sort(compareQueueJobs)
+    .map((job) => {
+      const lessonId = job.lessonIds?.[0];
+      const lessonTitle = lessonId ? (lessonTitles.get(lessonId) ?? null) : null;
+      return {
+        job,
+        label: otherJobLabel(job, lessonTitle),
+        detail: job.progressMessage || (job.status === 'running' ? 'Running…' : 'Queued'),
+        lessonTitle,
+      };
+    });
+
   return {
     rows,
     modules,
     counts,
     queue,
-    globalPausableJobs: deduplicateJobs(
-      rows.filter((row) => row.status === 'running' || row.status === 'queued').map((row) => row.job),
-    ),
+    otherActiveJobs,
+    globalPausableJobs: deduplicateJobs([
+      ...rows.filter((row) => row.status === 'running' || row.status === 'queued').map((row) => row.job),
+      ...otherActiveJobs.map((item) => item.job),
+    ]),
     globalResumableJobs: deduplicateJobs(
       rows.filter((row) => row.status === 'paused').map((row) => row.job),
     ),

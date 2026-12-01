@@ -17,9 +17,9 @@ const shown = (score: number) => percent(score).replace('\u00a0', ' ');
 
 vi.mock('@/components/TiptapEditor', () => ({ TiptapViewer: ({ content }: { content: string }) => <div>{content}</div> }));
 
-const api = vi.hoisted(() => ({ overview: vi.fn(), start: vi.fn(), prepare: vi.fn(), plan: vi.fn() }));
+const api = vi.hoisted(() => ({ overview: vi.fn(), start: vi.fn(), prepare: vi.fn(), plan: vi.fn(), cancelJob: vi.fn() }));
 vi.mock('@/lib/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/api')>()), default: {
-  getLearningQuizOverview: api.overview, startLearningQuiz: api.start, prepareLearningQuizBank: api.prepare, getLearningPlan: api.plan,
+  getLearningQuizOverview: api.overview, startLearningQuiz: api.start, prepareLearningQuizBank: api.prepare, getLearningPlan: api.plan, cancelLearningGenerationJob: api.cancelJob,
 } }));
 
 const ok = <T,>(data: T) => ({ ok: true as const, data });
@@ -171,6 +171,20 @@ describe('lesson quiz callout', () => {
     wrap(<LessonQuizCallout program={program} lesson={enzyme} onOpenForm={vi.fn()} onViewResult={vi.fn()} />);
     expect(await screen.findByText('Preparing questions… step 2 of 3 (writing short answers)')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Preparing…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  });
+
+  it('cancels a preparing quiz bank job from its Cancel button', async () => {
+    const user = userEvent.setup();
+    api.overview.mockResolvedValue(ok(withLesson({ bankStatus: 'preparing', preparingJobId: 'job-1' })));
+    api.plan.mockResolvedValue(ok({ programId: 'program-1', programRevision: 7, jobs: [{ id: 'job-1', status: 'running', progressCompleted: 0, progressTotal: 1, progressMessage: 'writing' }] }));
+    api.cancelJob.mockResolvedValue(ok({ id: 'job-1', status: 'cancelled' }));
+    wrap(<LessonQuizCallout program={program} lesson={enzyme} onOpenForm={vi.fn()} onViewResult={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(api.cancelJob).toHaveBeenCalledWith(expect.objectContaining({
+      programId: 'program-1',
+      jobId: 'job-1',
+    }));
   });
 
   // Guard: the status the backend derives from the quiz job already drives this.

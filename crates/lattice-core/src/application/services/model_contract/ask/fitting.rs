@@ -202,6 +202,36 @@ fn value_matches_schema_type(value: &Value, expected: &str) -> bool {
     }
 }
 
+fn json_type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Object(_) => "object",
+        Value::Array(_) => "array",
+        Value::String(_) => "string",
+        Value::Bool(_) => "boolean",
+        Value::Number(n) if n.as_i64().is_some() || n.as_u64().is_some() => "integer",
+        Value::Number(_) => "number",
+        Value::Null => "null",
+    }
+}
+
+fn format_enum_sample(allowed: &[Value]) -> String {
+    if allowed.len() <= 8 {
+        return allowed
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
+    let head = allowed
+        .iter()
+        .take(3)
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let tail = allowed.last().map(Value::to_string).unwrap_or_default();
+    format!("{head}, ... ({} allowed), {tail}", allowed.len())
+}
+
 fn collect_schema_mismatches(
     value: &Value,
     schema: &Value,
@@ -216,13 +246,51 @@ fn collect_schema_mismatches(
         .or_else(|| schema_obj.get("anyOf"))
         .and_then(Value::as_array)
     {
-        let matched = branches.iter().any(|branch| {
+        let mut branch_probes: Vec<(Vec<String>, Option<String>)> =
+            Vec::with_capacity(branches.len());
+        for branch in branches {
             let mut probe = Vec::new();
             collect_schema_mismatches(value, branch, path, &mut probe);
-            probe.is_empty()
-        });
-        if !matched {
+            if probe.is_empty() {
+                return;
+            }
+            let kind = branch
+                .get("properties")
+                .and_then(|props| props.get("kind"))
+                .and_then(|kind| kind.get("enum"))
+                .and_then(Value::as_array)
+                .and_then(|items| items.first())
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            branch_probes.push((probe, kind));
+        }
+        let value_kind = value
+            .as_object()
+            .and_then(|object| object.get("kind"))
+            .and_then(Value::as_str);
+        if let Some(value_kind) = value_kind {
+            if let Some((probe, _)) = branch_probes
+                .iter()
+                .find(|(_, branch_kind)| branch_kind.as_deref() == Some(value_kind))
+            {
+                mismatches.extend(probe.iter().cloned());
+                return;
+            }
+        }
+        let allowed_kinds: Vec<&str> = branch_probes
+            .iter()
+            .filter_map(|(_, kind)| kind.as_deref())
+            .collect();
+        if !allowed_kinds.is_empty() {
+            mismatches.push(format!(
+                "{path}: does not match any allowed schema variant (allowed kind: {})",
+                allowed_kinds.join(", ")
+            ));
+        } else {
             mismatches.push(format!("{path}: does not match any allowed schema variant"));
+        }
+        if let Some((closest, _)) = branch_probes.iter().min_by_key(|(probe, _)| probe.len()) {
+            mismatches.extend(closest.iter().cloned());
         }
         return;
     }
@@ -236,13 +304,19 @@ fn collect_schema_mismatches(
             _ => true,
         };
         if !type_ok {
-            mismatches.push(format!("{path}: expected {expected_type}"));
+            mismatches.push(format!(
+                "{path}: expected {expected_type}, got {}",
+                json_type_name(value)
+            ));
             return;
         }
     }
     if let Some(allowed) = schema_obj.get("enum").and_then(Value::as_array) {
         if !allowed.iter().any(|candidate| candidate == value) {
-            mismatches.push(format!("{path}: value is not in allowed enum"));
+            mismatches.push(format!(
+                "{path}: value {value} is not in allowed enum [{}]",
+                format_enum_sample(allowed)
+            ));
             return;
         }
     }
@@ -334,29 +408,34 @@ pub(super) fn describe_schema_mismatches(text: &str, schema: &Value) -> Vec<Stri
 }
 
 /// Formats `told` with any structural mismatches found in `sent.text` and,
-/// when `include_schema` is true, the compacted JSON schema. Context-window
-/// fitting is handled by [`correction_for`] via [`fits`], never by a hardcoded
-/// byte cap.
-fn not_read_correction(sent: &Sent, told: &str, include_schema: bool) -> Option<String> {
-    if told != NOT_READ {
+/// when `include_schema && told == NOT_READ`, the compacted JSON schema.
+/// Context-window fitting is handled by [`correction_for`] via [`fits`], never
+/// by a hardcoded byte cap.
+fn not_read_correction(
+    sent: &Sent,
+    told: &str,
+    mismatches: &[String],
+    include_schema: bool,
+) -> Option<String> {
+    let is_not_read = told == NOT_READ;
+    if !is_not_read && mismatches.is_empty() {
         return None;
     }
     let schema = sent.request.schema.as_ref()?;
-    let mismatches = describe_schema_mismatches(&sent.text, schema.as_json());
-    if !include_schema && mismatches.is_empty() {
+    if !(include_schema && is_not_read) && mismatches.is_empty() {
         return None;
     }
     let mut message = told.to_owned();
     if !mismatches.is_empty() {
         message.push_str("\nProblems with your previous answer:\n");
-        for issue in &mismatches {
+        for issue in mismatches {
             message.push_str("- ");
             message.push_str(issue);
             message.push('\n');
         }
         message.pop();
     }
-    if include_schema {
+    if include_schema && is_not_read {
         let mut compact = schema.as_json().clone();
         compact_schema_for_reminder(&mut compact);
         if let Ok(rendered) = serde_json::to_string(&compact) {
@@ -371,7 +450,22 @@ fn not_read_correction(sent: &Sent, told: &str, include_schema: bool) -> Option<
 
 /// The step that asks again after `sent`, quoting `told`; restated when the reply does not fit.
 pub(super) async fn correction_for(llm: &dyn LLMPort, sent: &Sent, told: &str) -> Option<Followup> {
-    if let Some(with_schema) = not_read_correction(sent, told, true) {
+    let mismatches = sent
+        .request
+        .schema
+        .as_ref()
+        .map(|schema| describe_schema_mismatches(&sent.text, schema.as_json()))
+        .unwrap_or_default();
+    if !mismatches.is_empty() {
+        let sample: Vec<&str> = mismatches.iter().take(5).map(String::as_str).collect();
+        tracing::info!(
+            target: "lattice::answers",
+            total = mismatches.len(),
+            issues = ?sample,
+            "Contract reply failed schema diagnostics"
+        );
+    }
+    if let Some(with_schema) = not_read_correction(sent, told, &mismatches, true) {
         let corrected = sent.request.corrected(&sent.text, &with_schema);
         if fits(llm, &corrected).await {
             return Some(Followup(corrected));
@@ -381,7 +475,7 @@ pub(super) async fn correction_for(llm: &dyn LLMPort, sent: &Sent, told: &str) -
             return Some(Followup(restated));
         }
     }
-    if let Some(with_mismatches) = not_read_correction(sent, told, false) {
+    if let Some(with_mismatches) = not_read_correction(sent, told, &mismatches, false) {
         let corrected = sent.request.corrected(&sent.text, &with_mismatches);
         if fits(llm, &corrected).await {
             return Some(Followup(corrected));

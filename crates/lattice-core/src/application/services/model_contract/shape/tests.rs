@@ -2775,3 +2775,96 @@ fn empty_change_and_cite_constrain_to_empty_arrays_under_counts_only() {
         }
     });
 }
+
+#[derive(Debug, PartialEq)]
+struct NestedGroup {
+    cites: Vec<Picked<Sheet>>,
+    fallback_used: bool,
+}
+
+#[derive(Debug, PartialEq)]
+struct NestedItem {
+    inner: NestedGroup,
+}
+
+#[derive(Debug, PartialEq)]
+struct NestedRoot {
+    nested: Vec<NestedItem>,
+}
+
+impl Authored for NestedGroup {
+    fn form() -> Form {
+        Form::new().cite_some::<Sheet>("cites")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        let cites = fields.cite::<Sheet>("cites");
+        let extra = fields.cite::<Sheet>("extra");
+        let recovered = cites.is_empty() && !extra.is_empty();
+        let cites = fields.require_some("cites", cites, extra)?;
+        Some(Self {
+            cites,
+            fallback_used: recovered,
+        })
+    }
+}
+
+impl Authored for NestedItem {
+    fn form() -> Form {
+        Form::new().group::<NestedGroup>("inner")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        Some(Self {
+            inner: fields.group("inner")?,
+        })
+    }
+}
+
+impl Authored for NestedRoot {
+    fn form() -> Form {
+        Form::new().list::<NestedItem>("nested")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        Some(Self {
+            nested: fields.list("nested")?,
+        })
+    }
+}
+
+#[test]
+fn nested_cite_some_and_require_some_report_path_and_recover() {
+    with_showing(2, 0, |showing| {
+        let empty = r#"{"nested":[{"inner":{"cites":[]}}]}"#;
+        let Settled::Unanswered(Why::Refused(msg)) =
+            <Whole<NestedRoot> as Single>::read(&written(empty, Ended::Complete), showing)
+        else {
+            panic!("expected Why::Refused");
+        };
+        assert!(
+            msg.contains(
+                "nested[0].inner.cites names none of the things shown: name at least one."
+            ),
+            "{msg}"
+        );
+        assert!(msg.contains("Use shown handles such as s1."), "{msg}");
+
+        let recovered = r#"{"nested":[{"inner":{"cites":[],"extra":["s2","s2","s1"]}}]}"#;
+        let Settled::Answered(root) =
+            <Whole<NestedRoot> as Single>::read(&written(recovered, Ended::Complete), showing)
+        else {
+            panic!("expected fallback recovery");
+        };
+        assert!(root.nested[0].inner.fallback_used);
+        assert_eq!(
+            root.nested[0]
+                .inner
+                .cites
+                .iter()
+                .map(|c| c.handle.written())
+                .collect::<Vec<_>>(),
+            vec!["s2", "s1"]
+        );
+    });
+}

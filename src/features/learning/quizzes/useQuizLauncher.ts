@@ -2,12 +2,23 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import {
+  learningPlanKey,
+  learningProgramKey,
+} from '@/features/learning/api/learningQueryKeys';
+import {
   EMPTY_PROGRAM_QUIZ_LAUNCHER,
   scopeKey,
   useQuizLauncherStore,
 } from '@/features/learning/quizzes/quizLauncherStore';
+import { learningQuizOverviewKey } from '@/features/learning/quizzes/quizKeys';
 import { usePrepareQuizBank, useStartQuiz } from '@/features/learning/quizzes/useQuizzes';
-import type { LearningQuizMode, LearningQuizStatusDto } from '@/lib/bindings';
+import { isConflict } from '@/lib/api';
+import type {
+  LearningPlanDto,
+  LearningQuizMode,
+  LearningQuizStatusDto,
+} from '@/lib/bindings';
+import { unwrapApiResult as unwrap } from '@/types/api/result';
 
 export { scopeKey };
 
@@ -75,6 +86,45 @@ export function useQuizLauncher(programId: string, onOpen: (formId: string) => v
   const prepareAll = (statuses: LearningQuizStatusDto[]) =>
     runPrepareAll(programId, statuses, api, client);
 
+  const cancelBank = (status: LearningQuizStatusDto) =>
+    runScope(programId, status, async () => {
+      const jobId = status.preparingJobId;
+      if (!jobId) return;
+      const key = `cancel:${scopeKey(status.scope)}:${jobId}`;
+      const cachedRevision =
+        client.getQueryData<LearningPlanDto>(learningPlanKey(programId))?.programRevision
+        ?? 0;
+      try {
+        unwrap(
+          await api.cancelLearningGenerationJob({
+            operationId: takeOperationId(programId, key),
+            programId,
+            jobId,
+            expectedRevision: cachedRevision,
+          }),
+        );
+      } catch (error) {
+        if (!isConflict(error)) throw error;
+        const fresh = unwrap(await api.getLearningPlan(programId));
+        client.setQueryData(learningPlanKey(programId), fresh);
+        unwrap(
+          await api.cancelLearningGenerationJob({
+            operationId: takeOperationId(programId, `${key}:retry`),
+            programId,
+            jobId,
+            expectedRevision: fresh.programRevision,
+          }),
+        );
+        clearOperationId(programId, `${key}:retry`);
+      }
+      clearOperationId(programId, key);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: learningQuizOverviewKey(programId) }),
+        client.invalidateQueries({ queryKey: learningPlanKey(programId) }),
+        client.invalidateQueries({ queryKey: learningProgramKey(programId) }),
+      ]);
+    });
+
   const retakeOf = (status: LearningQuizStatusDto) => status.latest?.formId ?? status.best?.formId ?? null;
 
   return {
@@ -82,6 +132,7 @@ export function useQuizLauncher(programId: string, onOpen: (formId: string) => v
     startFresh,
     prepareBank,
     prepareAll,
+    cancelBank,
     preparingAll: state.preparingAll,
     retake: (status: LearningQuizStatusDto, mode: LearningQuizMode = 'graded') => begin(status, mode, retakeOf(status)),
     resume: (status: LearningQuizStatusDto) => { if (status.activeFormId) onOpen(status.activeFormId); },

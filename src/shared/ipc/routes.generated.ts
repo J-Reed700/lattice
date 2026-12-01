@@ -466,6 +466,7 @@ export const COMMAND_PLUGINS = {
   truncate_conversation_after: 'conversation',
   unbookmark_conversation_message: 'conversation',
   undo_learning_course_plan_entry: 'learning',
+  unload_local_model: 'model',
   update_conversation_space: 'conversation',
   update_daily_note_content: 'dailynotes',
   update_journal: 'conversation',

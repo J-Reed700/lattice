@@ -171,6 +171,59 @@ pub async fn ensure_blueprint_in(
     ensure_blueprint_with(tx, program_id, scope, &facts, &settings).await
 }
 
+enum BlueprintProbe {
+    NotApplicable,
+    Matches(BlueprintRef, DesiredBlueprint),
+    NeedsWrite {
+        latest: Option<BlueprintRef>,
+        desired: DesiredBlueprint,
+    },
+}
+
+async fn probe_blueprint_in(
+    connection: &mut SqliteConnection,
+    program_id: &str,
+    scope: &LearningQuizScopeDto,
+    facts: &CourseFacts,
+    settings: &LearningQuizSettingsDto,
+) -> Result<BlueprintProbe> {
+    let Some(desired) = blueprint_for(scope, facts, settings) else {
+        return Ok(BlueprintProbe::NotApplicable);
+    };
+    let latest = latest_blueprint_in(connection, program_id, scope).await?;
+    if let Some(latest_ref) = &latest {
+        let row = repository::stored_blueprint_in(connection, &latest_ref.id, latest_ref.revision)
+            .await?;
+        let slots =
+            repository::stored_slots_in(connection, &latest_ref.id, latest_ref.revision).await?;
+        if row.title == desired.title
+            && (row.passing_score - desired.passing_score).abs() < 1e-9
+            && row.expected_minutes == i64::from(desired.expected_minutes)
+            && slots == slot_rows(&desired)
+        {
+            return Ok(BlueprintProbe::Matches(latest_ref.clone(), desired));
+        }
+    }
+    Ok(BlueprintProbe::NeedsWrite { latest, desired })
+}
+
+/// Checks read-only whether `scope`'s stored blueprint matches `desired`:
+/// `Ok((true, resolved))` when nothing needs writing, or
+/// `Ok((false, _))` when a blueprint row must be inserted or updated.
+pub async fn blueprint_state_with(
+    connection: &mut SqliteConnection,
+    program_id: &str,
+    scope: &LearningQuizScopeDto,
+    facts: &CourseFacts,
+    settings: &LearningQuizSettingsDto,
+) -> Result<(bool, Option<(BlueprintRef, DesiredBlueprint)>)> {
+    match probe_blueprint_in(connection, program_id, scope, facts, settings).await? {
+        BlueprintProbe::NotApplicable => Ok((true, None)),
+        BlueprintProbe::Matches(latest, desired) => Ok((true, Some((latest, desired)))),
+        BlueprintProbe::NeedsWrite { .. } => Ok((false, None)),
+    }
+}
+
 /// [`ensure_blueprint_in`] with the course already read, for callers that
 /// derive many scopes at once.
 pub async fn ensure_blueprint_with(
@@ -180,22 +233,12 @@ pub async fn ensure_blueprint_with(
     facts: &CourseFacts,
     settings: &LearningQuizSettingsDto,
 ) -> Result<Option<(BlueprintRef, DesiredBlueprint)>> {
-    let Some(desired) = blueprint_for(scope, facts, settings) else {
-        return Ok(None);
+    let (latest, desired) = match probe_blueprint_in(tx, program_id, scope, facts, settings).await?
+    {
+        BlueprintProbe::NotApplicable => return Ok(None),
+        BlueprintProbe::Matches(latest, desired) => return Ok(Some((latest, desired))),
+        BlueprintProbe::NeedsWrite { latest, desired } => (latest, desired),
     };
-    let latest = latest_blueprint_in(tx, program_id, scope).await?;
-    if let Some(latest) = &latest {
-        let row = repository::stored_blueprint_in(tx, &latest.id, latest.revision).await?;
-        let slots = repository::stored_slots_in(tx, &latest.id, latest.revision).await?;
-        let wanted = slot_rows(&desired);
-        if row.title == desired.title
-            && (row.passing_score - desired.passing_score).abs() < 1e-9
-            && row.expected_minutes == i64::from(desired.expected_minutes)
-            && slots == wanted
-        {
-            return Ok(Some((latest.clone(), desired)));
-        }
-    }
     let (id, revision, predecessor) = match &latest {
         Some(latest) => (
             latest.id.clone(),

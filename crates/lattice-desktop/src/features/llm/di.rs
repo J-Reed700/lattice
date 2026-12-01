@@ -290,6 +290,11 @@ impl Container {
         self.llm_instances.snapshot()
     }
 
+    /// Manually offload every idle loaded instance of local `model_id`.
+    pub(crate) fn unload_local_model(&self, model_id: &str) -> Result<bool> {
+        self.llm_instances.unload_local_model(model_id)
+    }
+
     /// The last learning work refused because the Learning model's window
     /// was too small, while that model has not covered the window since.
     pub(crate) fn learning_shortfall(&self) -> Option<LearningShortfall> {

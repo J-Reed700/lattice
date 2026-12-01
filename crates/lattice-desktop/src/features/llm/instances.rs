@@ -17,7 +17,7 @@ use crate::features::llm::engine::factory::{CreatedLlm, LocalServerOptions, Serv
 use crate::features::llm::engine::sidecar_manager::{resident_bytes_of, Admission, SidecarConfig};
 use crate::features::llm::engine::GenerationConfig;
 use crate::features::llm::loading::LocalModel;
-use crate::infrastructure::ml::instance_pool::{Alive, InstancePool, Lease, Loaded};
+use crate::infrastructure::ml::instance_pool::{Alive, InstancePool, Lease, Loaded, UnloadOutcome};
 use lattice_core::domain::models::fit::ServerBuffers;
 
 mod admission;
@@ -523,6 +523,44 @@ impl LlmInstances {
             "model.invalidated"
         );
         matched
+    }
+
+    /// Manually offload every idle loaded instance of local `model_id` so its
+    /// sidecar stops and RAM returns immediately. Returns `Ok(true)` if at
+    /// least one instance was unloaded, `Ok(false)` if none was loaded, or an
+    /// error naming active holders if any instance is currently in use.
+    pub(crate) fn unload_local_model(&self, model_id: &str) -> Result<bool> {
+        let is_target = |key: &ModelKey| matches!(&key.model, ModelRef::Local { model_id: id } if id == model_id);
+        match self.pool.unload_idle(is_target) {
+            UnloadOutcome::Unloaded(entries) => {
+                {
+                    let mut last = self
+                        .last_default
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if last.as_ref().is_some_and(is_target) {
+                        *last = None;
+                    }
+                }
+                tracing::info!(model_id, instances = entries.len(), "model.unloaded");
+                self.moved();
+                Ok(true)
+            }
+            UnloadOutcome::NotLoaded => Ok(false),
+            UnloadOutcome::Busy(holders) => {
+                let mut labels = Vec::new();
+                for holder in holders {
+                    let label = holder.label();
+                    if !labels.contains(&label) {
+                        labels.push(label);
+                    }
+                }
+                Err(AppError::InvalidState(format!(
+                    "Cannot offload this model while it is in use ({}).",
+                    labels.join(", ")
+                )))
+            }
+        }
     }
 
     /// Every model loaded now, with who holds it.

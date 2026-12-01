@@ -16,7 +16,7 @@ use crate::features::model_management::commands_extra::{
     clear_active_utility_model_impl, delete_downloaded_model_and_file_impl,
     get_active_chat_model_typed, get_active_embedding_model_typed, get_models_with_metadata_typed,
     is_model_already_downloaded_impl, set_active_chat_model_impl, set_active_embedding_model_impl,
-    set_active_utility_model_impl, warm_up_active_chat_model_impl,
+    set_active_utility_model_impl, unload_local_model_impl, warm_up_active_chat_model_impl,
     warm_up_active_utility_model_impl, warm_up_learning_model_impl, LearningWindowShortfallDto,
     LoadedModelDto,
 };
@@ -326,6 +326,18 @@ pub async fn warm_up_learning_model(container: State<'_, Container>) -> Result<(
     warm_up_learning_model_impl(container.inner())
         .await
         .map_err(warm_up_api_error)
+}
+
+/// Offload every idle loaded instance of a local model to reclaim memory.
+#[tauri::command]
+#[specta::specta]
+pub async fn unload_local_model(
+    model_id: String,
+    container: State<'_, Container>,
+) -> Result<bool, ApiError> {
+    unload_local_model_impl(container.inner(), &model_id)
+        .await
+        .map_err(ApiError::from)
 }
 
 /// The models loaded right now, with who holds each.

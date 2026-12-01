@@ -116,7 +116,9 @@ export function LessonPreparationControlCenter({
     [model.rows, activeSelectedIds],
   );
 
-  const hasRunningJobs = model.counts.running > 0;
+  const hasRunningJobs =
+    model.counts.running > 0
+    || model.otherActiveJobs.some((item) => item.job.status === 'running');
   useEffect(() => {
     if (!open || !hasRunningJobs) return;
     setNow(Date.now());
@@ -679,6 +681,51 @@ export function LessonPreparationControlCenter({
           )}
 
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            {model.otherActiveJobs.length > 0 && (
+              <section
+                aria-label="Other active course jobs"
+                className="mb-4 rounded-xl border border-border-default bg-surface p-3.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-[.08em] text-text-secondary">
+                    Other active course jobs ({model.otherActiveJobs.length})
+                  </h3>
+                </div>
+                <ul className="mt-2.5 divide-y divide-border-subtle">
+                  {model.otherActiveJobs.map((item) => (
+                    <li key={item.job.id} className="flex flex-wrap items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-xs font-medium text-text-primary">{item.label}</span>
+                          <span className="rounded-full border border-border-subtle bg-bg px-2 py-0.5 text-[10px] font-medium capitalize text-text-secondary">
+                            {item.job.status === 'running' ? 'Running' : 'Queued'}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-xs text-text-muted">{item.detail}</p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={isMutating}
+                        aria-label={`Pause ${item.label}`}
+                        onClick={() =>
+                          void runBatchJobAction(
+                            `Pausing ${item.label}`,
+                            [item.job],
+                            cancelJob.mutateAsync,
+                          )
+                        }
+                      >
+                        <CirclePause size={13} aria-hidden="true" />
+                        Pause
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
             {moduleSections.length === 0 ? (
               <div className="rounded-xl border border-dashed border-border bg-bg p-8 text-center">
                 <p className="text-sm font-medium text-text-primary">No matching lessons</p>
