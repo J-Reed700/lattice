@@ -1,4 +1,4 @@
-use super::shape::{ModelShape, MICRO_BATCH_TOKENS};
+use super::shape::{ModelShape, DEFAULT_SERVER_SLOTS, MICRO_BATCH_TOKENS};
 
 /// What llama.cpp keeps free on each device when it fits a model by itself (`--fit-target`).
 pub const FIT_TARGET_BYTES: u64 = 1024 * 1024 * 1024;
@@ -108,7 +108,14 @@ pub fn footprint(
     Footprint {
         weights: gpu_weight_bytes,
         cache: shape
-            .and_then(|shape| shape.kv_cache_bytes(window, buffers.kv_cache_quantization))
+            .and_then(|shape| {
+                shape.kv_cache_bytes_for(
+                    window,
+                    buffers.kv_cache_quantization,
+                    buffers.slots.unwrap_or(DEFAULT_SERVER_SLOTS),
+                    buffers.micro_batch,
+                )
+            })
             .unwrap_or(0),
         state,
         checkpoints,

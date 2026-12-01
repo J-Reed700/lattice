@@ -1,5 +1,6 @@
 //! GPU detection and capabilities.
 
+use lattice_core::domain::models::fit::AcceleratorKind;
 use lattice_core::shared::process::BoundCommand;
 use serde::{Deserialize, Serialize};
 use sysinfo::{Components, System};
@@ -35,12 +36,28 @@ impl GPUVendor {
     pub fn is_accelerated(&self) -> bool {
         !matches!(self, GPUVendor::Unknown)
     }
+}
 
-    /// Whether the GPU draws on system RAM (Apple's unified memory, Intel's
-    /// integrated graphics), so a KV cache it allocates is RAM the rest of
-    /// the machine loses. A discrete card's cache lives in its own VRAM.
-    pub fn shares_system_memory(&self) -> bool {
-        matches!(self, GPUVendor::Apple | GPUVendor::Intel)
+/// Whether a GPU of `vendor` named `name` runs from system RAM, told by its
+/// name since neither `--list-devices` nor the OS heuristics give a type.
+/// Intel and AMD ship both integrated parts and discrete cards, so only a
+/// name known to be a card counts as one; an unrecognised name is treated as
+/// integrated, the conservative reading (its cache is RAM the machine loses).
+/// Nvidia has no integrated desktop parts; Apple is unified, not "integrated".
+pub(super) fn is_integrated_gpu(vendor: GPUVendor, name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let named = |models: &[&str]| models.iter().any(|model| name.contains(model));
+    match vendor {
+        GPUVendor::Intel => !named(&[
+            "arc(tm) a",
+            "arc a",
+            "arc(tm) b5",
+            "arc b5",
+            "arc(tm) pro",
+            "arc pro",
+        ]),
+        GPUVendor::AMD => !named(&[" rx ", "(tm) rx", "radeon pro", "firepro"]),
+        _ => false,
     }
 }
 
@@ -64,6 +81,24 @@ pub struct GPUInfo {
 
     /// Compute capability or architecture version
     pub compute_capability: Option<String>,
+}
+
+impl GPUInfo {
+    /// Where this GPU's memory lives: the one classification every memory
+    /// estimate shares (see [`AcceleratorKind::classify`]).
+    pub fn accelerator_kind(&self) -> AcceleratorKind {
+        AcceleratorKind::classify(
+            self.vendor == GPUVendor::Apple,
+            is_integrated_gpu(self.vendor, &self.name),
+        )
+    }
+
+    /// Whether this is an accelerator with memory of its own, separate from
+    /// system RAM. False for Apple (unified), AMD/Intel integrated parts and
+    /// APUs, and when there is no accelerator at all.
+    pub fn has_dedicated_memory(&self) -> bool {
+        self.vendor.is_accelerated() && self.accelerator_kind().has_dedicated_memory()
+    }
 }
 
 /// Detect GPU information for the current system.
@@ -244,6 +279,57 @@ mod tests {
         assert_eq!(GPUVendor::AMD.backend_name(), "gpu");
         assert_eq!(GPUVendor::Intel.backend_name(), "gpu");
         assert_eq!(GPUVendor::Unknown.backend_name(), "cpu");
+    }
+
+    fn gpu(vendor: GPUVendor, name: &str) -> GPUInfo {
+        GPUInfo {
+            vendor,
+            name: name.to_string(),
+            vram_gb: None,
+            free_vram_gb: None,
+            compute_capability: None,
+        }
+    }
+
+    #[test]
+    fn only_a_gpu_with_memory_of_its_own_is_dedicated() {
+        for (vendor, name) in [
+            (GPUVendor::Nvidia, "NVIDIA GeForce RTX 4090"),
+            (GPUVendor::Nvidia, "NVIDIA GeForce RTX 4070 Laptop GPU"),
+            (GPUVendor::AMD, "AMD Radeon RX 7900 XTX"),
+            (GPUVendor::AMD, "AMD Radeon PRO W7900"),
+            (GPUVendor::Intel, "Intel(R) Arc(TM) A770 Graphics"),
+        ] {
+            let gpu = gpu(vendor, name);
+            assert_eq!(gpu.accelerator_kind(), AcceleratorKind::Dedicated, "{name}");
+            assert!(gpu.has_dedicated_memory(), "{name}");
+        }
+    }
+
+    #[test]
+    fn integrated_gpus_and_apus_share_system_memory() {
+        for (vendor, name) in [
+            (GPUVendor::AMD, "AMD Radeon(TM) Graphics"),
+            (GPUVendor::AMD, "AMD Radeon 780M Graphics"),
+            (GPUVendor::Intel, "Intel(R) Iris(R) Xe Graphics"),
+            (GPUVendor::Intel, "Intel(R) UHD Graphics 770"),
+        ] {
+            let gpu = gpu(vendor, name);
+            assert_eq!(
+                gpu.accelerator_kind(),
+                AcceleratorKind::Integrated,
+                "{name}"
+            );
+            assert!(!gpu.has_dedicated_memory(), "{name}");
+        }
+    }
+
+    #[test]
+    fn apple_is_unified_and_an_unknown_gpu_is_not_dedicated() {
+        let apple = gpu(GPUVendor::Apple, "Apple M3 Max GPU");
+        assert_eq!(apple.accelerator_kind(), AcceleratorKind::Unified);
+        assert!(!apple.has_dedicated_memory());
+        assert!(!gpu(GPUVendor::Unknown, "mystery").has_dedicated_memory());
     }
 
     #[tokio::test]

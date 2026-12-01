@@ -9,7 +9,7 @@ use lattice_core::application::ports::{AcceleratorProbe, ComputeType, GpuInfo};
 use tauri::AppHandle;
 use tokio::sync::OnceCell;
 
-use super::gpu::{map_vendor_from_name, GPUVendor};
+use super::gpu::{is_integrated_gpu, map_vendor_from_name, GPUVendor};
 
 /// Device enumeration loads each backend's runtime, so it is slower than
 /// `--version` but still bounded. Past this the answer is not worth waiting for
@@ -61,22 +61,9 @@ impl BackendDevice {
     }
 
     /// Whether this GPU runs from the system's RAM, told by its name since
-    /// `--list-devices` gives no type.
+    /// `--list-devices` gives no type (see [`is_integrated_gpu`]).
     pub fn is_integrated(&self) -> bool {
-        let name = self.name.to_ascii_lowercase();
-        let named = |models: &[&str]| models.iter().any(|model| name.contains(model));
-        match self.vendor() {
-            GPUVendor::Intel => !named(&[
-                "arc(tm) a",
-                "arc a",
-                "arc(tm) b5",
-                "arc b5",
-                "arc(tm) pro",
-                "arc pro",
-            ]),
-            GPUVendor::AMD => !named(&[" rx ", "(tm) rx", "radeon pro", "firepro"]),
-            _ => false,
-        }
+        is_integrated_gpu(self.vendor(), &self.name)
     }
 
     pub fn total_gb(&self) -> f64 {

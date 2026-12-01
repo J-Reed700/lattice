@@ -268,6 +268,15 @@ pub(super) fn gpu_bytes_where(
         .fold(0, u64::saturating_add)
 }
 
+/// Whether the GPU the servers offload to has memory of its own: the one
+/// definition shared with the memory hint ([`GPUInfo::has_dedicated_memory`]).
+pub(super) fn is_dedicated_gpu(capabilities: &SystemCapabilities) -> bool {
+    capabilities
+        .gpu
+        .as_ref()
+        .is_some_and(crate::features::llm::engine::system::GPUInfo::has_dedicated_memory)
+}
+
 /// Whether a server for `config` fits beside `servers`, by the memory hint's
 /// arithmetic ([`memory_hint`]). The embedding model is one of `servers`.
 ///
@@ -275,15 +284,6 @@ pub(super) fn gpu_bytes_where(
 /// starts, at the window the user chose; if it will not allocate, the start
 /// fails with llama-server's own error and these numbers beside it. A pooling
 /// server goes where its claim seats it (`LlmInstances::claim_gpu`).
-fn is_dedicated_gpu(capabilities: &SystemCapabilities) -> bool {
-    use crate::features::llm::engine::system::GPUVendor;
-
-    capabilities
-        .gpu
-        .as_ref()
-        .is_some_and(|gpu| gpu.vendor.is_accelerated() && gpu.vendor != GPUVendor::Apple)
-}
-
 pub(super) fn admission(
     servers: &[RunningServer],
     config: &SidecarConfig,

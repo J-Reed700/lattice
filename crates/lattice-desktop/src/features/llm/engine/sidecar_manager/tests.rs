@@ -1482,6 +1482,50 @@ fn metal_offers_its_whole_working_set_less_what_other_models_hold() {
     assert_eq!(room.spare(), M3_MAX_WORKING_SET - GIB);
 }
 
+fn caps_with_named_gpu(
+    vendor: crate::features::llm::engine::system::GPUVendor,
+    name: &str,
+) -> SystemCapabilities {
+    let mut caps = caps_with_gpu(vendor, Some(24.0), Some(23.0));
+    caps.gpu.as_mut().unwrap().name = name.to_string();
+    caps.available_memory_bytes = Some(16 * GIB);
+    caps
+}
+
+#[test]
+fn one_definition_of_dedicated_gpu_serves_the_registry_and_the_memory_hint() {
+    use crate::features::llm::engine::system::GPUVendor;
+    let cases = [
+        (GPUVendor::Nvidia, "NVIDIA GeForce RTX 4090", true),
+        (GPUVendor::AMD, "AMD Radeon RX 7900 XTX", true),
+        (GPUVendor::AMD, "AMD Radeon(TM) Graphics", false),
+        (GPUVendor::Intel, "Intel(R) UHD Graphics 770", false),
+        (GPUVendor::Apple, "Apple M3 Max GPU", false),
+    ];
+    for (vendor, name, dedicated) in cases {
+        let caps = caps_with_named_gpu(vendor, name);
+        assert_eq!(
+            super::registry::is_dedicated_gpu(&caps),
+            dedicated,
+            "{name}"
+        );
+        if vendor == GPUVendor::Apple {
+            continue;
+        }
+        let room = memory_room(&caps, true, 2 * GIB).unwrap();
+        assert_eq!(
+            room.source == MemorySource::GpuFree,
+            dedicated,
+            "{name}: the hint treats it the same way"
+        );
+        if !dedicated {
+            assert_eq!(room.source, MemorySource::SystemRam, "{name}");
+            assert_eq!(room.reported, 15 * GIB, "{name}: RAM less the fit target");
+            assert_eq!(room.held, 0, "{name}: available RAM already excludes it");
+        }
+    }
+}
+
 #[test]
 fn a_discrete_gpu_keeps_llama_cpp_s_fit_target_free() {
     use crate::features::llm::engine::system::GPUVendor;

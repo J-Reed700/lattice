@@ -642,6 +642,79 @@ fn sliding_window_layers_stop_growing_at_their_window() {
 }
 
 #[test]
+fn a_sliding_window_cap_scales_with_the_servers_slot_count() {
+    let shape = gemma4_12b_shape();
+    let global = 8 * 1024 * 2;
+    let sliding = 40 * 8 * 512 * 2;
+    let window = 32_768;
+
+    // The default is four slots: 4 * 1024 + 512 = 4608 cells.
+    assert_eq!(
+        shape.kv_cache_bytes_for(window, false, 4, MICRO_BATCH_TOKENS),
+        shape.kv_cache_bytes(window, false)
+    );
+    // One slot: 1024 + 512 = 1536 cells.
+    assert_eq!(
+        shape.kv_cache_bytes_for(window, false, 1, MICRO_BATCH_TOKENS),
+        Some(global * 32_768 + sliding * 1536)
+    );
+    // Eight slots: 8 * 1024 + 512 = 8704 cells.
+    assert_eq!(
+        shape.kv_cache_bytes_for(window, false, 8, MICRO_BATCH_TOKENS),
+        Some(global * 32_768 + sliding * 8704)
+    );
+    // A smaller window is not padded up to the cap.
+    assert_eq!(
+        shape.kv_cache_bytes_for(1024, false, 8, MICRO_BATCH_TOKENS),
+        Some((global + sliding) * 1024)
+    );
+    // The micro-batch counts, rounded up to 256 cells.
+    assert_eq!(
+        shape.kv_cache_bytes_for(window, false, 1, 1024),
+        Some(global * 32_768 + sliding * 2048)
+    );
+}
+
+#[test]
+fn the_footprint_prices_a_sliding_window_cache_at_the_buffers_slot_count() {
+    let shape = gemma4_12b_shape();
+    let chat = ServerBuffers::chat(false);
+    let cache = |slots| footprint(0, Some(&shape), 32_768, ServerBuffers { slots, ..chat }).cache;
+
+    assert_eq!(cache(None), cache(Some(4)), "no slot count means four");
+    assert!(cache(Some(1)) < cache(Some(4)));
+    assert!(cache(Some(8)) > cache(Some(4)));
+    assert_eq!(
+        cache(Some(1)),
+        shape
+            .kv_cache_bytes_for(32_768, false, 1, MICRO_BATCH_TOKENS)
+            .unwrap()
+    );
+}
+
+#[test]
+fn only_a_card_with_memory_of_its_own_is_dedicated() {
+    assert_eq!(
+        AcceleratorKind::classify(true, false),
+        AcceleratorKind::Unified
+    );
+    assert_eq!(
+        AcceleratorKind::classify(false, true),
+        AcceleratorKind::Integrated
+    );
+    assert_eq!(
+        AcceleratorKind::classify(false, false),
+        AcceleratorKind::Dedicated
+    );
+    assert!(AcceleratorKind::Dedicated.has_dedicated_memory());
+    assert!(!AcceleratorKind::Integrated.has_dedicated_memory());
+    assert!(!AcceleratorKind::Unified.has_dedicated_memory());
+    assert!(DeviceKind::Dedicated.has_dedicated_memory());
+    assert!(!DeviceKind::Unified.has_dedicated_memory());
+    assert!(!DeviceKind::Processor.has_dedicated_memory());
+}
+
+#[test]
 fn layers_that_share_an_earlier_cache_cost_nothing() {
     let shape = gemma4_e4b_shape();
     let global = 4 * 2 * 1024 * 2;
