@@ -2580,3 +2580,97 @@ async fn multi_slot_logprobs_rejection_retries_without_logprobs_and_remembers() 
     assert!(second_call.get("logprobs").is_none());
     assert!(second_call.get("top_logprobs").is_none());
 }
+
+fn sse_reply(text: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200)
+        .insert_header("content-type", "text/event-stream")
+        .set_body_string(format!(
+            "data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{text}\"}},\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n"
+        ))
+}
+
+fn logprobs_request(max_output_tokens: u32) -> CompletionRequest {
+    legacy::completion(legacy::Completion {
+        input: vec![CompletionInput::Message {
+            role: "user".into(),
+            content: "Check claim".into(),
+        }],
+        max_output_tokens: Some(max_output_tokens),
+        want_logprobs: true,
+        no_time_limit: true,
+        ..Default::default()
+    })
+}
+
+fn refusal(message: &str) -> ResponseTemplate {
+    ResponseTemplate::new(400).set_body_json(json!({
+        "error": {"type": "invalid_request_error", "message": message}
+    }))
+}
+
+#[tokio::test]
+async fn multi_slot_refusal_arms_the_state_and_tools_stream_refusal_does_not() {
+    let server = sequence_server(vec![
+        refusal("logprobs is not supported with tools + stream"),
+        sse_reply("supported"),
+    ])
+    .await;
+    let client = LlamaCppLlm::new(&settings(server.uri()), credential()).unwrap();
+    let reply = client.complete(&logprobs_request(4096)).await.unwrap();
+    assert_eq!(reply.text, "supported");
+    let received = server.received_requests().await.unwrap();
+    assert_eq!(received.len(), 2);
+    let retried: Value = serde_json::from_slice(&received[1].body).unwrap();
+    assert!(retried.get("logprobs").is_none());
+    assert!(
+        client
+            .multi_token_logprobs_refusal
+            .allows(std::time::Instant::now()),
+        "a tools + stream refusal must not arm the multi-token state"
+    );
+
+    let server = sequence_server(vec![
+        refusal(
+            "logprobs is available with \"parallel\" (batch slots) only for max_tokens 1; run the server without \"--parallel\" for longer replies",
+        ),
+        sse_reply("supported"),
+        sse_reply("one"),
+        sse_reply("two"),
+    ])
+    .await;
+    let client = LlamaCppLlm::new(&settings(server.uri()), credential()).unwrap();
+    client.complete(&logprobs_request(4096)).await.unwrap();
+    let now = std::time::Instant::now();
+    assert!(!client.multi_token_logprobs_refusal.allows(now));
+
+    // The armed state spares multi-token requests, never `max_tokens == 1`.
+    client.complete(&logprobs_request(4096)).await.unwrap();
+    client.complete(&logprobs_request(1)).await.unwrap();
+    let received = server.received_requests().await.unwrap();
+    let multi: Value = serde_json::from_slice(&received[2].body).unwrap();
+    let single: Value = serde_json::from_slice(&received[3].body).unwrap();
+    assert!(multi.get("logprobs").is_none());
+    assert_eq!(single["logprobs"], json!(true));
+}
+
+#[test]
+fn the_refusal_lapses_after_its_interval_and_a_fresh_refusal_rearms_it() {
+    use super::logprobs_refusal::{still_refused, MultiTokenLogprobsRefusal, REFUSAL_MEMORY};
+    let start = std::time::Instant::now();
+    assert!(!still_refused(None, start));
+    assert!(still_refused(Some(start), start));
+    assert!(still_refused(
+        Some(start),
+        start + REFUSAL_MEMORY - Duration::from_secs(1)
+    ));
+    assert!(!still_refused(Some(start), start + REFUSAL_MEMORY));
+
+    let state = MultiTokenLogprobsRefusal::default();
+    assert!(state.allows(start));
+    state.arm(start);
+    assert!(!state.allows(start + Duration::from_secs(60)));
+    let later = start + REFUSAL_MEMORY + Duration::from_secs(1);
+    assert!(state.allows(later), "lapsed state asks again");
+    state.arm(later);
+    assert!(!state.allows(later + Duration::from_secs(1)));
+}

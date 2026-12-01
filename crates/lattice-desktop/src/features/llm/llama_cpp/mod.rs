@@ -32,6 +32,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod completion;
+mod logprobs_refusal;
 mod messages;
 #[cfg(test)]
 #[path = "native_thinking_tests.rs"]
@@ -95,11 +96,12 @@ pub struct LlamaCppLlm {
     config: ServerConfig,
     /// The bundled server this client keeps running, when it owns one.
     process: Option<Arc<SidecarHandle>>,
-    /// Set once the server refuses `logprobs` on a multi-token request (for
-    /// example, llama-server with `--parallel > 1` only allows `logprobs` when
-    /// `max_tokens == 1`). Subsequent multi-token requests omit `logprobs`
-    /// directly instead of paying a rejected round-trip.
-    multi_token_logprobs_unsupported: std::sync::atomic::AtomicBool,
+    /// Armed when the server refuses `logprobs` on a multi-token request
+    /// because of its slot configuration (llama-server with `--parallel > 1`
+    /// only allows `logprobs` when `max_tokens == 1`). Multi-token requests
+    /// omit `logprobs` until it lapses; a client built for a new server starts
+    /// disarmed.
+    multi_token_logprobs_refusal: logprobs_refusal::MultiTokenLogprobsRefusal,
 }
 
 impl LlamaCppLlm {
@@ -130,7 +132,7 @@ impl LlamaCppLlm {
                 vision: None,
             },
             process: None,
-            multi_token_logprobs_unsupported: std::sync::atomic::AtomicBool::new(false),
+            multi_token_logprobs_refusal: Default::default(),
         })
     }
 
@@ -199,7 +201,7 @@ impl LlamaCppLlm {
             base_url: format!("{}/v1", endpoint.trim_end_matches('/')),
             config,
             process: None,
-            multi_token_logprobs_unsupported: std::sync::atomic::AtomicBool::new(false),
+            multi_token_logprobs_refusal: Default::default(),
         })
     }
 

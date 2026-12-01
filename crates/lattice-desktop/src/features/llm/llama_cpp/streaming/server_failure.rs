@@ -192,6 +192,19 @@ impl ServerFailure {
                 .is_some_and(|message| message.to_ascii_lowercase().contains("logprobs"))
     }
 
+    /// Whether the refusal is the slot-configuration one: llama-server with
+    /// `--parallel > 1` answers "logprobs is available with \"parallel\" (batch
+    /// slots) only for max_tokens 1; ...". Other logprobs refusals (tools with
+    /// streaming, `top_logprobs` without `logprobs`) say nothing about
+    /// multi-token replies.
+    pub fn multi_slot_logprobs_refusal(&self) -> bool {
+        self.logprobs_unsupported()
+            && self.message.as_deref().is_some_and(|message| {
+                let message = message.to_ascii_lowercase();
+                message.contains("\"parallel\"") && message.contains("max_tokens 1")
+            })
+    }
+
     /// Classifies a server-reported structured-output failure through the
     /// shared cross-backend classifier in [`rejection`].
     pub fn structured_output_fault(&self) -> Option<rejection::StructuredOutputFault> {

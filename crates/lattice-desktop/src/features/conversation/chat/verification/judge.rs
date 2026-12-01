@@ -370,6 +370,9 @@ fn founded(claim: &str, judgment: ClaimJudgment) -> ClaimJudgment {
     }
 }
 
+/// Whether a verdict is confident enough to stand. `None` confidence means the
+/// provider reported no logprobs (cloud providers never do), and the confidence
+/// gate is then off: the verdict counts as confident.
 fn confident(outcome: &JudgeOutcome) -> bool {
     outcome
         .confidence
