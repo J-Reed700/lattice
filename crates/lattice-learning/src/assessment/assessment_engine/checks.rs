@@ -525,9 +525,15 @@ pub(crate) fn authored_content_faults_for(
             );
         }
     }
+    let option_count = candidate.options.len().max(candidate.left.len());
+    let subject_text: Vec<&str> = std::iter::once(candidate.prompt.as_str())
+        .chain(candidate.options.iter().map(String::as_str))
+        .chain(candidate.left.iter().map(String::as_str))
+        .chain((!quote.trim().is_empty()).then_some(quote))
+        .collect();
     if std::iter::once(candidate.explanation.as_str())
         .chain(candidate.distractor_rationales.iter().map(String::as_str))
-        .any(contains_option_position_reference)
+        .any(|text| option_position_reference_in(text, option_count, &subject_text))
     {
         faults.push(
             "Names an answer choice by letter, number, or position instead of stating what it says (options are shuffled)."
@@ -539,7 +545,7 @@ pub(crate) fn authored_content_faults_for(
 
 mod text;
 use text::contains_non_choice_distractor_reference;
-pub(crate) use text::contains_option_position_reference;
+pub(crate) use text::{contains_option_position_reference, option_position_reference_in};
 
 fn contains_course_meta_talk(text: &str) -> bool {
     let normalized = text.replace('\u{2019}', "'").to_ascii_lowercase();
@@ -629,44 +635,10 @@ fn find_phantom_version(candidate: &LearningAssessmentCandidate, quote: &str) ->
     std::iter::once(candidate.explanation.as_str())
         .chain(candidate.distractor_rationales.iter().map(String::as_str))
         .find_map(|text| {
-            let lower = text.to_ascii_lowercase();
-            extract_three_part_versions(text).into_iter().find(|ver| {
-                !allowed_versions.contains(ver) && !is_named_standard_version(&lower, ver)
-            })
+            extract_three_part_versions(text)
+                .into_iter()
+                .find(|ver| !allowed_versions.contains(ver))
         })
-}
-
-fn is_named_standard_version(lower_text: &str, ver: &str) -> bool {
-    const STANDARDS: &[&str] = &[
-        "semver",
-        "semantic versioning",
-        "openapi",
-        "fhir r4b",
-        "fhir r4",
-        "fhir r5",
-        "fhir",
-        "hl7",
-        "oauth",
-        "rfc",
-        "ecma",
-    ];
-    let mut start = 0;
-    while let Some(pos) = lower_text.get(start..).and_then(|s| s.find(ver)) {
-        let abs = start + pos;
-        let prefix = lower_text
-            .get(..abs)
-            .unwrap_or_default()
-            .trim_end_matches(|c: char| c == 'v' || c == '(' || c.is_whitespace());
-        if STANDARDS.iter().any(|std_name| {
-            prefix.strip_suffix(std_name).is_some_and(|before| {
-                before.is_empty() || !before.ends_with(|c: char| c.is_ascii_alphanumeric())
-            })
-        }) {
-            return true;
-        }
-        start = abs + ver.len();
-    }
-    false
 }
 
 fn extract_three_part_versions(text: &str) -> Vec<String> {

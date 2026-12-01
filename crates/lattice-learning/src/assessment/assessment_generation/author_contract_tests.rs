@@ -606,11 +606,87 @@ fn authored_content_faults_rejects_meta_talk_and_phantom_versions_but_allows_sta
     let valid = candidate_with(
         LearningItemFormat::ShortAnswer,
         "Connector 6.2.3. adds an optional field. What version should it carry?",
-        "Adding an optional field raises minor from 2 to 3, giving 6.3.0 under SemVer 2.0.0, aligning with HL7 v2.5.1, FHIR R4 (4.0.1), and FHIR R4 4.0.1.",
+        "Adding an optional field raises minor from 2 to 3, giving 6.3.0 for connector 6.2.3.",
         vec![],
     );
     let valid_faults = engine::checks::authored_content_faults(&valid, "");
     assert!(valid_faults.is_empty(), "{valid_faults:?}");
+}
+
+#[test]
+fn version_grounding_is_subject_neutral() {
+    // A version a rationale names must come from the question, key or quote,
+    // whatever it is attached to: a recipe, a firmware build or a standard.
+    for (explanation, quote) in [
+        ("Firmware 2.1.4 patched the fault.", ""),
+        ("Per RFC 7.0.1 the header is optional.", ""),
+        ("Edition 3.2.1 of the cookbook reorders steps.", ""),
+    ] {
+        let item = candidate_with(
+            LearningItemFormat::SingleChoice,
+            "Which statement is accurate?",
+            explanation,
+            vec![],
+        );
+        let faults = engine::checks::authored_content_faults(&item, quote);
+        assert!(
+            faults.iter().any(|f| f.contains("introduces version")),
+            "{explanation}: {faults:?}"
+        );
+    }
+    let supported = candidate_with(
+        LearningItemFormat::SingleChoice,
+        "Which statement is accurate?",
+        "Firmware 2.1.4 patched the fault.",
+        vec![],
+    );
+    let faults = engine::checks::authored_content_faults(
+        &supported,
+        "The 2.1.4 firmware release patched the fault.",
+    );
+    assert!(faults.is_empty(), "{faults:?}");
+}
+
+#[test]
+fn option_position_check_respects_subject_vocabulary_and_option_count() {
+    let item = |prompt: &str, explanation: &str| {
+        candidate_with(
+            LearningItemFormat::SingleChoice,
+            prompt,
+            explanation,
+            vec![],
+        )
+    };
+    let flagged = |faults: &[String]| faults.iter().any(|f| f.contains("by letter, number"));
+    // True positives still fire.
+    let faults = engine::checks::authored_content_faults(
+        &item(
+            "Which is right?",
+            "Option B is correct; the first option is not.",
+        ),
+        "",
+    );
+    assert!(flagged(&faults), "{faults:?}");
+    // Subject vocabulary in the item's own prompt or quote is not a reference.
+    let faults = engine::checks::authored_content_faults(
+        &item(
+            "Which flag does the first option of tar select?",
+            "The first option of tar selects the archive mode.",
+        ),
+        "",
+    );
+    assert!(!flagged(&faults), "{faults:?}");
+    let faults = engine::checks::authored_content_faults(
+        &item("Which trade is hedged?", "Buying option 2 caps the loss."),
+        "A hedge buys option 2 against the position.",
+    );
+    assert!(!flagged(&faults), "{faults:?}");
+    // The item has four options, so there is no fifth to name.
+    let faults = engine::checks::authored_content_faults(
+        &item("Which is right?", "A survey may offer option E as 'other'."),
+        "",
+    );
+    assert!(!flagged(&faults), "{faults:?}");
 }
 
 #[test]
