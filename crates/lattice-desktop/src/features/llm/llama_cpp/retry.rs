@@ -205,13 +205,21 @@ impl LlamaCppLlm {
                                 && failure.logprobs_unsupported() =>
                             {
                                 dropped_logprobs = true;
-                                if body.get("max_tokens").and_then(Value::as_u64) != Some(1) {
-                                    self.multi_token_logprobs_unsupported
-                                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                                if body.get("max_tokens").and_then(Value::as_u64) != Some(1)
+                                    && failure.multi_slot_logprobs_refusal()
+                                {
+                                    self.multi_token_logprobs_refusal
+                                        .arm(std::time::Instant::now());
+                                    tracing::warn!(
+                                        reason = "the server allows logprobs only with max_tokens 1 (--parallel > 1)",
+                                        interval_secs = super::logprobs_refusal::REFUSAL_MEMORY.as_secs(),
+                                        "llama.cpp refused logprobs on a multi-token request; multi-token requests skip logprobs (claim-verification confidence unavailable) until the interval lapses"
+                                    );
+                                } else {
+                                    tracing::info!(
+                                        "llama.cpp rejected logprobs on this request; retrying without logprobs"
+                                    );
                                 }
-                                tracing::info!(
-                                    "llama.cpp rejected logprobs on this server; retrying without logprobs"
-                                );
                                 retry_kind = RetryKind::DropLogprobs;
                             }
                             None if failure.refusal() => {
@@ -287,6 +295,7 @@ impl LlamaCppLlm {
                                 && object.contains_key("response_format")
                             {
                                 tracing::warn!(
+                                    target: "lattice::structured_output_recovery",
                                     attempt,
                                     "llama.cpp structured_output_failed persisted; dropping response_format and embedding schema in prompt"
                                 );
