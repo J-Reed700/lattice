@@ -9,6 +9,28 @@ pub enum AcceleratorKind {
     Unified,
 }
 
+impl AcceleratorKind {
+    /// The one classification of a GPU by where its memory lives: Apple's
+    /// pool is `Unified`; any other device that `integrated` says draws on
+    /// system RAM is `Integrated`; the rest have their own VRAM.
+    pub fn classify(unified_memory: bool, integrated: bool) -> Self {
+        if unified_memory {
+            Self::Unified
+        } else if integrated {
+            Self::Integrated
+        } else {
+            Self::Dedicated
+        }
+    }
+
+    /// Whether the device's memory is separate from system RAM, so a
+    /// server's prompt-cache checkpoints live in host RAM rather than on it.
+    /// The one definition of a "dedicated GPU" for pricing a server.
+    pub fn has_dedicated_memory(self) -> bool {
+        self == Self::Dedicated
+    }
+}
+
 /// The graphics API llama.cpp drives a device through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {

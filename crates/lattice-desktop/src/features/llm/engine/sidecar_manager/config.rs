@@ -1,7 +1,8 @@
 use super::*;
 use crate::features::llm::engine::gguf_metadata::{read_model_info, GgufModelInfo};
 use lattice_core::domain::models::fit::{
-    footprint, Footprint, ServerBuffers, CHAT_CTX_CHECKPOINTS, FIT_TARGET_BYTES, MICRO_BATCH_TOKENS,
+    footprint, AcceleratorKind, Footprint, ServerBuffers, CHAT_CTX_CHECKPOINTS, FIT_TARGET_BYTES,
+    MICRO_BATCH_TOKENS,
 };
 
 /// A bundled llama-server build.
@@ -277,24 +278,25 @@ pub(crate) fn memory_room(
     offloaded: bool,
     resident_bytes: u64,
 ) -> Option<MemoryRoom> {
-    use crate::features::llm::engine::system::GPUVendor;
-
     let gpu = capabilities
         .gpu
         .as_ref()
         .filter(|gpu| offloaded && gpu.vendor.is_accelerated());
     let room = match gpu {
-        Some(gpu) if gpu.vendor == GPUVendor::Apple => MemoryRoom {
+        Some(gpu) if gpu.accelerator_kind() == AcceleratorKind::Unified => MemoryRoom {
             source: MemorySource::MetalWorkingSet,
             reported: gib_to_bytes(gpu.vram_gb?),
             held: resident_bytes,
         },
-        Some(gpu) => MemoryRoom {
+        Some(gpu) if gpu.has_dedicated_memory() => MemoryRoom {
             source: MemorySource::GpuFree,
             reported: gib_to_bytes(gpu.free_vram_gb?).saturating_sub(FIT_TARGET_BYTES),
             held: resident_bytes,
         },
-        None => MemoryRoom {
+        // The CPU, or an integrated GPU or APU that draws on system RAM: the
+        // RAM the OS reports available already leaves out what loaded models
+        // hold, and checkpoints share that pool.
+        _ => MemoryRoom {
             source: MemorySource::SystemRam,
             reported: capabilities
                 .available_memory_bytes?
@@ -321,6 +323,7 @@ fn largest_window_within(
     buffers: ServerBuffers,
 ) -> Option<u32> {
     let trained = info.trained_context_length?;
+    // Only whether the header can price a cache at all; `fits` prices it.
     info.shape
         .kv_cache_bytes(trained, buffers.kv_cache_quantization)?;
     let fits =
@@ -447,6 +450,8 @@ pub(super) fn hint_for(
     buffers: ServerBuffers,
     room: MemoryRoom,
 ) -> MemoryHint {
+    // `GpuFree` is reported only for a GPU with memory of its own (see
+    // `memory_room`), the case `GPUInfo::has_dedicated_memory` names.
     let buffers = match room.source {
         MemorySource::GpuFree => buffers.for_dedicated_gpu(),
         MemorySource::MetalWorkingSet | MemorySource::SystemRam => buffers,
