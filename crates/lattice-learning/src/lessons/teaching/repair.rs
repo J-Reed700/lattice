@@ -402,7 +402,7 @@ const KEPT_TO_THE_CONTRACT: &str =
 
 /// Explanations and worked examples stay conceptual and never import practice workflows.
 const SECTION_ROLES: &str =
-    "Only practice sections (guided_practice, independent_practice) ask the learner to create deliverables, files, or external work, and only when originalRequirements asks for them; explanation, worked_example, contrast, check, reflection, and recap sections never introduce deliverable, repository, commit, viewer, file-saving, or external-tooling instructions.";
+    "Only practice sections (guided_practice, independent_practice) ask the learner to create deliverables, files, or external work, and only when originalRequirements asks for them; explanation, worked_example, contrast, check, reflection, and recap sections never introduce deliverable, submission, file-saving, or external-tooling instructions.";
 
 /// The instructions of an edit repair, with the rules of citing when the material takes citations.
 pub(in crate::lessons) fn system(cites: bool) -> String {

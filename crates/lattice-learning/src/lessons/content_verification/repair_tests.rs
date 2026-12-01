@@ -1885,7 +1885,9 @@ async fn section_repair_shows_surrounding_lesson_context_and_forbids_contradicti
         "{system_prompt}"
     );
     assert!(
-        system_prompt.contains("Never extrapolate a general rule, meaning or mechanism from an unlabelled sample"),
+        system_prompt.contains(
+            "Never extrapolate a general rule, meaning or mechanism from an unlabelled sample"
+        ),
         "{system_prompt}"
     );
     let task = task_in(&sent[0]).unwrap();
