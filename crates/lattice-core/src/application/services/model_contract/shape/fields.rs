@@ -275,6 +275,13 @@ impl<'r, 's> Fields<'r, 's> {
                 .and_then(Value::as_str)
                 .is_some_and(|tag| U::forms().iter().any(|(known, _)| *known == tag)) =>
             {
+                // Read from whole replies only (never streamed text); a
+                // diagnostics re-read of a failed reply may repeat it.
+                tracing::warn!(
+                    target: "lattice::structured_output_recovery",
+                    field = name,
+                    "accepted a tagged union written without its wrapper object"
+                );
                 self.object
             }
             None => return self.fail(Why::NotRead),

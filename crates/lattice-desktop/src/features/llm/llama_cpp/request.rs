@@ -109,9 +109,9 @@ impl LlamaCppLlm {
             body.insert("stop".into(), json!(request.stop()));
         }
         let allow_logprobs = fitted.ceiling() == Some(1)
-            || !self
-                .multi_token_logprobs_unsupported
-                .load(std::sync::atomic::Ordering::Relaxed);
+            || self
+                .multi_token_logprobs_refusal
+                .allows(std::time::Instant::now());
         if request.want_logprobs && allow_logprobs {
             body.insert("logprobs".into(), json!(true));
             body.insert(
