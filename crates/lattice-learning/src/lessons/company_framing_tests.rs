@@ -168,3 +168,26 @@ fn profession_titles_in_lessons_are_not_mistaken_for_the_employer() {
     .is_empty());
     assert!(!company_framing_faults("Mercy keeps a locked supply room.", &companies).is_empty());
 }
+
+#[test]
+fn invented_facts_with_everyday_verbs_are_flagged_for_any_employer() {
+    let flagged = |company: &str, sentence: &str| {
+        !company_framing_faults(sentence, &[company.to_owned()]).is_empty()
+    };
+    assert!(flagged("Mercy", "Mercy treats 300 patients a day."));
+    assert!(flagged("Nobu", "Nobu serves omakase only."));
+    assert!(flagged(
+        "Lincoln Academy",
+        "Lincoln Academy offers AP Biology."
+    ));
+
+    assert!(!flagged(
+        "Mercy",
+        "A hospital treats patients around the clock."
+    ));
+    assert!(!flagged("Nobu", "Restaurants often serve tasting menus."));
+    assert!(!flagged(
+        "Mercy",
+        "The charge nurse assigns patients at the start of each shift."
+    ));
+}
