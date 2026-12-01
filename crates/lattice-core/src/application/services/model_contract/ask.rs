@@ -33,6 +33,8 @@ pub(super) use crate::shared::error::ErrorClass;
 pub(super) use diagnostics::{CUT_OFF, NOT_READ, UNPLACED};
 #[cfg(test)]
 pub(super) use fitting::fits;
+#[cfg(test)]
+use fitting::render;
 
 pub use super::shape::{Settled, Why};
 pub use diagnostics::failed;
@@ -41,11 +43,12 @@ pub use fitting::room;
 pub use transport::{Metered, Plain};
 
 use diagnostics::{alone, reason, told, trace};
-use fitting::{correction_for, fitted, larger_if_room, render};
+use fitting::{correction_for, fitted, larger_if_room, render_validated};
 
 mod diagnostics;
 mod each;
 mod fitting;
+mod schema_validation;
 #[cfg(test)]
 mod tests;
 mod transport;
@@ -239,13 +242,25 @@ where
     let contract = ContractCall::of::<C>(input)?;
     let tagging = tagged(llm, &contract);
     let llm: &dyn LLMPort = &tagging;
-    let (showing, request) = render::<C>(llm, scope, input, call)?;
+    let (showing, request, validation_schema) = render_validated::<C>(llm, scope, input, call)?;
     let read = |sent: &Sent| match <C::Answer as Single>::read(&written(sent), &showing) {
         Settled::Answered(statement) => Settled::Answered(((), statement)),
         Settled::Unanswered(why) => Settled::Unanswered(why),
     };
+    let diagnose = |sent: &Sent| <C::Answer as Single>::diagnose(&written(sent), &showing);
     let accept = |_: &(), statement: &Statement<C>| C::accept(input, statement);
-    let settled = alone::<C, ()>(llm, transport, request, "", false, read, accept).await?;
+    let settled = alone::<C, ()>(
+        llm,
+        transport,
+        request,
+        validation_schema.as_ref(),
+        "",
+        false,
+        read,
+        diagnose,
+        accept,
+    )
+    .await?;
     Ok(match settled {
         Settled::Answered(((), statement)) => Settled::Answered(statement),
         Settled::Unanswered(why) => Settled::Unanswered(why),
@@ -278,7 +293,8 @@ where
         let contract = ContractCall::of::<C>(&input)?;
         let tagging = tagged(llm, &contract);
         let llm: &dyn LLMPort = &tagging;
-        let (showing, request) = render::<C>(llm, scope, &input, call)?;
+        let (showing, request, validation_schema) =
+            render_validated::<C>(llm, scope, &input, call)?;
         let asked = request.clone();
         let cut_off_round = |request: GroundedRequest| Round {
             sent: Sent {
@@ -311,7 +327,17 @@ where
             if outcome.added == 0 && standing.is_empty() {
                 let told = outcome.rest.as_ref().and_then(|why| told(why, ""));
                 if let Some(told) = told {
-                    if let Some(again) = correction_for(llm, &outcome.sent, &told).await {
+                    let field_errors =
+                        <C::Answer as Listed>::diagnose(&written(&outcome.sent), &showing);
+                    if let Some(again) = correction_for(
+                        llm,
+                        &outcome.sent,
+                        &told,
+                        validation_schema.as_ref(),
+                        &field_errors,
+                    )
+                    .await
+                    {
                         let again_asked = again.request().clone();
                         outcome = match transport.follow(llm, again).await {
                             Ok(sent) => {

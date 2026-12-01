@@ -809,6 +809,8 @@ async fn anyof_mismatches_report_branch_details_and_refused_includes_problems_wi
             usage: Usage::default(),
         },
         "cites names none of the things shown: name at least one. Answer again.",
+        None,
+        &[],
     )
     .await
     .unwrap();
@@ -824,6 +826,192 @@ async fn anyof_mismatches_report_branch_details_and_refused_includes_problems_wi
     assert!(
         !user_msg.contains("Follow this exact JSON schema:"),
         "{user_msg}"
+    );
+}
+
+#[test]
+fn jsonschema_reports_all_constraints_root_combinators_and_caps_at_limit() {
+    let dummy_schema = serde_json::json!({"pointers": "plain"});
+    assert!(super::fitting::describe_schema_mismatches("not json", &dummy_schema).is_empty());
+
+    let strict_schema = serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "code", "count", "tags", "handle", "mixed"],
+        "properties": {
+            "label": {"type": "string", "minLength": 3, "maxLength": 5},
+            "code": {"type": "string", "pattern": "^[A-Z]{2}$"},
+            "count": {"type": "integer", "minimum": 1, "maximum": 10},
+            "tags": {"type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true, "items": {"const": "ok"}},
+            "handle": {"type": "string", "enum": ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9"]},
+            "mixed": {"type": ["string", "integer"]}
+        }
+    });
+
+    let bad_json = super::fitting::describe_schema_mismatches("not json", &strict_schema);
+    assert!(
+        bad_json
+            .iter()
+            .any(|m| m.starts_with("root: reply is not valid JSON")),
+        "{bad_json:?}"
+    );
+
+    let reply = serde_json::json!({
+        "label": "hi",
+        "code": "bad",
+        "count": 0,
+        "tags": ["no", "no", "no"],
+        "handle": "s99",
+        "mixed": true
+    })
+    .to_string();
+    let issues = super::fitting::describe_schema_mismatches(&reply, &strict_schema);
+    for expected_substr in [
+        "label: string length is shorter than minimum 3",
+        "code: value \"bad\" does not match pattern",
+        "count: value 0 is less than minimum 1",
+        "tags: has 3 item(s), expected at most 2",
+        "tags: array items must be unique",
+        "tags[0]: expected \"ok\", got \"no\"",
+        "handle: value \"s99\" is not in allowed enum [\"s1\", \"s2\", \"s3\", ... (9 allowed), \"s9\"]",
+        "mixed: expected one of [\"integer\", \"string\"], got boolean",
+    ] {
+        assert!(
+            issues.iter().any(|issue| issue.contains(expected_substr)),
+            "missing '{expected_substr}' in {issues:?}"
+        );
+    }
+
+    let root_oneof = serde_json::json!({
+        "oneOf": [
+            {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "reason"],
+                "properties": {
+                    "kind": {"type": "string", "const": "skip"},
+                    "reason": {"type": "string"}
+                }
+            },
+            {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "count"],
+                "properties": {
+                    "kind": {"type": "string", "const": "keep"},
+                    "count": {"type": "integer"}
+                }
+            }
+        ]
+    });
+    let root_issues = super::fitting::describe_schema_mismatches(
+        r#"{"kind": "keep", "count": "two"}"#,
+        &root_oneof,
+    );
+    assert!(
+        root_issues
+            .iter()
+            .any(|issue| issue.contains("count: expected \"integer\", got string")),
+        "{root_issues:?}"
+    );
+
+    let many_schema = serde_json::json!({
+        "type": "array",
+        "items": {"type": "integer"}
+    });
+    let thirty_strings = serde_json::Value::Array(vec![serde_json::json!("bad"); 30]).to_string();
+    let capped = super::fitting::describe_schema_mismatches(&thirty_strings, &many_schema);
+    assert_eq!(
+        capped.len(),
+        super::schema_validation::MAX_REPORTED_ISSUES + 1,
+        "{capped:?}"
+    );
+    assert_eq!(
+        capped.last().map(String::as_str),
+        Some("... and 5 more issue(s).")
+    );
+}
+
+#[tokio::test]
+async fn non_enforcing_backend_still_gets_enum_mismatches_from_validation_schema_on_retry() {
+    let script = Script::new(&[(POINTS_AT_NOTHING, STOP), (POINTS_AT_A_TILE, STOP)]);
+    assert!(!script.enforces(&Schema::made(serde_json::json!({}))));
+    let found = run_pointing(&script).await;
+    assert_eq!(found.items.len(), 1);
+    let retry_prompt = script.prompt(1);
+    assert!(retry_prompt.contains(UNPLACED), "{retry_prompt}");
+    assert!(
+        retry_prompt.contains("Problems with your previous answer:"),
+        "{retry_prompt}"
+    );
+    assert!(
+        retry_prompt.contains(r#"items[0].tile: value "t9" is not in allowed enum ["t1"]"#),
+        "{retry_prompt}"
+    );
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct TimedTile {
+    minutes: u32,
+    tile: Picked<Tile>,
+}
+
+impl Authored for TimedTile {
+    fn form() -> Form {
+        Form::new().number("minutes").point::<Tile>("tile")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        let minutes = fields.number("minutes")?;
+        let tile = fields.point::<Tile>("tile")?;
+        Some(Self { minutes, tile })
+    }
+}
+
+struct TimedPick;
+
+impl Contract for TimedPick {
+    const ID: ContractId = ContractId::new("test-timed-pick");
+    type Input = Input;
+}
+
+impl Answered for TimedPick {
+    type Answer = super::super::shape::Value<TimedTile>;
+    const ALONE: Alone = Alone::Pending;
+
+    fn says(input: &Input, showing: &mut Showing<'_>) -> Result<Says> {
+        says(input, showing)
+    }
+}
+
+#[tokio::test]
+async fn negative_integer_and_field_errors_surface_on_retry_prompt() {
+    let script = Script::new(&[
+        (r#"{"minutes":-3,"tile":"t9"}"#, STOP),
+        (r#"{"minutes":5,"tile":"t1"}"#, STOP),
+    ]);
+    let mut scope = Scope::for_question();
+    let settled = ask::<TimedPick>(
+        &script,
+        &Plain,
+        &mut scope,
+        &Input::of(&[1]),
+        &CallOptions::default(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(settled, Settled::Answered(TimedTile { minutes: 5, .. })),
+        "{settled:?}"
+    );
+    let retry_prompt = script.prompt(1);
+    assert!(
+        retry_prompt.contains("minutes: expected a non-negative integer, got -3"),
+        "{retry_prompt}"
+    );
+    assert!(
+        retry_prompt.contains(r#"tile: value "t9" is not in allowed enum ["t1"]"#),
+        "{retry_prompt}"
     );
 }
 

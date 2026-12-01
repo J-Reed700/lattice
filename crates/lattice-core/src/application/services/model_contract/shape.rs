@@ -31,7 +31,7 @@ mod shapes;
 #[cfg(test)]
 mod tests;
 
-pub use fields::{Fields, Place};
+pub use fields::{FieldError, Fields, Place};
 pub use form::{Count, Form};
 
 /// The answer schema a request carries. Made by a shape, by a tool's
@@ -153,11 +153,21 @@ pub trait Shape {
 /// A shape whose answer is one statement about the call's one subject.
 pub trait Single: Shape {
     fn read(written: &Written<'_>, showing: &Showing<'_>) -> Settled<Self::Statement>;
+
+    /// Structured field-level diagnostics for a reply, used on retry.
+    fn diagnose(_written: &Written<'_>, _showing: &Showing<'_>) -> Vec<FieldError> {
+        Vec::new()
+    }
 }
 
 /// A shape whose answer is a list of new things, each a statement of its own.
 pub trait Listed: Shape {
     fn read(written: &Written<'_>, showing: &Showing<'_>) -> Found<Self::Statement>;
+
+    /// Structured field-level diagnostics for a reply, used on retry.
+    fn diagnose(_written: &Written<'_>, _showing: &Showing<'_>) -> Vec<FieldError> {
+        Vec::new()
+    }
 }
 
 /// What an answer said about each item a request shows.
@@ -169,6 +179,11 @@ pub trait PerItem: Shape {
 
     /// Every item of kind `Item` the request shows, exactly once, in the order shown.
     fn read(written: &Written<'_>, showing: &Showing<'_>) -> Rows<Self::Item, Self::Statement>;
+
+    /// Structured field-level diagnostics for a reply, used on retry.
+    fn diagnose(_written: &Written<'_>, _showing: &Showing<'_>) -> Vec<FieldError> {
+        Vec::new()
+    }
 }
 
 /// The new things an answer held.
@@ -242,6 +257,10 @@ impl<V: Authored> Single for Value<V> {
     fn read(written: &Written<'_>, showing: &Showing<'_>) -> Settled<V> {
         shapes::read_value(written, showing)
     }
+
+    fn diagnose(written: &Written<'_>, showing: &Showing<'_>) -> Vec<FieldError> {
+        shapes::diagnose_value::<V>(written, showing)
+    }
 }
 
 impl<K: Kind> Shape for Pick<K> {
@@ -255,6 +274,10 @@ impl<K: Kind> Shape for Pick<K> {
 impl<K: Kind> Single for Pick<K> {
     fn read(written: &Written<'_>, showing: &Showing<'_>) -> Settled<Option<Picked<K>>> {
         shapes::read_pick(written, showing)
+    }
+
+    fn diagnose(written: &Written<'_>, showing: &Showing<'_>) -> Vec<FieldError> {
+        shapes::diagnose_pick::<K>(written, showing)
     }
 }
 
@@ -270,6 +293,10 @@ impl<K: Kind> Single for PickSome<K> {
     fn read(written: &Written<'_>, showing: &Showing<'_>) -> Settled<Vec<Picked<K>>> {
         shapes::read_pick_some(written, showing)
     }
+
+    fn diagnose(written: &Written<'_>, showing: &Showing<'_>) -> Vec<FieldError> {
+        shapes::diagnose_pick_some::<K>(written, showing)
+    }
 }
 
 impl<V: Authored> Shape for New<V> {
@@ -283,6 +310,10 @@ impl<V: Authored> Shape for New<V> {
 impl<V: Authored> Listed for New<V> {
     fn read(written: &Written<'_>, showing: &Showing<'_>) -> Found<V> {
         shapes::read_new(written, showing)
+    }
+
+    fn diagnose(written: &Written<'_>, showing: &Showing<'_>) -> Vec<FieldError> {
+        shapes::diagnose_new::<V>(written, showing)
     }
 }
 
@@ -300,6 +331,10 @@ impl<K: Kind, V: Authored + PartialEq> PerItem for Each<K, V> {
     fn read(written: &Written<'_>, showing: &Showing<'_>) -> Rows<K, V> {
         shapes::read_each(written, showing)
     }
+
+    fn diagnose(written: &Written<'_>, showing: &Showing<'_>) -> Vec<FieldError> {
+        shapes::diagnose_each::<K, V>(written, showing)
+    }
 }
 
 impl<K: Kind, V: Authored + PartialEq> Shape for Flagged<K, V> {
@@ -316,6 +351,10 @@ impl<K: Kind, V: Authored + PartialEq> PerItem for Flagged<K, V> {
 
     fn read(written: &Written<'_>, showing: &Showing<'_>) -> Rows<K, Option<V>> {
         shapes::read_flagged(written, showing)
+    }
+
+    fn diagnose(written: &Written<'_>, showing: &Showing<'_>) -> Vec<FieldError> {
+        shapes::diagnose_flagged::<K, V>(written, showing)
     }
 }
 
@@ -335,6 +374,10 @@ impl<K: Kind, W: Content> Shape for Change<K, W> {
 impl<K: Kind, W: Content> Single for Change<K, W> {
     fn read(written: &Written<'_>, showing: &Showing<'_>) -> Settled<Consistent<K, W>> {
         shapes::read_change(written, showing)
+    }
+
+    fn diagnose(written: &Written<'_>, showing: &Showing<'_>) -> Vec<FieldError> {
+        shapes::diagnose_change::<K, W>(written, showing)
     }
 }
 

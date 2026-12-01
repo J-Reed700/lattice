@@ -23,6 +23,7 @@ derive_more = { workspace = true }
 dirs = { workspace = true }
 futures = { workspace = true }
 hex = { workspace = true }
+jsonschema = { workspace = true }
 mockall = { workspace = true, optional = true }
 once_cell = { workspace = true }
 parking_lot = { workspace = true }

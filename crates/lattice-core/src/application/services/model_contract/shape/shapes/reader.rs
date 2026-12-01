@@ -6,7 +6,9 @@ use super::super::super::edit::{Consistent, Content};
 use super::super::super::shown::{Kind, Picked, Showing};
 use super::super::document::{self, Document};
 use super::super::fields::trace;
-use super::super::{Authored, Ended, Fields, Found, Led, Rows, Settled, Vocabulary, Why, Written};
+use super::super::{
+    Authored, Ended, FieldError, Fields, Found, Led, Rows, Settled, Vocabulary, Why, Written,
+};
 use super::{all_unanswered, per_item, says_none};
 
 /// Why an answer that cannot be used as a document leaves a statement unanswered.
@@ -62,6 +64,162 @@ fn listed<'d>(document: &'d Document, name: &str) -> Option<&'d [Value]> {
         (None, Some((open, elements))) if open == name => Some(elements),
         _ => None,
     }
+}
+
+pub(in crate::application::services::model_contract::shape) fn diagnose_value<V: Authored>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> Vec<FieldError> {
+    let Ok(document) = whole(written) else {
+        return Vec::new();
+    };
+    let mut fields = Fields::of(&document.fields, showing, None);
+    let _ = V::read(&mut fields);
+    fields.into_errors()
+}
+
+pub(in crate::application::services::model_contract::shape) fn diagnose_pick<K: Kind>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> Vec<FieldError> {
+    let Ok(document) = open(written) else {
+        return Vec::new();
+    };
+    let mut fields = Fields::of(&document.fields, showing, None);
+    let _ = fields.point_or_none::<K>("pick");
+    fields.into_errors()
+}
+
+pub(in crate::application::services::model_contract::shape) fn diagnose_pick_some<K: Kind>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> Vec<FieldError> {
+    let Ok(document) = whole(written) else {
+        return Vec::new();
+    };
+    let mut fields = Fields::of(&document.fields, showing, None);
+    match document.fields.get("picks") {
+        Some(value) => fields.check_handles::<K>("picks", value),
+        None => {
+            return vec![FieldError {
+                path: "picks".to_owned(),
+                message: "missing required array field".to_owned(),
+            }];
+        }
+    }
+    fields.into_errors()
+}
+
+pub(in crate::application::services::model_contract::shape) fn diagnose_new<V: Authored>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> Vec<FieldError> {
+    let Ok(document) = open(written) else {
+        return Vec::new();
+    };
+    let Some(elements) = listed(&document, "items") else {
+        return Vec::new();
+    };
+    let mut errors = Vec::new();
+    for (place, element) in elements.iter().enumerate() {
+        let item_path = format!("items[{place}]");
+        if let Some(object) = element.as_object() {
+            let mut fields = Fields::of_path(object, showing, None, item_path).placed(place);
+            let _ = V::read(&mut fields);
+            errors.extend(fields.into_errors());
+        } else {
+            errors.push(FieldError {
+                path: item_path,
+                message: "expected \"object\"".to_owned(),
+            });
+        }
+    }
+    errors
+}
+
+fn diagnose_entries<K: Kind, V: Authored>(
+    elements: &[Value],
+    list_name: &str,
+    key: &str,
+    showing: &Showing<'_>,
+) -> Vec<FieldError> {
+    let mut errors = Vec::new();
+    for (place, element) in elements.iter().enumerate() {
+        let entry_path = format!("{list_name}[{place}]");
+        let Some(object) = element.as_object() else {
+            errors.push(FieldError {
+                path: entry_path,
+                message: "expected \"object\"".to_owned(),
+            });
+            continue;
+        };
+        let Some(handle) = object.get(key).and_then(Value::as_str) else {
+            errors.push(FieldError {
+                path: format!("{entry_path}.{key}"),
+                message: format!("missing or non-string \"{key}\" handle"),
+            });
+            continue;
+        };
+        let Some(item) = showing.resolve::<K>(handle) else {
+            errors.push(FieldError {
+                path: format!("{entry_path}.{key}"),
+                message: format!("handle \"{handle}\" is not shown"),
+            });
+            continue;
+        };
+        let mut fields =
+            Fields::of_path(object, showing, Some(item.handle.name()), entry_path).placed(place);
+        let _ = V::read(&mut fields);
+        errors.extend(fields.into_errors());
+    }
+    errors
+}
+
+pub(in crate::application::services::model_contract::shape) fn diagnose_each<
+    K: Kind,
+    V: Authored,
+>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> Vec<FieldError> {
+    let Ok(document) = open(written) else {
+        return Vec::new();
+    };
+    let Some(elements) = listed(&document, "entries") else {
+        return Vec::new();
+    };
+    diagnose_entries::<K, V>(elements, "entries", "of", showing)
+}
+
+pub(in crate::application::services::model_contract::shape) fn diagnose_flagged<
+    K: Kind,
+    V: Authored,
+>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> Vec<FieldError> {
+    let Ok(document) = open(written) else {
+        return Vec::new();
+    };
+    let Some(elements) = listed(&document, "marks") else {
+        return Vec::new();
+    };
+    diagnose_entries::<K, V>(elements, "marks", "at", showing)
+}
+
+pub(in crate::application::services::model_contract::shape) fn diagnose_change<
+    K: Kind,
+    W: Content,
+>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> Vec<FieldError> {
+    let Ok(document) = whole(written) else {
+        return Vec::new();
+    };
+    let mut fields = Fields::of(&document.fields, showing, None);
+    let _ = fields.change_object::<K, W>(&document.fields, true);
+    fields.into_errors()
 }
 
 pub(in crate::application::services::model_contract::shape) fn read_value<V: Authored>(

@@ -1,10 +1,10 @@
 //! Failure mapping, correction prompts, trace diagnostics, and single-item settlement.
 
 use super::super::request::GroundedRequest;
-use super::super::shape::{PerItem, Rows, Settled, Why};
+use super::super::shape::{FieldError, PerItem, Rows, Schema, Settled, Why};
 use super::super::shown::{Kind, Picked, Scope};
 use super::super::{tagged, Contract, ContractCall};
-use super::fitting::{correction_for, fitted, larger_if_room, render};
+use super::fitting::{correction_for, fitted, larger_if_room, render_validated};
 use super::{
     handle_of, written, Alone, Answered, Entry, Refusal, Sent, Statement, Transport, Usage,
 };
@@ -121,13 +121,16 @@ async fn failed_send<C: Answered, P>(
 /// One subject or one item alone: send, one larger send after a cut-off,
 /// one correction (unless `corrected`), then settle by [`Answered::ALONE`].
 /// A request the backend refuses for its size is unanswered for want of room.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn alone<C: Answered, P>(
     llm: &dyn LLMPort,
     transport: &impl Transport,
     request: GroundedRequest,
+    validation_schema: Option<&Schema>,
     handle: &str,
     corrected: bool,
     read: impl Fn(&Sent) -> Settled<(P, Statement<C>)>,
+    diagnose: impl Fn(&Sent) -> Vec<FieldError>,
     accept: impl Fn(&P, &Statement<C>) -> std::result::Result<(), Refusal>,
 ) -> Result<Settled<(P, Statement<C>)>> {
     let asked = request.clone();
@@ -172,7 +175,10 @@ pub(super) async fn alone<C: Answered, P>(
             Settled::Answered(_) => None,
         };
         if let Some(due) = due {
-            if let Some(again) = correction_for(llm, &sent, &due).await {
+            let field_errors = diagnose(&sent);
+            if let Some(again) =
+                correction_for(llm, &sent, &due, validation_schema, &field_errors).await
+            {
                 match transport.follow(llm, again).await {
                     Ok(reply) => settled = settle::<C, P>(&reply, handle, &read, &accept),
                     Err(AppError::AnswerCutOff(_)) => settled = Settled::Unanswered(Why::CutOff),
@@ -231,7 +237,7 @@ where
     let contract = ContractCall::of::<C>(&input)?;
     let tagging = tagged(llm, &contract);
     let llm: &dyn LLMPort = &tagging;
-    let (showing, request) = render::<C>(llm, scope, &input, call)?;
+    let (showing, request, validation_schema) = render_validated::<C>(llm, scope, &input, call)?;
     let Some(handle) = handle_of(&showing, item) else {
         trace::<C>(&index.to_string(), reason(&Why::NoRoom));
         if C::ALONE == Alone::Fails {
@@ -251,8 +257,20 @@ where
             <C::Answer as PerItem>::read(&written(sent), &showing),
         )
     };
+    let diagnose = |sent: &Sent| <C::Answer as PerItem>::diagnose(&written(sent), &showing);
     let accept = |picked: &Picked<<C::Answer as PerItem>::Item>, statement: &Statement<C>| {
         C::accept_for(&input, picked, statement)
     };
-    alone::<C, _>(llm, transport, request, &handle, corrected, read, accept).await
+    alone::<C, _>(
+        llm,
+        transport,
+        request,
+        validation_schema.as_ref(),
+        &handle,
+        corrected,
+        read,
+        diagnose,
+        accept,
+    )
+    .await
 }
