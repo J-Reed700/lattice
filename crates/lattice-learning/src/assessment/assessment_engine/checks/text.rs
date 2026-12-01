@@ -15,12 +15,6 @@ fn contains_word_bounded_ascii(haystack: &str, needle: &str) -> bool {
     })
 }
 
-fn contains_any_bounded(haystack: &str, patterns: &[&str]) -> bool {
-    patterns
-        .iter()
-        .any(|pat| contains_word_bounded_ascii(haystack, pat))
-}
-
 /// Which of an item's options a phrase would name: a zero-based slot, or the
 /// final one.
 #[derive(Clone, Copy)]
@@ -113,19 +107,24 @@ pub(crate) fn option_position_reference_in(
     })
 }
 
-pub(super) fn contains_non_choice_distractor_reference(text: &str) -> bool {
+/// Whether `text` refers to answer choices ("distractors", "wrong options")
+/// where the item has none. A phrase the item's grounding `quote` also uses
+/// is the subject's own vocabulary (test design, attention research), not a
+/// reference to this item's choices.
+pub(super) fn contains_non_choice_distractor_reference(text: &str, quote: &str) -> bool {
+    const PHRASES: &[&str] = &[
+        "distractor",
+        "distractors",
+        "incorrect option",
+        "incorrect options",
+        "wrong option",
+        "wrong options",
+    ];
     let lower = text.replace('\u{2019}', "'").to_ascii_lowercase();
-    contains_any_bounded(
-        &lower,
-        &[
-            "distractor",
-            "distractors",
-            "incorrect option",
-            "incorrect options",
-            "wrong option",
-            "wrong options",
-        ],
-    )
+    let quote = quote.replace('\u{2019}', "'").to_ascii_lowercase();
+    PHRASES.iter().any(|phrase| {
+        contains_word_bounded_ascii(&lower, phrase) && !quote.contains(phrase.trim_end_matches('s'))
+    })
 }
 
 #[cfg(test)]
@@ -167,6 +166,24 @@ mod tests {
             "Choice 1 is the dominant strategy.",
             3,
             &["Choice 1", "Choice 2", "Choice 3"]
+        ));
+    }
+
+    #[test]
+    fn distractor_wording_is_subject_vocabulary_when_the_quote_uses_it() {
+        let text = "The distractors are wrong.";
+        assert!(contains_non_choice_distractor_reference(text, ""));
+        assert!(contains_non_choice_distractor_reference(
+            text,
+            "Zinc reacts with acid to release hydrogen gas."
+        ));
+        assert!(!contains_non_choice_distractor_reference(
+            text,
+            "Distractors slow visual search because they compete for attention."
+        ));
+        assert!(!contains_non_choice_distractor_reference(
+            "How does a distractor change search time?",
+            "Distractors slow visual search."
         ));
     }
 

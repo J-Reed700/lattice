@@ -560,7 +560,9 @@ fn add_repeats(
 }
 
 mod repeat;
-pub(crate) use repeat::{item_repeat_descriptor, overrepresented_topics, repeat_overlap_reason};
+pub(crate) use repeat::{
+    item_repeat_descriptor, overrepresented_topics, repeat_overlap_reason, Background,
+};
 
 #[cfg(test)]
 mod tests;

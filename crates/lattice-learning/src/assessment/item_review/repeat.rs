@@ -46,7 +46,38 @@ pub(crate) fn item_repeat_descriptor(candidate: &Item) -> String {
     }
 }
 
-fn repeat_content_tokens(text: &str) -> HashSet<String> {
+/// Words every question for one outcome shares because the outcome is about
+/// them (a steak outcome makes "steak" and "sear" background). They cannot
+/// tell two questions for that outcome apart, so repeat detection and the
+/// over-covered-topic summary ignore them.
+#[derive(Default)]
+pub(crate) struct Background(HashSet<String>);
+
+impl Background {
+    /// No background words: every content word counts.
+    #[cfg(test)]
+    pub(crate) fn none() -> Self {
+        Self::default()
+    }
+
+    /// The content words of the outcome's title and description, with their
+    /// singular and plural forms.
+    pub(crate) fn from_outcome(title: &str, description: &str) -> Self {
+        let mut words = HashSet::new();
+        for token in content_tokens(title).chain(content_tokens(description)) {
+            if token.len() >= 5 {
+                if let Some(singular) = token.strip_suffix('s') {
+                    words.insert(singular.to_string());
+                }
+            }
+            words.insert(format!("{token}s"));
+            words.insert(token);
+        }
+        Self(words)
+    }
+}
+
+fn content_tokens(text: &str) -> impl Iterator<Item = String> + '_ {
     const STOP: &[&str] = &[
         "with",
         "from",
@@ -64,14 +95,6 @@ fn repeat_content_tokens(text: &str) -> HashSet<String> {
         "about",
         "other",
         "scenario",
-        "connector",
-        "server",
-        "request",
-        "requests",
-        "response",
-        "responses",
-        "client",
-        "vendor",
         "match",
         "following",
         "based",
@@ -83,6 +106,11 @@ fn repeat_content_tokens(text: &str) -> HashSet<String> {
     text.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-')
         .map(|w| w.trim_matches('-').to_ascii_lowercase())
         .filter(|w| w.len() >= 4 && !STOP.contains(&w.as_str()))
+}
+
+fn repeat_content_tokens(text: &str, background: &Background) -> HashSet<String> {
+    content_tokens(text)
+        .filter(|token| !background.0.contains(token))
         .collect()
 }
 
@@ -114,28 +142,33 @@ fn extract_bracket_section<'a>(descriptor: &'a str, tag: &str) -> Option<&'a str
 pub(crate) fn repeat_overlap_reason(
     candidate: &Item,
     known_descriptors: &[String],
+    background: &Background,
 ) -> Option<String> {
     match (&candidate.format, &candidate.key) {
         (LearningItemFormat::Matching, Key::Matching(pairs)) if !candidate.left.is_empty() => {
-            if let Some(reason) = matching_overlap_reason(candidate, pairs, known_descriptors) {
+            if let Some(reason) =
+                matching_overlap_reason(candidate, pairs, known_descriptors, background)
+            {
                 return Some(reason);
             }
         }
         (LearningItemFormat::Cloze, Key::Cloze(blanks)) if !blanks.is_empty() => {
-            if let Some(reason) = cloze_overlap_reason(candidate, blanks, known_descriptors) {
+            if let Some(reason) =
+                cloze_overlap_reason(candidate, blanks, known_descriptors, background)
+            {
                 return Some(reason);
             }
         }
         _ => {}
     }
 
-    let cand_stem = repeat_content_tokens(&candidate.prompt);
+    let cand_stem = repeat_content_tokens(&candidate.prompt, background);
     let is_open_written = matches!(
         candidate.format,
         LearningItemFormat::Explanation | LearningItemFormat::Artifact
     );
     for held in known_descriptors {
-        let held_stem = repeat_content_tokens(stem_without_tag(held));
+        let held_stem = repeat_content_tokens(stem_without_tag(held), background);
         let shared_stem = cand_stem.intersection(&held_stem).count();
         let min_stem = cand_stem.len().min(held_stem.len());
         if is_open_written && min_stem >= 10 && shared_stem * 4 >= min_stem * 3 {
@@ -157,6 +190,7 @@ fn matching_overlap_reason(
     candidate: &Item,
     pairs: &[usize],
     known_descriptors: &[String],
+    background: &Background,
 ) -> Option<String> {
     let cand_pairs: Vec<String> = candidate
         .left
@@ -173,17 +207,17 @@ fn matching_overlap_reason(
             )
         })
         .collect();
-    let cand_all = repeat_content_tokens(&cand_pairs.join(" "));
+    let cand_all = repeat_content_tokens(&cand_pairs.join(" "), background);
     let cand_right: Vec<HashSet<String>> = pairs
         .iter()
         .filter_map(|r| candidate.options.get(*r))
-        .map(|opt| repeat_content_tokens(opt))
+        .map(|opt| repeat_content_tokens(opt, background))
         .collect();
     for held in known_descriptors {
         let Some(pair_str) = extract_bracket_section(held, " [pairs: ") else {
             continue;
         };
-        let held_all = repeat_content_tokens(pair_str);
+        let held_all = repeat_content_tokens(pair_str, background);
         let shared_all = cand_all.intersection(&held_all).count();
         let min_all = cand_all.len().min(held_all.len());
         if min_all >= 4 && shared_all * 20 >= min_all * 11 {
@@ -191,7 +225,10 @@ fn matching_overlap_reason(
         }
         let held_right: Vec<HashSet<String>> = pair_str
             .split("; ")
-            .filter_map(|p| p.split_once(" -> ").map(|(_, r)| repeat_content_tokens(r)))
+            .filter_map(|p| {
+                p.split_once(" -> ")
+                    .map(|(_, r)| repeat_content_tokens(r, background))
+            })
             .collect();
         let matching_outcomes = cand_right
             .iter()
@@ -215,6 +252,7 @@ fn cloze_overlap_reason(
     candidate: &Item,
     blanks: &[crate::assessment_engine::LearningTextKey],
     known_descriptors: &[String],
+    background: &Background,
 ) -> Option<String> {
     let cand_blanks: Vec<String> = blanks
         .iter()
@@ -222,8 +260,8 @@ fn cloze_overlap_reason(
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty())
         .collect();
-    let cand_tokens = repeat_content_tokens(&cand_blanks.join(" "));
-    let cand_stem = repeat_content_tokens(&candidate.prompt);
+    let cand_tokens = repeat_content_tokens(&cand_blanks.join(" "), background);
+    let cand_stem = repeat_content_tokens(&candidate.prompt, background);
     for held in known_descriptors {
         let Some((held_prompt, blank_str)) = held
             .split_once(" [blanks: ")
@@ -240,7 +278,7 @@ fn cloze_overlap_reason(
             .iter()
             .filter(|b| held_blanks.contains(b))
             .count();
-        let held_stem = repeat_content_tokens(held_prompt);
+        let held_stem = repeat_content_tokens(held_prompt, background);
         let shared_stem = cand_stem.intersection(&held_stem).count();
         let min_stem = cand_stem.len().min(held_stem.len());
         if cand_blanks.len() == 1 && held_blanks.len() == 1 {
@@ -261,7 +299,7 @@ fn cloze_overlap_reason(
                 "It fills the exact same blank answers as an existing cloze question.".into(),
             );
         }
-        let held_tokens = repeat_content_tokens(blank_str);
+        let held_tokens = repeat_content_tokens(blank_str, background);
         let min_toks = cand_tokens.len().min(held_tokens.len());
         let shared_toks = cand_tokens.intersection(&held_tokens).count();
         if min_toks >= 2 && shared_toks * 2 >= min_toks && shared_stem >= 1 {
@@ -275,13 +313,17 @@ fn cloze_overlap_reason(
 
 /// Identifies over-represented topic terms (>= 2 existing items) so authoring rounds
 /// steer new items onto distinct untested concepts in the lesson passages.
-pub(crate) fn overrepresented_topics(descriptors: &[String]) -> Vec<String> {
+/// Words of the outcome itself (`background`) are never reported.
+pub(crate) fn overrepresented_topics(
+    descriptors: &[String],
+    background: &Background,
+) -> Vec<String> {
     if descriptors.len() < 2 {
         return Vec::new();
     }
     let mut counts: HashMap<String, usize> = HashMap::new();
     for descriptor in descriptors {
-        for token in repeat_content_tokens(&strip_descriptor_tags(descriptor)) {
+        for token in repeat_content_tokens(&strip_descriptor_tags(descriptor), background) {
             *counts.entry(token).or_insert(0) += 1;
         }
     }

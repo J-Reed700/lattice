@@ -462,7 +462,7 @@ pub(crate) fn authored_content_faults_for(
                     .iter()
                     .flat_map(|c| [c.title.as_str(), c.description.as_str()]),
             );
-        if non_choice_texts.any(contains_non_choice_distractor_reference) {
+        if non_choice_texts.any(|text| contains_non_choice_distractor_reference(text, quote)) {
             faults.push(
                 "A non-choice question's prompt, explanation, or rubric refers to distractors or answer options."
                     .into(),

@@ -917,9 +917,12 @@ fn repeat_descriptors_and_overlap_guard_catch_duplicate_matching_and_cloze_decis
     };
     let held_desc = crate::assessment::item_review::item_repeat_descriptor(&first_match);
     assert!(held_desc.contains("[pairs: "), "{held_desc}");
-    assert!(
-        crate::assessment::item_review::repeat_overlap_reason(&dup_match, &[held_desc]).is_some()
-    );
+    assert!(crate::assessment::item_review::repeat_overlap_reason(
+        &dup_match,
+        &[held_desc],
+        &crate::assessment::item_review::Background::none(),
+    )
+    .is_some());
 
     let first_cloze = LearningAssessmentCandidate {
         id: "c1".into(),
@@ -953,15 +956,19 @@ fn repeat_descriptors_and_overlap_guard_catch_duplicate_matching_and_cloze_decis
     assert!(held_cloze.contains("[blanks: "), "{held_cloze}");
     assert!(crate::assessment::item_review::repeat_overlap_reason(
         &dup_cloze,
-        std::slice::from_ref(&held_cloze)
+        std::slice::from_ref(&held_cloze),
+        &crate::assessment::item_review::Background::none()
     )
     .is_some());
-    let overrepresented = crate::assessment::item_review::overrepresented_topics(&[
-        held_cloze.clone(),
-        held_cloze,
-        crate::assessment::item_review::item_repeat_descriptor(&first_match),
-        crate::assessment::item_review::item_repeat_descriptor(&dup_match),
-    ]);
+    let overrepresented = crate::assessment::item_review::overrepresented_topics(
+        &[
+            held_cloze.clone(),
+            held_cloze,
+            crate::assessment::item_review::item_repeat_descriptor(&first_match),
+            crate::assessment::item_review::item_repeat_descriptor(&dup_match),
+        ],
+        &crate::assessment::item_review::Background::none(),
+    );
     assert!(!overrepresented.is_empty());
     for tag in ["pairs", "blanks", "order", "picks"] {
         assert!(
@@ -994,6 +1001,7 @@ fn repeat_descriptors_and_overlap_guard_catch_duplicate_matching_and_cloze_decis
         &[crate::assessment::item_review::item_repeat_descriptor(
             &two_word_right_a
         )],
+        &crate::assessment::item_review::Background::none(),
     )
     .is_none());
 
@@ -1021,6 +1029,7 @@ fn repeat_descriptors_and_overlap_guard_catch_duplicate_matching_and_cloze_decis
         &[crate::assessment::item_review::item_repeat_descriptor(
             &cloze_scope
         )],
+        &crate::assessment::item_review::Background::none(),
     )
     .is_none());
 
@@ -1039,6 +1048,7 @@ fn repeat_descriptors_and_overlap_guard_catch_duplicate_matching_and_cloze_decis
         &[crate::assessment::item_review::item_repeat_descriptor(
             &cloze_wait_a
         )],
+        &crate::assessment::item_review::Background::none(),
     )
     .is_some());
 }
@@ -1108,6 +1118,93 @@ fn authored_content_faults_catch_option_letters_free_response_distractors_and_ex
         &[crate::assessment::item_review::item_repeat_descriptor(
             &free_response_distractors
         )],
+        &crate::assessment::item_review::Background::none(),
     )
     .is_some());
+}
+
+fn repeat_item(prompt: &str, options: [&str; 4]) -> LearningAssessmentCandidate {
+    let mut item = candidate_with(LearningItemFormat::SingleChoice, prompt, "Because.", vec![]);
+    item.options = options.iter().map(|o| (*o).to_string()).collect();
+    item
+}
+
+#[test]
+fn outcome_words_are_background_for_repeat_detection_in_any_subject() {
+    use crate::assessment::item_review::{
+        item_repeat_descriptor, overrepresented_topics, repeat_overlap_reason, Background,
+    };
+    let background = Background::from_outcome("Sear a steak to medium-rare", "");
+    let resting = repeat_item(
+        "After you sear the steak in the pan, how long should the steak rest before slicing the steak?",
+        ["Five minutes", "One second", "One hour", "Never"],
+    );
+    let temperature = repeat_item(
+        "Before you sear the steak in the pan, which pan temperature browns the steak without burning the steak?",
+        ["Very hot", "Cold", "Lukewarm", "Off"],
+    );
+    let held = [item_repeat_descriptor(&resting)];
+    // Sharing the outcome's own words does not make them the same question.
+    assert!(repeat_overlap_reason(&temperature, &held, &background).is_none());
+
+    let prompts = [
+        "Why does the steak need salt?".to_string(),
+        "How should the steak be seared?".to_string(),
+        "How long should the steak rest?".to_string(),
+        "Where should the steak rest?".to_string(),
+        "Why does the steak rest?".to_string(),
+    ];
+    let topics = overrepresented_topics(&prompts, &background);
+    assert!(topics.iter().any(|t| t == "rest"), "{topics:?}");
+    assert!(!topics.iter().any(|t| t == "steak"), "{topics:?}");
+    let topics = overrepresented_topics(&prompts, &Background::none());
+    assert!(topics.iter().any(|t| t == "steak"), "{topics:?}");
+}
+
+#[test]
+fn background_words_do_not_hide_a_real_repeat() {
+    use crate::assessment::item_review::{
+        item_repeat_descriptor, repeat_overlap_reason, Background,
+    };
+    let background = Background::from_outcome("Sear a steak to medium-rare", "");
+    let first = repeat_item(
+        "After you sear the steak in the cast iron skillet, how long should the roast rest on the wooden board before slicing thinly against the visible grain direction while juices redistribute evenly?",
+        ["Five minutes", "One second", "One hour", "Never"],
+    );
+    let again = repeat_item(
+        "After you sear the steak in the cast iron skillet, how long should the roast rest on the marble board before slicing thinly against the visible grain direction while juices redistribute evenly?",
+        ["Five minutes", "One second", "One hour", "Never"],
+    );
+    assert!(
+        repeat_overlap_reason(&again, &[item_repeat_descriptor(&first)], &background).is_some()
+    );
+}
+
+#[test]
+fn distractor_wording_in_a_non_choice_item_follows_the_quote() {
+    let flagged = |faults: &[String]| faults.iter().any(|f| f.contains("distractors or answer"));
+    let psychology = candidate_with(
+        LearningItemFormat::ShortAnswer,
+        "Which display property do distractors change in visual search?",
+        "Distractors add items that compete for attention, slowing search.",
+        vec![],
+    );
+    let faults = engine::checks::authored_content_faults(
+        &psychology,
+        "Distractors slow visual search because they compete for attention.",
+    );
+    assert!(!flagged(&faults), "{faults:?}");
+    let chemistry = candidate_with(
+        LearningItemFormat::ShortAnswer,
+        "Which gas forms when zinc reacts with acid?",
+        "The distractors are wrong; zinc releases hydrogen.",
+        vec![],
+    );
+    let faults = engine::checks::authored_content_faults(
+        &chemistry,
+        "Zinc reacts with dilute acid to release hydrogen gas.",
+    );
+    assert!(flagged(&faults), "{faults:?}");
+    let faults = engine::checks::authored_content_faults(&chemistry, "");
+    assert!(flagged(&faults), "{faults:?}");
 }

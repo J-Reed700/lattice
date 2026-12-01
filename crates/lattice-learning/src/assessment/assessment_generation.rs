@@ -592,7 +592,12 @@ pub(crate) async fn author_items_for(
             break;
         }
         let mut round_notes = notes.clone();
-        let overrepresented = super::item_review::overrepresented_topics(&need.existing_prompts);
+        let background = super::item_review::Background::from_outcome(
+            &need.outcome_title,
+            &need.outcome_description,
+        );
+        let overrepresented =
+            super::item_review::overrepresented_topics(&need.existing_prompts, &background);
         if !overrepresented.is_empty() {
             round_notes.push(format!(
                 "Existing questions already heavily cover ({}); ask about DIFFERENT, untested concepts or mechanisms from the other supplied passages.",
