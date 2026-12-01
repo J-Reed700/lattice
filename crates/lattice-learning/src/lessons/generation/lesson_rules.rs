@@ -110,7 +110,7 @@ fn without_marker(sentence: &str) -> &str {
 
 /// `text` without its code fences.
 fn prose(text: &str) -> String {
-    crate::lessons::spec_checks::prose_without_fences(text)
+    crate::lessons::prose::prose_without_fences(text)
 }
 
 /// The sentences of `text` that teach: its prose outside code fences, without
@@ -591,9 +591,19 @@ fn choice_findings(
             ),
         ));
     }
+    let subject: Vec<&str> = [text(question, "prompt"), text(question, "quote")]
+        .into_iter()
+        .chain(options.iter().map(String::as_str))
+        .collect();
     let has_option_position = std::iter::once(text(question, "explanation"))
         .chain(reasons(question))
-        .any(crate::assessment::assessment_engine::checks::contains_option_position_reference);
+        .any(|text| {
+            crate::assessment::assessment_engine::checks::option_position_reference_in(
+                text,
+                options.len(),
+                &subject,
+            )
+        });
     if has_option_position {
         found.push(structure(
             Rule::AnswerInPrompt,
@@ -639,59 +649,6 @@ pub(crate) fn company_framing_findings(lesson: &Value, companies: &[String]) -> 
                     .with_passage(&sentence),
                 );
             }
-        }
-    }
-    findings
-}
-
-/// Checks lesson blocks for internal specification/code consistency defects
-/// (invalid SMART `.w`/`.rw` permissions, undeclared TypeScript injections,
-/// `refreshToken` naming on `client_credentials`, and expiry buffer drift).
-pub(crate) fn spec_consistency_findings(
-    lesson: &Value,
-    sources_text: &[&str],
-) -> Vec<ReviewFinding> {
-    let Some(blocks) = lesson.get("blocks").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let mut findings = Vec::new();
-    for fault in crate::lessons::spec_checks::block_consistency_fault_entries(lesson, sources_text)
-    {
-        if let Some(block) = blocks.get(fault.block_index) {
-            let body = text(block, "body");
-            if text(block, "kind") == "check" && fault.message.contains("invalid SMART FHIR scope")
-            {
-                if let Some((_, reveal)) = split_check(body) {
-                    if crate::lessons::spec_checks::smart_scope_faults(reveal, sources_text)
-                        .is_empty()
-                    {
-                        continue;
-                    }
-                }
-            }
-            if text(block, "kind") == "check" && fault.message.contains("Uses HTTP `401` for scope")
-            {
-                if let Some((_, reveal)) = split_check(body) {
-                    if !crate::lessons::spec_checks::contains_401_scope_error(reveal) {
-                        continue;
-                    }
-                }
-            }
-            let site = FindingSite::Section(fault.block_index);
-            findings.push(
-                ReviewFinding::rule_about(
-                    Rule::SpecConsistency,
-                    FindingKind::Teaching,
-                    site,
-                    &fault.subject,
-                    format!("{}: {}", site.note_label(), fault.message),
-                )
-                .with_summary(format!(
-                    "{} has a specification or code consistency issue.",
-                    site.label()
-                ))
-                .with_passage(&fault.passage),
-            );
         }
     }
     findings

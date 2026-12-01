@@ -650,12 +650,6 @@ pub async fn prepare_lesson_with_references<'a>(
         &references.sources,
     );
     findings.extend(super::company_framing_findings(&value, &companies));
-    let source_texts: Vec<&str> = references
-        .sources
-        .iter()
-        .map(|source| source.excerpt.as_str())
-        .collect();
-    findings.extend(super::spec_consistency_findings(&value, &source_texts));
     let (mut prepared, citations) = assemble(&value, &sources)?;
     findings.extend(citations);
     crate::teaching::record_waiting(&value, findings).await?;

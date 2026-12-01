@@ -156,7 +156,7 @@ impl Judged {
 }
 // Extraction is versioned independently of coverage and factual judgment.
 // Its exact-content checkpoint contains no factual approvals to inherit.
-const INVENTORY_POLICY: Protocol = lattice_core::protocol!("lesson-evidence", 9);
+const INVENTORY_POLICY: Protocol = lattice_core::protocol!("lesson-evidence", 10);
 const CLAIM_KEYS: Protocol = lattice_core::protocol!("claim", 1);
 
 pub(crate) async fn normalize_example_fences(llm: &dyn LLMPort, raw: String) -> Result<String> {

@@ -250,16 +250,6 @@ impl Subject for LessonSubject<'_> {
         structure.extend(crate::generation::company_framing_findings(
             pass.value, &companies,
         ));
-        let source_texts: Vec<&str> = self
-            .references
-            .sources
-            .iter()
-            .map(|source| source.excerpt.as_str())
-            .collect();
-        structure.extend(crate::generation::spec_consistency_findings(
-            pass.value,
-            &source_texts,
-        ));
         // A rewrite of the whole lesson changes the sentences its checked
         // claims stand on, so once there are any, what only a rewrite can
         // answer waits for the user (claim classes design §3.10).

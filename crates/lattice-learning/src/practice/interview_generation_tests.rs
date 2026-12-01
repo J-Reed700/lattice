@@ -435,6 +435,14 @@ impl LLMPort for RecordingLlm {
     }
 }
 
+#[test]
+fn the_plan_prompt_fits_each_round_to_the_target_role() {
+    for system in [instructions::<LoopGiven>(), instructions::<RoundNamed>()] {
+        assert!(system.contains("fit each one to the target role"));
+        assert!(!system.contains("Vec::iter"));
+    }
+}
+
 #[tokio::test]
 async fn prompt_snapshot_interview_plan() -> Result<()> {
     use lattice_core::application::services::model_contract::test_support::snapshot;

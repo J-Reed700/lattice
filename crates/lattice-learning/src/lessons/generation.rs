@@ -31,8 +31,8 @@ pub(crate) use lesson::{
 };
 pub use lesson_rules::lesson_rule_notes;
 pub(crate) use lesson_rules::{
-    company_framing_findings, lesson_rules, prose_sentences, spec_consistency_findings,
-    split_check, teaching_sentences, CHECK_REVEAL,
+    company_framing_findings, lesson_rules, prose_sentences, split_check, teaching_sentences,
+    CHECK_REVEAL,
 };
 pub(crate) use outline::{
     decode_outline, draft_outline, module_rules, GeneratedEvidenceText, GeneratedModule,

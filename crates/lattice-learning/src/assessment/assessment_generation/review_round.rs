@@ -86,6 +86,8 @@ pub(super) async fn reviewed_round(
     written: Written,
     companies: &[String],
 ) -> Result<(Vec<AuthoredItem>, Vec<Dropped>)> {
+    let background =
+        item_review::Background::from_outcome(&need.outcome_title, &need.outcome_description);
     let mut fresh = Vec::new();
     let mut flawed = Vec::new();
     let mut known_with_batch = need.existing_prompts.clone();
@@ -95,7 +97,7 @@ pub(super) async fn reviewed_round(
             Ok(item) => {
                 let candidate: LearningAssessmentCandidate = item.candidate.clone().into();
                 if let Some(reason) =
-                    item_review::repeat_overlap_reason(&candidate, &known_with_batch)
+                    item_review::repeat_overlap_reason(&candidate, &known_with_batch, &background)
                 {
                     if need.pass == super::BankPass::Retakes {
                         dropped.push(Dropped {
@@ -190,7 +192,8 @@ pub(super) async fn reviewed_round(
         match repair {
             Some(Ok(item)) => {
                 let candidate: LearningAssessmentCandidate = item.candidate.clone().into();
-                if let Some(reason) = item_review::repeat_overlap_reason(&candidate, &second_known)
+                if let Some(reason) =
+                    item_review::repeat_overlap_reason(&candidate, &second_known, &background)
                 {
                     dropped.push(Dropped {
                         reason,

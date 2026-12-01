@@ -1132,14 +1132,10 @@ fn consecutive_duplicates_and_prefix_stutters_in_prose_and_lists_are_findings() 
 }
 
 #[test]
-fn company_framing_and_spec_consistency_findings_flag_ungrounded_claims_and_bad_scopes() {
+fn company_framing_findings_flag_ungrounded_claims() {
     let mut candidate = lesson();
-    candidate["blocks"][0]["body"] = json!(
-        "Documo\u{2019}s PostgreSQL database stores tenant keys. Request system/Binary.w for upload."
-    );
-    candidate["blocks"][1]["body"] = json!(
-        "```typescript\nimport { Injectable } from '@nestjs/common';\n@Injectable()\nexport class TokenSvc {\n  constructor(private readonly cfg: ConfigService) {}\n}\n```"
-    );
+    candidate["blocks"][0]["body"] =
+        json!("Documo\u{2019}s PostgreSQL database stores tenant keys.");
 
     let company_issues = company_framing_findings(&candidate, &["Documo".to_owned()]);
     assert_eq!(company_issues.len(), 1, "{company_issues:?}");
@@ -1158,72 +1154,6 @@ fn company_framing_and_spec_consistency_findings_flag_ungrounded_claims_and_bad_
     assert_eq!(
         company_issues[0].passage.as_deref(),
         Some("Documo\u{2019}s PostgreSQL database stores tenant keys.")
-    );
-
-    let spec_issues = spec_consistency_findings(&candidate, &[]);
-    assert!(
-        spec_issues.iter().any(|f| {
-            f.place().site == FindingSite::Section(0)
-                && f.note.contains("system/Binary.w")
-                && f.sentence.is_none()
-                && f.passage.as_deref() == Some("Request system/Binary.w for upload.")
-                && matches!(
-                    f.origin,
-                    crate::review_findings::Origin::Rule {
-                        rule: Rule::SpecConsistency,
-                        subject: Some(_),
-                    }
-                )
-        }),
-        "{spec_issues:?}"
-    );
-    assert!(
-        spec_issues.iter().any(|f| {
-            f.place().site == FindingSite::Section(1)
-                && f.note.contains("ConfigService")
-                && f.sentence.is_none()
-                && f.passage
-                    .as_deref()
-                    .is_some_and(|p| p.starts_with("```typescript") && p.contains("ConfigService"))
-                && matches!(
-                    f.origin,
-                    crate::review_findings::Origin::Rule {
-                        rule: Rule::SpecConsistency,
-                        subject: Some(_),
-                    }
-                )
-        }),
-        "{spec_issues:?}"
-    );
-}
-
-#[test]
-fn check_block_ignores_wrong_scope_401_prompt_when_reveal_teaches_403() {
-    let mut candidate = lesson();
-    candidate["blocks"][0]["body"] = json!(
-        "Insufficient scopes fail validation with HTTP 403 Forbidden (`insufficient_scope`)."
-    );
-    candidate["blocks"][3]["body"] = json!(format!(
-        "Does an unprovisioned scope fail with 401 Unauthorized?\n{CHECK_REVEAL}\nNo, return HTTP 403 Forbidden instead of 401."
-    ));
-    let safe_issues = spec_consistency_findings(&candidate, &[]);
-    assert!(
-        !safe_issues
-            .iter()
-            .any(|f| f.place().site == FindingSite::Section(3)),
-        "{safe_issues:?}"
-    );
-
-    candidate["blocks"][3]["body"] = json!(format!(
-        "Does an unprovisioned scope fail?\n{CHECK_REVEAL}\nYes, return HTTP 401 Unauthorized on invalid scope."
-    ));
-    let bad_issues = spec_consistency_findings(&candidate, &[]);
-    assert!(
-        bad_issues
-            .iter()
-            .any(|f| f.place().site == FindingSite::Section(3)
-                && f.note.contains("Uses HTTP `401` for scope")),
-        "{bad_issues:?}"
     );
 }
 
@@ -1269,4 +1199,28 @@ fn scaffolding_on_non_citable_question_prompt_does_not_ask_to_cite_it() {
         "citable explanation should still ask repair to cite it: {}",
         explanation_finding.note
     );
+}
+
+#[test]
+fn option_position_wording_in_a_lesson_question_follows_the_questions_own_text() {
+    let flagged = |candidate: &Value| {
+        lesson_rules(candidate)
+            .iter()
+            .any(|f| f.summary.contains("by letter, number, or position"))
+    };
+    let mut finance = question_case(
+        "Which strategy does the first option of the spread describe?",
+        ["A long call", "A short put", "A straddle", "A collar"],
+        0,
+    );
+    finance["questions"][0]["explanation"] =
+        json!("The first option of the spread is bought, so it is a long call.");
+    assert!(!flagged(&finance));
+    let mut leak = question_case(
+        "Which strategy is a long call?",
+        ["A long call", "A short put", "A straddle", "A collar"],
+        0,
+    );
+    leak["questions"][0]["explanation"] = json!("Option A is the long call.");
+    assert!(flagged(&leak));
 }

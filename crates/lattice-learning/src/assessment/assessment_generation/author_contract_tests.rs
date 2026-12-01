@@ -606,11 +606,87 @@ fn authored_content_faults_rejects_meta_talk_and_phantom_versions_but_allows_sta
     let valid = candidate_with(
         LearningItemFormat::ShortAnswer,
         "Connector 6.2.3. adds an optional field. What version should it carry?",
-        "Adding an optional field raises minor from 2 to 3, giving 6.3.0 under SemVer 2.0.0, aligning with HL7 v2.5.1, FHIR R4 (4.0.1), and FHIR R4 4.0.1.",
+        "Adding an optional field raises minor from 2 to 3, giving 6.3.0 for connector 6.2.3.",
         vec![],
     );
     let valid_faults = engine::checks::authored_content_faults(&valid, "");
     assert!(valid_faults.is_empty(), "{valid_faults:?}");
+}
+
+#[test]
+fn version_grounding_is_subject_neutral() {
+    // A version a rationale names must come from the question, key or quote,
+    // whatever it is attached to: a recipe, a firmware build or a standard.
+    for (explanation, quote) in [
+        ("Firmware 2.1.4 patched the fault.", ""),
+        ("Per RFC 7.0.1 the header is optional.", ""),
+        ("Edition 3.2.1 of the cookbook reorders steps.", ""),
+    ] {
+        let item = candidate_with(
+            LearningItemFormat::SingleChoice,
+            "Which statement is accurate?",
+            explanation,
+            vec![],
+        );
+        let faults = engine::checks::authored_content_faults(&item, quote);
+        assert!(
+            faults.iter().any(|f| f.contains("introduces version")),
+            "{explanation}: {faults:?}"
+        );
+    }
+    let supported = candidate_with(
+        LearningItemFormat::SingleChoice,
+        "Which statement is accurate?",
+        "Firmware 2.1.4 patched the fault.",
+        vec![],
+    );
+    let faults = engine::checks::authored_content_faults(
+        &supported,
+        "The 2.1.4 firmware release patched the fault.",
+    );
+    assert!(faults.is_empty(), "{faults:?}");
+}
+
+#[test]
+fn option_position_check_respects_subject_vocabulary_and_option_count() {
+    let item = |prompt: &str, explanation: &str| {
+        candidate_with(
+            LearningItemFormat::SingleChoice,
+            prompt,
+            explanation,
+            vec![],
+        )
+    };
+    let flagged = |faults: &[String]| faults.iter().any(|f| f.contains("by letter, number"));
+    // True positives still fire.
+    let faults = engine::checks::authored_content_faults(
+        &item(
+            "Which is right?",
+            "Option B is correct; the first option is not.",
+        ),
+        "",
+    );
+    assert!(flagged(&faults), "{faults:?}");
+    // Subject vocabulary in the item's own prompt or quote is not a reference.
+    let faults = engine::checks::authored_content_faults(
+        &item(
+            "Which flag does the first option of tar select?",
+            "The first option of tar selects the archive mode.",
+        ),
+        "",
+    );
+    assert!(!flagged(&faults), "{faults:?}");
+    let faults = engine::checks::authored_content_faults(
+        &item("Which trade is hedged?", "Buying option 2 caps the loss."),
+        "A hedge buys option 2 against the position.",
+    );
+    assert!(!flagged(&faults), "{faults:?}");
+    // The item has four options, so there is no fifth to name.
+    let faults = engine::checks::authored_content_faults(
+        &item("Which is right?", "A survey may offer option E as 'other'."),
+        "",
+    );
+    assert!(!flagged(&faults), "{faults:?}");
 }
 
 #[test]
@@ -709,100 +785,39 @@ fn right_choice_rationale_is_cleared_by_read_options_and_rejected_by_validation(
 }
 
 #[test]
-fn authored_content_faults_for_catches_ungrounded_companies_and_invalid_smart_scopes() {
+fn authored_content_faults_for_catches_ungrounded_companies() {
     let company_faults = engine::checks::authored_content_faults_for(
         &candidate_with(
             LearningItemFormat::SingleChoice,
-            "Which capability would system/Binary.w permit Documo to do?",
-            "Documo\u{2019}s delivery service writes files.",
+            "Which step would the kitchen hand do for Maison Verdier?",
+            "Maison Verdier\u{2019}s pastry team laminates dough by hand.",
             vec![
                 String::new(),
-                "system/DocumentReference.r allows reading, while .w allows writing.".into(),
+                "Fold the butter into the dough.".into(),
                 "Wrong.".into(),
                 "Wrong.".into(),
             ],
         ),
-        "SMART v2 uses .c for create.",
-        &["Documo".to_owned()],
+        "Laminated dough alternates layers of butter and dough.",
+        &["Maison Verdier".to_owned()],
     );
     assert!(
-        company_faults.iter().any(|f| f.contains("Documo")),
-        "{company_faults:?}"
-    );
-    assert!(
-        company_faults.iter().any(|f| f.contains("system/Binary.w")),
+        company_faults.iter().any(|f| f.contains("Maison Verdier")),
         "{company_faults:?}"
     );
 
-    let distractor_ok = engine::checks::authored_content_faults_for(
-        &LearningAssessmentCandidate {
-            id: "id".into(),
-            outcome_ids: vec!["o".into()],
-            format: LearningItemFormat::SingleChoice,
-            difficulty: 2,
-            prompt: "Which SMART v2 scope requests create access on Binary?".into(),
-            options: vec![
-                "system/Binary.c".into(),
-                "system/Binary.w".into(),
-                "system/Binary.r".into(),
-                "system/Binary.d".into(),
-            ],
-            left: vec![],
-            source_version_ids: vec![],
-            rubric: vec![],
-            key: LearningAssessmentKey::Choice(0),
-            explanation: "SMART v2 uses .c for create; .w does not exist.".into(),
-            distractor_rationales: vec![
-                String::new(),
-                "system/Binary.w does not exist in SMART v2.".into(),
-                "system/Binary.r requests read access.".into(),
-                "system/Binary.d requests delete access.".into(),
-            ],
-        },
-        "SMART v2 uses .c for create.",
-        &["Documo".to_owned()],
+    // Path-like and dotted names are not judged by subject vocabulary.
+    let neutral = engine::checks::authored_content_faults_for(
+        &candidate_with(
+            LearningItemFormat::SingleChoice,
+            "Which file does the loader read first?",
+            "The loader reads config/app.toml before any override.",
+            vec![],
+        ),
+        "The loader reads config/app.toml first.",
+        &["Maison Verdier".to_owned()],
     );
-    assert!(distractor_ok.is_empty(), "{distractor_ok:?}");
-
-    let matching_faults = engine::checks::authored_content_faults_for(
-        &LearningAssessmentCandidate {
-            id: "match-id".into(),
-            outcome_ids: vec!["o".into()],
-            format: LearningItemFormat::Matching,
-            difficulty: 2,
-            prompt: "Match each SMART workflow with its scope.".into(),
-            left: vec![
-                "Read binary attachments".into(),
-                "Search observations".into(),
-                "Create documents".into(),
-            ],
-            options: vec![
-                "patient/Binary.rw".into(),
-                "patient/Observation.rs".into(),
-                "system/DocumentReference.c".into(),
-                "system/Binary.w".into(),
-            ],
-            source_version_ids: vec![],
-            rubric: vec![],
-            key: LearningAssessmentKey::Matching(vec![0, 1, 2]),
-            explanation: "Use SMART v2 granular scopes.".into(),
-            distractor_rationales: vec![],
-        },
-        "SMART v2 uses .r/.c/.u/.d/.s.",
-        &[],
-    );
-    assert!(
-        matching_faults
-            .iter()
-            .any(|f| f.contains("patient/Binary.rw")),
-        "{matching_faults:?}"
-    );
-    assert!(
-        !matching_faults
-            .iter()
-            .any(|f| f.contains("system/Binary.w")),
-        "{matching_faults:?}"
-    );
+    assert!(neutral.is_empty(), "{neutral:?}");
 }
 
 #[test]
@@ -833,7 +848,7 @@ fn single_passage_quote_picks_contiguous_verbatim_slice_and_rejects_disjoint_sho
 }
 
 #[test]
-fn authored_content_faults_catches_passage_meta_talk_and_scope_401_contradiction() {
+fn authored_content_faults_catches_passage_meta_talk() {
     let passage_ref = candidate_with(
         LearningItemFormat::SingleChoice,
         "What happens when Retry-After is missing?",
@@ -846,50 +861,18 @@ fn authored_content_faults_catches_passage_meta_talk_and_scope_401_contradiction
         "{meta_faults:?}"
     );
 
-    let wrong_status = candidate_with(
-        LearningItemFormat::SingleChoice,
-        "Which HTTP status code occurs when scopes are missing?",
-        "A 401 Unauthorized error stems from an invalid scope mismatch.",
-        vec![],
-    );
-    let status_faults = engine::checks::authored_content_faults_for(
-        &wrong_status,
-        "Insufficient scopes return HTTP 403 Forbidden with insufficient_scope.",
-        &[],
-    );
-    assert!(
-        status_faults.iter().any(|f| f.contains("403 Forbidden")),
-        "{status_faults:?}"
-    );
-
-    let ungrounded_scope_401 = engine::checks::authored_content_faults_for(
+    // Status-code claims are not judged by subject-specific rules.
+    let status = engine::checks::authored_content_faults_for(
         &candidate_with(
             LearningItemFormat::SingleChoice,
-            "Which status code indicates an unprovisioned SMART scope?",
-            "A 401 Unauthorized response indicates an invalid scope mismatch.",
+            "Which status does a server send for a missing page?",
+            "A 404 Not Found response is sent.",
             vec![],
         ),
-        "Unprovisioned SMART scopes fail authorization checks.",
+        "A missing page yields 404 Not Found.",
         &[],
     );
-    assert!(
-        ungrounded_scope_401
-            .iter()
-            .any(|f| f.contains("403 Forbidden")),
-        "{ungrounded_scope_401:?}"
-    );
-
-    let prompted_scope_401 = engine::checks::authored_content_faults_for(
-        &candidate_with(
-            LearningItemFormat::SingleChoice,
-            "An upstream gateway returns HTTP 401 on an invalid scope mismatch; how should the caller log it?",
-            "A 401 Unauthorized error occurred due to an invalid scope mismatch.",
-            vec![],
-        ),
-        "Unprovisioned SMART scopes fail authorization checks.",
-        &[],
-    );
-    assert!(prompted_scope_401.is_empty(), "{prompted_scope_401:?}");
+    assert!(status.is_empty(), "{status:?}");
 }
 
 #[test]
@@ -934,9 +917,12 @@ fn repeat_descriptors_and_overlap_guard_catch_duplicate_matching_and_cloze_decis
     };
     let held_desc = crate::assessment::item_review::item_repeat_descriptor(&first_match);
     assert!(held_desc.contains("[pairs: "), "{held_desc}");
-    assert!(
-        crate::assessment::item_review::repeat_overlap_reason(&dup_match, &[held_desc]).is_some()
-    );
+    assert!(crate::assessment::item_review::repeat_overlap_reason(
+        &dup_match,
+        &[held_desc],
+        &crate::assessment::item_review::Background::none(),
+    )
+    .is_some());
 
     let first_cloze = LearningAssessmentCandidate {
         id: "c1".into(),
@@ -970,15 +956,19 @@ fn repeat_descriptors_and_overlap_guard_catch_duplicate_matching_and_cloze_decis
     assert!(held_cloze.contains("[blanks: "), "{held_cloze}");
     assert!(crate::assessment::item_review::repeat_overlap_reason(
         &dup_cloze,
-        std::slice::from_ref(&held_cloze)
+        std::slice::from_ref(&held_cloze),
+        &crate::assessment::item_review::Background::none()
     )
     .is_some());
-    let overrepresented = crate::assessment::item_review::overrepresented_topics(&[
-        held_cloze.clone(),
-        held_cloze,
-        crate::assessment::item_review::item_repeat_descriptor(&first_match),
-        crate::assessment::item_review::item_repeat_descriptor(&dup_match),
-    ]);
+    let overrepresented = crate::assessment::item_review::overrepresented_topics(
+        &[
+            held_cloze.clone(),
+            held_cloze,
+            crate::assessment::item_review::item_repeat_descriptor(&first_match),
+            crate::assessment::item_review::item_repeat_descriptor(&dup_match),
+        ],
+        &crate::assessment::item_review::Background::none(),
+    );
     assert!(!overrepresented.is_empty());
     for tag in ["pairs", "blanks", "order", "picks"] {
         assert!(
@@ -1011,6 +1001,7 @@ fn repeat_descriptors_and_overlap_guard_catch_duplicate_matching_and_cloze_decis
         &[crate::assessment::item_review::item_repeat_descriptor(
             &two_word_right_a
         )],
+        &crate::assessment::item_review::Background::none(),
     )
     .is_none());
 
@@ -1038,6 +1029,7 @@ fn repeat_descriptors_and_overlap_guard_catch_duplicate_matching_and_cloze_decis
         &[crate::assessment::item_review::item_repeat_descriptor(
             &cloze_scope
         )],
+        &crate::assessment::item_review::Background::none(),
     )
     .is_none());
 
@@ -1056,6 +1048,7 @@ fn repeat_descriptors_and_overlap_guard_catch_duplicate_matching_and_cloze_decis
         &[crate::assessment::item_review::item_repeat_descriptor(
             &cloze_wait_a
         )],
+        &crate::assessment::item_review::Background::none(),
     )
     .is_some());
 }
@@ -1125,6 +1118,93 @@ fn authored_content_faults_catch_option_letters_free_response_distractors_and_ex
         &[crate::assessment::item_review::item_repeat_descriptor(
             &free_response_distractors
         )],
+        &crate::assessment::item_review::Background::none(),
     )
     .is_some());
+}
+
+fn repeat_item(prompt: &str, options: [&str; 4]) -> LearningAssessmentCandidate {
+    let mut item = candidate_with(LearningItemFormat::SingleChoice, prompt, "Because.", vec![]);
+    item.options = options.iter().map(|o| (*o).to_string()).collect();
+    item
+}
+
+#[test]
+fn outcome_words_are_background_for_repeat_detection_in_any_subject() {
+    use crate::assessment::item_review::{
+        item_repeat_descriptor, overrepresented_topics, repeat_overlap_reason, Background,
+    };
+    let background = Background::from_outcome("Sear a steak to medium-rare", "");
+    let resting = repeat_item(
+        "After you sear the steak in the pan, how long should the steak rest before slicing the steak?",
+        ["Five minutes", "One second", "One hour", "Never"],
+    );
+    let temperature = repeat_item(
+        "Before you sear the steak in the pan, which pan temperature browns the steak without burning the steak?",
+        ["Very hot", "Cold", "Lukewarm", "Off"],
+    );
+    let held = [item_repeat_descriptor(&resting)];
+    // Sharing the outcome's own words does not make them the same question.
+    assert!(repeat_overlap_reason(&temperature, &held, &background).is_none());
+
+    let prompts = [
+        "Why does the steak need salt?".to_string(),
+        "How should the steak be seared?".to_string(),
+        "How long should the steak rest?".to_string(),
+        "Where should the steak rest?".to_string(),
+        "Why does the steak rest?".to_string(),
+    ];
+    let topics = overrepresented_topics(&prompts, &background);
+    assert!(topics.iter().any(|t| t == "rest"), "{topics:?}");
+    assert!(!topics.iter().any(|t| t == "steak"), "{topics:?}");
+    let topics = overrepresented_topics(&prompts, &Background::none());
+    assert!(topics.iter().any(|t| t == "steak"), "{topics:?}");
+}
+
+#[test]
+fn background_words_do_not_hide_a_real_repeat() {
+    use crate::assessment::item_review::{
+        item_repeat_descriptor, repeat_overlap_reason, Background,
+    };
+    let background = Background::from_outcome("Sear a steak to medium-rare", "");
+    let first = repeat_item(
+        "After you sear the steak in the cast iron skillet, how long should the roast rest on the wooden board before slicing thinly against the visible grain direction while juices redistribute evenly?",
+        ["Five minutes", "One second", "One hour", "Never"],
+    );
+    let again = repeat_item(
+        "After you sear the steak in the cast iron skillet, how long should the roast rest on the marble board before slicing thinly against the visible grain direction while juices redistribute evenly?",
+        ["Five minutes", "One second", "One hour", "Never"],
+    );
+    assert!(
+        repeat_overlap_reason(&again, &[item_repeat_descriptor(&first)], &background).is_some()
+    );
+}
+
+#[test]
+fn distractor_wording_in_a_non_choice_item_follows_the_quote() {
+    let flagged = |faults: &[String]| faults.iter().any(|f| f.contains("distractors or answer"));
+    let psychology = candidate_with(
+        LearningItemFormat::ShortAnswer,
+        "Which display property do distractors change in visual search?",
+        "Distractors add items that compete for attention, slowing search.",
+        vec![],
+    );
+    let faults = engine::checks::authored_content_faults(
+        &psychology,
+        "Distractors slow visual search because they compete for attention.",
+    );
+    assert!(!flagged(&faults), "{faults:?}");
+    let chemistry = candidate_with(
+        LearningItemFormat::ShortAnswer,
+        "Which gas forms when zinc reacts with acid?",
+        "The distractors are wrong; zinc releases hydrogen.",
+        vec![],
+    );
+    let faults = engine::checks::authored_content_faults(
+        &chemistry,
+        "Zinc reacts with dilute acid to release hydrogen gas.",
+    );
+    assert!(flagged(&faults), "{faults:?}");
+    let faults = engine::checks::authored_content_faults(&chemistry, "");
+    assert!(flagged(&faults), "{faults:?}");
 }

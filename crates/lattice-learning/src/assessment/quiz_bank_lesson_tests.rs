@@ -1664,3 +1664,41 @@ fn lesson_seed_items_drop_option_letter_leaks() {
         crate::assessment_repository::CandidateReviewStatus::Agreed
     );
 }
+
+#[test]
+fn lesson_seed_items_keep_questions_whose_option_wording_is_subject_vocabulary() {
+    let qid = uuid::Uuid::new_v4().to_string();
+    let q = LessonQuestion {
+        id: qid.clone(),
+        kind: LessonQuestionKind::Quiz,
+        prompt: "Which put option 2 payoff applies when the spot ends below strike?".into(),
+        options: vec![
+            "The strike minus the spot.".into(),
+            "The spot minus the strike.".into(),
+            "Zero.".into(),
+            "The premium only.".into(),
+        ],
+        source_ids: vec![],
+    };
+    let key = LessonAnswerKey {
+        question_id: qid,
+        correct_index: 0,
+        explanation: "Put option 2 pays the strike minus the spot.".into(),
+        rationales: vec![
+            String::new(),
+            "That is the call payoff.".into(),
+            "Zero applies above the strike.".into(),
+            "The premium is a cost.".into(),
+        ],
+    };
+    let seeded = crate::quiz_bank_jobs::lesson_seed_items(
+        "lesson-1",
+        &uuid::Uuid::new_v4().to_string(),
+        &[q],
+        &[key],
+    );
+    assert_eq!(
+        seeded[0].review_status,
+        crate::assessment_repository::CandidateReviewStatus::Agreed
+    );
+}
