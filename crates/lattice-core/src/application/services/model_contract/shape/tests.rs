@@ -1021,6 +1021,57 @@ fn a_list_that_names_no_count_never_carries_one() {
     );
 }
 
+#[derive(Debug, PartialEq)]
+struct Backwards {
+    zeta: String,
+    alpha: String,
+}
+
+impl Authored for Backwards {
+    fn form() -> Form {
+        Form::new().text("zeta").text("alpha")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        Some(Backwards {
+            zeta: fields.text("zeta")?,
+            alpha: fields.text("alpha")?,
+        })
+    }
+}
+
+/// Lattice never sorts schema keys: the model writes fields in the order the form declares
+/// them, so a form that reasons in `zeta` before committing `alpha` must render that way
+/// (a server that sorts keys would not change this; the bundled llama-server keeps it).
+#[test]
+fn schema_properties_keep_declared_order_not_alphabetical() {
+    with_showing(0, 0, |showing| {
+        for held in [Held::Enums, Held::Plain] {
+            let schema = schema_of::<Whole<Backwards>>(showing, held);
+            let keys: Vec<&str> = schema["properties"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            assert_eq!(keys, ["zeta", "alpha"]);
+
+            let text = serde_json::to_string(&schema).unwrap();
+            assert!(
+                text.find("\"zeta\"").unwrap() < text.find("\"alpha\"").unwrap(),
+                "serialized schema must list zeta before alpha: {text}"
+            );
+            let required: Vec<&str> = schema["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            assert_eq!(required, ["zeta", "alpha"]);
+        }
+    });
+}
+
 // ---- Value ----
 
 proptest! {

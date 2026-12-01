@@ -131,9 +131,10 @@ pub(crate) struct Belongs {
 
 impl Authored for Belongs {
     fn form() -> Form {
-        // Keep field names strictly alphabetical (`analysis` < `taught` < `units` < `whereItBelongs`)
-        // so backends whose JSON-schema grammar sorts keys (`llama.cpp`) always emit reasoning
-        // before the verdict and the fallback placement last.
+        // The model writes fields in schema order, so `analysis` is declared first and the
+        // verdict next, with the fallback placement last. The names are also alphabetical
+        // (`analysis` < `taught` < `units` < `whereItBelongs`), which keeps that order on a
+        // server that sorts schema keys (one eval server did; the bundled llama-server does not).
         Form::new()
             .text("analysis")
             .word::<Verdict>("taught")
@@ -275,9 +276,10 @@ pub(crate) struct Standing {
 
 impl Authored for Standing {
     fn form() -> Form {
-        // Keep field names strictly alphabetical (`analysis` < `asked` < `taught` < `units` < `viaEarlier`)
-        // so backends whose JSON-schema grammar sorts keys (`llama.cpp`) always emit reasoning
-        // before the verdicts and citations.
+        // The model writes fields in schema order, so `analysis` is declared first, before the
+        // verdicts and citations. The names are also alphabetical (`analysis` < `asked` <
+        // `taught` < `units` < `viaEarlier`), which keeps that order on a server that sorts
+        // schema keys (one eval server did; the bundled llama-server does not).
         Form::new()
             .text("analysis")
             .word::<Mark>("asked")
