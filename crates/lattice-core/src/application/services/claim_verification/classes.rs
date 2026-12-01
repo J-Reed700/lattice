@@ -32,6 +32,7 @@ pub const KNOWLEDGE_SYSTEM: &str = concat!(
     "- true_common: a definition, elementary fact or well-known mechanism every practitioner accepts, and it is true. It states no figure, date, version, measured result, product-specific behaviour or quoted wording.\n",
     "- false: the statement is wrong as general knowledge, in whole or in part.\n",
     "- needs_source: it may be true, but it states a specific that a textbook would cite, or a claim you cannot be sure of without a source.\n",
+    "Behavior, settings or defaults specific to one vendor or product, and rules tied to a specific version or edition, are not general knowledge: they are needs_source.\n",
     crate::own_figures!(),
     " They are not figures a textbook would cite: a statement that calculates with them is true_common when the calculation is right, and false when it is wrong."
 );
@@ -44,7 +45,7 @@ pub const KNOWLEDGE_CASE: &str = " Case is the example, scenario or exercise the
 pub const CONSISTENCY_POLICY: Protocol = crate::protocol!("consistency", 2);
 
 /// Part of a knowledge receipt's key, as [`CONSISTENCY_POLICY`] is.
-pub const KNOWLEDGE_POLICY: Protocol = crate::protocol!("knowledge", 3);
+pub const KNOWLEDGE_POLICY: Protocol = crate::protocol!("knowledge", 4);
 
 /// The model call of the consistency judge.
 pub struct Consistency;
