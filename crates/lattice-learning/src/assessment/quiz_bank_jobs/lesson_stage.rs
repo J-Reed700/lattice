@@ -112,12 +112,19 @@ fn lesson_seed_items_with_unverified(
         .filter_map(|(index, q)| {
             let key = keys.iter().find(|k| k.question_id == q.id)?;
             let candidate = lesson_question_item(q, key, vec![outcome_id.to_string()]);
-            let has_option_position = engine::checks::contains_option_position_reference(
-                &candidate.explanation,
-            ) || candidate
-                .distractor_rationales
-                .iter()
-                .any(|reason| engine::checks::contains_option_position_reference(reason));
+            let subject_text: Vec<&str> = std::iter::once(candidate.prompt.as_str())
+                .chain(candidate.options.iter().map(String::as_str))
+                .collect();
+            let option_count = candidate.options.len();
+            let has_option_position = std::iter::once(candidate.explanation.as_str())
+                .chain(candidate.distractor_rationales.iter().map(String::as_str))
+                .any(|text| {
+                    engine::checks::option_position_reference_in(
+                        text,
+                        option_count,
+                        &subject_text,
+                    )
+                });
             let review_status = match engine::validate_candidate(&candidate) {
                 Ok(()) if has_option_position => {
                     tracing::info!(question = %q.id, "A lesson question naming option letters, numbers, or positions was kept out of the quiz bank's draws");

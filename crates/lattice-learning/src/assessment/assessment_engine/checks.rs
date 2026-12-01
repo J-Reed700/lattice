@@ -397,8 +397,9 @@ pub fn validate_candidate(candidate: &LearningAssessmentCandidate) -> Result<()>
 }
 
 /// Checks freshly authored quiz items and lesson questions for course/lesson
-/// meta-talk, phantom build/version numbers absent from the item and `quote`,
-/// and ungrounded external company framing when `companies` is non-empty.
+/// meta-talk (a reference with nothing the learner sees to refer to),
+/// phantom build/version numbers absent from the item and `quote`, and
+/// ungrounded external company framing when `companies` is non-empty.
 #[cfg(test)]
 pub(crate) fn authored_content_faults(
     candidate: &LearningAssessmentCandidate,
@@ -426,7 +427,8 @@ pub(crate) fn authored_content_faults_for(
                     .flat_map(|c| [c.title.as_str(), c.description.as_str()]),
             )
     };
-    if texts().any(contains_course_meta_talk) {
+    let visible = Visible::of(candidate);
+    if texts().any(|text| contains_course_meta_talk(text, &visible)) {
         faults.push(
             "The question or its feedback uses course or lesson meta-talk instead of domain terms."
                 .into(),
@@ -446,64 +448,6 @@ pub(crate) fn authored_content_faults_for(
             }
         }
     }
-    let scope_sources = (!quote.trim().is_empty()).then_some(quote);
-    let source_slice: &[&str] = match scope_sources {
-        Some(q) => &[q],
-        None => &[],
-    };
-    let right_indices: std::collections::HashSet<usize> = match &candidate.key {
-        LearningAssessmentKey::Choice(idx) => std::iter::once(*idx).collect(),
-        LearningAssessmentKey::Choices(idxs) => idxs.iter().copied().collect(),
-        LearningAssessmentKey::Matching(pairs) => pairs.iter().copied().collect(),
-        _ => std::collections::HashSet::new(),
-    };
-    let checked_for_scopes = std::iter::once(candidate.prompt.as_str())
-        .chain(
-            candidate
-                .options
-                .iter()
-                .enumerate()
-                .filter(|(idx, _)| right_indices.contains(idx))
-                .map(|(_, opt)| opt.as_str()),
-        )
-        .chain(candidate.left.iter().map(String::as_str))
-        .chain(std::iter::once(candidate.explanation.as_str()))
-        .chain(candidate.distractor_rationales.iter().map(String::as_str))
-        .chain(
-            candidate
-                .rubric
-                .iter()
-                .flat_map(|c| [c.title.as_str(), c.description.as_str()]),
-        );
-    for text in checked_for_scopes {
-        for fault in crate::lessons::spec_checks::smart_scope_faults(text, source_slice) {
-            if !faults.contains(&fault) {
-                faults.push(fault);
-            }
-        }
-    }
-    let mentions_403_quote = crate::lessons::spec_checks::mentions_403_scope_error(quote);
-    let claims_scope_401 = crate::lessons::spec_checks::asserts_401_for_scope_error(
-        &candidate.explanation.to_ascii_lowercase(),
-    ) || candidate
-        .options
-        .iter()
-        .enumerate()
-        .filter(|(idx, _)| right_indices.contains(idx))
-        .any(|(_, opt)| {
-            crate::lessons::spec_checks::asserts_401_for_scope_error(&opt.to_ascii_lowercase())
-        });
-    if claims_scope_401
-        && (mentions_403_quote || (!quote.contains("401") && !candidate.prompt.contains("401")))
-    {
-        faults.push(if mentions_403_quote {
-            "Claims HTTP `401` for a scope validation failure when the grounded lesson passage specifies `403 Forbidden`."
-                .into()
-        } else {
-            "Claims HTTP `401` for a scope validation failure when neither the grounded lesson passage nor the question prompt specifies `401` (`403 Forbidden` applies to insufficient scopes)."
-                .into()
-        });
-    }
     if !matches!(
         candidate.format,
         LearningItemFormat::SingleChoice
@@ -518,16 +462,22 @@ pub(crate) fn authored_content_faults_for(
                     .iter()
                     .flat_map(|c| [c.title.as_str(), c.description.as_str()]),
             );
-        if non_choice_texts.any(contains_non_choice_distractor_reference) {
+        if non_choice_texts.any(|text| contains_non_choice_distractor_reference(text, quote)) {
             faults.push(
                 "A non-choice question's prompt, explanation, or rubric refers to distractors or answer options."
                     .into(),
             );
         }
     }
+    let option_count = candidate.options.len().max(candidate.left.len());
+    let subject_text: Vec<&str> = std::iter::once(candidate.prompt.as_str())
+        .chain(candidate.options.iter().map(String::as_str))
+        .chain(candidate.left.iter().map(String::as_str))
+        .chain((!quote.trim().is_empty()).then_some(quote))
+        .collect();
     if std::iter::once(candidate.explanation.as_str())
         .chain(candidate.distractor_rationales.iter().map(String::as_str))
-        .any(contains_option_position_reference)
+        .any(|text| option_position_reference_in(text, option_count, &subject_text))
     {
         faults.push(
             "Names an answer choice by letter, number, or position instead of stating what it says (options are shuffled)."
@@ -539,52 +489,9 @@ pub(crate) fn authored_content_faults_for(
 
 mod text;
 use text::contains_non_choice_distractor_reference;
-pub(crate) use text::contains_option_position_reference;
-
-fn contains_course_meta_talk(text: &str) -> bool {
-    let normalized = text.replace('\u{2019}', "'").to_ascii_lowercase();
-    const PHRASES: &[&str] = &[
-        "of this course",
-        "in this course",
-        "for this course",
-        "rules of this course",
-        "rules of the course",
-        "this lesson's",
-        "in this lesson",
-        "of this lesson",
-        "for this lesson",
-        "from this lesson",
-        "nothing in this lesson",
-        "taught in this lesson",
-        "based on the provided",
-        "the provided passage",
-        "the provided excerpt",
-        "the provided text",
-        "the provided principles",
-    ];
-    if PHRASES.iter().any(|phrase| normalized.contains(phrase)) {
-        return true;
-    }
-    const SOURCE_REFS: &[&str] = &[
-        "the passage's",
-        "this passage's",
-        "the passage",
-        "this passage",
-        "that passage",
-        "the excerpt's",
-        "the excerpt",
-        "this excerpt",
-        "that excerpt",
-    ];
-    SOURCE_REFS.iter().any(|phrase| {
-        normalized.match_indices(phrase).any(|(pos, _)| {
-            let before = normalized[..pos].chars().next_back();
-            let after = normalized[pos + phrase.len()..].chars().next();
-            before.is_none_or(|c| !c.is_ascii_alphanumeric())
-                && after.is_none_or(|c| !c.is_ascii_alphanumeric())
-        })
-    })
-}
+mod meta_talk;
+use meta_talk::{contains_course_meta_talk, Visible};
+pub(crate) use text::option_position_reference_in;
 
 fn find_phantom_version(candidate: &LearningAssessmentCandidate, quote: &str) -> Option<String> {
     let mut allowed = String::new();
@@ -629,44 +536,10 @@ fn find_phantom_version(candidate: &LearningAssessmentCandidate, quote: &str) ->
     std::iter::once(candidate.explanation.as_str())
         .chain(candidate.distractor_rationales.iter().map(String::as_str))
         .find_map(|text| {
-            let lower = text.to_ascii_lowercase();
-            extract_three_part_versions(text).into_iter().find(|ver| {
-                !allowed_versions.contains(ver) && !is_named_standard_version(&lower, ver)
-            })
+            extract_three_part_versions(text)
+                .into_iter()
+                .find(|ver| !allowed_versions.contains(ver))
         })
-}
-
-fn is_named_standard_version(lower_text: &str, ver: &str) -> bool {
-    const STANDARDS: &[&str] = &[
-        "semver",
-        "semantic versioning",
-        "openapi",
-        "fhir r4b",
-        "fhir r4",
-        "fhir r5",
-        "fhir",
-        "hl7",
-        "oauth",
-        "rfc",
-        "ecma",
-    ];
-    let mut start = 0;
-    while let Some(pos) = lower_text.get(start..).and_then(|s| s.find(ver)) {
-        let abs = start + pos;
-        let prefix = lower_text
-            .get(..abs)
-            .unwrap_or_default()
-            .trim_end_matches(|c: char| c == 'v' || c == '(' || c.is_whitespace());
-        if STANDARDS.iter().any(|std_name| {
-            prefix.strip_suffix(std_name).is_some_and(|before| {
-                before.is_empty() || !before.ends_with(|c: char| c.is_ascii_alphanumeric())
-            })
-        }) {
-            return true;
-        }
-        start = abs + ver.len();
-    }
-    false
 }
 
 fn extract_three_part_versions(text: &str) -> Vec<String> {

@@ -780,7 +780,7 @@ fn system_forbids_deliverable_or_tooling_workflows_outside_practice_sections() {
     for text in [system(true), system(false)] {
         assert!(text.contains(SECTION_ROLES), "{text}");
         assert!(text.contains("guided_practice, independent_practice"));
-        assert!(text.contains("never introduce deliverable, repository, commit, viewer"));
+        assert!(text.contains("never introduce deliverable, submission, file-saving"));
     }
     let authoring = json!({"sources": []});
     let candidate = material();

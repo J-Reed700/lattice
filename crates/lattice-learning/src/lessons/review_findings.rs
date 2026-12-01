@@ -266,7 +266,9 @@ pub enum Rule {
     CopiedWording,
     /// A sentence states unverified company internals as fact instead of scenario framing.
     CompanyFraming,
-    /// A block or code snippet has an internal specification or API consistency defect.
+    /// Retired: no check produces it any more (the lexical consistency checks
+    /// encoded one subject's conventions). The variant stays so findings stored
+    /// under the `spec-consistency` name still deserialize.
     SpecConsistency,
 }
 

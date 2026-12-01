@@ -1,7 +1,7 @@
 //! Ungrounded external company/employer framing detection for Finding D.5 and
 //! scenario-local research filtering.
 
-use super::spec_checks::prose_without_fences;
+use super::prose::prose_without_fences;
 use crate::dto::LearningSourceDto;
 use lattice_core::shared::text::sentences;
 
@@ -9,6 +9,9 @@ use lattice_core::shared::text::sentences;
 #[path = "company_framing_tests.rs"]
 mod tests;
 
+/// Employment words that make a nearby `at`/`for` introduce an employer.
+/// Profession names are deliberately absent; `at` after a self-described
+/// position (`I'm a nurse at ...`) is recognised by `self_described_position`.
 const EMPLOYER_CUES: &[&str] = &[
     "role",
     "job",
@@ -18,72 +21,31 @@ const EMPLOYER_CUES: &[&str] = &[
     "onboarding",
     "offer",
     "career",
-    "team",
     "company",
     "employer",
     "organization",
     "organisation",
     "firm",
-    "startup",
-    "vendor",
-    "client",
-    "engineer",
-    "engineering",
-    "architect",
-    "developer",
-    "manager",
-    "lead",
-    "director",
-    "analyst",
-    "scientist",
-    "designer",
-    "specialist",
-    "consultant",
-    "working",
-    "work",
     "hired",
     "applying",
     "apply",
-    "transitioning",
-    "moving",
-    "prepare",
-    "preparing",
+    "working",
+    "work",
+    "works",
+    "worked",
 ];
 
+/// Capitalised words that never start an employer name: English function
+/// words and seniority or workplace-structure words. Profession names are not
+/// listed; a position phrase is told from an employer by its structure (see
+/// `names_a_position`).
 const NON_COMPANY_TITLE_WORDS: &[&str] = &[
-    "engineer",
-    "engineering",
-    "architect",
-    "developer",
-    "manager",
-    "lead",
-    "director",
-    "analyst",
-    "scientist",
-    "designer",
-    "specialist",
     "role",
     "team",
-    "backend",
-    "frontend",
-    "fullstack",
-    "full",
-    "stack",
     "senior",
     "junior",
     "staff",
     "principal",
-    "integrations",
-    "integration",
-    "healthcare",
-    "clinical",
-    "software",
-    "data",
-    "systems",
-    "system",
-    "cloud",
-    "security",
-    "platform",
     "product",
     "project",
     "certification",
@@ -91,70 +53,37 @@ const NON_COMPANY_TITLE_WORDS: &[&str] = &[
     "course",
     "module",
     "lesson",
-    "services",
-    "service",
-    "app",
-    "launch",
-    "scale",
-    "rest",
-    "home",
-    "work",
-    "production",
-    "staging",
-    "local",
     "client",
-    "patient",
-    "user",
-    "portal",
-    "tenant",
-    "token",
-    "server",
-    "gateway",
-    "oauth",
-    "fhir",
-    "smart",
-    "ehr",
-    "connector",
-    "api",
-    "credentials",
-    "credential",
-    "webhook",
-    "webhooks",
-    "endpoint",
-    "endpoints",
-    "assertion",
-    "assertions",
-    "bundle",
-    "route",
-    "routes",
-    "handler",
-    "handlers",
-    "worker",
-    "workers",
-    "queue",
-    "store",
-    "schema",
-    "schemas",
-    "docker",
-    "kubernetes",
-    "linux",
-    "windows",
-    "mac",
-    "python",
-    "rust",
-    "javascript",
-    "typescript",
-    "java",
-    "go",
-    "react",
-    "node",
-    "postgres",
-    "postgresql",
-    "redis",
-    "kafka",
+    "work",
+    "home",
     "the",
     "a",
     "an",
+    "my",
+    "our",
+    "your",
+    "their",
+    "this",
+    "that",
+    "these",
+    "those",
+    "his",
+    "her",
+    "its",
+    "i",
+    "we",
+    "they",
+    "it",
+    "in",
+    "on",
+    "of",
+    "and",
+    "or",
+    "but",
+    "as",
+    "by",
+    "from",
+    "into",
 ];
 
 const CORPORATE_SUFFIXES: &[&str] = &[
@@ -230,18 +159,6 @@ const FACTUAL_VERBS: &[&str] = &[
     "allows",
     "allow",
     "allowed",
-    "authenticates",
-    "authenticate",
-    "authenticated",
-    "registers",
-    "register",
-    "registered",
-    "configures",
-    "configure",
-    "configured",
-    "deploys",
-    "deploy",
-    "deployed",
     "builds",
     "build",
     "built",
@@ -265,6 +182,60 @@ const FACTUAL_VERBS: &[&str] = &[
     "choose",
     "decides",
     "decide",
+    "offers",
+    "offer",
+    "offered",
+    "serves",
+    "serve",
+    "served",
+    "sells",
+    "sell",
+    "sold",
+    "employs",
+    "employ",
+    "employed",
+    "hires",
+    "hire",
+    "hired",
+    "operates",
+    "operate",
+    "operated",
+    "owns",
+    "own",
+    "owned",
+    "provides",
+    "provide",
+    "provided",
+    "follows",
+    "follow",
+    "followed",
+    "tracks",
+    "track",
+    "tracked",
+    "records",
+    "record",
+    "recorded",
+    "trains",
+    "train",
+    "trained",
+    "charges",
+    "charge",
+    "charged",
+    "pays",
+    "pay",
+    "paid",
+    "treats",
+    "treat",
+    "treated",
+    "teaches",
+    "teach",
+    "taught",
+    "produces",
+    "produce",
+    "produced",
+    "buys",
+    "buy",
+    "bought",
 ];
 
 const TRANSITIVE_VERBS: &[&str] = &[
@@ -393,7 +364,7 @@ fn is_candidate_word(token: &str) -> bool {
     if NON_COMPANY_TITLE_WORDS.contains(&lower.as_str()) {
         return false;
     }
-    // Filter out pure uppercase technical acronyms (`FHIR`, `SMART`, `OAuth` has lowercase).
+    // Pure uppercase acronyms (all capitals, no lowercase) are not company names.
     let has_lower = clean.chars().any(|ch| ch.is_ascii_lowercase());
     has_lower || CORPORATE_SUFFIXES.contains(&lower.as_str())
 }
@@ -408,11 +379,22 @@ fn extract_named_companies(text: &str) -> Vec<String> {
             "joining" | "joined" | "company" | "employer"
         );
         let prep_trigger = match lower.as_str() {
-            "at" | "for" | "to" => window_has_cue(&raw_tokens, idx),
+            "at" => window_has_cue(&raw_tokens, idx) || self_described_position(&raw_tokens, idx),
+            "for" => window_has_cue(&raw_tokens, idx),
+            // `applying to <Name>`: the preposition must directly follow the verb.
+            "to" => idx
+                .checked_sub(1)
+                .and_then(|prev| raw_tokens.get(prev))
+                .is_some_and(|prev| {
+                    matches!(
+                        clean_token(prev).to_ascii_lowercase().as_str(),
+                        "apply" | "applying" | "applied" | "hired"
+                    )
+                }),
             "with" => window_has_cue_matching(&raw_tokens, idx, |w| {
                 matches!(
                     w,
-                    "interview" | "interviewing" | "company" | "employer" | "firm" | "team"
+                    "interview" | "interviewing" | "company" | "employer" | "firm"
                 )
             }),
             _ => false,
@@ -434,6 +416,9 @@ fn extract_named_companies(text: &str) -> Vec<String> {
         if parts.is_empty() {
             continue;
         }
+        if lower == "for" && names_a_position(&raw_tokens, idx + 1 + parts.len()) {
+            continue;
+        }
         if parts.len() >= 2
             && parts.last().is_some_and(|last| {
                 CORPORATE_SUFFIXES.contains(&last.to_ascii_lowercase().as_str())
@@ -451,6 +436,74 @@ fn extract_named_companies(text: &str) -> Vec<String> {
         }
     }
     found
+}
+
+/// True when the capitalised phrase that ended just before `next_idx` names a
+/// position rather than an employer: it is followed by `at`/`with` and another
+/// capitalised word (`for Sous Chef at Nobu`), or by a word such as `role` or
+/// `opening`.
+fn names_a_position(tokens: &[&str], next_idx: usize) -> bool {
+    if next_idx
+        .checked_sub(1)
+        .and_then(|last| tokens.get(last))
+        .is_some_and(|last| has_clause_break(last))
+    {
+        return false;
+    }
+    let word = |idx: usize| {
+        tokens
+            .get(idx)
+            .map(|raw| clean_token(raw).to_ascii_lowercase())
+    };
+    match word(next_idx).as_deref() {
+        Some("at" | "with") => tokens.get(next_idx + 1).is_some_and(|raw| {
+            clean_token(raw)
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_ascii_uppercase())
+        }),
+        Some("role" | "position" | "job" | "opening" | "vacancy" | "post") => true,
+        _ => false,
+    }
+}
+
+/// True when the `at` at `at_idx` follows a self-described position: `a`/`an`
+/// plus one to three words (`a charge nurse at`), after a marker of the
+/// speaker describing themselves (`I'm`, `as`, `work`, ...) in the same clause.
+fn self_described_position(tokens: &[&str], at_idx: usize) -> bool {
+    const MARKERS: &[&str] = &[
+        "i'm", "im", "am", "as", "being", "became", "become", "work", "works", "working", "worked",
+    ];
+    let word = |raw: &str| {
+        clean_token(raw)
+            .replace('\u{2019}', "'")
+            .to_ascii_lowercase()
+    };
+    let before = tokens.get(..at_idx).unwrap_or_default();
+    for gap in 1..=3usize {
+        let Some(article) = at_idx.checked_sub(gap + 1) else {
+            break;
+        };
+        let Some(raw) = before.get(article) else {
+            continue;
+        };
+        if !matches!(word(raw).as_str(), "a" | "an") {
+            continue;
+        }
+        let position_words = before.get(article + 1..).unwrap_or_default();
+        if position_words.iter().any(|raw| has_clause_break(raw)) {
+            continue;
+        }
+        for raw in before.get(..article).unwrap_or_default().iter().rev() {
+            if has_clause_break(raw) {
+                break;
+            }
+            if MARKERS.contains(&word(raw).as_str()) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn window_has_cue(tokens: &[&str], prep_idx: usize) -> bool {

@@ -2056,28 +2056,25 @@ async fn expand_filters_scenario_local_gaps_populates_bare_metadata_and_chunks_l
     let mut program = crate::tests::fixture();
     program.summary.status = crate::dto::LearningProgramStatus::Active;
     program.summary.goal =
-        "Prepare for an integrations engineering role at Documo building SMART Backend Services connectors.".into();
+        "Prepare for a pastry role at Documo building laminated dough recipes.".into();
     repo.create(&program).await?;
     let sources = repo.verification_sources(&program.summary.id).await?;
     let references = ReferenceCollection::lexical(&sources)?;
 
     let mut findings: Vec<Finding> = vec![
         Finding {
-            statement: "Documo\u{2019}s delivery service runs in the background on Kubernetes."
-                .into(),
-            quote: "Documo\u{2019}s delivery service runs in the background on Kubernetes.".into(),
+            statement: "Documo\u{2019}s delivery service runs in the background all day.".into(),
+            quote: "Documo\u{2019}s delivery service runs in the background all day.".into(),
             ..gap()
         },
         Finding {
-            statement: "We receive a fax from a lab and push it to the clinic's local queue."
-                .into(),
-            quote: "We receive a fax from a lab and push it to the clinic's local queue.".into(),
+            statement: "Suppose a bakery receives a fax from a supplier and files it.".into(),
+            quote: "Suppose a bakery receives a fax from a supplier and files it.".into(),
             ..gap()
         },
     ];
     for idx in 0..10 {
-        let stmt =
-            format!("Under RFC 7523, client_assertion parameter #{idx} must pass validation.");
+        let stmt = format!("The `config.timeout_{idx}` setting must pass validation.");
         findings.push(Finding {
             quote: stmt.clone(),
             statement: stmt,
@@ -2138,10 +2135,10 @@ async fn expand_filters_scenario_local_gaps_populates_bare_metadata_and_chunks_l
             assert_eq!(batches[1].len(), 2);
             for item in batches.iter().flatten() {
                 assert_eq!(item["kind"], json!("specification"));
-                assert_eq!(item["subject"], json!("RFC 7523"));
+                assert_eq!(item["subject"], json!("config"));
                 let claim = item["claim"].as_str().unwrap();
                 assert!(!claim.contains("Documo"));
-                assert!(!claim.contains("clinic's local queue"));
+                assert!(!claim.contains("bakery"));
             }
             Ok(())
         },
