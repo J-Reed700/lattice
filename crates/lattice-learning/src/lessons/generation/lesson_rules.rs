@@ -591,9 +591,19 @@ fn choice_findings(
             ),
         ));
     }
+    let subject: Vec<&str> = [text(question, "prompt"), text(question, "quote")]
+        .into_iter()
+        .chain(options.iter().map(String::as_str))
+        .collect();
     let has_option_position = std::iter::once(text(question, "explanation"))
         .chain(reasons(question))
-        .any(crate::assessment::assessment_engine::checks::contains_option_position_reference);
+        .any(|text| {
+            crate::assessment::assessment_engine::checks::option_position_reference_in(
+                text,
+                options.len(),
+                &subject,
+            )
+        });
     if has_option_position {
         found.push(structure(
             Rule::AnswerInPrompt,

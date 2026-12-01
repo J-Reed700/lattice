@@ -76,12 +76,6 @@ const LOWERCASE_PHRASES: &[(&str, Slot)] = &[
     ("last choice", Slot::Last),
 ];
 
-/// Wording-only check with no item context: any option-position phrase counts.
-/// Prefer [`option_position_reference_in`] wherever the item is known.
-pub(crate) fn contains_option_position_reference(text: &str) -> bool {
-    option_position_reference_in(text, usize::MAX, &[])
-}
-
 /// Whether `text` names one of an item's `option_count` options by letter,
 /// number, or position. A phrase that could not name one of this item's
 /// options (its letter or number is past the option count) or that also
@@ -148,7 +142,6 @@ mod tests {
             "The last choice is right.",
         ] {
             assert!(option_position_reference_in(text, 4, &[]), "{text}");
-            assert!(contains_option_position_reference(text), "{text}");
         }
         assert!(!option_position_reference_in(
             "It states what it says.",

@@ -1200,3 +1200,27 @@ fn scaffolding_on_non_citable_question_prompt_does_not_ask_to_cite_it() {
         explanation_finding.note
     );
 }
+
+#[test]
+fn option_position_wording_in_a_lesson_question_follows_the_questions_own_text() {
+    let flagged = |candidate: &Value| {
+        lesson_rules(candidate)
+            .iter()
+            .any(|f| f.summary.contains("by letter, number, or position"))
+    };
+    let mut finance = question_case(
+        "Which strategy does the first option of the spread describe?",
+        ["A long call", "A short put", "A straddle", "A collar"],
+        0,
+    );
+    finance["questions"][0]["explanation"] =
+        json!("The first option of the spread is bought, so it is a long call.");
+    assert!(!flagged(&finance));
+    let mut leak = question_case(
+        "Which strategy is a long call?",
+        ["A long call", "A short put", "A straddle", "A collar"],
+        0,
+    );
+    leak["questions"][0]["explanation"] = json!("Option A is the long call.");
+    assert!(flagged(&leak));
+}

@@ -397,8 +397,9 @@ pub fn validate_candidate(candidate: &LearningAssessmentCandidate) -> Result<()>
 }
 
 /// Checks freshly authored quiz items and lesson questions for course/lesson
-/// meta-talk, phantom build/version numbers absent from the item and `quote`,
-/// and ungrounded external company framing when `companies` is non-empty.
+/// meta-talk (a reference with nothing the learner sees to refer to),
+/// phantom build/version numbers absent from the item and `quote`, and
+/// ungrounded external company framing when `companies` is non-empty.
 #[cfg(test)]
 pub(crate) fn authored_content_faults(
     candidate: &LearningAssessmentCandidate,
@@ -426,7 +427,8 @@ pub(crate) fn authored_content_faults_for(
                     .flat_map(|c| [c.title.as_str(), c.description.as_str()]),
             )
     };
-    if texts().any(contains_course_meta_talk) {
+    let visible = Visible::of(candidate);
+    if texts().any(|text| contains_course_meta_talk(text, &visible)) {
         faults.push(
             "The question or its feedback uses course or lesson meta-talk instead of domain terms."
                 .into(),
@@ -487,52 +489,9 @@ pub(crate) fn authored_content_faults_for(
 
 mod text;
 use text::contains_non_choice_distractor_reference;
-pub(crate) use text::{contains_option_position_reference, option_position_reference_in};
-
-fn contains_course_meta_talk(text: &str) -> bool {
-    let normalized = text.replace('\u{2019}', "'").to_ascii_lowercase();
-    const PHRASES: &[&str] = &[
-        "of this course",
-        "in this course",
-        "for this course",
-        "rules of this course",
-        "rules of the course",
-        "this lesson's",
-        "in this lesson",
-        "of this lesson",
-        "for this lesson",
-        "from this lesson",
-        "nothing in this lesson",
-        "taught in this lesson",
-        "based on the provided",
-        "the provided passage",
-        "the provided excerpt",
-        "the provided text",
-        "the provided principles",
-    ];
-    if PHRASES.iter().any(|phrase| normalized.contains(phrase)) {
-        return true;
-    }
-    const SOURCE_REFS: &[&str] = &[
-        "the passage's",
-        "this passage's",
-        "the passage",
-        "this passage",
-        "that passage",
-        "the excerpt's",
-        "the excerpt",
-        "this excerpt",
-        "that excerpt",
-    ];
-    SOURCE_REFS.iter().any(|phrase| {
-        normalized.match_indices(phrase).any(|(pos, _)| {
-            let before = normalized[..pos].chars().next_back();
-            let after = normalized[pos + phrase.len()..].chars().next();
-            before.is_none_or(|c| !c.is_ascii_alphanumeric())
-                && after.is_none_or(|c| !c.is_ascii_alphanumeric())
-        })
-    })
-}
+mod meta_talk;
+use meta_talk::{contains_course_meta_talk, Visible};
+pub(crate) use text::option_position_reference_in;
 
 fn find_phantom_version(candidate: &LearningAssessmentCandidate, quote: &str) -> Option<String> {
     let mut allowed = String::new();
