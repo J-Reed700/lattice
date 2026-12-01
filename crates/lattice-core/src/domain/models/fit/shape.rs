@@ -41,7 +41,7 @@ const KV_CACHE_QUANTIZED_BYTES_PER_ELEMENT: u64 = 1;
 /// Slots llama-server opens when it is launched without `--parallel`, as the
 /// sidecar is: four sequences over one unified cache. A sliding-window layer
 /// keeps a window for each of them.
-const SERVER_SLOTS: u64 = 4;
+pub(super) const DEFAULT_SERVER_SLOTS: u32 = 4;
 
 /// llama.cpp's default micro-batch. A sliding-window layer also holds the
 /// batch being decoded past its window.
@@ -117,7 +117,8 @@ impl ModelShape {
     ///   `full_attention_interval`) keep a fixed-size recurrent state instead,
     ///   which is not counted here;
     /// - a sliding-window layer holds at most its window for each server slot
-    ///   plus one micro-batch, rounded up to 256 cells;
+    ///   plus one micro-batch, rounded up to 256 cells (here at llama-server's
+    ///   default slot count and micro-batch; see [`Self::kv_cache_bytes_for`]);
     /// - every other layer holds the whole window, at its own KV-head count
     ///   and key/value widths.
     ///
@@ -132,6 +133,25 @@ impl ModelShape {
     /// the header cannot say, so the estimate errs by one layer towards a
     /// window that fits.
     pub fn kv_cache_bytes(&self, context_tokens: u32, quantized: bool) -> Option<u64> {
+        self.kv_cache_bytes_for(
+            context_tokens,
+            quantized,
+            DEFAULT_SERVER_SLOTS,
+            MICRO_BATCH_TOKENS,
+        )
+    }
+
+    /// [`Self::kv_cache_bytes`] for a server running `slots` parallel slots
+    /// (`-np`) with a micro-batch of `micro_batch` tokens (`-ub`). A
+    /// sliding-window layer is capped at `window * slots + micro_batch`,
+    /// rounded up to 256 cells, as llama.cpp sizes a unified cache.
+    pub fn kv_cache_bytes_for(
+        &self,
+        context_tokens: u32,
+        quantized: bool,
+        slots: u32,
+        micro_batch: u32,
+    ) -> Option<u64> {
         let bytes_per_element = if quantized {
             KV_CACHE_QUANTIZED_BYTES_PER_ELEMENT
         } else {
@@ -145,7 +165,7 @@ impl ModelShape {
         let tokens = u64::from(context_tokens);
         // A layer is only marked sliding when the window is known.
         let window = u64::from(self.sliding_window.unwrap_or(0));
-        let sliding_cap = (window * SERVER_SLOTS + u64::from(MICRO_BATCH_TOKENS))
+        let sliding_cap = (window * u64::from(slots.max(1)) + u64::from(micro_batch))
             .div_ceil(SLIDING_CACHE_ALIGNMENT)
             * SLIDING_CACHE_ALIGNMENT;
         let sliding_tokens = tokens.min(sliding_cap);
@@ -215,7 +235,7 @@ impl ModelShape {
     /// layers hold about 0.2 GB. 0 for a model without them, or whose header
     /// does not describe them.
     pub fn recurrent_state_bytes(&self) -> u64 {
-        self.recurrent_state_bytes_for_slots(SERVER_SLOTS as u32)
+        self.recurrent_state_bytes_for_slots(DEFAULT_SERVER_SLOTS)
     }
 
     /// Bytes of recurrent state llama-server keeps for `slots` parallel slots.

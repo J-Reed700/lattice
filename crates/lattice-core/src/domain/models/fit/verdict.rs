@@ -24,6 +24,14 @@ pub enum DeviceKind {
     Processor,
 }
 
+impl DeviceKind {
+    /// Whether the device has memory of its own (see
+    /// [`super::machine::AcceleratorKind::has_dedicated_memory`]).
+    pub fn has_dedicated_memory(self) -> bool {
+        self == Self::Dedicated
+    }
+}
+
 /// The device a verdict was judged against.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FitDevice {
@@ -53,9 +61,10 @@ pub fn fit(
     placement: &dyn Placement,
 ) -> FitVerdict {
     let budget = placement.budget_bytes();
-    let buffers = match placement.device().kind {
-        DeviceKind::Dedicated => buffers.for_dedicated_gpu(),
-        DeviceKind::Unified | DeviceKind::Processor => buffers,
+    let buffers = if placement.device().kind.has_dedicated_memory() {
+        buffers.for_dedicated_gpu()
+    } else {
+        buffers
     };
     let needs_at = |window: u32| footprint(gpu_weight_bytes, shape, window, buffers).total();
     let comfortable = needs_at(COMFORTABLE_WINDOW_TOKENS);

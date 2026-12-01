@@ -43,13 +43,7 @@ fn accelerator(device: &BackendDevice) -> Option<Accelerator> {
         "sycl" => Backend::Sycl,
         _ => return None,
     };
-    let kind = if backend == Backend::Metal {
-        AcceleratorKind::Unified
-    } else if device.is_integrated() {
-        AcceleratorKind::Integrated
-    } else {
-        AcceleratorKind::Dedicated
-    };
+    let kind = AcceleratorKind::classify(backend == Backend::Metal, device.is_integrated());
     Some(Accelerator {
         name: device.name.clone(),
         total_bytes: device.total_mib.saturating_mul(BYTES_PER_MIB),
