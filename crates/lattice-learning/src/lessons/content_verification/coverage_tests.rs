@@ -244,7 +244,7 @@ fn the_fidelity_schema_orders_analysis_alphabetically_before_missing_assertions(
     assert_eq!(keys, vec!["analysis", "missingAssertions"]);
     assert!(
         keys[0] < keys[1],
-        "reasoning key must sort alphabetically before missingAssertions for llama.cpp grammars"
+        "reasoning key must come before missingAssertions in schema order and also sort before it"
     );
 }
 

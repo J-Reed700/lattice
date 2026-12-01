@@ -72,6 +72,12 @@ impl StandaloneServers {
             })
     }
 
+    /// The chat server the app would start for `config`, by the same flags
+    /// (`build_server_args`): the one running for it, else a new one.
+    pub async fn start_chat(&self, config: &SidecarConfig) -> Result<Arc<RunningLlamaServer>> {
+        self.start_config(config).await
+    }
+
     /// The server for `config`: the one running for it, else a new one.
     async fn start_config(&self, config: &SidecarConfig) -> Result<Arc<RunningLlamaServer>> {
         let launched = build_server_args(config, 0).join(" ");
