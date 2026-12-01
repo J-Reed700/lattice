@@ -10,6 +10,8 @@ use lattice_core::shared::text::sentences;
 mod tests;
 
 /// Employment words that make a nearby `at`/`for` introduce an employer.
+/// Profession names are deliberately absent; `at` after a self-described
+/// position (`I'm a nurse at ...`) is recognised by `self_described_position`.
 const EMPLOYER_CUES: &[&str] = &[
     "role",
     "job",
@@ -27,38 +29,17 @@ const EMPLOYER_CUES: &[&str] = &[
     "hired",
     "applying",
     "apply",
-    "engineer",
-    "architect",
-    "developer",
-    "manager",
-    "lead",
-    "director",
-    "analyst",
-    "scientist",
-    "designer",
-    "specialist",
-    "consultant",
     "working",
     "work",
     "works",
     "worked",
 ];
 
-/// Capitalised words that open a sentence or name a job, never an employer:
-/// English function words and generic workplace words only.
+/// Capitalised words that never start an employer name: English function
+/// words and seniority or workplace-structure words. Profession names are not
+/// listed; a position phrase is told from an employer by its structure (see
+/// `names_a_position`).
 const NON_COMPANY_TITLE_WORDS: &[&str] = &[
-    "engineer",
-    "engineering",
-    "architect",
-    "developer",
-    "manager",
-    "lead",
-    "director",
-    "analyst",
-    "scientist",
-    "designer",
-    "specialist",
-    "consultant",
     "role",
     "team",
     "senior",
@@ -344,7 +325,8 @@ fn extract_named_companies(text: &str) -> Vec<String> {
             "joining" | "joined" | "company" | "employer"
         );
         let prep_trigger = match lower.as_str() {
-            "at" | "for" => window_has_cue(&raw_tokens, idx),
+            "at" => window_has_cue(&raw_tokens, idx) || self_described_position(&raw_tokens, idx),
+            "for" => window_has_cue(&raw_tokens, idx),
             // `applying to <Name>`: the preposition must directly follow the verb.
             "to" => idx
                 .checked_sub(1)
@@ -380,6 +362,9 @@ fn extract_named_companies(text: &str) -> Vec<String> {
         if parts.is_empty() {
             continue;
         }
+        if lower == "for" && names_a_position(&raw_tokens, idx + 1 + parts.len()) {
+            continue;
+        }
         if parts.len() >= 2
             && parts.last().is_some_and(|last| {
                 CORPORATE_SUFFIXES.contains(&last.to_ascii_lowercase().as_str())
@@ -397,6 +382,74 @@ fn extract_named_companies(text: &str) -> Vec<String> {
         }
     }
     found
+}
+
+/// True when the capitalised phrase that ended just before `next_idx` names a
+/// position rather than an employer: it is followed by `at`/`with` and another
+/// capitalised word (`for Sous Chef at Nobu`), or by a word such as `role` or
+/// `opening`.
+fn names_a_position(tokens: &[&str], next_idx: usize) -> bool {
+    if next_idx
+        .checked_sub(1)
+        .and_then(|last| tokens.get(last))
+        .is_some_and(|last| has_clause_break(last))
+    {
+        return false;
+    }
+    let word = |idx: usize| {
+        tokens
+            .get(idx)
+            .map(|raw| clean_token(raw).to_ascii_lowercase())
+    };
+    match word(next_idx).as_deref() {
+        Some("at" | "with") => tokens.get(next_idx + 1).is_some_and(|raw| {
+            clean_token(raw)
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_ascii_uppercase())
+        }),
+        Some("role" | "position" | "job" | "opening" | "vacancy" | "post") => true,
+        _ => false,
+    }
+}
+
+/// True when the `at` at `at_idx` follows a self-described position: `a`/`an`
+/// plus one to three words (`a charge nurse at`), after a marker of the
+/// speaker describing themselves (`I'm`, `as`, `work`, ...) in the same clause.
+fn self_described_position(tokens: &[&str], at_idx: usize) -> bool {
+    const MARKERS: &[&str] = &[
+        "i'm", "im", "am", "as", "being", "became", "become", "work", "works", "working", "worked",
+    ];
+    let word = |raw: &str| {
+        clean_token(raw)
+            .replace('\u{2019}', "'")
+            .to_ascii_lowercase()
+    };
+    let before = tokens.get(..at_idx).unwrap_or_default();
+    for gap in 1..=3usize {
+        let Some(article) = at_idx.checked_sub(gap + 1) else {
+            break;
+        };
+        let Some(raw) = before.get(article) else {
+            continue;
+        };
+        if !matches!(word(raw).as_str(), "a" | "an") {
+            continue;
+        }
+        let position_words = before.get(article + 1..).unwrap_or_default();
+        if position_words.iter().any(|raw| has_clause_break(raw)) {
+            continue;
+        }
+        for raw in before.get(..article).unwrap_or_default().iter().rev() {
+            if has_clause_break(raw) {
+                break;
+            }
+            if MARKERS.contains(&word(raw).as_str()) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn window_has_cue(tokens: &[&str], prep_idx: usize) -> bool {

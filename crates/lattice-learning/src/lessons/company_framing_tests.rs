@@ -125,3 +125,46 @@ fn company_claims_work_for_non_software_subjects() {
     )
     .is_empty());
 }
+
+#[test]
+fn employer_after_a_self_described_position_in_any_profession() {
+    let employer = |goal: &str| ungrounded_companies(&[goal], &[]);
+    assert_eq!(
+        employer("I'm a nurse at Mercy Hospital preparing for my NCLEX."),
+        vec!["Mercy Hospital"]
+    );
+    assert_eq!(employer("I'm an engineer at Stripe."), vec!["Stripe"]);
+    assert_eq!(
+        employer("I\u{2019}m a teacher at Lincoln Academy."),
+        vec!["Lincoln Academy"]
+    );
+    assert_eq!(
+        employer("I work as a charge nurse at Mercy."),
+        vec!["Mercy"]
+    );
+}
+
+#[test]
+fn a_position_phrase_after_for_is_not_the_employer() {
+    let employer = |goal: &str| ungrounded_companies(&[goal], &[]);
+    assert_eq!(
+        employer("I'm applying for Sous Chef at Nobu."),
+        vec!["Nobu"]
+    );
+    assert_eq!(employer("apply for Charge Nurse at Mercy"), vec!["Mercy"]);
+    assert!(employer("I'm applying for Pastry Chef position.").is_empty());
+    assert!(employer("I want a lesson for Beginners on knife skills.").is_empty());
+    assert!(employer("I want to learn about museums in Paris.").is_empty());
+}
+
+#[test]
+fn profession_titles_in_lessons_are_not_mistaken_for_the_employer() {
+    let companies = ungrounded_companies(&["apply for Charge Nurse at Mercy"], &[]);
+    assert_eq!(companies, vec!["Mercy"]);
+    assert!(company_framing_faults(
+        "The charge nurse assigns patients at the start of each shift.",
+        &companies
+    )
+    .is_empty());
+    assert!(!company_framing_faults("Mercy keeps a locked supply room.", &companies).is_empty());
+}
