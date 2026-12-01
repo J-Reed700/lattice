@@ -296,7 +296,8 @@ impl Vocabulary for CandidateCode {
 }
 
 /// A quotation of an addition: its purpose, then the sentences it quotes.
-/// Keys sort alphabetically in natural writing order (`purpose` -> `sentences`).
+/// Fields are declared in natural writing order (`purpose` -> `sentences`), the order the model
+/// writes them; the names also sort that way, which keeps it on a server that sorts schema keys.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Quote {
     pub(super) purpose: Purpose,
@@ -318,9 +319,9 @@ impl Authored for Quote {
 }
 
 /// A new memory the model proposes.
-/// Keys sort alphabetically in natural writing order (`code` -> `kind` -> `label` -> `quotes`),
-/// so grammar compilers that sort object properties alphabetically ask for the item's
-/// kind and label before its cited sentences.
+/// Fields are declared in natural writing order (`code` -> `kind` -> `label` -> `quotes`), so the
+/// model states the item's kind and label before its cited sentences. The names also sort that
+/// way, which keeps the order on a server that sorts schema keys (one eval server did).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Addition {
     pub(super) code: CandidateCode,
@@ -353,8 +354,9 @@ impl Authored for Addition {
 }
 
 /// One state transition proposed after `add` has been written.
-/// Every branch's keys sort alphabetically after `kind` (`kind` -> `memory`/`older` ->
-/// `replacement` -> `sentences`), so the discriminator is always generated first.
+/// Every branch declares `kind` first (`kind` -> `memory`/`older` -> `replacement` ->
+/// `sentences`), so the model writes the discriminator first. The other names also sort after
+/// `kind`, which keeps that on a server that sorts schema keys (one eval server did).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Transition {
     SupersedeExisting {

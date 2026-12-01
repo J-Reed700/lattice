@@ -71,9 +71,9 @@ fn unit_input(input: &Value, unit: &UnitClaims) -> Value {
 
 /// The judge's answer: first its comparison in `analysis`, then the assertions it
 /// finds unrepresented, each naming a sentence among `sentences`, the target
-/// passage's. Keep `analysis` alphabetically before `missingAssertions` so
-/// JSON-schema grammars that sort object keys (`llama.cpp`'s `nlohmann::json`)
-/// always let the model reason before committing `missingAssertions`.
+/// passage's. The model writes fields in schema order, so `analysis` is declared before
+/// `missingAssertions` and it reasons before committing them. The names also sort that way,
+/// which keeps the order on a server that sorts schema keys (one eval server did).
 fn fidelity_schema(sentences: &[String]) -> Value {
     json!({"type":"object","additionalProperties":false,"required":["analysis","missingAssertions"],"properties":{
         "analysis":{"type":"string"},

@@ -216,9 +216,10 @@ impl KnowledgeOutcome {
 }
 
 /// The reply's shape: a brief reason first, then a verdict from `verdicts`.
-/// Ordering `reason` before `verdict` matches both insertion-order and
-/// alphabetical (`"reason" < "verdict"`) JSON-schema grammars so the model
-/// reasons before committing its verdict instead of spiraling inside `reason`.
+/// The model writes fields in schema order, so `reason` is declared before `verdict` and it
+/// reasons before committing its verdict instead of spiraling inside `reason`. The names also
+/// sort that way (`"reason" < "verdict"`), which keeps the order on a server that sorts schema
+/// keys (one eval server did).
 fn verdict_schema(verdicts: &[&str]) -> Value {
     json!({
         "type": "object",

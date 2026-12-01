@@ -198,8 +198,9 @@ impl Union for Finding {
             ),
             (
                 "contradiction",
-                // Keep field names alphabetically after "kind" so constrained JSON-schema
-                // decoders (`anyOf`) always select the discriminator before emitting arguments.
+                // `kind` is declared first, so the model picks the `anyOf` branch before writing
+                // its arguments. These names also sort after "kind", which keeps that order on a
+                // server that sorts schema keys (one eval server did).
                 Form::new()
                     .point::<Unit>("statement")
                     .point::<Unit>("otherStatement"),

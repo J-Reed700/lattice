@@ -1344,9 +1344,9 @@ fn properties_holding<'a>(
     }
 }
 
-/// llama.cpp sorts object keys alphabetically when building GBNF grammars.
-/// Pin that every object in the extraction schema is already in alphabetical
-/// order matching natural writing order:
+/// The model writes fields in schema order (the bundled llama-server keeps it; one eval server
+/// sorted keys alphabetically). Pin that every object in the extraction schema is declared in
+/// natural writing order, which is also alphabetical, so both kinds of server agree:
 /// - Patch: `add` -> `transitions`
 /// - Addition: `code` -> `kind` -> `label` -> `quotes`
 /// - Quote: `purpose` -> `sentences`

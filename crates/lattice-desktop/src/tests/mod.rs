@@ -6,6 +6,10 @@
 pub mod common;
 pub mod live_llama_cpp;
 
+// The bundled llama-server, started with the app's own flags (ignored smoke tests)
+#[cfg(test)]
+pub mod bundled_llama_server;
+
 // Plugin smoke tests
 #[cfg(test)]
 pub mod plugins;
