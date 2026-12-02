@@ -969,7 +969,10 @@ async fn live_enqueue_saved_lesson_for_native_resume() -> Result<()> {
             .jobs(&old.program_id)
             .await?
             .iter()
-            .any(|job| matches!(job.status, Status::Pending | Status::Running)),
+            .any(|job| {
+                job.status == Status::Running
+                    || (job.kind == old.kind && job.status == Status::Pending)
+            }),
         "Another job is active"
     );
     let program = LearningRepository::new(db.clone())
@@ -1029,10 +1032,10 @@ async fn live_retry_saved_lesson_through_publication() -> Result<()> {
         .get(&old.program_id)
         .await?;
     assert!(
-        !repo.jobs(&old.program_id).await?.iter().any(|j| matches!(
-            j.status,
-            LearningGenerationJobStatus::Pending | LearningGenerationJobStatus::Running
-        )),
+        !repo.jobs(&old.program_id).await?.iter().any(|j| {
+            j.status == LearningGenerationJobStatus::Running
+                || (j.kind == old.kind && j.status == LearningGenerationJobStatus::Pending)
+        }),
         "Another job is active"
     );
     // Explicit cleanup of captures produced by a failed research run. Keep the

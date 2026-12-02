@@ -259,15 +259,63 @@ impl StructuredOutputFault {
 /// other generation or validation failure defaults to
 /// [`StructuredOutputFault::UnusableOutput`] so new server phrasings do not
 /// fall through to fatal [`AppError::InvalidState`].
+const CUT_OFF_NEEDLES: &[&str] = &[
+    "finish_reason=length",
+    "finish_reason: length",
+    "\"finish_reason\":\"length\"",
+    "\"finish_reason\": \"length\"",
+    "max_tokens",
+    "max_output_tokens",
+    "output budget",
+    "token limit",
+    "token budget",
+    "incomplete",
+    "truncated",
+    "cut off",
+    "unexpected end of json",
+    "eof while parsing",
+];
+
+const MODEL_OUTPUT_VALIDATION_PREFIXES: &[&str] = &[
+    "model output failed the json schema",
+    "model output did not satisfy schema",
+    "model output did not satisfy the json schema",
+    "model output failed json schema",
+    "model did not return valid json",
+    "schema validation failed",
+];
+
 pub(crate) fn classify_structured_output(
     kind: &str,
     message: &str,
 ) -> Option<StructuredOutputFault> {
+    let msg_lower = message.to_ascii_lowercase();
+    let msg_trimmed = msg_lower.trim_start();
+
+    // Server errors that echo the model's generated JSON (for instance
+    // `model output failed the JSON Schema at /: ...`) can contain words like
+    // `limits`, `context`, `grammar`, `incomplete`, or `truncated` inside the
+    // model's own prose. Classify using only the server's prefix before any
+    // echoed JSON object/array so echoed prose cannot hijack classification.
+    if MODEL_OUTPUT_VALIDATION_PREFIXES
+        .iter()
+        .any(|prefix| msg_trimmed.starts_with(prefix))
+    {
+        let prefix_end = msg_trimmed.find(['{', '[']).unwrap_or(msg_trimmed.len());
+        let server_prefix = &msg_trimmed[..prefix_end];
+        if CUT_OFF_NEEDLES
+            .iter()
+            .any(|needle| server_prefix.contains(needle))
+        {
+            return Some(StructuredOutputFault::CutOff);
+        }
+        return Some(StructuredOutputFault::UnusableOutput);
+    }
+
     if is_size_refusal(None, kind, message) {
         return None;
     }
     let kind_lower = kind.to_ascii_lowercase();
-    let msg_lower = message.to_ascii_lowercase();
 
     let kind_is_structured = [
         "structured_output",
@@ -328,24 +376,9 @@ pub(crate) fn classify_structured_output(
         return Some(StructuredOutputFault::SchemaRejected);
     }
 
-    let cut_off = [
-        "finish_reason=length",
-        "finish_reason: length",
-        "\"finish_reason\":\"length\"",
-        "\"finish_reason\": \"length\"",
-        "max_tokens",
-        "max_output_tokens",
-        "output budget",
-        "token limit",
-        "token budget",
-        "incomplete",
-        "truncated",
-        "cut off",
-        "unexpected end of json",
-        "eof while parsing",
-    ]
-    .iter()
-    .any(|needle| msg_lower.contains(needle));
+    let cut_off = CUT_OFF_NEEDLES
+        .iter()
+        .any(|needle| msg_lower.contains(needle));
     if cut_off {
         return Some(StructuredOutputFault::CutOff);
     }
