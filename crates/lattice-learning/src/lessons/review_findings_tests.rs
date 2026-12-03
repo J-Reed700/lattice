@@ -243,6 +243,8 @@ fn each_rule_has_the_remedy_its_fix_needs() {
         (Rule::ExplanationMissing, Whole),
         (Rule::Choices, Whole),
         (Rule::KeyLongest, Edits),
+        (Rule::AnswerInPrompt, Edits),
+        (Rule::ChoiceByPosition, Edits),
         (Rule::RationaleCount, Whole),
         (Rule::RationaleMissing, Whole),
         (Rule::Uncited, Edits),
@@ -257,7 +259,6 @@ fn each_rule_has_the_remedy_its_fix_needs() {
         (Rule::QuestionKinds, Whole),
         (Rule::CopiedWording, Edits),
         (Rule::CompanyFraming, Edits),
-        (Rule::SpecConsistency, Edits),
     ];
     for (rule, remedy) in table {
         assert_eq!(rule.remedy(), remedy, "{rule:?}");

@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import type { AnchorDto } from '@/lib/bindings';
+import type { QuoteDto } from '@/lib/bindings';
 import type { SourceWithMetadata } from '@/types/conversation';
 
 import { anchoredCardDetails, anchoredEntry, anchoredText, isAnchored } from '../source';
 
 const TEXT = ['# Guide', 'Intro.', '## Methods', 'First measured passage.', '## Results', 'Second measured passage.'].join('\n\n');
 
-function anchor(exact: string): AnchorDto {
+function anchor(exact: string): QuoteDto {
   const start = TEXT.indexOf(exact);
   const bytes = (index: number) => new TextEncoder().encode(TEXT.slice(0, index)).length;
   return { exact, span: { start: bytes(start), end: bytes(start + exact.length) } };

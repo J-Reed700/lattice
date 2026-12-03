@@ -75,9 +75,7 @@ pub fn publisher(signals: &ProvenanceSignals) -> Option<String> {
 }
 
 /// First non-empty trimmed candidate, or `None` when every candidate is blank.
-pub(crate) fn pick_non_empty<'a>(
-    candidates: impl IntoIterator<Item = Option<&'a str>>,
-) -> Option<String> {
+fn pick_non_empty<'a>(candidates: impl IntoIterator<Item = Option<&'a str>>) -> Option<String> {
     candidates
         .into_iter()
         .flatten()
@@ -91,11 +89,11 @@ pub(crate) fn pick_non_empty<'a>(
 pub fn web_capture(
     page: ReferencePage,
     requested_url: &str,
-    title: String,
+    title_hint: Option<&str>,
 ) -> CapturedLearningSource {
     let title = pick_non_empty([
-        Some(title.as_str()),
         page.output.title.as_deref(),
+        title_hint,
         Some(page.output.url.as_str()),
         Some(requested_url),
     ])

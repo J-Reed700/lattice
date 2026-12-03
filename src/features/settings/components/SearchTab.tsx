@@ -7,7 +7,6 @@ import type { SearchSettings as ApiSearchSettings } from '@/types/api/settings';
 import { RerankerRow } from './RerankerRow';
 import { RetrievalTuningSection } from './RetrievalTuningSection';
 import {
-  clamp,
   COMPRESSION_MODES,
   QUANTIZATIONS,
   type CompressionMode,
@@ -189,7 +188,7 @@ export function SearchTab() {
                 onDraftChange={(next) => setDraft('vectorCompressionDims', next)}
                 onCommit={(next) =>
                   saveCompression(
-                    { dims: Math.max(1, Math.round(next)) },
+                    { dims: next },
                     ['vectorCompressionDims'],
                   )
                 }
@@ -237,7 +236,7 @@ export function SearchTab() {
             value={maxResults}
             onDraftChange={(next) => setDraft('maxResults', next)}
             onCommit={(next) =>
-              saveSearchUpdates({ maxResults: Math.max(1, Math.round(next)) }, ['maxResults'])
+              saveSearchUpdates({ maxResults: next }, ['maxResults'])
             }
           />
         </SettingsRow>
@@ -253,7 +252,7 @@ export function SearchTab() {
             onDraftChange={(next) => setDraft('similarityThreshold', next)}
             onCommit={(next) =>
               saveSearchUpdates(
-                { similarityThreshold: clamp(next, 0, 1) },
+                { similarityThreshold: next },
                 ['similarityThreshold'],
               )
             }
@@ -277,7 +276,7 @@ export function SearchTab() {
             onDraftChange={(next) => setDraft('hybridSearchAlpha', next)}
             onCommit={(next) =>
               saveSearchUpdates(
-                { hybridSearchAlpha: clamp(next, 0, 1) },
+                { hybridSearchAlpha: next },
                 ['hybridSearchAlpha'],
               )
             }

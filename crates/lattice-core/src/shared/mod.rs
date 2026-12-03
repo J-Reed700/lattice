@@ -28,6 +28,7 @@ pub mod text;
 pub mod types;
 
 pub use constants::*;
+pub use encoding::canonical_json;
 pub use error::{AppError, Result};
 pub use ipc::{ApiError, ApiResult, ErrorCode};
 pub use types::*;

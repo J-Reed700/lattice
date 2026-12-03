@@ -5,14 +5,15 @@ use super::claim_ledger::stands_in_part;
 use super::provenance_gate::FindingTrust;
 use super::resolution::{ended_mark, standing, Placed, Resolution, Standing};
 use super::support::{anchor_dto, cited};
-use super::{ClaimVerdict, EvidencePassage, Finding, LessonVerificationReport};
+use super::unverified_policy::{told, unverified_sentences_with_states};
+use super::{EvidencePassage, Finding, LessonVerificationReport};
 use crate::{
     dto::{LearningLessonDto, LearningSourceTrustDto, LearningSufficiencyDto},
     lesson_evidence::{
         LearningCitationDto, LearningClaimEvidenceDto, LearningClaimPartDto,
         LearningClaimPartKindDto, LearningClaimResolutionDto, LearningEvidencePassageDto,
         LearningLessonEvidenceDto, LearningSectionTextDto, LearningStatementClassDto,
-        SavedEvidenceVersion, UnverifiedReasonDto,
+        SavedEvidenceVersion,
     },
     references::trust::dto_map,
 };
@@ -26,9 +27,9 @@ use std::collections::{HashMap, HashSet};
 /// A lesson's claims as its ledger holds them now, by claim id.
 #[derive(Default)]
 pub(crate) struct ClaimStates {
-    states: HashMap<String, ClaimState>,
+    pub(super) states: HashMap<String, ClaimState>,
     /// Each claim's id, unit and quote.
-    places: Vec<(String, usize, String)>,
+    pub(super) places: Vec<(String, usize, String)>,
 }
 
 impl ClaimStates {
@@ -124,56 +125,6 @@ fn part_kind(kind: PartKind) -> LearningClaimPartKindDto {
         PartKind::SpecificMissing => LearningClaimPartKindDto::SpecificMissing,
         PartKind::Contradicted => LearningClaimPartKindDto::Contradicted,
     }
-}
-
-/// What the learner is told of a claim: `stood`, its resolution as it stands;
-/// `verified`, the ledger verified it; `verdict`, its finding's; `source_removed`,
-/// a source it stood on is gone (`in_ledger`: the ledger knows the claim); and
-/// `sentence`, why another claim on its sentence was published not verified.
-pub(super) fn told(
-    stood: Option<&Resolution>,
-    verified: bool,
-    verdict: ClaimVerdict,
-    (source_removed, in_ledger): (bool, bool),
-    sentence: Option<UnverifiedReason>,
-) -> (
-    LearningClaimResolutionDto,
-    Option<String>,
-    Option<UnverifiedReasonDto>,
-) {
-    use LearningClaimResolutionDto::{ConfirmedByYou, NotVerified, SourceRemoved, Verified};
-    match stood {
-        _ if in_ledger && source_removed => (SourceRemoved, None, None),
-        Some(Resolution::Confirmed { note, .. }) => (ConfirmedByYou, note.clone(), None),
-        Some(Resolution::Unverified { reason }) => (NotVerified, None, Some((*reason).into())),
-        None if verdict != ClaimVerdict::Supported && !verified => {
-            let reason = verdict
-                .failure(true)
-                .map_or(UnverifiedReason::Unsupported, |kind| {
-                    UnverifiedReason::of(&kind)
-                });
-            (NotVerified, None, Some(reason.into()))
-        }
-        None if source_removed => (SourceRemoved, None, None),
-        None => match sentence {
-            Some(reason) => (NotVerified, None, Some(reason.into())),
-            None => (Verified, None, None),
-        },
-    }
-}
-
-/// Each sentence that carries a claim published not verified, and why.
-pub(super) fn unverified_sentences<'f>(
-    claims: impl Iterator<Item = (&'f Finding, Option<Resolution>)>,
-) -> HashMap<(usize, &'f str), UnverifiedReason> {
-    claims
-        .filter_map(|(finding, resolution)| match resolution {
-            Some(Resolution::Unverified { reason }) => {
-                Some(((finding.unit, finding.quote.as_str()), reason))
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 fn unavailable() -> AppError {
@@ -283,9 +234,7 @@ impl LessonVerificationReport {
             .collect();
         // A sentence that carries a claim published not verified reads not
         // verified, whatever another claim on it found.
-        let unverified = unverified_sentences(
-            claims().map(|finding| (finding, resolved(finding, states, &finding_claims).0)),
-        );
+        let unverified = unverified_sentences_with_states(claims(), states, &finding_claims);
         let teaching: Vec<&Finding> = claims()
             .filter(|finding| finding.unit < lesson.blocks.len())
             .collect();
@@ -408,7 +357,7 @@ impl LessonVerificationReport {
                                 .collect(),
                         })
                         .collect(),
-                    relation: cited(finding).map(|cited| cited.relation.into()),
+                    relation: cited(finding).map(|cited| cited.relation),
                 })
             })
             .collect::<Result<Vec<_>>>()?;

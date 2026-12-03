@@ -5,10 +5,14 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { learningQuizFormKey } from '@/features/learning/api/learningQueryKeys';
 import { LessonPreparationControlCenter } from '@/features/learning/lessons/LessonPreparationControlCenter';
-import type { PreparationJobWithRank } from '@/features/learning/lessons/preparationControlModel';
+import { resetQuizStopStore, useQuizStopStore } from '@/features/learning/quizzes/quizStopStore';
+import { quizForm, submission } from '@/features/learning/quizzes/quizTestData';
 import type {
+  LearningAssessmentFormDto,
   LearningGenerationActivity,
+  LearningGenerationJob,
   LearningLessonDto,
   LearningModuleDto,
   LearningProgramDto,
@@ -72,7 +76,7 @@ function makeActivity(overrides: Partial<LearningGenerationActivity> = {}): Lear
   };
 }
 
-function makeJob(overrides: Partial<PreparationJobWithRank> = {}): PreparationJobWithRank {
+function makeJob(overrides: Partial<LearningGenerationJob> = {}): LearningGenerationJob {
   return {
     id: 'job-1',
     programId: 'program-1',
@@ -88,7 +92,7 @@ function makeJob(overrides: Partial<PreparationJobWithRank> = {}): PreparationJo
     resultId: null,
     error: null,
     errorCode: null,
-    endedByUpdate: false,
+    endedBy: null,
     lessonIds: [],
     heldLessonIds: [],
     retryOfJobId: null,
@@ -148,7 +152,7 @@ const program: LearningProgramDto = {
   ],
 };
 
-const jobs: PreparationJobWithRank[] = [
+const jobs: LearningGenerationJob[] = [
   makeJob({
     id: 'j-running',
     status: 'running',
@@ -194,7 +198,7 @@ function renderDrawer(overrides: Partial<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
   waitsForIndex: string | null;
-  planJobs: PreparationJobWithRank[];
+  planJobs: LearningGenerationJob[];
   onOpenLesson: (module: LearningModuleDto, lessonId: string) => void;
   onReview: (programId: string, lessonId: string) => void;
 }> = {}) {
@@ -230,6 +234,7 @@ function renderDrawer(overrides: Partial<{
 describe('LessonPreparationControlCenter', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    resetQuizStopStore();
     api.prepareLessons.mockResolvedValue({ ok: true, data: [] });
     api.cancelJob.mockResolvedValue({ ok: true, data: jobs[0] });
     api.retryJob.mockResolvedValue({ ok: true, data: jobs[2] });
@@ -432,7 +437,7 @@ describe('LessonPreparationControlCenter', () => {
     client.clear();
   });
 
-  it('surfaces active quiz_bank jobs with Pause button and includes them in Pause all', async () => {
+  it('surfaces active quiz_bank jobs with Stop button and excludes unresumable jobs from Pause all', async () => {
     const user = userEvent.setup();
     const quizJob = makeJob({
       id: 'j-quiz',
@@ -442,13 +447,20 @@ describe('LessonPreparationControlCenter', () => {
       lessonIds: ['l-ready'],
       createdAt: 500,
     });
+    const lessonJob = makeJob({
+      id: 'j-lesson',
+      kind: 'lesson_preparation',
+      status: 'running',
+      lessonIds: ['l-running'],
+      createdAt: 400,
+    });
     const { client, unmount } = renderDrawer({
-      planJobs: [quizJob],
+      planJobs: [lessonJob, quizJob],
     });
 
     const section = screen.getByRole('region', { name: 'Other active course jobs' });
     expect(within(section).getByText('Quiz questions · Logical Clocks')).toBeVisible();
-    await user.click(within(section).getByRole('button', { name: 'Pause Quiz questions · Logical Clocks' }));
+    await user.click(within(section).getByRole('button', { name: 'Stop Quiz questions · Logical Clocks' }));
     expect(api.cancelJob).toHaveBeenCalledWith(expect.objectContaining({
       programId: 'program-1',
       jobId: 'j-quiz',
@@ -457,7 +469,42 @@ describe('LessonPreparationControlCenter', () => {
 
     api.cancelJob.mockClear();
     await user.click(screen.getByRole('button', { name: 'Pause all' }));
-    expect(api.cancelJob).toHaveBeenCalledWith(expect.objectContaining({ jobId: 'j-quiz' }));
+    expect(api.cancelJob).toHaveBeenCalledTimes(1);
+    expect(api.cancelJob).toHaveBeenCalledWith(expect.objectContaining({ jobId: 'j-lesson' }));
+    expect(api.cancelJob).not.toHaveBeenCalledWith(expect.objectContaining({ jobId: 'j-quiz' }));
+
+    unmount();
+    client.clear();
+  });
+
+  it('clears grading state in stop store and form cache when stopping a quiz_grading job from the control center', async () => {
+    const user = userEvent.setup();
+    const gradingJob = makeJob({
+      id: 'j-grading',
+      kind: 'quiz_grading',
+      status: 'running',
+      progressMessage: 'Grading written answers',
+      createdAt: 500,
+    });
+    api.cancelJob.mockResolvedValue({ ok: true, data: { ...gradingJob, status: 'cancelled' } });
+
+    const { client, unmount } = renderDrawer({
+      planJobs: [gradingJob],
+    });
+    const cachedForm = quizForm({
+      id: 'form-99',
+      programId: 'program-1',
+      status: 'submitted',
+      submission: submission({ pendingItems: 1, gradingJobId: 'j-grading' }),
+    });
+    client.setQueryData(learningQuizFormKey('form-99'), cachedForm);
+
+    const section = screen.getByRole('region', { name: 'Other active course jobs' });
+    await user.click(within(section).getByRole('button', { name: 'Stop Grading quiz' }));
+
+    await waitFor(() => expect(useQuizStopStore.getState().stoppedJobsByForm['form-99']).toBe('j-grading'));
+    const updated = client.getQueryData<LearningAssessmentFormDto>(learningQuizFormKey('form-99'));
+    expect(updated?.submission?.gradingJobId).toBeNull();
 
     unmount();
     client.clear();

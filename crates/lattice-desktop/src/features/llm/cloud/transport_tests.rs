@@ -276,15 +276,24 @@ fn any_other_rate_limit_is_a_transient_rate_limit() {
 }
 
 #[test]
-fn a_timeout_and_a_server_error_stay_network_outages() {
+fn a_timeout_and_a_server_error_stay_temporary_outages() {
     for status in [408, 500, 502, 503, 529] {
         for body in ["", r#"{"error":{"type":"insufficient_quota"}}"#] {
             let error = openai_status(status, body);
-            assert!(
-                matches!(error, AppError::Network(_)),
-                "HTTP {status}: {error:?}"
-            );
-            assert!(ErrorClass::of(&error) == ErrorClass::Outage);
+            if status == 500 {
+                assert!(
+                    matches!(error, AppError::ServiceNotAvailable(_)),
+                    "HTTP {status}: {error:?}"
+                );
+                assert_eq!(ErrorClass::of(&error), ErrorClass::Unavailable);
+            } else {
+                assert!(
+                    matches!(error, AppError::Network(_)),
+                    "HTTP {status}: {error:?}"
+                );
+                assert_eq!(ErrorClass::of(&error), ErrorClass::Outage);
+            }
+            assert!(ErrorClass::of(&error).is_temporary());
         }
     }
 }
@@ -778,7 +787,7 @@ async fn complete_whole_rejects_oversized_body_and_over_budget_tool_calls() {
         ..Default::default()
     });
     let err = client.complete(&request).await.unwrap_err();
-    assert!(matches!(err, AppError::Network(_)), "{err:?}");
+    assert!(matches!(err, AppError::AnswerOverBudget(_)), "{err:?}");
     assert!(err.to_string().contains("output budget"), "{err}");
 
     // Now test over-budget tool calls (16 tokens -> max_tool_calls = 4).
@@ -803,6 +812,6 @@ async fn complete_whole_rejects_oversized_body_and_over_budget_tool_calls() {
         .mount(&server)
         .await;
     let err = client.complete(&request).await.unwrap_err();
-    assert!(matches!(err, AppError::InvalidState(_)), "{err:?}");
+    assert!(matches!(err, AppError::AnswerOverBudget(_)), "{err:?}");
     assert!(err.to_string().contains("tool call count"), "{err}");
 }

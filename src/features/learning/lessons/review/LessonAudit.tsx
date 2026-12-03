@@ -39,17 +39,26 @@ function resultLine(result: LearningLessonAuditResultDto): string {
 export function AuditLessonNow({ programId, lessonId }: { programId: string; lessonId: string }) {
   const optIn = useProgramVerifierAudit(programId).data;
   const run = useAuditLessonNow(programId, lessonId);
+  const audit = useLessonAudit(programId, lessonId).data;
   if (!optIn?.on) return null;
+  const hasDetails = Boolean(run.data || run.error || audit);
   return (
-    <div className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface p-4 text-xs">
-      <button type="button" disabled={run.isPending || Boolean(optIn.blocked)} onClick={() => run.mutate()}
-        className="inline-flex min-h-9 items-center gap-2 rounded-full border border-accent/40 px-4 font-medium text-accent disabled:opacity-50">
-        {run.isPending && <LoaderCircle size={13} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
-        {run.isPending ? 'Auditing…' : 'Audit this lesson now'}
-      </button>
-      <span className="text-text-muted">{optIn.blocked ?? `Sends this lesson to ${optIn.destination ?? 'your Verifier'}; a dispute sends it back to Needs your review.`}</span>
+    <div className={hasDetails ? 'w-full rounded-xl border border-border-subtle bg-surface p-3 text-xs' : 'inline-flex flex-wrap items-center gap-2 text-xs'}>
+      <div className="inline-flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={run.isPending || Boolean(optIn.blocked)}
+          onClick={() => run.mutate()}
+          title={optIn.blocked ?? `Sends this lesson to ${optIn.destination ?? 'your Verifier'}; a dispute sends it back to Needs your review.`}
+          className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 text-xs font-medium text-accent shadow-2xs transition-colors hover:border-border-default disabled:opacity-50"
+        >
+          {run.isPending && <LoaderCircle size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
+          {run.isPending ? 'Auditing…' : 'Audit this lesson now'}
+        </button>
+        {optIn.blocked && <span className="text-text-muted">{optIn.blocked}</span>}
+      </div>
       {run.data && (
-        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+        <div className="mt-2 flex w-full flex-wrap items-center justify-between gap-2">
           <p role="status" className="text-text-secondary">{resultLine(run.data)}</p>
           <button type="button" onClick={run.reset} className="shrink-0 font-medium text-text-muted underline hover:text-text-primary">
             Dismiss
@@ -57,14 +66,14 @@ export function AuditLessonNow({ programId, lessonId }: { programId: string; les
         </div>
       )}
       {run.error && (
-        <div className="flex w-full flex-wrap items-center justify-between gap-2 text-rose-700">
+        <div className="mt-2 flex w-full flex-wrap items-center justify-between gap-2 text-rose-700">
           <p role="alert">{run.error.message}</p>
           <button type="button" onClick={run.reset} className="shrink-0 font-medium underline">
             Dismiss
           </button>
         </div>
       )}
-      <div className="w-full"><LessonAuditLine programId={programId} lessonId={lessonId} /></div>
+      {audit && <div className="w-full"><LessonAuditLine programId={programId} lessonId={lessonId} /></div>}
     </div>
   );
 }

@@ -1,11 +1,12 @@
 import { queryOptions } from '@tanstack/react-query';
 
 import VaultAPI, { type ApiClient } from '@/lib/api';
+import { isInternalFilesPath } from '@/shared/sources/libraryPaths';
 import { assetUrl } from '@/utils/assetUrl';
 
 /** Paths inside `~/.lattice/files` match `assetProtocol.scope` in `tauri.conf.json`. */
 export function isScopedAssetPath(path: string): boolean {
-  return /(?:^|[\\/])\.lattice[\\/]files[\\/]/i.test(path);
+  return isInternalFilesPath(path);
 }
 
 /** True only when Tauri's real asset protocol bridge (`convertFileSrc`) is available. */

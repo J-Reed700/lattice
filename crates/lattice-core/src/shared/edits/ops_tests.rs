@@ -251,10 +251,13 @@ fn a_list_is_held_to_its_bounds() {
             path: "/tags/0".into(),
         },
     ];
-    let res = apply_ops(&doc, &form, &too_few_ops);
-    assert!(
-        matches!(res, Err(AppError::InvalidInput(ref msg)) if msg.contains("/tags")),
-        "{res:?}"
+    let (too_few_doc, _) = apply_ops(&doc, &form, &too_few_ops).unwrap();
+    assert_eq!(
+        form_problems(&form, &too_few_doc),
+        vec![FieldProblem {
+            path: Some("/tags".into()),
+            message: "Tags needs at least 1.".into(),
+        }]
     );
 
     let too_many_ops = vec![
@@ -267,10 +270,13 @@ fn a_list_is_held_to_its_bounds() {
             value: json!({ "text": "epsilon", "main": false }),
         },
     ];
-    let res = apply_ops(&doc, &form, &too_many_ops);
-    assert!(
-        matches!(res, Err(AppError::InvalidInput(ref msg)) if msg.contains("/tags")),
-        "{res:?}"
+    let (too_many_doc, _) = apply_ops(&doc, &form, &too_many_ops).unwrap();
+    assert_eq!(
+        form_problems(&form, &too_many_doc),
+        vec![FieldProblem {
+            path: Some("/tags".into()),
+            message: "Tags can have at most 4.".into(),
+        }]
     );
 
     let too_few_doc = json!({ "title": "T", "body": "B", "tags": [], "level": 0, "count": 0 });

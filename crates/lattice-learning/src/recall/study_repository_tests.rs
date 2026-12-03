@@ -302,9 +302,7 @@ async fn a_target_pulls_late_cards_due_and_spaces_reviews_to_land_before_it() ->
 }
 
 #[tokio::test]
-async fn stored_cards_without_numbers_or_support_hydrate_cites_and_sequential_ids() -> Result<()> {
-    use lattice_core::application::contracts::replies::RelationDto;
-
+async fn stored_cards_require_persisted_citation_numbers_and_support() -> Result<()> {
     let pool = fk_pool().await?;
     let db = Database::new(pool.clone());
     let repo = StudyRepository::new(db);
@@ -325,13 +323,6 @@ async fn stored_cards_without_numbers_or_support_hydrate_cites_and_sequential_id
             "fileName": "first.md",
             "filePath": "/first.md",
             "excerpt": "First source excerpt."
-        },
-        {
-            "chunkId": "c2",
-            "documentId": "doc2",
-            "fileName": "second.md",
-            "filePath": "/second.md",
-            "excerpt": "Second source excerpt."
         }
     ])
     .to_string();
@@ -341,25 +332,14 @@ async fn stored_cards_without_numbers_or_support_hydrate_cites_and_sequential_id
         .execute(&pool)
         .await?;
 
-    let reloaded = repo.get(&saved.id).await?;
-    let card = &reloaded.cards[0];
-    assert_eq!(card.citations.len(), 2);
-    assert_eq!(card.citations[0].citation_id, 1);
-    assert_eq!(card.citations[1].citation_id, 2);
-    assert_eq!(card.citations[0].support.relation, RelationDto::Cites);
-    assert_eq!(
-        card.citations[0].support.anchors[0].exact,
-        "First source excerpt."
-    );
-    assert_eq!(card.source.citation_id, 1);
-    assert_eq!(card.source.support.relation, RelationDto::Cites);
+    assert!(repo.get(&saved.id).await.is_err());
     Ok(())
 }
 
 #[tokio::test]
 async fn stored_cards_preserve_non_cites_support_when_anchors_exist() -> Result<()> {
     use lattice_core::application::contracts::replies::{
-        AnchorDto, ByteSpanDto, RelationDto, SupportDto,
+        ByteSpanDto, QuoteDto, Relation, SupportDto,
     };
 
     let pool = fk_pool().await?;
@@ -381,8 +361,8 @@ async fn stored_cards_preserve_non_cites_support_when_anchors_exist() -> Result<
     };
     saved.cards[0].source.citation_id = 3;
     saved.cards[0].source.support = SupportDto {
-        relation: RelationDto::Quotes,
-        anchors: vec![AnchorDto {
+        relation: Relation::Quotes,
+        anchors: vec![QuoteDto {
             exact: quote.clone(),
             span: Some(span),
         }],
@@ -390,8 +370,8 @@ async fn stored_cards_preserve_non_cites_support_when_anchors_exist() -> Result<
     let mut second = source();
     second.citation_id = 7;
     second.support = SupportDto {
-        relation: RelationDto::Backs,
-        anchors: vec![AnchorDto {
+        relation: Relation::Backs,
+        anchors: vec![QuoteDto {
             exact: quote.clone(),
             span: None,
         }],
@@ -402,10 +382,10 @@ async fn stored_cards_preserve_non_cites_support_when_anchors_exist() -> Result<
     let reloaded = repo.get(&saved.id).await?;
     let card = &reloaded.cards[0];
     assert_eq!(card.source.citation_id, 3);
-    assert_eq!(card.source.support.relation, RelationDto::Quotes);
+    assert_eq!(card.source.support.relation, Relation::Quotes);
     assert_eq!(card.source.support.anchors[0].exact, quote);
     assert_eq!(card.source.support.anchors[0].span, Some(span));
     assert_eq!(card.citations[1].citation_id, 7);
-    assert_eq!(card.citations[1].support.relation, RelationDto::Backs);
+    assert_eq!(card.citations[1].support.relation, Relation::Backs);
     Ok(())
 }

@@ -152,7 +152,7 @@ export function suggestedRating(covered: number, total: number): StudyRating | n
 export function answerSeconds(card: StudyCardDto): number {
   const points = keyPoints(card.answer).length;
   if (points === 0 && card.answer.length < 160) return 0;
-  return /system design/i.test(card.topic) ? 300 : 120;
+  return /design or plan|system design/i.test(card.topic) ? 300 : 120;
 }
 
 /** "in 3 h", "in 25 min", "now": when a time is from `now`, for a next-session hint. */

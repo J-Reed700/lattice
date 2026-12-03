@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import { useApi } from '@/contexts/ApiContext';
 import { fetchMemberships } from '@/features/chat/api/conversationQueryData';
 import { CORPUS_SHAPE_QUERY_KEY } from '@/features/corpus-shape/hooks/useCorpusShapeQuery';
+import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import { CUSTOM_COLLECTIONS_QUERY_KEY } from '@/features/files/hooks/useCustomCollectionsQuery';
 import { INDEXED_FOLDERS_QUERY_KEY } from '@/features/files/hooks/useIndexedFoldersQuery';
 import { INDEXING_ACTIVITIES_QUERY_KEY, INDEXING_STATUS_QUERY_KEY } from '@/features/files/hooks/useIndexingStatusQuery';
@@ -26,7 +27,7 @@ const DOCUMENT_VIEW_KEYS = [
   THEMES_QUERY_KEY,
   INDEXED_FOLDERS_QUERY_KEY,
   CORPUS_SHAPE_QUERY_KEY,
-  ['dashboard'],
+  dashboardKeys.all,
   ['chat-empty-state-stats'],
   ['learning-space-documents'],
   ['documents', 'study'],

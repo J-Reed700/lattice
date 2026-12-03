@@ -6,17 +6,24 @@ import { useApi } from '@/contexts/ApiContext';
 import {
   LEARNING_CLAIM_REVIEW_ROOT,
   LEARNING_PROGRAMS_KEY,
+  LEARNING_QUIZ_FORM_ROOT,
   learningPlanKey,
   learningProgramKey,
+  learningQuizFormKey,
+  learningQuizOverviewKey,
 } from '@/features/learning/api/learningQueryKeys';
+import { useQuizStopStore } from '@/features/learning/quizzes/quizStopStore';
 import type VaultAPI from '@/lib/api';
+import { isConflict } from '@/lib/apiResult';
 import type {
+  LearningAssessmentFormDto,
   LearningCurriculumRevisionActionRequestDto,
   DiscardLearningCurriculumRevisionRequestDto,
   LearningPlanDto,
   LearningProgramDto,
   LearningGenerationJobActionRequestDto,
   LearningGenerationJob,
+  LearningGenerationJobKind,
   LearningDiagnosticAttemptDto,
   PreviewLearningCurriculumRevisionRequestDto,
   ResetLearningLessonPreparationRequestDto,
@@ -26,6 +33,15 @@ import type {
   SubmitLearningDiagnosticRequestDto,
 } from '@/lib/bindings';
 import { unwrapApiResult as unwrap, type ApiResult } from '@/types/api/result';
+
+export type CancelLearningGenerationJobRequest = LearningGenerationJobActionRequestDto & {
+  formId?: string;
+  jobKind?: LearningGenerationJobKind;
+};
+
+function newUuid(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `op-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
 
 
 export { learningPlanKey } from '@/features/learning/api/learningQueryKeys';
@@ -108,7 +124,69 @@ export const useSkipLearningDiagnostic = () => {
 };
 export const useCancelLearningGenerationJob = () => {
   const api = useApi();
-  return usePlanRefreshMutation<LearningGenerationJobActionRequestDto, LearningGenerationJob>(api.cancelLearningGenerationJob);
+  const client = useQueryClient();
+  return useMutation({
+    retry: false,
+    mutationFn: async (request: CancelLearningGenerationJobRequest) => {
+      const { operationId, programId, jobId, expectedRevision } = request;
+      try {
+        return unwrap(await api.cancelLearningGenerationJob({ operationId, programId, jobId, expectedRevision }));
+      } catch (error) {
+        if (!isConflict(error)) throw error;
+        const fresh = unwrap(await api.getLearningPlan(programId));
+        client.setQueryData(learningPlanKey(programId), fresh);
+        return unwrap(await api.cancelLearningGenerationJob({
+          operationId: newUuid(),
+          programId,
+          jobId,
+          expectedRevision: fresh.programRevision,
+        }));
+      }
+    },
+    onSuccess: async (cancelledJob, request) => {
+      const isGrading =
+        request.jobKind === 'quiz_grading'
+        || cancelledJob?.kind === 'quiz_grading'
+        || Boolean(request.formId);
+      const invalidations: Array<Promise<void>> = [
+        client.invalidateQueries({ queryKey: learningPlanKey(request.programId) }),
+        client.invalidateQueries({ queryKey: learningProgramKey(request.programId) }),
+        client.invalidateQueries({ queryKey: learningQuizOverviewKey(request.programId) }),
+      ];
+
+      if (isGrading) {
+        const stopStore = useQuizStopStore.getState();
+        const formIds = new Set<string>();
+        if (request.formId) formIds.add(request.formId);
+
+        const cachedForms = client.getQueriesData<LearningAssessmentFormDto>({
+          queryKey: [LEARNING_QUIZ_FORM_ROOT],
+        });
+        for (const [queryKey, form] of cachedForms) {
+          if (form?.programId !== request.programId) continue;
+          if (form.id === request.formId || form.submission?.gradingJobId === request.jobId) {
+            formIds.add(form.id);
+            if (form.submission) {
+              client.setQueryData<LearningAssessmentFormDto>(queryKey, {
+                ...form,
+                submission: { ...form.submission, gradingJobId: null },
+              });
+            }
+          }
+        }
+
+        for (const formId of formIds) {
+          stopStore.markStopped(formId, request.jobId);
+          invalidations.push(client.invalidateQueries({ queryKey: learningQuizFormKey(formId) }));
+        }
+        if (formIds.size === 0) {
+          invalidations.push(client.invalidateQueries({ queryKey: [LEARNING_QUIZ_FORM_ROOT] }));
+        }
+      }
+
+      await Promise.all(invalidations);
+    },
+  });
 };
 export const useRetryLearningGenerationJob = () => {
   const api = useApi();

@@ -83,7 +83,7 @@ impl<'f> Passages<'f> {
             .map(|(passage, anchors)| {
                 let passage = *passage;
                 let support = SupportDto {
-                    relation: found.relation.into(),
+                    relation: found.relation,
                     anchors: anchors
                         .iter()
                         .filter_map(|anchor| anchor_dto(passage, anchor))

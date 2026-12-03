@@ -121,6 +121,20 @@ impl ScheduledLlm {
         self.estimator
             .observe(prompt_chars(request), response.input_tokens);
     }
+
+    /// Counts `text` via the server tokenizer when supported and records the
+    /// observed char/token ratio for future prompt estimates.
+    async fn count_and_observe(&self, text: &str) -> Result<Option<usize>> {
+        let Some(tokenizer) = self.tokenizer.as_ref().filter(|t| t.is_supported()) else {
+            return Ok(None);
+        };
+        let tokens = tokenizer.count(text).await?;
+        self.estimator.observe(
+            text.chars().count(),
+            u64::try_from(tokens).unwrap_or(u64::MAX),
+        );
+        Ok(Some(tokens))
+    }
 }
 
 #[async_trait]
@@ -132,9 +146,8 @@ impl TokenCounter for ScheduledLlm {
     /// The tokenizer's count, when there is one: without it `count_tokens_exact`
     /// is only the estimate.
     async fn exact(&self, text: &str) -> Option<usize> {
-        self.tokenizer.as_ref()?;
-        match self.count_tokens_exact(text).await {
-            Ok(exact) => Some(exact),
+        match self.count_and_observe(text).await {
+            Ok(exact) => exact,
             Err(error) => {
                 tracing::debug!(%error, "The server could not count the prompt; keeping the estimate");
                 None
@@ -227,19 +240,18 @@ impl LLMPort for ScheduledLlm {
     }
 
     async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
-        let Some(tokenizer) = &self.tokenizer else {
-            return Ok(self.count_tokens(text));
-        };
-        let tokens = tokenizer.count(text).await?;
-        self.estimator.observe(
-            text.chars().count(),
-            u64::try_from(tokens).unwrap_or(u64::MAX),
-        );
-        Ok(tokens)
+        match self.count_and_observe(text).await {
+            Ok(Some(tokens)) => Ok(tokens),
+            Ok(None) => Ok(self.count_tokens(text)),
+            Err(_) if !self.counts_tokens_exactly() => Ok(self.count_tokens(text)),
+            Err(error) => Err(error),
+        }
     }
 
     fn counts_tokens_exactly(&self) -> bool {
-        self.tokenizer.is_some()
+        self.tokenizer
+            .as_ref()
+            .is_some_and(ServerTokenizer::is_supported)
     }
 
     async fn is_ready(&self) -> Result<bool> {

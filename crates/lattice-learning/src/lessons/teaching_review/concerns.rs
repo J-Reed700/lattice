@@ -85,7 +85,7 @@ impl LessonConcern {
             Self::AnswerGivenAway => "A check gives its answer away above its 'Check your thinking' line, which reveals the answer below it by design, or guided practice leaks its answer.",
             Self::CheckAnswer => "A check's answer, or its reasoning below its 'Check your thinking' line, is wrong.",
             Self::NearMiss => "A contrast's near-miss does not actually differ from its case in the feature it names.",
-            Self::Promise => "The lesson promises automatic test execution, external peer review or expert certification. Written practice and tutor feedback review text only; code runs only in a separate lab runtime the learner configures and starts.",
+            Self::Promise => crate::lessons::practice_capabilities!(concern),
             Self::LaterLesson => "The lesson says a later lesson teaches something that no later lesson in the course plan teaches. This rests on the course plan, not on a source.",
             Self::Workload => "A specific objective cannot be scoped to the stated session, with every preceding lesson taken as known; a topic title alone is not a workload defect.",
         }

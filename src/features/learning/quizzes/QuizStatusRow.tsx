@@ -33,7 +33,7 @@ export function QuizStatusActions({ status, launcher, lessonPrepared = true, onO
         onClick={() => void launcher.cancelBank(status)}
         className={textLink}
       >
-        {busy ? 'Cancelling…' : 'Cancel'}
+        {busy ? 'Stopping…' : 'Stop'}
       </button>
     )}
   </>;

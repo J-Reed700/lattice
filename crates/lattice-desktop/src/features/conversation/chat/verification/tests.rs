@@ -812,7 +812,7 @@ async fn a_made_up_quotation_is_a_finding_no_model_is_asked_about() {
     assert_eq!(report.unsupported_count(), 1);
     let claim = report.claims.first().unwrap();
     assert_eq!(claim.verdict, ClaimVerdict::Unsupported);
-    assert_eq!(claim.method.as_str(), "quote");
+    assert_eq!(claim.method, VerificationMethod::Quote);
     assert_eq!(
         report.metadata_json()["claimVerdicts"][0]["method"],
         "quote"

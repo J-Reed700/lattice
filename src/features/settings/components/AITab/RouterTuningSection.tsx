@@ -3,7 +3,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import { Input, SettingsRow, SettingsSection, Switch, Textarea } from '@/components/ui';
 import type { LLMSettings as ApiLLMSettings } from '@/types/api/settings';
 
-import { SWITCH_CLASS, clamp } from './shared';
+import { SWITCH_CLASS } from './shared';
 import { RangeStepperControl, SettingsNumberField } from '../SettingControls';
 
 /** The router layer that decides how follow-up questions are answered. */
@@ -86,10 +86,10 @@ export function RouterTuningSection({
           value={routerDraft.timeoutMs}
           onDraftChange={(next) =>
             setRouterDraft((previous) =>
-              previous ? { ...previous, timeoutMs: Math.round(next) } : previous,
+              previous ? { ...previous, timeoutMs: next } : previous,
             )
           }
-          onCommit={(next) => void saveRouterField('timeoutMs', Math.round(Math.max(1, next)))}
+          onCommit={(next) => void saveRouterField('timeoutMs', next)}
         />
       </SettingsRow>
 
@@ -102,10 +102,10 @@ export function RouterTuningSection({
           value={routerDraft.maxTokens}
           onDraftChange={(next) =>
             setRouterDraft((previous) =>
-              previous ? { ...previous, maxTokens: Math.round(next) } : previous,
+              previous ? { ...previous, maxTokens: next } : previous,
             )
           }
-          onCommit={(next) => void saveRouterField('maxTokens', Math.round(Math.max(1, next)))}
+          onCommit={(next) => void saveRouterField('maxTokens', next)}
         />
       </SettingsRow>
 
@@ -122,7 +122,7 @@ export function RouterTuningSection({
               previous ? { ...previous, temperature: next } : previous,
             )
           }
-          onCommit={(next) => void saveRouterField('temperature', clamp(next, 0, 2))}
+          onCommit={(next) => void saveRouterField('temperature', next)}
         />
       </SettingsRow>
 
@@ -139,7 +139,7 @@ export function RouterTuningSection({
               previous ? { ...previous, ambiguityThreshold: next } : previous,
             )
           }
-          onCommit={(next) => void saveRouterField('ambiguityThreshold', clamp(next, 0, 1))}
+          onCommit={(next) => void saveRouterField('ambiguityThreshold', next)}
         />
       </SettingsRow>
 

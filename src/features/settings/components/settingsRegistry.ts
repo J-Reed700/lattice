@@ -1,9 +1,8 @@
 /**
- * Settings domain architecture, legacy `?tab=` mapping, and instant search index.
+ * Settings domain architecture, `?tab=` deep-link mapping, and instant search index.
  *
- * Consolidates all 16 Settings tabs into 6 minimalist sidebar domains while
- * keeping every single tab, setting, and `?tab=<legacyTab>` deep link 100%
- * intact and searchable.
+ * Groups all 16 Settings tabs into 6 sidebar domains while keeping every tab,
+ * setting, and `?tab=<tabId>` deep link directly addressable and searchable.
  */
 
 import type { ComponentType } from 'react';
@@ -59,7 +58,6 @@ export type SettingsDomainId =
 
 export interface SettingsSubTab {
   id: SettingsTab;
-  domainId: SettingsDomainId;
   label: string;
   description: string;
   component: ComponentType;
@@ -77,7 +75,6 @@ export interface SettingsDomain {
 export interface SearchableSetting {
   id: string;
   tabId: SettingsTab;
-  domainId: SettingsDomainId;
   section: string;
   label: string;
   description: string;
@@ -95,14 +92,12 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
     tabs: [
       {
         id: 'display',
-        domainId: 'general',
         label: 'Display',
         description: 'Theme, Iris indicator, version, and updates.',
         component: DisplayTab,
       },
       {
         id: 'spaces',
-        domainId: 'general',
         label: 'Spaces',
         description: 'Create and open conversation spaces.',
         component: SpacesTab,
@@ -117,7 +112,6 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
     tabs: [
       {
         id: 'models',
-        domainId: 'models-ai',
         label: 'Models',
         description: 'Browse catalog, model storage, and Hugging Face.',
         component: ModelsTab,
@@ -125,7 +119,6 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
       },
       {
         id: 'downloaded-models',
-        domainId: 'models-ai',
         label: 'Downloaded',
         description: 'Assign Chat, Utility, Embedding, Learning, and Verifier roles.',
         component: AIModelsTab,
@@ -133,21 +126,18 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
       },
       {
         id: 'chat',
-        domainId: 'models-ai',
         label: 'Chat',
         description: 'Provider selection, Ollama, llama.cpp, cloud keys, and memory.',
         component: ChatTab,
       },
       {
         id: 'prompts',
-        domainId: 'models-ai',
         label: 'Prompts',
         description: 'System prompt, RAG templates, and response verification.',
         component: PromptsTab,
       },
       {
         id: 'tools',
-        domainId: 'models-ai',
         label: 'Tools',
         description: 'Built-in tools, presets, and custom HTTP endpoints.',
         component: ToolsTab,
@@ -155,7 +145,6 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
       },
       {
         id: 'read-aloud',
-        domainId: 'models-ai',
         label: 'Read aloud',
         description: 'On-device speech synthesis voices, pace, and listening model.',
         component: ReadAloudTab,
@@ -170,21 +159,18 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
     tabs: [
       {
         id: 'search',
-        domainId: 'search-indexing',
         label: 'Search',
         description: 'Reranker, hybrid weights, vector compression, and retrieval tuning.',
         component: SearchTab,
       },
       {
         id: 'indexing',
-        domainId: 'search-indexing',
         label: 'Indexing',
         description: 'Auto-indexing, batch size, watched folders, and exclude patterns.',
         component: IndexingTab,
       },
       {
         id: 'sources',
-        domainId: 'search-indexing',
         label: 'Sources',
         description: 'Web search engines, SearXNG, polite pools, and archive fallback.',
         component: SourcesTab,
@@ -199,14 +185,12 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
     tabs: [
       {
         id: 'vault',
-        domainId: 'storage-sync',
         label: 'Vault',
         description: 'Vault folder, disk mirroring, local backups, and off-device encryption.',
         component: VaultTab,
       },
       {
         id: 'privacy',
-        domainId: 'storage-sync',
         label: 'Privacy',
         description: 'Anonymous usage telemetry and crash reporting.',
         component: PrivacyTab,
@@ -221,7 +205,6 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
     tabs: [
       {
         id: 'source-trust',
-        domainId: 'learning-studio',
         label: 'Source trust',
         description: 'Site trust overrides, claim bars, policy parameters, and eval export.',
         component: SourceTrustSettings,
@@ -236,14 +219,12 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
     tabs: [
       {
         id: 'tuning',
-        domainId: 'system-diagnostics',
         label: 'Tuning',
         description: 'Temperature, Top P/K, penalties, thinking, router, and tool output.',
         component: TuningTab,
       },
       {
         id: 'logs',
-        domainId: 'system-diagnostics',
         label: 'Logs',
         description: 'Live app events, backend logs, filtering, and diagnostic export.',
         component: LogsTab,
@@ -264,22 +245,15 @@ const DOMAIN_BY_ID = new Map<string, SettingsDomain>(
   SETTINGS_DOMAINS.map((domain) => [domain.id, domain]),
 );
 
-/**
- * Legacy-compatible `tabGroups` export so existing tests and references remain
- * completely intact.
- */
-export const tabGroups = SETTINGS_DOMAINS.map((domain) => ({
-  id: domain.id,
-  label: domain.label,
-  icon: domain.icon,
-  tabs: domain.tabs,
-}));
+const TAB_DOMAIN_BY_ID = new Map<SettingsTab, SettingsDomain>(
+  SETTINGS_DOMAINS.flatMap((domain) => domain.tabs.map((tab) => [tab.id, domain] as const)),
+);
 
 export const DEFAULT_SETTINGS_TAB: SettingsTab = 'display';
 
 /**
  * Resolve any `?tab=<id>` query parameter or `settings:navigate-tab` payload.
- * Supports all 16 legacy tab IDs as well as the 6 consolidated domain IDs.
+ * Supports all 16 tab IDs as well as the 6 domain IDs.
  */
 export function resolveSettingsTab(raw: string | null | undefined): SettingsTab | null {
   if (!raw) return null;
@@ -296,8 +270,7 @@ export function getTabMeta(tabId: SettingsTab): SettingsSubTab {
 }
 
 export function getDomainForTab(tabId: SettingsTab): SettingsDomain {
-  const meta = getTabMeta(tabId);
-  return DOMAIN_BY_ID.get(meta.domainId) ?? SETTINGS_DOMAINS[0];
+  return TAB_DOMAIN_BY_ID.get(tabId) ?? SETTINGS_DOMAINS[0];
 }
 
 /**
@@ -308,7 +281,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'display.theme',
     tabId: 'display',
-    domainId: 'general',
     section: 'Appearance',
     label: 'Theme',
     description: 'Choose Light, Dark, or follow your system appearance.',
@@ -317,7 +289,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'display.iris',
     tabId: 'display',
-    domainId: 'general',
     section: 'Appearance',
     label: 'Iris',
     description: 'Sidebar status indicator showing background activity.',
@@ -327,7 +298,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'display.updates',
     tabId: 'display',
-    domainId: 'general',
     section: 'About',
     label: 'Version & updates',
     description: 'View current build version and check for Lattice updates.',
@@ -338,7 +308,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'spaces.manage',
     tabId: 'spaces',
-    domainId: 'general',
     section: 'Spaces',
     label: 'Create & open spaces',
     description: 'Group related conversations into dedicated workspaces.',
@@ -350,7 +319,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'models.catalog',
     tabId: 'models',
-    domainId: 'models-ai',
     section: 'Catalog',
     label: 'Model catalog',
     description: 'Browse, filter, and download local LLM, embedding, and speech models.',
@@ -359,7 +327,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'models.storage',
     tabId: 'models',
-    domainId: 'models-ai',
     section: 'Model storage',
     label: 'Downloads folder & external model folders',
     description: 'Inspect where models download and add extra local directories to scan.',
@@ -368,7 +335,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'models.huggingface',
     tabId: 'models',
-    domainId: 'models-ai',
     section: 'Hugging Face',
     label: 'Hugging Face token',
     description: 'Store a token in your system keychain for gated model downloads.',
@@ -380,7 +346,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'downloaded.roles',
     tabId: 'downloaded-models',
-    domainId: 'models-ai',
     section: 'On this computer',
     label: 'Downloaded models & roles',
     description: 'Assign Chat, Utility, Embedding, Learning, and Verifier models.',
@@ -389,7 +354,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'downloaded.contextWindow',
     tabId: 'downloaded-models',
-    domainId: 'models-ai',
     section: 'On this computer',
     label: 'Default context window',
     description: 'Fit each local model to machine memory or set an explicit token window.',
@@ -401,7 +365,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'chat.provider',
     tabId: 'chat',
-    domainId: 'models-ai',
     section: 'Provider',
     label: 'Chat provider',
     description: 'Choose Auto, Local only, Ollama, llama.cpp, OpenAI, Anthropic, or Google.',
@@ -411,7 +374,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'chat.ollama',
     tabId: 'chat',
-    domainId: 'models-ai',
     section: 'Ollama server',
     label: 'Ollama server connection',
     description: 'Configure Ollama URL, model, utility model, and authentication headers.',
@@ -421,7 +383,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'chat.llamacpp',
     tabId: 'chat',
-    domainId: 'models-ai',
     section: 'llama.cpp server',
     label: 'llama.cpp server connection',
     description: 'Connect to an external llama.cpp server URL and auth header.',
@@ -431,7 +392,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'chat.memory',
     tabId: 'chat',
-    domainId: 'models-ai',
     section: 'Memory',
     label: 'Remember requirements in a conversation',
     description: 'Record constraints, decisions, and goals with source quotations.',
@@ -442,7 +402,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'prompts.verification',
     tabId: 'prompts',
-    domainId: 'models-ai',
     section: 'Verification',
     label: 'Verify responses & judge sampling',
     description: 'Mark verified claims in answers and tune verification temperature/top-p/top-k.',
@@ -452,7 +411,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'prompts.templates',
     tabId: 'prompts',
-    domainId: 'models-ai',
     section: 'Templates',
     label: 'System prompt & RAG templates',
     description: 'Customize system prompt, greeting, with-documents, and without-documents templates.',
@@ -464,7 +422,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'tools.presets',
     tabId: 'tools',
-    domainId: 'models-ai',
     section: 'Presets',
     label: 'Tool presets & custom endpoints',
     description: 'Add OpenAlex, Crossref, SearXNG, PubMed, or custom JSON HTTP tools.',
@@ -476,7 +433,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'readAloud.voice',
     tabId: 'read-aloud',
-    domainId: 'models-ai',
     section: 'Voice',
     label: 'Voice model & voice picker',
     description: 'Download Kokoro speech models and select British or American English voices.',
@@ -485,7 +441,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'readAloud.speed',
     tabId: 'read-aloud',
-    domainId: 'models-ai',
     section: 'Pace',
     label: 'Reading speed',
     description: 'Adjust how fast read-aloud voices speak.',
@@ -495,7 +450,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'readAloud.listening',
     tabId: 'read-aloud',
-    domainId: 'models-ai',
     section: 'Voice conversations',
     label: 'Listening model (Whisper)',
     description: 'Download the on-device Whisper transcription model for microphone input.',
@@ -506,7 +460,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'search.reranker',
     tabId: 'search',
-    domainId: 'search-indexing',
     section: 'Retrieval',
     label: 'Reranker',
     description: 'Cross-encoder model that rescores retrieved passages before answering.',
@@ -515,7 +468,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'search.webAndRetry',
     tabId: 'search',
-    domainId: 'search-indexing',
     section: 'Retrieval',
     label: 'Read web pages & corrective retry',
     description: 'Fetch full web pages for web results and retry insufficient retrieval passes.',
@@ -525,7 +477,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'search.vectorStorage',
     tabId: 'search',
-    domainId: 'search-indexing',
     section: 'Retrieval',
     label: 'Vector storage & quantization',
     description: 'Configure full or truncated embeddings, stored dimensions, and precision.',
@@ -535,7 +486,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'search.summaries',
     tabId: 'search',
-    domainId: 'search-indexing',
     section: 'Retrieval',
     label: 'Document summaries',
     description: 'Summarize documents and sections with the utility model for whole-doc questions.',
@@ -545,7 +495,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'search.thresholds',
     tabId: 'search',
-    domainId: 'search-indexing',
     section: 'Retrieval',
     label: 'Maximum results, similarity threshold & hybrid alpha',
     description: 'Tune result count, minimum similarity score, and keyword-vs-vector balance.',
@@ -555,7 +504,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'search.advancedTuning',
     tabId: 'search',
-    domainId: 'search-indexing',
     section: 'Advanced retrieval tuning',
     label: 'Advanced retrieval tuning',
     description: 'Fine-tune document shortlist, chunk candidates, and rerank limits.',
@@ -566,7 +514,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'indexing.behavior',
     tabId: 'indexing',
-    domainId: 'search-indexing',
     section: 'Behavior',
     label: 'Auto-index new files & batch size',
     description: 'Automatically index incoming files and control batch throughput.',
@@ -576,7 +523,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'indexing.folders',
     tabId: 'indexing',
-    domainId: 'search-indexing',
     section: 'Watched folders',
     label: 'Watched folders',
     description: 'Add or remove directories indexed into your Lattice library.',
@@ -585,7 +531,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'indexing.excludes',
     tabId: 'indexing',
-    domainId: 'search-indexing',
     section: 'Excluded patterns',
     label: 'Excluded patterns',
     description: 'Skip matching glob patterns such as node_modules, .git, or temp files.',
@@ -597,7 +542,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'sources.engines',
     tabId: 'sources',
-    domainId: 'search-indexing',
     section: 'Paid search engines',
     label: 'Search engines & API keys',
     description: 'Configure web finders, rate-limit API keys, and disclosures.',
@@ -606,7 +550,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'sources.searxng',
     tabId: 'sources',
-    domainId: 'search-indexing',
     section: 'Your SearXNG server',
     label: 'SearXNG server & polite pool contact',
     description: 'Point to a self-hosted SearXNG instance and set contact email for Crossref/Unpaywall.',
@@ -618,7 +561,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'vault.folder',
     tabId: 'vault',
-    domainId: 'storage-sync',
     section: 'Folder & Sync',
     label: 'Vault folder & markdown mirror',
     description: 'Choose the ~/Lattice mirror path, backfill notes, and watch external edits.',
@@ -627,7 +569,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'vault.backups',
     tabId: 'vault',
-    domainId: 'storage-sync',
     section: 'Backups',
     label: 'Local backups & library export',
     description: 'Create or restore local snapshots and export conversations as Markdown or JSON.',
@@ -636,7 +577,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'vault.offDevice',
     tabId: 'vault',
-    domainId: 'storage-sync',
     section: 'Off-device backup',
     label: 'Off-device encrypted backup',
     description: 'Encrypted archive destination, retention count, passphrase, and 24-word recovery code.',
@@ -647,7 +587,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'privacy.telemetry',
     tabId: 'privacy',
-    domainId: 'storage-sync',
     section: 'What leaves this device',
     label: 'Anonymous usage statistics & crash reports',
     description: 'Control opt-in telemetry and sanitized crash reports.',
@@ -658,7 +597,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'sourceTrust.overrides',
     tabId: 'source-trust',
-    domainId: 'learning-studio',
     section: 'Source trust',
     label: 'Site trust overrides & calibration bars',
     description: 'Review site overrides, evidence bars in force, policy parameters, and checker reliability.',
@@ -669,7 +607,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'tuning.runtime',
     tabId: 'tuning',
-    domainId: 'system-diagnostics',
     section: 'Model runtime',
     label: 'Temperature, Top P, Top K & penalties',
     description: 'Tune generation sampling, max tokens, stall timeout, and streaming.',
@@ -679,7 +616,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'tuning.thinking',
     tabId: 'tuning',
-    domainId: 'system-diagnostics',
     section: 'Thinking',
     label: 'Thinking & speculative decoding',
     description: 'Control reasoning before answers, thinking sampling profile, and experimental MTP drafting.',
@@ -689,7 +625,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'tuning.router',
     tabId: 'tuning',
-    domainId: 'system-diagnostics',
     section: 'Router',
     label: 'Follow-up router',
     description: 'Configure follow-up routing model, timeout, ambiguity threshold, and prompts.',
@@ -699,7 +634,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'tuning.toolOutput',
     tabId: 'tuning',
-    domainId: 'system-diagnostics',
     section: 'Tool output',
     label: 'Tool output excerpts & templates',
     description: 'Adjust excerpt character length, highlight terms, and tool result templates.',
@@ -711,7 +645,6 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'logs.diagnostics',
     tabId: 'logs',
-    domainId: 'system-diagnostics',
     section: 'Logs',
     label: 'Diagnostic logs',
     description: 'Inspect live app and backend logs, filter by severity, export, or clear.',
@@ -739,7 +672,7 @@ export function searchSettings(query: string): SettingsSearchMatch[] {
   const results: SettingsSearchMatch[] = [];
 
   for (const item of SEARCHABLE_SETTINGS) {
-    const domain = DOMAIN_BY_ID.get(item.domainId)!;
+    const domain = getDomainForTab(item.tabId);
     const tab = TAB_BY_ID.get(item.tabId)!;
 
     const labelLower = item.label.toLowerCase();

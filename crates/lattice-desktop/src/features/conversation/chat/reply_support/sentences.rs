@@ -2,9 +2,11 @@
 
 use std::ops::Range;
 
+use lattice_core::shared::text::is_heading;
 use lattice_core::shared::text::segmentation::CodeFence;
 
 use super::super::reply_text::ReplyText;
+use super::super::verification::lexical;
 
 #[derive(Debug, Clone)]
 pub(super) struct SentenceSpan {
@@ -20,49 +22,16 @@ pub(super) fn split_sentence_spans(
     fences: &[CodeFence],
     formulas: &[Range<usize>],
 ) -> Vec<SentenceSpan> {
-    let text = &reply.text;
+    let protected: Vec<Range<usize>> = reply
+        .references
+        .iter()
+        .map(|placed| placed.range.clone())
+        .collect();
     let mut out = Vec::new();
-    let mut start = 0usize;
-    let mut cursor = 0usize;
-
-    while cursor < text.len() {
-        // Keep placed references `[s1]` / `[f1:2-5]` intact inside their span.
-        if let Some(placed) = reply
-            .references
-            .iter()
-            .find(|placed| placed.range.start == cursor)
-        {
-            cursor = placed.range.end;
-            continue;
-        }
-        if let Some(formula) = formulas.iter().find(|formula| formula.start == cursor) {
-            cursor = formula.end.max(cursor + 1);
-            continue;
-        }
-        let Some(ch) = text.get(cursor..).and_then(|rest| rest.chars().next()) else {
-            break;
-        };
-        let next_pos = cursor + ch.len_utf8();
-        let inside_fence = fences.iter().any(|fence| {
-            let whole = fence.whole();
-            cursor >= whole.start && cursor < whole.end
-        });
-        let next_char = text.get(next_pos..).and_then(|rest| rest.chars().next());
-        let ends_line = ch == '\n';
-        let ends_stop = !inside_fence
-            && matches!(ch, '.' | '!' | '?')
-            && !next_char.is_some_and(|next| next.is_alphanumeric() || next == '.');
-
-        if ends_line || ends_stop {
-            let span_end = if ends_line { cursor } else { next_pos };
-            push_sentence_span(reply, start..span_end, ends_line, fences, &mut out);
-            start = next_pos;
-        }
-        cursor = next_pos;
-    }
-
-    if start < text.len() {
-        push_sentence_span(reply, start..text.len(), false, fences, &mut out);
+    for (range, ended_by_newline) in
+        lexical::split_sentence_spans_in(&reply.text, fences, formulas, &protected)
+    {
+        push_sentence_span(reply, range, ended_by_newline, fences, &mut out);
     }
     out
 }
@@ -90,18 +59,12 @@ fn push_sentence_span(
         let whole = fence.whole();
         range.start >= whole.start && range.end <= whole.end
     });
-    let trimmed = raw.trim_start();
-    let hashes = trimmed.chars().take_while(|ch| *ch == '#').count();
-    let is_heading = (1..=6).contains(&hashes)
-        && trimmed
-            .get(hashes..)
-            .is_some_and(|rest| rest.starts_with(' '));
     out.push(SentenceSpan {
         range,
         ended_by_newline,
         has_words,
         in_fence,
-        is_heading,
+        is_heading: is_heading(raw),
     });
 }
 

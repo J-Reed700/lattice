@@ -13,7 +13,7 @@
 use async_trait::async_trait;
 
 use super::request::GroundedRequest;
-use super::shape::{Ended, Found, Listed, PerItem, Shape, Single, Written};
+use super::shape::{Ended, FieldError, Found, Listed, PerItem, Shape, Single, Written};
 use super::shown::{Kind, Picked, Scope, Showing};
 use super::{tagged, Contract, ContractCall};
 use crate::application::ports::llm_port::{Finish, LLMPort};
@@ -42,12 +42,14 @@ pub use each::{ask_each, Entry};
 pub use fitting::room;
 pub use transport::{Metered, Plain};
 
-use diagnostics::{alone, reason, told, trace};
-use fitting::{correction_for, fitted, larger_if_room, render_validated};
+use diagnostics::{alone, reason, told, trace, AloneSettle, Correction};
+use fitting::{fitted, render_validated};
+use round::{run_round, RoundRequest, Settle};
 
 mod diagnostics;
 mod each;
 mod fitting;
+mod round;
 mod schema_validation;
 #[cfg(test)]
 mod tests;
@@ -249,16 +251,21 @@ where
     };
     let diagnose = |sent: &Sent| <C::Answer as Single>::diagnose(&written(sent), &showing);
     let accept = |_: &(), statement: &Statement<C>| C::accept(input, statement);
-    let settled = alone::<C, ()>(
+    let settled = alone::<C, (), _, _, _>(
         llm,
         transport,
-        request,
-        validation_schema.as_ref(),
-        "",
-        false,
-        read,
-        diagnose,
-        accept,
+        RoundRequest {
+            request,
+            validation_schema,
+            handle: String::new(),
+            corrected: false,
+        },
+        AloneSettle {
+            handle: "",
+            read,
+            diagnose,
+            accept,
+        },
     )
     .await?;
     Ok(match settled {
@@ -295,65 +302,20 @@ where
         let llm: &dyn LLMPort = &tagging;
         let (showing, request, validation_schema) =
             render_validated::<C>(llm, scope, &input, call)?;
-        let asked = request.clone();
-        let cut_off_round = |request: GroundedRequest| Round {
-            sent: Sent {
-                request,
-                text: String::new(),
-                finish: Finish::CutOff,
-                usage: Usage::default(),
-            },
-            rest: Some(Why::CutOff),
-            added: 0,
+        let round = RoundRequest {
+            request,
+            validation_schema,
+            handle: String::new(),
+            corrected: false,
         };
-        let mut outcome = match transport.send(llm, request).await {
-            Ok(sent) => new_round::<C>(&input, sent, &showing, &mut standing, &mut left_out),
-            Err(AppError::AnswerCutOff(_)) => cut_off_round(asked.clone()),
-            Err(error) => return Err(error),
+        let mut settlement = NewSettle::<C> {
+            input: &input,
+            showing: &showing,
+            standing: &mut standing,
+            left_out: &mut left_out,
         };
-        if outcome.added == 0 && outcome.rest.is_some() {
-            if outcome.rest == Some(Why::CutOff) {
-                if let Some(larger) = larger_if_room(llm, &outcome.sent).await {
-                    let larger_asked = larger.request().clone();
-                    outcome = match transport.follow(llm, larger).await {
-                        Ok(sent) => {
-                            new_round::<C>(&input, sent, &showing, &mut standing, &mut left_out)
-                        }
-                        Err(AppError::AnswerCutOff(_)) => cut_off_round(larger_asked),
-                        Err(error) => return Err(error),
-                    };
-                }
-            }
-            if outcome.added == 0 && standing.is_empty() {
-                let told = outcome.rest.as_ref().and_then(|why| told(why, ""));
-                if let Some(told) = told {
-                    let field_errors =
-                        <C::Answer as Listed>::diagnose(&written(&outcome.sent), &showing);
-                    if let Some(again) = correction_for(
-                        llm,
-                        &outcome.sent,
-                        &told,
-                        validation_schema.as_ref(),
-                        &field_errors,
-                    )
-                    .await
-                    {
-                        let again_asked = again.request().clone();
-                        outcome = match transport.follow(llm, again).await {
-                            Ok(sent) => {
-                                new_round::<C>(&input, sent, &showing, &mut standing, &mut left_out)
-                            }
-                            Err(AppError::AnswerCutOff(_)) => cut_off_round(again_asked),
-                            Err(error) => return Err(error),
-                        };
-                    }
-                }
-            }
-        }
-        let Round { rest, added, .. } = outcome;
-        if rest.is_some() {
-            transport.unanswered(llm, &asked).await?;
-        }
+        let Round { rest, added, .. } =
+            run_round::<C, _>(llm, transport, round, &mut settlement).await?;
         if rest.is_none() || added == 0 {
             return found::<C>(standing, rest, left_out);
         }
@@ -366,9 +328,69 @@ where
 
 /// A reply for new things, and what it added.
 struct Round {
-    sent: Sent,
+    sent: Option<Sent>,
     rest: Option<Why>,
     added: usize,
+}
+
+struct NewSettle<'a, 's, C: Answered> {
+    input: &'a C::Input,
+    showing: &'a Showing<'s>,
+    standing: &'a mut Vec<Statement<C>>,
+    left_out: &'a mut usize,
+}
+
+impl<C> Settle<C> for NewSettle<'_, '_, C>
+where
+    C: Answered,
+    C::Answer: Listed,
+{
+    type Outcome = Round;
+
+    const TRACE_UNANSWERED: bool = false;
+
+    fn settle(&mut self, sent: Sent) -> Self::Outcome {
+        new_round::<C>(self.input, sent, self.showing, self.standing, self.left_out)
+    }
+
+    fn cut_off(&mut self, sent: Sent) -> Self::Outcome {
+        Round {
+            sent: Some(sent),
+            rest: Some(Why::CutOff),
+            added: 0,
+        }
+    }
+
+    fn no_room(&mut self) -> Self::Outcome {
+        Round {
+            sent: None,
+            rest: Some(Why::NoRoom),
+            added: 0,
+        }
+    }
+
+    fn cut_off_sent<'a>(&self, outcome: &'a Self::Outcome) -> Option<&'a Sent> {
+        (outcome.added == 0 && outcome.rest == Some(Why::CutOff))
+            .then_some(outcome.sent.as_ref())
+            .flatten()
+    }
+
+    fn correction_due<'a>(&self, outcome: &'a Self::Outcome) -> Option<(&'a Sent, Correction)> {
+        if outcome.added != 0 || !self.standing.is_empty() {
+            return None;
+        }
+        let sent = outcome.sent.as_ref()?;
+        let correction = outcome.rest.as_ref().and_then(|why| told(why, ""))?;
+        Some((sent, correction))
+    }
+
+    fn diagnose(&self, sent: &Sent) -> Vec<FieldError> {
+        <C::Answer as Listed>::diagnose(&written(sent), self.showing)
+    }
+
+    fn unanswered<'a>(&self, outcome: &'a Self::Outcome) -> Option<&'a Why> {
+        outcome.rest.as_ref()
+    }
 }
 
 /// Appends to `standing` every item of the reply `sent` that `accept` takes.
@@ -414,7 +436,11 @@ where
         }
         rest => rest,
     };
-    Round { sent, rest, added }
+    Round {
+        sent: Some(sent),
+        rest,
+        added,
+    }
 }
 
 /// What `ask_new` returns: an outcome with no item whose answer never ended fails when [`Alone::Fails`].

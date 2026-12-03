@@ -171,16 +171,16 @@ describe('lesson quiz callout', () => {
     wrap(<LessonQuizCallout program={program} lesson={enzyme} onOpenForm={vi.fn()} onViewResult={vi.fn()} />);
     expect(await screen.findByText('Preparing questions… step 2 of 3 (writing short answers)')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Preparing…' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
   });
 
-  it('cancels a preparing quiz bank job from its Cancel button', async () => {
+  it('stops a preparing quiz bank job from its Stop button', async () => {
     const user = userEvent.setup();
     api.overview.mockResolvedValue(ok(withLesson({ bankStatus: 'preparing', preparingJobId: 'job-1' })));
     api.plan.mockResolvedValue(ok({ programId: 'program-1', programRevision: 7, jobs: [{ id: 'job-1', status: 'running', progressCompleted: 0, progressTotal: 1, progressMessage: 'writing' }] }));
     api.cancelJob.mockResolvedValue(ok({ id: 'job-1', status: 'cancelled' }));
     wrap(<LessonQuizCallout program={program} lesson={enzyme} onOpenForm={vi.fn()} onViewResult={vi.fn()} />);
-    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await user.click(await screen.findByRole('button', { name: 'Stop' }));
     expect(api.cancelJob).toHaveBeenCalledWith(expect.objectContaining({
       programId: 'program-1',
       jobId: 'job-1',

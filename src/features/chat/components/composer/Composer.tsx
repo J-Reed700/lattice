@@ -211,6 +211,8 @@ export function Composer({
               <Paperclip className="h-[15px] w-[15px]" strokeWidth={1.6} />
             </button>
 
+            <span className="mx-0.5 h-3.5 w-px bg-border-subtle" aria-hidden="true" />
+
             {/* What a chat can search decides its answers more than the model
                 does, so it sits beside the model, where the question is typed. */}
             {space && (

@@ -24,6 +24,7 @@ use super::edit::{Change, Consistent, Content};
 use super::shown::{Kind, Picked, Showing};
 
 mod document;
+mod errors;
 mod fields;
 pub(super) mod form;
 mod shapes;
@@ -31,8 +32,38 @@ mod shapes;
 #[cfg(test)]
 mod tests;
 
-pub use fields::{FieldError, Fields, Place};
+pub(super) use document::read_value as read_document_value;
+pub use errors::{FieldError, FieldErrorKind};
+pub use fields::{Fields, Place};
 pub use form::{Count, Form};
+
+/// Enum arrays longer than this (such as large pointer-handle lists already shown
+/// inline in the prompt) are elided when compacting a JSON schema for a prompt.
+pub const SCHEMA_ENUM_ELIDE_LIMIT: usize = 12;
+
+/// Strips oversized `enum` arrays (`> SCHEMA_ENUM_ELIDE_LIMIT`) from a schema
+/// clone so prompt reminders and schema-in-prompt fallbacks stay small while
+/// keeping every required property and wrapper object intact.
+pub fn compact_schema_for_prompt(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if let Some(serde_json::Value::Array(items)) = map.get("enum") {
+                if items.len() > SCHEMA_ENUM_ELIDE_LIMIT {
+                    map.remove("enum");
+                }
+            }
+            for child in map.values_mut() {
+                compact_schema_for_prompt(child);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                compact_schema_for_prompt(item);
+            }
+        }
+        _ => {}
+    }
+}
 
 /// The answer schema a request carries. Made by a shape, by a tool's
 /// parameters and, until every call has moved, by `legacy::schema`.

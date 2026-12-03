@@ -171,7 +171,8 @@ pub async fn ensure_blueprint_in(
     ensure_blueprint_with(tx, program_id, scope, &facts, &settings).await
 }
 
-enum BlueprintProbe {
+/// What probing a scope's stored blueprint against the desired blueprint found.
+pub enum BlueprintProbe {
     NotApplicable,
     Matches(BlueprintRef, DesiredBlueprint),
     NeedsWrite {
@@ -180,7 +181,8 @@ enum BlueprintProbe {
     },
 }
 
-async fn probe_blueprint_in(
+/// Checks read-only whether `scope`'s stored blueprint matches `desired`.
+pub async fn probe_blueprint_in(
     connection: &mut SqliteConnection,
     program_id: &str,
     scope: &LearningQuizScopeDto,
@@ -205,23 +207,6 @@ async fn probe_blueprint_in(
         }
     }
     Ok(BlueprintProbe::NeedsWrite { latest, desired })
-}
-
-/// Checks read-only whether `scope`'s stored blueprint matches `desired`:
-/// `Ok((true, resolved))` when nothing needs writing, or
-/// `Ok((false, _))` when a blueprint row must be inserted or updated.
-pub async fn blueprint_state_with(
-    connection: &mut SqliteConnection,
-    program_id: &str,
-    scope: &LearningQuizScopeDto,
-    facts: &CourseFacts,
-    settings: &LearningQuizSettingsDto,
-) -> Result<(bool, Option<(BlueprintRef, DesiredBlueprint)>)> {
-    match probe_blueprint_in(connection, program_id, scope, facts, settings).await? {
-        BlueprintProbe::NotApplicable => Ok((true, None)),
-        BlueprintProbe::Matches(latest, desired) => Ok((true, Some((latest, desired)))),
-        BlueprintProbe::NeedsWrite { .. } => Ok((false, None)),
-    }
 }
 
 /// [`ensure_blueprint_in`] with the course already read, for callers that

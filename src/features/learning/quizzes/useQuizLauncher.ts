@@ -1,24 +1,19 @@
 import { useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import {
-  learningPlanKey,
-  learningProgramKey,
-} from '@/features/learning/api/learningQueryKeys';
+import { learningPlanKey } from '@/features/learning/api/learningQueryKeys';
+import { useCancelLearningGenerationJob } from '@/features/learning/curriculum/useLearningPlan';
 import {
   EMPTY_PROGRAM_QUIZ_LAUNCHER,
   scopeKey,
   useQuizLauncherStore,
 } from '@/features/learning/quizzes/quizLauncherStore';
-import { learningQuizOverviewKey } from '@/features/learning/quizzes/quizKeys';
 import { usePrepareQuizBank, useStartQuiz } from '@/features/learning/quizzes/useQuizzes';
-import { isConflict } from '@/lib/api';
 import type {
   LearningPlanDto,
   LearningQuizMode,
   LearningQuizStatusDto,
 } from '@/lib/bindings';
-import { unwrapApiResult as unwrap } from '@/types/api/result';
 
 export { scopeKey };
 
@@ -32,6 +27,7 @@ export function useQuizLauncher(programId: string, onOpen: (formId: string) => v
   const client = useQueryClient();
   const start = useStartQuiz();
   const prepare = usePrepareQuizBank();
+  const cancelJob = useCancelLearningGenerationJob();
   const state = useQuizLauncherStore((store) => store.programs[programId] ?? EMPTY_PROGRAM_QUIZ_LAUNCHER);
   const takeOperationId = useQuizLauncherStore((store) => store.takeOperationId);
   const clearOperationId = useQuizLauncherStore((store) => store.clearOperationId);
@@ -91,38 +87,17 @@ export function useQuizLauncher(programId: string, onOpen: (formId: string) => v
       const jobId = status.preparingJobId;
       if (!jobId) return;
       const key = `cancel:${scopeKey(status.scope)}:${jobId}`;
-      const cachedRevision =
+      const expectedRevision =
         client.getQueryData<LearningPlanDto>(learningPlanKey(programId))?.programRevision
         ?? 0;
-      try {
-        unwrap(
-          await api.cancelLearningGenerationJob({
-            operationId: takeOperationId(programId, key),
-            programId,
-            jobId,
-            expectedRevision: cachedRevision,
-          }),
-        );
-      } catch (error) {
-        if (!isConflict(error)) throw error;
-        const fresh = unwrap(await api.getLearningPlan(programId));
-        client.setQueryData(learningPlanKey(programId), fresh);
-        unwrap(
-          await api.cancelLearningGenerationJob({
-            operationId: takeOperationId(programId, `${key}:retry`),
-            programId,
-            jobId,
-            expectedRevision: fresh.programRevision,
-          }),
-        );
-        clearOperationId(programId, `${key}:retry`);
-      }
+      await cancelJob.mutateAsync({
+        operationId: takeOperationId(programId, key),
+        programId,
+        jobId,
+        expectedRevision,
+        jobKind: 'quiz_bank',
+      });
       clearOperationId(programId, key);
-      await Promise.all([
-        client.invalidateQueries({ queryKey: learningQuizOverviewKey(programId) }),
-        client.invalidateQueries({ queryKey: learningPlanKey(programId) }),
-        client.invalidateQueries({ queryKey: learningProgramKey(programId) }),
-      ]);
     });
 
   const retakeOf = (status: LearningQuizStatusDto) => status.latest?.formId ?? status.best?.formId ?? null;

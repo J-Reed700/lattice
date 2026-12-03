@@ -915,11 +915,35 @@ fn repeat_descriptors_and_overlap_guard_catch_duplicate_matching_and_cloze_decis
         ],
         ..first_match.clone()
     };
-    let held_desc = crate::assessment::item_review::item_repeat_descriptor(&first_match);
+    let held_key = crate::assessment::item_review::RepeatKey::of(&first_match);
+    let held_desc = held_key.describe();
     assert!(held_desc.contains("[pairs: "), "{held_desc}");
     assert!(crate::assessment::item_review::repeat_overlap_reason(
         &dup_match,
-        &[held_desc],
+        std::slice::from_ref(&held_key),
+        &crate::assessment::item_review::Background::none(),
+    )
+    .is_some());
+
+    // Options containing "; " and " -> " must still match without corrupting pair parsing.
+    let delimited_match = LearningAssessmentCandidate {
+        id: "m3".into(),
+        left: vec![
+            "Condition; alpha -> first".into(),
+            "Condition; beta -> second".into(),
+            "Condition; gamma -> third".into(),
+        ],
+        options: vec![
+            "Outcome; pause -> 60s".into(),
+            "Outcome; jitter -> backoff".into(),
+            "Outcome; suspend -> key".into(),
+        ],
+        ..first_match.clone()
+    };
+    let delimited_key = crate::assessment::item_review::RepeatKey::of(&delimited_match);
+    assert!(crate::assessment::item_review::repeat_overlap_reason(
+        &delimited_match,
+        &[delimited_key],
         &crate::assessment::item_review::Background::none(),
     )
     .is_some());
@@ -952,8 +976,9 @@ fn repeat_descriptors_and_overlap_guard_catch_duplicate_matching_and_cloze_decis
         prompt: "When {{1}} is absent, the connector falls back to {{2}}.".into(),
         ..first_cloze.clone()
     };
-    let held_cloze = crate::assessment::item_review::item_repeat_descriptor(&first_cloze);
-    assert!(held_cloze.contains("[blanks: "), "{held_cloze}");
+    let held_cloze = crate::assessment::item_review::RepeatKey::of(&first_cloze);
+    let held_cloze_desc = held_cloze.describe();
+    assert!(held_cloze_desc.contains("[blanks: "), "{held_cloze_desc}");
     assert!(crate::assessment::item_review::repeat_overlap_reason(
         &dup_cloze,
         std::slice::from_ref(&held_cloze),
@@ -964,8 +989,8 @@ fn repeat_descriptors_and_overlap_guard_catch_duplicate_matching_and_cloze_decis
         &[
             held_cloze.clone(),
             held_cloze,
-            crate::assessment::item_review::item_repeat_descriptor(&first_match),
-            crate::assessment::item_review::item_repeat_descriptor(&dup_match),
+            held_key,
+            crate::assessment::item_review::RepeatKey::of(&dup_match),
         ],
         &crate::assessment::item_review::Background::none(),
     );
@@ -998,7 +1023,7 @@ fn repeat_descriptors_and_overlap_guard_catch_duplicate_matching_and_cloze_decis
     };
     assert!(crate::assessment::item_review::repeat_overlap_reason(
         &two_word_right_b,
-        &[crate::assessment::item_review::item_repeat_descriptor(
+        &[crate::assessment::item_review::RepeatKey::of(
             &two_word_right_a
         )],
         &crate::assessment::item_review::Background::none(),
@@ -1026,9 +1051,7 @@ fn repeat_descriptors_and_overlap_guard_catch_duplicate_matching_and_cloze_decis
     );
     assert!(crate::assessment::item_review::repeat_overlap_reason(
         &cloze_unrelated,
-        &[crate::assessment::item_review::item_repeat_descriptor(
-            &cloze_scope
-        )],
+        &[crate::assessment::item_review::RepeatKey::of(&cloze_scope)],
         &crate::assessment::item_review::Background::none(),
     )
     .is_none());
@@ -1045,9 +1068,23 @@ fn repeat_descriptors_and_overlap_guard_catch_duplicate_matching_and_cloze_decis
     );
     assert!(crate::assessment::item_review::repeat_overlap_reason(
         &cloze_wait_b,
-        &[crate::assessment::item_review::item_repeat_descriptor(
-            &cloze_wait_a
-        )],
+        &[crate::assessment::item_review::RepeatKey::of(&cloze_wait_a)],
+        &crate::assessment::item_review::Background::none(),
+    )
+    .is_some());
+
+    // Non-Latin script (Cyrillic) tokenization must trigger repeat detection.
+    let cyrillic_a = repeat_item(
+        "Какой протокол согласования гарантирует атомарную фиксацию распределённой транзакции между микросервисами обработки заказов, биллинга и складского учёта?",
+        ["Двухфазная", "Случайная", "Ручная", "Никакая"],
+    );
+    let cyrillic_b = repeat_item(
+        "Какой протокол согласования гарантирует атомарную фиксацию распределённой транзакции между микросервисами обработки заказов, биллинга и складского учёта при сбое?",
+        ["Двухфазная", "Случайная", "Ручная", "Никакая"],
+    );
+    assert!(crate::assessment::item_review::repeat_overlap_reason(
+        &cyrillic_b,
+        &[crate::assessment::item_review::RepeatKey::of(&cyrillic_a)],
         &crate::assessment::item_review::Background::none(),
     )
     .is_some());
@@ -1115,7 +1152,7 @@ fn authored_content_faults_catch_option_letters_free_response_distractors_and_ex
     assert!(engine::checks::authored_content_faults_for(&clone_exp, "", &[]).is_empty());
     assert!(crate::assessment::item_review::repeat_overlap_reason(
         &clone_exp,
-        &[crate::assessment::item_review::item_repeat_descriptor(
+        &[crate::assessment::item_review::RepeatKey::of(
             &free_response_distractors
         )],
         &crate::assessment::item_review::Background::none(),
@@ -1132,7 +1169,7 @@ fn repeat_item(prompt: &str, options: [&str; 4]) -> LearningAssessmentCandidate 
 #[test]
 fn outcome_words_are_background_for_repeat_detection_in_any_subject() {
     use crate::assessment::item_review::{
-        item_repeat_descriptor, overrepresented_topics, repeat_overlap_reason, Background,
+        overrepresented_topics, repeat_overlap_reason, Background, RepeatKey,
     };
     let background = Background::from_outcome("Sear a steak to medium-rare", "");
     let resting = repeat_item(
@@ -1143,17 +1180,20 @@ fn outcome_words_are_background_for_repeat_detection_in_any_subject() {
         "Before you sear the steak in the pan, which pan temperature browns the steak without burning the steak?",
         ["Very hot", "Cold", "Lukewarm", "Off"],
     );
-    let held = [item_repeat_descriptor(&resting)];
+    let held = [RepeatKey::of(&resting)];
     // Sharing the outcome's own words does not make them the same question.
     assert!(repeat_overlap_reason(&temperature, &held, &background).is_none());
 
-    let prompts = [
-        "Why does the steak need salt?".to_string(),
-        "How should the steak be seared?".to_string(),
-        "How long should the steak rest?".to_string(),
-        "Where should the steak rest?".to_string(),
-        "Why does the steak rest?".to_string(),
-    ];
+    let prompts: Vec<RepeatKey> = [
+        "Why does the steak need salt?",
+        "How should the steak be seared?",
+        "How long should the steak rest?",
+        "Where should the steak rest?",
+        "Why does the steak rest?",
+    ]
+    .into_iter()
+    .map(RepeatKey::from_prompt)
+    .collect();
     let topics = overrepresented_topics(&prompts, &background);
     assert!(topics.iter().any(|t| t == "rest"), "{topics:?}");
     assert!(!topics.iter().any(|t| t == "steak"), "{topics:?}");
@@ -1163,9 +1203,7 @@ fn outcome_words_are_background_for_repeat_detection_in_any_subject() {
 
 #[test]
 fn background_words_do_not_hide_a_real_repeat() {
-    use crate::assessment::item_review::{
-        item_repeat_descriptor, repeat_overlap_reason, Background,
-    };
+    use crate::assessment::item_review::{repeat_overlap_reason, Background, RepeatKey};
     let background = Background::from_outcome("Sear a steak to medium-rare", "");
     let first = repeat_item(
         "After you sear the steak in the cast iron skillet, how long should the roast rest on the wooden board before slicing thinly against the visible grain direction while juices redistribute evenly?",
@@ -1175,9 +1213,7 @@ fn background_words_do_not_hide_a_real_repeat() {
         "After you sear the steak in the cast iron skillet, how long should the roast rest on the marble board before slicing thinly against the visible grain direction while juices redistribute evenly?",
         ["Five minutes", "One second", "One hour", "Never"],
     );
-    assert!(
-        repeat_overlap_reason(&again, &[item_repeat_descriptor(&first)], &background).is_some()
-    );
+    assert!(repeat_overlap_reason(&again, &[RepeatKey::of(&first)], &background).is_some());
 }
 
 #[test]

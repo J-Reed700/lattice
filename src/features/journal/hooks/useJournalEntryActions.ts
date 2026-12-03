@@ -3,6 +3,7 @@ import { useCallback, useContext } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
+import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import type { JournalNotify } from '@/features/journal/hooks/useJournalNotice';
 import { GENERAL_SPACE_ID } from '@/features/spaces/model/spaces';
 import type { AppNavigate } from '@/hooks/useAppNavigate';
@@ -77,7 +78,7 @@ export function useJournalEntryActions(options: {
       if (queryClient) {
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: conversationKeys.all }),
-          queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+          queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
         ]);
       }
       await reloadEntries();
@@ -104,7 +105,7 @@ export function useJournalEntryActions(options: {
       if (queryClient) {
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: conversationKeys.all }),
-          queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+          queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
         ]);
       }
       removeEntry(entryId);

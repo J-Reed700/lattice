@@ -317,7 +317,15 @@ fn each_model_and_lesson_error_has_a_code_of_its_own() {
             AppError::ModelAnswerUnusable("x".into()),
             ErrorCode::ModelAnswerUnusable,
         ),
+        (
+            AppError::AnswerOverBudget("x".into()),
+            ErrorCode::ModelAnswerUnusable,
+        ),
         (AppError::AnswerCutOff("x".into()), ErrorCode::AnswerCutOff),
+        (
+            AppError::InsufficientMemory("x".into()),
+            ErrorCode::ServiceNotAvailable,
+        ),
         (AppError::Cancelled("x".into()), ErrorCode::Cancelled),
         (AppError::LessonHeld("x".into()), ErrorCode::LessonHeld),
     ] {

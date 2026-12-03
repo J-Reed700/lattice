@@ -128,8 +128,7 @@ pub(super) async fn add_page(
     text: &str,
     signals: ProvenanceSignals,
 ) -> Result<Saved> {
-    let title = format!("Page at {url}");
-    let captured = web_capture(reference_page(url, text, signals), url, title);
+    let captured = web_capture(reference_page(url, text, signals), url, None);
     add(course, LearningSourceKind::Web, url, captured).await
 }
 

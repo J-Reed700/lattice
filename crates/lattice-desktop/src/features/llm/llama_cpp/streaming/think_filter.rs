@@ -1,5 +1,7 @@
 //! Streaming filter stripping unmatched `</think>` tokens and hybrid replay artifacts.
 
+use lattice_core::shared::text::normalize_whitespace;
+
 const THINK_OPEN: &str = "<think>";
 const THINK_CLOSE: &str = "</think>";
 
@@ -41,17 +43,6 @@ fn trailing_tag_prefix_len(haystack: &str) -> usize {
     trailing_prefix_len(haystack, THINK_OPEN).max(trailing_prefix_len(haystack, THINK_CLOSE))
 }
 
-fn normalize_ws(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for word in text.split_whitespace() {
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(word);
-    }
-    out
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DuplicateMatch {
     Pending,
@@ -65,7 +56,7 @@ fn compare_duplicate(before_norm: &str, after: &str, at_eof: bool) -> DuplicateM
     if before_norm.is_empty() {
         return DuplicateMatch::Diverged;
     }
-    let after_norm = normalize_ws(after);
+    let after_norm = normalize_whitespace(after);
     let mut cursor = after_norm.as_str();
     let mut matched_copies = 0usize;
     loop {
@@ -239,7 +230,7 @@ impl ContentFilter {
                     self.pending.drain(..end);
                     let rest = std::mem::take(&mut self.pending);
                     self.mode = ContentMode::AfterClose(AfterCloseState {
-                        before_norm: normalize_ws(&self.public_before),
+                        before_norm: normalize_whitespace(&self.public_before),
                         after: String::new(),
                     });
                     out.push_str(&self.push_after_close(&rest));

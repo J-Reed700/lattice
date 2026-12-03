@@ -62,11 +62,11 @@ export function ToolOutputTuningSection({
           value={toolOutputDraft.excerptChars}
           onDraftChange={(next) =>
             setToolOutputDraft((previous) =>
-              previous ? { ...previous, excerptChars: Math.round(next) } : previous,
+              previous ? { ...previous, excerptChars: next } : previous,
             )
           }
           onCommit={(next) =>
-            void saveToolOutputField('excerptChars', Math.max(1, Math.round(next)))
+            void saveToolOutputField('excerptChars', next)
           }
         />
       </SettingsRow>
@@ -80,11 +80,11 @@ export function ToolOutputTuningSection({
           value={toolOutputDraft.highlightTermsMax}
           onDraftChange={(next) =>
             setToolOutputDraft((previous) =>
-              previous ? { ...previous, highlightTermsMax: Math.round(next) } : previous,
+              previous ? { ...previous, highlightTermsMax: next } : previous,
             )
           }
           onCommit={(next) =>
-            void saveToolOutputField('highlightTermsMax', Math.max(1, Math.round(next)))
+            void saveToolOutputField('highlightTermsMax', next)
           }
         />
       </SettingsRow>

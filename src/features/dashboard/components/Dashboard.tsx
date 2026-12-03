@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import {
   Bookmark,
@@ -14,6 +14,7 @@ import {
 import { useApi } from '@/contexts/ApiContext';
 import { useCorpusShapeQuery } from '@/features/corpus-shape/hooks/useCorpusShapeQuery';
 import { useDashboardQuery } from '@/features/dashboard/hooks/useDashboardQuery';
+import { useHomeCourses } from '@/features/dashboard/hooks/useHomeCourses';
 import { openDocumentFile } from '@/features/files/hooks/useLibraryDocumentActions';
 import { describeWeekCandidates } from '@/features/journal/components/SynthesizePopover';
 import { useWeeklySynthesisCandidatesQuery } from '@/features/journal/hooks/useWeeklySynthesisCandidatesQuery';
@@ -21,6 +22,8 @@ import { weekPageTitle } from '@/features/journal/model/synthesisTargets';
 import { OPEN_PALETTE_EVENT } from '@/features/palette/hooks/useCommandPalette';
 import { FilePreviewModal } from '@/features/reading/components/FilePreviewModal';
 import { fromRecentDocument } from '@/features/reading/model/sourceAdapter';
+import { useSpacesQuery } from '@/features/spaces/api/queries';
+import { openSpacesInOrder } from '@/features/spaces/model/spaces';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { cn } from '@/lib/utils';
 import type { RecentDocument } from '@/types';
@@ -126,8 +129,12 @@ export const Dashboard = () => {
   const { data, isLoading, error } = useDashboardQuery();
   const { data: weekCandidates } = useWeeklySynthesisCandidatesQuery();
   const { data: corpusShape } = useCorpusShapeQuery();
+  const spacesQuery = useSpacesQuery();
+  const { courses, error: coursesError, refetch: refetchCourses } = useHomeCourses();
   const navigate = useAppNavigate();
   const [previewSource, setPreviewSource] = useState<SourceWithMetadata | null>(null);
+
+  const spaces = useMemo(() => openSpacesInOrder(spacesQuery.data ?? []), [spacesQuery.data]);
 
   if (isLoading) return <DashboardSkeleton />;
   if (error) return <DashboardError error={error.message} />;
@@ -155,8 +162,6 @@ export const Dashboard = () => {
   const recentReferences: ConversationMessageBookmarkDto[] = data?.recentReferences ?? [];
   const journalSpaceIdSet = new Set(data?.journalSpaceIds ?? []);
   const recentDocuments = (data?.recentDocuments ?? []).slice(0, 5);
-  const courses = data?.courses ?? [];
-  const spaces = data?.spaces ?? [];
 
   const openDocument = async (doc: RecentDocument) => {
     const { source } = fromRecentDocument(doc);
@@ -260,7 +265,12 @@ export const Dashboard = () => {
         <div className="grid gap-x-8 gap-y-8 lg:grid-cols-[minmax(0,1.42fr)_minmax(0,1fr)]">
           {/* Left column: Active learning, Today's journal, Weekly synthesis, Recent chats */}
           <div className="space-y-7">
-            <ContinueLearningSection courses={courses} onNavigate={(path) => navigate(path)} />
+            <ContinueLearningSection
+              courses={courses}
+              error={coursesError}
+              onRetry={() => void refetchCourses()}
+              onNavigate={(path) => navigate(path)}
+            />
 
             {/* Today */}
             <section>
@@ -341,7 +351,12 @@ export const Dashboard = () => {
 
           {/* Right column: Active spaces, Saved references, Library readout, Recently indexed */}
           <div className="space-y-7">
-            <ActiveSpacesSection spaces={spaces} onNavigate={(path) => navigate(path)} />
+            <ActiveSpacesSection
+              spaces={spaces}
+              error={spacesQuery.error}
+              onRetry={() => void spacesQuery.refetch()}
+              onNavigate={(path) => navigate(path)}
+            />
 
             {/* Saved references — elevated above the fold */}
             <section>

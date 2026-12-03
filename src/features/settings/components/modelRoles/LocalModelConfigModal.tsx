@@ -13,8 +13,8 @@ import { contextFitWarning, fittedLaunchWindow } from '@/utils/chatModelSelectio
 import { RoleButton } from './RoleButton';
 import { ROLES } from './roleConfig';
 import { HelpTooltip, MIN_CONTEXT_LENGTH, TokenLimitField } from './TokenLimitField';
-import { SWITCH_CLASS, clamp } from '../AITab/shared';
-import { SettingsNumberField } from '../SettingControls';
+import { SWITCH_CLASS } from '../AITab/shared';
+import { normalizeNumericSetting, SettingsNumberField } from '../SettingControls';
 
 const DEFAULT_CONTEXT_LENGTH = 262_144;
 const DEFAULT_CONCURRENT_PREDICTIONS = 4;
@@ -102,7 +102,11 @@ export function LocalModelConfigModal({
       // A window the user did not touch stays as it was saved: none saved
       // keeps the window fitted to this machine.
       const editedContext = contextEdited
-        ? Math.round(clamp(contextLength, MIN_CONTEXT_LENGTH, trainedTokens ?? Infinity))
+        ? normalizeNumericSetting(contextLength, {
+            min: MIN_CONTEXT_LENGTH,
+            max: trainedTokens ?? undefined,
+            integer: true,
+          })
         : null;
       const modelContext = editedContext ?? savedConfig?.contextLength ?? null;
       const globalContext = editedContext ?? settings.llm.localContextWindow ?? null;

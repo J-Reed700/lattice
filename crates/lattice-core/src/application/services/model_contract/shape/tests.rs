@@ -1410,7 +1410,8 @@ fn an_order_reads_with_the_fields_beside_it() {
 #[test]
 fn an_empty_cite_some_is_unanswered_when_things_are_shown() {
     with_showing(2, 0, |showing| {
-        let told = "cites names none of the things shown: name at least one.";
+        let told =
+            "cites names none of the things shown: name at least one. Use shown handles such as s1.";
         for text in [r#"{"cites":[]}"#, r#"{"cites":["s9"]}"#] {
             assert_eq!(
                 <Whole<Backed> as Single>::read(&written(text, Ended::Complete), showing),

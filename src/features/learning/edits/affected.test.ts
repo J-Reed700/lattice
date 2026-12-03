@@ -63,12 +63,15 @@ describe('Learning affected registrations and action labels', () => {
     expect(originLabel({ type: 'action', name: 'claim.remove' })).toBe('Removed in the claim review');
     expect(originLabel({ type: 'action', name: 'claim.put_back' })).toBe('Put back in the claim review');
     expect(originLabel({ type: 'action', name: 'claim.restore' })).toBe('Original restored in the claim review');
-    expect(originLabel({ type: 'action', name: 'teaching.remove_sentence' })).toBe('Sentence removed from a teaching note');
+    expect(originLabel({ type: 'action', name: 'claim.remove_sentence' })).toBe('Sentence removed from a teaching note');
   });
 
-  it('invalidates learning.claims and learning.program when resolving a claim', async () => {
+  it('invalidates the affected groups returned by resolveLearningClaim', async () => {
     registerLearningAffected();
-    api.resolveLearningClaim.mockResolvedValue({ ok: true, data: { revision: 8, outcome: 'resolved' } });
+    api.resolveLearningClaim.mockResolvedValue({
+      ok: true,
+      data: { revision: 8, outcome: 'resolved', affected: ['learning.claims'] },
+    });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     const spy = vi.spyOn(client, 'invalidateQueries').mockResolvedValue();
     const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children);
@@ -78,6 +81,25 @@ describe('Learning affected registrations and action labels', () => {
       result.current.mutate({ claimId: 'claim-1', action: { action: 'confirm', note: null, sourceVersionIds: [] }, expectedRevision: 7 });
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    const actual = spy.mock.calls.map(([filters]) => filters?.queryKey);
+    const expected = EXPECTED_KEYS['learning.claims'];
+    expect(actual).toHaveLength(expected.length);
+    expect(actual).toEqual(expect.arrayContaining([...expected]));
+  });
+
+  it('falls back to learning.claims and learning.program when resolving fails without affected groups', async () => {
+    registerLearningAffected();
+    api.resolveLearningClaim.mockResolvedValue({ ok: false, error: 'Stale revision', code: 'conflict' });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const spy = vi.spyOn(client, 'invalidateQueries').mockResolvedValue();
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children);
+
+    const { result } = renderHook(() => useResolveLearningClaim(PROGRAM_ID, LESSON_ID), { wrapper });
+    await act(async () => {
+      result.current.mutate({ claimId: 'claim-1', action: { action: 'confirm', note: null, sourceVersionIds: [] }, expectedRevision: 7 });
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
 
     const actual = spy.mock.calls.map(([filters]) => filters?.queryKey);
     const expected = [...EXPECTED_KEYS['learning.claims'], ...EXPECTED_KEYS['learning.program']];

@@ -235,12 +235,33 @@ export function LessonEvidencePanel({
   };
 
   return (
-    <section className="mb-5 rounded-xl border border-border bg-surface p-4" aria-label="Lesson evidence">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-10 w-full items-center gap-2 text-left text-sm font-semibold text-accent">
-        <FileSearch size={17} />
-        {open ? 'Hide lesson evidence' : 'View lesson evidence'}
-        {data && <span className="ml-auto text-xs font-normal text-text-muted">{data.teachingClaims.length} teaching {data.teachingClaims.length === 1 ? 'statement' : 'statements'}</span>}
-      </button>
+    <section
+      className={
+        open
+          ? 'w-full rounded-xl border border-border-subtle bg-surface p-4 shadow-sm'
+          : 'inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1 shadow-2xs transition-colors hover:border-border-default'
+      }
+      aria-label="Lesson evidence"
+    >
+      <div className={open ? 'flex w-full items-center justify-between gap-2' : 'inline-flex items-center gap-1.5'}>
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="inline-flex items-center gap-1.5 text-left text-xs font-medium text-accent hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <FileSearch size={13} aria-hidden="true" />
+          <span>{open ? 'Hide lesson evidence' : 'View lesson evidence'}</span>
+        </button>
+        {data && (
+          <>
+            {!open && <span aria-hidden="true" className="text-text-muted">·</span>}
+            <span className="text-xs font-normal text-text-muted">
+              {data.teachingClaims.length} teaching {data.teachingClaims.length === 1 ? 'statement' : 'statements'}
+            </span>
+          </>
+        )}
+      </div>
       {open && (
         <div className="mt-3 space-y-4">
           {report.isFetching && <p role="status" className="text-sm text-text-muted">Loading the saved verification report…</p>}

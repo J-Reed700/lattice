@@ -350,9 +350,8 @@ pub async fn refresh_learning_source(
     }
     let captured_result = async {
         let page = container.web_service().fetch_reference_page(&url).await?;
-        let title = page.output.title.clone().unwrap_or_else(|| url.clone());
         Ok::<_, lattice_core::shared::error::AppError>(
-            crate::features::learning::references::trust::capture::web_capture(page, &url, title),
+            crate::features::learning::references::trust::capture::web_capture(page, &url, None),
         )
     }
     .await;

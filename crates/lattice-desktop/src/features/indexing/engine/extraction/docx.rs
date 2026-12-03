@@ -12,12 +12,8 @@ use std::path::Path;
 use zip::ZipArchive;
 
 /// Extract content from DOCX files.
-pub async fn extract_docx(
-    path: &Path,
-    max_file_size: Option<u64>,
-    workers: &ExtractionWorkers,
-) -> Result<ExtractedContent> {
-    super::check_file_size(path, max_file_size).await?;
+pub async fn extract_docx(path: &Path, workers: &ExtractionWorkers) -> Result<ExtractedContent> {
+    super::check_file_readable(path).await?;
 
     let path_clone = path.to_path_buf();
 
@@ -132,7 +128,7 @@ mod tests {
         zip.write_all(DOCUMENT_XML.as_bytes()).unwrap();
         zip.finish().unwrap();
 
-        let content = extract_docx(&path, None, &ExtractionWorkers::new())
+        let content = extract_docx(&path, &ExtractionWorkers::new())
             .await
             .unwrap();
         assert!(content.text.starts_with("Cover Letter\n"));

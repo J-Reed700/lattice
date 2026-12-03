@@ -1,8 +1,7 @@
 //! Binding, validating and persisting the verification report at publication.
-use super::learner_view::{told, unverified_sentences};
 use super::resolution::Resolution;
+use super::unverified_policy::UnverifiedPolicy;
 use super::*;
-use crate::lesson_evidence::LearningClaimResolutionDto;
 use crate::teaching::{references_hold, versions};
 use lattice_core::domain::learning::claim_review::span_of;
 use lattice_core::shared::text::same_text::{overlaps, stands};
@@ -164,6 +163,44 @@ impl LessonVerificationReport {
         })
     }
 
+    fn hold_replaced(&mut self, by: &str, dropped: impl Fn(&Finding) -> bool) -> Option<usize> {
+        let first = self.findings.iter().position(&dropped);
+        let (gone, kept): (Vec<Finding>, Vec<Finding>) = std::mem::take(&mut self.findings)
+            .into_iter()
+            .partition(|finding| dropped(finding));
+        self.findings = kept;
+        if !gone.is_empty() {
+            self.replaced_findings.push(ReplacedFindings {
+                by: by.to_owned(),
+                at: first.unwrap_or(0),
+                findings: gone,
+            });
+        }
+        first
+    }
+
+    fn restore_written(
+        &mut self,
+        own_ids: &HashSet<String>,
+        restore_ids: &HashSet<String>,
+        hash_parts: Value,
+    ) {
+        let own = |finding: &Finding| {
+            finding
+                .claim_id
+                .as_ref()
+                .is_some_and(|id| own_ids.contains(id))
+        };
+        let at = self.findings.iter().position(own);
+        self.findings.retain(|finding| !own(finding));
+        self.restore_replaced(restore_ids, at);
+        self.chain_hash(hash_parts);
+    }
+
+    fn chain_hash(&mut self, parts: Value) {
+        self.content_sha256 = sha256_hex(parts.to_string());
+    }
+
     /// The report after the user took out the text the findings in
     /// `removal.removed` stood on: those findings are gone, every other
     /// finding as it was.
@@ -172,21 +209,10 @@ impl LessonVerificationReport {
             old_body: removal.old_body,
             range: removal.range,
         };
-        let stood = |finding: &Finding| taken(finding, removal.unit, removal.removed, &took);
-        let at = self.findings.iter().position(stood).unwrap_or(0);
-        let (gone, kept): (Vec<Finding>, Vec<Finding>) = std::mem::take(&mut self.findings)
-            .into_iter()
-            .partition(|finding| stood(finding));
-        self.findings = kept;
-        if !gone.is_empty() {
-            self.replaced_findings.push(ReplacedFindings {
-                by: removal.claim.0.clone(),
-                at,
-                findings: gone,
-            });
-        }
-        self.content_sha256 =
-            sha256_hex(json!([self.content_sha256, removal.unit, removal.new_body]).to_string());
+        self.hold_replaced(&removal.claim.0, |finding| {
+            taken(finding, removal.unit, removal.removed, &took)
+        });
+        self.chain_hash(json!([self.content_sha256, removal.unit, removal.new_body]));
     }
 
     /// The report after the user rewrote a section: the findings on the
@@ -199,34 +225,21 @@ impl LessonVerificationReport {
             new_body: rewrite.new_body,
             new_title: rewrite.new_title,
         };
-        let dropped = |finding: &Finding| taken(finding, rewrite.unit, rewrite.ended, &took);
-        let first = self.findings.iter().position(dropped);
-        let (gone, kept): (Vec<Finding>, Vec<Finding>) = std::mem::take(&mut self.findings)
-            .into_iter()
-            .partition(|finding| dropped(finding));
-        self.findings = kept;
-        if !gone.is_empty() {
-            self.replaced_findings.push(ReplacedFindings {
-                by: rewrite.edit_id.to_owned(),
-                at: first.unwrap_or(0),
-                findings: gone,
-            });
-        }
+        let first = self.hold_replaced(rewrite.edit_id, |finding| {
+            taken(finding, rewrite.unit, rewrite.ended, &took)
+        });
         let at = self.place(first, rewrite.unit);
         for (offset, (text, successor)) in rewrite.written.iter().enumerate() {
             let finding =
                 users_finding(rewrite.unit, text, text, USER_WROTE, successor, rewrite.at);
             self.findings.insert(at + offset, finding);
         }
-        self.content_sha256 = sha256_hex(
-            json!([
-                self.content_sha256,
-                rewrite.unit,
-                rewrite.new_title,
-                rewrite.new_body
-            ])
-            .to_string(),
-        );
+        self.chain_hash(json!([
+            self.content_sha256,
+            rewrite.unit,
+            rewrite.new_title,
+            rewrite.new_body
+        ]));
     }
 
     /// Puts back the findings an earlier `rewritten` replaced under `edit_id`
@@ -239,18 +252,12 @@ impl LessonVerificationReport {
         edit_id: &str,
         written: &HashSet<String>,
     ) {
-        let own = |finding: &Finding| {
-            finding
-                .claim_id
-                .as_ref()
-                .is_some_and(|id| written.contains(id))
-        };
-        let at = self.findings.iter().position(own);
-        self.findings.retain(|finding| !own(finding));
         let entry = HashSet::from([edit_id.to_owned()]);
-        self.restore_replaced(&entry, at);
-        self.content_sha256 =
-            sha256_hex(json!([self.content_sha256, unit, new_title, new_body]).to_string());
+        self.restore_written(
+            written,
+            &entry,
+            json!([self.content_sha256, unit, new_title, new_body]),
+        );
     }
 
     /// The report after the user's sentence took the place of the text the
@@ -262,19 +269,9 @@ impl LessonVerificationReport {
             old_body: edit.old_body,
             range: edit.range,
         };
-        let replaced = |finding: &Finding| taken(finding, edit.unit, edit.replaced, &took);
-        let first = self.findings.iter().position(replaced);
-        let (gone, kept): (Vec<Finding>, Vec<Finding>) = std::mem::take(&mut self.findings)
-            .into_iter()
-            .partition(|finding| replaced(finding));
-        self.findings = kept;
-        if !gone.is_empty() {
-            self.replaced_findings.push(ReplacedFindings {
-                by: edit.successor.0.clone(),
-                at: first.unwrap_or(0),
-                findings: gone,
-            });
-        }
+        let first = self.hold_replaced(&edit.successor.0, |finding| {
+            taken(finding, edit.unit, edit.replaced, &took)
+        });
         let finding = users_finding(
             edit.unit,
             edit.after,
@@ -285,8 +282,7 @@ impl LessonVerificationReport {
         );
         let at = self.place(first, edit.unit);
         self.findings.insert(at, finding);
-        self.content_sha256 =
-            sha256_hex(json!([self.content_sha256, edit.unit, edit.new_body]).to_string());
+        self.chain_hash(json!([self.content_sha256, edit.unit, edit.new_body]));
     }
 }
 
@@ -301,19 +297,9 @@ impl LessonVerificationReport {
             old_body: back.old_body,
             range: back.range,
         };
-        let replaced = |finding: &Finding| taken(finding, back.unit, &claims, &took);
-        let first = self.findings.iter().position(replaced);
-        let (gone, kept): (Vec<Finding>, Vec<Finding>) = std::mem::take(&mut self.findings)
-            .into_iter()
-            .partition(|finding| replaced(finding));
-        self.findings = kept;
-        if !gone.is_empty() {
-            self.replaced_findings.push(ReplacedFindings {
-                by: back.claim.0.clone(),
-                at: first.unwrap_or(0),
-                findings: gone,
-            });
-        }
+        let first = self.hold_replaced(&back.claim.0, |finding| {
+            taken(finding, back.unit, &claims, &took)
+        });
         let finding = users_finding(
             back.unit,
             back.sentence,
@@ -324,31 +310,21 @@ impl LessonVerificationReport {
         );
         let at = self.place(first, back.unit);
         self.findings.insert(at, finding);
-        self.content_sha256 =
-            sha256_hex(json!([self.content_sha256, back.unit, back.new_body]).to_string());
+        self.chain_hash(json!([self.content_sha256, back.unit, back.new_body]));
     }
 
     /// The report after the sentence the claims in `claims` stood for was
     /// written out of the text again: their findings go, and the findings
     /// they replaced come back.
     pub(crate) fn written_out(&mut self, unit: usize, new_body: &str, claims: &HashSet<String>) {
-        let own = |finding: &Finding| {
-            finding
-                .claim_id
-                .as_ref()
-                .is_some_and(|id| claims.contains(id))
-        };
-        let at = self.findings.iter().position(own);
-        self.findings.retain(|finding| !own(finding));
-        self.restore_replaced(claims, at);
-        self.content_sha256 = sha256_hex(json!([self.content_sha256, unit, new_body]).to_string());
+        self.restore_written(claims, claims, json!([self.content_sha256, unit, new_body]));
     }
 
     /// The report after the user's removal was undone: the findings it
     /// dropped are back where they stood.
     pub(crate) fn taken_back(&mut self, unit: usize, new_body: &str, claims: &HashSet<String>) {
         self.restore_replaced(claims, None);
-        self.content_sha256 = sha256_hex(json!([self.content_sha256, unit, new_body]).to_string());
+        self.chain_hash(json!([self.content_sha256, unit, new_body]));
     }
 
     /// Puts back the findings kept for the claims in `claims`, at `at` or
@@ -381,21 +357,7 @@ pub(crate) fn not_verified_line(count: usize) -> Option<String> {
 impl LessonVerificationReport {
     /// The statements this lesson publishes not verified.
     pub(crate) fn unverified_count(&self) -> usize {
-        let claims = || self.findings.iter().filter(|finding| finding.is_claim());
-        let sentence = unverified_sentences(claims().map(|f| (f, f.resolution.clone())));
-        claims()
-            .filter(|f| {
-                let shared = sentence.get(&(f.unit, f.quote.as_str())).copied();
-                let (resolution, _, _) = told(
-                    f.resolution.as_ref(),
-                    false,
-                    f.verdict,
-                    (false, false),
-                    shared,
-                );
-                resolution == LearningClaimResolutionDto::NotVerified
-            })
-            .count()
+        UnverifiedPolicy::from_report(self).unverified_count()
     }
 
     pub(crate) fn reusable(

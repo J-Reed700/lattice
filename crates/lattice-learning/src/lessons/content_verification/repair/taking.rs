@@ -169,6 +169,9 @@ pub(super) fn section_input(
     })
 }
 
+// Bounded neighbour-section excerpts (~900 tokens total at ~4 chars/token) so
+// surrounding context fits beside the `SectionRepair` target section, history,
+// and packed evidence passages within the repair prompt window (`repair/contract.rs`).
 const MAX_CONTEXT_SECTION_CHARS: usize = 800;
 const MAX_TOTAL_SECTION_CONTEXT_CHARS: usize = 3_600;
 
@@ -176,6 +179,8 @@ const MAX_TOTAL_SECTION_CONTEXT_CHARS: usize = 3_600;
 /// lesson so claim repair sees adjacent explanations and contrasts without
 /// duplicating the target section already shown in `candidate`.
 fn section_context(candidate: &Value, field: &str, unit: usize) -> Vec<Value> {
+    use crate::dto::LearningBlockKind;
+
     let Some(blocks) = candidate.get("blocks").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -193,12 +198,17 @@ fn section_context(candidate: &Value, field: &str, unit: usize) -> Vec<Value> {
             .get(index)
             .and_then(|block| block.get("kind"))
             .and_then(Value::as_str)
-            .unwrap_or_default();
+            .and_then(LearningBlockKind::parse);
         let rank = if neighbor {
             0
         } else if matches!(
             kind,
-            "contrast" | "explanation" | "worked_example" | "recap"
+            Some(
+                LearningBlockKind::Contrast
+                    | LearningBlockKind::Explanation
+                    | LearningBlockKind::WorkedExample
+                    | LearningBlockKind::Recap
+            )
         ) {
             1
         } else {
@@ -285,31 +295,67 @@ impl Taking<'_> {
     /// Why the section of `made` may not stand in place of the one of `before`, when it may not.
     fn unfit(&self, before: &Value, made: &Value) -> Option<String> {
         let part = self.input.part.value();
-        let section = made.pointer(part)?;
-        let held = vec![section.clone()];
-        let shaped = if self.field == "questions" {
-            json!({"blocks": [], "questions": held})
-        } else {
-            json!({"blocks": held, "questions": []})
-        };
-        let validator =
-            match jsonschema::JSONSchema::compile(&section_schema(self.schema, self.field)) {
-                Ok(validator) => validator,
-                Err(error) => return Some(format!("Invalid repair schema: {error}")),
-            };
-        if !validator.is_valid(&shaped) {
-            return Some(
-                "The edited section does not match the lesson schema. Its prior draft is saved."
-                    .to_owned(),
-            );
-        }
-        let kind = |lesson: &Value| lesson.pointer(part)?.get("kind").cloned();
-        (kind(made) != kind(before))
-            .then(|| "A section repair changed its teaching or assessment role.".to_owned())
+        let before_section = before.pointer(part)?;
+        let after_section = made.pointer(part)?;
+        section_unfit(
+            self.schema,
+            SectionPart::from_field(self.field),
+            before_section,
+            after_section,
+        )
     }
 }
 
-fn section_schema(schema: &Value, field: &str) -> Value {
-    let array = |name: &str| json!({"type":"array","minItems":usize::from(name==field),"maxItems":usize::from(name==field),"items":schema.pointer(&format!("/properties/{name}/items")).cloned().unwrap_or_else(||json!({"type":"object"}))});
-    json!({"type":"object","additionalProperties":false,"required":["blocks","questions"],"properties":{"blocks":array("blocks"),"questions":array("questions")}})
+/// Which array of a lesson a repaired section belongs to.
+#[derive(Clone, Copy)]
+pub(in crate::lessons::content_verification) enum SectionPart {
+    Block,
+    Question,
+}
+
+impl SectionPart {
+    pub(in crate::lessons::content_verification) fn from_field(field: &str) -> Self {
+        if field == "questions" {
+            Self::Question
+        } else {
+            Self::Block
+        }
+    }
+
+    fn field(self) -> &'static str {
+        match self {
+            Self::Block => "blocks",
+            Self::Question => "questions",
+        }
+    }
+}
+
+/// Why `after` may not stand in place of `before` under `schema` for `part`,
+/// returning `None` when the section fits the schema and keeps its `kind`.
+pub(in crate::lessons::content_verification) fn section_unfit(
+    schema: &Value,
+    part: SectionPart,
+    before: &Value,
+    after: &Value,
+) -> Option<String> {
+    let field = part.field();
+    let item_schema = schema
+        .pointer(&format!("/properties/{field}/items"))
+        .cloned()
+        .unwrap_or_else(|| json!({"type": "object"}));
+    let validator = match jsonschema::JSONSchema::compile(&item_schema) {
+        Ok(validator) => validator,
+        Err(error) => {
+            tracing::warn!(field, %error, "Invalid repair section schema");
+            return Some(format!("Invalid repair schema: {error}"));
+        }
+    };
+    if !validator.is_valid(after) {
+        return Some(
+            "The edited section does not match the lesson schema. Its prior draft is saved."
+                .to_owned(),
+        );
+    }
+    (before.get("kind") != after.get("kind"))
+        .then(|| "A section repair changed its teaching or assessment role.".to_owned())
 }

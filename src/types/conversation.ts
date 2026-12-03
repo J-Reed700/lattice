@@ -6,8 +6,6 @@
 
 import { z } from 'zod';
 
-import type { AnchoredOccurrence } from '@/features/reading/citations/types';
-
 import type { SearchResult } from './searchResult';
 import type {
   CompactionRecordDto,
@@ -16,10 +14,19 @@ import type {
   CreateConversationRequestDto,
   ExplorerFocusDto,
   ModelOrigin,
+  QuoteDto,
+  Relation,
   ReplyPieceDto,
   SpaceDocumentDto,
   WebPageDto,
 } from '../lib/bindings';
+
+/** How one chip of a reply uses its source: the chip's place among its source's chips, the relation, and the sentences it rests on. */
+export interface AnchoredOccurrence {
+  occurrence: number;
+  relation: Relation;
+  anchors: QuoteDto[];
+}
 
 /**
  * SourceWithMetadata - Rich source metadata for citations
@@ -83,6 +90,29 @@ export interface SourceChunkExcerpt {
   highlights?: string[];
 }
 
+const RELATION_VALUES = [
+  'quotes',
+  'restates',
+  'summarizes',
+  'infers',
+  'agrees',
+  'backs',
+  'cites',
+  'contradicts',
+] as const;
+
+const AnchoredOccurrenceSchema = z.object({
+  occurrence: z.number().int().min(0),
+  relation: z.enum(RELATION_VALUES),
+  anchors: z.array(z.object({
+    exact: z.string(),
+    span: z.object({
+      start: z.number().int().min(0),
+      end: z.number().int().min(0),
+    }).nullable().optional(),
+  })),
+});
+
 /**
  * Zod validation schema for SourceWithMetadata: checks the shape of
  * JSON-deserialized metadata so a malformed entry cannot corrupt state.
@@ -125,6 +155,8 @@ export const SourceWithMetadataSchema = z.object({
   modifiedAt: z.string(), // ISO 8601
   citationId: z.number().int().min(1).optional(),
   conversationId: z.string().optional(),
+  anchoredBy: z.array(AnchoredOccurrenceSchema).optional(),
+  anchorBase: z.number().int().min(0).optional(),
 }).strip(); // Ignore additive fields from newer persisted metadata versions
 
 /**

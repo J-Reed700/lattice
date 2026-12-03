@@ -527,6 +527,26 @@ pub enum UserAction {
     },
 }
 
+impl UserAction {
+    /// The card action kind corresponding to this user action.
+    pub fn action_kind(&self) -> ClaimActionKind {
+        match self {
+            Self::Confirm { .. } => ClaimActionKind::Confirm,
+            Self::Unconfirm => ClaimActionKind::Unconfirm,
+            Self::Edit { .. } => ClaimActionKind::Edit,
+            Self::Remove => ClaimActionKind::Remove,
+            Self::ResearchWithHint { .. } => ClaimActionKind::ResearchWithHint,
+            Self::PutBack { .. } => ClaimActionKind::PutBack,
+            Self::RestoreOriginal { .. } => ClaimActionKind::RestoreOriginal,
+        }
+    }
+
+    /// Whether applying this user action rewrites published lesson section text.
+    pub fn writes_section_text(&self) -> bool {
+        self.action_kind().writes_section_text()
+    }
+}
+
 /// Where a sentence put back goes: a field of a unit, beside a sentence of it
 /// or at its end.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

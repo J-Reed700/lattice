@@ -2,7 +2,8 @@
 use super::asks::{Finding, Mark, Taught, Verdict};
 use super::confirm;
 use super::sentence::{self, Whose};
-use super::{how_to_teach, teaching_before, Item, Located, Part};
+use super::{Item, Part, PlanItemKind};
+use crate::dto::LearningBlockKind;
 use crate::lessons::content_verification::Protected;
 use crate::lessons::teaching::protected;
 use crate::review_findings::{subject_of, FindingSite, PlanCheck, ReviewFinding};
@@ -10,6 +11,53 @@ use lattice_core::application::services::model_contract::ask::Settled;
 use lattice_core::application::services::model_contract::shown::Picked;
 use lattice_core::application::services::model_contract::units::{Texts, Unit, UnitRef};
 use serde_json::Value;
+
+/// Where a sentence stands in a part: which of its texts, the byte span in
+/// that text, and the exact words there.
+pub(super) struct Located {
+    pub(super) text: usize,
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) exact: String,
+}
+
+/// The last section that takes teaching before a part that sets a task or asks a question, when the part itself does not take it.
+fn teaching_before(candidate: &Value, site: FindingSite) -> Option<FindingSite> {
+    let blocks = candidate.get("blocks").and_then(Value::as_array)?;
+    let teaches = |block: &Value| {
+        block
+            .get("kind")
+            .and_then(Value::as_str)
+            .and_then(LearningBlockKind::parse)
+            .is_some_and(|kind| kind.takes_teaching())
+    };
+    let upto = match site {
+        FindingSite::Section(index) => {
+            if blocks.get(index).is_some_and(teaches) {
+                return None;
+            }
+            index
+        }
+        FindingSite::Question(_) => blocks.len(),
+        FindingSite::Lesson => return None,
+    };
+    blocks
+        .iter()
+        .take(upto)
+        .rposition(teaches)
+        .map(FindingSite::Section)
+}
+
+fn how_to_teach(kind: PlanItemKind) -> &'static str {
+    match kind {
+        PlanItemKind::Idea => "explain it in a section.",
+        PlanItemKind::Term => "say what it means.",
+        PlanItemKind::Action => {
+            "show the learner how to perform it: the exact steps, and the result the learner should get."
+        }
+        PlanItemKind::Contrast => "set the planned confusion beside the idea in the contrast block.",
+    }
+}
 
 /// A sentence of the lesson the model cited: the part, its place in the order the
 /// learner meets the parts, and where in the part.
@@ -180,26 +228,26 @@ pub(super) fn findings(
         let fits = belongs.map_or_else(String::new, |part| {
             format!(" It fits best in {}.", part.site.label().to_lowercase())
         });
-        let label = if item.kind == "term" {
+        let label = if item.kind == PlanItemKind::Term {
             ""
         } else {
             "The quoted name is a short label for it, not wording for the lesson: teach what it names in the lesson's own sentences, worked into what the part already says, without copying the label. "
         };
+        let kind_label = item.kind.as_str();
         found.push(
             ReviewFinding::plan(
                 PlanCheck::Planned,
                 &item.id,
                 site,
                 format!(
-                    "The lesson does not yet teach the {} \"{}\". {label}Teach it in the lesson's own words: {}{fits}",
-                    item.kind,
+                    "The lesson does not yet teach the {kind_label} \"{}\". {label}Teach it in the lesson's own words: {}{fits}",
                     item.text,
                     how_to_teach(item.kind)
                 ),
             )
             .with_summary(format!(
-                "The course plan gives this lesson the {} \"{}\", and the lesson does not teach it.",
-                item.kind, item.text
+                "The course plan gives this lesson the {kind_label} \"{}\", and the lesson does not teach it.",
+                item.text
             )),
         );
     }

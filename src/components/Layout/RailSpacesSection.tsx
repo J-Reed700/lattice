@@ -14,18 +14,14 @@ import {
 
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { conversationUiStore, useConversationUiStore } from '@/features/chat/stores/conversationUiStore';
-import { useSpaceMutations, useSpacesQuery } from '@/features/spaces/api/queries';
-import {
-  buildSpaceToolPreferencesJson,
-  GENERAL_SPACE_ID,
-  normalizeHexColor,
-  uniqueName,
-} from '@/features/spaces/model/spaces';
+import { useConversationUiStore } from '@/features/chat/stores/conversationUiStore';
+import { useSpacesQuery } from '@/features/spaces/api/queries';
+import { SpaceGlyph } from '@/features/spaces/components/SpaceGlyph';
+import { useCreateSpace } from '@/features/spaces/hooks/useCreateSpace';
+import { openSpacesInOrder } from '@/features/spaces/model/spaces';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { cn } from '@/lib/utils';
-import { useOptionalConversationsStore } from '@/shared/conversations/conversationsStore';
-import { toast } from '@/stores/toastStore';
+import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import type { ConversationSpaceDto } from '@/types';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
@@ -36,54 +32,6 @@ import {
   togglePinnedRailSpace,
   writePinnedRailSpaceIds,
 } from './railSpacesStorage';
-
-const FALLBACK_DOT_COLORS = [
-  '#b45309',
-  '#0f766e',
-  '#4b6584',
-  '#be123c',
-  '#4d7c0f',
-  '#0369a1',
-] as const;
-
-function spaceDotColor(space: ConversationSpaceDto, index: number): string {
-  const normalized = normalizeHexColor(space.accentColor);
-  if (normalized) return normalized;
-  if (space.id === GENERAL_SPACE_ID) return 'hsl(var(--text-tertiary))';
-  return FALLBACK_DOT_COLORS[index % FALLBACK_DOT_COLORS.length];
-}
-
-function SpaceGlyph({
-  space,
-  index,
-  isActive,
-}: {
-  space: ConversationSpaceDto;
-  index: number;
-  isActive: boolean;
-}) {
-  if (space.icon?.trim()) {
-    return (
-      <span
-        className="relative flex h-4 w-4 shrink-0 items-center justify-center text-[13px] leading-none"
-        aria-hidden="true"
-      >
-        {space.icon.trim()}
-      </span>
-    );
-  }
-
-  return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        'relative h-2 w-2 shrink-0 rounded-full transition-transform duration-fast',
-        isActive && 'scale-110 ring-2 ring-accent/35 ring-offset-1 ring-offset-chrome',
-      )}
-      style={{ backgroundColor: spaceDotColor(space, index) }}
-    />
-  );
-}
 
 export interface RailSpacesSectionProps {
   /** Whether the sidebar is collapsed to the compact 60px rail. */
@@ -100,11 +48,11 @@ export interface RailSpacesSectionProps {
 export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps) {
   const navigate = useAppNavigate();
   const { data: spacesData } = useSpacesQuery();
-  const mutations = useSpaceMutations();
+  const { createSpace, isCreatingSpace } = useCreateSpace();
 
   const selectedSpaceId = useConversationUiStore((state) => state.selectedSpaceId);
-  const setSelectedSpaceFromStore = useOptionalConversationsStore((state) => state.setSelectedSpace);
-  const loadConversationsFromStore = useOptionalConversationsStore((state) => state.loadConversations);
+  const setSelectedSpace = useConversationsStore((state) => state.setSelectedSpace);
+  const loadConversations = useConversationsStore((state) => state.loadConversations);
 
   const [pinnedIds, setPinnedIds] = useState<string[] | null>(readPinnedRailSpaceIds);
   const [popoverOpen, setPopoverOpen] = useState(false);
@@ -115,10 +63,7 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
   const createInputRef = useRef<HTMLInputElement>(null);
 
   const openSpaces = useMemo(
-    () =>
-      [...(spacesData ?? [])]
-        .filter((space) => !space.isArchived)
-        .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)),
+    () => openSpacesInOrder(spacesData ?? []),
     [spacesData],
   );
 
@@ -156,20 +101,14 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
 
   const applySpaceSelection = useCallback(
     (spaceId: string | null) => {
-      if (setSelectedSpaceFromStore) {
-        setSelectedSpaceFromStore(spaceId);
-      } else {
-        conversationUiStore.setState({ selectedSpaceId: spaceId });
-      }
+      setSelectedSpace(spaceId);
       if (isOnChat) {
-        if (loadConversationsFromStore) {
-          void loadConversationsFromStore({ spaceId });
-        }
+        void loadConversations({ spaceId });
       } else {
         navigate('/chat');
       }
     },
-    [isOnChat, loadConversationsFromStore, navigate, setSelectedSpaceFromStore],
+    [isOnChat, loadConversations, navigate, setSelectedSpace],
   );
 
   const handleRailSpaceClick = useCallback(
@@ -212,42 +151,19 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
   }, []);
 
   const handleCreateSpace = useCallback(async () => {
-    if (mutations.create.isPending) return;
-    const name = uniqueName(
-      newSpaceName,
-      openSpaces.map((space) => space.name),
-      'Space',
-    );
-    try {
-      const created = await mutations.create.mutateAsync({
-        name,
-        description: null,
-        icon: null,
-        accentColor: null,
-        spacePrompt: null,
-        toolPreferencesJson: buildSpaceToolPreferencesJson({
-          knowledgeBase: false,
-          strictSources: false,
-          webSearch: false,
-          deepResearchMode: false,
-        }),
-      });
-      if (pinnedIds !== null && pinnedIds.length < MAX_RAIL_SPACES) {
-        const nextPinned = [...pinnedIds, created.id];
-        setPinnedIds(nextPinned);
-        writePinnedRailSpaceIds(nextPinned);
-      }
-      setNewSpaceName('');
-      setIsCreatingFormOpen(false);
-      setPopoverOpen(false);
-      applySpaceSelection(created.id);
-      toast.success('Space created', { message: name });
-    } catch (error) {
-      toast.error("Couldn't create space", {
-        message: error instanceof Error ? error.message : String(error),
-      });
+    if (isCreatingSpace) return;
+    const created = await createSpace(newSpaceName);
+    if (!created) return;
+    if (pinnedIds !== null && pinnedIds.length < MAX_RAIL_SPACES) {
+      const nextPinned = [...pinnedIds, created.id];
+      setPinnedIds(nextPinned);
+      writePinnedRailSpaceIds(nextPinned);
     }
-  }, [applySpaceSelection, mutations.create, newSpaceName, openSpaces, pinnedIds]);
+    setNewSpaceName('');
+    setIsCreatingFormOpen(false);
+    setPopoverOpen(false);
+    applySpaceSelection(created.id);
+  }, [applySpaceSelection, createSpace, isCreatingSpace, newSpaceName, pinnedIds]);
 
   const atPinCap = resolved.visibleIds.size >= MAX_RAIL_SPACES;
 
@@ -343,7 +259,7 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
           <p className="px-2.5 py-4 text-center text-xs text-text-muted">No matching spaces.</p>
         ) : (
           <div className="flex flex-col gap-0.5">
-            {filteredSpaces.map((space, index) => {
+            {filteredSpaces.map((space) => {
               const isSelected = selectedSpaceId === space.id;
               const isPinned = resolved.visibleIds.has(space.id);
               const pinDisabled = !isPinned && atPinCap;
@@ -362,7 +278,7 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
                     onClick={() => handlePopoverSpaceSelect(space.id)}
                     className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <SpaceGlyph space={space} index={index} isActive={isSelected} />
+                    <SpaceGlyph space={space} isActive={isSelected} />
                     <span className="min-w-0 flex-1">
                       <span
                         className={cn(
@@ -447,15 +363,15 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
               }}
               placeholder="Space name…"
               aria-label="New space name"
-              disabled={mutations.create.isPending}
+              disabled={isCreatingSpace}
               className="h-8 min-w-0 flex-1 rounded-lg border border-border-default bg-surface px-2.5 text-xs text-text-primary placeholder:text-text-muted focus:outline-hidden focus:ring-2 focus:ring-ring/40"
             />
             <button
               type="submit"
-              disabled={mutations.create.isPending}
+              disabled={isCreatingSpace}
               className="inline-flex h-8 shrink-0 items-center rounded-lg bg-action px-2.5 text-xs font-medium text-action-fg transition-colors duration-fast hover:bg-action-hover disabled:opacity-50"
             >
-              {mutations.create.isPending ? 'Adding…' : 'Add'}
+              {isCreatingSpace ? 'Adding…' : 'Add'}
             </button>
           </form>
         ) : (
@@ -541,7 +457,7 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
           ) : (
             <>
               {/* Visible spaces (max 5) */}
-              {resolved.visible.map((space, index) => {
+              {resolved.visible.map((space) => {
                 const isSelected = selectedSpaceId === space.id;
                 const isActivePill = isOnChat && isSelected;
                 return (
@@ -566,7 +482,7 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
                           <span aria-hidden="true" className="row-hover absolute inset-0 rounded-lg" />
                         ) : null}
                         <span className="relative flex h-4 w-4 shrink-0 items-center justify-center">
-                          <SpaceGlyph space={space} index={index} isActive={isSelected} />
+                          <SpaceGlyph space={space} isActive={isSelected} />
                         </span>
                         <span
                           className={cn(

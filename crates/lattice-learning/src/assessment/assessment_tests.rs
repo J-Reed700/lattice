@@ -2085,7 +2085,7 @@ fn a_lesson_question_that_cannot_be_asked_is_stored_dropped_in_its_place() {
 #[tokio::test]
 async fn form_in_populates_item_source_citations_and_hydrates_criterion_rationale_support(
 ) -> Result<()> {
-    use lattice_core::application::contracts::replies::RelationDto;
+    use lattice_core::application::contracts::replies::{Relation, SupportDto};
 
     let pool = crate::tests::pool().await?;
     let database = Database::new(pool.clone());
@@ -2216,7 +2216,7 @@ async fn form_in_populates_item_source_citations_and_hydrates_criterion_rational
     assert_eq!(target_item.source_citations[0].version_id, version_id);
     assert_eq!(
         target_item.source_citations[0].support.relation,
-        RelationDto::Quotes
+        Relation::Quotes
     );
     let span = target_item.source_citations[0].support.anchors[0]
         .span
@@ -2228,7 +2228,7 @@ async fn form_in_populates_item_source_citations_and_hydrates_criterion_rational
     assert_eq!(target_item.source_citations[1].number, 2);
     assert_eq!(
         target_item.source_citations[1].support.relation,
-        RelationDto::Cites
+        Relation::Cites
     );
 
     let mut answer = engine::LearningAssessmentResponse::empty(item_id.clone());
@@ -2283,9 +2283,9 @@ async fn form_in_populates_item_source_citations_and_hydrates_criterion_rational
                     your_words: vec![],
                     full_credit_includes: String::new(),
                     source_quote: Some(quote.into()),
-                    source_version_id: Some(version_id),
+                    source_version_id: Some(version_id.clone()),
                     source_number: None,
-                    source_support: None,
+                    source_support: Some(SupportDto::verify_quote(Some(&full_text), quote)),
                 }],
                 grader_model: "test-model".into(),
                 rubric_version: "r1".into(),
@@ -2310,11 +2310,32 @@ async fn form_in_populates_item_source_citations_and_hydrates_criterion_rational
         .source_support
         .as_ref()
         .expect("hydrated rationale support");
-    assert_eq!(crit_support.relation, RelationDto::Quotes);
+    assert_eq!(crit_support.relation, Relation::Quotes);
     assert_eq!(
         crit_support.anchors[0].span.map(|s| (s.start, s.end)),
         Some((prefix.len(), prefix.len() + quote.len()))
     );
+
+    // Deleting the source version must downgrade persisted `Quotes` to `Cites` on reload.
+    sqlx::query("DELETE FROM learning_source_versions WHERE id=?")
+        .bind(&version_id)
+        .execute(&pool)
+        .await?;
+    let after_delete = repo.get_form(&form_id).await?;
+    let deleted_result = after_delete
+        .submission
+        .unwrap()
+        .item_results
+        .into_iter()
+        .find(|r| r.item_id == item_id)
+        .unwrap();
+    let deleted_crit = &deleted_result.rationale.unwrap().criteria[0];
+    let deleted_support = deleted_crit
+        .source_support
+        .as_ref()
+        .expect("recomputed rationale support after version removal");
+    assert_eq!(deleted_support.relation, Relation::Cites);
+    assert_eq!(deleted_support.anchors[0].span, None);
     Ok(())
 }
 

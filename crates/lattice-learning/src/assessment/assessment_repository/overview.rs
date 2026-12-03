@@ -9,8 +9,9 @@ use super::{
 use crate::dto::*;
 use crate::persistence::now;
 use crate::quiz_bank_jobs::QUIZ_BANK;
-use crate::quiz_blueprints::{self, BlueprintRef, CourseFacts, DesiredBlueprint};
+use crate::quiz_blueprints::{self, BlueprintProbe, BlueprintRef, CourseFacts, DesiredBlueprint};
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::persistence::WriteTx;
 use lattice_core::shared::runtime::jobs::JobStatus;
 use sqlx::{Row, SqliteConnection};
 use std::collections::HashSet;
@@ -46,6 +47,11 @@ async fn bank_job(
 }
 
 type ResolvedScope = Option<(BlueprintRef, DesiredBlueprint)>;
+
+enum ScopeMode<'a> {
+    Probe(&'a mut SqliteConnection),
+    Ensure(&'a mut WriteTx),
+}
 
 struct ResolvedLessonScope {
     id: String,
@@ -214,10 +220,10 @@ impl LearningAssessmentRepository {
         })
     }
 
-    async fn try_read_only_scopes(
+    async fn ensure_program_exists_in(
         connection: &mut SqliteConnection,
         program_id: &str,
-    ) -> Result<Option<ResolvedOverviewScopes>> {
+    ) -> Result<()> {
         let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM learning_programs WHERE id=?")
             .bind(program_id)
             .fetch_optional(&mut *connection)
@@ -225,6 +231,97 @@ impl LearningAssessmentRepository {
         if exists.is_none() {
             return Err(AppError::NotFound("Learning program not found".into()));
         }
+        Ok(())
+    }
+
+    async fn resolve_scope(
+        mode: &mut ScopeMode<'_>,
+        program_id: &str,
+        scope: &LearningQuizScopeDto,
+        facts: &CourseFacts,
+        settings: &LearningQuizSettingsDto,
+    ) -> Result<Option<ResolvedScope>> {
+        match mode {
+            ScopeMode::Probe(connection) => match quiz_blueprints::probe_blueprint_in(
+                connection, program_id, scope, facts, settings,
+            )
+            .await?
+            {
+                BlueprintProbe::NotApplicable => Ok(Some(None)),
+                BlueprintProbe::Matches(latest, desired) => Ok(Some(Some((latest, desired)))),
+                BlueprintProbe::NeedsWrite { .. } => Ok(None),
+            },
+            ScopeMode::Ensure(tx) => Ok(Some(
+                quiz_blueprints::ensure_blueprint_with(tx, program_id, scope, facts, settings)
+                    .await?,
+            )),
+        }
+    }
+
+    async fn resolve_overview_scopes(
+        mut mode: ScopeMode<'_>,
+        program_id: &str,
+        facts: CourseFacts,
+        settings: LearningQuizSettingsDto,
+    ) -> Result<Option<ResolvedOverviewScopes>> {
+        let mut modules = Vec::with_capacity(facts.modules.len());
+        for module in &facts.modules {
+            let mut lessons = Vec::new();
+            for lesson in facts.lessons.iter().filter(|l| l.module_id == module.id) {
+                let scope = LearningQuizScopeDto {
+                    kind: LearningQuizScopeKind::Lesson,
+                    id: Some(lesson.id.clone()),
+                };
+                let Some(resolved) =
+                    Self::resolve_scope(&mut mode, program_id, &scope, &facts, &settings).await?
+                else {
+                    return Ok(None);
+                };
+                lessons.push(ResolvedLessonScope {
+                    id: lesson.id.clone(),
+                    title: lesson.title.clone(),
+                    scope: resolved,
+                });
+            }
+            let module_scope = LearningQuizScopeDto {
+                kind: LearningQuizScopeKind::Module,
+                id: Some(module.id.clone()),
+            };
+            let Some(module_resolved) =
+                Self::resolve_scope(&mut mode, program_id, &module_scope, &facts, &settings)
+                    .await?
+            else {
+                return Ok(None);
+            };
+            modules.push(ResolvedModuleScope {
+                id: module.id.clone(),
+                title: module.title.clone(),
+                lessons,
+                scope: module_resolved,
+            });
+        }
+        let exam_scope = LearningQuizScopeDto {
+            kind: LearningQuizScopeKind::Course,
+            id: None,
+        };
+        let Some(exam) =
+            Self::resolve_scope(&mut mode, program_id, &exam_scope, &facts, &settings).await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(ResolvedOverviewScopes {
+            facts,
+            settings,
+            modules,
+            exam,
+        }))
+    }
+
+    async fn try_read_only_scopes(
+        connection: &mut SqliteConnection,
+        program_id: &str,
+    ) -> Result<Option<ResolvedOverviewScopes>> {
+        Self::ensure_program_exists_in(connection, program_id).await?;
         if !Self::missing_outcomes_in(connection, program_id)
             .await?
             .is_empty()
@@ -240,70 +337,8 @@ impl LearningAssessmentRepository {
             return Ok(None);
         }
         let settings = quiz_blueprints::settings_in(connection, program_id).await?;
-        let mut modules = Vec::with_capacity(facts.modules.len());
-        for module in &facts.modules {
-            let mut lessons = Vec::new();
-            for lesson in facts.lessons.iter().filter(|l| l.module_id == module.id) {
-                let scope = LearningQuizScopeDto {
-                    kind: LearningQuizScopeKind::Lesson,
-                    id: Some(lesson.id.clone()),
-                };
-                let (ok, resolved) = quiz_blueprints::blueprint_state_with(
-                    connection, program_id, &scope, &facts, &settings,
-                )
-                .await?;
-                if !ok {
-                    return Ok(None);
-                }
-                lessons.push(ResolvedLessonScope {
-                    id: lesson.id.clone(),
-                    title: lesson.title.clone(),
-                    scope: resolved,
-                });
-            }
-            let module_scope = LearningQuizScopeDto {
-                kind: LearningQuizScopeKind::Module,
-                id: Some(module.id.clone()),
-            };
-            let (ok, module_resolved) = quiz_blueprints::blueprint_state_with(
-                connection,
-                program_id,
-                &module_scope,
-                &facts,
-                &settings,
-            )
-            .await?;
-            if !ok {
-                return Ok(None);
-            }
-            modules.push(ResolvedModuleScope {
-                id: module.id.clone(),
-                title: module.title.clone(),
-                lessons,
-                scope: module_resolved,
-            });
-        }
-        let exam_scope = LearningQuizScopeDto {
-            kind: LearningQuizScopeKind::Course,
-            id: None,
-        };
-        let (ok, exam) = quiz_blueprints::blueprint_state_with(
-            connection,
-            program_id,
-            &exam_scope,
-            &facts,
-            &settings,
-        )
-        .await?;
-        if !ok {
-            return Ok(None);
-        }
-        Ok(Some(ResolvedOverviewScopes {
-            facts,
-            settings,
-            modules,
-            exam,
-        }))
+        Self::resolve_overview_scopes(ScopeMode::Probe(connection), program_id, facts, settings)
+            .await
     }
 
     async fn assemble_overview_in(
@@ -400,13 +435,7 @@ impl LearningAssessmentRepository {
         read.commit().await?;
 
         let mut tx = self.db.begin_write().await?;
-        let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM learning_programs WHERE id=?")
-            .bind(program_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if exists.is_none() {
-            return Err(AppError::NotFound("Learning program not found".into()));
-        }
+        Self::ensure_program_exists_in(&mut tx, program_id).await?;
         // Blueprints follow the course: deriving them here keeps every
         // status current without a separate refresh.
         Self::ensure_outcomes(&mut tx, program_id).await?;
@@ -421,67 +450,13 @@ impl LearningAssessmentRepository {
         }
         let settings = quiz_blueprints::settings_in(&mut tx, program_id).await?;
         let facts = quiz_blueprints::course_facts_in(&mut tx, program_id).await?;
-        let mut modules = Vec::with_capacity(facts.modules.len());
-        for module in &facts.modules {
-            let mut lessons = Vec::new();
-            for lesson in facts.lessons.iter().filter(|l| l.module_id == module.id) {
-                let resolved = quiz_blueprints::ensure_blueprint_with(
-                    &mut tx,
-                    program_id,
-                    &LearningQuizScopeDto {
-                        kind: LearningQuizScopeKind::Lesson,
-                        id: Some(lesson.id.clone()),
-                    },
-                    &facts,
-                    &settings,
-                )
-                .await?;
-                lessons.push(ResolvedLessonScope {
-                    id: lesson.id.clone(),
-                    title: lesson.title.clone(),
-                    scope: resolved,
-                });
-            }
-            let module_resolved = quiz_blueprints::ensure_blueprint_with(
-                &mut tx,
-                program_id,
-                &LearningQuizScopeDto {
-                    kind: LearningQuizScopeKind::Module,
-                    id: Some(module.id.clone()),
-                },
-                &facts,
-                &settings,
-            )
-            .await?;
-            modules.push(ResolvedModuleScope {
-                id: module.id.clone(),
-                title: module.title.clone(),
-                lessons,
-                scope: module_resolved,
-            });
-        }
-        let exam = quiz_blueprints::ensure_blueprint_with(
-            &mut tx,
-            program_id,
-            &LearningQuizScopeDto {
-                kind: LearningQuizScopeKind::Course,
-                id: None,
-            },
-            &facts,
-            &settings,
-        )
-        .await?;
-        let overview = Self::assemble_overview_in(
-            &mut tx,
-            program_id,
-            ResolvedOverviewScopes {
-                facts,
-                settings,
-                modules,
-                exam,
-            },
-        )
-        .await?;
+        let resolved =
+            Self::resolve_overview_scopes(ScopeMode::Ensure(&mut tx), program_id, facts, settings)
+                .await?
+                .ok_or_else(|| {
+                    AppError::InvalidState("Overview blueprint resolution failed.".into())
+                })?;
+        let overview = Self::assemble_overview_in(&mut tx, program_id, resolved).await?;
         tx.commit().await?;
         Ok(overview)
     }

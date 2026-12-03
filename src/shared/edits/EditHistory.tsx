@@ -7,8 +7,7 @@ import { newId } from '@/lib/api';
 import { getErrorMessage } from '@/lib/errorUtils';
 import { toast } from '@/stores/toastStore';
 
-import { refreshAffected } from './affected';
-import { contentEditKeys, getContentEditHistory, revertContentEdit } from './api';
+import { contentEditKeys, getContentEditHistory, invalidateAfterEdit, revertContentEdit } from './api';
 import { fieldLabelForPath, formatFieldValue } from './formatValue';
 import { originLabel } from './origins';
 
@@ -63,10 +62,7 @@ export function EditHistory({ content, form }: EditHistoryProps) {
         expectedRevision: history.revision,
         andLater: row.standing && row.later > 0,
       });
-      await refreshAffected(outcome.affected, outcome.scope, queryClient);
-      void queryClient.invalidateQueries({ queryKey: contentEditKeys.open(content) });
-      void queryClient.invalidateQueries({ queryKey: contentEditKeys.history(content) });
-      void queryClient.invalidateQueries({ queryKey: ['content-edits'] });
+      await invalidateAfterEdit(outcome, queryClient);
       toast.success(isRedo ? 'Redone.' : 'Undone.');
     } catch (error) {
       toast.error(getErrorMessage(error));

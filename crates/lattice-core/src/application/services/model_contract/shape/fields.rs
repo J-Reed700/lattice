@@ -4,7 +4,11 @@
 use serde_json::{Map, Value};
 
 use super::super::edit::{consistent, Anchor, Change, Consistent, Content};
+use super::super::json_diag::type_mismatch;
 use super::super::shown::{Kind, Name, Picked, Showing};
+pub(super) use super::errors::child_path;
+use super::errors::format_handle_sample;
+pub use super::errors::{FieldError, FieldErrorKind};
 use super::{Authored, Union, Vocabulary, Why};
 
 /// Where the model wrote an entry among everything it answered to one question: an entry of a
@@ -16,56 +20,10 @@ pub struct Place {
     pub(super) entry: usize,
 }
 
-/// One structured field-level problem found while reading a model answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FieldError {
-    pub path: String,
-    pub message: String,
-}
-
-impl FieldError {
-    /// Formats this error with its JSON path, or its message alone at root.
-    pub fn format(&self) -> String {
-        if self.path.is_empty() {
-            self.message.clone()
-        } else {
-            format!("{}: {}", self.path, self.message)
-        }
-    }
-}
-
-/// Joins a field segment onto a JSON path (`""` + `"cites"` -> `"cites"`,
-/// `"ideas[0]"` + `"sections"` -> `"ideas[0].sections"`).
-fn child_path(parent: &str, segment: &str) -> String {
-    if parent.is_empty() {
-        segment.to_owned()
-    } else {
-        format!("{parent}.{segment}")
-    }
-}
-
-fn json_type_name(value: &Value) -> &'static str {
-    match value {
-        Value::Object(_) => "object",
-        Value::Array(_) => "array",
-        Value::String(_) => "string",
-        Value::Bool(_) => "boolean",
-        Value::Number(n) if n.as_i64().is_some() || n.as_u64().is_some() => "integer",
-        Value::Number(_) => "number",
-        Value::Null => "null",
-    }
-}
-
-fn format_handle_sample(handles: &[String]) -> String {
-    if handles.is_empty() {
-        return "none shown".to_owned();
-    }
-    let head: Vec<&str> = handles.iter().take(6).map(String::as_str).collect();
-    if handles.len() > 6 {
-        format!("{} ... ({} total)", head.join(", "), handles.len())
-    } else {
-        head.join(", ")
-    }
+#[derive(Clone, Copy)]
+enum AnchorStart {
+    Allowed,
+    Disallowed,
 }
 
 /// The fields of one statement as the model wrote them. An accessor returns
@@ -155,6 +113,7 @@ impl<'r, 's> Fields<'r, 's> {
                     .collect();
                 self.fail_at(
                     self.field_path(name),
+                    FieldErrorKind::InvalidEnum,
                     format!(
                         "value \"{written}\" is not an allowed word (expected one of: {})",
                         allowed.join(", ")
@@ -170,6 +129,7 @@ impl<'r, 's> Fields<'r, 's> {
         let Some(value) = self.value(name) else {
             return self.fail_at(
                 self.field_path(name),
+                FieldErrorKind::MissingField,
                 "missing required integer field",
                 Why::NotRead,
             );
@@ -179,6 +139,7 @@ impl<'r, 's> Fields<'r, 's> {
             Some(number) => Some(number),
             None => self.fail_at(
                 self.field_path(name),
+                FieldErrorKind::InvalidNumber,
                 format!("expected a non-negative integer, got {value}"),
                 Why::NotRead,
             ),
@@ -255,15 +216,9 @@ impl<'r, 's> Fields<'r, 's> {
                 .first()
                 .map(|first| format!(" Use shown handles such as {}.", first.handle))
                 .unwrap_or_default();
-            let msg = if self.path.is_empty() {
-                format!("{name} names none of the things shown: name at least one.")
-            } else {
-                format!("{field_path} names none of the things shown: name at least one.{hint}")
-            };
-            self.push_error(
-                field_path,
-                format!("names none of the things shown: name at least one.{hint}"),
-            );
+            let detail = format!("names none of the things shown: name at least one.{hint}");
+            let msg = format!("{field_path} {detail}");
+            self.push_error(field_path, FieldErrorKind::Refused, detail);
             return self.fail(Why::Refused(msg));
         }
         Some(cites)
@@ -272,8 +227,7 @@ impl<'r, 's> Fields<'r, 's> {
     /// Every shown `K`, each once, in the order the model wrote them.
     pub fn order<K: Kind>(&mut self, name: &'static str) -> Option<Vec<Picked<K>>> {
         let list_path = self.field_path(name);
-        let object = self.object;
-        let written = self.strings_at(&list_path, object, name)?;
+        let written = self.strings_at(&list_path, self.object, name)?;
         let mut order: Vec<Picked<K>> = Vec::with_capacity(written.len());
         let mut ok = true;
         for (index, handle) in written.iter().enumerate() {
@@ -290,6 +244,7 @@ impl<'r, 's> Fields<'r, 's> {
                 let why = Why::Contradicted(format!("The order holds {} twice.", picked.handle));
                 self.record_error(
                     format!("{list_path}[{at}]"),
+                    FieldErrorKind::DuplicateHandle,
                     format!("duplicate handle {}", picked.handle),
                     why,
                 );
@@ -301,6 +256,7 @@ impl<'r, 's> Fields<'r, 's> {
                 let why = Why::Contradicted(format!("The order lacks {}.", shown.handle));
                 self.record_error(
                     list_path.clone(),
+                    FieldErrorKind::MissingShownHandle,
                     format!("missing shown handle {}", shown.handle),
                     why,
                 );
@@ -320,49 +276,25 @@ impl<'r, 's> Fields<'r, 's> {
 
     pub fn group<V: Authored>(&mut self, name: &'static str) -> Option<V> {
         let field_path = self.field_path(name);
-        let object = match self.value(name) {
-            Some(Value::Object(object)) => object,
-            Some(other) => {
-                return self.fail_at(
-                    field_path,
-                    format!("expected \"object\", got {}", json_type_name(other)),
-                    Why::NotRead,
-                );
-            }
-            None => {
-                return self.fail_at(field_path, "missing required object field", Why::NotRead);
-            }
-        };
-        self.nested(object, child_path(&self.path, name))
+        let object = self.expect_object(
+            &field_path,
+            self.value(name),
+            "missing required object field",
+        )?;
+        self.nested(object, field_path)
     }
 
     /// The new things of a nested list. Nested in a statement, the list
     /// settles with it: one item that cannot be read leaves the statement unanswered.
     pub fn list<V: Authored>(&mut self, name: &'static str) -> Option<Vec<V>> {
         let list_path = self.field_path(name);
-        let elements = match self.value(name) {
-            Some(Value::Array(elements)) => elements,
-            Some(other) => {
-                return self.fail_at(
-                    list_path,
-                    format!("expected \"array\", got {}", json_type_name(other)),
-                    Why::NotRead,
-                );
-            }
-            None => {
-                return self.fail_at(list_path, "missing required array field", Why::NotRead);
-            }
-        };
+        let elements =
+            self.expect_array(&list_path, self.value(name), "missing required array field")?;
         let mut read = Vec::with_capacity(elements.len());
         let mut failed = false;
         for (index, element) in elements.iter().enumerate() {
             let item_path = format!("{list_path}[{index}]");
-            let Some(object) = element.as_object() else {
-                self.record_error(
-                    item_path,
-                    format!("expected \"object\", got {}", json_type_name(element)),
-                    Why::NotRead,
-                );
+            let Some(object) = self.expect_object_item(&item_path, element) else {
                 failed = true;
                 continue;
             };
@@ -383,38 +315,20 @@ impl<'r, 's> Fields<'r, 's> {
     ) -> Option<Vec<(Picked<C>, V)>> {
         let item = self.item()?;
         let list_path = self.field_path(name);
-        let entries = match self.value(name) {
-            Some(Value::Array(entries)) => entries,
-            Some(other) => {
-                return self.fail_at(
-                    list_path,
-                    format!("expected \"array\", got {}", json_type_name(other)),
-                    Why::NotRead,
-                );
-            }
-            None => {
-                return self.fail_at(list_path, "missing required array field", Why::NotRead);
-            }
-        };
+        let entries =
+            self.expect_array(&list_path, self.value(name), "missing required array field")?;
         let mut read: Vec<(Picked<C>, V)> = Vec::new();
         let mut failed = false;
         for (index, entry) in entries.iter().enumerate() {
             let entry_path = format!("{list_path}[{index}]");
-            let Some(object) = entry.as_object() else {
-                self.record_error(
-                    entry_path,
-                    format!("expected \"object\", got {}", json_type_name(entry)),
-                    Why::NotRead,
-                );
+            let Some(object) = self.expect_object_item(&entry_path, entry) else {
                 failed = true;
                 continue;
             };
-            let Some(written) = object.get("of").and_then(Value::as_str) else {
-                let msg = match object.get("of") {
-                    Some(other) => format!("expected \"string\", got {}", json_type_name(other)),
-                    None => "missing required \"of\" handle".to_owned(),
-                };
-                self.record_error(child_path(&entry_path, "of"), msg, Why::NotRead);
+            let of_path = child_path(&entry_path, "of");
+            let Some(written) =
+                self.expect_str_at(&of_path, object.get("of"), "missing required \"of\" handle")
+            else {
                 failed = true;
                 continue;
             };
@@ -432,6 +346,7 @@ impl<'r, 's> Fields<'r, 's> {
                         Why::Contradicted(format!("{} has two entries that differ.", own.handle));
                     self.record_error(
                         entry_path,
+                        FieldErrorKind::ConflictingEntry,
                         format!("{} has conflicting entries", own.handle),
                         why,
                     );
@@ -452,6 +367,7 @@ impl<'r, 's> Fields<'r, 's> {
                 None => {
                     self.record_error(
                         list_path.clone(),
+                        FieldErrorKind::MissingShownHandle,
                         format!("missing entry for own handle {}", shown.handle),
                         Why::Missing,
                     );
@@ -464,19 +380,7 @@ impl<'r, 's> Fields<'r, 's> {
 
     /// A nested change, read whole and checked for consistency.
     pub fn change<K: Kind, W: Content>(&mut self, name: &'static str) -> Option<Consistent<K, W>> {
-        let base = self.field_path(name);
-        let object = match self.value(name) {
-            Some(Value::Object(object)) => object,
-            Some(other) => {
-                return self.fail_at(
-                    base,
-                    format!("expected \"object\", got {}", json_type_name(other)),
-                    Why::NotRead,
-                );
-            }
-            None => return self.fail_at(base, "missing required object field", Why::NotRead),
-        };
-        self.change_object_at(&base, object, true)
+        self.change_with_start(name, AnchorStart::Allowed)
     }
 
     /// A nested change whose inserts and moves never anchor at `"start"`: a written `"start"` is a pointer
@@ -485,19 +389,18 @@ impl<'r, 's> Fields<'r, 's> {
         &mut self,
         name: &'static str,
     ) -> Option<Consistent<K, W>> {
+        self.change_with_start(name, AnchorStart::Disallowed)
+    }
+
+    fn change_with_start<K: Kind, W: Content>(
+        &mut self,
+        name: &'static str,
+        start: AnchorStart,
+    ) -> Option<Consistent<K, W>> {
         let base = self.field_path(name);
-        let object = match self.value(name) {
-            Some(Value::Object(object)) => object,
-            Some(other) => {
-                return self.fail_at(
-                    base,
-                    format!("expected \"object\", got {}", json_type_name(other)),
-                    Why::NotRead,
-                );
-            }
-            None => return self.fail_at(base, "missing required object field", Why::NotRead),
-        };
-        self.change_object_at(&base, object, false)
+        let object =
+            self.expect_object(&base, self.value(name), "missing required object field")?;
+        self.change_object_at(&base, object, start)
     }
 
     pub fn one_of<U: Union>(&mut self, name: &'static str) -> Option<U> {
@@ -507,7 +410,8 @@ impl<'r, 's> Fields<'r, 's> {
             Some(other) => {
                 return self.fail_at(
                     field_path,
-                    format!("expected \"object\", got {}", json_type_name(other)),
+                    FieldErrorKind::TypeMismatch,
+                    type_mismatch("object", other),
                     Why::NotRead,
                 );
             }
@@ -532,22 +436,26 @@ impl<'r, 's> Fields<'r, 's> {
                 (self.object, self.path.clone())
             }
             None => {
-                return self.fail_at(field_path, "missing required variant object", Why::NotRead);
+                return self.fail_at(
+                    field_path,
+                    FieldErrorKind::MissingField,
+                    "missing required variant object",
+                    Why::NotRead,
+                );
             }
         };
         let kind_path = child_path(&variant_path, "kind");
-        let Some(kind) = object.get("kind").and_then(Value::as_str) else {
-            let msg = match object.get("kind") {
-                Some(other) => format!("expected \"string\", got {}", json_type_name(other)),
-                None => "missing required variant \"kind\" field".to_owned(),
-            };
-            return self.fail_at(kind_path, msg, Why::NotRead);
-        };
+        let kind = self.expect_str_at(
+            &kind_path,
+            object.get("kind"),
+            "missing required variant \"kind\" field",
+        )?;
         let forms = U::forms();
         if !forms.iter().any(|(tag, _)| *tag == kind) {
             let allowed: Vec<&str> = forms.iter().map(|(tag, _)| *tag).collect();
             return self.fail_at(
                 kind_path,
+                FieldErrorKind::InvalidEnum,
                 format!(
                     "value \"{kind}\" is not an allowed variant kind (allowed: {})",
                     allowed.join(", ")
@@ -565,17 +473,16 @@ impl<'r, 's> Fields<'r, 's> {
     pub(super) fn change_object<K: Kind, W: Content>(
         &mut self,
         object: &Map<String, Value>,
-        start: bool,
     ) -> Option<Consistent<K, W>> {
         let base = self.path.clone();
-        self.change_object_at(&base, object, start)
+        self.change_object_at(&base, object, AnchorStart::Allowed)
     }
 
     fn change_object_at<K: Kind, W: Content>(
         &mut self,
         base: &str,
         object: &Map<String, Value>,
-        start: bool,
+        start: AnchorStart,
     ) -> Option<Consistent<K, W>> {
         let mut change = Change {
             replace: Vec::new(),
@@ -632,55 +539,73 @@ impl<'r, 's> Fields<'r, 's> {
             Ok(change) => Some(change),
             Err(contradiction) => {
                 let told = contradiction.told();
-                self.fail_at(base.to_owned(), told.clone(), Why::Contradicted(told))
+                self.fail_at(
+                    base.to_owned(),
+                    FieldErrorKind::Contradicted,
+                    told.clone(),
+                    Why::Contradicted(told),
+                )
             }
         }
     }
 
-    pub(in super::super) fn check_handles<K: Kind>(&mut self, list_path: &str, value: &Value) {
-        let Some(elements) = value.as_array() else {
-            self.record_error(
-                list_path.to_owned(),
-                format!("expected \"array\", got {}", json_type_name(value)),
-                Why::NotRead,
-            );
-            return;
-        };
+    pub(in super::super) fn check_handles<K: Kind>(
+        &mut self,
+        list_path: &str,
+        value: Option<&'r Value>,
+    ) -> Option<Vec<Picked<K>>> {
+        let elements = self.expect_array(list_path, value, "missing required array field")?;
+        let mut picked = Vec::with_capacity(elements.len());
+        let mut failed = false;
         for (index, element) in elements.iter().enumerate() {
             let item_path = format!("{list_path}[{index}]");
-            match element.as_str() {
-                Some(handle) => {
-                    let _ = self.resolved_at::<K>(item_path, handle);
+            let Some(handle) = self.expect_str_item(&item_path, element) else {
+                failed = true;
+                continue;
+            };
+            match self.resolved_at::<K>(item_path, handle) {
+                Some(item) => {
+                    if !picked.contains(&item) {
+                        picked.push(item);
+                    }
                 }
-                None => {
-                    self.record_error(
-                        item_path,
-                        format!("expected \"string\", got {}", json_type_name(element)),
-                        Why::NotRead,
-                    );
-                }
+                None => failed = true,
             }
         }
+        (!failed).then_some(picked)
     }
 
     fn field_path(&self, name: &str) -> String {
         child_path(&self.path, name)
     }
 
-    fn push_error(&mut self, path: impl Into<String>, message: impl Into<String>) {
+    pub(super) fn push_error(
+        &mut self,
+        path: impl Into<String>,
+        kind: FieldErrorKind,
+        message: impl Into<String>,
+    ) {
         let path = path.into();
         let message = message.into();
-        if !self
-            .errors
-            .iter()
-            .any(|existing| existing.path == path && existing.message == message)
-        {
-            self.errors.push(FieldError { path, message });
+        if !self.errors.iter().any(|existing| {
+            existing.path == path && existing.kind == kind && existing.message == message
+        }) {
+            self.errors.push(FieldError {
+                path,
+                kind,
+                message,
+            });
         }
     }
 
-    fn record_error(&mut self, path: impl Into<String>, message: impl Into<String>, why: Why) {
-        self.push_error(path, message);
+    pub(super) fn record_error(
+        &mut self,
+        path: impl Into<String>,
+        kind: FieldErrorKind,
+        message: impl Into<String>,
+        why: Why,
+    ) {
+        self.push_error(path, kind, message);
         if self.why.is_none() {
             self.why = Some(why);
         }
@@ -690,10 +615,11 @@ impl<'r, 's> Fields<'r, 's> {
     fn fail_at<T>(
         &mut self,
         path: impl Into<String>,
+        kind: FieldErrorKind,
         message: impl Into<String>,
         why: Why,
     ) -> Option<T> {
-        self.record_error(path, message, why);
+        self.record_error(path, kind, message, why);
         None
     }
 
@@ -706,24 +632,109 @@ impl<'r, 's> Fields<'r, 's> {
     }
 
     fn value(&self, name: &str) -> Option<&'r Value> {
-        let object = self.object;
-        object.get(name)
+        self.object.get(name)
     }
 
-    fn string(&mut self, name: &str) -> Option<&'r str> {
-        match self.value(name) {
-            Some(Value::String(written)) => Some(written.as_str()),
+    fn expect_object<'v>(
+        &mut self,
+        path: &str,
+        value: Option<&'v Value>,
+        missing_msg: &'static str,
+    ) -> Option<&'v Map<String, Value>> {
+        match value {
+            Some(Value::Object(object)) => Some(object),
             Some(other) => self.fail_at(
-                self.field_path(name),
-                format!("expected \"string\", got {}", json_type_name(other)),
+                path.to_owned(),
+                FieldErrorKind::TypeMismatch,
+                type_mismatch("object", other),
                 Why::NotRead,
             ),
             None => self.fail_at(
-                self.field_path(name),
-                "missing required string field",
+                path.to_owned(),
+                FieldErrorKind::MissingField,
+                missing_msg,
                 Why::NotRead,
             ),
         }
+    }
+
+    fn expect_object_item<'v>(
+        &mut self,
+        path: &str,
+        value: &'v Value,
+    ) -> Option<&'v Map<String, Value>> {
+        match value.as_object() {
+            Some(object) => Some(object),
+            None => self.fail_at(
+                path.to_owned(),
+                FieldErrorKind::TypeMismatch,
+                type_mismatch("object", value),
+                Why::NotRead,
+            ),
+        }
+    }
+
+    fn expect_array<'v>(
+        &mut self,
+        path: &str,
+        value: Option<&'v Value>,
+        missing_msg: &'static str,
+    ) -> Option<&'v Vec<Value>> {
+        match value {
+            Some(Value::Array(elements)) => Some(elements),
+            Some(other) => self.fail_at(
+                path.to_owned(),
+                FieldErrorKind::TypeMismatch,
+                type_mismatch("array", other),
+                Why::NotRead,
+            ),
+            None => self.fail_at(
+                path.to_owned(),
+                FieldErrorKind::MissingField,
+                missing_msg,
+                Why::NotRead,
+            ),
+        }
+    }
+
+    fn expect_str_at<'v>(
+        &mut self,
+        path: &str,
+        value: Option<&'v Value>,
+        missing_msg: impl Into<String>,
+    ) -> Option<&'v str> {
+        match value {
+            Some(Value::String(text)) => Some(text.as_str()),
+            Some(other) => self.fail_at(
+                path.to_owned(),
+                FieldErrorKind::TypeMismatch,
+                type_mismatch("string", other),
+                Why::NotRead,
+            ),
+            None => self.fail_at(
+                path.to_owned(),
+                FieldErrorKind::MissingField,
+                missing_msg,
+                Why::NotRead,
+            ),
+        }
+    }
+
+    fn expect_str_item<'v>(&mut self, path: &str, value: &'v Value) -> Option<&'v str> {
+        match value.as_str() {
+            Some(text) => Some(text),
+            None => self.fail_at(
+                path.to_owned(),
+                FieldErrorKind::TypeMismatch,
+                type_mismatch("string", value),
+                Why::NotRead,
+            ),
+        }
+    }
+
+    fn string(&mut self, name: &str) -> Option<&'r str> {
+        let path = self.field_path(name);
+        self.expect_str_at(&path, self.value(name), "missing required string field")
     }
 
     fn item(&mut self) -> Option<&'r Name> {
@@ -733,7 +744,11 @@ impl<'r, 's> Fields<'r, 's> {
         }
     }
 
-    fn resolved_at<K: Kind>(&mut self, path: String, written: &str) -> Option<Picked<K>> {
+    pub(super) fn resolved_at<K: Kind>(
+        &mut self,
+        path: String,
+        written: &str,
+    ) -> Option<Picked<K>> {
         match self.showing.resolve::<K>(written) {
             Some(picked) => Some(picked),
             None => {
@@ -747,7 +762,7 @@ impl<'r, 's> Fields<'r, 's> {
                     "handle \"{written}\" is not shown (valid: {})",
                     format_handle_sample(&shown)
                 );
-                self.fail_at(path, message, Why::Unplaced)
+                self.fail_at(path, FieldErrorKind::UnknownHandle, message, Why::Unplaced)
             }
         }
     }
@@ -772,7 +787,7 @@ impl<'r, 's> Fields<'r, 's> {
                     "handle \"{written}\" does not belong to {owner} (valid: {})",
                     format_handle_sample(&shown)
                 );
-                self.fail_at(path, message, Why::Unplaced)
+                self.fail_at(path, FieldErrorKind::UnknownHandle, message, Why::Unplaced)
             }
         }
     }
@@ -814,13 +829,7 @@ impl<'r, 's> Fields<'r, 's> {
 
     /// New content with fields of its own, read as a statement nested in this one.
     pub(in super::super) fn made<V: Authored>(&mut self, value: &Value) -> Option<V> {
-        let Some(object) = value.as_object() else {
-            return self.fail_at(
-                self.path.clone(),
-                format!("expected \"object\", got {}", json_type_name(value)),
-                Why::NotRead,
-            );
-        };
+        let object = self.expect_object_item(&self.path.clone(), value)?;
         let mut inner = Fields::of_path(object, self.showing, self.item, self.path.clone());
         let read = V::read(&mut inner);
         self.absorb(&inner, read)
@@ -830,7 +839,7 @@ impl<'r, 's> Fields<'r, 's> {
     fn absorb<T>(&mut self, inner: &Fields<'_, '_>, read: Option<T>) -> Option<T> {
         self.lost_cites = self.lost_cites.saturating_add(inner.lost_cites);
         for err in &inner.errors {
-            self.push_error(err.path.clone(), err.message.clone());
+            self.push_error(err.path.clone(), err.kind, err.message.clone());
         }
         match read {
             Some(value) => Some(value),
@@ -844,33 +853,11 @@ impl<'r, 's> Fields<'r, 's> {
         object: &'o Map<String, Value>,
         name: &str,
     ) -> Option<Vec<&'o Map<String, Value>>> {
-        let elements = match object.get(name) {
-            Some(Value::Array(elements)) => elements,
-            Some(other) => {
-                return self.fail_at(
-                    list_path.to_owned(),
-                    format!("expected \"array\", got {}", json_type_name(other)),
-                    Why::NotRead,
-                );
-            }
-            None => {
-                return self.fail_at(
-                    list_path.to_owned(),
-                    "missing required array field",
-                    Why::NotRead,
-                );
-            }
-        };
+        let elements =
+            self.expect_array(list_path, object.get(name), "missing required array field")?;
         let mut entries = Vec::with_capacity(elements.len());
         for (index, element) in elements.iter().enumerate() {
-            let Some(entry) = element.as_object() else {
-                return self.fail_at(
-                    format!("{list_path}[{index}]"),
-                    format!("expected \"object\", got {}", json_type_name(element)),
-                    Why::NotRead,
-                );
-            };
-            entries.push(entry);
+            entries.push(self.expect_object_item(&format!("{list_path}[{index}]"), element)?);
         }
         Some(entries)
     }
@@ -881,33 +868,11 @@ impl<'r, 's> Fields<'r, 's> {
         object: &'o Map<String, Value>,
         name: &str,
     ) -> Option<Vec<&'o str>> {
-        let elements = match object.get(name) {
-            Some(Value::Array(elements)) => elements,
-            Some(other) => {
-                return self.fail_at(
-                    list_path.to_owned(),
-                    format!("expected \"array\", got {}", json_type_name(other)),
-                    Why::NotRead,
-                );
-            }
-            None => {
-                return self.fail_at(
-                    list_path.to_owned(),
-                    "missing required array field",
-                    Why::NotRead,
-                );
-            }
-        };
+        let elements =
+            self.expect_array(list_path, object.get(name), "missing required array field")?;
         let mut strings = Vec::with_capacity(elements.len());
         for (index, element) in elements.iter().enumerate() {
-            let Some(written) = element.as_str() else {
-                return self.fail_at(
-                    format!("{list_path}[{index}]"),
-                    format!("expected \"string\", got {}", json_type_name(element)),
-                    Why::NotRead,
-                );
-            };
-            strings.push(written);
+            strings.push(self.expect_str_item(&format!("{list_path}[{index}]"), element)?);
         }
         Some(strings)
     }
@@ -918,13 +883,11 @@ impl<'r, 's> Fields<'r, 's> {
         entry: &Map<String, Value>,
         name: &str,
     ) -> Option<Picked<K>> {
-        let Some(written) = entry.get(name).and_then(Value::as_str) else {
-            let msg = match entry.get(name) {
-                Some(other) => format!("expected \"string\", got {}", json_type_name(other)),
-                None => format!("missing required \"{name}\" handle"),
-            };
-            return self.fail_at(path.to_owned(), msg, Why::NotRead);
-        };
+        let written = self.expect_str_at(
+            path,
+            entry.get(name),
+            format!("missing required \"{name}\" handle"),
+        )?;
         self.resolved_at(path.to_owned(), written)
     }
 
@@ -933,16 +896,14 @@ impl<'r, 's> Fields<'r, 's> {
         path: &str,
         entry: &Map<String, Value>,
         name: &str,
-        start: bool,
+        start: AnchorStart,
     ) -> Option<Anchor<K>> {
-        let Some(written) = entry.get(name).and_then(Value::as_str) else {
-            let msg = match entry.get(name) {
-                Some(other) => format!("expected \"string\", got {}", json_type_name(other)),
-                None => format!("missing required \"{name}\" anchor"),
-            };
-            return self.fail_at(path.to_owned(), msg, Why::NotRead);
-        };
-        if start && written == "start" {
+        let written = self.expect_str_at(
+            path,
+            entry.get(name),
+            format!("missing required \"{name}\" anchor"),
+        )?;
+        if matches!(start, AnchorStart::Allowed) && written == "start" {
             return Some(Anchor::Start);
         }
         self.resolved_at(path.to_owned(), written)
@@ -953,13 +914,19 @@ impl<'r, 's> Fields<'r, 's> {
         let Some(with) = entry.get("with") else {
             return self.fail_at(
                 path.to_owned(),
+                FieldErrorKind::MissingField,
                 "missing required \"with\" field",
                 Why::NotRead,
             );
         };
         match W::read(with, self) {
             Some(content) => Some(content),
-            None => self.fail_at(path.to_owned(), "invalid \"with\" content", Why::NotRead),
+            None => self.fail_at(
+                path.to_owned(),
+                FieldErrorKind::InvalidContent,
+                "invalid \"with\" content",
+                Why::NotRead,
+            ),
         }
     }
 }

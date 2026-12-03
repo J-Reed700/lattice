@@ -3,10 +3,10 @@ import { useMemo, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { learningPlanKey, learningProgramKey, learningRecallKey } from '@/features/learning/api/learningQueryKeys';
+import { learningPlanKey, learningRecallKey } from '@/features/learning/api/learningQueryKeys';
+import { useCancelLearningGenerationJob } from '@/features/learning/curriculum/useLearningPlan';
 import { learningQuizFormKey, learningQuizOverviewKey } from '@/features/learning/quizzes/quizKeys';
 import { useQuizStopStore } from '@/features/learning/quizzes/quizStopStore';
-import { isConflict } from '@/lib/api';
 import type {
   AddLearningQuizMissesToRecallRequestDto,
   ContestLearningQuizGradeRequestDto,
@@ -183,46 +183,18 @@ export function usePrepareQuizBank() {
 
 /** Stops a grading job; its items stay pending, never failed. Retries once with a fresh revision if stale. */
 export function useStopQuizGrading() {
-  const api = useApi();
-  const client = useQueryClient();
-  return useMutation({
-    retry: false,
-    mutationFn: async (request: LearningGenerationJobActionRequestDto & { formId: string }) => {
-      const { operationId, programId, jobId, expectedRevision } = request;
-      try {
-        return unwrap(await api.cancelLearningGenerationJob({ operationId, programId, jobId, expectedRevision }));
-      } catch (error) {
-        if (!isConflict(error)) throw error;
-        const fresh = unwrap(await api.getLearningProgram(programId));
-        client.setQueryData(learningProgramKey(programId), fresh);
-        return unwrap(await api.cancelLearningGenerationJob({
-          operationId: newOperationId(),
-          programId,
-          jobId,
-          expectedRevision: fresh.summary.revision,
-        }));
-      }
-    },
-    onSuccess: async (_job, request) => {
-      useQuizStopStore.getState().markStopped(request.formId, request.jobId);
-      client.setQueryData<LearningAssessmentFormDto>(learningQuizFormKey(request.formId), (current) => {
-        if (!current?.submission) return current;
-        return {
-          ...current,
-          submission: {
-            ...current.submission,
-            gradingJobId: null,
-          },
-        };
-      });
-      await Promise.all([
-        client.invalidateQueries({ queryKey: learningQuizFormKey(request.formId) }),
-        client.invalidateQueries({ queryKey: learningQuizOverviewKey(request.programId) }),
-        client.invalidateQueries({ queryKey: learningPlanKey(request.programId) }),
-        client.invalidateQueries({ queryKey: learningProgramKey(request.programId) }),
-      ]);
-    },
-  });
+  const cancelJob = useCancelLearningGenerationJob();
+  return useMemo(() => ({
+    ...cancelJob,
+    mutate: (
+      request: LearningGenerationJobActionRequestDto & { formId: string },
+      options?: Parameters<typeof cancelJob.mutate>[1],
+    ) => cancelJob.mutate({ ...request, jobKind: 'quiz_grading' }, options),
+    mutateAsync: (
+      request: LearningGenerationJobActionRequestDto & { formId: string },
+      options?: Parameters<typeof cancelJob.mutateAsync>[1],
+    ) => cancelJob.mutateAsync({ ...request, jobKind: 'quiz_grading' }, options),
+  }), [cancelJob]);
 }
 
 export function useAddQuizMissesToRecall() {

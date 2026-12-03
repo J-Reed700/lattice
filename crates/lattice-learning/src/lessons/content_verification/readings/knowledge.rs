@@ -7,28 +7,25 @@ use super::super::class_checks::{
 };
 use super::super::classify::case_text;
 use super::*;
-use lattice_core::application::services::claim_verification::{KnowledgeOutcome, KnowledgeVerdict};
-
-/// How the samples are read.
-#[derive(Clone, Copy)]
-enum Rule {
-    Knowledge,
-    Veto,
-}
+use lattice_core::application::services::claim_verification::{
+    KnowledgeOutcome, KnowledgeStopRule, KnowledgeVerdict,
+};
 
 pub(super) struct Knowledge {
-    rule: Rule,
+    rule: KnowledgeStopRule,
 }
 
 impl Knowledge {
     pub(super) fn unanimous() -> Self {
         Self {
-            rule: Rule::Knowledge,
+            rule: KnowledgeStopRule::Unanimity,
         }
     }
 
     pub(super) fn veto() -> Self {
-        Self { rule: Rule::Veto }
+        Self {
+            rule: KnowledgeStopRule::Veto,
+        }
     }
 }
 
@@ -37,8 +34,8 @@ impl Reader for Knowledge {
     #[cfg(test)]
     fn reading(&self) -> Reading {
         match self.rule {
-            Rule::Knowledge => Reading::Knowledge,
-            Rule::Veto => Reading::Veto,
+            KnowledgeStopRule::Unanimity => Reading::Knowledge,
+            KnowledgeStopRule::Veto => Reading::Veto,
         }
     }
 
@@ -47,8 +44,28 @@ impl Reader for Knowledge {
         let mut asks = Vec::new();
         for (ordinal, statement) in statements.iter().enumerate() {
             let case = case_text(at.candidate, statement.unit, &statement.claim.quote);
-            let key = knowledge_key(at.llm, &statement.claim.statement, case.as_deref());
-            match saved_knowledge(&key).await? {
+            let key = knowledge_key(
+                at.llm,
+                &statement.claim.statement,
+                case.as_deref(),
+                self.rule,
+            );
+            let saved = match self.rule {
+                KnowledgeStopRule::Unanimity => saved_knowledge(&key).await?,
+                KnowledgeStopRule::Veto => {
+                    let full_key = knowledge_key(
+                        at.llm,
+                        &statement.claim.statement,
+                        case.as_deref(),
+                        KnowledgeStopRule::Unanimity,
+                    );
+                    match saved_knowledge(&full_key).await? {
+                        Some(full) => Some(full),
+                        None => saved_knowledge(&key).await?,
+                    }
+                }
+            };
+            match saved {
                 Some(saved) => {
                     let read = self.read_of(statement, Some((saved, true)), case.is_some());
                     made.put(at, ordinal, read);
@@ -59,8 +76,14 @@ impl Reader for Knowledge {
         let mut asked: futures::stream::FuturesUnordered<_> = asks
             .into_iter()
             .map(|(ordinal, statement, key, case)| async move {
-                let judged =
-                    knowledge_of(at.llm, &key, &statement.claim.statement, case.as_deref()).await?;
+                let judged = knowledge_of(
+                    at.llm,
+                    &key,
+                    &statement.claim.statement,
+                    case.as_deref(),
+                    self.rule,
+                )
+                .await?;
                 Ok::<_, AppError>((ordinal, statement, judged, case.is_some()))
             })
             .collect();
@@ -100,17 +123,17 @@ impl Knowledge {
             ),
             Some((knowledge, reused)) => {
                 let outcome = match self.rule {
-                    Rule::Knowledge => knowledge.knowledge_outcome(),
-                    Rule::Veto => knowledge.veto_outcome(),
+                    KnowledgeStopRule::Unanimity => knowledge.knowledge_outcome(),
+                    KnowledgeStopRule::Veto => knowledge.veto_outcome(),
                 };
                 let (verdict, reason) = match (outcome, self.rule) {
                     (Outcome::Refuted, _) => {
                         (ClaimVerdict::Contradicted, vetoed(&knowledge, with_case))
                     }
-                    (Outcome::Stands, Rule::Knowledge) => {
+                    (Outcome::Stands, KnowledgeStopRule::Unanimity) => {
                         (ClaimVerdict::Supported, standard(&knowledge))
                     }
-                    (Outcome::Stands, Rule::Veto) => {
+                    (Outcome::Stands, KnowledgeStopRule::Veto) => {
                         (ClaimVerdict::Supported, not_false(&knowledge))
                     }
                     _ => (ClaimVerdict::Unsupported, not_common(&knowledge)),

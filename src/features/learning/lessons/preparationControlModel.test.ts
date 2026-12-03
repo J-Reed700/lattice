@@ -4,10 +4,10 @@ import {
   buildPreparationControlModel,
   filterPreparationRows,
   getBulkActionEligibility,
-  type PreparationJobWithRank,
 } from '@/features/learning/lessons/preparationControlModel';
 import type {
   LearningGenerationActivity,
+  LearningGenerationJob,
   LearningLessonDto,
   LearningProgramDto,
 } from '@/lib/bindings';
@@ -80,7 +80,7 @@ function makeActivity(overrides: Partial<LearningGenerationActivity> = {}): Lear
   };
 }
 
-function makeJob(overrides: Partial<PreparationJobWithRank> = {}): PreparationJobWithRank {
+function makeJob(overrides: Partial<LearningGenerationJob> = {}): LearningGenerationJob {
   return {
     id: 'job-1',
     programId: 'program-1',
@@ -96,7 +96,7 @@ function makeJob(overrides: Partial<PreparationJobWithRank> = {}): PreparationJo
     resultId: null,
     error: null,
     errorCode: null,
-    endedByUpdate: false,
+    endedBy: null,
     lessonIds: [],
     heldLessonIds: [],
     retryOfJobId: null,
@@ -132,7 +132,7 @@ describe('preparationControlModel', () => {
       },
     ]);
 
-    const jobs: PreparationJobWithRank[] = [
+    const jobs: LearningGenerationJob[] = [
       makeJob({
         id: 'job-running',
         status: 'running',
@@ -211,7 +211,7 @@ describe('preparationControlModel', () => {
     });
   });
 
-  it('ignores endedByUpdate and superseded jobs, prefers active jobs, and keeps ready lessons ready', () => {
+  it('ignores endedBy and superseded jobs, prefers active jobs, and keeps ready lessons ready', () => {
     const program = makeProgram([
       {
         id: 'mod-1',
@@ -225,14 +225,14 @@ describe('preparationControlModel', () => {
       },
     ]);
 
-    const jobs: PreparationJobWithRank[] = [
+    const jobs: LearningGenerationJob[] = [
       // Historical failure + held job on an already-ready lesson
       makeJob({ id: 'old-fail-1', status: 'failed', lessonIds: ['l-1'], heldLessonIds: ['l-1'], error: 'Old error', createdAt: 50 }),
       // Superseded failed job -> replaced by paused retry
       makeJob({ id: 'superseded-fail', status: 'failed', lessonIds: ['l-2'], error: 'Boom', createdAt: 100 }),
       makeJob({ id: 'retry-paused', status: 'cancelled', retryOfJobId: 'superseded-fail', lessonIds: ['l-2'], createdAt: 200 }),
       // Ended by update
-      makeJob({ id: 'stale-update', status: 'failed', lessonIds: ['l-3'], endedByUpdate: true, createdAt: 300 }),
+      makeJob({ id: 'stale-update', status: 'failed', lessonIds: ['l-3'], endedBy: 'update', createdAt: 300 }),
       // Old cancelled + newer pending job without retryOfJobId
       makeJob({ id: 'old-cancel', status: 'cancelled', lessonIds: ['l-4'], createdAt: 100 }),
       makeJob({ id: 'new-pending', status: 'pending', lessonIds: ['l-4'], createdAt: 400 }),
@@ -256,7 +256,7 @@ describe('preparationControlModel', () => {
       label: 'Quiz questions · Ended by update lesson',
       lessonTitle: 'Ended by update lesson',
     });
-    expect(model.globalPausableJobs.map((j) => j.id)).toContain('quiz-job');
+    expect(model.globalPausableJobs.map((j) => j.id)).not.toContain('quiz-job');
   });
 
   it('orders active queue by rank ?? Infinity, then createdAt and assigns 1-based queueIndex', () => {
@@ -273,7 +273,7 @@ describe('preparationControlModel', () => {
       },
     ]);
 
-    const jobs: PreparationJobWithRank[] = [
+    const jobs: LearningGenerationJob[] = [
       makeJob({ id: 'j-a', status: 'pending', lessonIds: ['l-a'], createdAt: 100 }),
       makeJob({ id: 'j-b', status: 'pending', lessonIds: ['l-b'], createdAt: 300, rank: 2 }),
       makeJob({ id: 'j-c', status: 'pending', lessonIds: ['l-c'], createdAt: 400, rank: 1 }),
@@ -309,7 +309,7 @@ describe('preparationControlModel', () => {
       },
     ]);
 
-    const jobs: PreparationJobWithRank[] = [
+    const jobs: LearningGenerationJob[] = [
       makeJob({ id: 'j-1', status: 'running', lessonIds: ['l-1'], createdAt: 10 }),
       makeJob({ id: 'j-3', status: 'pending', lessonIds: ['l-3'], createdAt: 20 }),
     ];
@@ -339,7 +339,7 @@ describe('preparationControlModel', () => {
       },
     ]);
 
-    const jobs: PreparationJobWithRank[] = [
+    const jobs: LearningGenerationJob[] = [
       makeJob({ id: 'j-shared', status: 'running', lessonIds: ['l-2', 'l-3'], createdAt: 10 }),
       makeJob({ id: 'j-paused', status: 'cancelled', lessonIds: ['l-4'], createdAt: 20 }),
       makeJob({ id: 'j-failed', status: 'failed', lessonIds: ['l-5'], createdAt: 30 }),

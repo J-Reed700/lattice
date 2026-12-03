@@ -27,7 +27,7 @@ pub(crate) mod rejection;
 mod scheduled;
 
 pub(crate) use estimator::{PaceEstimator, TokenEstimator};
-pub(crate) use registry::{llama_server_capacity, SchedulerRegistry};
+pub(crate) use registry::{llama_server_props, SchedulerRegistry};
 pub(crate) use scheduled::ScheduledLlm;
 
 use std::cmp::Reverse;
@@ -68,6 +68,9 @@ pub(crate) struct BackendCapacity {
     /// Whether the slots follow a congestion window the backend's answers
     /// move, which starts at one slot.
     pub adaptive: bool,
+    /// Whether the backend's chat template declares native thinking support
+    /// (resolved from `/props` for remote llama.cpp servers).
+    pub supports_thinking: bool,
 }
 
 impl BackendCapacity {
@@ -78,6 +81,7 @@ impl BackendCapacity {
             shared_window: None,
             pins_slots: false,
             adaptive: false,
+            supports_thinking: false,
         }
     }
 
@@ -97,7 +101,13 @@ impl BackendCapacity {
             shared_window: Some(window.max(1)),
             pins_slots: true,
             adaptive: false,
+            supports_thinking: false,
         }
+    }
+
+    pub fn with_thinking(mut self, supports_thinking: bool) -> Self {
+        self.supports_thinking = supports_thinking;
+        self
     }
 }
 

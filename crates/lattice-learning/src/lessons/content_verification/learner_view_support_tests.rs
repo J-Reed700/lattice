@@ -2,7 +2,7 @@ use super::*;
 use crate::content_verification::{tests::attest, CheckedPart, Classed, EvidencePassage};
 use crate::dto::{LearningBlockDto, LearningBlockKind, PreparedLearningLesson};
 use crate::reference_collection::PassageKind;
-use lattice_core::application::contracts::replies::{AnchorDto, ByteSpanDto, RelationDto};
+use lattice_core::application::contracts::replies::{ByteSpanDto, QuoteDto, Relation};
 use lattice_core::domain::citation::Anchor;
 use lattice_core::domain::learning::claim_review::ClassifiedBy;
 
@@ -85,10 +85,7 @@ fn a_restating_statement_says_restates_on_the_wire() {
     let (lesson, mut report) = fixture();
     report.findings[0].two_pass.parts = vec![part(PartKind::Stated, &[(100, 126)])];
 
-    assert_eq!(
-        claim(&lesson, &report).relation,
-        Some(RelationDto::Restates)
-    );
+    assert_eq!(claim(&lesson, &report).relation, Some(Relation::Restates));
 }
 
 #[test]
@@ -101,7 +98,7 @@ fn an_inferring_statement_says_infers_on_the_wire() {
 
     let claim = claim(&lesson, &report);
 
-    assert_eq!(claim.relation, Some(RelationDto::Infers));
+    assert_eq!(claim.relation, Some(Relation::Infers));
     assert_eq!(claim.parts[1].kind, LearningClaimPartKindDto::Follows);
 }
 
@@ -129,14 +126,14 @@ fn a_part_carries_the_words_of_each_anchor_cut_from_its_passage() {
     assert_eq!(
         claim.parts[0].anchors,
         vec![
-            AnchorDto {
+            QuoteDto {
                 exact: "It then emits tokens.".into(),
                 span: Some(ByteSpanDto {
                     start: 127,
                     end: 148
                 }),
             },
-            AnchorDto {
+            QuoteDto {
                 exact: "Quillet reads source text.".into(),
                 span: Some(ByteSpanDto {
                     start: 100,

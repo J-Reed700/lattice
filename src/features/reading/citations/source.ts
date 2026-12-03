@@ -1,11 +1,15 @@
 import { articleBlocks } from '@/features/reading/model/articleBlocks';
-import type { RelationDto } from '@/lib/bindings';
+import type { Relation } from '@/lib/bindings';
 import type { SourceWithMetadata } from '@/types/conversation';
+import { sanitizeFileName } from '@/utils/sanitize';
+import { isWebSource } from '@/utils/sourcePreview';
 
 import { placeAnchors } from './anchors';
 import { headingTrail } from './headingTrail';
 
 import type { AnchoredOccurrence } from './types';
+
+export { isWebSource };
 
 /** Whether a source carries chips that say how they use it. */
 export function isAnchored(source: Pick<SourceWithMetadata, 'anchoredBy'>): boolean {
@@ -39,7 +43,7 @@ export function anchoredCardDetails(
   occurrence: number | null | undefined = null,
 ): {
   entry: AnchoredOccurrence | null;
-  relation: RelationDto | null;
+  relation: Relation | null;
   excerpts: string[];
   trail: string[];
 } {
@@ -58,4 +62,23 @@ export function anchoredCardDetails(
   const first = ranges[0];
   const trail = first ? headingTrail(text, articleBlocks(text), first.start) : [];
   return { entry, relation: entry.relation, excerpts, trail };
+}
+
+/** Shared props (`title`, `passage`, `relation`, `excerpts`, `trail`) for `CitationCard` callers. */
+export function citationCardProps(
+  source: Pick<
+    SourceWithMetadata,
+    'fileName' | 'anchoredBy' | 'anchorBase' | 'webSnapshot' | 'excerpt' | 'content'
+  >,
+  occurrence: number | null | undefined = null,
+) {
+  const { entry, relation, excerpts, trail } = anchoredCardDetails(source, occurrence);
+  return {
+    title: sanitizeFileName(source.fileName),
+    passage: anchoredText(source).trim(),
+    entry,
+    relation,
+    excerpts,
+    trail,
+  };
 }

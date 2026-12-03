@@ -98,7 +98,44 @@ impl JobStore {
     }
 
     pub async fn staged(&self, id: &str) -> Result<Option<serde_json::Value>> {
-        Ok(self.get(id).await?.staged_result)
+        Ok(self.get(id).await?.staged_result.into_option())
+    }
+
+    /// Overwrites or clears `staged_result_json` inside the caller's transaction.
+    pub async fn set_staged_in(
+        tx: &mut WriteTx,
+        id: &str,
+        staged: Option<&serde_json::Value>,
+    ) -> Result<()> {
+        let encoded = staged.map(encode).transpose()?;
+        let updated = sqlx::query("UPDATE jobs SET staged_result_json=? WHERE id=?")
+            .bind(encoded)
+            .bind(id)
+            .execute(&mut **tx)
+            .await?
+            .rows_affected();
+        if updated != 1 {
+            return Err(not_found());
+        }
+        Ok(())
+    }
+
+    /// Deletes checkpoints for `id` whose key starts with `prefix`. Returns the
+    /// number of deleted checkpoint rows.
+    pub async fn clear_checkpoints_with_prefix_in(
+        tx: &mut WriteTx,
+        id: &str,
+        prefix: &str,
+    ) -> Result<u64> {
+        Ok(
+            sqlx::query("DELETE FROM job_checkpoints WHERE job_id=? AND substr(key,1,length(?))=?")
+                .bind(id)
+                .bind(prefix)
+                .bind(prefix)
+                .execute(&mut **tx)
+                .await?
+                .rows_affected(),
+        )
     }
 
     /// Rewrites the staged result atomically while the job runs. Returns false
@@ -113,7 +150,7 @@ impl JobStore {
             tx.commit().await?;
             return Ok(false);
         }
-        let staged = update(job.staged_result)?;
+        let staged = update(job.staged_result.into_option())?;
         sqlx::query("UPDATE jobs SET staged_result_json=?1,saved_work=saved_work+(staged_result_json IS NOT ?1) WHERE id=?2 AND status='running'")
             .bind(encode(&staged)?)
             .bind(id)

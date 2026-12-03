@@ -268,9 +268,7 @@ pub(super) struct Part {
     pub(super) cited: Vec<Cited>,
 }
 
-fn part_of(fields: &mut Fields<'_, '_>) -> Option<Part> {
-    let title = fields.text("title")?;
-    let body = fields.text("body")?;
+fn cites_of(fields: &mut Fields<'_, '_>) -> Option<(Vec<Picked<Quoted>>, Vec<Cited>)> {
     let cites = fields.cite::<Quoted>("cites");
     let cited: Vec<Cited> = fields.list("citations")?;
     let cites = fields.require_some(
@@ -278,6 +276,19 @@ fn part_of(fields: &mut Fields<'_, '_>) -> Option<Part> {
         cites,
         cited.iter().flat_map(|c| c.cites.iter().cloned()),
     )?;
+    Some((cites, cited))
+}
+
+fn part_form(form: Form, extra: impl FnOnce(Form) -> Form) -> Form {
+    extra(form.text("title").text("body"))
+        .cite_some::<Quoted>("cites")
+        .list::<Cited>("citations")
+}
+
+fn part_of(fields: &mut Fields<'_, '_>) -> Option<Part> {
+    let title = fields.text("title")?;
+    let body = fields.text("body")?;
+    let (cites, cited) = cites_of(fields)?;
     Some(Part {
         title,
         body,
@@ -289,11 +300,7 @@ fn part_of(fields: &mut Fields<'_, '_>) -> Option<Part> {
 /// The reflection and the recap.
 impl Authored for Part {
     fn form() -> Form {
-        Form::new()
-            .text("title")
-            .text("body")
-            .cite_some::<Quoted>("cites")
-            .list::<Cited>("citations")
+        part_form(Form::new(), |form| form)
     }
 
     fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
@@ -309,12 +316,7 @@ pub(super) struct Section {
 
 impl Authored for Section {
     fn form() -> Form {
-        Form::new()
-            .word::<Teaching>("kind")
-            .text("title")
-            .text("body")
-            .cite_some::<Quoted>("cites")
-            .list::<Cited>("citations")
+        part_form(Form::new().word::<Teaching>("kind"), |form| form)
     }
 
     fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
@@ -376,12 +378,7 @@ pub(super) struct Practice {
 
 impl Authored for Practice {
     fn form() -> Form {
-        Form::new()
-            .text("title")
-            .text("body")
-            .list::<Criterion>("rubric")
-            .cite_some::<Quoted>("cites")
-            .list::<Cited>("citations")
+        part_form(Form::new(), |form| form.list::<Criterion>("rubric"))
     }
 
     fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
@@ -441,13 +438,7 @@ impl Authored for Question {
         let wrong = fields.list("wrong")?;
         let right = fields.text("right")?;
         let explanation = fields.text("explanation")?;
-        let cites = fields.cite::<Quoted>("cites");
-        let cited: Vec<Cited> = fields.list("citations")?;
-        let cites = fields.require_some(
-            "cites",
-            cites,
-            cited.iter().flat_map(|c| c.cites.iter().cloned()),
-        )?;
+        let (cites, cited) = cites_of(fields)?;
         Some(Self {
             kind,
             prompt,

@@ -53,6 +53,8 @@ export function LibraryViewActions({
         </IconButton>
       </div>
 
+      <span className="h-4 w-px bg-border-subtle" aria-hidden="true" />
+
       <IconButton
         label="Related"
         active={isNeighborhoodOpen}
@@ -62,6 +64,9 @@ export function LibraryViewActions({
       >
         <PanelRight strokeWidth={1.75} />
       </IconButton>
+
+      <span className="h-4 w-px bg-border-subtle" aria-hidden="true" />
+
       <IconButton
         label="Refresh"
         onClick={handleAsyncEvent(handleRefresh)}

@@ -26,8 +26,9 @@ import {
 } from '@/components/ui';
 import { SPACES_MODAL_LAYER_CLASSES } from '@/features/chat/components/sidebar/sidebarUtils';
 import type { useNewSpaceForm } from '@/features/chat/components/sidebar/useNewSpaceForm';
+import { SpaceGlyph } from '@/features/spaces/components/SpaceGlyph';
 import type { useSpaceEditor } from '@/features/spaces/hooks/useSpaceEditor';
-import { GENERAL_SPACE_ID, normalizeHexColor } from '@/features/spaces/model/spaces';
+import { GENERAL_SPACE_ID, normalizeHexColor, openSpacesInOrder } from '@/features/spaces/model/spaces';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
@@ -56,8 +57,7 @@ export function SpacesPanel({ anchorRef, onClose, editor, newSpace }: SpacesPane
   const setSelectedSpace = useConversationsStore((state) => state.setSelectedSpace);
   const loadConversations = useConversationsStore((state) => state.loadConversations);
   const selectedSpace = spaces.find(space => space.id === selectedSpaceId) ?? null;
-  const activeSpacesOrdered = spaces.filter(space => !space.isArchived);
-  const standardSpaces = activeSpacesOrdered;
+  const standardSpaces = openSpacesInOrder(spaces);
   const archivedSpaces = spaces.filter(space => space.isArchived);
   const [spacesPanelFrame, setSpacesPanelFrame] = useState<{ left: number; top: number; height: number; width: number } | null>(null);
   const handleSpaceSelect = async (spaceId: string | null) => { setSelectedSpace(spaceId); await loadConversations({ spaceId }); };
@@ -286,7 +286,6 @@ export function SpacesPanel({ anchorRef, onClose, editor, newSpace }: SpacesPane
 
                   {standardSpaces.map((space) => {
                     const isSelected = selectedSpaceId === space.id;
-                    const accent = normalizeHexColor(space.accentColor);
 
                     return (
                       <button
@@ -302,17 +301,7 @@ export function SpacesPanel({ anchorRef, onClose, editor, newSpace }: SpacesPane
                       >
                         <div className="flex items-start gap-2.5">
                           <div className="flex h-6 w-6 shrink-0 items-center justify-center text-sm text-text-tertiary">
-                            {space.icon || (
-                              accent ? (
-                                <span
-                                  className="h-2.5 w-2.5 rounded-full"
-                                  style={{ backgroundColor: accent }}
-                                  aria-hidden="true"
-                                />
-                              ) : (
-                                <MessageSquare className="h-4 w-4" />
-                              )
-                            )}
+                            <SpaceGlyph space={space} size="md" />
                           </div>
                           <div className="min-w-0">
                             <p className="truncate text-ui font-medium text-text-primary">{space.name}</p>
@@ -559,7 +548,7 @@ export function SpacesPanel({ anchorRef, onClose, editor, newSpace }: SpacesPane
 
             <div className={`border-t border-border-subtle px-4 py-2.5 ${SPACES_MODAL_LAYER_CLASSES.section}`}>
               <p className="text-center text-xs text-text-muted">
-                {activeSpacesOrdered.length} space{activeSpacesOrdered.length !== 1 ? 's' : ''}
+                {standardSpaces.length} space{standardSpaces.length !== 1 ? 's' : ''}
               </p>
             </div>
           </div>

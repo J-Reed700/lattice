@@ -11,6 +11,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 
+import { Button } from '@/components/ui';
 import { useApi } from '@/contexts/ApiContext';
 import { DOWNLOADED_MODELS_QUERY_KEY, useDownloadedModels } from '@/features/model/hooks/useDownloadedModels';
 import { useDownloadActions } from '@/features/model/hooks/useDownloads';
@@ -37,11 +38,6 @@ import {
 } from './catalogUtils';
 import { ModelVariantPicker } from './ModelVariantPicker';
 import { hasModelVersions, modelQuantization } from './quantization';
-import {
-  GHOST_BUTTON_CLASS,
-  PRIMARY_BUTTON_CLASS,
-  SECONDARY_BUTTON_CLASS,
-} from '../settingsStyles';
 
 
 interface ModelDetailPanelProps {
@@ -105,9 +101,9 @@ export function ModelDetailPanel(props: ModelDetailPanelProps) {
     setSelected(props.model.model);
   }, [props.model.model]);
   return <div className="space-y-5">
-    <button type="button" onClick={props.onBack} className={cn(GHOST_BUTTON_CLASS, 'gap-1.5 pl-1.5')}>
+    <Button type="button" variant="ghost" onClick={props.onBack} className="gap-1.5 pl-1.5">
       <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back
-    </button>
+    </Button>
     <div>
       <h2 className="text-lg font-medium text-text-primary">{props.model.model.name}</h2>
       <p className="mt-1 break-all font-mono text-xs text-text-muted">{props.model.model.model_id ?? props.model.model.id}</p>
@@ -408,18 +404,18 @@ function ModelDetailContent({
   const downloadControl = () => {
     if (isEmbeddingArchIncompatible) {
       return (
-        <button
+        <Button
           type="button"
+          variant="outline"
           onClick={handleAsyncEvent(handleDownload)}
-          className={SECONDARY_BUTTON_CLASS}
           title={incompatibilityReason ?? undefined}
         >
           Not supported on this build
-        </button>
+        </Button>
       );
     }
     if (metadata.requires_auth && !hasHfToken && onAddToken) {
-      return <button type="button" onClick={onAddToken} className={SECONDARY_BUTTON_CLASS}>Token required · Add token</button>;
+      return <Button type="button" variant="outline" onClick={onAddToken}>Token required · Add token</Button>;
     }
     if (!hasDownloadSource) return null;
     if (isCheckingDownload) return <span className="text-sm text-text-muted">Checking…</span>;
@@ -434,13 +430,12 @@ function ModelDetailContent({
           <span className="text-sm tabular-nums text-text-muted">
             {percentage != null ? `Paused · ${Math.round(percentage)}%` : 'Paused'}
           </span>
-          <button
+          <Button
             type="button"
             onClick={handleAsyncEvent(handleResume)}
-            className={PRIMARY_BUTTON_CLASS}
           >
             Resume
-          </button>
+          </Button>
         </div>
       );
     }
@@ -454,13 +449,12 @@ function ModelDetailContent({
     }
     if (activeDownload?.state === 'Failed') {
       return (
-        <button
+        <Button
           type="button"
           onClick={handleAsyncEvent(handleRetry)}
-          className={PRIMARY_BUTTON_CLASS}
         >
           Retry download
-        </button>
+        </Button>
       );
     }
     if (isDownloading || hasActiveDownload) {
@@ -472,13 +466,12 @@ function ModelDetailContent({
       );
     }
     return (
-      <button
+      <Button
         type="button"
         onClick={handleAsyncEvent(handleDownload)}
-        className={PRIMARY_BUTTON_CLASS}
       >
         Download
-      </button>
+      </Button>
     );
   };
 
@@ -511,42 +504,42 @@ function ModelDetailContent({
 
           {isLlmCategory ? (
             <>
-              <button
+              <Button
                 type="button"
+                variant="outline"
                 onClick={handleAsyncEvent(handleSetActiveChat)}
                 disabled={!isDownloaded || isSettingChatModel}
-                className={SECONDARY_BUTTON_CLASS}
               >
                 {isSettingChatModel ? 'Setting…' : 'Use for chat'}
-              </button>
+              </Button>
               {canSetRouter ? (
-                <button
+                <Button
                   type="button"
+                  variant="outline"
                   onClick={handleAsyncEvent(handleSetRouter)}
                   disabled={!isDownloaded || isSettingRouterModel || isRouterActive}
-                  className={SECONDARY_BUTTON_CLASS}
                 >
                   {isSettingRouterModel
                     ? 'Setting…'
                     : isRouterActive
                       ? 'Routing'
                       : 'Use for routing'}
-                </button>
+                </Button>
               ) : null}
             </>
           ) : null}
 
           {isEmbeddingCategory ? (
-            <button
+            <Button
               type="button"
+              variant="outline"
               onClick={handleAsyncEvent(handleSetActiveEmbedding)}
               disabled={
                 !isDownloaded || isSettingEmbeddingModel || isEmbeddingArchIncompatible
               }
-              className={SECONDARY_BUTTON_CLASS}
             >
               {isSettingEmbeddingModel ? 'Setting…' : 'Use for embeddings'}
-            </button>
+            </Button>
           ) : null}
         </div>
       </div>

@@ -188,7 +188,7 @@ async fn record_correction_revision(
 ) -> Result<()> {
     LearningCurriculumRepository::seed_on(tx, program_id).await?;
     let accepted_row = sqlx::query(
-        "SELECT id, snapshot_json, required_lesson_count, resume_lesson_id \
+        "SELECT id, snapshot_json, resume_lesson_id \
          FROM learning_curriculum_revisions \
          WHERE program_id=? AND status='accepted'",
     )
@@ -198,7 +198,6 @@ async fn record_correction_revision(
     .ok_or_else(|| AppError::NotFound("Accepted curriculum not found".into()))?;
 
     let earlier_id: String = accepted_row.get("id");
-    let required_lesson_count: i64 = accepted_row.get("required_lesson_count");
     let resume_lesson_id: Option<String> = accepted_row.get("resume_lesson_id");
     let mut snapshot: LearningCurriculumRevision = decode(accepted_row.get("snapshot_json"))?;
     if !apply(&mut snapshot) {
@@ -207,46 +206,15 @@ async fn record_correction_revision(
         ));
     }
 
-    let max_revision: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(revision), 0) FROM learning_curriculum_revisions WHERE program_id=?",
+    LearningCurriculumRepository::publish_accepted(
+        tx,
+        program_id,
+        Some(&earlier_id),
+        &mut snapshot,
+        reason,
+        resume_lesson_id.as_deref(),
+        at,
     )
-    .bind(program_id)
-    .fetch_one(&mut **tx)
-    .await?;
-    let next_revision = u32::try_from(max_revision.saturating_add(1))
-        .map_err(|_| AppError::InvalidState("Curriculum revision overflow.".into()))?;
-    let next_id = uuid::Uuid::new_v4().to_string();
-    snapshot.id = next_id.clone();
-    snapshot.revision_number = next_revision;
-    snapshot.parent_revision_id = Some(earlier_id.clone());
-    snapshot.reason = reason.to_owned();
-    snapshot.created_at = at;
-    curriculum::validate_curriculum(&snapshot)?;
-    let snapshot_json = encode(&snapshot)?;
-    let snapshot_sha256 = sha256_hex(&snapshot_json);
-
-    sqlx::query("UPDATE learning_curriculum_revisions SET status='superseded' WHERE id=?")
-        .bind(&earlier_id)
-        .execute(&mut **tx)
-        .await?;
-    sqlx::query(
-        "INSERT INTO learning_curriculum_revisions(\
-         id,program_id,revision,predecessor_id,status,reason,snapshot_json,snapshot_sha256,\
-         required_lesson_count,resume_lesson_id,created_at,accepted_at\
-         ) VALUES(?,?,?,?,'accepted',?,?,?,?,?,?,?)",
-    )
-    .bind(&next_id)
-    .bind(program_id)
-    .bind(i64::from(next_revision))
-    .bind(&earlier_id)
-    .bind(reason)
-    .bind(snapshot_json)
-    .bind(snapshot_sha256)
-    .bind(required_lesson_count)
-    .bind(resume_lesson_id)
-    .bind(at)
-    .bind(at)
-    .execute(&mut **tx)
     .await?;
 
     let draft_row = sqlx::query(

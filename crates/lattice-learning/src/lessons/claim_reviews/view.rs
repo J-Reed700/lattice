@@ -163,32 +163,29 @@ impl ClaimReviewService {
         let edit_data = self
             .review_edit_data(lesson_id, sections, published)
             .await?;
-        let claims = ledger
-            .claims
-            .iter()
-            .map(|entry| {
-                let passages = shown.get(entry.claim_id()).map_or(&[][..], Vec::as_slice);
-                let context = SupportContext {
-                    shown: passages,
-                    texts: &texts,
-                    sources: &sources,
-                    standings: &standings,
-                };
-                item(
-                    entry,
-                    &ledger.claims,
-                    &context,
-                    (lesson_id, &units, titles.as_slice(), &edit_data),
-                    published,
-                )
-            })
-            .collect();
+        let mut claims = Vec::with_capacity(ledger.claims.len());
+        for entry in &ledger.claims {
+            let passages = shown.get(entry.claim_id()).map_or(&[][..], Vec::as_slice);
+            let context = SupportContext {
+                shown: passages,
+                texts: &texts,
+                sources: &sources,
+                standings: &standings,
+            };
+            claims.push(item(
+                entry,
+                &ledger.claims,
+                &context,
+                (lesson_id, &units, titles.as_slice(), &edit_data),
+                published,
+            )?);
+        }
         let mut teaching_findings = TeachingFindingsRepository::new(self.database.clone())
             .list(lesson_id)
             .await?;
         if published {
             let bodies = blocks::section_bodies(&self.database, lesson_id).await?;
-            name_claims(&ledger, &bodies, &edit_data.newest, &mut teaching_findings);
+            name_claims(&ledger, &bodies, &edit_data.newest, &mut teaching_findings)?;
         }
         Ok(Some(LessonClaimReviewDto {
             lesson_id: ledger.lesson_id.clone(),
@@ -219,7 +216,7 @@ impl ClaimReviewService {
         section_count: usize,
         published: bool,
     ) -> Result<ReviewEditData> {
-        let edits = crate::edits::content_edits(&self.database)?;
+        let edits = self.content_edits().await?;
         let mut read = self.database.begin_read().await?;
         let newest = if published && section_count > 0 {
             let refs: Vec<_> = (0..section_count)
@@ -244,11 +241,12 @@ impl ClaimReviewService {
                 continue;
             };
             let doc = if published {
-                edits
-                    .open_in(&mut read.reading(), &keys::question_ref(&q.id))
-                    .await
-                    .ok()
-                    .map(|opened| opened.document)
+                Some(
+                    edits
+                        .open_in(&mut read.reading(), &keys::question_ref(&q.id))
+                        .await?
+                        .document,
+                )
             } else {
                 None
             };
@@ -509,8 +507,7 @@ fn location_address(
         UnitKind::Question | UnitKind::AnswerKey => {
             let q_index = location.unit_index.checked_sub(block_count(units))?;
             let (id, format, q_doc) = questions.get(q_index)?;
-            let raw_path = document_path(*format, &location.field);
-            let path = (!raw_path.is_empty()).then_some(raw_path);
+            let path = document_path(*format, &location.field);
             let fragment = path.as_ref().and_then(|ptr| {
                 span.and_then(|(start, end)| {
                     let text =
@@ -539,7 +536,7 @@ fn item(
     context: &SupportContext<'_>,
     (lesson_id, units, titles, edit_data): (&str, &Value, &[String], &ReviewEditData),
     published: bool,
-) -> ClaimReviewItemDto {
+) -> Result<ClaimReviewItemDto> {
     let SupportContext {
         shown,
         texts,
@@ -612,7 +609,7 @@ fn item(
     };
     let presentation = presentation::presentation(entry, units, &unit_title);
     let (support, also_supported) = support::supports(entry, context);
-    let available = offered(entry, published, edit_data.newest.get(&action_unit(entry)));
+    let available = offered(entry, published, edit_data.newest.get(&action_unit(entry)))?;
     let put_place = available
         .contains(&ClaimActionKind::PutBack)
         .then(|| put_back::place(&Lesson { units, published }, claims, entry));
@@ -634,7 +631,7 @@ fn item(
             rewrite: plain_text(rewrite),
             why: failed_reason(entry),
         });
-    ClaimReviewItemDto {
+    Ok(ClaimReviewItemDto {
         claim_id: entry.claim_id().0.clone(),
         location: {
             // The claim's own sentence, as the next pass will locate it
@@ -706,7 +703,7 @@ fn item(
         put_back_unit,
         put_back_beside,
         rewritten,
-    }
+    })
 }
 
 fn block_count(units: &Value) -> usize {

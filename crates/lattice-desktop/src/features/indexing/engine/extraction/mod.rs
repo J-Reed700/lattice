@@ -40,26 +40,14 @@ use std::sync::Arc;
 use tokio::io::AsyncRead;
 use tokio::sync::Semaphore;
 
-/// Validate file readability and enforce an optional caller-configured size limit.
-pub(super) async fn check_file_size(path: &Path, max_file_size: Option<u64>) -> Result<()> {
-    let metadata = tokio::fs::metadata(path)
+/// Validate that `path` exists and its metadata can be read.
+pub(super) async fn check_file_readable(path: &Path) -> Result<()> {
+    tokio::fs::metadata(path)
         .await
         .map_err(|e| IndexingError::Io {
             message: e.to_string(),
             kind: format!("{:?}", e.kind()),
         })?;
-
-    if let Some(limit) = max_file_size {
-        let file_size = metadata.len();
-        if file_size > limit {
-            return Err(IndexingError::FileTooLarge {
-                path: path.display().to_string(),
-                size_bytes: file_size,
-                max_size_bytes: limit,
-            });
-        }
-    }
-
     Ok(())
 }
 
@@ -92,14 +80,12 @@ impl Default for ExtractionWorkers {
     }
 }
 
-/// Main content extractor with optional caller-configured size limits.
+/// Main content extractor for supported local document formats.
 ///
-/// The extractor automatically detects file types and routes to the
-/// appropriate extraction module. By default (`ContentExtractor::new()`), local
-/// user documents have no arbitrary file-size ceiling; callers that render into
-/// bounded UI/IPC surfaces can opt into a ceiling with [`Self::with_max_size`].
+/// The extractor detects file types and routes to the appropriate extraction
+/// module; file-size admission is enforced ahead of extraction by
+/// `memory_admission`.
 pub struct ContentExtractor {
-    max_file_size: Option<u64>,
     /// Consulted for scanned PDF pages. `None` leaves those pages in
     /// `ExtractedContent::needs_ocr` and indexes the rest of the document.
     ocr: Option<Arc<dyn OcrPort>>,
@@ -108,19 +94,9 @@ pub struct ContentExtractor {
 }
 
 impl ContentExtractor {
-    /// Create a new extractor with no arbitrary file-size cap on local files.
+    /// Create a new extractor.
     pub fn new() -> Self {
         Self {
-            max_file_size: None,
-            ocr: None,
-            workers: ExtractionWorkers::new(),
-        }
-    }
-
-    /// Create an extractor with a custom maximum file size.
-    pub fn with_max_size(max_file_size: u64) -> Self {
-        Self {
-            max_file_size: Some(max_file_size),
             ocr: None,
             workers: ExtractionWorkers::new(),
         }
@@ -154,34 +130,18 @@ impl ContentExtractor {
         let mime_type = format.mime_type;
 
         match format.route {
-            Some(ExtractionRoute::PlainText) => {
-                text::extract_text_file(path, self.max_file_size).await
-            }
+            Some(ExtractionRoute::PlainText) => text::extract_text_file(path).await,
             Some(ExtractionRoute::Pdf) => {
-                pdf::extract_pdf(path, self.max_file_size, self.ocr.as_ref(), &self.workers).await
+                pdf::extract_pdf(path, self.ocr.as_ref(), &self.workers).await
             }
-            Some(ExtractionRoute::Docx) => {
-                docx::extract_docx(path, self.max_file_size, &self.workers).await
-            }
-            Some(ExtractionRoute::Rtf) => rtf::extract_rtf(path, self.max_file_size).await,
-            Some(ExtractionRoute::Odt) => {
-                odt::extract_odt(path, self.max_file_size, &self.workers).await
-            }
-            Some(ExtractionRoute::Xlsx) => {
-                xlsx::extract_xlsx(path, self.max_file_size, &self.workers).await
-            }
-            Some(ExtractionRoute::Pptx) => {
-                pptx::extract_pptx(path, self.max_file_size, &self.workers).await
-            }
-            Some(ExtractionRoute::Csv) => {
-                csv::extract_csv_file(path, mime_type, self.max_file_size).await
-            }
-            Some(ExtractionRoute::Html) => {
-                html::extract_html_file(path, mime_type, self.max_file_size).await
-            }
-            Some(ExtractionRoute::Code) => {
-                html::extract_code_file(path, mime_type, self.max_file_size).await
-            }
+            Some(ExtractionRoute::Docx) => docx::extract_docx(path, &self.workers).await,
+            Some(ExtractionRoute::Rtf) => rtf::extract_rtf(path).await,
+            Some(ExtractionRoute::Odt) => odt::extract_odt(path, &self.workers).await,
+            Some(ExtractionRoute::Xlsx) => xlsx::extract_xlsx(path, &self.workers).await,
+            Some(ExtractionRoute::Pptx) => pptx::extract_pptx(path, &self.workers).await,
+            Some(ExtractionRoute::Csv) => csv::extract_csv_file(path, mime_type).await,
+            Some(ExtractionRoute::Html) => html::extract_html_file(path, mime_type).await,
+            Some(ExtractionRoute::Code) => html::extract_code_file(path, mime_type).await,
             // Audio is transcribed by `ContentExtractionAdapter`, not parsed here.
             Some(ExtractionRoute::Audio) | None => Err(unsupported(path, mime_type.to_string())),
         }
@@ -337,18 +297,6 @@ mod tests {
         let file = std::fs::File::create(&path).unwrap();
         file.set_len(60 * 1024 * 1024).unwrap();
 
-        assert!(
-            check_file_size(&path, ContentExtractor::new().max_file_size)
-                .await
-                .is_ok()
-        );
-        assert!(matches!(
-            check_file_size(
-                &path,
-                ContentExtractor::with_max_size(50 * 1024 * 1024).max_file_size
-            )
-            .await,
-            Err(IndexingError::FileTooLarge { .. })
-        ));
+        assert!(check_file_readable(&path).await.is_ok());
     }
 }

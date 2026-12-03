@@ -542,8 +542,8 @@ async fn reindex_refuses_when_estimated_footprint_exceeds_available_memory() {
 
     let error = use_case.execute(doc_id).await.unwrap_err();
     assert!(
-        matches!(&error, AppError::ServiceNotAvailable(msg) if msg.contains("Insufficient available memory")),
-        "expected ServiceNotAvailable, got {error:?}"
+        matches!(&error, AppError::InsufficientMemory(msg) if msg.contains("Insufficient available memory")),
+        "expected InsufficientMemory, got {error:?}"
     );
     assert!(vector_search.removed.lock().unwrap().is_empty());
     assert!(vector_search.added.lock().unwrap().is_empty());

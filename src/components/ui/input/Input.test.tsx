@@ -90,15 +90,15 @@ describe('Input', () => {
 
   it('counts characters against the limit and warns near it', () => {
     const { rerender } = render(<Input label="Name" value="salt" onChange={() => {}} maxLength={10} showCharCount />);
-    expect(screen.getByText('4 / 10')).toHaveClass('text-[hsl(var(--text-secondary))]');
+    expect(screen.getByText('4 / 10')).toHaveClass('text-text-secondary');
     rerender(<Input label="Name" value="saltpepper" onChange={() => {}} maxLength={11} showCharCount />);
-    expect(screen.getByText('10 / 11')).toHaveClass('text-[hsl(var(--warning-fg))]');
+    expect(screen.getByText('10 / 11')).toHaveClass('text-warning-fg');
     rerender(<Input label="Name" value="salt" onChange={() => {}} showCharCount />);
     expect(screen.queryByText(/\/ 10/)).not.toBeInTheDocument();
   });
 
   it('marks a full field with the danger colour', () => {
     render(<Input label="Name" value="saltpepper" onChange={() => {}} maxLength={10} showCharCount />);
-    expect(screen.getByText('10 / 10')).toHaveClass('text-[hsl(var(--danger-fg))]');
+    expect(screen.getByText('10 / 10')).toHaveClass('text-danger-fg');
   });
 });

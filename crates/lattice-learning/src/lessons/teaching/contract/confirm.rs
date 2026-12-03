@@ -507,7 +507,7 @@ pub(super) async fn read_planned<'a>(
 ) -> Result<Verdicts<'a>> {
     let input = PlannedInput {
         lesson: Lesson::of(parts, parts.len(), |part| item.belongs_in(part)),
-        kind: Told(item.kind.to_owned()),
+        kind: Told(item.kind.as_str().to_owned()),
         text: Told(item.text.clone()),
     };
     let settled = layer::ask::<ConfirmPlanned>(

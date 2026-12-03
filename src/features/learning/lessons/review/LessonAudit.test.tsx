@@ -108,7 +108,7 @@ describe('LessonAudit persistence and polling', () => {
           createdAt: 1,
           startedAt: 1,
           finishedAt: null,
-          endedByUpdate: false,
+          endedBy: null,
         },
       ],
     } as unknown as LearningPlanDto);

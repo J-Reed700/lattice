@@ -10,6 +10,7 @@ import { FilePreviewModal } from '@/features/reading/components/FilePreviewModal
 import { fromSearchResult, type ResolvedReaderTarget } from '@/features/reading/model/sourceAdapter';
 import { useSearchQuery } from '@/features/search/hooks/useSearchQuery';
 import { useDebounce } from '@/hooks/useDebounce';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { cn } from '@/lib/utils';
 import type { SearchResult } from '@/types';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
@@ -29,28 +30,6 @@ const SEARCH_MODES: ReadonlyArray<{ id: SearchMode; label: string }> = [
 ];
 
 const WIDE_WORKBENCH_MEDIA = '(min-width: 1024px)';
-
-function useIsWideScreen(): boolean {
-  const [isWide, setIsWide] = useState(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return false;
-    }
-    return window.matchMedia(WIDE_WORKBENCH_MEDIA).matches;
-  });
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return;
-    }
-    const mq = window.matchMedia(WIDE_WORKBENCH_MEDIA);
-    setIsWide(mq.matches);
-    const onChange = (event: MediaQueryListEvent) => setIsWide(event.matches);
-    mq.addEventListener?.('change', onChange);
-    return () => mq.removeEventListener?.('change', onChange);
-  }, []);
-
-  return isWide;
-}
 
 /**
  * SearchInterface
@@ -104,7 +83,7 @@ function SearchInterfaceBody({
   onAskInChat,
 }: SearchInterfaceBodyProps) {
   const api = useApi();
-  const isWideScreen = useIsWideScreen();
+  const isWideScreen = useMediaQuery(WIDE_WORKBENCH_MEDIA);
   const [query, setQuery] = useState(initialUrlQuery);
   const lastSyncRef = useRef({ syncedUrlQuery, locationKey });
 

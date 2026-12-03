@@ -47,6 +47,76 @@ pub const CONSISTENCY_POLICY: Protocol = crate::protocol!("consistency", 2);
 /// Part of a knowledge receipt's key, as [`CONSISTENCY_POLICY`] is.
 pub const KNOWLEDGE_POLICY: Protocol = crate::protocol!("knowledge", 4);
 
+/// Part of a falsity-veto knowledge receipt's key, separate from
+/// [`KNOWLEDGE_POLICY`] so a veto's early stop never satisfies unanimity.
+pub const KNOWLEDGE_VETO_POLICY: Protocol = crate::protocol!("knowledge-veto", 1);
+
+/// Digest of the consistency judge's system instructions and answer schema,
+/// for receipt keys so any prompt or schema change invalidates stale receipts.
+pub fn consistency_basis() -> String {
+    crate::shared::hash::sha256_hex(crate::shared::canonical_json(&json!({
+        "system": CONSISTENCY_SYSTEM,
+        "schema": consistency_schema(),
+    })))
+}
+
+/// Digest of the knowledge judge's system instructions and answer schema,
+/// for receipt keys so any prompt or schema change invalidates stale receipts.
+pub fn knowledge_basis() -> String {
+    crate::shared::hash::sha256_hex(crate::shared::canonical_json(&json!({
+        "system": KNOWLEDGE_SYSTEM,
+        "case": KNOWLEDGE_CASE,
+        "schema": knowledge_schema(),
+    })))
+}
+
+/// How the knowledge judge decides whether to stop sampling early.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KnowledgeStopRule {
+    /// Common-knowledge check: stops early once unanimity is forfeited
+    /// (`needs_source` or split verdicts).
+    Unanimity,
+    /// Falsity veto: stops on the first non-`false` sample, since a single
+    /// dissent defeats the veto.
+    Veto,
+}
+
+impl KnowledgeStopRule {
+    /// Whether `samples` (with the latest sample already appended) has decided
+    /// the check under this stop rule.
+    pub fn should_stop(self, samples: &[KnowledgeSample]) -> bool {
+        let Some(latest) = samples.last() else {
+            return false;
+        };
+        match self {
+            Self::Unanimity => {
+                latest.verdict == KnowledgeVerdict::NeedsSource
+                    || (samples.len() >= 2
+                        && samples
+                            .first()
+                            .is_some_and(|first| latest.verdict != first.verdict))
+            }
+            Self::Veto => latest.verdict != KnowledgeVerdict::False,
+        }
+    }
+
+    /// The protocol version for persisted receipts under this rule.
+    pub fn policy(self) -> Protocol {
+        match self {
+            Self::Unanimity => KNOWLEDGE_POLICY,
+            Self::Veto => KNOWLEDGE_VETO_POLICY,
+        }
+    }
+}
+
+fn consistency_schema() -> Value {
+    verdict_schema(&["consistent", "contradicted", "unfounded_specific"])
+}
+
+fn knowledge_schema() -> Value {
+    verdict_schema(&["true_common", "false", "needs_source"])
+}
+
 /// The model call of the consistency judge.
 pub struct Consistency;
 
@@ -290,7 +360,7 @@ impl ClaimChecker<'_> {
         if !matches!(self.policy, CheckPolicy::Consistency) {
             return ClassJudgment::Unusable;
         }
-        let schema = verdict_schema(&["consistent", "contradicted", "unfounded_specific"]);
+        let schema = consistency_schema();
         let input = ConsistencyInput {
             statement: statement.to_owned(),
             passages: passages.to_vec(),
@@ -306,18 +376,19 @@ impl ClaimChecker<'_> {
         .await
     }
 
-    /// Ask the model alone, [`KNOWLEDGE_SAMPLES`] times, whether `statement`
-    /// is standard knowledge, with the `case` it comes from when it has one.
-    /// What the samples add up to is the caller's: see [`KnowledgeOutcome`].
+    /// Ask the model alone, up to [`KNOWLEDGE_SAMPLES`] times, whether `statement`
+    /// is standard knowledge, with the `case` it comes from when it has one,
+    /// stopping early according to `stop_rule`.
     pub async fn check_knowledge(
         &self,
         statement: &str,
         case: Option<&str>,
+        stop_rule: KnowledgeStopRule,
     ) -> ClassJudgment<KnowledgeOutcome> {
         if !matches!(self.policy, CheckPolicy::Knowledge) {
             return ClassJudgment::Unusable;
         }
-        let schema = verdict_schema(&["true_common", "false", "needs_source"]);
+        let schema = knowledge_schema();
         let (system, prompt) = match case {
             Some(case) => (
                 format!("{KNOWLEDGE_SYSTEM}{KNOWLEDGE_CASE}"),
@@ -345,7 +416,12 @@ impl ClaimChecker<'_> {
                 )
                 .await;
             match sample {
-                Judgment::Judged(sample) => samples.push(sample),
+                Judgment::Judged(sample) => {
+                    samples.push(sample);
+                    if stop_rule.should_stop(&samples) {
+                        break;
+                    }
+                }
                 Judgment::Failed(error) => return Judgment::Failed(error),
                 Judgment::Unusable => return Judgment::Unusable,
             }

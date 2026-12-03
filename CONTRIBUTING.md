@@ -118,13 +118,6 @@ site of a rule, run
 `bash scripts/check-rust-layer-boundaries.sh --list <rule> [subject]`.
 
 The same check holds six data-access rules at zero, with no baseline. A
-The check also holds `raw-process` at zero: production code starts a child
-process only through `lattice_core::shared::process::BoundCommand`, which ends
-the child with Lattice however Lattice ends, so naming `std::process::Command`
-or `tokio::process::Command` anywhere else fails. A launch that must outlive
-Lattice (revealing a file in the OS file manager) carries a
-`// detached-process: <reason>` comment directly above the statement or its fn.
-
 transaction begins only with `begin_write()` or `begin_read()` (SQLite crates;
 the Postgres sync server keeps `.begin()`). Only a data module builds or runs
 SQL: a `lattice-store` file, or a path segment or file stem that is
@@ -143,6 +136,13 @@ that changed rows rolls them back and fails its commit, so a write the check
 cannot see never lands off the queue. Only the openers (the `Database` in
 `shared/persistence`, the live database's directory and the passage index's
 store) create a pool or a `Database`; everything else takes the one it is given.
+
+The check also holds `raw-process` at zero: production code starts a child
+process only through `lattice_core::shared::process::BoundCommand`, which ends
+the child with Lattice however Lattice ends, so naming `std::process::Command`
+or `tokio::process::Command` anywhere else fails. A launch that must outlive
+Lattice (revealing a file in the OS file manager) carries a
+`// detached-process: <reason>` comment directly above the statement or its fn.
 
 Use the shared mechanisms instead of a feature-local copy:
 `shared::runtime::background::spawn` for detached tasks (a deliberate raw

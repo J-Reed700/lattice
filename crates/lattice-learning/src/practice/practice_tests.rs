@@ -866,16 +866,11 @@ mod contracts {
         let said = tutor(&model, &session, &tutor_request(), &sources).await?;
         assert_eq!(
             said.citations,
-            vec![LearningPracticeCitationDto {
-                source_id: "logical-source".into(),
-                version_id: "version-1".into(),
-                quote: TIDE.into(),
-                number: 1,
-                support: lattice_core::application::contracts::replies::SupportDto::verify_quote(
-                    Some(&full_text),
-                    TIDE,
-                ),
-            }]
+            vec![LearningPracticeCitationDto::new(
+                "logical-source",
+                "version-1",
+                TIDE,
+            )]
         );
         let prompt = prompt_of(&model.sent()[0]);
         assert!(!prompt.contains("logical-source") && !prompt.contains("version-1"));

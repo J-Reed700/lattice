@@ -339,7 +339,7 @@ describe('Claim review screen', () => {
         kind: 'lesson_preparation',
         status: 'pending',
         lessonIds: ['lesson-1'],
-        endedByUpdate: false,
+        endedBy: null,
         activity: null,
         createdAt: 1,
       }],

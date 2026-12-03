@@ -418,8 +418,8 @@ fn normalize_term(term: &str) -> Option<String> {
     Some(trimmed)
 }
 
-fn term_entropy(term: &str) -> f32 {
-    let len = term.len();
+pub(super) fn term_entropy(term: &str) -> f32 {
+    let len = term.chars().count();
     if len == 0 {
         return 0.0;
     }
@@ -440,9 +440,9 @@ fn term_entropy(term: &str) -> f32 {
     })
 }
 
-fn term_salience(term: &str) -> f32 {
+pub(super) fn term_salience(term: &str) -> f32 {
     let entropy = term_entropy(term);
-    let length_factor = ((term.len() as f32) + 1.0).ln();
+    let length_factor = ((term.chars().count() as f32) + 1.0).ln();
     entropy * (0.65 + 0.35 * length_factor)
 }
 

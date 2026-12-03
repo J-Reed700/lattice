@@ -18,7 +18,7 @@ import { useMemo, useState } from 'react';
 import { ArrowUpRight, HardDrive, Network } from 'lucide-react';
 
 import { EmptyState } from '@/components/EmptyState/EmptyState';
-import { PageHeader, SettingsSection, SidebarSearch, TooltipProvider } from '@/components/ui';
+import { Button, PageHeader, SettingsSection, SidebarSearch, TooltipProvider } from '@/components/ui';
 import { useActiveModels } from '@/features/model/hooks/useActiveModels';
 import type { ModelRef } from '@/lib/bindings';
 import type { LLMSettings } from '@/types/api/settings';
@@ -34,7 +34,6 @@ import { LocalModelRow } from './modelRoles/LocalModelRow';
 import { LocalModelRowSkeleton } from './modelRoles/LocalModelRowSkeleton';
 import { ModelRolesProvider, useModelRoles } from './modelRoles/ModelRolesContext';
 import { OllamaMetaRow } from './modelRoles/OllamaMetaRow';
-import { SECONDARY_BUTTON_CLASS } from './settingsStyles';
 
 
 type CloudModelRef = Extract<ModelRef, { kind: 'cloud' }>;
@@ -79,7 +78,7 @@ function AIModelsTabContent() {
   return (
     <>
       <PageHeader title="Downloaded models" meta={meta} description="Manage local files and choose which models power each task." actions={
-        <button type="button" onClick={browseCatalog} className={SECONDARY_BUTTON_CLASS}>Browse catalog <ArrowUpRight className="ml-2 h-4 w-4" aria-hidden="true" /></button>
+        <Button type="button" variant="outline" onClick={browseCatalog}>Browse catalog <ArrowUpRight className="ml-2 h-4 w-4" aria-hidden="true" /></Button>
       } />
 
       <div className="mb-6 flex flex-wrap gap-x-5 gap-y-2 rounded-xl border border-border-subtle bg-surface px-4 py-3 text-xs leading-relaxed text-text-secondary shadow-sm">

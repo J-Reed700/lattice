@@ -1,5 +1,6 @@
 import { type InputHTMLAttributes, forwardRef, useId, useState } from 'react';
 
+import { clampNumber } from '@/components/ui/field/numberUtils';
 import { cn } from '@/lib/utils';
 
 /**
@@ -30,10 +31,6 @@ export interface SliderProps
   /** Optional subtle caption below the right end of the track. */
   maxLabel?: string;
   wrapperClassName?: string;
-}
-
-function clamp(n: number, min: number, max: number): number {
-  return Math.min(Math.max(n, min), max);
 }
 
 const Slider = forwardRef<HTMLInputElement, SliderProps>(
@@ -67,12 +64,12 @@ const Slider = forwardRef<HTMLInputElement, SliderProps>(
 
     const isControlled = value !== undefined;
     const [uncontrolledValue, setUncontrolledValue] = useState<number>(() =>
-      clamp(defaultValue ?? min, min, max),
+      clampNumber(defaultValue ?? min, min, max),
     );
 
     const currentValue = isControlled ? value : uncontrolledValue;
-    const safeValue = Number.isFinite(currentValue) ? clamp(currentValue, min, max) : min;
-    const percent = max > min ? clamp(((safeValue - min) / (max - min)) * 100, 0, 100) : 0;
+    const safeValue = Number.isFinite(currentValue) ? clampNumber(currentValue, min, max) : min;
+    const percent = max > min ? clampNumber(((safeValue - min) / (max - min)) * 100, 0, 100) : 0;
     const formattedValue = formatValue ? formatValue(safeValue) : String(safeValue);
     // Keep the 16px thumb center bounded within [8px, calc(100% - 8px)] so the
     // thumb never clips outside overflow-hidden containers at 0% or 100%.

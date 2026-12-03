@@ -191,9 +191,10 @@ async fn live_coverage_mapping_recovers_existing_claims_without_inventing_missin
         cases.push((recorded["fixture"].clone(), expected));
     }
     for (index, (fixture, expected)) in cases.into_iter().enumerate() {
-        let result =
-            crate::features::learning::content_verification::live_mapping_fixture(&model, &fixture)
-                .await?;
+        let result = crate::features::learning::content_verification::live_fidelity_fixture(
+            &model, &fixture,
+        )
+        .await?;
         std::fs::write(
             directory.join(format!("mapping-{index}.json")),
             serde_json::to_vec_pretty(&result)?,
@@ -965,14 +966,9 @@ async fn live_enqueue_saved_lesson_for_native_resume() -> Result<()> {
         Status::Failed | Status::Interrupted | Status::Cancelled
     ));
     assert!(
-        !repo
-            .jobs(&old.program_id)
-            .await?
-            .iter()
-            .any(|job| {
-                job.status == Status::Running
-                    || (job.kind == old.kind && job.status == Status::Pending)
-            }),
+        !repo.jobs(&old.program_id).await?.iter().any(|job| {
+            job.status == Status::Running || (job.kind == old.kind && job.status == Status::Pending)
+        }),
         "Another job is active"
     );
     let program = LearningRepository::new(db.clone())

@@ -11,6 +11,7 @@ import { ChevronDown, ChevronRight, Folder } from 'lucide-react';
 import { FileBrowserSkeleton } from '@/components/Skeleton';
 import { useLibraryDocumentsQuery } from '@/features/files/hooks/useLibraryDocumentsQuery';
 import { useFileBrowserStore } from '@/features/files/stores/fileBrowserStore';
+import { isContentAddressedImportPath, normalizeSlashPath } from '@/shared/sources/libraryPaths';
 import { type DocumentMetadata } from '@/types/fileBrowser';
 
 import { CorpusRow, ROW_HEIGHT } from './CorpusRow';
@@ -48,7 +49,7 @@ const makeFolder = (path: string, name: string): FolderNode => ({
 });
 
 const directorySegments = (doc: DocumentMetadata): string[] => {
-  const segments = doc.filePath.replace(/\\/g, '/').split('/').filter(Boolean);
+  const segments = normalizeSlashPath(doc.filePath).split('/').filter(Boolean);
   return segments.slice(0, -1);
 };
 
@@ -58,8 +59,7 @@ const documentGroup = (doc: DocumentMetadata): { path: string; name: string } | 
 
   // ContentAddressedStorage keeps imports at .lattice/files/{sha256}/{filename}.
   // Recognize that layout specifically; hash-named user folders are still folders.
-  const path = doc.filePath.replace(/\\/g, '/');
-  if (/(?:^|\/)\.lattice\/files\/[a-f0-9]{64}\/[^/]+$/i.test(path)) {
+  if (isContentAddressedImportPath(doc.filePath)) {
     return { path: '\0imports', name: 'Imported files' };
   }
   return null;

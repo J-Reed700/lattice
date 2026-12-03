@@ -1018,7 +1018,7 @@ test('creates a space in Settings and opens it in Chat', async ({ page }) => {
   const name = page.getByRole('textbox', { name: 'Space name', exact: true });
   await name.fill('Research');
   await name.press('Enter');
-  await expect(page.getByText('Could not update space', { exact: true })).toBeVisible();
+  await expect(page.getByText("Couldn't create space", { exact: true })).toBeVisible();
   await expect(name).toHaveValue('Research');
   await expect(page.getByRole('button', { name: 'Open Research in Chat', exact: true })).toHaveCount(0);
 

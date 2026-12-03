@@ -108,11 +108,11 @@ async fn load_in(
 
 fn round_label(round: LearningInterviewRoundKind) -> &'static str {
     match round {
-        LearningInterviewRoundKind::TechnicalDeepDive => "Technical deep-dive",
-        LearningInterviewRoundKind::SystemDesign => "System design",
+        LearningInterviewRoundKind::TechnicalDeepDive => "Core knowledge deep-dive",
+        LearningInterviewRoundKind::SystemDesign => "Design or plan",
         LearningInterviewRoundKind::Behavioral => "Behavioral",
-        LearningInterviewRoundKind::DebuggingAndCode => "Debugging and code",
-        LearningInterviewRoundKind::FullLoop => "Interview",
+        LearningInterviewRoundKind::DebuggingAndCode => "Troubleshooting walkthrough",
+        LearningInterviewRoundKind::FullLoop => "Full interview loop",
     }
 }
 
@@ -205,35 +205,32 @@ fn card(
             .get(&citation.version_id)
             .cloned()
             .unwrap_or_else(|| ("Interview research".into(), None));
-        citations.push(StudySourceDto {
-            chunk_id: citation.version_id.clone(),
-            document_id: String::new(),
-            file_name: title,
-            file_path: String::new(),
-            excerpt: citation.quote.clone(),
+        citations.push(StudySourceDto::cited(
+            citation.version_id.clone(),
+            String::new(),
+            title,
+            String::new(),
+            citation.quote.clone(),
             url,
-            citation_id: (citations.len() + 1) as u32,
-            support: lattice_core::application::contracts::replies::SupportDto::cites([citation
-                .quote
-                .as_str()]),
-        });
+            None,
+        ));
     }
+    StudySourceDto::number_all(&mut citations);
     let source = citations.first().cloned().unwrap_or_else(|| {
         let excerpt = guide
             .map(|guide| guide.standard.reference_answer.clone())
             .unwrap_or_else(|| question.company_rationale.clone());
-        StudySourceDto {
-            chunk_id: question.id.clone(),
-            document_id: String::new(),
-            file_name: format!("Answer guide · {}", material.title),
-            file_path: String::new(),
-            support: lattice_core::application::contracts::replies::SupportDto::cites([
-                excerpt.as_str()
-            ]),
+        let mut fallback = StudySourceDto::cited(
+            question.id.clone(),
+            String::new(),
+            format!("Answer guide · {}", material.title),
+            String::new(),
             excerpt,
-            url: None,
-            citation_id: 1,
-        }
+            None,
+            None,
+        );
+        StudySourceDto::number_all(std::slice::from_mut(&mut fallback));
+        fallback
     });
     StudyCardDto {
         id: uuid::Uuid::new_v4().to_string(),
@@ -443,7 +440,7 @@ mod tests {
             && card.format == StudyCardFormat::QuestionAnswer
             && card.options.is_empty()));
         assert_eq!(technical.answer, "- Bounded queues\n- Producer signalling");
-        assert_eq!(technical.topic, "Technical deep-dive");
+        assert_eq!(technical.topic, "Core knowledge deep-dive");
         assert!(technical
             .explanation
             .contains("**A strong answer**\n\nBound the queues"));

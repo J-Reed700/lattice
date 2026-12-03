@@ -179,8 +179,10 @@ async fn run_lesson_quiz_job(run: &Run, database: &Database, job_id: &str) -> Re
         QuizJobStep::Run => {}
     }
     let model = run.model.clone();
+    let edits = crate::features::learning::edits::content_edits(database)?;
     let worker = quiz_bank_jobs::QuizBankWorker {
         database: database.clone(),
+        edits,
         load_llm: Arc::new(move || {
             let llm: Arc<dyn LLMPort> = model.clone();
             Box::pin(async move { Ok(pinned_for_test(llm)) })

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { FileText } from 'lucide-react';
 
 import '@/features/reading/components/reading.css';
-import type { RelationDto } from '@/lib/bindings';
+import type { Relation } from '@/lib/bindings';
 
 import { citationAccessibleName, relationLabel } from './relation';
 
@@ -11,7 +11,7 @@ export interface CitationCardProps {
   number: number;
   title: string;
   site?: string | null;
-  relation?: RelationDto | null;
+  relation?: Relation | null;
   /** The cited sentences, in the order they stand in the source. */
   excerpts: readonly string[];
   /** The saved passage, shown clamped when there are no excerpts. */

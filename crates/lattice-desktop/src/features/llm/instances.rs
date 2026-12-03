@@ -38,11 +38,8 @@ pub(crate) type LaunchProfile = Option<LocalServerOptions>;
 /// baked into the client, so its client is distinct over the same server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Tuning {
-    /// Settings' sampling and output ceiling: chat, learning and maintenance.
+    /// Settings' sampling and output ceiling: chat, utility, learning and maintenance.
     Standard,
-    /// Settings' sampling and output ceiling; callers tighten `max_output_tokens`
-    /// per request when they want a smaller reservation.
-    Utility,
     /// The router's own temperature and output ceiling.
     Router,
 }
@@ -51,7 +48,7 @@ impl Tuning {
     pub(crate) fn generation(self, settings: &LLMSettingsDto) -> GenerationConfig {
         let standard = GenerationConfig::from_settings(settings);
         match self {
-            Self::Standard | Self::Utility => standard,
+            Self::Standard => standard,
             Self::Router => GenerationConfig {
                 temperature: settings.router.temperature,
                 max_tokens: settings.router.max_tokens as usize,

@@ -55,6 +55,9 @@ pub(crate) use completion::parse_completion;
 pub(crate) use completion::parse_completion_with_budget;
 pub(crate) use messages::chat_messages;
 
+/// Keys under which llama.cpp / OpenAI-compatible servers emit reasoning text.
+pub(super) const REASONING_KEYS: [&str; 2] = ["reasoning_content", "reasoning"];
+
 /// How long a bundled server may go silent once it has started answering.
 const SIDECAR_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -238,24 +241,25 @@ impl LlamaCppLlm {
             AppError::InvalidConfig("The llama.cpp server did not list the selected model".into())
         })?;
         // A model list alone does not prove that the generation route works.
+        const PROBE_MAX_TOKENS: u32 = 2048;
         let response = client
             .post(format!("{base_url}/chat/completions"))
             .timeout(probe_timeout)
             .json(
                 &json!({"model": model, "messages":[{"role":"user","content":"Reply with OK."}],
-                "max_tokens": 2048, "stream": false}),
+                "max_tokens": PROBE_MAX_TOKENS, "stream": false}),
             )
             .send()
             .await
             .map_err(network_error)?;
         let response = check_status(response).await?;
-        let probe_budget = ResponseBudget::for_tokens(2048);
+        let probe_budget = ResponseBudget::for_tokens(PROBE_MAX_TOKENS);
         let value = read_bounded_json(
             response,
             probe_budget.max_whole_bytes,
-            || AppError::InvalidState("llama.cpp response exceeds output budget size limit".into()),
+            || probe_budget.over_whole_bytes("llama.cpp"),
             network_error,
-            |_| AppError::Network("llama.cpp returned invalid JSON".into()),
+            |_| AppError::InvalidState("llama.cpp returned invalid JSON".into()),
         )
         .await?;
         parse_completion_with_budget(value, probe_budget.max_tool_calls)?;
@@ -291,19 +295,16 @@ impl LlamaCppLlm {
     /// Requests are sized to the window the scheduler was, so a remote
     /// server's own window replaces the configured one.
     pub(crate) async fn schedule(mut self, schedulers: &SchedulerRegistry) -> Arc<dyn LLMPort> {
-        use crate::features::llm::scheduler::{
-            llama_server_capacity, BackendCapacity, ScheduledLlm,
-        };
+        use crate::features::llm::scheduler::{llama_server_props, BackendCapacity, ScheduledLlm};
         use crate::infrastructure::llama_server::ServerTokenizer;
         let (scheduler, is_llama_server) = match &self.process {
             Some(process) => {
                 let scheduler = process
                     .scheduler(|| async {
                         let window = self.config.context_window;
-                        let slots = match llama_server_capacity(&self.client, self.server_root())
-                            .await
+                        let slots = match llama_server_props(&self.client, self.server_root()).await
                         {
-                            Some((slots, _)) => slots,
+                            Some(props) => props.slots,
                             None => {
                                 tracing::warn!(
                                     "llama-server did not report its slots; scheduling one request at a time"
@@ -321,11 +322,11 @@ impl LlamaCppLlm {
                 (scheduler, true)
             }
             None => {
-                let (scheduler, is_llama_server, supports_thinking) = schedulers
+                let remote = schedulers
                     .remote_llama_cpp(&self.client, self.server_root(), self.config.context_window)
                     .await;
-                self.config.supports_thinking = supports_thinking;
-                (scheduler, is_llama_server)
+                self.config.supports_thinking = remote.supports_thinking;
+                (remote.scheduler, remote.is_llama_server)
             }
         };
         if let Some(window) = scheduler.capacity().shared_window {
@@ -499,18 +500,22 @@ async fn server_status(
     }
     let status = response.status();
     let path = response.url().path().to_owned();
-    let retry_after = response
-        .headers()
-        .get(reqwest::header::RETRY_AFTER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok())
-        .map(Duration::from_secs);
+    let retry_after = crate::features::llm::resend::retry_after(response.headers());
     let mut bytes = Vec::new();
-    while let Ok(Some(chunk)) = response.chunk().await {
-        if bytes.len() + chunk.len() > ERROR_BODY_BYTES {
-            break;
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if bytes.len().saturating_add(chunk.len()) > ERROR_BODY_BYTES {
+                    break;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(error) => {
+                tracing::debug!(%status, %path, %error, "Failed reading llama.cpp error body");
+                break;
+            }
         }
-        bytes.extend_from_slice(&chunk);
     }
     let body = serde_json::from_slice::<Value>(&bytes).ok();
     Err(streaming::ServerFailure::http(

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
+import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import { INDEXED_FOLDERS_QUERY_KEY } from '@/features/files/hooks/useIndexedFoldersQuery';
 import { LIBRARY_DOCUMENTS_QUERY_KEY } from '@/features/files/hooks/useLibraryDocumentsQuery';
 
@@ -17,7 +18,7 @@ export function useAddToLibrary() {
       if (!result.ok) return;
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: LIBRARY_DOCUMENTS_QUERY_KEY }),
-        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+        queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
         queryClient.invalidateQueries({ queryKey: ['spaces', 'documents'] }),
       ]);
     },
@@ -29,7 +30,7 @@ export function useAddToLibrary() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: INDEXED_FOLDERS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: LIBRARY_DOCUMENTS_QUERY_KEY }),
-        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+        queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
         queryClient.invalidateQueries({ queryKey: ['spaces', 'documents'] }),
       ]);
     },

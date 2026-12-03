@@ -20,10 +20,10 @@ import { getErrorMessage } from '@/lib/errorUtils';
 
 export const INTERVIEW_ROUND_LABELS: Record<LearningInterviewRoundKind, string> = {
   full_loop: "Full interview loop",
-  technical_deep_dive: "Technical deep-dive",
-  system_design: "System design & architecture",
-  behavioral: "Behavioral & engineering culture",
-  debugging_and_code: "Debugging & code walkthrough",
+  technical_deep_dive: "Core knowledge deep-dive",
+  system_design: "Design or plan",
+  behavioral: "Behavioral",
+  debugging_and_code: "Troubleshooting walkthrough",
 };
 
 export const roundOptions: { value: LearningInterviewRoundKind; label: string }[] = (
@@ -53,7 +53,7 @@ const kinds: {
   {
     id: "interview",
     label: "Interview",
-    description: "Practice a role-based technical conversation.",
+    description: "Practice a role-based conversation.",
   },
   {
     id: "conversation",
@@ -63,7 +63,7 @@ const kinds: {
   {
     id: "writing_revision",
     label: "Writing revision",
-    description: "Revise a piece of technical writing.",
+    description: "Revise a piece of domain writing.",
   },
 ];
 
@@ -297,7 +297,7 @@ export function ActivityComposer({
                   aria-label="Target role"
                   value={targetRole}
                   onChange={(event) => setTargetRole(event.target.value)}
-                  placeholder="e.g., Senior Backend Engineer"
+                  placeholder="e.g., Senior Specialist or Team Lead"
                   maxLength={160}
                   className="mt-1.5 w-full min-w-0 rounded-lg border border-border-default bg-surface px-3 py-2 text-sm text-text-primary placeholder:text-text-muted"
                 />
@@ -328,7 +328,7 @@ export function ActivityComposer({
                 aria-label="Job description or company notes"
                 value={companyContext}
                 onChange={(event) => setCompanyContext(event.target.value)}
-                placeholder="Paste the job description, tech stack, product domain, or specific areas you want the interviewer to probe…"
+                placeholder="Paste the job description, domain context, or specific areas you want the interviewer to probe…"
                 maxLength={LEARNER_TEXT_MAX_CHARS}
                 rows={3}
                 className="mt-1.5 w-full rounded-lg border border-border-default bg-surface px-3 py-2 text-sm leading-6 text-text-primary placeholder:text-text-muted outline-hidden focus:border-accent"

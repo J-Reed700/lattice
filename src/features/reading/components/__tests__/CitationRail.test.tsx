@@ -3,14 +3,14 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui';
 import { CitationRail, type CitationRailProps } from '@/features/reading/components/CitationRail';
-import type { AnchorDto } from '@/lib/bindings';
+import type { QuoteDto } from '@/lib/bindings';
 import type { SourceWithMetadata } from '@/types/conversation';
 
 const TEXT = ['# The Quillet Guide', 'Intro words.', '## Brewing', 'Water boils. Tea is hot and sweet.', '## Storage', 'Keep leaves dry.'].join(
   '\n\n',
 );
 
-function anchor(exact: string, base = 0): AnchorDto {
+function anchor(exact: string, base = 0): QuoteDto {
   const at = TEXT.indexOf(exact);
   const bytes = (index: number) => new TextEncoder().encode(TEXT.slice(0, index)).length;
   return { exact, span: { start: base + bytes(at), end: base + bytes(at + exact.length) } };

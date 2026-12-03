@@ -1,20 +1,9 @@
 //! Markdown heading checks and empty-heading cleanup around section cuts.
 
+use crate::lessons::generation::lesson_rules::is_check_reveal;
+use lattice_core::shared::text::heading_level;
 use lattice_core::shared::text::segmentation::code_fences;
 use std::collections::HashMap;
-
-const REVEAL_HEADING: &str = "### check your thinking";
-
-/// ATX heading level (`1..=6`) when `line` opens a Markdown heading.
-pub(in crate::lessons::content_verification) fn heading_level(line: &str) -> Option<usize> {
-    let trimmed = line.trim_start();
-    let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
-    ((1..=6).contains(&hashes) && trimmed.as_bytes().get(hashes) == Some(&b' ')).then_some(hashes)
-}
-
-fn is_reveal_heading(line: &str) -> bool {
-    line.trim().eq_ignore_ascii_case(REVEAL_HEADING)
-}
 
 fn split_marked_lines(text: &str) -> Vec<(&str, bool)> {
     let fences = code_fences(text);
@@ -42,7 +31,7 @@ fn empty_heading_drops(lines: &[(&str, bool)], preserve: &HashMap<&str, usize>) 
             if drop.get(index).copied().unwrap_or(false)
                 || kept_empty.get(index).copied().unwrap_or(false)
                 || fenced
-                || is_reveal_heading(line)
+                || is_check_reveal(line)
             {
                 continue;
             }
@@ -182,7 +171,7 @@ pub(in crate::lessons::content_verification) fn gap_headings(
             && offset < span_end
             && line_end > span_start
             && heading_level(line).is_some()
-            && !is_reveal_heading(line)
+            && !is_check_reveal(line)
         {
             found.push(line.trim().to_owned());
         }

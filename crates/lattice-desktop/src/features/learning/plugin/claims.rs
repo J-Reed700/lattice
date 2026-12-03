@@ -68,6 +68,8 @@ pub struct ResolveLearningClaimsRequestDto {
 pub struct ResolveLearningClaimResultDto {
     /// The review's revision after the action: send it with the next one.
     pub revision: i64,
+    /// Query invalidation keys reported by `ContentEdits` (`learning.claims`, etc.).
+    pub affected: Vec<String>,
 }
 
 /// The teaching notes whose sentences the user takes out of a published
@@ -91,6 +93,8 @@ pub struct RemoveLearningTeachingSentencesResultDto {
     /// The claims the removal ended, in the order it ended them: send them to
     /// `resolve_learning_claims` with `undo` and `revision` to take it back.
     pub claim_ids: Vec<String>,
+    /// Query invalidation keys reported by `ContentEdits`.
+    pub affected: Vec<String>,
 }
 
 /// Evidence the user attaches, and the claims it is checked for (UI design
@@ -170,6 +174,7 @@ fn claim_ledger(container: &Container) -> Arc<dyn ClaimReviewStore> {
 
 async fn claim_reviews(container: &Container) -> Result<ClaimReviewService, ApiError> {
     Ok(ClaimReviewService::new(container.database().clone())
+        .with_edits(Arc::clone(container.content_edits()))
         .with_checker_model(container.learning_checker_name().await?))
 }
 
@@ -196,16 +201,19 @@ pub async fn resolve_learning_claim(
         &claim_ledger(&container).load(&request.lesson_id).await?,
         &request.program_id,
     )?;
-    let revision = claim_reviews(&container)
+    let outcome = claim_reviews(&container)
         .await?
-        .resolve(
+        .resolve_outcome(
             &request.lesson_id,
             &request.claim_id,
             request.action,
             request.expected_revision,
         )
         .await?;
-    Ok(ResolveLearningClaimResultDto { revision })
+    Ok(ResolveLearningClaimResultDto {
+        revision: outcome.revision,
+        affected: outcome.affected,
+    })
 }
 
 /// Applies one action to every claim in the request, all or nothing.
@@ -219,16 +227,19 @@ pub async fn resolve_learning_claims(
         &claim_ledger(&container).load(&request.lesson_id).await?,
         &request.program_id,
     )?;
-    let revision = claim_reviews(&container)
+    let outcome = claim_reviews(&container)
         .await?
-        .resolve_many(
+        .resolve_many_outcome(
             &request.lesson_id,
             &request.claim_ids,
             request.action,
             request.expected_revision,
         )
         .await?;
-    Ok(ResolveLearningClaimResultDto { revision })
+    Ok(ResolveLearningClaimResultDto {
+        revision: outcome.revision,
+        affected: outcome.affected,
+    })
 }
 
 /// Takes the sentence of every chosen teaching note out of its section, all
@@ -254,6 +265,7 @@ pub async fn remove_learning_teaching_sentences(
     Ok(RemoveLearningTeachingSentencesResultDto {
         revision: removed.revision,
         claim_ids: removed.claim_ids,
+        affected: removed.affected,
     })
 }
 
@@ -302,7 +314,7 @@ pub async fn attach_learning_claim_evidence(
     let progress = move |stage: ClaimAttachProgressDto| {
         let _ = on_progress.send(stage);
     };
-    let report = attach::attach_to(
+    let report = attach::attach_to_with_edits(
         &AttachDeps {
             database: container.database(),
             store: store.as_ref(),
@@ -321,6 +333,7 @@ pub async fn attach_learning_claim_evidence(
             evidence: request.evidence.into(),
         },
         Others::Only(&scoped),
+        Arc::clone(container.content_edits()),
         &progress,
     )
     .await?;

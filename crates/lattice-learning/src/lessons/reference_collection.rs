@@ -329,12 +329,51 @@ impl<'a> ReferenceCollection<'a> {
     }
 
     /// This collection again over `sources`: a course's brought up to date
-    /// first (research may have saved references to it), any other rebuilt
-    /// from `sources`.
+    /// first (research may have saved references to it); an initialized
+    /// in-memory collection indexes only newly added sources when `sources`
+    /// is purely additive, otherwise rebuilds cleanly.
     pub(crate) async fn reopen(&self, sources: &[LearningSourceDto]) -> Result<Self> {
         match &self.index {
             Index::Course { course, .. } => Self::current(Some(*course), sources).await,
-            Index::Memory(_) => Self::lexical(sources),
+            Index::Memory(cell) => {
+                let Some(store) = cell.get() else {
+                    return Self::lexical(sources);
+                };
+                let next_by_id: std::collections::HashMap<&str, &str> = sources
+                    .iter()
+                    .map(|source| (source.id.as_str(), source.excerpt.as_str()))
+                    .collect();
+                let additive = self.sources.iter().all(|old| {
+                    next_by_id
+                        .get(old.id.as_str())
+                        .is_some_and(|excerpt| *excerpt == old.excerpt.as_str())
+                });
+                if !additive {
+                    return Self::lexical(sources);
+                }
+                let existing: HashSet<&str> = self
+                    .sources
+                    .iter()
+                    .map(|source| source.id.as_str())
+                    .collect();
+                for source in sources {
+                    if !existing.contains(source.id.as_str()) {
+                        let hash = lattice_core::shared::hash::sha256_hex(&source.excerpt);
+                        crate::references::course_index::write_version(
+                            store,
+                            &source.id,
+                            &hash,
+                            &source.excerpt,
+                        )
+                        .await?;
+                    }
+                }
+                let reused = tokio::sync::OnceCell::new_with(Some(Arc::clone(store)));
+                Ok(Self {
+                    sources: sources.to_vec(),
+                    index: Index::Memory(reused),
+                })
+            }
         }
     }
 
@@ -677,7 +716,7 @@ mod subject;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub(crate) use snapshots::{snapshot_passages, snapshot_room};
-pub(crate) use subject::{content_query, shared_terms};
+pub(crate) use subject::{best_quotation, content_query, shared_terms};
 
 #[cfg(test)]
 pub(crate) mod tests;

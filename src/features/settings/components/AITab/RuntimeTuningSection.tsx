@@ -3,7 +3,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import { SettingsRow, SettingsSection, Switch } from '@/components/ui';
 import type { LLMSettings as ApiLLMSettings } from '@/types/api/settings';
 
-import { SWITCH_CLASS, clamp } from './shared';
+import { SWITCH_CLASS } from './shared';
 import { RangeStepperControl, SettingsNumberField } from '../SettingControls';
 
 /** The model-runtime values a field may hold while it is being edited. */
@@ -47,7 +47,7 @@ export function RuntimeTuningSection({
           onDraftChange={(next) =>
             setRuntimeDraft((previous) => ({ ...previous, temperature: next }))
           }
-          onCommit={(next) => void saveLlmUpdates({ temperature: clamp(next, 0, 2) })}
+          onCommit={(next) => void saveLlmUpdates({ temperature: next })}
         />
       </SettingsRow>
 
@@ -62,7 +62,7 @@ export function RuntimeTuningSection({
           onDraftChange={(next) =>
             setRuntimeDraft((previous) => ({ ...previous, topP: next }))
           }
-          onCommit={(next) => void saveLlmUpdates({ topP: clamp(next, 0, 1) })}
+          onCommit={(next) => void saveLlmUpdates({ topP: next })}
         />
       </SettingsRow>
 
@@ -74,9 +74,9 @@ export function RuntimeTuningSection({
           integer
           value={runtimeDraft.topK}
           onDraftChange={(next) =>
-            setRuntimeDraft((previous) => ({ ...previous, topK: Math.round(next) }))
+            setRuntimeDraft((previous) => ({ ...previous, topK: next }))
           }
-          onCommit={(next) => void saveLlmUpdates({ topK: Math.round(Math.max(0, next)) })}
+          onCommit={(next) => void saveLlmUpdates({ topK: next })}
         />
       </SettingsRow>
 
@@ -85,14 +85,13 @@ export function RuntimeTuningSection({
           id="tuning-repeat-penalty"
           label="Repeat penalty"
           min={0.05}
-          max={2}
           sliderMax={2}
           step={0.05}
           value={runtimeDraft.repeatPenalty}
           onDraftChange={(next) =>
             setRuntimeDraft((previous) => ({ ...previous, repeatPenalty: next }))
           }
-          onCommit={(next) => void saveLlmUpdates({ repeatPenalty: Math.max(0.05, next) })}
+          onCommit={(next) => void saveLlmUpdates({ repeatPenalty: next })}
         />
       </SettingsRow>
 
@@ -111,7 +110,7 @@ export function RuntimeTuningSection({
           onDraftChange={(next) =>
             setRuntimeDraft((previous) => ({ ...previous, presencePenalty: next }))
           }
-          onCommit={(next) => void saveLlmUpdates({ presencePenalty: clamp(next, -2, 2) })}
+          onCommit={(next) => void saveLlmUpdates({ presencePenalty: next })}
         />
       </SettingsRow>
 
@@ -129,12 +128,10 @@ export function RuntimeTuningSection({
           inputClassName="w-16"
           value={runtimeDraft.maxTokens}
           onDraftChange={(next) =>
-            setRuntimeDraft((previous) => ({ ...previous, maxTokens: Math.round(next) }))
+            setRuntimeDraft((previous) => ({ ...previous, maxTokens: next }))
           }
           onCommit={(next) =>
-            void saveLlmUpdates({
-              maxTokens: Math.round(clamp(next, 1, runtimeDraft.contextWindow)),
-            })
+            void saveLlmUpdates({ maxTokens: next })
           }
         />
       </SettingsRow>
@@ -152,10 +149,10 @@ export function RuntimeTuningSection({
           suffix="s"
           value={runtimeDraft.timeoutSeconds}
           onDraftChange={(next) =>
-            setRuntimeDraft((previous) => ({ ...previous, timeoutSeconds: Math.round(next) }))
+            setRuntimeDraft((previous) => ({ ...previous, timeoutSeconds: next }))
           }
           onCommit={(next) =>
-            void saveLlmUpdates({ timeoutSeconds: Math.round(Math.max(1, next)) })
+            void saveLlmUpdates({ timeoutSeconds: next })
           }
         />
       </SettingsRow>

@@ -80,17 +80,7 @@ impl WriteTurns {
         let asked = Instant::now();
         let lane_permit = self.acquire_with_report(&self.lane, at, asked).await?;
         let queue_permit = self.acquire_with_report(&self.queue, at, asked).await?;
-        let holder = Holder {
-            at,
-            since: Instant::now(),
-        };
-        *self.holder.lock().unwrap_or_else(PoisonError::into_inner) = Some(holder);
-        Ok(WriteTurn {
-            _permit: queue_permit,
-            _lane_permit: Some(lane_permit),
-            turns: Arc::clone(self),
-            holder,
-        })
+        Ok(self.finish_take(at, queue_permit, Some(lane_permit)))
     }
 
     /// Skips the standard lane queue so an interactive user action waits only
@@ -101,17 +91,26 @@ impl WriteTurns {
     ) -> Result<WriteTurn, PersistenceError> {
         let asked = Instant::now();
         let queue_permit = self.acquire_with_report(&self.queue, at, asked).await?;
+        Ok(self.finish_take(at, queue_permit, None))
+    }
+
+    fn finish_take(
+        self: &Arc<Self>,
+        at: &'static Location<'static>,
+        queue_permit: OwnedSemaphorePermit,
+        lane_permit: Option<OwnedSemaphorePermit>,
+    ) -> WriteTurn {
         let holder = Holder {
             at,
             since: Instant::now(),
         };
         *self.holder.lock().unwrap_or_else(PoisonError::into_inner) = Some(holder);
-        Ok(WriteTurn {
+        WriteTurn {
             _permit: queue_permit,
-            _lane_permit: None,
+            _lane_permit: lane_permit,
             turns: Arc::clone(self),
             holder,
-        })
+        }
     }
 
     /// Ends every writer still waiting with `Closed`. The unit holding the

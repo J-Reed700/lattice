@@ -7,7 +7,7 @@
 use crate::review_findings::FindingSite;
 use lattice_core::shared::text::same_text::{fold, long_enough_quote};
 use lattice_core::shared::text::segmentation::code_fences;
-use lattice_core::shared::text::{item_marker_end, sentences};
+use lattice_core::shared::text::{is_heading, is_rule, item_marker_end, sentences};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -51,16 +51,15 @@ fn has_prose_letter(sentence: &str) -> bool {
     rest.chars().any(char::is_alphabetic)
 }
 
-fn is_item(line: &str) -> bool {
-    if let Some(rest) = line.strip_prefix(['-', '*', '+']) {
-        return rest.starts_with(char::is_whitespace);
-    }
-    let digits = line.chars().take_while(char::is_ascii_digit).count();
-    digits > 0
-        && line
-            .get(digits..)
-            .and_then(|rest| rest.strip_prefix(['.', ')']))
-            .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+/// One classified Markdown line for block-walking in `paragraphs` and
+/// `consecutive_repeats`, sharing the core heading, rule, and list-item rules.
+enum Block<'a> {
+    Blank,
+    FenceBody,
+    FenceOpen,
+    Break,
+    Item { indent: usize, content: &'a str },
+    Prose { line: &'a str, indent: usize },
 }
 
 /// How far `line` is indented; a tab counts as four.
@@ -71,62 +70,100 @@ fn indent(line: &str) -> usize {
         .sum()
 }
 
-/// The paragraphs of `text`: its lines outside code fences, headings, table
-/// rows and list items. An item holds the lines indented deeper than its
-/// marker, fences and blank lines among them, and an unindented line that
-/// follows its text directly; the list ends at the first other line.
-fn paragraphs(text: &str) -> Vec<String> {
+fn block_lines(text: &str) -> Vec<Block<'_>> {
     let fences = code_fences(text);
-    let mut found = Vec::new();
-    let mut current = String::new();
-    let mut item: Option<usize> = None;
-    let mut lazy = false;
+    let mut lines = Vec::new();
     let mut offset = 0;
     for raw in text.split_inclusive('\n') {
         let start = offset;
         offset += raw.len();
-        let (line, at) = (raw.trim(), indent(raw));
         let fence = fences.iter().find(|fence| fence.whole().contains(&start));
         if fence.is_some_and(|fence| fence.opening.start != start) {
+            lines.push(Block::FenceBody);
             continue;
         }
-        let opens_fence = fence.is_some();
+        if fence.is_some() {
+            lines.push(Block::FenceOpen);
+            continue;
+        }
+        let line = raw.trim();
         if line.is_empty() {
-            if !current.is_empty() {
-                found.push(std::mem::take(&mut current));
-            }
-            lazy = false;
+            lines.push(Block::Blank);
             continue;
         }
-        let structural = line.starts_with(['#', '|']) || opens_fence;
-        if let Some(marker) = item {
-            if at > marker {
-                lazy = !opens_fence && !ends_terminal_sentence(line);
-                continue;
+        if is_heading(line) || is_rule(line) || line.starts_with(['|', '>']) {
+            lines.push(Block::Break);
+            continue;
+        }
+        if let Some(marker_end) = item_marker_end(raw) {
+            lines.push(Block::Item {
+                indent: indent(raw),
+                content: raw.get(marker_end..).unwrap_or_default().trim(),
+            });
+            continue;
+        }
+        lines.push(Block::Prose {
+            line,
+            indent: indent(raw),
+        });
+    }
+    lines
+}
+
+/// The paragraphs of `text`: its lines outside code fences, headings, rules,
+/// blockquotes, table rows and list items. An item holds the lines indented
+/// deeper than its marker, fences and blank lines among them, and an unindented
+/// line that follows its text directly; the list ends at the first other line.
+fn paragraphs(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut current = String::new();
+    let mut item: Option<usize> = None;
+    let mut lazy = false;
+    for block in block_lines(text) {
+        match block {
+            Block::FenceBody => continue,
+            Block::Blank => {
+                if !current.is_empty() {
+                    found.push(std::mem::take(&mut current));
+                }
+                lazy = false;
             }
-            if is_item(line) && !opens_fence {
+            Block::FenceOpen | Block::Break => {
+                if !current.is_empty() {
+                    found.push(std::mem::take(&mut current));
+                }
+                item = None;
+                lazy = false;
+            }
+            Block::Item {
+                indent: at,
+                content,
+            } => {
+                if item.is_some_and(|marker| at > marker) {
+                    lazy = !ends_terminal_sentence(content);
+                    continue;
+                }
+                if !current.is_empty() {
+                    found.push(std::mem::take(&mut current));
+                }
                 item = Some(at);
-                lazy = !ends_terminal_sentence(line);
-                continue;
+                lazy = !ends_terminal_sentence(content);
             }
-            if lazy && !structural {
-                continue;
+            Block::Prose { line, indent: at } => {
+                if let Some(marker) = item {
+                    if at > marker {
+                        lazy = !ends_terminal_sentence(line);
+                        continue;
+                    }
+                    if lazy {
+                        continue;
+                    }
+                    item = None;
+                    lazy = false;
+                }
+                current.push_str(line);
+                current.push('\n');
             }
-            item = None;
-            lazy = false;
-        }
-        if !current.is_empty() && (structural || is_item(line)) {
-            found.push(std::mem::take(&mut current));
-        }
-        if opens_fence {
-            continue;
-        }
-        if is_item(line) {
-            item = Some(at);
-            lazy = !ends_terminal_sentence(line);
-        } else if !structural {
-            current.push_str(line);
-            current.push('\n');
         }
     }
     if !current.is_empty() {
@@ -157,15 +194,6 @@ pub(crate) fn comparable(text: &str) -> Vec<String> {
         );
     }
     found
-}
-
-fn is_horizontal_rule(line: &str) -> bool {
-    let mut marks = line.chars().filter(|c| !c.is_whitespace());
-    let Some(first) = marks.next().filter(|c| matches!(c, '-' | '*' | '_' | '=')) else {
-        return false;
-    };
-    let rest: Vec<_> = marks.collect();
-    rest.len() >= 2 && rest.iter().all(|&c| c == first)
 }
 
 fn is_bold_label_only(unit: &str) -> bool {
@@ -260,15 +288,7 @@ fn classify_consecutive(prev: &str, next: &str) -> Option<ConsecutiveRepeat> {
         }
         if !multiple {
             if let Some((left, right)) = diff {
-                let code_or_protocol_token = |word: &str| {
-                    word.bytes().any(|b| {
-                        b.is_ascii_digit() || matches!(b, b'/' | b'.' | b':' | b'-' | b'_')
-                    })
-                };
-                if prev_words.len() >= 13
-                    || code_or_protocol_token(left)
-                    || code_or_protocol_token(right)
-                {
+                if prev_words.len() >= 13 || is_code_token(left) || is_code_token(right) {
                     return Some(ConsecutiveRepeat {
                         first: prev.to_owned(),
                         second: next.to_owned(),
@@ -299,26 +319,27 @@ fn classify_consecutive(prev: &str, next: &str) -> Option<ConsecutiveRepeat> {
     None
 }
 
-fn has_contiguous_clause_overlap(prev_words: &[String], next_words: &[String]) -> bool {
-    const CONTRAST_OPENERS: &[&str] = &[
-        "when",
-        "if",
-        "while",
-        "where",
-        "whereas",
-        "although",
-        "however",
-        "instead",
-        "otherwise",
-        "unless",
-    ];
-    if prev_words
+const CONTRAST_OPENERS: &[&str] = &[
+    "when",
+    "if",
+    "while",
+    "where",
+    "whereas",
+    "although",
+    "however",
+    "instead",
+    "otherwise",
+    "unless",
+];
+
+fn starts_with_contrast(words: &[String]) -> bool {
+    words
         .first()
         .is_some_and(|w| CONTRAST_OPENERS.contains(&w.as_str()))
-        || next_words
-            .first()
-            .is_some_and(|w| CONTRAST_OPENERS.contains(&w.as_str()))
-    {
+}
+
+fn has_contiguous_clause_overlap(prev_words: &[String], next_words: &[String]) -> bool {
+    if starts_with_contrast(prev_words) || starts_with_contrast(next_words) {
         return false;
     }
     let aligned_diffs = prev_words
@@ -358,11 +379,7 @@ fn ends_terminal_sentence(line: &str) -> bool {
 }
 
 fn high_similarity_prefix_stutter(prev_words: &[String], next_words: &[String]) -> bool {
-    const CONTRAST_OPENERS: &[&str] = &["when", "if", "while", "where", "whereas", "although"];
-    if prev_words
-        .first()
-        .is_some_and(|w| CONTRAST_OPENERS.contains(&w.as_str()))
-    {
+    if starts_with_contrast(prev_words) {
         return false;
     }
     let aligned_diffs = prev_words
@@ -385,13 +402,15 @@ fn high_similarity_prefix_stutter(prev_words: &[String], next_words: &[String]) 
     shared.len() >= 4 && long_shared >= 2 && shared.len() * 11 >= min_len * 5
 }
 
+fn is_code_token(word: &str) -> bool {
+    word.bytes()
+        .any(|b| b.is_ascii_digit() || matches!(b, b'/' | b'.' | b':' | b'-' | b'_'))
+}
+
 fn code_tokens(words: &[String]) -> Vec<&str> {
     words
         .iter()
-        .filter(|w| {
-            w.bytes()
-                .any(|b| b.is_ascii_digit() || matches!(b, b'/' | b'.' | b':' | b'-' | b'_'))
-        })
+        .filter(|w| is_code_token(w))
         .map(String::as_str)
         .collect()
 }
@@ -459,43 +478,32 @@ fn flush_consecutive_unit(
 /// Consecutive identical sentences and prefix-stutters (`"X. X, and..."`) across
 /// prose paragraphs and list items, with no minimum length floor.
 pub(crate) fn consecutive_repeats(text: &str) -> Vec<ConsecutiveRepeat> {
-    let fences = code_fences(text);
     let mut found = Vec::new();
     let mut current = String::new();
     let mut prev: Option<String> = None;
     let mut history: Vec<(String, Vec<String>)> = Vec::new();
-    let mut offset = 0;
-    for raw in text.split_inclusive('\n') {
-        let start = offset;
-        offset += raw.len();
-        if fences.iter().any(|fence| fence.whole().contains(&start)) {
-            flush_consecutive_unit(&mut current, &mut prev, &mut history, &mut found);
-            prev = None;
-            history.clear();
-            continue;
-        }
-        let line = raw.trim();
-        if line.is_empty() {
-            flush_consecutive_unit(&mut current, &mut prev, &mut history, &mut found);
-            continue;
-        }
-        if line.starts_with(['#', '|', '>']) || is_horizontal_rule(line) {
-            flush_consecutive_unit(&mut current, &mut prev, &mut history, &mut found);
-            prev = None;
-            history.clear();
-            continue;
-        }
-        if let Some(marker_end) = item_marker_end(raw) {
-            flush_consecutive_unit(&mut current, &mut prev, &mut history, &mut found);
-            let content = raw.get(marker_end..).unwrap_or_default().trim();
-            if !content.is_empty() {
-                current.push_str(content);
+    for block in block_lines(text) {
+        match block {
+            Block::Blank => {
+                flush_consecutive_unit(&mut current, &mut prev, &mut history, &mut found);
+            }
+            Block::FenceOpen | Block::FenceBody | Block::Break => {
+                flush_consecutive_unit(&mut current, &mut prev, &mut history, &mut found);
+                prev = None;
+                history.clear();
+            }
+            Block::Item { content, .. } => {
+                flush_consecutive_unit(&mut current, &mut prev, &mut history, &mut found);
+                if !content.is_empty() {
+                    current.push_str(content);
+                    current.push(' ');
+                }
+            }
+            Block::Prose { line, .. } => {
+                current.push_str(line);
                 current.push(' ');
             }
-            continue;
         }
-        current.push_str(line);
-        current.push(' ');
     }
     flush_consecutive_unit(&mut current, &mut prev, &mut history, &mut found);
     found

@@ -13,7 +13,7 @@ pub struct Anchor {
 }
 
 /// How a sentence uses a source, strongest first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum Relation {
     /// The sentence is the source's own words.

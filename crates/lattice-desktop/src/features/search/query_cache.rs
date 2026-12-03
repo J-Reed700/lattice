@@ -2,9 +2,10 @@
 //! Indexing invalidates it; the cache commands report and clear it.
 
 use lattice_core::application::ports::SearchResultCachePort;
+use lattice_core::shared::canonical_json;
 use lru::LruCache;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::hash::Hash;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,11 +33,8 @@ impl QueryCacheKey {
         model_identity: Option<String>,
     ) -> Self {
         let filters = filter.map(|filter| {
-            let canonical: BTreeMap<_, _> = filter
-                .into_iter()
-                .map(|(key, value)| (key, canonical_value(value)))
-                .collect();
-            serde_json::to_string(&canonical).unwrap_or_default()
+            let object = serde_json::Value::Object(filter.into_iter().collect());
+            canonical_json(&object)
         });
         Self {
             query_text: query,
@@ -55,22 +53,6 @@ impl QueryCacheKey {
             + std::mem::size_of::<usize>()
             + std::mem::size_of::<u64>()
             + self.model_identity.as_ref().map_or(0, String::capacity)
-    }
-}
-
-fn canonical_value(value: serde_json::Value) -> serde_json::Value {
-    match value {
-        serde_json::Value::Object(object) => {
-            let sorted: BTreeMap<_, _> = object
-                .into_iter()
-                .map(|(key, value)| (key, canonical_value(value)))
-                .collect();
-            serde_json::Value::Object(sorted.into_iter().collect())
-        }
-        serde_json::Value::Array(values) => {
-            serde_json::Value::Array(values.into_iter().map(canonical_value).collect())
-        }
-        other => other,
     }
 }
 

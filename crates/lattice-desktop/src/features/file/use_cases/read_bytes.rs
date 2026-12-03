@@ -5,7 +5,7 @@
 use crate::features::file::dto::ReadFileBytesRequestDto;
 use crate::infrastructure::security::FileAccessConfig;
 use crate::infrastructure::services::memory_admission::{
-    check_read_bytes_admission, MemoryProbe, SysinfoMemoryProbe,
+    check_read_bytes_admission, MemoryOperation, MemoryProbe, SysinfoMemoryProbe,
 };
 use lattice_core::application::ports::FileStoragePort;
 use lattice_core::shared::error::{AppError, Result};
@@ -55,7 +55,7 @@ impl ReadFileBytesUseCase {
     ///
     /// - `AppError::NotFound` if file does not exist
     /// - `AppError::InvalidInput` if path is invalid or is a directory
-    /// - `AppError::FileTooLarge` if file exceeds available-memory headroom
+    /// - `AppError::InsufficientMemory` if file exceeds available-memory headroom
     /// - `AppError::Io` if file cannot be read
     pub async fn execute(&self, request: ReadFileBytesRequestDto) -> Result<Vec<u8>> {
         // CRITICAL: Validate path FIRST to prevent directory traversal (CWE-22)
@@ -81,15 +81,8 @@ impl ReadFileBytesUseCase {
         }
 
         // Check memory admission against measured available OS memory (CWE-400 / CWE-770)
-        let decision =
-            check_read_bytes_admission(metadata.size, self.memory_probe.available_memory_bytes());
-        if !decision.admitted {
-            return Err(AppError::FileTooLarge {
-                path: validated_path.display().to_string(),
-                size_bytes: metadata.size,
-                max_size_bytes: decision.max_input_bytes.unwrap_or(0),
-            });
-        }
+        check_read_bytes_admission(metadata.size, self.memory_probe.available_memory_bytes())
+            .into_result(MemoryOperation::Preview, &validated_path, metadata.size)?;
 
         self.file_storage.read_file_bytes(&validated_path).await
     }
@@ -249,10 +242,7 @@ mod tests {
             .await;
         assert!(matches!(
             rejected,
-            Err(AppError::FileTooLarge {
-                max_size_bytes,
-                ..
-            }) if max_size_bytes == 256 * MIB
+            Err(AppError::InsufficientMemory(msg)) if msg.contains("Insufficient available memory")
         ));
     }
 }

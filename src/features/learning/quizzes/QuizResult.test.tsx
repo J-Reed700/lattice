@@ -15,12 +15,12 @@ import { useEditorStore } from '@/shared/edits/editorStore';
 vi.mock('@/components/TiptapEditor', () => ({ TiptapViewer: ({ content }: { content: string }) => <div>{content}</div> }));
 
 const api = vi.hoisted(() => ({
-  resume: vi.fn(), cancel: vi.fn(), program: vi.fn(), contest: vi.fn(), override: vi.fn(), report: vi.fn(), misses: vi.fn(),
+  resume: vi.fn(), cancel: vi.fn(), plan: vi.fn(), contest: vi.fn(), override: vi.fn(), report: vi.fn(), misses: vi.fn(),
   correctedSince: vi.fn((_content: { kind: string; key: string } | null, _since: number | null) => false),
 }));
 vi.mock('@/shared/edits/useCorrectedSince', () => ({ useCorrectedSince: api.correctedSince }));
 vi.mock('@/lib/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/api')>()), default: {
-  resumeLearningQuizGrading: api.resume, cancelLearningGenerationJob: api.cancel, getLearningProgram: api.program, contestLearningQuizGrade: api.contest,
+  resumeLearningQuizGrading: api.resume, cancelLearningGenerationJob: api.cancel, getLearningPlan: api.plan, contestLearningQuizGrade: api.contest,
   overrideLearningQuizGrade: api.override, reportLearningQuizItem: api.report, addLearningQuizMissesToRecall: api.misses,
 } }));
 
@@ -139,7 +139,7 @@ describe('quiz result', () => {
     api.cancel
       .mockResolvedValueOnce({ ok: false, error: 'Program changed; reload and retry.', details: { code: 'CONFLICT' } })
       .mockResolvedValueOnce(ok({ id: 'job-1', status: 'cancelled' }));
-    api.program.mockResolvedValueOnce(ok({ summary: { id: 'program-1', revision: 7 } }));
+    api.plan.mockResolvedValueOnce(ok({ programId: 'program-1', programRevision: 7, acceptedRevision: null, draftRevision: null, previewChanges: [], requiredLessonCountBefore: 0, requiredLessonCountAfter: 0, resumeLessonId: null, jobs: [], latestDiagnostic: null }));
 
     const view1 = show(pendingForm);
     await user.click(screen.getByRole('button', { name: /Stop/ }));

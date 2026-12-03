@@ -1,7 +1,6 @@
 //! Account for every lossless lesson passage, not just a section-level summary.
 use super::*;
 use crate::lessons::structured_call::{CallKind, ReasonFirst};
-use crate::outline_progress::OutlineProgress;
 use lattice_core::application::services::model_contract::{
     Contract, ContractCall, ContractId, PromptInput,
 };
@@ -11,7 +10,6 @@ use lattice_core::shared::text::same_text;
 use std::collections::BTreeSet;
 
 mod checkpoints;
-mod mapping;
 
 pub(crate) const POLICY: Protocol = protocol!("passage-coverage", 11);
 
@@ -33,7 +31,6 @@ const FIDELITY_DRAFT_BRIEF: &str = "Read the surrounding section, then go throug
 #[cfg_attr(any(test, feature = "test-support"), derive(PartialEq))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct FidelityFinding {
-    #[serde(alias = "reason")]
     analysis: String,
     missing_assertions: Vec<UnrepresentedAssertion>,
 }
@@ -349,7 +346,6 @@ pub(crate) async fn audit(
     llm: &dyn LLMPort,
     content: &[Value],
     inventory: &Inventory,
-    _progress: Option<&OutlineProgress>,
 ) -> Result<Coverage> {
     let inputs = inventory::inputs(content);
     let units = inventory
@@ -396,7 +392,7 @@ pub(crate) async fn audit(
 
 #[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::indexing_slicing)]
-pub async fn live_mapping_fixture(llm: &dyn LLMPort, fixture: &Value) -> Result<Value> {
+pub async fn live_fidelity_fixture(llm: &dyn LLMPort, fixture: &Value) -> Result<Value> {
     let judged: BTreeSet<String> = fixture["judged"]
         .as_array()
         .ok_or_else(failure)?

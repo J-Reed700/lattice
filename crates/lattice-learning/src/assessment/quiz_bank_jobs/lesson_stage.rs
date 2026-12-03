@@ -85,10 +85,8 @@ pub(crate) fn lesson_seed_items_verified(
             .verification
             .as_ref()
             .map_or_else(std::collections::HashSet::new, |report| {
-                crate::assessment_repository::unverified_question_indices(
-                    prepared.blocks.len(),
-                    report,
-                )
+                crate::content_verification::UnverifiedPolicy::from_report(report)
+                    .unverified_question_indices(prepared.blocks.len())
             });
     lesson_seed_items_with_unverified(
         lesson_id,
@@ -112,55 +110,27 @@ fn lesson_seed_items_with_unverified(
         .filter_map(|(index, q)| {
             let key = keys.iter().find(|k| k.question_id == q.id)?;
             let candidate = lesson_question_item(q, key, vec![outcome_id.to_string()]);
-            let subject_text: Vec<&str> = std::iter::once(candidate.prompt.as_str())
-                .chain(candidate.options.iter().map(String::as_str))
-                .collect();
-            let option_count = candidate.options.len();
-            let has_option_position = std::iter::once(candidate.explanation.as_str())
-                .chain(candidate.distractor_rationales.iter().map(String::as_str))
-                .any(|text| {
-                    engine::checks::option_position_reference_in(
-                        text,
-                        option_count,
-                        &subject_text,
-                    )
-                });
             let review_status = match engine::validate_candidate(&candidate) {
-                Ok(()) if has_option_position => {
-                    tracing::info!(question = %q.id, "A lesson question naming option letters, numbers, or positions was kept out of the quiz bank's draws");
-                    crate::lessons::trace::lesson_span(lesson_id).in_scope(|| {
-                        crate::lessons::trace::decided(
-                            crate::lessons::trace::Stage::Quiz,
-                            &format!("question {}", q.prompt),
-                            "kept out of the bank's draws",
-                            "Question names an option by letter, number, or position instead of by what it says.",
-                        );
-                    });
-                    crate::assessment_repository::CandidateReviewStatus::Dropped
-                }
-                Ok(()) if unverified_indices.contains(&index) => {
-                    tracing::info!(question = %q.id, "An unverified lesson question was kept out of the quiz bank's draws");
-                    crate::lessons::trace::lesson_span(lesson_id).in_scope(|| {
-                        crate::lessons::trace::decided(
-                            crate::lessons::trace::Stage::Quiz,
-                            &format!("question {}", q.prompt),
-                            "kept out of the bank's draws",
+                Ok(()) => match engine::checks::option_position_fault(&candidate, "") {
+                    Some(fault) => {
+                        tracing::info!(question = %q.id, "A lesson question naming option letters, numbers, or positions was kept out of the quiz bank's draws");
+                        trace_lesson_seed(lesson_id, &q.prompt, &fault);
+                        crate::assessment_repository::CandidateReviewStatus::Dropped
+                    }
+                    None if unverified_indices.contains(&index) => {
+                        tracing::info!(question = %q.id, "An unverified lesson question was kept out of the quiz bank's draws");
+                        trace_lesson_seed(
+                            lesson_id,
+                            &q.prompt,
                             "Question relies on unverified or no-source claims.",
                         );
-                    });
-                    crate::assessment_repository::CandidateReviewStatus::Disputed
-                }
-                Ok(()) => crate::assessment_repository::CandidateReviewStatus::Agreed,
+                        crate::assessment_repository::CandidateReviewStatus::Disputed
+                    }
+                    None => crate::assessment_repository::CandidateReviewStatus::Agreed,
+                },
                 Err(error) => {
                     tracing::info!(question = %q.id, %error, "A lesson question was kept out of the quiz bank's draws");
-                    crate::lessons::trace::lesson_span(lesson_id).in_scope(|| {
-                        crate::lessons::trace::decided(
-                            crate::lessons::trace::Stage::Quiz,
-                            &format!("question {}", q.prompt),
-                            "kept out of the bank's draws",
-                            &error.to_string(),
-                        );
-                    });
+                    trace_lesson_seed(lesson_id, &q.prompt, &error.to_string());
                     crate::assessment_repository::CandidateReviewStatus::Dropped
                 }
             };
@@ -168,11 +138,22 @@ fn lesson_seed_items_with_unverified(
                 item: candidate.into(),
                 source_quote: String::new(),
                 lesson_id: Some(lesson_id.to_string()),
-                origin: "lesson",
+                origin: crate::assessment_repository::CandidateOrigin::Lesson.as_str(),
                 review_status,
             })
         })
         .collect()
+}
+
+fn trace_lesson_seed(lesson_id: &str, prompt: &str, reason: &str) {
+    crate::lessons::trace::lesson_span(lesson_id).in_scope(|| {
+        crate::lessons::trace::decided(
+            crate::lessons::trace::Stage::Quiz,
+            &format!("question {prompt}"),
+            "kept out of the bank's draws",
+            reason,
+        );
+    });
 }
 
 /// What the bank stage wrote for one lesson; saved before it is inserted.
@@ -216,34 +197,23 @@ pub(crate) async fn lesson_bank_stage(
         material,
         seeds,
     } = request;
-    let (outcome_id, settings, quiz_formats, program) = {
+    let (outcome_id, settings, quiz_formats, companies) = {
         let mut tx = database.begin_read().await?;
         let existing =
             quiz_blueprints::repository::lesson_outcome_in(&mut tx, program_id, lesson_id).await?;
         let settings = quiz_blueprints::settings_in(&mut tx, program_id).await?;
         let quiz_formats =
             quiz_blueprints::lesson_quiz_formats_in(&mut tx, program_id, lesson_id).await?;
+        let companies =
+            crate::assessment_repository::program_companies_on(&mut tx, program_id).await?;
         tx.commit().await?;
-        let program = crate::repository::LearningRepository::new(database.clone())
-            .get(program_id)
-            .await
-            .ok();
         (
             existing.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
             settings,
             quiz_formats,
-            program,
+            companies,
         )
     };
-    let companies = program
-        .as_ref()
-        .map(|program| {
-            crate::lessons::company_framing::ungrounded_companies(
-                &[&program.summary.goal, &program.prior_knowledge],
-                &program.sources,
-            )
-        })
-        .unwrap_or_default();
     let facts = CourseFacts {
         program_title: String::new(),
         modules: vec![],
@@ -275,6 +245,14 @@ pub(crate) async fn lesson_bank_stage(
         .collect();
     let seed_items: Vec<engine::LearningAssessmentCandidate> =
         seeds.iter().cloned().map(Into::into).collect();
+    let seed_keys: Vec<crate::assessment::item_review::RepeatKey> = seed_items
+        .iter()
+        .map(crate::assessment::item_review::RepeatKey::of)
+        .collect();
+    let seed_prompts: Vec<String> = seed_keys
+        .iter()
+        .map(crate::assessment::item_review::RepeatKey::describe)
+        .collect();
     let held: Vec<usize> = requirements
         .iter()
         .map(|requirement| {
@@ -295,18 +273,19 @@ pub(crate) async fn lesson_bank_stage(
                 count,
                 pass,
                 material: material.clone(),
-                existing_prompts: seed_items
-                    .iter()
-                    .map(crate::assessment::item_review::item_repeat_descriptor)
-                    .collect(),
+                existing_prompts: seed_prompts.clone(),
             })
         })
         .collect();
     let mut written: Vec<AuthoredItem> = Vec::new();
     let mut dropped: Vec<String> = Vec::new();
-    let mut writing = BankWriting::new(needs);
+    let mut held_keys_map = std::collections::HashMap::new();
+    held_keys_map.insert(outcome_id.clone(), seed_keys);
+    let mut writing = BankWriting::with_held(needs, held_keys_map);
     while let Some(need) = writing.next() {
-        let authored = generation::author_items_for(llm, &need, &companies).await?;
+        let held_keys = writing.held_keys_for(&need);
+        let authored =
+            generation::author_items_with_keys(llm, &need, &held_keys, &companies).await?;
         writing.wrote(&need, &authored);
         written.extend(authored.items);
         dropped.extend(authored.dropped);

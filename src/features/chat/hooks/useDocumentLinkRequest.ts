@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
+import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import { LIBRARY_DOCUMENTS_QUERY_KEY } from '@/features/files/hooks/useLibraryDocumentsQuery';
 import { VaultAPI, type ApiClient } from '@/lib/api';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
@@ -21,7 +22,7 @@ export function useLinkDocumentToSpaceMutation() {
         queryClient.invalidateQueries({ queryKey: conversationKeys.memberships(documentId) }),
         queryClient.invalidateQueries({ queryKey: conversationKeys.all }),
         queryClient.invalidateQueries({ queryKey: ['spaces', 'documents'] }),
-        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+        queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
         queryClient.invalidateQueries({ queryKey: LIBRARY_DOCUMENTS_QUERY_KEY }),
       ]);
     },

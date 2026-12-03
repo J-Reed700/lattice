@@ -6,10 +6,12 @@
 
 use std::hash::{Hash, Hasher};
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use lru::LruCache;
 use parking_lot::Mutex;
+use reqwest::StatusCode;
 use serde_json::{json, Value};
 
 use lattice_core::shared::error::{AppError, Result};
@@ -31,6 +33,7 @@ pub(crate) struct ServerTokenizer {
     bearer: Option<String>,
     add_special: bool,
     cache: Mutex<LruCache<(u64, usize), usize>>,
+    unsupported: AtomicBool,
 }
 
 impl ServerTokenizer {
@@ -67,12 +70,22 @@ impl ServerTokenizer {
             cache: Mutex::new(LruCache::new(
                 NonZeroUsize::new(CACHE_ENTRIES).unwrap_or(NonZeroUsize::MIN),
             )),
+            unsupported: AtomicBool::new(false),
         }
+    }
+
+    pub fn is_supported(&self) -> bool {
+        !self.unsupported.load(Ordering::Relaxed)
     }
 
     pub async fn count(&self, text: &str) -> Result<usize> {
         if text.is_empty() && !self.add_special {
             return Ok(0);
+        }
+        if !self.is_supported() {
+            return Err(AppError::ServiceNotAvailable(
+                "The model server does not expose /tokenize".into(),
+            ));
         }
         let key = cache_key(text);
         if let Some(tokens) = self.cache.lock().get(&key) {
@@ -91,10 +104,23 @@ impl ServerTokenizer {
             .send()
             .await
             .map_err(|_| AppError::Network("The model server's tokenizer did not answer".into()))?;
-        if !response.status().is_success() {
+        let status = response.status();
+        if !status.is_success() {
+            if matches!(
+                status,
+                StatusCode::NOT_FOUND
+                    | StatusCode::METHOD_NOT_ALLOWED
+                    | StatusCode::NOT_IMPLEMENTED
+            ) && !self.unsupported.swap(true, Ordering::Relaxed)
+            {
+                tracing::info!(
+                    url = %self.url,
+                    %status,
+                    "Model server does not expose /tokenize; falling back to calibrated token estimates"
+                );
+            }
             return Err(AppError::ServiceNotAvailable(format!(
-                "The model server's tokenizer returned HTTP {}",
-                response.status()
+                "The model server's tokenizer returned HTTP {status}"
             )));
         }
         let body: Value = response.json().await.map_err(|_| {

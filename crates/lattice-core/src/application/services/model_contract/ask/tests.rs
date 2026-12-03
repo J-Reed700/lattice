@@ -91,23 +91,14 @@ fn refuse(statement: &str) -> std::result::Result<(), Refusal> {
     }
 }
 
-fn schema_of(pointers: Held) -> Option<Schema> {
-    let word = match pointers {
-        Held::Counts => "counts",
-        Held::Enums => "enum",
-        Held::Plain => "plain",
-    };
-    Some(Schema::made(serde_json::json!({ "pointers": word })))
-}
-
 /// One word per tile, written `t1=red` on a line of its own.
 struct Verdicts;
 
 impl Shape for Verdicts {
     type Statement = String;
 
-    fn schema(_showing: &Showing<'_>, pointers: Held) -> Option<Schema> {
-        schema_of(pointers)
+    fn schema(_showing: &Showing<'_>, _pointers: Held) -> Option<Schema> {
+        None
     }
 }
 
@@ -157,8 +148,8 @@ struct Word;
 impl Shape for Word {
     type Statement = String;
 
-    fn schema(_showing: &Showing<'_>, pointers: Held) -> Option<Schema> {
-        schema_of(pointers)
+    fn schema(_showing: &Showing<'_>, _pointers: Held) -> Option<Schema> {
+        None
     }
 }
 
@@ -180,8 +171,8 @@ struct Names;
 impl Shape for Names {
     type Statement = String;
 
-    fn schema(_showing: &Showing<'_>, pointers: Held) -> Option<Schema> {
-        schema_of(pointers)
+    fn schema(_showing: &Showing<'_>, _pointers: Held) -> Option<Schema> {
+        None
     }
 }
 
@@ -671,7 +662,7 @@ async fn a_not_read_correction_reports_missing_and_unexpected_fields_and_does_no
         "{retry_prompt}"
     );
     assert!(
-        retry_prompt.contains("root: missing required field(s): items"),
+        retry_prompt.contains("items: missing required field"),
         "{retry_prompt}"
     );
     assert!(
@@ -701,34 +692,27 @@ async fn a_not_read_correction_reports_missing_and_unexpected_fields_and_does_no
             "questions": {"type": "array"}
         }
     });
-    let mismatches = super::fitting::describe_schema_mismatches(
+    let mismatches: Vec<String> = super::fitting::describe_schema_mismatches(
         r#"{"ideas": [1], "guidedPractice": {"title": "G", "body": "B"}, "rubric": []}"#,
         &draft_like_schema,
-    );
-    assert!(
-        mismatches.iter().any(|m| m.contains(
-            "root: missing required field(s): independentPractice, reflection, recap, questions"
-        )),
-        "{mismatches:?}"
-    );
-    assert!(
-        mismatches
-            .iter()
-            .any(|m| m.contains("root: unexpected field(s): rubric")),
-        "{mismatches:?}"
-    );
-    assert!(
-        mismatches
-            .iter()
-            .any(|m| m.contains("ideas: has 1 item(s), expected at least 2")),
-        "{mismatches:?}"
-    );
-    assert!(
-        mismatches
-            .iter()
-            .any(|m| m.contains("guidedPractice: missing required field(s): rubric")),
-        "{mismatches:?}"
-    );
+    )
+    .iter()
+    .map(super::super::shape::FieldError::format)
+    .collect();
+    for expected in [
+        "independentPractice: missing required field",
+        "reflection: missing required field",
+        "recap: missing required field",
+        "questions: missing required field",
+        "root: unexpected field(s): rubric",
+        "ideas: has 1 item(s), expected at least 2",
+        "guidedPractice.rubric: missing required field",
+    ] {
+        assert!(
+            mismatches.iter().any(|m| m.contains(expected)),
+            "missing '{expected}' in {mismatches:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -783,7 +767,11 @@ async fn anyof_mismatches_report_branch_details_and_refused_includes_problems_wi
     })
     .to_string();
 
-    let mismatches = super::fitting::describe_schema_mismatches(&bad_reply, &anyof_schema);
+    let mismatches: Vec<String> =
+        super::fitting::describe_schema_mismatches(&bad_reply, &anyof_schema)
+            .iter()
+            .map(super::super::shape::FieldError::format)
+            .collect();
     assert!(
         mismatches.iter().any(|m| m.contains(
             r#"items[0].finding.statement: value "BAD" is not in allowed enum ["u1", "u2"]"#
@@ -800,6 +788,11 @@ async fn anyof_mismatches_report_branch_details_and_refused_includes_problems_wi
     let mut request = GroundedRequest::of("sys".into(), "task".into());
     request.schema =
         Some(crate::application::services::model_contract::shape::Schema::made(anyof_schema));
+    let correction = super::diagnostics::Correction {
+        told: "cites names none of the things shown: name at least one. Answer again.".to_owned(),
+        restate_schema: false,
+        is_refusal: true,
+    };
     let refused_prompt = super::fitting::correction_for(
         &Script::new(&[]),
         &Sent {
@@ -808,7 +801,7 @@ async fn anyof_mismatches_report_branch_details_and_refused_includes_problems_wi
             finish: Finish::Complete,
             usage: Usage::default(),
         },
-        "cites names none of the things shown: name at least one. Answer again.",
+        &correction,
         None,
         &[],
     )
@@ -831,9 +824,6 @@ async fn anyof_mismatches_report_branch_details_and_refused_includes_problems_wi
 
 #[test]
 fn jsonschema_reports_all_constraints_root_combinators_and_caps_at_limit() {
-    let dummy_schema = serde_json::json!({"pointers": "plain"});
-    assert!(super::fitting::describe_schema_mismatches("not json", &dummy_schema).is_empty());
-
     let strict_schema = serde_json::json!({
         "type": "object",
         "additionalProperties": false,
@@ -848,7 +838,11 @@ fn jsonschema_reports_all_constraints_root_combinators_and_caps_at_limit() {
         }
     });
 
-    let bad_json = super::fitting::describe_schema_mismatches("not json", &strict_schema);
+    let bad_json: Vec<String> =
+        super::fitting::describe_schema_mismatches("not json", &strict_schema)
+            .iter()
+            .map(super::super::shape::FieldError::format)
+            .collect();
     assert!(
         bad_json
             .iter()
@@ -865,7 +859,10 @@ fn jsonschema_reports_all_constraints_root_combinators_and_caps_at_limit() {
         "mixed": true
     })
     .to_string();
-    let issues = super::fitting::describe_schema_mismatches(&reply, &strict_schema);
+    let issues: Vec<String> = super::fitting::describe_schema_mismatches(&reply, &strict_schema)
+        .iter()
+        .map(super::super::shape::FieldError::format)
+        .collect();
     for expected_substr in [
         "label: string length is shorter than minimum 3",
         "code: value \"bad\" does not match pattern",
@@ -904,10 +901,13 @@ fn jsonschema_reports_all_constraints_root_combinators_and_caps_at_limit() {
             }
         ]
     });
-    let root_issues = super::fitting::describe_schema_mismatches(
+    let root_issues: Vec<String> = super::fitting::describe_schema_mismatches(
         r#"{"kind": "keep", "count": "two"}"#,
         &root_oneof,
-    );
+    )
+    .iter()
+    .map(super::super::shape::FieldError::format)
+    .collect();
     assert!(
         root_issues
             .iter()
@@ -920,7 +920,11 @@ fn jsonschema_reports_all_constraints_root_combinators_and_caps_at_limit() {
         "items": {"type": "integer"}
     });
     let thirty_strings = serde_json::Value::Array(vec![serde_json::json!("bad"); 30]).to_string();
-    let capped = super::fitting::describe_schema_mismatches(&thirty_strings, &many_schema);
+    let capped: Vec<String> =
+        super::fitting::describe_schema_mismatches(&thirty_strings, &many_schema)
+            .iter()
+            .map(super::super::shape::FieldError::format)
+            .collect();
     assert_eq!(
         capped.len(),
         super::schema_validation::MAX_REPORTED_ISSUES + 1,
@@ -947,6 +951,29 @@ async fn non_enforcing_backend_still_gets_enum_mismatches_from_validation_schema
     assert!(
         retry_prompt.contains(r#"items[0].tile: value "t9" is not in allowed enum ["t1"]"#),
         "{retry_prompt}"
+    );
+}
+
+#[tokio::test]
+async fn prose_wrapped_json_validates_extracted_object_and_missing_field_is_not_duplicated() {
+    let script = Script::new(&[
+        (
+            r#"Here is the answer: {"items":[{"note":"only note"}]}"#,
+            STOP,
+        ),
+        (POINTS_AT_A_TILE, STOP),
+    ]);
+    let found = run_pointing(&script).await;
+    assert_eq!(found.items.len(), 1);
+    let retry_prompt = script.prompt(1);
+    assert!(
+        !retry_prompt.contains("reply is not valid JSON"),
+        "tolerant reader parsed the object, so json error must not appear: {retry_prompt}"
+    );
+    let tile_missing_count = retry_prompt.matches("items[0].tile:").count();
+    assert_eq!(
+        tile_missing_count, 1,
+        "missing field should be reported once at child path, got: {retry_prompt}"
     );
 }
 
@@ -1103,47 +1130,118 @@ async fn a_declined_answer_gets_no_correction() {
     assert_eq!(script.sent(), 1);
 }
 
+struct CountedPointing;
+
+impl Contract for CountedPointing {
+    const ID: ContractId = ContractId::new("test-counted-pointing");
+    type Input = Input;
+}
+
+impl Answered for CountedPointing {
+    type Answer = Items<Pointed>;
+    const ALONE: Alone = Alone::Pending;
+
+    fn says(input: &Input, showing: &mut Showing<'_>) -> Result<Says> {
+        showing.asks(&super::super::shape::STATEMENTS, 1..=2);
+        says(input, showing)
+    }
+}
+
+async fn run_counted_pointing(script: &Script) -> Found<Pointed> {
+    let mut scope = Scope::for_question();
+    ask_new::<CountedPointing>(
+        script,
+        &Plain,
+        &mut scope,
+        Input::of(&[1]),
+        |_: &[Pointed]| None,
+        &CallOptions::default(),
+    )
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn the_schema_is_the_enum_form_only_where_the_backend_enforces_it() {
-    let enforcing = Script::new(&[("ok", STOP)]).enforcing();
-    run_one(&enforcing, &Input::of(&[])).await.unwrap();
-    let plain = Script::new(&[("ok", STOP)]);
-    run_one(&plain, &Input::of(&[])).await.unwrap();
-    let pointers = |script: &Script| {
-        script.requests()[0]
-            .schema()
-            .map(|schema| schema.as_json()["pointers"].clone())
-    };
-    assert_eq!(pointers(&enforcing), Some(serde_json::json!("counts")));
-    assert_eq!(pointers(&plain), Some(serde_json::json!("plain")));
+    let enforcing = Script::new(&[(POINTS_AT_A_TILE, STOP)]).enforcing();
+    run_counted_pointing(&enforcing).await;
+    let plain = Script::new(&[(POINTS_AT_A_TILE, STOP)]);
+    run_counted_pointing(&plain).await;
+    let enforcing_schema = enforcing.requests()[0].schema().unwrap().as_json().clone();
+    let plain_schema = plain.requests()[0].schema().unwrap().as_json().clone();
+    assert_eq!(enforcing_schema["properties"]["items"]["minItems"], 1);
+    assert_eq!(
+        enforcing_schema["properties"]["items"]["items"]["properties"]["tile"]["enum"],
+        serde_json::json!(["t1"])
+    );
+    assert!(plain_schema["properties"]["items"]["minItems"].is_null());
+    assert!(plain_schema["properties"]["items"]["items"]["properties"]["tile"]["enum"].is_null());
 }
 
 #[tokio::test]
 async fn a_backend_that_refuses_the_lengths_is_sent_the_enum_form_without_them() {
-    let refuses_counts = Script::new(&[("ok", STOP)])
-        .enforcing_where(|schema| schema.as_json()["pointers"] != serde_json::json!("counts"));
-    run_one(&refuses_counts, &Input::of(&[])).await.unwrap();
+    let refuses_counts = Script::new(&[(POINTS_AT_A_TILE, STOP)]).enforcing_where(|schema| {
+        schema.as_json()["properties"]["items"]
+            .get("minItems")
+            .is_none()
+    });
+    run_counted_pointing(&refuses_counts).await;
     let sent = refuses_counts.requests()[0]
         .schema()
-        .map(|schema| schema.as_json()["pointers"].clone());
-    assert_eq!(sent, Some(serde_json::json!("enum")));
+        .unwrap()
+        .as_json()
+        .clone();
+    assert!(sent["properties"]["items"]["minItems"].is_null());
+    assert_eq!(
+        sent["properties"]["items"]["items"]["properties"]["tile"]["enum"],
+        serde_json::json!(["t1"])
+    );
 }
 
 #[tokio::test]
 async fn a_backend_that_enforces_no_schema_is_sent_the_plain_form() {
-    let none = Script::new(&[("ok", STOP)]).enforcing_where(|_| false);
-    run_one(&none, &Input::of(&[])).await.unwrap();
-    let sent = none.requests()[0]
-        .schema()
-        .map(|schema| schema.as_json()["pointers"].clone());
-    assert_eq!(sent, Some(serde_json::json!("plain")));
+    let none = Script::new(&[(POINTS_AT_A_TILE, STOP)]).enforcing_where(|_| false);
+    run_counted_pointing(&none).await;
+    let sent = none.requests()[0].schema().unwrap().as_json().clone();
+    assert!(sent["properties"]["items"]["minItems"].is_null());
+    assert!(sent["properties"]["items"]["items"]["properties"]["tile"]["enum"].is_null());
 }
 
 #[tokio::test]
 async fn a_correction_continues_the_answer_step_of_a_transport_that_drafts_first() {
-    let script = Script::new(&[("my thinking", STOP), ("bad", STOP), ("good", STOP)]);
+    #[derive(Debug, Clone, PartialEq)]
+    struct DraftedText(String);
+    impl super::super::shape::Authored for DraftedText {
+        fn form() -> Form {
+            Form::new().text("word")
+        }
+        fn read(fields: &mut super::super::shape::Fields<'_, '_>) -> Option<Self> {
+            fields.text("word").map(Self)
+        }
+    }
+    struct DraftedOne;
+    impl Contract for DraftedOne {
+        const ID: ContractId = ContractId::new("test-drafted-one");
+        type Input = Input;
+    }
+    impl Answered for DraftedOne {
+        type Answer = super::super::shape::Value<DraftedText>;
+        const ALONE: Alone = Alone::Pending;
+        fn says(input: &Input, showing: &mut Showing<'_>) -> Result<Says> {
+            says(input, showing)
+        }
+        fn accept(_: &Input, statement: &DraftedText) -> std::result::Result<(), Refusal> {
+            refuse(&statement.0)
+        }
+    }
+
+    let script = Script::new(&[
+        ("my thinking", STOP),
+        (r#"{"word": "bad"}"#, STOP),
+        (r#"{"word": "good"}"#, STOP),
+    ]);
     let mut scope = Scope::for_question();
-    let settled = ask::<One>(
+    let settled = ask::<DraftedOne>(
         &script,
         &Drafting,
         &mut scope,
@@ -1152,7 +1250,7 @@ async fn a_correction_continues_the_answer_step_of_a_transport_that_drafts_first
     )
     .await
     .unwrap();
-    assert_eq!(settled, Settled::Answered("good".to_owned()));
+    assert_eq!(settled, Settled::Answered(DraftedText("good".to_owned())));
     let requests = script.requests();
     assert_eq!(requests.len(), 3, "no second draft");
     assert!(requests[0].schema().is_none(), "a draft step has no schema");
