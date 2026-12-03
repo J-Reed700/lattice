@@ -2,10 +2,9 @@ import { type FC, useRef } from 'react';
 
 import * as Popover from '@radix-ui/react-popover';
 
-import { anchoredCardDetails, CitationCard } from '@/features/reading/citations';
+import { CitationCard, citationCardProps } from '@/features/reading/citations';
 import { formatSourceLocation } from '@/shared/sources/passageLocator';
 import type { SourceWithMetadata } from '@/types/conversation';
-import { sanitizeFileName } from '@/utils/sanitize';
 
 
 /**
@@ -41,11 +40,12 @@ export const CitationFootnote: FC<CitationFootnoteProps> = ({
   onViewFile,
   disabledReason,
 }) => {
-  const sanitizedFileName = sanitizeFileName(source.fileName);
+  const { title: sanitizedFileName, passage, relation, excerpts, trail } = citationCardProps(
+    source,
+    occurrence,
+  );
   // Only what is known: a resolved page, a timestamp, or a heading.
   const location = resolvedLocation ?? formatSourceLocation(source);
-  const { relation, excerpts, trail } = anchoredCardDetails(source, occurrence);
-  const passage = (source.excerpt || source.content || '').trim();
   const metaParts = [source.category, location, provenanceLabel].filter(Boolean);
   const triggerRef = useRef<HTMLButtonElement>(null);
   // Set when "View source" hands focus to the reader. On a narrow screen the

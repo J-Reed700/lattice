@@ -260,7 +260,7 @@ pub(super) async fn complete_inventory(
     if !pending.units.is_empty() {
         coverage
             .units
-            .extend(coverage::audit(llm, content, &pending, None).await?.units);
+            .extend(coverage::audit(llm, content, &pending).await?.units);
         coverage.units.sort_by_key(|unit| unit.index);
     }
     save_inventory(llm, candidate, &inventory, Some(&coverage)).await?;

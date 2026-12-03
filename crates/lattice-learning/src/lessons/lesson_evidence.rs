@@ -1,6 +1,6 @@
 //! Learner-safe verification report. Assessment claims, keys and explanations
 //! stay on the backend; only teaching claims and original source passages leave.
-use lattice_core::application::contracts::replies::{AnchorDto, RelationDto, ReplyPieceDto};
+use lattice_core::application::contracts::replies::{QuoteDto, Relation, ReplyPieceDto};
 use lattice_core::domain::learning::claim_review::UnverifiedReason;
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::Database;
@@ -116,7 +116,7 @@ pub struct LearningClaimPartDto {
     pub source_version_id: Option<String>,
     /// The source sentences the part rests on.
     #[serde(default)]
-    pub anchors: Vec<AnchorDto>,
+    pub anchors: Vec<QuoteDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -162,7 +162,7 @@ pub struct LearningClaimEvidenceDto {
     pub cites: Vec<u32>,
     /// How the statement uses the sources its chips open; none when it cites none.
     #[serde(default)]
-    pub relation: Option<RelationDto>,
+    pub relation: Option<Relation>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

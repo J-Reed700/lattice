@@ -22,6 +22,7 @@ mod dto_tests;
 pub(crate) mod edit_reactor;
 #[cfg(test)]
 mod migration_tests;
+mod published_actions;
 mod published_edit;
 mod published_remove;
 #[cfg(test)]
@@ -38,6 +39,7 @@ pub mod recheck;
 pub mod repository;
 mod restore;
 pub mod service;
+mod settle;
 pub(crate) mod source_deleted;
 mod teaching_claims;
 pub mod teaching_findings;

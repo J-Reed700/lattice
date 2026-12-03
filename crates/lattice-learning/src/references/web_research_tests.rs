@@ -845,3 +845,60 @@ async fn prompt_snapshot_reference_needs() -> Result<()> {
     log.assert_snapshot_of("reference-needs");
     Ok(())
 }
+
+#[tokio::test]
+async fn blank_page_title_falls_back_to_result_title_then_url() -> Result<()> {
+    struct PageWithTitle(Option<String>);
+    #[async_trait::async_trait]
+    impl WebServiceTrait for PageWithTitle {
+        async fn search_web(&self, _: &WebSearchInput) -> Result<WebSearchOutput> {
+            Err(AppError::ServiceNotAvailable("no search".into()))
+        }
+        async fn fetch_url_content(&self, url: &str) -> Result<FetchUrlContentOutput> {
+            Ok(FetchUrlContentOutput {
+                url: url.to_owned(),
+                title: self.0.clone(),
+                content: "Circuit breaker reference text with sufficient words.".into(),
+                content_truncated: false,
+                word_count: 8,
+                fetch_time_ms: 0.0,
+                content_type: Some("text/html".into()),
+                from_cache: false,
+                read_via: Default::default(),
+            })
+        }
+        fn validate_url(&self, _: &str) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    let url = "https://spring.io/guides/gs/cloud-circuit-breaker/";
+    let with_result_title = capture(
+        &PageWithTitle(Some(String::new())),
+        &WebSearchResult {
+            title: "Cloud Circuit Breaker".into(),
+            url: url.into(),
+            snippet: String::new(),
+            published_date: None,
+            source: None,
+        },
+    )
+    .await?
+    .expect("capture should succeed");
+    assert_eq!(with_result_title.title, "Cloud Circuit Breaker");
+
+    let without_result_title = capture(
+        &PageWithTitle(Some("   \t ".into())),
+        &WebSearchResult {
+            title: "  ".into(),
+            url: url.into(),
+            snippet: String::new(),
+            published_date: None,
+            source: None,
+        },
+    )
+    .await?
+    .expect("capture should fall back to url");
+    assert_eq!(without_result_title.title, url);
+    Ok(())
+}

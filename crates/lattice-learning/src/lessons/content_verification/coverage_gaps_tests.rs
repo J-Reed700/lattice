@@ -560,7 +560,7 @@ async fn a_typographic_variant_of_a_represented_statement_is_no_gap() -> Result<
 
     lesson_drafts::run(&db, &repo, &job, &lesson_id, async {
         lesson_drafts::resume("gaps-fixture".into()).await?;
-        let audited = coverage::audit(&model, &content, &inventory, None).await?;
+        let audited = coverage::audit(&model, &content, &inventory).await?;
         assert!(
             audited.units[1].missing_assertions.is_empty(),
             "{:?}",

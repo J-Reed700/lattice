@@ -1,10 +1,9 @@
 //! Lesson drafts and checkpoints saved while preparing, and publishing the prepared lessons.
 use super::jobs::{job_scope, preparable_in};
 use super::LearningCurriculumRepository;
-use crate::curriculum::{self, LearningCurriculumLessonState, LearningCurriculumRevision};
+use crate::curriculum::{LearningCurriculumLessonState, LearningCurriculumRevision};
 use crate::persistence::{decode, encode, now};
 use lattice_core::shared::error::{AppError, Result};
-use lattice_core::shared::hash::sha256_hex;
 use lattice_core::shared::runtime::jobs::{JobStatus, JobStore};
 use sqlx::Row;
 
@@ -233,34 +232,17 @@ impl LearningCurriculumRepository {
                 "Prepared lessons must belong to the accepted curriculum snapshot.".into(),
             ));
         }
-        snapshot.id = uuid::Uuid::new_v4().to_string();
-        snapshot.revision_number = snapshot.revision_number.saturating_add(1);
-        snapshot.parent_revision_id = Some(predecessor.clone());
-        snapshot.reason = "Published prepared lesson material".into();
-        snapshot.created_at = now();
-        curriculum::validate_curriculum(&snapshot)?;
-        let snapshot_json = encode(&snapshot)?;
-        let snapshot_hash = sha256_hex(&snapshot_json);
-        let required = snapshot
-            .modules
-            .iter()
-            .flat_map(|module| &module.lessons)
-            .filter(|lesson| {
-                !matches!(
-                    lesson.state,
-                    LearningCurriculumLessonState::Skipped
-                        | LearningCurriculumLessonState::Replaced
-                        | LearningCurriculumLessonState::Challenged
-                )
-            })
-            .count() as i64;
         let resume: Option<String> = accepted_row.get("resume_lesson_id");
-        sqlx::query("UPDATE learning_curriculum_revisions SET status='superseded' WHERE id=? AND status='accepted'")
-            .bind(&predecessor).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO learning_curriculum_revisions(id,program_id,revision,predecessor_id,status,reason,snapshot_json,snapshot_sha256,required_lesson_count,resume_lesson_id,created_at,accepted_at) VALUES(?,?,?,?,'accepted',?,?,?,?,?,?,?)")
-            .bind(&snapshot.id).bind(&program_id).bind(snapshot.revision_number as i64).bind(&predecessor)
-            .bind(&snapshot.reason).bind(snapshot_json).bind(snapshot_hash).bind(required).bind(resume)
-            .bind(snapshot.created_at).bind(snapshot.created_at).execute(&mut *tx).await?;
+        LearningCurriculumRepository::publish_accepted(
+            &mut tx,
+            &program_id,
+            Some(&predecessor),
+            &mut snapshot,
+            "Published prepared lesson material",
+            resume.as_deref(),
+            now(),
+        )
+        .await?;
         let (result_ref, message) = if held.is_empty() {
             let unverified: usize = lessons
                 .iter()

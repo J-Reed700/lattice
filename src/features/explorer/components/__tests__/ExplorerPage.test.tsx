@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { open } from '@tauri-apps/plugin-dialog';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -280,7 +280,7 @@ describe('ExplorerPage with a folder open', () => {
     });
 
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent('Source reader');
+    expect(within(dialog).getByRole('group', { name: 'Reader window controls' })).toBeInTheDocument();
     expect(dialog).toHaveTextContent('notes.md');
 
     act(() => {

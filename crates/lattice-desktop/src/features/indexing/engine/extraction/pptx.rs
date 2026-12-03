@@ -12,12 +12,8 @@ use std::path::Path;
 use zip::ZipArchive;
 
 /// Extract content from PPTX files.
-pub async fn extract_pptx(
-    path: &Path,
-    max_file_size: Option<u64>,
-    workers: &ExtractionWorkers,
-) -> Result<ExtractedContent> {
-    super::check_file_size(path, max_file_size).await?;
+pub async fn extract_pptx(path: &Path, workers: &ExtractionWorkers) -> Result<ExtractedContent> {
+    super::check_file_readable(path).await?;
 
     let path_clone = path.to_path_buf();
     let text = run_archive_work(workers, path.to_path_buf(), move || {
@@ -211,7 +207,7 @@ mod tests {
             ("ppt/slides/slide1.xml", TABLE_SLIDE),
         ]);
 
-        let text = extract_pptx(&path, None, &ExtractionWorkers::new())
+        let text = extract_pptx(&path, &ExtractionWorkers::new())
             .await
             .unwrap()
             .text;

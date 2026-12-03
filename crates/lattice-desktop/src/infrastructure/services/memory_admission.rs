@@ -5,6 +5,8 @@
 //! that footprint fits inside the machine's currently available memory headroom.
 
 use lattice_core::domain::value_objects::FileFormat;
+use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::text::human_bytes;
 use std::path::Path;
 
 /// Fraction of currently available OS memory an individual file operation may
@@ -150,20 +152,43 @@ pub fn check_indexing_admission(
     check_memory_admission(file_size_bytes, multiplier, available_bytes)
 }
 
-/// Format a byte count into a readable string for error messages.
-pub fn format_bytes(bytes: u64) -> String {
-    const KIB: u64 = 1024;
-    const MIB: u64 = 1024 * KIB;
-    const GIB: u64 = 1024 * MIB;
+/// Operation requesting memory admission, used to format a refusal message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryOperation {
+    Index,
+    Reindex,
+    Preview,
+}
 
-    if bytes >= GIB {
-        format!("{:.1} GiB", bytes as f64 / GIB as f64)
-    } else if bytes >= MIB {
-        format!("{} MiB", bytes / MIB)
-    } else if bytes >= KIB {
-        format!("{} KiB", bytes / KIB)
-    } else {
-        format!("{bytes} bytes")
+impl MemoryOperation {
+    fn verb(self) -> &'static str {
+        match self {
+            Self::Index => "index",
+            Self::Reindex => "reindex",
+            Self::Preview => "preview",
+        }
+    }
+}
+
+impl MemoryAdmissionDecision {
+    /// Converts a refused memory-admission decision into [`AppError::InsufficientMemory`].
+    pub fn into_result(
+        self,
+        operation: MemoryOperation,
+        path: &Path,
+        file_size_bytes: u64,
+    ) -> Result<()> {
+        if self.admitted {
+            return Ok(());
+        }
+        Err(AppError::InsufficientMemory(format!(
+            "Insufficient available memory to {} {} (file is {}, estimated footprint is {}, available memory headroom is {})",
+            operation.verb(),
+            path.display(),
+            human_bytes(file_size_bytes),
+            human_bytes(self.estimated_bytes),
+            human_bytes(self.headroom_bytes.unwrap_or(0)),
+        )))
     }
 }
 
@@ -244,5 +269,27 @@ mod tests {
         // 48 MiB available -> 24 MiB headroom: 10*2=20 MiB fits, 10*3=30 MiB does not
         assert!(bytes.admitted);
         assert!(!content.admitted);
+    }
+
+    #[test]
+    fn into_result_returns_insufficient_memory_with_decimal_units_on_refusal() {
+        let ok = check_indexing_admission(Path::new("small.pdf"), 1_000_000, Some(10_000_000))
+            .into_result(MemoryOperation::Index, Path::new("small.pdf"), 1_000_000);
+        assert!(ok.is_ok());
+
+        let err = check_indexing_admission(Path::new("big.pdf"), 2_000_000, Some(10_000_000))
+            .into_result(MemoryOperation::Preview, Path::new("big.pdf"), 2_000_000)
+            .unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                AppError::InsufficientMemory(msg)
+                    if msg.contains("preview big.pdf")
+                        && msg.contains("2.0 MB")
+                        && msg.contains("8.0 MB")
+                        && msg.contains("5.0 MB")
+            ),
+            "unexpected error: {err:?}"
+        );
     }
 }

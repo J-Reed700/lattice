@@ -1,26 +1,18 @@
 //! Guards quiz-bank authoring and quiz draws against lesson claims that are
 //! unverified (`no_source`, `unsupported`, `contradicted`, or still unsettled).
-use crate::content_verification::{
-    is_claim_active_unverified, report_block_claim_counts, report_unverified_block_quotes,
-    report_unverified_question_indices, LessonVerificationReport,
-};
+use super::bank::{lesson_questions_in, CandidateReviewStatus, LessonQuestionScope};
+use crate::content_verification::{LessonVerificationReport, UnverifiedClaim, UnverifiedPolicy};
 use crate::lessons::claim_reviews::repository::load_in;
 use crate::persistence::decode;
-use lattice_core::domain::learning::claim_review::{ClaimLedgerEntry, ClaimState, UnitKind};
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::WriteTx;
-use lattice_core::shared::text::same_text::overlaps;
+use lattice_core::shared::text::same_text::{self, overlaps};
 use lattice_core::shared::text::segmentation::{code_fences, sentences};
+use lattice_core::shared::text::{contains_word, WordCase};
 use sqlx::{Row, SqliteConnection};
 use std::collections::{HashMap, HashSet};
 
-#[derive(Clone, Debug)]
-struct UnverifiedClaim<'a> {
-    span: Option<(usize, usize)>,
-    quote: &'a str,
-}
-
-fn strip_unverified_sentences(body: &str, claims: &[UnverifiedClaim<'_>]) -> String {
+fn strip_unverified_sentences(body: &str, claims: &[UnverifiedClaim]) -> String {
     let fences = code_fences(body);
     if (claims.is_empty() && fences.is_empty()) || body.trim().is_empty() {
         return body.to_owned();
@@ -32,7 +24,7 @@ fn strip_unverified_sentences(body: &str, claims: &[UnverifiedClaim<'_>]) -> Str
         }
         let covered = claims
             .iter()
-            .any(|c| c.span.is_some() || quote_matches_sentence(body, c.quote));
+            .any(|c| c.span.is_some() || quote_matches_sentence(body, &c.quote));
         return if covered {
             String::new()
         } else {
@@ -58,9 +50,9 @@ fn strip_unverified_sentences(body: &str, claims: &[UnverifiedClaim<'_>]) -> Str
             || claims.iter().any(|claim| {
                 let span = claim
                     .span
-                    .and_then(|s| valid_claim_span(body, s, claim.quote));
+                    .and_then(|s| valid_claim_span(body, s, &claim.quote));
                 span.is_some_and(|s| overlaps((start, end), s))
-                    || quote_matches_sentence(trimmed, claim.quote)
+                    || quote_matches_sentence(trimmed, &claim.quote)
             });
         if blocked {
             skipped_since_kept = true;
@@ -85,6 +77,59 @@ fn strip_unverified_sentences(body: &str, claims: &[UnverifiedClaim<'_>]) -> Str
     out
 }
 
+async fn policy_for_lesson_in(
+    connection: &mut SqliteConnection,
+    lesson_id: &str,
+) -> Result<Option<UnverifiedPolicy>> {
+    let ledger = Box::pin(load_in(connection, lesson_id)).await?;
+    if !ledger.claims.is_empty() {
+        return Ok(Some(UnverifiedPolicy::from_ledger(&ledger)));
+    }
+    let report_json: Option<String> = sqlx::query_scalar(
+        "SELECT report_json FROM learning_lesson_verifications WHERE lesson_id=? ORDER BY checked_at DESC LIMIT 1",
+    )
+    .bind(lesson_id)
+    .fetch_optional(&mut *connection)
+    .await?;
+    report_json
+        .as_deref()
+        .map(decode::<LessonVerificationReport>)
+        .transpose()?
+        .map(|report| UnverifiedPolicy::from_report(&report))
+        .map_or(Ok(None), |policy| Ok(Some(policy)))
+}
+
+fn filter_blocks_with_policy(policy: &UnverifiedPolicy, blocks: &[(usize, String)]) -> Vec<String> {
+    let by_block = policy.unverified_block_claims(blocks.len());
+    let counts = policy.block_claim_counts(blocks.len());
+    let filtered: Vec<String> = blocks
+        .iter()
+        .map(|(ordinal, body)| match by_block.get(ordinal) {
+            Some(_)
+                if counts
+                    .get(ordinal)
+                    .copied()
+                    .unwrap_or_default()
+                    .is_ungrounded_dominated() =>
+            {
+                String::new()
+            }
+            Some(claims) => strip_unverified_sentences(body, claims),
+            None => strip_unverified_sentences(body, &[]),
+        })
+        .collect();
+    if filtered.iter().any(|body| !body.trim().is_empty()) {
+        return filtered;
+    }
+    blocks
+        .iter()
+        .map(|(ordinal, body)| match by_block.get(ordinal) {
+            Some(claims) => strip_unverified_sentences(body, claims),
+            None => strip_unverified_sentences(body, &[]),
+        })
+        .collect()
+}
+
 /// Filters `learning_blocks` bodies for `lesson_id`, removing every sentence
 /// whose verification claim is `no_source`/unverified or unsettled.
 pub(super) async fn verified_block_bodies_in(
@@ -95,165 +140,14 @@ pub(super) async fn verified_block_bodies_in(
     Box::pin(verified_block_bodies_inner(connection, lesson_id, blocks)).await
 }
 
-#[derive(Default, Clone, Copy)]
-struct BlockClaimStats {
-    unverified: usize,
-    verified: usize,
-    consistent: usize,
-}
-
-impl BlockClaimStats {
-    fn is_ungrounded_dominated(self) -> bool {
-        self.unverified > self.verified + self.consistent && self.unverified >= 2
-    }
-}
-
-fn filter_blocks_with_report(raw: &str, blocks: &[(usize, String)]) -> Option<Vec<String>> {
-    let report = decode::<LessonVerificationReport>(raw).ok()?;
-    let by_block = report_unverified_block_quotes(&report, blocks.len());
-    let counts = report_block_claim_counts(&report, blocks.len());
-    let filtered: Vec<String> = blocks
-        .iter()
-        .map(|(ordinal, body)| match by_block.get(ordinal) {
-            Some(_)
-                if counts
-                    .get(ordinal)
-                    .copied()
-                    .map(|(unverified, verified)| BlockClaimStats {
-                        unverified,
-                        verified,
-                        consistent: 0,
-                    })
-                    .unwrap_or_default()
-                    .is_ungrounded_dominated() =>
-            {
-                String::new()
-            }
-            Some(quotes) => {
-                let claims: Vec<UnverifiedClaim<'_>> = quotes
-                    .iter()
-                    .map(|quote| UnverifiedClaim { span: None, quote })
-                    .collect();
-                strip_unverified_sentences(body, &claims)
-            }
-            None => strip_unverified_sentences(body, &[]),
-        })
-        .collect();
-    if filtered.iter().any(|body| !body.trim().is_empty()) {
-        return Some(filtered);
-    }
-    Some(
-        blocks
-            .iter()
-            .map(|(ordinal, body)| match by_block.get(ordinal) {
-                Some(quotes) => {
-                    let claims: Vec<UnverifiedClaim<'_>> = quotes
-                        .iter()
-                        .map(|quote| UnverifiedClaim { span: None, quote })
-                        .collect();
-                    strip_unverified_sentences(body, &claims)
-                }
-                None => strip_unverified_sentences(body, &[]),
-            })
-            .collect(),
-    )
-}
-
-fn collect_block_claim_stats(
-    claims: &[ClaimLedgerEntry],
-    block_count: usize,
-    by_id: &HashMap<&str, &ClaimState>,
-) -> HashMap<usize, BlockClaimStats> {
-    let mut stats: HashMap<usize, BlockClaimStats> = HashMap::new();
-    for entry in claims {
-        let loc = entry.location();
-        if loc.unit_kind == UnitKind::Block && loc.field == "body" && loc.unit_index < block_count {
-            let counts = stats.entry(loc.unit_index).or_default();
-            if is_claim_active_unverified(entry.state(), by_id) {
-                counts.unverified += 1;
-            } else {
-                match entry.state() {
-                    ClaimState::ResolvedByEvidence { .. }
-                    | ClaimState::GeneralKnowledge { .. }
-                    | ClaimState::Confirmed { .. } => counts.verified += 1,
-                    ClaimState::Consistent { .. } => counts.consistent += 1,
-                    _ => {}
-                }
-            }
-        }
-    }
-    stats
-}
-
 async fn verified_block_bodies_inner(
     connection: &mut SqliteConnection,
     lesson_id: &str,
     blocks: &[(usize, String)],
 ) -> Result<Vec<String>> {
-    let ledger = Box::pin(load_in(connection, lesson_id)).await?;
-    if !ledger.claims.is_empty() {
-        let by_id: HashMap<&str, &ClaimState> = ledger
-            .claims
-            .iter()
-            .map(|entry| (entry.claim_id().0.as_str(), entry.state()))
-            .collect();
-        let mut by_block: HashMap<usize, Vec<UnverifiedClaim<'_>>> = HashMap::new();
-        for entry in &ledger.claims {
-            let loc = entry.location();
-            if loc.unit_kind == UnitKind::Block
-                && loc.field == "body"
-                && is_claim_active_unverified(entry.state(), &by_id)
-            {
-                by_block
-                    .entry(loc.unit_index)
-                    .or_default()
-                    .push(UnverifiedClaim {
-                        span: loc.span,
-                        quote: &loc.quote,
-                    });
-            }
-        }
-        let stats = collect_block_claim_stats(&ledger.claims, blocks.len(), &by_id);
-        let filtered: Vec<String> = blocks
-            .iter()
-            .map(|(ordinal, body)| match by_block.get(ordinal) {
-                Some(_)
-                    if stats
-                        .get(ordinal)
-                        .copied()
-                        .unwrap_or_default()
-                        .is_ungrounded_dominated() =>
-                {
-                    String::new()
-                }
-                Some(claims) => strip_unverified_sentences(body, claims),
-                None => strip_unverified_sentences(body, &[]),
-            })
-            .collect();
-        if filtered.iter().any(|body| !body.trim().is_empty()) {
-            return Ok(filtered);
-        }
-        return Ok(blocks
-            .iter()
-            .map(|(ordinal, body)| match by_block.get(ordinal) {
-                Some(claims) => strip_unverified_sentences(body, claims),
-                None => strip_unverified_sentences(body, &[]),
-            })
-            .collect());
+    if let Some(policy) = policy_for_lesson_in(connection, lesson_id).await? {
+        return Ok(filter_blocks_with_policy(&policy, blocks));
     }
-
-    let report_json: Option<String> = sqlx::query_scalar(
-        "SELECT report_json FROM learning_lesson_verifications WHERE lesson_id=? ORDER BY checked_at DESC LIMIT 1",
-    )
-    .bind(lesson_id)
-    .fetch_optional(&mut *connection)
-    .await?;
-    if let Some(raw) = report_json {
-        if let Some(filtered) = filter_blocks_with_report(&raw, blocks) {
-            return Ok(filtered);
-        }
-    }
-
     Ok(blocks
         .iter()
         .map(|(_, body)| strip_unverified_sentences(body, &[]))
@@ -270,31 +164,6 @@ pub(super) async fn unverified_candidates_in(
     program_id: &str,
 ) -> Result<HashSet<String>> {
     Box::pin(unverified_candidates_inner(connection, program_id)).await
-}
-
-fn collect_report_unverified(
-    raw: &str,
-    lesson_id: &str,
-    block_count: usize,
-    unverified_questions: &mut HashSet<(String, usize)>,
-    unverified_quotes: &mut HashMap<String, Vec<String>>,
-) {
-    let Ok(report) = decode::<LessonVerificationReport>(raw) else {
-        return;
-    };
-    for index in report_unverified_question_indices(&report, block_count) {
-        unverified_questions.insert((lesson_id.to_owned(), index));
-    }
-    for quotes in report_unverified_block_quotes(&report, block_count).into_values() {
-        for quote in quotes {
-            if !quote.trim().is_empty() {
-                unverified_quotes
-                    .entry(lesson_id.to_owned())
-                    .or_default()
-                    .push(quote.to_owned());
-            }
-        }
-    }
 }
 
 async fn unverified_candidates_inner(
@@ -322,40 +191,24 @@ async fn unverified_candidates_inner(
 
     for lesson_id in lesson_ids {
         let block_count = block_counts.get(&lesson_id).copied().unwrap_or(0);
-        let ledger = Box::pin(load_in(connection, &lesson_id)).await?;
-        let poisoned_blocks = if !ledger.claims.is_empty() {
-            let by_id: HashMap<&str, &ClaimState> = ledger
-                .claims
-                .iter()
-                .map(|entry| (entry.claim_id().0.as_str(), entry.state()))
-                .collect();
-            collect_ledger_unverified(
-                &lesson_id,
-                block_count,
-                &ledger.claims,
-                &by_id,
-                &mut unverified_questions,
-                &mut unverified_quotes,
-            );
-            ledger_poisoned_blocks(block_count, &ledger.claims, &by_id)
-        } else {
-            let report_json: Option<String> = sqlx::query_scalar(
-                "SELECT report_json FROM learning_lesson_verifications WHERE lesson_id=? ORDER BY checked_at DESC LIMIT 1",
-            )
-            .bind(&lesson_id)
-            .fetch_optional(&mut *connection)
-            .await?;
-            if let Some(raw) = report_json {
-                collect_report_unverified(
-                    &raw,
-                    &lesson_id,
-                    block_count,
-                    &mut unverified_questions,
-                    &mut unverified_quotes,
-                );
-            }
-            HashSet::new()
+        let Some(policy) = policy_for_lesson_in(connection, &lesson_id).await? else {
+            continue;
         };
+        for index in policy.unverified_question_indices(block_count) {
+            unverified_questions.insert((lesson_id.clone(), index));
+        }
+        for quotes in policy.unverified_block_quotes(block_count).into_values() {
+            unverified_quotes
+                .entry(lesson_id.clone())
+                .or_default()
+                .extend(quotes);
+        }
+        let poisoned_blocks: HashSet<usize> = policy
+            .block_claim_counts(block_count)
+            .into_iter()
+            .filter(|(_, counts)| counts.is_ungrounded_dominated())
+            .map(|(unit, _)| unit)
+            .collect();
         if !poisoned_blocks.is_empty() {
             let block_rows: Vec<(i64, String)> =
                 sqlx::query_as("SELECT ordinal, body FROM learning_blocks WHERE lesson_id=?")
@@ -369,7 +222,7 @@ async fn unverified_candidates_inner(
                 {
                     for (start, end) in sentences(&body) {
                         if let Some(piece) = body.get(start..end).map(str::trim) {
-                            if piece.chars().count() >= 25 {
+                            if piece.chars().count() >= same_text::MIN_QUOTE_CHARS {
                                 unverified_quotes
                                     .entry(lesson_id.clone())
                                     .or_default()
@@ -384,19 +237,12 @@ async fn unverified_candidates_inner(
 
     let mut held_back = HashSet::new();
     if !unverified_questions.is_empty() {
-        let own: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, lesson_id FROM learning_assessment_candidates WHERE program_id=? AND origin IN ('lesson','migrated') AND lesson_id IS NOT NULL ORDER BY rowid",
-        )
-        .bind(program_id)
-        .fetch_all(&mut *connection)
-        .await?;
-        let mut seen: HashMap<String, usize> = HashMap::new();
-        for (id, lesson_id) in own {
-            let index = seen.entry(lesson_id.clone()).or_insert(0);
-            if unverified_questions.contains(&(lesson_id, *index)) {
-                held_back.insert(id);
+        for question in
+            lesson_questions_in(connection, LessonQuestionScope::Program(program_id)).await?
+        {
+            if unverified_questions.contains(&(question.lesson_id, question.ordinal)) {
+                held_back.insert(question.id);
             }
-            *index += 1;
         }
     }
 
@@ -410,7 +256,7 @@ async fn unverified_candidates_inner(
         for row in bank_rows {
             let lesson_id: Option<String> = row.get("lesson_id");
             let source_quote: String = row.get("source_quote");
-            let quote_matches = |quote: &String| quote_matches_sentence(&source_quote, quote);
+            let quote_matches = |quote: &String| quote_taints_bank_item(&source_quote, quote);
             let tainted = match lesson_id.as_deref() {
                 Some(lid) => unverified_quotes
                     .get(lid)
@@ -435,78 +281,31 @@ fn valid_claim_span(body: &str, span: (usize, usize), quote: &str) -> Option<(us
     quote_matches_sentence(slice, quote).then_some(span)
 }
 
-fn quote_matches_sentence(text: &str, quote: &str) -> bool {
+fn quote_matches_folded(text: &str, quote: &str, allow_short_word: bool) -> bool {
     let text = text.trim();
     let quote = quote.trim();
     if text.is_empty() || quote.is_empty() {
         return false;
     }
-    text == quote
-        || (quote.len() >= 20 && text.contains(quote))
-        || (text.len() >= 20 && quote.contains(text))
-        || contains_word_bounded(text, quote)
-}
-
-fn contains_word_bounded(haystack: &str, needle: &str) -> bool {
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    let starts_word = needle.chars().next().is_some_and(is_word);
-    let ends_word = needle.chars().next_back().is_some_and(is_word);
-    haystack.match_indices(needle).any(|(pos, _)| {
-        let before = haystack[..pos].chars().next_back();
-        let after = haystack[pos + needle.len()..].chars().next();
-        let left_ok = !starts_word || before.is_none_or(|c| !is_word(c));
-        let right_ok = !ends_word || after.is_none_or(|c| !is_word(c));
-        left_ok && right_ok
-    })
-}
-
-fn ledger_poisoned_blocks(
-    block_count: usize,
-    claims: &[ClaimLedgerEntry],
-    by_id: &HashMap<&str, &ClaimState>,
-) -> HashSet<usize> {
-    collect_block_claim_stats(claims, block_count, by_id)
-        .into_iter()
-        .filter(|(_, s)| s.is_ungrounded_dominated())
-        .map(|(unit, _)| unit)
-        .collect()
-}
-
-fn collect_ledger_unverified(
-    lesson_id: &str,
-    block_count: usize,
-    claims: &[ClaimLedgerEntry],
-    by_id: &HashMap<&str, &ClaimState>,
-    unverified_questions: &mut HashSet<(String, usize)>,
-    unverified_quotes: &mut HashMap<String, Vec<String>>,
-) {
-    for entry in claims {
-        if !is_claim_active_unverified(entry.state(), by_id) {
-            continue;
-        }
-        let loc = entry.location();
-        match loc.unit_kind {
-            UnitKind::Block if !loc.quote.trim().is_empty() => {
-                unverified_quotes
-                    .entry(lesson_id.to_owned())
-                    .or_default()
-                    .push(loc.quote.clone());
-            }
-            UnitKind::Question | UnitKind::AnswerKey if loc.unit_index >= block_count => {
-                unverified_questions.insert((lesson_id.to_owned(), loc.unit_index - block_count));
-            }
-            _ => {}
-        }
+    let folded_text = same_text::fold(text);
+    let folded_quote = same_text::fold(quote);
+    if folded_text.is_empty() || folded_quote.is_empty() {
+        return false;
     }
+    folded_text == folded_quote
+        || (quote.chars().count() >= same_text::MIN_QUOTE_CHARS
+            && same_text::find(text, quote).is_some())
+        || (text.chars().count() >= same_text::MIN_QUOTE_CHARS
+            && same_text::find(quote, text).is_some())
+        || (allow_short_word && contains_word(&folded_text, &folded_quote, WordCase::Sensitive))
 }
 
-/// Question indices (`0..questions.len()`) in a prepared lesson whose unit
-/// carries any unverified claim in `report`.
-pub(crate) fn unverified_question_indices(
-    block_count: usize,
-    report: &LessonVerificationReport,
-) -> HashSet<usize> {
-    report_unverified_question_indices(report, block_count)
+fn quote_matches_sentence(text: &str, quote: &str) -> bool {
+    quote_matches_folded(text, quote, true)
+}
+
+fn quote_taints_bank_item(source_quote: &str, unverified_quote: &str) -> bool {
+    quote_matches_folded(source_quote, unverified_quote, false)
 }
 
 /// Syncs `review_status` (`disputed` <-> `agreed`) on a lesson's own seeded
@@ -528,41 +327,17 @@ async fn sync_disputed_questions_inner(tx: &mut WriteTx, lesson_id: &str) -> Res
             .await?,
     )
     .unwrap_or(0);
-    let by_id: HashMap<&str, &ClaimState> = ledger
-        .claims
-        .iter()
-        .map(|entry| (entry.claim_id().0.as_str(), entry.state()))
-        .collect();
-    let mut unverified_questions = HashSet::new();
-    let mut ignored = HashMap::new();
-    collect_ledger_unverified(
-        lesson_id,
-        block_count,
-        &ledger.claims,
-        &by_id,
-        &mut unverified_questions,
-        &mut ignored,
-    );
-    let own: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id, review_status FROM learning_assessment_candidates WHERE lesson_id=? AND origin IN ('lesson','migrated') ORDER BY rowid",
-    )
-    .bind(lesson_id)
-    .fetch_all(&mut **tx)
-    .await?;
-    for (index, (id, status)) in own.into_iter().enumerate() {
-        let is_unverified = unverified_questions.contains(&(lesson_id.to_owned(), index));
-        let parsed = super::bank::CandidateReviewStatus::parse(&status)?;
-        let next = match (parsed, is_unverified) {
-            (super::bank::CandidateReviewStatus::Disputed, false) => {
-                Some(super::bank::CandidateReviewStatus::Agreed)
-            }
-            (super::bank::CandidateReviewStatus::Agreed, true) => {
-                Some(super::bank::CandidateReviewStatus::Disputed)
-            }
+    let unverified_questions =
+        UnverifiedPolicy::from_ledger(&ledger).unverified_question_indices(block_count);
+    for question in lesson_questions_in(tx, LessonQuestionScope::Lesson(lesson_id)).await? {
+        let is_unverified = unverified_questions.contains(&question.ordinal);
+        let next = match (question.review_status, is_unverified) {
+            (CandidateReviewStatus::Disputed, false) => Some(CandidateReviewStatus::Agreed),
+            (CandidateReviewStatus::Agreed, true) => Some(CandidateReviewStatus::Disputed),
             _ => None,
         };
         if let Some(target_status) = next {
-            super::bank::set_candidate_review_status_in(tx, &id, target_status).await?;
+            super::bank::set_candidate_review_status_in(tx, &question.id, target_status).await?;
         }
     }
     Ok(())

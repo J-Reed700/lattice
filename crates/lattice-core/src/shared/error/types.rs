@@ -135,6 +135,12 @@ pub enum AppError {
     /// the same work may succeed in smaller parts.
     AnswerCutOff(String),
 
+    /// A model exceeded the response-size / output-token budget enforced by its backend.
+    AnswerOverBudget(String),
+
+    /// Free host memory is currently too low to admit a local model or workload.
+    InsufficientMemory(String),
+
     /// A request whose prompt alone fills the configured context window, so
     /// it leaves no room for an answer and was never sent. The numbers let a
     /// caller send less and ask again: `prompt_tokens` is the prompt as the
@@ -395,11 +401,12 @@ impl fmt::Display for AppError {
             AppError::InvalidState(e) => write!(f, "Invalid state: {}", e),
             AppError::Storage(e) => write!(f, "Storage error: {}", e),
             AppError::ServiceNotAvailable(e) => write!(f, "Service not available: {}", e),
+            AppError::InsufficientMemory(e) => write!(f, "Insufficient memory: {}", e),
             AppError::ModelRejected(e) => write!(f, "{}", e),
             AppError::ModelAnswerUnusable(e) => {
                 write!(f, "The model's answer could not be used: {}", e)
             }
-            AppError::AnswerCutOff(e) => {
+            AppError::AnswerCutOff(e) | AppError::AnswerOverBudget(e) => {
                 write!(f, "The model's answer could not be used: {}", e)
             }
             AppError::PromptExceedsWindow { message, .. } => write!(f, "{}", message),

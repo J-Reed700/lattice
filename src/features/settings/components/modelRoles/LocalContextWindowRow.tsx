@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { Checkbox, Input, SettingsRow } from '@/components/ui';
+import { Checkbox, SettingsRow } from '@/components/ui';
 import {
   useSettingsQuery,
   useUpdateSettingsMutation,
@@ -8,7 +8,7 @@ import {
 import { toast } from '@/stores/toastStore';
 import type { DownloadedModel } from '@/types/downloadedModels';
 
-import { clamp } from '../AITab/shared';
+import { SettingsNullableNumberField } from '../SettingControls';
 
 const MIN_WINDOW = 1;
 
@@ -17,17 +17,15 @@ export function LocalContextWindowRow({ models }: { models: DownloadedModel[] })
   const ceiling = Math.max(0, ...models.map((model) => model.trained_context_length ?? 0)) || null;
   const { data: settings } = useSettingsQuery();
   const { mutateAsync: updateSettings } = useUpdateSettingsMutation();
-  // What the user is typing, from when they untick "Fit each model to this
-  // machine" until they leave the field. It starts empty: leaving it empty
-  // saves no default, so each model loads at the largest window that fits
-  // this machine, up to its trained maximum.
-  const [entry, setEntry] = useState<string | null>(null);
+  // True between unticking "Fit each model to this machine" and the user
+  // leaving the field: leaving it empty keeps no default so each model fits.
+  const [pendingEmpty, setPendingEmpty] = useState(false);
   const saved = settings?.llm?.localContextWindow ?? null;
   const [shown, setShown] = useState<number | null>(saved);
   useEffect(() => {
     setShown(saved);
   }, [saved]);
-  const usesDefault = shown === null && entry === null;
+  const usesDefault = shown === null && !pendingEmpty;
 
   const save = async (localContextWindow: number | null) => {
     setShown(localContextWindow);
@@ -39,16 +37,6 @@ export function LocalContextWindowRow({ models }: { models: DownloadedModel[] })
         message: error instanceof Error ? error.message : String(error),
       });
     }
-  };
-
-  const commit = () => {
-    if (entry === null) return;
-    setEntry(null);
-    const typed = entry.trim();
-    const value = typed === '' ? null : Number(typed);
-    if (value !== null && !Number.isFinite(value)) return;
-    const next = value === null ? null : Math.round(clamp(value, MIN_WINDOW, ceiling ?? Infinity));
-    if (next !== shown) void save(next);
   };
 
   return (
@@ -63,26 +51,28 @@ export function LocalContextWindowRow({ models }: { models: DownloadedModel[] })
           checked={usesDefault}
           onCheckedChange={(checked) => {
             if (!checked) {
-              setEntry('');
+              setPendingEmpty(true);
               return;
             }
-            setEntry(null);
+            setPendingEmpty(false);
             if (shown !== null) void save(null);
           }}
         />
         <div className="w-28 shrink-0">
-          <Input
+          <SettingsNullableNumberField
             id="local-context-window"
-            type="number"
             min={MIN_WINDOW}
             max={ceiling ?? undefined}
             step={1}
+            integer
             disabled={usesDefault}
+            pendingEmpty={pendingEmpty}
             placeholder={usesDefault ? undefined : 'Tokens'}
-            value={entry ?? shown ?? ''}
-            onChange={(event) => setEntry(event.target.value)}
-            onBlur={commit}
-            className="text-right tabular-nums"
+            value={shown}
+            onCommit={(next) => {
+              setPendingEmpty(false);
+              if (next !== shown) void save(next);
+            }}
           />
         </div>
       </div>

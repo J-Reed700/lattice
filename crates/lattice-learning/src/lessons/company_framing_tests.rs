@@ -191,3 +191,13 @@ fn invented_facts_with_everyday_verbs_are_flagged_for_any_employer() {
         "The charge nurse assigns patients at the start of each shift."
     ));
 }
+
+#[test]
+fn multibyte_prefixes_before_a_company_name_do_not_abort_matching() {
+    let companies = vec!["Émile".to_owned()];
+    assert!(!company_framing_faults(
+        "Émile_dev works, and Émile stores secret keys internally.",
+        &companies
+    )
+    .is_empty());
+}

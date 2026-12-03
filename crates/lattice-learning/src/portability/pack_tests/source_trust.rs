@@ -73,7 +73,7 @@ async fn a_copy_carries_provenance_relations_and_source_overrides_under_new_ids(
                     requested_url: Some(url),
                     freshness: LearningSourcePolicy::Fixed,
                 },
-                web_capture(page(url, &text), url, "Tide tables".into()),
+                web_capture(page(url, &text), url, None),
                 id(),
             )
             .await?;

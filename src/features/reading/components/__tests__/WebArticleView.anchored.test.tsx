@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui';
 import { WebArticleView } from '@/features/reading/components/WebArticleView';
-import type { AnchorDto } from '@/lib/bindings';
+import type { QuoteDto } from '@/lib/bindings';
 import { reply } from '@/tests/replyFixtures';
 import type { SourceWithMetadata } from '@/types/conversation';
 
@@ -30,7 +30,7 @@ const PAGE = [
 
 const bytesBefore = (index: number): number => new TextEncoder().encode(PAGE.slice(0, index)).length;
 
-function anchorOn(exact: string, base = 0): AnchorDto {
+function anchorOn(exact: string, base = 0): QuoteDto {
   const at = PAGE.indexOf(exact);
   return { exact, span: { start: base + bytesBefore(at), end: base + bytesBefore(at + exact.length) } };
 }

@@ -131,8 +131,7 @@ export function IndexingTab() {
     );
   };
 
-  const commitBatchSize = (candidate: number) => {
-    const next = Math.max(1, Math.round(candidate));
+  const commitBatchSize = (next: number) => {
     if (next === backendBatchSize) return;
 
     updateSettingsMutation.mutate(
@@ -176,7 +175,7 @@ export function IndexingTab() {
             integer
             value={batchSizeDraft}
             disabled={isSyncing || isSavingBatchSize}
-            onDraftChange={(next) => setBatchSizeDraft(Math.max(1, Math.round(next)))}
+            onDraftChange={setBatchSizeDraft}
             onCommit={commitBatchSize}
           />
         </SettingsRow>

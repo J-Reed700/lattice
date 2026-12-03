@@ -28,28 +28,26 @@ enum BackendKey {
     Cloud(String),
 }
 
+/// What [`SchedulerRegistry::remote_llama_cpp`] returns for a remote
+/// llama.cpp server: its shared scheduler, whether it answered `/props` as a
+/// llama-server (enabling slot pinning and `/tokenize`), and whether its
+/// template declares native thinking.
+pub(crate) struct RemoteLlamaCpp {
+    pub scheduler: Arc<InferenceScheduler>,
+    pub is_llama_server: bool,
+    pub supports_thinking: bool,
+}
+
 /// The schedulers of the backends this app's models run on, keyed by backend.
 ///
 /// The container owns one and every model load is handed it, so two roles on
 /// one backend queue in one place however they were loaded.
+#[derive(Default)]
 pub(crate) struct SchedulerRegistry {
     shared: Mutex<HashMap<BackendKey, Weak<InferenceScheduler>>>,
-    /// Cached `/props` thinking capability per live remote llama-server URL,
-    /// so subsequent role loads share the initial `/props` probe.
-    remote_thinking: Mutex<HashMap<String, (Weak<InferenceScheduler>, bool)>>,
     /// Moved by every scheduler this registry made, local ones included,
     /// whenever its queue changes.
     changed: Arc<watch::Sender<u64>>,
-}
-
-impl Default for SchedulerRegistry {
-    fn default() -> Self {
-        Self {
-            shared: Mutex::default(),
-            remote_thinking: Mutex::default(),
-            changed: Arc::new(watch::channel(0).0),
-        }
-    }
 }
 
 impl SchedulerRegistry {
@@ -110,27 +108,20 @@ impl SchedulerRegistry {
     /// the first time any role connects. A server that does not answer `/props`
     /// is not known to be llama-server: it gets one slot and no slot pinning, so
     /// nothing it might reject is sent.
-    ///
-    /// Returns `(scheduler, is_llama_server, supports_thinking)` where
-    /// `supports_thinking` comes from `/props`'s `chat_template` (`false` when
-    /// omitted or unavailable, never guessed from the model name).
     pub(crate) async fn remote_llama_cpp(
         &self,
         http: &reqwest::Client,
         server_root: &str,
         configured_window: usize,
-    ) -> (Arc<InferenceScheduler>, bool, bool) {
+    ) -> RemoteLlamaCpp {
         let key = BackendKey::LlamaCpp(server_root.to_owned());
         if let Some(live) = self.live(&key) {
-            let is_llama_server = live.capacity().pins_slots;
-            let supports_thinking = self
-                .remote_thinking
-                .lock()
-                .get(server_root)
-                .filter(|(owner, _)| owner.as_ptr() == Arc::as_ptr(&live))
-                .map(|(_, supports)| *supports)
-                .unwrap_or(false);
-            return (live, is_llama_server, supports_thinking);
+            let capacity = live.capacity();
+            return RemoteLlamaCpp {
+                scheduler: live,
+                is_llama_server: capacity.pins_slots,
+                supports_thinking: capacity.supports_thinking,
+            };
         }
         let props = llama_server_props(http, server_root).await;
         let supports_thinking = props
@@ -141,12 +132,14 @@ impl SchedulerRegistry {
             Some(props) => BackendCapacity::llama_server(
                 props.slots,
                 props.window.unwrap_or(configured_window),
-            ),
+            )
+            .with_thinking(supports_thinking),
             None => BackendCapacity {
                 slots: 1,
                 shared_window: Some(configured_window.max(1)),
                 pins_slots: false,
                 adaptive: false,
+                supports_thinking,
             },
         };
         tracing::info!(
@@ -160,16 +153,12 @@ impl SchedulerRegistry {
         let scheduler = self.shared(key, || {
             self.scheduler(format!("llama.cpp {server_root}"), capacity)
         });
-        {
-            let mut thinking = self.remote_thinking.lock();
-            thinking.retain(|_, (owner, _)| owner.strong_count() > 0);
-            thinking.insert(
-                server_root.to_owned(),
-                (Arc::downgrade(&scheduler), supports_thinking),
-            );
+        let capacity = scheduler.capacity();
+        RemoteLlamaCpp {
+            scheduler,
+            is_llama_server: capacity.pins_slots,
+            supports_thinking: capacity.supports_thinking,
         }
-        let is_llama_server = scheduler.capacity().pins_slots;
-        (scheduler, is_llama_server, supports_thinking)
     }
 }
 
@@ -202,16 +191,6 @@ pub(crate) async fn llama_server_props(
         window,
         supports_thinking: parse_props_thinking(&body),
     })
-}
-
-/// A llama-server's slot count and per-slot context window, from `GET /props`.
-/// `None` when the server does not answer like a llama-server.
-pub(crate) async fn llama_server_capacity(
-    http: &reqwest::Client,
-    server_root: &str,
-) -> Option<(usize, Option<usize>)> {
-    let props = llama_server_props(http, server_root).await?;
-    Some((props.slots, props.window))
 }
 
 /// `total_slots`, and `n_ctx` from `default_generation_settings` (or the top

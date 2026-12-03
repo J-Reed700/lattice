@@ -9,7 +9,6 @@ import type {
 } from '@/types/api/settings';
 
 import {
-  normalizeFieldValue,
   normalizeTuningPairBounds,
   TUNING_GROUPS,
   type NumericFieldConfig,
@@ -71,8 +70,7 @@ export function RetrievalTuningSection({
     const inputId = `search-tuning-${String(field.key)}`;
     const integer = field.step >= 1;
 
-    const handleCommit = (candidate: number) => {
-      const normalized = normalizeFieldValue(field, candidate);
+    const handleCommit = (normalized: number) => {
       if (normalized === stored) {
         clearDrafts([`tuning.${String(field.key)}`]);
         return;
@@ -90,6 +88,7 @@ export function RetrievalTuningSection({
             max={field.max}
             step={field.step}
             integer={integer}
+            decimals={field.decimals}
             value={value}
             onDraftChange={(next) => setDraft(`tuning.${String(field.key)}`, next)}
             onCommit={handleCommit}
@@ -100,6 +99,7 @@ export function RetrievalTuningSection({
             min={field.min}
             step={field.step}
             integer={integer}
+            decimals={field.decimals}
             value={value}
             onDraftChange={(next) => setDraft(`tuning.${String(field.key)}`, next)}
             onCommit={handleCommit}

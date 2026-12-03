@@ -1,65 +1,10 @@
-import { type ReactNode, useEffect, useReducer, useState } from 'react';
+import { type ReactNode, useEffect, useReducer } from 'react';
 
 import { CheckSquare, List, Quote } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 
 import type { Editor } from '@tiptap/react';
-
-type DomWithEditor = HTMLElement & { editor?: Editor };
-
-function resolveEditorFromContainer(container: HTMLElement | null): Editor | null {
-  if (!container) return null;
-  const dom = container.querySelector<DomWithEditor>('.tiptap-editor, .ProseMirror');
-  const instance = dom?.editor ?? null;
-  return instance && !instance.isDestroyed ? instance : null;
-}
-
-/**
- * Resolves the live TipTap `Editor` instance mounted inside `container`
- * (passed via a callback-ref state value so delayed mounts after `isLoadingNote`
- * or `loadError` transitions always trigger synchronization) without altering
- * the shared `TiptapEditor` contract.
- */
-export function useDomTiptapEditor(
-  container: HTMLElement | null,
-  resetKey?: string | null,
-): Editor | null {
-  const [editor, setEditor] = useState<Editor | null>(null);
-
-  useEffect(() => {
-    if (!container) {
-      setEditor(null);
-      return;
-    }
-
-    let resolved = false;
-    const sync = () => {
-      const next = resolveEditorFromContainer(container);
-      resolved = Boolean(next);
-      setEditor((prev) => (prev === next ? prev : next));
-    };
-
-    sync();
-
-    const rafId = window.requestAnimationFrame(() => {
-      if (!resolved) sync();
-    });
-    const timeoutId = window.setTimeout(() => {
-      if (!resolved) sync();
-    }, 0);
-
-    const observer = new MutationObserver(sync);
-    observer.observe(container, { childList: true, subtree: true, attributes: true });
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(timeoutId);
-      observer.disconnect();
-    };
-  }, [container, resetKey]);
-
-  return editor;
-}
 
 interface PillButtonProps {
   label: string;

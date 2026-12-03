@@ -341,7 +341,7 @@ impl RoleModels {
             origin: ModelOrigin::Default,
             holder: None,
             requirements: &requirements,
-            tuning: Tuning::Utility,
+            tuning: Tuning::Standard,
             must_list_model,
         };
         let row = self.utility_row(&settings).await;

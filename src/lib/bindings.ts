@@ -1934,6 +1934,17 @@ async warmUpLearningModel() : Promise<Result<null, ApiError>> {
 }
 },
 /**
+ * Offload every idle loaded instance of a local model to reclaim memory.
+ */
+async unloadLocalModel(modelId: string) : Promise<Result<boolean, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:model|unload_local_model", { modelId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The models loaded right now, with who holds each.
  */
 async listLoadedModels() : Promise<Result<LoadedModelDto[], ApiError>> {
@@ -2576,7 +2587,7 @@ async readFileContent(path: string) : Promise<Result<string, AppError>> {
 }
 },
 /**
- * Legacy Tauri shim - Reads the content of a file as raw binary bytes for preview purposes
+ * Legacy Tauri shim - Reads the content of a file as raw binary bytes over Tauri IPC.
  */
 async readFileBytes(path: string) : Promise<Result<ArrayBuffer, AppError>> {
     try {
@@ -4634,10 +4645,6 @@ export type AddLearningTextSourceRequestDto = { operationId: string; sourceId: s
 export type AddLearningWebSourceRequestDto = { operationId: string; sourceId: string; versionId: string; programId: string; url: string; freshnessPolicy: LearningSourcePolicy }
 export type AdoptLearningSourceVersionRequestDto = { operationId: string; programId: string; sourceId: string; versionId: string; expectedRevision: number }
 /**
- * The words a citation rests on, with where they stand when that is known.
- */
-export type AnchorDto = { exact: string; span?: ByteSpanDto | null }
-/**
  * Structured error information for API responses.
  *
  * Contains an error code for programmatic handling, a human-readable message,
@@ -4807,6 +4814,14 @@ export type AppError =
  * the same work may succeed in smaller parts.
  */
 { AnswerCutOff: string } |
+/**
+ * A model exceeded the response-size / output-token budget enforced by its backend.
+ */
+{ AnswerOverBudget: string } |
+/**
+ * Free host memory is currently too low to admit a local model or workload.
+ */
+{ InsufficientMemory: string } |
 /**
  * A request whose prompt alone fills the configured context window, so
  * it leaves no room for an answer and was never sent. The numbers let a
@@ -6821,6 +6836,10 @@ export type DueItemDto = { kind: DueKind;
  */
 label: string; count: number; dueAt: number; lessonId: string | null; material: string | null }
 export type DueKind = "coding_patterns" | "drill_lesson" | "drill_patterns"
+/**
+ * Known action names recorded on programmatic edits.
+ */
+export type EditActionName = "claim.edit" | "claim.remove" | "claim.put_back" | "claim.restore" | "claim.remove_sentence"
 export type EditCoursePlanEntryRequestDto = { programId: string; outlineRevision: number; expectedEntryRevision: number; topics: PlannedLesson }
 /**
  * A single patch operation against a loaded document.
@@ -6829,7 +6848,7 @@ export type EditOp = { op: "replace"; path: string; value: JsonValue } | { op: "
 /**
  * Recorded origin of an edit row, including pipeline reverts.
  */
-export type EditOrigin = { type: "learner" } | { type: "proposal"; proposalId: string; model: string } | { type: "action"; name: string } | { type: "revert"; editId: string }
+export type EditOrigin = { type: "learner" } | { type: "proposal"; proposalId: string; model: string } | { type: "action"; name: EditActionName } | { type: "revert"; editId: string }
 /**
  * Names the container an edit belongs to, used to filter history and invalidate frontend queries.
  */
@@ -6837,7 +6856,7 @@ export type EditScope = { feature: string; container: string }
 /**
  * Where a caller-initiated edit request comes from.
  */
-export type EditSource = { type: "learner" } | { type: "proposal"; proposalId: string; model: string } | { type: "action"; name: string }
+export type EditSource = { type: "learner" } | { type: "proposal"; proposalId: string; model: string } | { type: "action"; name: EditActionName }
 /**
  * Whether an entity may currently be edited or must wait.
  */
@@ -8400,7 +8419,7 @@ cites?: number[];
 /**
  * How the statement uses the sources its chips open; none when it cites none.
  */
-relation?: RelationDto | null }
+relation?: Relation | null }
 /**
  * One part of a statement as the part-wise check read it.
  */
@@ -8412,7 +8431,7 @@ sourceVersionId: string | null;
 /**
  * The source sentences the part rests on.
  */
-anchors?: AnchorDto[] }
+anchors?: QuoteDto[] }
 /**
  * What the part-wise check found of one part of a statement (§3.3).
  */
@@ -8549,7 +8568,7 @@ export type LearningCurriculumChange = { kind: LearningCurriculumChangeKind; les
  * clients without asking them to reconstruct state from prose.
  */
 before: LearningCurriculumLesson | null; after: LearningCurriculumLesson | null; description: string }
-export type LearningCurriculumChangeKind = "added" | "edited" | "moved" | "skipped" | "replaced" | "challenged"
+export type LearningCurriculumChangeKind = "added" | "moved" | "skipped" | "replaced" | "challenged"
 export type LearningCurriculumLesson = { id: string; title: string; objective: string; estimatedMinutes: number; state: LearningCurriculumLessonState; assessmentStarted: boolean; replacementLessonId: string | null }
 export type LearningCurriculumLessonState = "outline" | "ready" | "completed" | "skipped" | "replaced" | "challenged"
 export type LearningCurriculumModule = { id: string; title: string; purpose: string; prerequisiteModuleIds: string[]; outcomeIds: string[]; lessons: LearningCurriculumLesson[] }
@@ -8631,9 +8650,10 @@ export type LearningGenerationJob = { id: string; programId: string; operationId
  */
 errorCode?: ErrorCode | null;
 /**
- * Ended by an update that replaced how lessons are prepared: history, not an attempt to resume.
+ * Why a cancelled lesson preparation attempt ended as history rather than
+ * an attempt to resume, when it did.
  */
-endedByUpdate?: boolean;
+endedBy?: LearningJobEndReason | null;
 /**
  * The lessons the job prepares, in course order.
  */
@@ -8686,6 +8706,7 @@ export type LearningItemFormat = "single_choice" | "multi_select" | "true_false"
  * Kept for the practical path; quiz blueprints never author it.
  */
 "artifact"
+export type LearningJobEndReason = "update" | "reset"
 /**
  * The key after submission, in the item's shown option order.
  */
@@ -10294,6 +10315,10 @@ export type QuickCaptureResultDto = { noteId: string; noteTitle: string;
  */
 created: boolean }
 /**
+ * The words a citation rests on, with where they stand when that is known.
+ */
+export type QuoteDto = { exact: string; span?: ByteSpanDto | null }
+/**
  * How well one key issue's pattern was recognised.
  */
 export type RatedPatternDto = { pattern: string; patternName: string; rating: PatternRating }
@@ -10358,9 +10383,41 @@ export type ReimportLearningSourceRequestDto = { operationId: string; programId:
  */
 export type RelatedContent = { content: ContentRef; label: string }
 /**
- * How a sentence uses a source, as the frontend names it.
+ * How a sentence uses a source, strongest first.
  */
-export type RelationDto = "quotes" | "restates" | "summarizes" | "infers" | "agrees" | "backs" | "cites" | "contradicts"
+export type Relation =
+/**
+ * The sentence is the source's own words.
+ */
+"quotes" |
+/**
+ * One source sentence says all of it, in other words.
+ */
+"restates" |
+/**
+ * Several source sentences together say it.
+ */
+"summarizes" |
+/**
+ * The source's sentences entail it; none says it.
+ */
+"infers" |
+/**
+ * The writer's own reasoning, checked for consistency with the source.
+ */
+"agrees" |
+/**
+ * Checked and supported, but the check named no sentence.
+ */
+"backs" |
+/**
+ * The writer cited it; nothing checked the sentence against it.
+ */
+"cites" |
+/**
+ * The source says otherwise.
+ */
+"contradicts"
 /**
  * Whether each remote server has an authentication header value stored.
  * The values themselves never leave the keyring.
@@ -10395,7 +10452,11 @@ revision: number;
  * The claims the removal ended, in the order it ended them: send them to
  * `resolve_learning_claims` with `undo` and `revision` to take it back.
  */
-claimIds: string[] }
+claimIds: string[];
+/**
+ * Query invalidation keys reported by `ContentEdits`.
+ */
+affected: string[] }
 /**
  * Request to remove a tag from a document.
  */
@@ -10543,7 +10604,11 @@ export type ResolveLearningClaimResultDto = {
 /**
  * The review's revision after the action: send it with the next one.
  */
-revision: number }
+revision: number;
+/**
+ * Query invalidation keys reported by `ContentEdits` (`learning.claims`, etc.).
+ */
+affected: string[] }
 /**
  * One action for several claims at once (`Confirm`, `Remove`, `PutBack` of
  * a sentence as it was, or `Undo` of the last such batch). An Undo takes the
@@ -11664,7 +11729,7 @@ url?: string | null;
 /**
  * Backend-supplied 1-based citation number within the card's cited sources.
  */
-citationId?: number; support?: SupportDto }
+citationId: number; support: SupportDto }
 export type SubmitLearningDiagnosticRequestDto = { operationId: string; programId: string; diagnosticId: string; expectedRevision: number; responses: LearningDiagnosticResponseDto[]; saveOnly?: boolean; expectedDiagnosticRevision?: number | null }
 export type SubmitLearningPracticeAttemptRequestDto = { operationId: string; programId: string; sessionId: string; expectedRevision: number }
 /**
@@ -11689,7 +11754,7 @@ export type SuiteVerdict =
 /**
  * How a marker uses its source, and the words it rests on.
  */
-export type SupportDto = { relation: RelationDto; anchors: AnchorDto[] }
+export type SupportDto = { relation: Relation; anchors: QuoteDto[] }
 /**
  * Sync settings.
  */
@@ -13156,6 +13221,7 @@ export type CommandArgs = {
 	truncate_conversation_after: { request: TruncateConversationAfterRequestDto };
 	unbookmark_conversation_message: { request: UnbookmarkConversationMessageRequestDto };
 	undo_learning_course_plan_entry: { request: UndoCoursePlanEntryRequestDto };
+	unload_local_model: { modelId: string };
 	update_conversation_space: { request: UpdateConversationSpaceRequestDto };
 	update_daily_note_content: { request: UpdateDailyNoteContentRequestDto };
 	update_journal: { request: UpdateConversationJournalRequestDto };
@@ -13635,6 +13701,7 @@ export type CommandResults = {
 	truncate_conversation_after: TruncateConversationAfterResponseDto;
 	unbookmark_conversation_message: RenameConversationResponseDto;
 	undo_learning_course_plan_entry: CoursePlanViewDto;
+	unload_local_model: boolean;
 	update_conversation_space: ConversationSpaceDto;
 	update_daily_note_content: null;
 	update_journal: ConversationJournalDto;

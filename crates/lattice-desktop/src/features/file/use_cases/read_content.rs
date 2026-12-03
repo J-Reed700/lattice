@@ -5,7 +5,7 @@
 use crate::features::file::dto::{FileContentDto, ReadFileContentRequestDto};
 use crate::infrastructure::security::{FileAccessConfig, ValidatedFile};
 use crate::infrastructure::services::memory_admission::{
-    check_read_content_admission, MemoryProbe, SysinfoMemoryProbe,
+    check_read_content_admission, MemoryOperation, MemoryProbe, SysinfoMemoryProbe,
 };
 use lattice_core::application::ports::{ContentExtractionPort, FileStoragePort};
 use lattice_core::shared::error::{AppError, Result};
@@ -62,7 +62,7 @@ impl ReadFileContentUseCase {
     ///
     /// - `AppError::NotFound` if file does not exist
     /// - `AppError::InvalidInput` if path is invalid or is a directory
-    /// - `AppError::FileTooLarge` if file exceeds size limit
+    /// - `AppError::InsufficientMemory` if file exceeds available-memory headroom
     /// - `AppError::Io` if file cannot be read or is not valid UTF-8
     pub async fn execute(&self, request: ReadFileContentRequestDto) -> Result<FileContentDto> {
         // Validation and open happen as one operation. All metadata and bytes
@@ -101,15 +101,8 @@ impl ReadFileContentUseCase {
         }
 
         // Check memory admission against measured available OS memory (security: prevent DoS)
-        let decision =
-            check_read_content_admission(size_bytes, self.memory_probe.available_memory_bytes());
-        if !decision.admitted {
-            return Err(AppError::FileTooLarge {
-                path: validated_path.display().to_string(),
-                size_bytes,
-                max_size_bytes: decision.max_input_bytes.unwrap_or(0),
-            });
-        }
+        check_read_content_admission(size_bytes, self.memory_probe.available_memory_bytes())
+            .into_result(MemoryOperation::Preview, &validated_path, size_bytes)?;
 
         // Fall back to structured extraction using a private copy made from
         // the already-open handle. The extractor never re-opens the original
@@ -404,10 +397,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(AppError::FileTooLarge {
-                max_size_bytes,
-                ..
-            }) if max_size_bytes == max_input
+            Err(AppError::InsufficientMemory(msg)) if msg.contains("Insufficient available memory")
         ));
     }
 

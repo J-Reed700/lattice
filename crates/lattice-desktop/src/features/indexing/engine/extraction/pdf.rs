@@ -89,11 +89,10 @@ struct PageText {
 /// `needs_ocr` and the rest of the document is still indexed.
 pub async fn extract_pdf(
     path: &Path,
-    max_file_size: Option<u64>,
     ocr: Option<&Arc<dyn OcrPort>>,
     workers: &ExtractionWorkers,
 ) -> Result<ExtractedContent> {
-    super::check_file_size(path, max_file_size).await?;
+    super::check_file_readable(path).await?;
 
     let path_clone = path.to_path_buf();
 

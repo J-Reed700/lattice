@@ -2,26 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 
 import { formatDistanceToNow } from 'date-fns';
 
+import { Button } from '@/components/ui/button';
 import {
   useIndexingActivitiesQuery,
   useIndexingControlMutation,
 } from '@/features/files/hooks/useIndexingStatusQuery';
-import { GHOST_BUTTON_CLASS } from '@/features/settings/components/settingsStyles';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { INDEXING_SETTINGS_PATH } from '@/lib/settingsLinks';
-import { cn } from '@/lib/utils';
 import type { IndexingSnapshot } from '@/types/api/indexing';
 
 import { FailedItemsList } from './FailedItemsList';
 import { formatFailureLine, formatIndexingLine } from './formatIndexingStatus';
-
-
-
-
-// `cn` (tailwind-merge), not template concatenation: GHOST_BUTTON_CLASS already
-// carries h-8/px-3/text-sm, and plain string order does not win over stylesheet
-// order — the compact size only takes effect once the conflicts are merged out.
-const CONTROL_CLASS = cn(GHOST_BUTTON_CLASS, 'h-7 px-2 text-xs');
 
 function basename(path: string): string {
   const parts = path.split(/[\\/]/);
@@ -85,32 +76,38 @@ export function IndexingStatusPopover({ snapshot, open, onClose }: IndexingStatu
           {steerable ? (
             <span className="flex shrink-0 items-center gap-1">
               {snapshot.paused ? (
-                <button
+                <Button
                   type="button"
-                  className={CONTROL_CLASS}
+                  variant="ghost"
+                  size="sm"
+                  className="px-2"
                   onClick={() => control.mutate('resume')}
                   disabled={control.isPending}
                 >
                   Resume
-                </button>
+                </Button>
               ) : (
-                <button
+                <Button
                   type="button"
-                  className={CONTROL_CLASS}
+                  variant="ghost"
+                  size="sm"
+                  className="px-2"
                   onClick={() => control.mutate('pause')}
                   disabled={control.isPending}
                 >
                   Pause
-                </button>
+                </Button>
               )}
-              <button
+              <Button
                 type="button"
-                className={CONTROL_CLASS}
+                variant="ghost"
+                size="sm"
+                className="px-2"
                 onClick={() => control.mutate('cancel')}
                 disabled={control.isPending}
               >
                 Stop
-              </button>
+              </Button>
             </span>
           ) : null}
         </div>

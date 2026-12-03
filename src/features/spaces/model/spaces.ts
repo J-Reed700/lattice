@@ -1,6 +1,24 @@
 /** The space every chat and document belongs to until the user picks another. */
 export const GENERAL_SPACE_ID = 'space_general';
 
+const SPACE_DOT_PALETTE = [
+  '#b45309',
+  '#0f766e',
+  '#4b6584',
+  '#be123c',
+  '#4d7c0f',
+  '#0369a1',
+] as const;
+
+function hashSpaceId(id: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < id.length; i += 1) {
+    hash ^= id.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
 /** A space's accent as lowercase `#rgb`/`#rrggbb`, or null when it is not a hex color. */
 export const normalizeHexColor = (value: string | null | undefined): string | null => {
   if (!value) return null;
@@ -10,6 +28,24 @@ export const normalizeHexColor = (value: string | null | undefined): string | nu
   const isHex = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(candidate);
   return isHex ? candidate.toLowerCase() : null;
 };
+
+/** Deterministic dot colour for a space, independent of list position. */
+export const spaceGlyphColor = (space: { id: string; accentColor?: string | null }): string => {
+  const normalized = normalizeHexColor(space.accentColor);
+  if (normalized) return normalized;
+  if (space.id === GENERAL_SPACE_ID) return 'hsl(var(--text-tertiary))';
+  return SPACE_DOT_PALETTE[hashSpaceId(space.id) % SPACE_DOT_PALETTE.length];
+};
+
+/** Non-archived spaces in canonical display order. */
+export const openSpacesInOrder = <
+  T extends { isArchived?: boolean; sortOrder?: number; name: string },
+>(
+  spaces: readonly T[],
+): T[] =>
+  [...spaces]
+    .filter((space) => !space.isArchived)
+    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name));
 
 /** The tools a space turns on for its new turns, as `toolPreferencesJson` holds them. */
 export interface SpaceToolPreferences {

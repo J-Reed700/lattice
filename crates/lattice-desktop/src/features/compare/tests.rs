@@ -389,11 +389,48 @@ async fn a_send_fault_is_an_error() {
 
 #[tokio::test]
 async fn stated_cells_receive_sequential_backend_numbers_and_cites_support() {
-    use lattice_core::application::contracts::replies::RelationDto;
+    use super::di::LlmLoader;
+    use super::dto::CompareDocumentsRequestDto;
+    use super::use_case::compare_documents_impl;
+    use lattice_core::application::contracts::replies::Relation;
+
+    let container = crate::tests::common::setup_test_container()
+        .await
+        .expect("container");
+    let mut tx = container
+        .database()
+        .begin_write()
+        .await
+        .expect("write unit");
+    for (doc_idx, doc_id) in ["doc-a", "doc-b"].iter().enumerate() {
+        let checksum = format!("{:064x}", doc_idx + 1);
+        sqlx::query(
+            "INSERT INTO documents (id, file_path, file_name, file_type, mime_type, size_bytes, modified_at, indexed_at, checksum, status)
+             VALUES (?, ?, ?, 'md', 'text/markdown', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', ?, 'indexed')",
+        )
+        .bind(doc_id)
+        .bind(format!("/lib/{doc_id}.md"))
+        .bind(format!("{doc_id}.md"))
+        .bind(checksum)
+        .execute(&mut *tx)
+        .await
+        .expect("document");
+        sqlx::query(
+            "INSERT INTO text_chunks (id, document_id, content, chunk_index) VALUES (?, ?, ?, 0)",
+        )
+        .bind(format!("chunk-{doc_id}"))
+        .bind(doc_id)
+        .bind(format!("{KILN} {CRANES}"))
+        .execute(&mut *tx)
+        .await
+        .expect("chunk");
+    }
+    tx.commit().await.expect("commit");
 
     let model = Arc::new(ScriptedModel::new().on_request::<CompareRow>(|sent, _| {
         let prompt = shown(sent);
-        reply(entries(vec![
+        let delayed = prompt.contains("doc-a.md");
+        let body = entries(vec![
             stated(
                 &handle_of(&prompt, "kiln firing"),
                 "at dawn",
@@ -404,17 +441,51 @@ async fn stated_cells_receive_sequential_backend_numbers_and_cites_support() {
                 "two",
                 &[&handle_of(&prompt, CRANES)],
             ),
-        ]))
+        ]);
+        Box::pin(async move {
+            if delayed {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            Ok(CompletionResponse::from_text(body))
+        })
     }));
-    let row = row_of(&model, &row_columns()).await.unwrap();
-    let first = row.cells[0].citation.as_ref().expect("first citation");
-    let second = row.cells[1].citation.as_ref().expect("second citation");
+    let deps = CompareDeps {
+        load_llm: LlmLoader::new({
+            let llm: Arc<dyn LLMPort> = model;
+            move || {
+                let llm = Arc::clone(&llm);
+                Box::pin(async move { Ok(llm) })
+            }
+        }),
+        ..retrieval_deps(&container)
+    };
+    let table = compare_documents_impl(
+        &deps,
+        CompareDocumentsRequestDto {
+            document_ids: vec!["doc-a".into(), "doc-b".into()],
+            columns: row_columns(),
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(table.rows.len(), 2);
+    assert_eq!(table.rows[0].document_id, "doc-a");
+    assert_eq!(table.rows[1].document_id, "doc-b");
+    assert!(table.rows[0].error.is_none(), "{:?}", table.rows[0].error);
+    assert!(table.rows[1].error.is_none(), "{:?}", table.rows[1].error);
+    let first = table.rows[0].cells[0].citation.as_ref().expect("r0c0");
+    let second = table.rows[0].cells[1].citation.as_ref().expect("r0c1");
+    let third = table.rows[1].cells[0].citation.as_ref().expect("r1c0");
+    let fourth = table.rows[1].cells[1].citation.as_ref().expect("r1c1");
     assert_eq!(first.number, 1);
     assert_eq!(second.number, 2);
-    assert_eq!(first.support.relation, RelationDto::Cites);
+    assert_eq!(third.number, 3);
+    assert_eq!(fourth.number, 4);
+    assert_eq!(first.support.relation, Relation::Cites);
     assert_eq!(first.support.anchors.len(), 1);
     assert_eq!(first.support.anchors[0].exact, first.excerpt);
     assert!(first.support.anchors[0].span.is_none());
-    assert_eq!(second.support.relation, RelationDto::Cites);
-    assert_eq!(second.support.anchors[0].exact, second.excerpt);
+    assert_eq!(third.support.relation, Relation::Cites);
+    assert_eq!(third.support.anchors[0].exact, third.excerpt);
 }

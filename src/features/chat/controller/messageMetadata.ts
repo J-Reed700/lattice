@@ -1,8 +1,4 @@
-import {
-  normalizeChunkExcerpt,
-  normalizeSource,
-  parseSources,
-} from '@/shared/conversations/sourceMetadata';
+import { parseSources } from '@/shared/conversations/sourceMetadata';
 import type {
   ChatImage,
   ConversationMessage,
@@ -19,8 +15,6 @@ import {
   RetrievalTraceSchema,
   TurnRecordSchema,
 } from '@/types/conversation';
-
-export { normalizeChunkExcerpt, normalizeSource, parseSources };
 
 export const parseVerification = (raw: unknown): MessageVerificationSummary | null => {
   if (!raw || typeof raw !== 'object') return null;

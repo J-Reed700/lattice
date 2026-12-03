@@ -6,8 +6,8 @@ use std::path::Path;
 use tokio::io::{AsyncReadExt, BufReader};
 
 /// Extract content from RTF files.
-pub async fn extract_rtf(path: &Path, max_file_size: Option<u64>) -> Result<ExtractedContent> {
-    super::check_file_size(path, max_file_size).await?;
+pub async fn extract_rtf(path: &Path) -> Result<ExtractedContent> {
+    super::check_file_readable(path).await?;
 
     let file = tokio::fs::File::open(path)
         .await
@@ -125,7 +125,7 @@ mod tests {
         )
         .unwrap();
 
-        let result = extract_rtf(temp_file.path(), None).await;
+        let result = extract_rtf(temp_file.path()).await;
         assert!(result.is_ok());
         let content = result.unwrap();
         assert!(content.text.contains("This is"));

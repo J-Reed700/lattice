@@ -1,22 +1,18 @@
 import { ArrowRight, BookOpenCheck } from 'lucide-react';
 
-import type { DashboardCourseSummary } from '@/features/dashboard/hooks/useDashboardQuery';
+import { ProgressRing } from '@/components/ui';
+import { coursePercent, type HomeCourse } from '@/features/dashboard/model/homeCourses';
 import { cn } from '@/lib/utils';
 
-export function buildCourseResumePath(course: Pick<DashboardCourseSummary, 'id' | 'currentLessonId'>): string {
-  const params = new URLSearchParams({ course: course.id });
+export function buildCourseResumePath(course: HomeCourse): string {
+  const params = new URLSearchParams({ course: course.summary.id });
   if (course.currentLessonId) {
     params.set('lesson', course.currentLessonId);
   }
   return `/studio?${params.toString()}`;
 }
 
-function coursePercent(course: DashboardCourseSummary): number {
-  if (course.lessonCount <= 0) return 0;
-  return Math.min(100, Math.round((course.completedLessons / course.lessonCount) * 100));
-}
-
-function courseStatusInfo(course: DashboardCourseSummary): {
+function courseStatusInfo(course: HomeCourse['summary']): {
   label: string;
   cta: string;
   shortCta: string;
@@ -54,15 +50,19 @@ function courseStatusInfo(course: DashboardCourseSummary): {
   };
 }
 
-const RING_RADIUS = 19;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
-
 export interface ContinueLearningSectionProps {
-  courses: readonly DashboardCourseSummary[];
+  courses: readonly HomeCourse[];
+  error?: Error | null;
+  onRetry?: () => void;
   onNavigate: (path: string) => void;
 }
 
-export function ContinueLearningSection({ courses, onNavigate }: ContinueLearningSectionProps) {
+export function ContinueLearningSection({
+  courses,
+  error,
+  onRetry,
+  onNavigate,
+}: ContinueLearningSectionProps) {
   const primary = courses[0] ?? null;
   const secondary = courses.slice(1);
 
@@ -79,7 +79,23 @@ export function ContinueLearningSection({ courses, onNavigate }: ContinueLearnin
         </button>
       </div>
 
-      {!primary ? (
+      {error && !primary ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface px-4 py-3.5 text-xs text-text-secondary shadow-sm"
+        >
+          <span className="truncate">Couldn&rsquo;t load courses: {error.message}</span>
+          {onRetry ? (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="shrink-0 font-medium text-accent hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Retry
+            </button>
+          ) : null}
+        </div>
+      ) : !primary ? (
         <button
           type="button"
           onClick={() => onNavigate('/studio?new=1')}
@@ -105,10 +121,10 @@ export function ContinueLearningSection({ courses, onNavigate }: ContinueLearnin
         <div className="space-y-2.5">
           {/* Primary course card */}
           {(() => {
-            const hasLessons = primary.lessonCount > 0;
-            const pct = coursePercent(primary);
-            const status = courseStatusInfo(primary);
-            const dashOffset = RING_CIRCUMFERENCE * (1 - pct / 100);
+            const summary = primary.summary;
+            const hasLessons = summary.lessonCount > 0;
+            const pct = coursePercent(summary);
+            const status = courseStatusInfo(summary);
             return (
               <button
                 type="button"
@@ -128,14 +144,14 @@ export function ContinueLearningSection({ courses, onNavigate }: ContinueLearnin
                       </span>
                       {hasLessons ? (
                         <span className="text-xs tabular-nums text-text-muted">
-                          {primary.completedLessons} of {primary.lessonCount}{' '}
-                          {primary.lessonCount === 1 ? 'lesson' : 'lessons'} · {pct}%
+                          {summary.completedLessons} of {summary.lessonCount}{' '}
+                          {summary.lessonCount === 1 ? 'lesson' : 'lessons'} · {pct}%
                         </span>
                       ) : null}
                     </div>
 
                     <h3 className="mt-2.5 truncate font-sans text-[19px] font-semibold leading-snug tracking-[-0.025em] text-text-primary">
-                      {primary.title}
+                      {summary.title}
                     </h3>
 
                     {primary.currentLessonTitle ? (
@@ -152,64 +168,31 @@ export function ContinueLearningSection({ courses, onNavigate }: ContinueLearnin
                           {primary.currentLessonTitle}
                         </span>
                       </div>
-                    ) : primary.goal ? (
-                      <p className="mt-1 line-clamp-1 text-xs text-text-muted">{primary.goal}</p>
+                    ) : summary.goal ? (
+                      <p className="mt-1 line-clamp-1 text-xs text-text-muted">{summary.goal}</p>
                     ) : null}
                   </div>
 
                   {hasLessons ? (
-                    <div
-                      role="progressbar"
-                      aria-label={`${primary.title} progress`}
-                      aria-valuenow={pct}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      className="relative flex h-[46px] w-[46px] shrink-0 items-center justify-center"
-                    >
-                      <svg
-                        viewBox="0 0 46 46"
-                        className="h-[46px] w-[46px] -rotate-90"
-                        aria-hidden="true"
-                      >
-                        <circle
-                          cx="23"
-                          cy="23"
-                          r={RING_RADIUS}
-                          fill="none"
-                          strokeWidth="3.5"
-                          className="stroke-[hsl(var(--text-primary)/0.09)]"
-                        />
-                        <circle
-                          cx="23"
-                          cy="23"
-                          r={RING_RADIUS}
-                          fill="none"
-                          strokeWidth="3.5"
-                          strokeLinecap="round"
-                          strokeDasharray={RING_CIRCUMFERENCE}
-                          strokeDashoffset={dashOffset}
-                          className="stroke-accent transition-[stroke-dashoffset] duration-slow ease-out"
-                        />
-                      </svg>
-                      <span
-                        aria-hidden="true"
-                        className="absolute font-sans text-[11px] font-semibold tabular-nums tracking-[-0.02em] text-text-primary"
-                      >
-                        {pct}%
-                      </span>
-                    </div>
+                    <ProgressRing
+                      percent={pct}
+                      active={summary.status === 'active'}
+                      size={46}
+                      strokeWidth={3.5}
+                      ariaLabel={`${summary.title} progress`}
+                    />
                   ) : null}
                 </div>
 
                 <div className="mt-4 flex items-center justify-between gap-3 border-t border-border-subtle pt-3.5 text-xs">
                   <span className="inline-flex items-center gap-1.5 tabular-nums text-text-muted">
                     <span>
-                      {primary.moduleCount} {primary.moduleCount === 1 ? 'module' : 'modules'}
+                      {summary.moduleCount} {summary.moduleCount === 1 ? 'module' : 'modules'}
                     </span>
                     {primary.currentLessonMinutes ? (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span>~{primary.currentLessonMinutes}m remaining</span>
+                        <span>~{primary.currentLessonMinutes}m</span>
                       </>
                     ) : null}
                   </span>
@@ -230,12 +213,13 @@ export function ContinueLearningSection({ courses, onNavigate }: ContinueLearnin
           {secondary.length > 0 ? (
             <div className="grid gap-2.5 sm:grid-cols-2">
               {secondary.map((course) => {
-                const hasLessons = course.lessonCount > 0;
-                const pct = coursePercent(course);
-                const status = courseStatusInfo(course);
+                const summary = course.summary;
+                const hasLessons = summary.lessonCount > 0;
+                const pct = coursePercent(summary);
+                const status = courseStatusInfo(summary);
                 return (
                   <button
-                    key={course.id}
+                    key={summary.id}
                     type="button"
                     onClick={() => onNavigate(buildCourseResumePath(course))}
                     className="pressable group flex flex-col justify-between rounded-xl border border-border-subtle bg-surface p-4 text-left shadow-sm transition-[transform,border-color,box-shadow,scale] duration-base hover:-translate-y-px hover:border-border-default hover:shadow-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
@@ -243,11 +227,11 @@ export function ContinueLearningSection({ courses, onNavigate }: ContinueLearnin
                     <div>
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate font-sans text-ui font-semibold tracking-[-0.02em] text-text-primary">
-                          {course.title}
+                          {summary.title}
                         </span>
                         {hasLessons ? (
                           <span className="shrink-0 text-[11px] tabular-nums text-text-muted">
-                            {course.completedLessons}/{course.lessonCount}
+                            {summary.completedLessons}/{summary.lessonCount}
                           </span>
                         ) : (
                           <span className="shrink-0 text-[11px] text-text-muted">
@@ -258,7 +242,7 @@ export function ContinueLearningSection({ courses, onNavigate }: ContinueLearnin
                       <p className="mt-0.5 truncate text-xs text-text-muted">
                         {course.currentLessonTitle
                           ? course.currentLessonTitle
-                          : course.goal || status.label}
+                          : summary.goal || status.label}
                       </p>
                     </div>
 
@@ -266,7 +250,7 @@ export function ContinueLearningSection({ courses, onNavigate }: ContinueLearnin
                       {hasLessons ? (
                         <div
                           role="progressbar"
-                          aria-label={`${course.title} progress`}
+                          aria-label={`${summary.title} progress`}
                           aria-valuenow={pct}
                           aria-valuemin={0}
                           aria-valuemax={100}
@@ -274,13 +258,13 @@ export function ContinueLearningSection({ courses, onNavigate }: ContinueLearnin
                         >
                           <div
                             className="h-full rounded-full bg-accent"
-                            style={{ width: `${Math.max(pct, course.completedLessons > 0 ? 6 : 0)}%` }}
+                            style={{ width: `${Math.max(pct, summary.completedLessons > 0 ? 6 : 0)}%` }}
                           />
                         </div>
                       ) : (
                         <span className="flex-1 text-[11px] text-text-muted">
-                          {course.moduleCount > 0
-                            ? `${course.moduleCount} ${course.moduleCount === 1 ? 'module' : 'modules'}`
+                          {summary.moduleCount > 0
+                            ? `${summary.moduleCount} ${summary.moduleCount === 1 ? 'module' : 'modules'}`
                             : 'Outline draft'}
                         </span>
                       )}

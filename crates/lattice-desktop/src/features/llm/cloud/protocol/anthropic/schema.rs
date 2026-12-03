@@ -3,6 +3,7 @@
 //! that repeats is written once, when a schema is too large to send as a
 //! format at all, and the retry in words when Claude refuses one anyway.
 
+use crate::features::llm::scheduler::rejection;
 use lattice_core::shared::error::AppError;
 use serde_json::{json, Value};
 
@@ -21,11 +22,7 @@ pub(super) fn asks_for_format(body: &Value) -> bool {
 
 /// The schema refusal, when that is what a 400's `reason` says.
 pub(super) fn refusal(reason: &str) -> Option<AppError> {
-    (reason.contains("output_config.format")
-        || reason.contains("grammar")
-        || reason.contains("Schemas contains")
-        || reason.contains("Schema is too complex"))
-    .then(|| AppError::ModelRejected(REFUSAL.into()))
+    rejection::is_schema_refusal_message(reason).then(|| AppError::ModelRejected(REFUSAL.into()))
 }
 
 /// Logs Claude's reason for refusing the response schema of `body`, with the
@@ -65,10 +62,7 @@ pub(in crate::features::llm::cloud) fn in_words(mut body: Value) -> Value {
             fields.remove("output_config");
         }
     }
-    let ask = format!(
-        "Reply with only a JSON value that matches this JSON Schema, and no other text:\n{}",
-        format.get("schema").unwrap_or(&Value::Null)
-    );
+    let ask = rejection::schema_in_words(format.get("schema"));
     // A cached system prompt is a block, and keeps its breakpoint.
     let block = body
         .get_mut("system")

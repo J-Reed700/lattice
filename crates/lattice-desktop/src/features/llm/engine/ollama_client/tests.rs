@@ -834,8 +834,8 @@ fn ollama_answer_enforces_output_budget_token_and_tool_limits() {
     let err = answer
         .push_line(fifth.to_string().as_bytes(), &ignore_text, &ignore_text)
         .unwrap_err();
-    assert!(matches!(err, AppError::InvalidState(_)), "{err:?}");
-    assert!(err.to_string().contains("token events"), "{err}");
+    assert!(matches!(err, AppError::AnswerOverBudget(_)), "{err:?}");
+    assert!(err.to_string().contains("token event"), "{err}");
 
     let tool_budget = ResponseBudget::for_tokens(8); // max_tool_calls = 2
     let mut tool_answer = Answer::with_budget(tool_budget);
@@ -860,6 +860,69 @@ fn ollama_answer_enforces_output_budget_token_and_tool_limits() {
             &ignore_text,
         )
         .unwrap_err();
-    assert!(matches!(err, AppError::InvalidState(_)), "{err:?}");
+    assert!(matches!(err, AppError::AnswerOverBudget(_)), "{err:?}");
     assert!(err.to_string().contains("tool call count"), "{err}");
+}
+
+#[tokio::test]
+async fn ollama_resends_503_and_types_stream_schema_rejection_as_model_rejected() {
+    use wiremock::{
+        matchers::{method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(503).insert_header("Retry-After", "0"))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "model": "qwen3.5",
+            "created_at": "2026-01-01T00:00:00Z",
+            "message": {"role": "assistant", "content": "Recovered"},
+            "done": true
+        })))
+        .mount(&server)
+        .await;
+
+    let client = OllamaClient::with_model_and_timeouts(
+        server.uri(),
+        "qwen3.5",
+        Duration::from_secs(1),
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    let mut request = legacy::completion(legacy::Completion::default());
+    request.no_time_limit = true;
+    let response = SendUnscheduled::complete(&client, &request).await.unwrap();
+    assert_eq!(response.text, "Recovered");
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+
+    let schema_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+            "{}\n",
+            serde_json::json!({
+                "error": "structured_output_failed: grammar compilation error"
+            })
+        )))
+        .expect(1)
+        .mount(&schema_server)
+        .await;
+    let schema_client = OllamaClient::with_model_and_timeouts(
+        schema_server.uri(),
+        "qwen3.5",
+        Duration::from_secs(1),
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    let err = SendUnscheduled::complete(&schema_client, &request)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::ModelRejected(_)), "{err:?}");
 }

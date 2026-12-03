@@ -1,5 +1,5 @@
 //! Single writer for study and recall card text across `study_cards` and recall profiles.
-use super::{json, parse_format};
+use super::{format_name, json, parse_format};
 use crate::portability_dto::{LearningRecallCardFormat, LearningRecallContentDto};
 use crate::recall::study_dto::StudyCardFormat;
 use lattice_core::shared::{
@@ -117,8 +117,11 @@ pub(crate) async fn write_card_text(
         .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(|| AppError::NotFound("Recall card profile not found.".into()))?;
-        let format: String = profile_row.get("format");
-        let source_version_ids_json: String = profile_row.get("source_version_ids_json");
+        let format = parse_format(&profile_row.get::<String, _>("format"))?;
+        let source_version_ids: Vec<String> =
+            serde_json::from_str(profile_row.get("source_version_ids_json")).map_err(|error| {
+                AppError::InvalidState(format!("Invalid recall version sources: {error}"))
+            })?;
         let next_revision = profile_row.get::<i64, _>("content_revision") + 1;
         let prompt_json = json(&content.prompt)?;
         let answer_json = json(content)?;
@@ -133,48 +136,88 @@ pub(crate) async fn write_card_text(
         .bind(card_id)
         .execute(&mut **tx)
         .await?;
-        insert_card_version(
-            tx,
+        CardVersion {
             card_id,
-            next_revision,
-            &format,
-            &prompt_json,
-            &answer_json,
-            &source_version_ids_json,
-            reason,
+            revision: next_revision,
+            format,
+            content,
+            source_version_ids: &source_version_ids,
+            change_reason: reason,
             at,
-        )
+        }
+        .insert_in(tx)
         .await?;
     }
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn insert_card_version(
-    tx: &mut WriteTx,
-    card_id: &str,
-    revision: i64,
-    format: &str,
-    prompt_json: &str,
-    answer_json: &str,
-    source_version_ids_json: &str,
-    change_reason: &str,
-    created_at: i64,
-) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO learning_recall_card_versions(\
-         card_id,revision,format,prompt_json,answer_json,source_version_ids_json,change_reason,created_at\
-         ) VALUES(?,?,?,?,?,?,?,?)",
-    )
-    .bind(card_id)
-    .bind(revision)
-    .bind(format)
-    .bind(prompt_json)
-    .bind(answer_json)
-    .bind(source_version_ids_json)
-    .bind(change_reason)
-    .bind(created_at)
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
+pub(super) struct NewCardProfile<'a> {
+    pub card_id: &'a str,
+    pub program_id: &'a str,
+    pub format: LearningRecallCardFormat,
+    pub content: &'a LearningRecallContentDto,
+    pub source_version_ids: &'a [String],
+    pub revision: i64,
+    pub at: i64,
+}
+
+impl NewCardProfile<'_> {
+    pub(super) async fn insert_in(&self, tx: &mut WriteTx) -> Result<()> {
+        let prompt_json = json(&self.content.prompt)?;
+        let answer_json = json(self.content)?;
+        let source_version_ids_json = json(self.source_version_ids)?;
+        sqlx::query(
+            "INSERT INTO learning_recall_card_profiles(\
+             card_id,program_id,format,prompt_json,answer_json,source_version_ids_json,\
+             content_revision,created_at,updated_at\
+             ) VALUES(?,?,?,?,?,?,?,?,?)",
+        )
+        .bind(self.card_id)
+        .bind(self.program_id)
+        .bind(format_name(self.format))
+        .bind(prompt_json)
+        .bind(answer_json)
+        .bind(source_version_ids_json)
+        .bind(self.revision)
+        .bind(self.at)
+        .bind(self.at)
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
+}
+
+pub(super) struct CardVersion<'a> {
+    pub card_id: &'a str,
+    pub revision: i64,
+    pub format: LearningRecallCardFormat,
+    pub content: &'a LearningRecallContentDto,
+    pub source_version_ids: &'a [String],
+    pub change_reason: &'a str,
+    pub at: i64,
+}
+
+impl CardVersion<'_> {
+    pub(super) async fn insert_in(&self, tx: &mut WriteTx) -> Result<()> {
+        let prompt_json = json(&self.content.prompt)?;
+        let answer_json = json(self.content)?;
+        let source_version_ids_json = json(self.source_version_ids)?;
+        sqlx::query(
+            "INSERT INTO learning_recall_card_versions(\
+             card_id,revision,format,prompt_json,answer_json,source_version_ids_json,\
+             change_reason,created_at\
+             ) VALUES(?,?,?,?,?,?,?,?)",
+        )
+        .bind(self.card_id)
+        .bind(self.revision)
+        .bind(format_name(self.format))
+        .bind(prompt_json)
+        .bind(answer_json)
+        .bind(source_version_ids_json)
+        .bind(self.change_reason)
+        .bind(self.at)
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
 }

@@ -1,12 +1,16 @@
-//! Reading JSON and lead-verdict shape answers.
+//! Reading JSON and lead-verdict shape answers, producing both the settled
+//! outcome and structured [`FieldError`] diagnostics in a single walk.
 
 use serde_json::Value;
 
 use super::super::super::edit::{Consistent, Content};
+use super::super::super::json_diag::type_mismatch;
 use super::super::super::shown::{Kind, Picked, Showing};
 use super::super::document::{self, Document};
-use super::super::fields::trace;
-use super::super::{Authored, Ended, Fields, Found, Led, Rows, Settled, Vocabulary, Why, Written};
+use super::super::fields::{child_path, trace, FieldErrorKind};
+use super::super::{
+    Authored, Ended, FieldError, Fields, Found, Led, Rows, Settled, Vocabulary, Why, Written,
+};
 use super::{all_unanswered, per_item, says_none};
 
 /// Why an answer that cannot be used as a document leaves a statement unanswered.
@@ -64,166 +68,263 @@ fn listed<'d>(document: &'d Document, name: &str) -> Option<&'d [Value]> {
     }
 }
 
+fn read_value_and_errors<V: Authored>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> (Settled<V>, Vec<FieldError>) {
+    let document = match whole(written) {
+        Ok(document) => document,
+        Err(why) => return (Settled::Unanswered(why), Vec::new()),
+    };
+    let mut fields = Fields::of(&document.fields, showing, None);
+    let settled = match V::read(&mut fields) {
+        Some(value) => Settled::Answered(value),
+        None => Settled::Unanswered(fields.why()),
+    };
+    (settled, fields.into_errors())
+}
+
 pub(in crate::application::services::model_contract::shape) fn read_value<V: Authored>(
     written: &Written<'_>,
     showing: &Showing<'_>,
 ) -> Settled<V> {
-    let document = match whole(written) {
+    read_value_and_errors(written, showing).0
+}
+
+pub(in crate::application::services::model_contract::shape) fn diagnose_value<V: Authored>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> Vec<FieldError> {
+    read_value_and_errors::<V>(written, showing).1
+}
+
+fn read_pick_and_errors<K: Kind>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> (Settled<Option<Picked<K>>>, Vec<FieldError>) {
+    let document = match open(written) {
         Ok(document) => document,
-        Err(why) => return Settled::Unanswered(why),
+        Err(why) => return (Settled::Unanswered(why), Vec::new()),
     };
     let mut fields = Fields::of(&document.fields, showing, None);
-    match V::read(&mut fields) {
-        Some(value) => Settled::Answered(value),
+    let settled = match fields.point_or_none::<K>("pick") {
+        Some(picked) => Settled::Answered(picked),
+        None if document.fields.get("pick").is_none() => {
+            Settled::Unanswered(lacking(written, &document))
+        }
         None => Settled::Unanswered(fields.why()),
-    }
+    };
+    (settled, fields.into_errors())
 }
 
 pub(in crate::application::services::model_contract::shape) fn read_pick<K: Kind>(
     written: &Written<'_>,
     showing: &Showing<'_>,
 ) -> Settled<Option<Picked<K>>> {
-    let document = match open(written) {
-        Ok(document) => document,
-        Err(why) => return Settled::Unanswered(why),
-    };
-    let Some(value) = document.fields.get("pick") else {
-        return Settled::Unanswered(lacking(written, &document));
-    };
-    let Some(handle) = value.as_str() else {
-        return Settled::Unanswered(Why::NotRead);
-    };
-    if handle == "none" {
-        return Settled::Answered(None);
-    }
-    match showing.resolve::<K>(handle) {
-        Some(picked) => Settled::Answered(Some(picked)),
-        None => Settled::Unanswered(Why::Unplaced),
-    }
+    read_pick_and_errors(written, showing).0
 }
 
-/// The handles of the list field `name` of a statement read whole, each
-/// resolved. A handle that does not resolve leaves the statement `Unplaced`.
-fn read_handles<K: Kind>(
+pub(in crate::application::services::model_contract::shape) fn diagnose_pick<K: Kind>(
     written: &Written<'_>,
     showing: &Showing<'_>,
-    name: &str,
-) -> Result<Vec<Picked<K>>, Why> {
-    let document = whole(written)?;
-    let Some(Value::Array(elements)) = document.fields.get(name) else {
-        return Err(Why::NotRead);
+) -> Vec<FieldError> {
+    read_pick_and_errors::<K>(written, showing).1
+}
+
+fn read_pick_some_and_errors<K: Kind>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> (Settled<Vec<Picked<K>>>, Vec<FieldError>) {
+    let document = match whole(written) {
+        Ok(document) => document,
+        Err(why) => return (Settled::Unanswered(why), Vec::new()),
     };
-    let strings: Option<Vec<&str>> = elements.iter().map(Value::as_str).collect();
-    let strings = strings.ok_or(Why::NotRead)?;
-    strings
-        .into_iter()
-        .map(|handle| showing.resolve::<K>(handle).ok_or(Why::Unplaced))
-        .collect()
+    let mut fields = Fields::of(&document.fields, showing, None);
+    let settled = match fields.check_handles::<K>("picks", document.fields.get("picks")) {
+        Some(picked) => Settled::Answered(picked),
+        None => Settled::Unanswered(fields.why()),
+    };
+    (settled, fields.into_errors())
 }
 
 pub(in crate::application::services::model_contract::shape) fn read_pick_some<K: Kind>(
     written: &Written<'_>,
     showing: &Showing<'_>,
 ) -> Settled<Vec<Picked<K>>> {
-    match read_handles::<K>(written, showing, "picks") {
-        Ok(handles) => {
-            let mut picked: Vec<Picked<K>> = Vec::with_capacity(handles.len());
-            for handle in handles {
-                if !picked.contains(&handle) {
-                    picked.push(handle);
+    read_pick_some_and_errors(written, showing).0
+}
+
+pub(in crate::application::services::model_contract::shape) fn diagnose_pick_some<K: Kind>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> Vec<FieldError> {
+    read_pick_some_and_errors::<K>(written, showing).1
+}
+
+fn read_new_and_errors<V: Authored>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> (Found<V>, Vec<FieldError>) {
+    let document = match open(written) {
+        Ok(document) => document,
+        Err(why) => {
+            return (
+                Found {
+                    items: Vec::new(),
+                    rest: Some(why),
+                    left_out: 0,
+                    unread_why: None,
+                },
+                Vec::new(),
+            );
+        }
+    };
+    let Some(elements) = listed(&document, "items") else {
+        return (
+            Found {
+                items: Vec::new(),
+                rest: Some(lacking(written, &document)),
+                left_out: 0,
+                unread_why: None,
+            },
+            Vec::new(),
+        );
+    };
+    let mut items = Vec::with_capacity(elements.len());
+    let mut unread = None;
+    let mut errors = Vec::new();
+    for (place, element) in elements.iter().enumerate() {
+        let item_path = format!("items[{place}]");
+        if let Some(object) = element.as_object() {
+            let mut fields = Fields::of_path(object, showing, None, item_path).placed(place);
+            match V::read(&mut fields) {
+                Some(item) => items.push(item),
+                None => {
+                    trace("unread-item", None);
+                    if unread.is_none() {
+                        unread = Some(fields.why());
+                    }
                 }
             }
-            Settled::Answered(picked)
+            errors.extend(fields.into_errors());
+        } else {
+            trace("unread-item", None);
+            if unread.is_none() {
+                unread = Some(Why::NotRead);
+            }
+            errors.push(FieldError::new(
+                item_path,
+                FieldErrorKind::TypeMismatch,
+                type_mismatch("object", element),
+            ));
         }
-        Err(why) => Settled::Unanswered(why),
     }
+    let left_out = elements.len().saturating_sub(items.len());
+    (
+        Found {
+            items,
+            rest: (!document.closed).then(|| unfinished(written)),
+            left_out,
+            unread_why: unread,
+        },
+        errors,
+    )
 }
 
 pub(in crate::application::services::model_contract::shape) fn read_new<V: Authored>(
     written: &Written<'_>,
     showing: &Showing<'_>,
 ) -> Found<V> {
-    let document = match open(written) {
-        Ok(document) => document,
-        Err(why) => {
-            return Found {
-                items: Vec::new(),
-                rest: Some(why),
-                left_out: 0,
-                unread_why: None,
-            }
-        }
-    };
-    let Some(elements) = listed(&document, "items") else {
-        return Found {
-            items: Vec::new(),
-            rest: Some(lacking(written, &document)),
-            left_out: 0,
-            unread_why: None,
-        };
-    };
-    let mut items = Vec::with_capacity(elements.len());
-    let mut unread = None;
-    for (place, element) in elements.iter().enumerate() {
-        let item = element.as_object().map(|object| {
-            let mut fields = Fields::of(object, showing, None).placed(place);
-            V::read(&mut fields).ok_or_else(|| fields.why())
-        });
-        match item {
-            Some(Ok(item)) => items.push(item),
-            other => {
-                trace("unread-item", None);
-                if unread.is_none() {
-                    unread = Some(other.and_then(Result::err).unwrap_or(Why::NotRead));
-                }
-            }
-        }
-    }
-    let left_out = elements.len().saturating_sub(items.len());
-    Found {
-        items,
-        rest: (!document.closed).then(|| unfinished(written)),
-        left_out,
-        unread_why: unread,
-    }
+    read_new_and_errors(written, showing).0
 }
 
-/// The entries of the list field `name` that name a shown `K` under `key`,
-/// each read under that item, and whether every element of the list was placed.
+pub(in crate::application::services::model_contract::shape) fn diagnose_new<V: Authored>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> Vec<FieldError> {
+    read_new_and_errors::<V>(written, showing).1
+}
+
+/// The entries of the list field `list_name` that name a shown `K` under `key`,
+/// each read under that item, whether every element of the list was placed,
+/// and every field-level diagnostic encountered along the way.
 fn read_entries<K: Kind, V: Authored>(
     elements: &[Value],
+    list_name: &str,
     key: &str,
     dropped: &'static str,
     showing: &Showing<'_>,
-) -> (Rows<K, V>, bool) {
+) -> (Rows<K, V>, bool, Vec<FieldError>) {
     let mut entries = Vec::with_capacity(elements.len());
     let mut all_placed = true;
+    let mut errors = Vec::new();
     for (place, element) in elements.iter().enumerate() {
+        let entry_path = format!("{list_name}[{place}]");
         let Some(object) = element.as_object() else {
             trace("unread-item", None);
             all_placed = false;
+            errors.push(FieldError::new(
+                entry_path,
+                FieldErrorKind::TypeMismatch,
+                type_mismatch("object", element),
+            ));
             continue;
         };
+        let key_path = child_path(&entry_path, key);
         let Some(handle) = object.get(key).and_then(Value::as_str) else {
             trace("unread-item", None);
             all_placed = false;
+            let (kind, msg) = match object.get(key) {
+                Some(other) => (FieldErrorKind::TypeMismatch, type_mismatch("string", other)),
+                None => (
+                    FieldErrorKind::MissingField,
+                    format!("missing required \"{key}\" handle"),
+                ),
+            };
+            errors.push(FieldError::new(key_path, kind, msg));
             continue;
         };
-        let Some(item) = showing.resolve::<K>(handle) else {
+        let mut fields = Fields::of_path(object, showing, None, entry_path.clone()).placed(place);
+        let Some(item) = fields.resolved_at::<K>(key_path, handle) else {
             trace(dropped, Some(handle));
             all_placed = false;
+            errors.extend(fields.into_errors());
             continue;
         };
-        let settled = {
-            let mut fields = Fields::of(object, showing, Some(item.handle.name())).placed(place);
-            match V::read(&mut fields) {
-                Some(value) => Settled::Answered(value),
-                None => Settled::Unanswered(fields.why()),
-            }
+        let mut item_fields =
+            Fields::of_path(object, showing, Some(item.handle.name()), entry_path).placed(place);
+        let settled = match V::read(&mut item_fields) {
+            Some(value) => Settled::Answered(value),
+            None => Settled::Unanswered(item_fields.why()),
         };
+        errors.extend(item_fields.into_errors());
         entries.push((item, settled));
     }
-    (entries, all_placed)
+    (entries, all_placed, errors)
+}
+
+fn read_each_and_errors<K: Kind, V: Authored + PartialEq>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> (Rows<K, V>, Vec<FieldError>) {
+    let shown = showing.shown::<K>();
+    let document = match open(written) {
+        Ok(document) => document,
+        Err(why) => return (all_unanswered(shown, &why), Vec::new()),
+    };
+    let Some(elements) = listed(&document, "entries") else {
+        return (
+            all_unanswered(shown, &lacking(written, &document)),
+            Vec::new(),
+        );
+    };
+    let (entries, _, errors) =
+        read_entries::<K, V>(elements, "entries", "of", "unplaced-entry", showing);
+    let none = absent(written, &document);
+    let rows = per_item(shown, entries, |joined| {
+        joined.unwrap_or_else(|| Settled::Unanswered(none.clone()))
+    });
+    (rows, errors)
 }
 
 pub(in crate::application::services::model_contract::shape) fn read_each<
@@ -233,19 +334,52 @@ pub(in crate::application::services::model_contract::shape) fn read_each<
     written: &Written<'_>,
     showing: &Showing<'_>,
 ) -> Rows<K, V> {
+    read_each_and_errors(written, showing).0
+}
+
+pub(in crate::application::services::model_contract::shape) fn diagnose_each<
+    K: Kind,
+    V: Authored + PartialEq,
+>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> Vec<FieldError> {
+    read_each_and_errors::<K, V>(written, showing).1
+}
+
+fn read_flagged_and_errors<K: Kind, V: Authored + PartialEq>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> (Rows<K, Option<V>>, Vec<FieldError>) {
     let shown = showing.shown::<K>();
     let document = match open(written) {
         Ok(document) => document,
-        Err(why) => return all_unanswered(shown, &why),
+        Err(why) => return (all_unanswered(shown, &why), Vec::new()),
     };
-    let Some(elements) = listed(&document, "entries") else {
-        return all_unanswered(shown, &lacking(written, &document));
+    let Some(elements) = listed(&document, "marks") else {
+        return (
+            all_unanswered(shown, &lacking(written, &document)),
+            Vec::new(),
+        );
     };
-    let (entries, _) = read_entries::<K, V>(elements, "of", "unplaced-entry", showing);
-    let none = absent(written, &document);
-    per_item(shown, entries, |joined| {
-        joined.unwrap_or_else(|| Settled::Unanswered(none.clone()))
-    })
+    let (marks, all_placed, errors) =
+        read_entries::<K, V>(elements, "marks", "at", "dropped-mark", showing);
+    let unmarked = if !document.closed {
+        Some(unfinished(written))
+    } else if !all_placed {
+        Some(Why::Unplaced)
+    } else {
+        None
+    };
+    let rows = per_item(shown, marks, |joined| match joined {
+        Some(Settled::Answered(value)) => Settled::Answered(Some(value)),
+        Some(Settled::Unanswered(why)) => Settled::Unanswered(why),
+        None => match &unmarked {
+            Some(why) => Settled::Unanswered(why.clone()),
+            None => Settled::Answered(None),
+        },
+    });
+    (rows, errors)
 }
 
 pub(in crate::application::services::model_contract::shape) fn read_flagged<
@@ -255,45 +389,50 @@ pub(in crate::application::services::model_contract::shape) fn read_flagged<
     written: &Written<'_>,
     showing: &Showing<'_>,
 ) -> Rows<K, Option<V>> {
-    let shown = showing.shown::<K>();
-    let document = match open(written) {
+    read_flagged_and_errors(written, showing).0
+}
+
+pub(in crate::application::services::model_contract::shape) fn diagnose_flagged<
+    K: Kind,
+    V: Authored + PartialEq,
+>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> Vec<FieldError> {
+    read_flagged_and_errors::<K, V>(written, showing).1
+}
+
+fn read_change_and_errors<K: Kind, W: Content>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> (Settled<Consistent<K, W>>, Vec<FieldError>) {
+    let document = match whole(written) {
         Ok(document) => document,
-        Err(why) => return all_unanswered(shown, &why),
+        Err(why) => return (Settled::Unanswered(why), Vec::new()),
     };
-    let Some(elements) = listed(&document, "marks") else {
-        return all_unanswered(shown, &lacking(written, &document));
+    let mut fields = Fields::of(&document.fields, showing, None);
+    let settled = match fields.change_object::<K, W>(&document.fields) {
+        Some(change) => Settled::Answered(change),
+        None => Settled::Unanswered(fields.why()),
     };
-    let (marks, all_placed) = read_entries::<K, V>(elements, "at", "dropped-mark", showing);
-    let unmarked = if !document.closed {
-        Some(unfinished(written))
-    } else if !all_placed {
-        Some(Why::Unplaced)
-    } else {
-        None
-    };
-    per_item(shown, marks, |joined| match joined {
-        Some(Settled::Answered(value)) => Settled::Answered(Some(value)),
-        Some(Settled::Unanswered(why)) => Settled::Unanswered(why),
-        None => match &unmarked {
-            Some(why) => Settled::Unanswered(why.clone()),
-            None => Settled::Answered(None),
-        },
-    })
+    (settled, fields.into_errors())
 }
 
 pub(in crate::application::services::model_contract::shape) fn read_change<K: Kind, W: Content>(
     written: &Written<'_>,
     showing: &Showing<'_>,
 ) -> Settled<Consistent<K, W>> {
-    let document = match whole(written) {
-        Ok(document) => document,
-        Err(why) => return Settled::Unanswered(why),
-    };
-    let mut fields = Fields::of(&document.fields, showing, None);
-    match fields.change_object::<K, W>(&document.fields, true) {
-        Some(change) => Settled::Answered(change),
-        None => Settled::Unanswered(fields.why()),
-    }
+    read_change_and_errors(written, showing).0
+}
+
+pub(in crate::application::services::model_contract::shape) fn diagnose_change<
+    K: Kind,
+    W: Content,
+>(
+    written: &Written<'_>,
+    showing: &Showing<'_>,
+) -> Vec<FieldError> {
+    read_change_and_errors::<K, W>(written, showing).1
 }
 
 pub(in crate::application::services::model_contract::shape) fn read_lead<W: Vocabulary, K: Kind>(

@@ -39,6 +39,7 @@ pub(super) use contract::{Claim, Correction, Failed, Input, Passage, SectionRepa
 #[cfg(test)]
 pub(super) use cut::last_attempts;
 use taking::{section_input, Taking};
+pub(super) use taking::{section_unfit, SectionPart};
 
 fn section_of(candidate: &Value, unit: usize) -> Result<(&'static str, usize)> {
     FindingSite::in_candidate(candidate, unit)

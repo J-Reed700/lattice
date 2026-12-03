@@ -1,7 +1,7 @@
 use super::*;
 use crate::content_verification::{CheckedPart, ClaimVerdict, Classed, EvidencePassage, Finding};
 use crate::reference_collection::PassageKind;
-use lattice_core::application::contracts::replies::{AnchorDto, ByteSpanDto};
+use lattice_core::application::contracts::replies::{ByteSpanDto, QuoteDto};
 use lattice_core::application::services::claim_verification::PartKind;
 use lattice_core::domain::learning::claim_review::{Class, ClassifiedBy};
 use lattice_core::domain::provenance::Label;
@@ -459,7 +459,7 @@ fn an_anchor_is_drawn_with_the_words_of_its_passage_and_its_version_bytes() {
     let held = passage("a", 100, "First sentence. Second sentence.");
     assert_eq!(
         anchor_dto(&held, &anchor("a", 116, 132)),
-        Some(AnchorDto {
+        Some(QuoteDto {
             exact: "Second sentence.".into(),
             span: Some(ByteSpanDto {
                 start: 116,

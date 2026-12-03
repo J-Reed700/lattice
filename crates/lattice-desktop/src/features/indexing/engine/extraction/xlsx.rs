@@ -72,12 +72,8 @@ impl XlsxBudget {
 }
 
 /// Extract content from XLSX files.
-pub async fn extract_xlsx(
-    path: &Path,
-    max_file_size: Option<u64>,
-    workers: &ExtractionWorkers,
-) -> Result<ExtractedContent> {
-    super::check_file_size(path, max_file_size).await?;
+pub async fn extract_xlsx(path: &Path, workers: &ExtractionWorkers) -> Result<ExtractedContent> {
+    super::check_file_readable(path).await?;
 
     let path_clone = path.to_path_buf();
     let text = run_archive_work(workers, path.to_path_buf(), move || {
@@ -527,7 +523,7 @@ mod tests {
         }
         zip.finish().unwrap();
 
-        let text = extract_xlsx(&path, None, &ExtractionWorkers::new())
+        let text = extract_xlsx(&path, &ExtractionWorkers::new())
             .await
             .unwrap()
             .text;

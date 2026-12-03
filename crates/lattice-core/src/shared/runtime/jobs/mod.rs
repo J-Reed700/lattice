@@ -68,6 +68,47 @@ impl JobStatus {
     }
 }
 
+/// Whether a job's staged result was loaded, and its value if present.
+///
+/// Summary reads skip `staged_result_json` and set [`StagedResult::NotLoaded`];
+/// full reads populate [`StagedResult::None`] or [`StagedResult::Some`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum StagedResult {
+    NotLoaded,
+    None,
+    Some(serde_json::Value),
+}
+
+impl StagedResult {
+    /// Returns the staged JSON value when loaded and non-null.
+    pub fn as_option(&self) -> Option<&serde_json::Value> {
+        match self {
+            Self::Some(value) => Some(value),
+            Self::NotLoaded | Self::None => None,
+        }
+    }
+
+    /// Consumes self and returns the staged JSON value when loaded and non-null.
+    pub fn into_option(self) -> Option<serde_json::Value> {
+        match self {
+            Self::Some(value) => Some(value),
+            Self::NotLoaded | Self::None => None,
+        }
+    }
+
+    pub fn is_loaded(&self) -> bool {
+        !matches!(self, Self::NotLoaded)
+    }
+
+    pub fn is_some(&self) -> bool {
+        matches!(self, Self::Some(_))
+    }
+
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+}
+
 /// A saved job as the store reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct JobRecord {
@@ -82,7 +123,7 @@ pub struct JobRecord {
     pub progress_total: u32,
     pub progress_message: String,
     pub activity: Option<serde_json::Value>,
-    pub staged_result: Option<serde_json::Value>,
+    pub staged_result: StagedResult,
     pub result_ref: Option<String>,
     pub error_code: Option<String>,
     /// The wire code of the error behind a failure or a deferral.
@@ -130,8 +171,8 @@ pub enum JobOutcome {
     /// writes, through [`JobStore::complete_in`].
     Committed,
     /// The handler stopped at a cancellation point. The runtime suspends or
-    /// interrupts the job according to the kind's [`RecoveryPolicy`]; a user's
-    /// cancellation has already been committed and stays.
+    /// interrupts the job according to the kind's [`RecoveryPolicy`],
+    /// conditioned on `status = 'running'` so a committed cancellation stays.
     Stopped,
     /// The work ran and did not succeed, without an error to classify: the job
     /// ends as failed with this code, and the user may retry it.

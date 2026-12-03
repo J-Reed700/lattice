@@ -14,7 +14,8 @@ use serde_json::Value;
 use super::actions::in_section_body;
 use super::dto::ClaimActionRequestDto;
 use super::put_back::{self, Lesson};
-use super::service::{ClaimReviewService, Resolution};
+use super::service::ClaimReviewService;
+use super::settle::Resolution;
 use crate::content_verification::with_pending_put_backs;
 
 const BLANK: &str = "Write the sentence you want to put back.";

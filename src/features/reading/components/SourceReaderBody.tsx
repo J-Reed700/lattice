@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import { PassageHighlighter, SelectionToolbar, useTextSelection } from '@/features/reading';
-import { isAnchored } from '@/features/reading/citations/source';
+import { isAnchored, isWebSource } from '@/features/reading/citations/source';
 import { CitationRail } from '@/features/reading/components/CitationRail';
 import { ImportScopeSelect } from '@/features/reading/components/ImportScopeSelect';
 import { JournalCapturePreview } from '@/features/reading/components/JournalCapturePreview';
@@ -66,9 +66,6 @@ export type ReaderPresentation = 'dialog' | 'reading-pane' | 'docked';
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-const normalizeCategory = (category: string): string =>
-  category.toLowerCase().replace(/[_-]+/g, ' ').trim();
 
 
 export interface SourceReaderBodyProps {
@@ -150,18 +147,14 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
   const sourcePreviewKind = getSourcePreviewKind(source);
   const anchored = isAnchored(source);
   const hasDocumentId = Boolean(source.documentId && UUID_PATTERN.test(source.documentId));
-  const normalizedCategory = normalizeCategory(source.category ?? '');
-  const isWebCategory =
-    normalizedCategory.includes('web article') || normalizedCategory === 'web';
   const externalSourceUrl = getSourceExternalUrl(source);
-  const isWebDocumentId = Boolean(source.documentId?.startsWith('web:'));
+  const isWeb = isWebSource(source);
   // Only sources whose anchored text IS their full reader document (saved course versions, web
   // articles, or sources carrying a captured snapshot) replace the file reader; vault files
   // still load their local PDF / Markdown / text viewers with anchored rail and passage locating.
   const anchoredTextOnly = anchored && (
     isCourseSource(source) ||
-    isWebDocumentId ||
-    isWebCategory ||
+    isWeb ||
     sourcePreviewKind === 'external-web' ||
     Boolean(source.webSnapshot?.text.trim())
   );
@@ -189,16 +182,14 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
   const isLocalHtmlFile =
     mimeType === 'text/html' &&
     sourcePreviewKind === 'local-file' &&
-    !isWebCategory &&
-    !isWebDocumentId;
+    !isWeb;
   const isWebSourceLike =
     anchoredTextOnly ||
     isWebArchiveArticle ||
     isExternalWebSource ||
-    isWebCategory ||
-    (mimeType === 'text/html' && !isLocalHtmlFile) ||
-    isWebDocumentId;
-  const shouldUseUrlActions = isExternalWebSource || (isWebCategory && !!externalSourceUrl);
+    isWeb ||
+    (mimeType === 'text/html' && !isLocalHtmlFile);
+  const shouldUseUrlActions = isExternalWebSource || (isWeb && !!externalSourceUrl);
   const importableUrl = externalSourceUrl ?? (isHttpUrl(source.filePath) ? source.filePath : null);
   const openableUrl = importableUrl;
   const isDocx =

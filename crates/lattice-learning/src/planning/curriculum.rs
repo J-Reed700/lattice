@@ -16,6 +16,7 @@ pub use jobs::{
     recover_interrupted_jobs, start_generation_job, validate_generation_job,
 };
 pub use revision::apply_curriculum_revision;
+pub(crate) use revision::required_count;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -92,7 +93,6 @@ pub enum LearningCurriculumOperation {
 #[serde(rename_all = "snake_case")]
 pub enum LearningCurriculumChangeKind {
     Added,
-    Edited,
     Moved,
     Skipped,
     Replaced,
@@ -285,6 +285,13 @@ pub struct LearningClaimTally {
     pub rewritten: u32,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LearningJobEndReason {
+    Update,
+    Reset,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LearningGenerationJob {
@@ -305,9 +312,10 @@ pub struct LearningGenerationJob {
     /// waiting out a temporary failure; `None` otherwise.
     #[serde(default)]
     pub error_code: Option<lattice_core::shared::ipc::ErrorCode>,
-    /// Ended by an update that replaced how lessons are prepared: history, not an attempt to resume.
+    /// Why a cancelled lesson preparation attempt ended as history rather than
+    /// an attempt to resume, when it did.
     #[serde(default)]
-    pub ended_by_update: bool,
+    pub ended_by: Option<LearningJobEndReason>,
     /// The lessons the job prepares, in course order.
     #[serde(default)]
     pub lesson_ids: Vec<String>,

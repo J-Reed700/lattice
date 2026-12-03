@@ -19,6 +19,7 @@ import { CourseSyllabus } from '@/features/learning/curriculum/CourseSyllabus';
 import { OutlineCitation, OutlineEvidenceStatus } from '@/features/learning/curriculum/OutlineEvidence';
 import { OutlineReviewPanel, type OutlineOperation } from '@/features/learning/curriculum/OutlineReviewPanel';
 import { PlanPanel } from '@/features/learning/curriculum/PlanPanel';
+import { ProgramRecallTab, type ProgramRecallView } from '@/features/learning/curriculum/ProgramRecallTab';
 import { StartingPointPanel } from '@/features/learning/curriculum/StartingPointPanel';
 import { useLearningPlan } from '@/features/learning/curriculum/useLearningPlan';
 import { StudyHabitsBar, type FrameworkAction } from '@/features/learning/habits';
@@ -27,10 +28,10 @@ import { LessonPreparationControlCenter } from '@/features/learning/lessons/Less
 import { LessonPreparationLine } from '@/features/learning/lessons/LessonPreparationLine';
 import { LessonPreparationStatus } from '@/features/learning/lessons/LessonPreparationProgress';
 import { buildPreparationControlModel } from '@/features/learning/lessons/preparationControlModel';
-import { coursePreparation, coursePreparationLine, paceLine, preparationPaceMinutes, preparationQueue, queuedLesson, unqueuedLessons } from '@/features/learning/lessons/preparationQueue';
+import { coursePreparationLine, paceLine, preparationPaceMinutes } from '@/features/learning/lessons/preparationQueue';
 import { currentPreparationJobs, heldLessonIds } from '@/features/learning/lessons/review/claimReviewPresentation';
-import { NotebookPanel, RecallPanel } from '@/features/learning/memory/MemoryPanels';
-import { useLearningMemory, useSaveLearningCardDraft } from '@/features/learning/memory/useLearningMemory';
+import { NotebookPanel } from '@/features/learning/memory/MemoryPanels';
+import { useLearningMemory } from '@/features/learning/memory/useLearningMemory';
 import { findOutlineCitation } from '@/features/learning/model/evidencePresentation';
 import { PortabilityPanel } from '@/features/learning/portability/PortabilityPanel';
 import { usePortabilityRunStore } from '@/features/learning/portability/portabilityRunStore';
@@ -40,8 +41,6 @@ import { LessonQuizCallout } from '@/features/learning/quizzes/LessonQuizCallout
 import { ModuleTestCallout } from '@/features/learning/quizzes/ModuleTestCallout';
 import { QuizzesOverview } from '@/features/learning/quizzes/QuizzesOverview';
 import { useQuizOverview } from '@/features/learning/quizzes/useQuizzes';
-import { ActiveRecallBrainDump } from '@/features/learning/recall/ActiveRecallBrainDump';
-import { RecallEvolutionPanel } from '@/features/learning/recall/RecallEvolutionPanel';
 import { CourseIndexNotice } from '@/features/learning/sources/CourseIndexNotice';
 import { SourceLine } from '@/features/learning/sources/SourceLine';
 import { SourceMaintenancePanel } from '@/features/learning/sources/SourceMaintenancePanel';
@@ -102,8 +101,8 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
   // The quiz open in the Quizzes tab (runner or result), and a module test row to bring into view.
   const [quizFormId, setQuizFormId] = useState<string | null>(null);
   const [quizModuleFocus, setQuizModuleFocus] = useState<string | null>(null);
-  const [recallView, setRecallView] = useState<'lesson' | 'evolution' | 'brain-dump'>('lesson');
-  const saveRecallDraft = useSaveLearningCardDraft();
+  const [recallView, setRecallView] = useState<ProgramRecallView>('lesson');
+  const [sourcesView, setSourcesView] = useState<'library' | 'maintenance'>('library');
   const handleImported = useCallback((importedProgramId: string) => {
     // A copy or another course: land on it, which resumes at its current lesson.
     if (importedProgramId !== program.summary.id) { onOpenProgram(importedProgramId); return; }
@@ -182,42 +181,42 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
   );
   const visibleOutlineEvidence = showCitations && !outlineEvidence.isError ? outlineEvidence.data : null;
   const allLessons = program.modules.flatMap((m) => m.lessons.map((lesson) => ({ module: m, lesson })));
-  const readyLessonIds = new Set(
-    allLessons
-      .filter(({ lesson }) => lesson.preparation === 'ready' || lesson.completed)
-      .map(({ lesson }) => lesson.id),
-  );
   const preparationPlan = useLearningPlan(activeProgram ? program.summary.id : '', preparePending);
-  const preparationJobs = currentPreparationJobs(preparationPlan.data?.jobs ?? []).filter((job) => !job.endedByUpdate).sort((a, b) => b.createdAt - a.createdAt);
-  const queue = preparationQueue(preparationPlan.data?.jobs ?? []);
-  const queuedLessonIds = new Set(queue.flatMap((job) => job.lessonIds ?? []));
-  const isFailedJobResolvedOrSuperseded = (job: LearningGenerationJob) => {
-    const ids = job.lessonIds ?? [];
-    if (ids.length === 0) return false;
-    return ids.every(
-      (id) =>
-        readyLessonIds.has(id)
-        || queuedLessonIds.has(id)
-        || preparationJobs.some(
-          (other) =>
-            other.id !== job.id
-            && (other.createdAt > job.createdAt
-              || (other.createdAt === job.createdAt && (other.status === 'completed' || other.status === 'pending' || other.status === 'running')))
-            && (other.lessonIds?.includes(id) || heldLessonIds(other).includes(id)),
-        ),
-    );
-  };
-  const visiblePreparationJobs = preparationJobs.filter(
-    (job) => !(job.status === 'failed' && isFailedJobResolvedOrSuperseded(job)),
+  const planJobs = useMemo(() => preparationPlan.data?.jobs ?? [], [preparationPlan.data?.jobs]);
+  const preparationModel = useMemo(
+    () => buildPreparationControlModel(program, planJobs),
+    [program, planJobs],
   );
-  const preparationJob = queue.find((job) => job.status === 'running') ?? queue[0] ?? visiblePreparationJobs[0];
-  const queuedMore = queue.filter((job) => job.id !== preparationJob?.id).length;
-  const failedPreparationJobs = visiblePreparationJobs.filter(
-    (job) =>
-      job.status === 'failed'
-      && job.id !== preparationJob?.id
-      && !job.lessonIds?.every((id) => queuedLessonIds.has(id)),
-  );
+  const activePrimaryJob =
+    preparationModel.queue.find((job) => job.status === 'running') ?? preparationModel.queue[0];
+  const stoppedRowJob = useMemo(() => {
+    const candidates = preparationModel.rows
+      .filter((row) => row.job && (row.status === 'needs_review' || row.status === 'paused' || row.status === 'failed'))
+      .map((row) => row.job!);
+    candidates.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+    return candidates[0];
+  }, [preparationModel.rows]);
+  const completedFallbackJob = useMemo(() => {
+    if (activePrimaryJob || stoppedRowJob) return undefined;
+    const completed = currentPreparationJobs(planJobs)
+      .filter((job) => !job.endedBy && job.status === 'completed')
+      .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+    return completed[0];
+  }, [activePrimaryJob, stoppedRowJob, planJobs]);
+  const preparationJob = activePrimaryJob ?? stoppedRowJob ?? completedFallbackJob;
+  const queuedMore = preparationModel.queue.filter((job) => job.id !== preparationJob?.id).length;
+  const failedPreparationJobs = useMemo(() => {
+    const seen = new Set<string>();
+    const jobs: LearningGenerationJob[] = [];
+    for (const row of preparationModel.rows) {
+      if (row.status !== 'failed' || !row.job || row.job.id === preparationJob?.id || seen.has(row.job.id)) {
+        continue;
+      }
+      seen.add(row.job.id);
+      jobs.push(row.job);
+    }
+    return jobs;
+  }, [preparationModel.rows, preparationJob?.id]);
   // A course step that would prepare a lesson only opens it while the course's references index.
   // While the workspace is open, the course's index embeds first.
   useCourseIndexOpen(program.summary.id);
@@ -225,14 +224,17 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
   const memoryQuery = useLearningMemory(program.summary.id, activeProgram);
   const theme = useEffectiveTheme();
   const currentModule = program.modules.find((m) => m.id === moduleId) ?? program.modules[0];
-  const planJobs = preparationPlan.data?.jobs ?? [];
-  const preparationAttentionCount = useMemo(() => {
-    if (!activeProgram) return 0;
-    const { counts } = buildPreparationControlModel(program, preparationPlan.data?.jobs ?? []);
-    return counts.active + counts.paused + counts.failed + counts.needs_review;
-  }, [activeProgram, program, preparationPlan.data?.jobs]);
-  const unqueuedInModule = unqueuedLessons(currentModule?.lessons ?? [], planJobs);
-  const courseLine = coursePreparationLine(coursePreparation(allLessons.map(({ lesson }) => lesson), planJobs));
+  const preparationAttentionCount = activeProgram
+    ? preparationModel.counts.active
+      + preparationModel.counts.paused
+      + preparationModel.counts.failed
+      + preparationModel.counts.needs_review
+    : 0;
+  const currentModuleGroup = preparationModel.modules.find((group) => group.module.id === currentModule?.id);
+  const unqueuedInModule = (currentModuleGroup?.rows ?? [])
+    .filter((row) => !row.lesson.completed && (row.status === 'not_started' || row.status === 'paused' || row.status === 'failed'))
+    .map((row) => row.lesson);
+  const courseLine = coursePreparationLine(preparationModel.counts);
   const paceMinutes = preparationPaceMinutes(planJobs);
   const currentLesson = lessonId ? (currentModule?.lessons.find((l) => l.id === lessonId) ?? currentModule?.lessons[0]) : undefined;
   const lessonOpened = useRef(onLessonOpened);
@@ -319,7 +321,9 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
       else if (step.kind === 'recall') activateTab('recall');
       else {
         activateTab('lessons');
-        if (target?.lesson.preparation === 'outline' && !preparePending && !queuedLesson(queue, target.lesson.id) && !waitsForIndex) onPrepare(target.lesson);
+        const targetRow = target ? preparationModel.rows.find((row) => row.lesson.id === target.lesson.id) : undefined;
+        const targetActive = targetRow?.status === 'running' || targetRow?.status === 'queued';
+        if (target?.lesson.preparation === 'outline' && !preparePending && !targetActive && !waitsForIndex) onPrepare(target.lesson);
         if (step.kind === 'guided' && target) requestAnimationFrame(() => document.getElementById(`guided-${target.lesson.id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
       }
     });
@@ -384,7 +388,7 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
     >
       <div className="studio-workspace pb-12">
         <div className="studio-ws-header">
-          {/* Row 1 (~44px): Back link, crisp sans course title, inline progress pill, primary CTA & compact utilities */}
+          {/* Row 1 (~44px): Left = Identity & Goal; Right = Progress pill, Topics & Primary Next-Step CTA */}
           <header className="studio-header-row-1">
             <div className="studio-header-identity">
               <button
@@ -407,15 +411,18 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
               ) : (
                 <h1 className="studio-course-title font-sans font-semibold tracking-[-0.025em]" title={program.summary.title}>{program.summary.title}</h1>
               )}
+              {showGoal && (
+                <Popover>
+                  <PopoverTrigger className="studio-course-goal-trigger">Goal</PopoverTrigger>
+                  <PopoverContent align="start" collisionPadding={16} className="studio-course-goal-card">
+                    <p className="whitespace-pre-line">{goal}</p>
+                  </PopoverContent>
+                </Popover>
+              )}
+            </div>
+
+            <div className="studio-header-actions">
               <div className="studio-header-meta">
-                {showGoal && (
-                  <Popover>
-                    <PopoverTrigger className="studio-course-goal-trigger">Goal</PopoverTrigger>
-                    <PopoverContent align="start" collisionPadding={16} className="studio-course-goal-card">
-                      <p className="whitespace-pre-line">{goal}</p>
-                    </PopoverContent>
-                  </Popover>
-                )}
                 <div className="studio-progress-pill" aria-label="Course progress">
                   <span className="studio-progress-pill-part">
                     <span>Lessons complete</span>
@@ -433,14 +440,11 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
                   )}
                 </div>
                 {topicsPlanned && (
-                  <Button type="button" variant="outline" size="sm" disabled={savingBeforeMove} onClick={() => void afterNotebookSave(() => setReviewingTopics(true))} className="h-7 px-2 text-xs">
+                  <Button type="button" variant="outline" size="sm" disabled={savingBeforeMove} onClick={() => void afterNotebookSave(() => setReviewingTopics(true))} className="h-7 px-2.5 text-xs">
                     Review topics
                   </Button>
                 )}
               </div>
-            </div>
-
-            <div className="studio-header-actions">
               {activeProgram ? (
                 <CourseCoach program={program} dueCount={memoryQuery.data?.dueCount ?? 0} disabled={savingBeforeMove || preparePending} onStep={goToStep} />
               ) : resume ? (
@@ -459,12 +463,6 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
           </header>
 
           {showCitations && <OutlineEvidenceStatus report={outlineEvidence} />}
-          {activeProgram && courseLine && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-subtle py-1.5 text-xs text-text-secondary">
-              <span>{courseLine}</span>
-              {paceMinutes != null && <span className="text-text-tertiary">{paceLine(paceMinutes)}</span>}
-            </div>
-          )}
           {program.summary.status === 'draft' && (
             <div className="studio-course-draft-actions">
               <p>{outlineBlocked ? 'Resolve the outline findings before starting this course.' : 'Starting prepares module 1 now, and each next module while you study.'}</p>
@@ -477,11 +475,11 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
             </div>
           )}
           <OutlineReviewPanel program={program} generation={outlineGeneration} repair={repair} />
-          {!program.sources.length && <p className="mt-3 text-xs leading-5 text-text-muted">Topic-based course · AI-authored from general knowledge. Add references in Sources to ground future lessons.</p>}
+          {!program.sources.length && !activeProgram && <p className="mt-2 text-xs leading-5 text-text-muted">Topic-based course · AI-authored from general knowledge. Add references in Sources to ground future lessons.</p>}
           {!activeProgram && <CoursePlanStatus programId={program.summary.id} className="mt-2" />}
           {!activeProgram && <CourseSyllabus program={program} moduleId={moduleId} evidence={visibleOutlineEvidence} onOpenCitation={openOutlineCitation} onSelect={openLesson} onSelectModule={openModule} renderTopics={(id) => <LessonTopics entry={topicsOf(id)} />} />}
 
-          {/* Row 2 (~40px): Clean underline tabs dock + course utilities & More menu */}
+          {/* Row 2 (~40px): Clean underline tabs dock + clustered course utilities */}
           <nav aria-label="Module workspace" className="studio-workspace-tabs">
             <NavigationTabs
               label="Program workspace"
@@ -499,8 +497,11 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
               panelId="workspace-panel"
               actions={
                 <div className="ml-auto flex flex-wrap items-center gap-1 py-1">
-                  {activeProgram && <CourseSyllabus compact program={program} moduleId={moduleId} evidence={visibleOutlineEvidence} onOpenCitation={openOutlineCitation} onSelect={openLesson} onSelectModule={openModule} />}
-                  <ProgramTangentsTrigger />
+                  <div className="inline-flex items-center gap-0.5">
+                    {activeProgram && <CourseSyllabus compact program={program} moduleId={moduleId} evidence={visibleOutlineEvidence} onOpenCitation={openOutlineCitation} onSelect={openLesson} onSelectModule={openModule} />}
+                    <ProgramTangentsTrigger />
+                  </div>
+                  {activeProgram && <span aria-hidden="true" className="mx-1 h-4 w-px bg-border-subtle" />}
                   {activeProgram && <StudyHabitsBar compact onSelectFramework={handleSelectFramework} />}
                   <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border-subtle" />
                   <div className="relative">
@@ -563,12 +564,10 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
             />
           </nav>
 
-          {/* Slim inline context strip (~36px): Module heading, Module/Lesson pickers & reading tools */}
+          {/* Row 3 (~38px): Left = Module/Lesson navigation & Module details; Right = Preparation cluster | View options cluster */}
           <div className="studio-context-strip">
             <div className="studio-context-strip-left">
-              <h2 className="studio-module-title-inline" title={currentModule?.summary ? `${currentModule.title} — ${currentModule.summary}` : currentModule?.title}>
-                {currentModule?.title}
-              </h2>
+              <h2 className="sr-only">{currentModule?.title}</h2>
               <CourseNavigator
                 modules={program.modules}
                 moduleId={currentModule?.id ?? ''}
@@ -577,36 +576,11 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
                 onModuleChange={openModule}
                 onLessonChange={(id) => void afterNotebookSave(() => setLessonId(id))}
               />
-            </div>
-            <div className="studio-context-strip-right">
-              {activeProgram && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setControlCenterOpen(true)}
-                  className="gap-1.5"
-                >
-                  <SlidersHorizontal size={13} aria-hidden="true" />
-                  <span>Preparation</span>
-                  {preparationAttentionCount > 0 && (
-                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent-muted px-1 text-[10px] font-semibold tabular-nums text-accent">
-                      {preparationAttentionCount}
-                    </span>
-                  )}
-                </Button>
-              )}
-              {activeProgram && onPrepareModule && currentModule && unqueuedInModule.length > 0 && (
-                <Button type="button" variant="outline" size="sm" disabled={preparePending || Boolean(waitsForIndex)} onClick={() => onPrepareModule(currentModule)}>
-                  Prepare all lessons
-                </Button>
-              )}
-              <EditModeToggle />
               <Popover>
                 <PopoverTrigger className="group inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border-subtle bg-surface px-2.5 text-xs font-medium text-text-secondary transition-colors hover:border-border-default hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">
                   Module details <ChevronDown size={12} aria-hidden="true" className="text-text-muted transition group-data-[state=open]:rotate-180" />
                 </PopoverTrigger>
-                <PopoverContent align="end" collisionPadding={16} className="w-[min(24rem,calc(100vw-2rem))] text-xs">
+                <PopoverContent align="start" collisionPadding={16} className="w-[min(24rem,calc(100vw-2rem))] text-xs">
                   {currentModule?.summary && <p className="mb-2 text-xs leading-5 text-text-secondary">{currentModule.summary}</p>}
                   {showCitations && currentModule && (
                     <OutlineCitation citation={findOutlineCitation(visibleOutlineEvidence, 'module_summary', currentModule.id, currentModule.summary)} onOpen={openOutlineCitation} className="mb-3" />
@@ -622,20 +596,59 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
                   </ul>
                 </PopoverContent>
               </Popover>
-              <CitationVisibilityToggle />
-              <Button
-                variant="ghost"
-                size="sm"
-                type="button"
-                aria-pressed={contextVisible}
-                disabled={savingBeforeMove}
-                onClick={() => void afterNotebookSave(() => setContextVisible((visible) => !visible))}
-                className="studio-context-toggle disabled:opacity-50"
-                title={contextVisible ? 'Hide lesson outline and notes' : 'Show lesson outline and notes'}
-              >
-                {contextVisible ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
-                <span className="hidden sm:inline">Outline & notes</span>
-              </Button>
+            </div>
+
+            <div className="studio-context-strip-right">
+              {activeProgram && (
+                <div className="inline-flex flex-wrap items-center gap-1.5" role="group" aria-label="Lesson preparation controls">
+                  {courseLine && (
+                    <span className="inline-flex flex-wrap items-center gap-1.5 text-[11px] text-text-tertiary">
+                      <span>{courseLine}</span>
+                      {paceMinutes != null && <span className="text-text-muted">{paceLine(paceMinutes)}</span>}
+                    </span>
+                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setControlCenterOpen(true)}
+                    className="h-7 gap-1.5 px-2.5 text-xs"
+                  >
+                    <SlidersHorizontal size={12} aria-hidden="true" />
+                    <span>Preparation</span>
+                    {preparationAttentionCount > 0 && (
+                      <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent-muted px-1 text-[10px] font-semibold tabular-nums text-accent">
+                        {preparationAttentionCount}
+                      </span>
+                    )}
+                  </Button>
+                  {onPrepareModule && currentModule && unqueuedInModule.length > 0 && (
+                    <Button type="button" variant="outline" size="sm" disabled={preparePending || Boolean(waitsForIndex)} onClick={() => onPrepareModule(currentModule)} className="h-7 px-2.5 text-xs">
+                      Prepare all lessons
+                    </Button>
+                  )}
+                </div>
+              )}
+              {activeProgram && <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border-subtle" />}
+              <div role="group" aria-label="View options" className="inline-flex items-center gap-0.5 rounded-lg border border-border-subtle bg-surface-sunken/70 p-0.5">
+                <EditModeToggle size="sm" className="h-6 rounded-md border-transparent bg-transparent px-2 text-xs shadow-none hover:bg-surface hover:border-transparent" />
+                <CitationVisibilityToggle className="min-h-6 h-6 rounded-md border-transparent bg-transparent px-2 text-xs shadow-none hover:bg-surface hover:border-transparent" />
+                {tab === 'lessons' && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    type="button"
+                    aria-pressed={contextVisible}
+                    disabled={savingBeforeMove}
+                    onClick={() => void afterNotebookSave(() => setContextVisible((visible) => !visible))}
+                    className={`studio-context-toggle h-6 rounded-md px-2 text-xs disabled:opacity-50 ${contextVisible ? 'bg-surface text-text-primary shadow-2xs' : 'text-text-secondary hover:bg-surface hover:text-text-primary'}`}
+                    title={contextVisible ? 'Hide lesson outline and notes' : 'Show lesson outline and notes'}
+                  >
+                    {contextVisible ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />}
+                    <span className="hidden sm:inline">Outline & notes</span>
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -673,85 +686,66 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
         {activeProgram && tab === 'quizzes' && <div className="mt-4" role="tabpanel" aria-labelledby="workspace-tab-quizzes"><QuizzesOverview program={program} formId={quizFormId} onFormIdChange={setQuizFormId} focusModuleId={quizModuleFocus}
           onOpenLesson={(lessonId) => { const target = allLessons.find(({ lesson }) => lesson.id === lessonId); if (target) void afterNotebookSave(() => { setModuleId(target.module.id); setLessonId(lessonId); activateTab('lessons'); }); }}
           completionFor={(lessonId) => { const target = allLessons.find(({ lesson }) => lesson.id === lessonId)?.lesson; return target ? { completed: target.completed, pending: completePending, onComplete: () => onComplete(target) } : undefined; }} /></div>}
-        {tab === 'sources' && <div className="mt-5">{program.summary.status === 'active' ? <><SourcesPanel programId={program.summary.id} onOpenReview={openHeldReview} /><SourceMaintenancePanel programId={program.summary.id} /></> : <div className="rounded-xl border border-dashed border-border bg-bg p-6"><h3 className="font-serif text-xl text-text-primary">Accept this outline to open its source library</h3><p className="mt-2 max-w-2xl text-sm leading-6 text-text-secondary">The outline’s original material is shown in each citation. After acceptance, you can add program-scoped snapshots, read saved versions, search their text, and review changes here.</p></div>}</div>}
+        {tab === 'sources' && (
+          <div className="mt-5 space-y-4">
+            {program.summary.status === 'active' ? (
+              <>
+                <div role="group" aria-label="Sources view" className="inline-flex flex-wrap gap-1 rounded-lg border border-border-subtle bg-surface-sunken/80 p-1 text-xs">
+                  <button
+                    type="button"
+                    aria-pressed={sourcesView === 'library'}
+                    onClick={() => setSourcesView('library')}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                      sourcesView === 'library' ? 'bg-surface text-text-primary shadow-xs' : 'text-text-secondary hover:text-text-primary'
+                    }`}
+                  >
+                    Source library
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={sourcesView === 'maintenance'}
+                    onClick={() => setSourcesView('maintenance')}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                      sourcesView === 'maintenance' ? 'bg-surface text-text-primary shadow-xs' : 'text-text-secondary hover:text-text-primary'
+                    }`}
+                  >
+                    Reconnect quotes & versions
+                  </button>
+                </div>
+                {sourcesView === 'library' ? (
+                  <SourcesPanel programId={program.summary.id} onOpenReview={openHeldReview} />
+                ) : (
+                  <SourceMaintenancePanel programId={program.summary.id} />
+                )}
+              </>
+            ) : (
+              <div className="rounded-xl border border-dashed border-border bg-bg p-6">
+                <h3 className="font-serif text-xl text-text-primary">Accept this outline to open its source library</h3>
+                <p className="mt-2 max-w-2xl text-sm leading-6 text-text-secondary">The outline’s original material is shown in each citation. After acceptance, you can add program-scoped snapshots, read saved versions, search their text, and review changes here.</p>
+              </div>
+            )}
+          </div>
+        )}
         {activeProgram && tab === 'tutor' && <TutorPanel program={program} lesson={currentLesson} onCourseChanged={clearNotebookDrafts} onActiveChatChange={setTutorChatId} />}
         {activeProgram && tab === 'notebook' && <div className="mt-5"><NotebookPanel enabled program={program} lessonId={currentLesson?.id} memory={memoryQuery.data} memoryLoading={memoryQuery.isLoading} memoryError={memoryQuery.error?.message} onRetryMemory={() => void memoryQuery.refetch()} drafts={notebookDrafts} setDraft={(key, draft) => setNotebookDrafts((current) => ({ ...current, [key]: draft }))} /></div>}
         {activeProgram && canvasOpened && tab === 'canvas' && <div className="mt-5"><Suspense fallback={<div role="status" className="rounded-xl border border-border bg-surface p-8 text-sm text-text-muted">Opening Canvas…</div>}><LazyCanvasPanel programId={program.summary.id} lessonId={currentLesson?.id} lessonTitle={currentLesson?.title ?? 'Learning canvas'} theme={theme} enabled lesson={currentLesson} /></Suspense></div>}
         {activeProgram && tab === 'recall' && (
-          <div className="mt-5 space-y-4">
-            <div role="group" aria-label="Recall view" className="flex flex-wrap gap-1 rounded-lg border border-border bg-bg p-1 text-xs">
-              <button
-                type="button"
-                aria-pressed={recallView === 'lesson'}
-                onClick={() => setRecallView('lesson')}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  recallView === 'lesson' ? 'bg-surface text-text-primary shadow-xs font-medium' : 'text-text-secondary hover:text-text-primary'
-                }`}
-              >
-                In-Studio review
-              </button>
-              <button
-                type="button"
-                aria-pressed={recallView === 'brain-dump'}
-                onClick={() => setRecallView('brain-dump')}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  recallView === 'brain-dump' ? 'bg-surface text-text-primary shadow-xs font-medium' : 'text-text-secondary hover:text-text-primary'
-                }`}
-              >
-                Free recall (Brain dump)
-              </button>
-              <button
-                type="button"
-                aria-pressed={recallView === 'evolution'}
-                onClick={() => setRecallView('evolution')}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  recallView === 'evolution' ? 'bg-surface text-text-primary shadow-xs font-medium' : 'text-text-secondary hover:text-text-primary'
-                }`}
-              >
-                Versioned cards & schedules
-              </button>
-            </div>
-
-            {recallView === 'lesson' && (
-              <RecallPanel
-                program={program}
-                lessonId={currentLesson?.id}
-                memory={memoryQuery.data}
-                memoryLoading={memoryQuery.isLoading}
-                memoryError={memoryQuery.error?.message}
-                onRetryMemory={() => void memoryQuery.refetch()}
-              />
-            )}
-
-            {recallView === 'brain-dump' && (
-              <ActiveRecallBrainDump
-                program={program}
-                lesson={currentLesson}
-                onDraftMissedConcept={async (question, answer) => {
-                  if (!currentLesson?.id) throw new Error('Select a lesson before turning a concept into a recall card.');
-                  await saveRecallDraft.mutateAsync({
-                    draftId: null,
-                    programId: program.summary.id,
-                    lessonId: currentLesson.id,
-                    question,
-                    answer,
-                    explanation: 'Drafted from free recall gap analysis',
-                    sourceIds: [],
-                  });
-                }}
-              />
-            )}
-
-            {recallView === 'evolution' && (
-              <RecallEvolutionPanel programId={program.summary.id} active />
-            )}
-          </div>
+          <ProgramRecallTab
+            program={program}
+            currentLesson={currentLesson}
+            recallView={recallView}
+            onRecallViewChange={setRecallView}
+            memory={memoryQuery.data}
+            memoryLoading={memoryQuery.isLoading}
+            memoryError={memoryQuery.error?.message}
+            onRetryMemory={() => void memoryQuery.refetch()}
+          />
         )}
         {(prepareError || completeError) && tab === 'lessons' && <PlainError error={prepareError ?? completeError} />}
       </section></main>
 
       <details className="studio-course-provenance border border-border px-4"><summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-text-secondary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent">Progress, source materials & authorship</summary><div className="grid gap-3 pb-4 md:grid-cols-2 xl:grid-cols-3"><section className="rounded-xl border border-border bg-bg p-4"><div className="text-sm font-medium text-text-muted">Outcome evidence</div><h3 className="mt-1 font-serif text-lg text-text-primary">Where you are</h3><p className="mt-1 text-sm leading-5 text-text-muted">Different signals answer different questions.</p><div className="mt-3 space-y-3">{[{ label: 'Encountered', value: `${readyCount} of ${allLessons.length}`, detail: 'Lessons prepared' }, { label: 'Checked', value: quizzes.data ? `${quizzes.data.quizzesPassed} of ${quizzes.data.quizzesTotal}` : '—', detail: 'Lesson quizzes passed' }, { label: 'Demonstrated', value: quizzes.data ? `${testsPassed} of ${quizzes.data.modules.length}` : '—', detail: 'Module tests passed' }, { label: 'Due for recheck', value: !activeProgram ? 'After acceptance' : memoryQuery.isError ? 'Unavailable' : memoryQuery.data ? `${memoryQuery.data.dueCount} due` : 'Loading', detail: !activeProgram ? 'Review scheduling starts with accepted work' : memoryQuery.isError ? 'Could not load the review schedule' : 'FSRS 6 review schedule' }].map((row) => <div key={row.label} className="border-t border-border pt-2 first:border-0 first:pt-0"><div className="flex items-baseline justify-between gap-2"><span className="text-sm font-medium text-text-secondary">{row.label}</span><span className="text-sm font-semibold tabular-nums text-text-primary">{row.value}</span></div><div className="mt-0.5 text-sm text-text-muted">{row.detail}</div></div>)}</div><p className="mt-3 rounded-lg bg-surface px-3 py-2 text-sm leading-5 text-text-secondary">A quiz result is evidence from one attempt; it does not establish mastery or job readiness.</p></section>
-      <section className="rounded-xl border border-border bg-bg p-4"><h3 className="text-sm font-medium text-text-primary">Source materials</h3><p className="mt-1 text-sm leading-5 text-text-secondary">{program.sources.length ? `${program.sources.length} original ${program.sources.length === 1 ? 'source snapshot' : 'source snapshots'} grounding this program.` : 'No source snapshots are attached.'}</p>{program.summary.status === 'active' && <button type="button" disabled={savingBeforeMove} onClick={() => selectTab('sources')} className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-accent hover:underline disabled:opacity-50">Open source library <ArrowRight size={15} className="ml-1" /></button>}{program.sources.length > 0 && <details className="mt-3"><summary className="min-h-11 cursor-pointer py-2 text-sm text-text-muted">Original outline excerpts</summary><SourceLine ids={program.sources.map((item) => item.id)} sources={program.sources} /></details>}</section>
+      <section className="rounded-xl border border-border bg-bg p-4"><h3 className="text-sm font-medium text-text-primary">Source materials</h3><p className="mt-1 text-sm leading-5 text-text-secondary">{program.sources.length ? `${program.sources.length} original ${program.sources.length === 1 ? 'source snapshot' : 'source snapshots'} grounding this program.` : 'No source snapshots are attached.'}</p><OutlineReviewPanel program={program} generation={outlineGeneration} repair={repair} placement="provenance" />{program.summary.status === 'active' && <button type="button" disabled={savingBeforeMove} onClick={() => selectTab('sources')} className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-accent hover:underline disabled:opacity-50">Open source library <ArrowRight size={15} className="ml-1" /></button>}{program.sources.length > 0 && <details className="mt-3"><summary className="min-h-11 cursor-pointer py-2 text-sm text-text-muted">Original outline excerpts</summary><SourceLine ids={program.sources.map((item) => item.id)} sources={program.sources} /></details>}</section>
       <section className="rounded-xl border border-border-subtle bg-bg p-4"><h3 className="text-sm font-medium text-text-primary">Course authorship</h3><p className="mt-2 text-sm leading-5 text-text-secondary">Generated with {program.modelName || 'the selected model'}{program.sources.length ? ' using your chosen sources' : ' from general knowledge'}. {!program.sources.length ? 'Topic-based course — add references in Sources to ground future lessons. ' : ''}The outline is saved before review. Corrections are rechecked and unresolved findings remain available for repair. Lesson material receives its own review and source checks. Lesson answer keys are model-authored and shown after submission.</p></section></div></details>
     </div>
   </div>

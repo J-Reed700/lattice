@@ -323,3 +323,19 @@ fn streamed_error_types_infer_http_status_when_code_is_omitted() {
     assert_eq!(inferred_status(None, " (structured_output_failed)"), None);
     assert_eq!(inferred_status(None, ""), None);
 }
+
+#[test]
+fn structured_output_fault_ignores_keywords_inside_echoed_model_json() {
+    let echoed = "model output failed the JSON Schema at /: [{'parts': [{'words': 'Restarting ...', 'kind': 'specific_missing', 'from': []}], 'reason': 'The provided passages discuss caching limits in this context, grammar, incomplete pages, truncated output, and invalid schema.'}]";
+    assert_eq!(
+        classify_structured_output(" (structured_output_failed)", echoed),
+        Some(StructuredOutputFault::UnusableOutput)
+    );
+    assert_eq!(
+        classify_structured_output(
+            " (structured_output_failed)",
+            "model did not return valid JSON: EOF while parsing object"
+        ),
+        Some(StructuredOutputFault::CutOff)
+    );
+}

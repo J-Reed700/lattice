@@ -815,7 +815,7 @@ async fn capture_preserves_markdown_and_replaces_legacy_wrappers() {
 
 #[test]
 fn row_to_dto_emits_cites_support_and_fills_missing_citation_numbers() {
-    use lattice_core::application::contracts::replies::RelationDto;
+    use lattice_core::application::contracts::replies::Relation;
 
     let mut unnumbered = source(1, "unnumbered");
     unnumbered.citation_id = None;
@@ -846,7 +846,7 @@ fn row_to_dto_emits_cites_support_and_fills_missing_citation_numbers() {
     let dto = row_to_dto(note).unwrap();
     assert_eq!(dto.citations.len(), 2);
     assert_eq!(dto.citations[0].number, 1);
-    assert_eq!(dto.citations[0].support.relation, RelationDto::Cites);
+    assert_eq!(dto.citations[0].support.relation, Relation::Cites);
     assert_eq!(
         dto.citations[0]
             .support
@@ -860,7 +860,7 @@ fn row_to_dto_emits_cites_support_and_fills_missing_citation_numbers() {
         ]
     );
     assert_eq!(dto.citations[1].number, 2);
-    assert_eq!(dto.citations[1].support.relation, RelationDto::Cites);
+    assert_eq!(dto.citations[1].support.relation, Relation::Cites);
     assert_eq!(dto.citations[1].support.anchors[0].exact, "excerpt");
     assert!(dto.citations[1].support.anchors[0].span.is_none());
 }

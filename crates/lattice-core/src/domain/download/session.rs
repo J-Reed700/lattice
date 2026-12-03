@@ -108,25 +108,7 @@ impl DownloadError {
     }
 }
 
-/// Byte count in the decimal units the UI shows ("639 MB").
-pub fn human_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if bytes < 1000 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1000.0;
-    let mut unit = 0;
-    while value >= 1000.0 && unit < UNITS.len() - 1 {
-        value /= 1000.0;
-        unit += 1;
-    }
-    let unit_name = UNITS.get(unit).copied().unwrap_or("TB");
-    if value >= 100.0 {
-        format!("{value:.0} {unit_name}")
-    } else {
-        format!("{value:.1} {unit_name}")
-    }
-}
+pub use crate::shared::text::human_bytes;
 
 /// Where a download is written until it has been verified: the destination's
 /// full file name with ".part" appended (`x.gguf` becomes `x.gguf.part`). The

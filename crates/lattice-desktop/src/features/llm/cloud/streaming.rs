@@ -4,7 +4,8 @@
 use super::protocol::{CompletionProtocol, EventDecoder};
 use super::timing::StreamClock;
 use super::{field, CompletionResponse};
-use crate::features::llm::fitting::ResponseBudget;
+use crate::features::llm::fitting::{ResponseBudget, StreamBudget};
+use crate::features::llm::resend::HttpFailure;
 use crate::features::llm::scheduler::rejection;
 use futures::{Stream, StreamExt};
 use lattice_core::shared::error::WithCauses;
@@ -81,9 +82,7 @@ where
     let completed = decoder.into_completed(on_text, on_reasoning)?;
     let prompt_tokens = protocol.prompt_tokens_read(&completed);
     let mut response = protocol.parse_reply(completed)?;
-    if response.tool_calls.len() > budget.max_tool_calls {
-        return Err(invalid("tool call count exceeds output budget"));
-    }
+    budget.check_tool_calls(response.tool_calls.len(), "Cloud")?;
     if response.timing.is_none() {
         response.timing = clock.timing(prompt_tokens, response.output_tokens);
     }
@@ -93,13 +92,10 @@ where
 /// Splits a byte stream into server-sent events and hands each to the
 /// provider's decoder.
 struct Decoder {
-    #[cfg(test)]
     protocol: &'static dyn CompletionProtocol,
-    budget: ResponseBudget,
+    budget: StreamBudget,
     events: Box<dyn EventDecoder>,
-    buffer: Vec<u8>,
     data: String,
-    received: usize,
 }
 
 /// Joins a reasoning summary's parts with a blank line between them.
@@ -135,13 +131,10 @@ impl Decoder {
 
     fn with_budget(protocol: &'static dyn CompletionProtocol, budget: ResponseBudget) -> Self {
         Self {
-            #[cfg(test)]
             protocol,
-            budget,
+            budget: budget.stream("Cloud"),
             events: protocol.event_decoder(),
-            buffer: Vec::new(),
             data: String::new(),
-            received: 0,
         }
     }
 
@@ -151,24 +144,14 @@ impl Decoder {
         on_text: Callback<'_>,
         on_reasoning: Callback<'_>,
     ) -> Result<()> {
-        self.received = self.received.saturating_add(bytes.len());
-        if self.received > self.budget.max_stream_bytes {
-            return Err(invalid("response exceeds output budget size limit"));
-        }
-        self.buffer.extend_from_slice(bytes);
-        while let Some(end) = self.buffer.iter().position(|byte| *byte == b'\n') {
-            if end + 1 > self.budget.max_event_bytes {
-                return Err(invalid("event exceeds output budget size limit"));
-            }
-            let line: Vec<_> = self.buffer.drain(..=end).collect();
+        self.budget.push_bytes(bytes)?;
+        while let Some(line) = self.budget.next_line()? {
             self.line(&line, on_text, on_reasoning)?;
             if self.events.is_complete() {
                 break;
             }
         }
-        if self.buffer.len().saturating_add(self.data.len()) > self.budget.max_event_bytes {
-            return Err(invalid("event exceeds output budget size limit"));
-        }
+        self.budget.check_pending_event(self.data.len())?;
         Ok(())
     }
 
@@ -189,9 +172,7 @@ impl Decoder {
                 self.data.push('\n');
             }
             self.data.push_str(data.strip_prefix(' ').unwrap_or(data));
-            if self.data.len() > self.budget.max_event_bytes {
-                return Err(invalid("event exceeds output budget size limit"));
-            }
+            self.budget.check_event_bytes(self.data.len())?;
         }
         Ok(())
     }
@@ -206,6 +187,11 @@ impl Decoder {
         let kind = field(&event, "type").as_str().unwrap_or("");
         if self.events.is_failure(kind) {
             // Provider error text may contain the user's prompt.
+            let explicit_status = event
+                .pointer("/error/code")
+                .or_else(|| event.pointer("/response/error/code"))
+                .and_then(Value::as_u64)
+                .and_then(|code| u16::try_from(code).ok());
             let error_kind = event
                 .pointer("/error/type")
                 .or_else(|| event.pointer("/error/code"))
@@ -217,32 +203,26 @@ impl Decoder {
                 .or_else(|| event.pointer("/response/error/message"))
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            if let Some(fault) = rejection::classify_structured_output(error_kind, error_message) {
-                let description = match fault {
-                    rejection::StructuredOutputFault::CutOff => {
-                        format!("Cloud stream structured output cut off ({kind})")
-                    }
-                    rejection::StructuredOutputFault::UnusableOutput => {
-                        format!("Cloud stream structured output failed ({kind})")
-                    }
-                    rejection::StructuredOutputFault::SchemaRejected => String::new(),
-                };
-                if let Some(typed) = fault.into_error(description) {
-                    return Err(typed);
-                }
+            if let Some(error) = rejection::structured_output_error(
+                error_kind,
+                error_message,
+                self.protocol.shown_name(),
+                None,
+            ) {
+                return Err(error);
             }
-            return Err(AppError::Network(format!("Cloud stream failed ({kind})")));
+            let (_, error) = HttpFailure::classify(
+                explicit_status,
+                error_kind,
+                format!("Cloud stream failed ({kind})"),
+            );
+            return Err(error);
         }
         self.events.event(&event, kind, on_text, on_reasoning)?;
-        if self.events.token_events() > self.budget.max_token_events {
-            return Err(invalid("token event count exceeds output budget"));
-        }
-        if self.events.tool_call_count() > self.budget.max_tool_calls {
-            return Err(invalid("tool call count exceeds output budget"));
-        }
-        if self.events.block_count() > self.budget.max_token_events.saturating_add(2) {
-            return Err(invalid("content block count exceeds output budget"));
-        }
+        self.budget.check_token_events(self.events.token_events())?;
+        self.budget
+            .check_tool_calls(self.events.tool_call_count())?;
+        self.budget.check_block_count(self.events.block_count())?;
         Ok(())
     }
 
@@ -264,7 +244,7 @@ impl Decoder {
         on_reasoning: Callback<'_>,
     ) -> Result<Value> {
         if !self.events.is_complete() {
-            let remaining = std::mem::take(&mut self.buffer);
+            let remaining = self.budget.take_remainder()?;
             self.line(&remaining, on_text, on_reasoning)?;
             self.dispatch(on_text, on_reasoning)?;
         }

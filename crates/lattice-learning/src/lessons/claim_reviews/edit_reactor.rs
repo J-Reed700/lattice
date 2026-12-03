@@ -2,62 +2,154 @@
 //! teaching-findings change markers in sync with `learning.section` and
 //! `learning.question` edits, claim actions, and reverts.
 
+mod section_edit;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use lattice_core::domain::learning::claim_review::{
     Actor, ClaimEvent, ClaimId, ClaimLedgerEntry, ClaimState, EventProvenance, LessonReview,
-    LessonReviewState, UnitKind, UserAction,
+    LessonReviewState, PutPlace, UnitKind, UserAction,
 };
 use lattice_core::domain::provenance::ClaimKind;
 use lattice_core::shared::edits::{
-    Change, Consequence, EditOrigin, EditReactor, EditRegistry, Reaction,
+    Change, Consequence, EditActionName, EditOrigin, EditReactor, EditRegistry, Reaction,
 };
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::{Database, Reading, WriteTx};
+use lattice_core::shared::text::selector::TextSelector;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::published_edit::{self, update_report, Recorded};
-use super::published_remove;
-use super::published_restore;
+use self::section_edit::{endings, record_edit, EditRecord, Ending};
+use super::published_edit::{self, update_report, EditPlan, Recorded};
+use super::published_remove::{self, RemovePlan};
+use super::published_restore::{self, RestorePlan};
 use super::published_rewrite::{self, FieldPlan, Written};
 use super::repository::{
     append_in, blocks, bump_revision, load_in, teaching_findings as findings_repo,
 };
-use super::service::{endings, record_edit, settle_planned_in, EditRecord, Ending};
+use super::settle::settle_planned_in;
 use super::trust_changed::redecide_kinds;
-use crate::assessment_engine::LearningItemFormat;
 use crate::edits::keys::{self, affected};
-use crate::edits::question::ledger_unit;
+use crate::edits::question::{ledger_unit, question_fields};
 
-/// Explicit context supplied by claim-review actions when editing a section.
+/// Section-text-changing subset of [`UserAction`] routed through `ContentEdits`.
+#[derive(Debug, Clone)]
+pub(super) enum PublishedTextAction {
+    Edit {
+        before: String,
+        after: String,
+    },
+    Remove,
+    PutBack {
+        sentence: String,
+        edited: bool,
+        place: PutPlace,
+    },
+    RestoreOriginal {
+        original: String,
+        rewrite: String,
+    },
+}
+
+impl PublishedTextAction {
+    /// Exhaustively extracts the text-changing action if `action` modifies section text.
+    pub(super) fn of(action: &UserAction) -> Option<Self> {
+        match action {
+            UserAction::Edit { before, after } => Some(Self::Edit {
+                before: before.clone(),
+                after: after.clone(),
+            }),
+            UserAction::Remove => Some(Self::Remove),
+            UserAction::PutBack {
+                sentence,
+                edited,
+                place,
+            } => Some(Self::PutBack {
+                sentence: sentence.clone(),
+                edited: *edited,
+                place: place.clone(),
+            }),
+            UserAction::RestoreOriginal { original, rewrite } => Some(Self::RestoreOriginal {
+                original: original.clone(),
+                rewrite: rewrite.clone(),
+            }),
+            UserAction::Confirm { .. }
+            | UserAction::Unconfirm
+            | UserAction::ResearchWithHint { .. } => None,
+        }
+    }
+
+    fn into_event(self) -> ClaimEvent {
+        let action = match self {
+            Self::Edit { before, after } => UserAction::Edit { before, after },
+            Self::Remove => UserAction::Remove,
+            Self::PutBack {
+                sentence,
+                edited,
+                place,
+            } => UserAction::PutBack {
+                sentence,
+                edited,
+                place,
+            },
+            Self::RestoreOriginal { original, rewrite } => {
+                UserAction::RestoreOriginal { original, rewrite }
+            }
+        };
+        ClaimEvent::UserAction { action, note: None }
+    }
+
+    pub(super) fn target_unit(&self, entry: &ClaimLedgerEntry) -> usize {
+        match self {
+            Self::PutBack { place, .. } => place.unit_index,
+            Self::Edit { .. } | Self::Remove | Self::RestoreOriginal { .. } => {
+                entry.location().unit_index
+            }
+        }
+    }
+}
+
+/// Planned claim-review text change ready to send through `ContentEdits::apply_in`.
+pub(super) struct PlannedAction {
+    pub action_name: EditActionName,
+    pub new_body: String,
+    pub fragment: Option<TextSelector>,
+    pub context: Value,
+}
+
+/// Explicit planned context supplied by claim-review actions when editing a section.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub(super) enum ClaimsContext {
-    Claim {
-        claim_id: String,
-        event: Box<ClaimEvent>,
-    },
-    Sentence {
-        sentence: String,
-    },
+enum ClaimsContext {
+    Edit(EditPlan),
+    Remove(RemovePlan),
+    Restore(Box<RestorePlan>),
+}
+
+/// Which ledger mutation produced a [`ClaimsReceipt`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ReceiptStep {
+    TakenOut,
+    WrittenOver,
+    WrittenBack,
+    Rewritten,
+    Reverted,
 }
 
 /// Receipt recorded on `content_edits` for reversible ledger mutations.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct ClaimsReceipt {
-    pub acted: Vec<(String, u32)>,
-    pub created: Vec<String>,
-    pub step: String,
-    pub revert: bool,
+    #[serde(flatten)]
+    pub recorded: Recorded,
+    pub step: ReceiptStep,
 }
 
 pub(super) const ACTED_SINCE: &str =
     "A statement this change ended was acted on since. Undo that action in the review, then undo this change.";
-pub(super) const MOVED_UNDER_ACTION: &str =
-    "The section's text changed while this was being saved. Try again.";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -79,7 +171,6 @@ struct ResolvedUnit {
     section: bool,
     site: &'static str,
     site_index: usize,
-    before_body: String,
     after_title: String,
     after_body: String,
     fields: Vec<FieldDiff>,
@@ -95,6 +186,89 @@ pub(crate) fn register(registry: &mut EditRegistry, database: &Database) -> Resu
     }))
 }
 
+/// Plans one published text-changing claim action once, producing the new body,
+/// target fragment, action name, and serialized reactor context.
+pub(super) fn plan_claim_action(
+    claims: &[ClaimLedgerEntry],
+    entry: &ClaimLedgerEntry,
+    action: PublishedTextAction,
+    body: &str,
+) -> Result<PlannedAction> {
+    let id = entry.claim_id();
+    let (action_name, new_body, fragment_span, context) = match &action {
+        PublishedTextAction::Edit { before, after } => {
+            let plan = published_edit::plan(claims, id, before, after, body)?;
+            let new_body = plan.new_body.clone();
+            let range = plan.range;
+            (
+                EditActionName::ClaimEdit,
+                new_body,
+                Some(range),
+                ClaimsContext::Edit(plan),
+            )
+        }
+        PublishedTextAction::Remove => {
+            let plan = published_remove::plan(claims, id, body)?;
+            let new_body = plan.new_body.clone();
+            let range = plan.range;
+            (
+                EditActionName::ClaimRemove,
+                new_body,
+                Some(range),
+                ClaimsContext::Remove(plan),
+            )
+        }
+        PublishedTextAction::PutBack { .. } => {
+            let event = action.clone().into_event();
+            let plan = published_restore::plan(claims, entry, &event, body)?;
+            let new_body = plan.new_body.clone();
+            (
+                EditActionName::ClaimPutBack,
+                new_body,
+                None,
+                ClaimsContext::Restore(Box::new(plan)),
+            )
+        }
+        PublishedTextAction::RestoreOriginal { .. } => {
+            let event = action.clone().into_event();
+            let plan = published_restore::plan(claims, entry, &event, body)?;
+            let new_body = plan.new_body.clone();
+            let range = plan.range;
+            (
+                EditActionName::ClaimRestore,
+                new_body,
+                Some(range),
+                ClaimsContext::Restore(Box::new(plan)),
+            )
+        }
+    };
+    let fragment = fragment_span.and_then(|(start, end)| TextSelector::of(body, start, end));
+    Ok(PlannedAction {
+        action_name,
+        new_body,
+        fragment,
+        context: serde_json::to_value(context)?,
+    })
+}
+
+/// Plans an ad-hoc teaching-note sentence removal once.
+pub(super) fn plan_sentence_removal(
+    claims: &[ClaimLedgerEntry],
+    unit: usize,
+    sentence: &str,
+    body: &str,
+) -> Result<PlannedAction> {
+    let plan = published_remove::plan_sentence(claims, unit, sentence, body)?;
+    let new_body = plan.new_body.clone();
+    let fragment = TextSelector::of(body, plan.range.0, plan.range.1);
+    Ok(PlannedAction {
+        action_name: EditActionName::ClaimRemoveSentence,
+        new_body,
+        fragment,
+        context: serde_json::to_value(ClaimsContext::Remove(plan))?,
+    })
+}
+
 fn provenance(review: &LessonReview, at: i64) -> EventProvenance {
     EventProvenance {
         actor: Actor::User,
@@ -103,71 +277,6 @@ fn provenance(review: &LessonReview, at: i64) -> EventProvenance {
         app_version: env!("CARGO_PKG_VERSION").into(),
         checker_model: Some(review.checker_model.clone()),
     }
-}
-
-fn question_fields(
-    format: LearningItemFormat,
-    doc: &Value,
-) -> (String, String, Vec<(String, String)>) {
-    let prompt = doc
-        .get("prompt")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let explanation = doc
-        .get("explanation")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let mut options = Vec::new();
-    let mut rationales = Vec::new();
-    match format {
-        LearningItemFormat::SingleChoice | LearningItemFormat::MultiSelect => {
-            if let Some(choices) = doc.get("choices").and_then(Value::as_array) {
-                for choice in choices {
-                    options.push(
-                        choice
-                            .get("text")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                    );
-                    rationales.push(
-                        choice
-                            .get("rationale")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                    );
-                }
-            }
-        }
-        LearningItemFormat::TrueFalse => {
-            options.push("True".to_owned());
-            options.push("False".to_owned());
-        }
-        _ => {}
-    }
-    if rationales.iter().all(|reason| reason.trim().is_empty()) {
-        rationales.clear();
-    }
-    let text = options
-        .iter()
-        .map(String::as_str)
-        .chain(std::iter::once(explanation.as_str()))
-        .chain(rationales.iter().map(String::as_str))
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let mut fields = Vec::new();
-    fields.push(("prompt".into(), prompt.clone()));
-    for (slot, option) in options.into_iter().enumerate() {
-        fields.push((format!("options/{slot}"), option));
-    }
-    fields.push(("explanation".into(), explanation));
-    for (slot, rationale) in rationales.into_iter().enumerate() {
-        fields.push((format!("rationales/{slot}"), rationale));
-    }
-    (prompt, text, fields)
 }
 
 fn pair_question_fields(
@@ -224,7 +333,6 @@ async fn resolve_unit(unit: &mut Reading<'_>, change: &Change<'_>) -> Result<Opt
             section: true,
             site: "section",
             site_index: ordinal,
-            before_body: before_body.clone(),
             after_title: after_title.clone(),
             after_body: after_body.clone(),
             fields: vec![
@@ -252,7 +360,7 @@ async fn resolve_unit(unit: &mut Reading<'_>, change: &Change<'_>) -> Result<Opt
         let sections = usize::try_from(blocks::section_count(&mut *unit, &lu.lesson_id).await?)
             .unwrap_or(usize::MAX);
         let site_index = lu.unit_index.saturating_sub(sections);
-        let (_, before_body, before_fields) = question_fields(lu.format, change.before);
+        let (_, _, before_fields) = question_fields(lu.format, change.before);
         let (after_title, after_body, after_fields) = question_fields(lu.format, change.after);
         return Ok(Some(ResolvedUnit {
             lesson_id: lu.lesson_id,
@@ -260,7 +368,6 @@ async fn resolve_unit(unit: &mut Reading<'_>, change: &Change<'_>) -> Result<Opt
             section: false,
             site: "question",
             site_index,
-            before_body,
             after_title,
             after_body,
             fields: pair_question_fields(before_fields, after_fields),
@@ -326,107 +433,40 @@ fn checked_consequences(ending: &[Ending<'_>]) -> Vec<Consequence> {
     }]
 }
 
-fn reverted_receipt_of(change: &Change<'_>) -> Option<ClaimsReceipt> {
+fn reverted_receipt_of(change: &Change<'_>) -> Result<Option<ClaimsReceipt>> {
     if !matches!(change.origin, EditOrigin::Revert { .. }) {
-        return None;
+        return Ok(None);
     }
-    let receipt: ClaimsReceipt = serde_json::from_value(change.reverted_receipt?.clone()).ok()?;
-    (!receipt.revert).then_some(receipt)
-}
-
-fn to_recorded(rec: Recorded, step: &str) -> ClaimsReceipt {
-    ClaimsReceipt {
-        acted: rec.acted.into_iter().map(|(id, ord)| (id.0, ord)).collect(),
-        created: rec.created.into_iter().map(|id| id.0).collect(),
-        step: step.into(),
-        revert: false,
-    }
+    let Some(raw) = change.reverted_receipt else {
+        return Ok(None);
+    };
+    let receipt: ClaimsReceipt = serde_json::from_value(raw.clone())?;
+    Ok((receipt.step != ReceiptStep::Reverted).then_some(receipt))
 }
 
 async fn apply_action(
     tx: &mut WriteTx,
     program_id: &str,
-    unit: &ResolvedUnit,
-    ledger_claims: &[ClaimLedgerEntry],
+    lesson_id: &str,
     context: &Value,
     user: &EventProvenance,
 ) -> Result<ClaimsReceipt> {
     let parsed: ClaimsContext = serde_json::from_value(context.clone())?;
-    match parsed {
-        ClaimsContext::Claim { claim_id, event } => {
-            let id = ClaimId(claim_id);
-            match event.as_ref() {
-                ClaimEvent::UserAction {
-                    action: UserAction::Edit { before, after },
-                    ..
-                } => {
-                    let plan =
-                        published_edit::plan(ledger_claims, &id, before, after, &unit.before_body)?;
-                    if plan.new_body != unit.after_body {
-                        return Err(AppError::InvalidState(MOVED_UNDER_ACTION.into()));
-                    }
-                    let rec =
-                        published_edit::record_in(tx, program_id, &unit.lesson_id, &plan, user)
-                            .await?;
-                    Ok(to_recorded(rec, "written_over"))
-                }
-                ClaimEvent::UserAction {
-                    action: UserAction::Remove,
-                    ..
-                } => {
-                    let plan = published_remove::plan(ledger_claims, &id, &unit.before_body)?;
-                    if plan.new_body != unit.after_body {
-                        return Err(AppError::InvalidState(MOVED_UNDER_ACTION.into()));
-                    }
-                    let rec =
-                        published_remove::record_in(tx, program_id, &unit.lesson_id, &plan, user)
-                            .await?;
-                    Ok(to_recorded(rec, "taken_out"))
-                }
-                ClaimEvent::UserAction {
-                    action: UserAction::PutBack { .. } | UserAction::RestoreOriginal { .. },
-                    ..
-                } => {
-                    let target = ledger_claims
-                        .iter()
-                        .find(|entry| entry.claim_id() == &id)
-                        .ok_or_else(|| {
-                            AppError::NotFound("No statement with that id in this lesson.".into())
-                        })?;
-                    let plan = published_restore::plan(
-                        ledger_claims,
-                        target,
-                        event.as_ref(),
-                        &unit.before_body,
-                    )?;
-                    if plan.new_body != unit.after_body {
-                        return Err(AppError::InvalidState(MOVED_UNDER_ACTION.into()));
-                    }
-                    let rec =
-                        published_restore::record_in(tx, program_id, &unit.lesson_id, &plan, user)
-                            .await?;
-                    Ok(to_recorded(rec, "written_back"))
-                }
-                _ => Err(AppError::InternalError(
-                    "Unexpected claim event in claims reactor context.".into(),
-                )),
-            }
-        }
-        ClaimsContext::Sentence { sentence } => {
-            let plan = published_remove::plan_sentence(
-                ledger_claims,
-                unit.unit_index,
-                &sentence,
-                &unit.before_body,
-            )?;
-            if plan.new_body != unit.after_body {
-                return Err(AppError::InvalidState(MOVED_UNDER_ACTION.into()));
-            }
-            let rec =
-                published_remove::record_in(tx, program_id, &unit.lesson_id, &plan, user).await?;
-            Ok(to_recorded(rec, "taken_out"))
-        }
-    }
+    let (recorded, step) = match parsed {
+        ClaimsContext::Edit(plan) => (
+            published_edit::record_in(tx, program_id, lesson_id, &plan, user).await?,
+            ReceiptStep::WrittenOver,
+        ),
+        ClaimsContext::Remove(plan) => (
+            published_remove::record_in(tx, program_id, lesson_id, &plan, user).await?,
+            ReceiptStep::TakenOut,
+        ),
+        ClaimsContext::Restore(plan) => (
+            published_restore::record_in(tx, program_id, lesson_id, &plan, user).await?,
+            ReceiptStep::WrittenBack,
+        ),
+    };
+    Ok(ClaimsReceipt { recorded, step })
 }
 
 async fn apply_revert(
@@ -438,10 +478,10 @@ async fn apply_revert(
     receipt: &ClaimsReceipt,
     user: &EventProvenance,
 ) -> Result<ClaimsReceipt> {
-    for (claim_id, ordinal) in &receipt.acted {
+    for (claim_id, ordinal) in &receipt.recorded.acted {
         let entry = ledger_claims
             .iter()
-            .find(|entry| entry.claim_id().0 == *claim_id)
+            .find(|entry| entry.claim_id() == claim_id)
             .ok_or_else(|| AppError::InvalidState(ACTED_SINCE.into()))?;
         if entry.undo_target() != Some(*ordinal) {
             return Err(AppError::InvalidState(ACTED_SINCE.into()));
@@ -458,30 +498,35 @@ async fn apply_revert(
         .await?;
     }
     let machine = user.as_machine();
-    for claim_id in &receipt.created {
+    for claim_id in &receipt.recorded.created {
         let superseded = ClaimEvent::Superseded {
             successor: None,
             by: Actor::User,
         };
-        append_in(
-            tx,
-            &unit.lesson_id,
-            &ClaimId(claim_id.clone()),
-            machine.clone(),
-            superseded,
-        )
-        .await?;
+        append_in(tx, &unit.lesson_id, claim_id, machine.clone(), superseded).await?;
     }
-    let written_set: HashSet<String> = receipt.created.iter().cloned().collect();
-    let mut all_claims: HashSet<String> = receipt.acted.iter().map(|(id, _)| id.clone()).collect();
-    all_claims.extend(receipt.created.iter().cloned());
+    let written_set: HashSet<String> = receipt
+        .recorded
+        .created
+        .iter()
+        .map(|id| id.0.clone())
+        .collect();
+    let mut all_claims: HashSet<String> = receipt
+        .recorded
+        .acted
+        .iter()
+        .map(|(id, _)| id.0.clone())
+        .collect();
+    all_claims.extend(written_set.iter().cloned());
     update_report(tx, program_id, &unit.lesson_id, |report| {
-        match receipt.step.as_str() {
-            "taken_out" => report.taken_back(unit.unit_index, &unit.after_body, &all_claims),
-            "written_over" | "written_back" => {
-                report.written_out(unit.unit_index, &unit.after_body, &all_claims)
+        match receipt.step {
+            ReceiptStep::TakenOut => {
+                report.taken_back(unit.unit_index, &unit.after_body, &all_claims);
             }
-            "rewritten" => {
+            ReceiptStep::WrittenOver | ReceiptStep::WrittenBack => {
+                report.written_out(unit.unit_index, &unit.after_body, &all_claims);
+            }
+            ReceiptStep::Rewritten => {
                 let reverted_id = match change.origin {
                     EditOrigin::Revert { edit_id } => edit_id.as_str(),
                     _ => "",
@@ -494,15 +539,35 @@ async fn apply_revert(
                     &written_set,
                 );
             }
-            _ => {}
+            ReceiptStep::Reverted => {}
         }
     })
     .await?;
     Ok(ClaimsReceipt {
-        acted: Vec::new(),
-        created: Vec::new(),
-        step: "reverted".into(),
-        revert: true,
+        recorded: Recorded::default(),
+        step: ReceiptStep::Reverted,
+    })
+}
+
+async fn finish_reaction(
+    tx: &mut WriteTx,
+    unit: &ResolvedUnit,
+    review: &LessonReview,
+    at: i64,
+    receipt: ClaimsReceipt,
+    consequences: Vec<Consequence>,
+    follow_up: Option<Value>,
+) -> Result<Reaction> {
+    findings_repo::mark_part_changed(tx, &unit.lesson_id, unit.site, unit.site_index, at).await?;
+    bump_revision(tx, &unit.lesson_id).await?;
+    if review.state == LessonReviewState::Ready {
+        crate::assessment_repository::sync_disputed_questions_in(tx, &unit.lesson_id).await?;
+    }
+    Ok(Reaction {
+        receipt: Some(serde_json::to_value(receipt)?),
+        affected: vec![affected::CLAIMS.into()],
+        consequences,
+        follow_up,
     })
 }
 
@@ -552,7 +617,7 @@ impl EditReactor for ClaimsReactor {
             });
         };
         let user = provenance(review, change.at);
-        if let Some(receipt) = reverted_receipt_of(change) {
+        if let Some(receipt) = reverted_receipt_of(change)? {
             let reverted = apply_revert(
                 tx,
                 &review.program_id,
@@ -563,55 +628,12 @@ impl EditReactor for ClaimsReactor {
                 &user,
             )
             .await?;
-            findings_repo::mark_part_changed(
-                tx,
-                &unit.lesson_id,
-                unit.site,
-                unit.site_index,
-                change.at,
-            )
-            .await?;
-            bump_revision(tx, &unit.lesson_id).await?;
-            if review.state == LessonReviewState::Ready {
-                crate::assessment_repository::sync_disputed_questions_in(tx, &unit.lesson_id)
-                    .await?;
-            }
-            return Ok(Reaction {
-                receipt: Some(serde_json::to_value(&reverted)?),
-                affected: vec![affected::CLAIMS.into()],
-                consequences: Vec::new(),
-                follow_up: None,
-            });
+            return finish_reaction(tx, &unit, review, change.at, reverted, Vec::new(), None).await;
         }
         if let Some(context) = change.context {
-            let receipt = apply_action(
-                tx,
-                &review.program_id,
-                &unit,
-                &ledger.claims,
-                context,
-                &user,
-            )
-            .await?;
-            findings_repo::mark_part_changed(
-                tx,
-                &unit.lesson_id,
-                unit.site,
-                unit.site_index,
-                change.at,
-            )
-            .await?;
-            bump_revision(tx, &unit.lesson_id).await?;
-            if review.state == LessonReviewState::Ready {
-                crate::assessment_repository::sync_disputed_questions_in(tx, &unit.lesson_id)
-                    .await?;
-            }
-            return Ok(Reaction {
-                receipt: Some(serde_json::to_value(&receipt)?),
-                affected: vec![affected::CLAIMS.into()],
-                consequences: Vec::new(),
-                follow_up: None,
-            });
+            let receipt =
+                apply_action(tx, &review.program_id, &unit.lesson_id, context, &user).await?;
+            return finish_reaction(tx, &unit, review, change.at, receipt, Vec::new(), None).await;
         }
         let plan = plan_rewrite(&ledger.claims, &unit);
         let consequences = checked_consequences(&plan.ending);
@@ -620,11 +642,7 @@ impl EditReactor for ClaimsReactor {
             .iter()
             .map(|(field, kind, item)| (*field, *kind, item))
             .collect();
-        let EditRecord {
-            planned,
-            acted,
-            created,
-        } = record_edit(
+        let EditRecord { planned, recorded } = record_edit(
             tx,
             &unit.lesson_id,
             unit.unit_index,
@@ -655,32 +673,22 @@ impl EditReactor for ClaimsReactor {
             })
         })
         .await?;
-        findings_repo::mark_part_changed(
-            tx,
-            &unit.lesson_id,
-            unit.site,
-            unit.site_index,
-            change.at,
-        )
-        .await?;
-        bump_revision(tx, &unit.lesson_id).await?;
         let moved = settle_planned_in(tx, &ledger, &unit.lesson_id, &planned).await?;
-        if review.state == LessonReviewState::Ready {
-            crate::assessment_repository::sync_disputed_questions_in(tx, &unit.lesson_id).await?;
-        }
         let follow_up = (!moved.is_empty()).then(|| json!({ "kinds": moved }));
         let receipt = ClaimsReceipt {
-            acted,
-            created,
-            step: "rewritten".into(),
-            revert: false,
+            recorded,
+            step: ReceiptStep::Rewritten,
         };
-        Ok(Reaction {
-            receipt: Some(serde_json::to_value(&receipt)?),
-            affected: vec![affected::CLAIMS.into()],
+        finish_reaction(
+            tx,
+            &unit,
+            review,
+            change.at,
+            receipt,
             consequences,
             follow_up,
-        })
+        )
+        .await
     }
 
     async fn after_commit(&self, follow_up: &Value) -> Result<()> {

@@ -11,10 +11,9 @@ import { useState } from 'react';
 import { FolderX } from 'lucide-react';
 
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { Button } from '@/components/ui';
 import { useLeftoverEmbeddingFiles } from '@/features/model/hooks/useLeftoverEmbeddingFiles';
 import { formatBytes } from '@/utils/formatters';
-
-import { SECONDARY_BUTTON_CLASS } from '../settingsStyles';
 
 /** The folders the leftovers sit in, each once. */
 function foldersOf(paths: string[]): string[] {
@@ -45,14 +44,14 @@ export function LeftoverEmbeddingFilesRow() {
             {formatBytes(data.total_bytes)} · left by the previous embedding runtime, no longer used
           </div>
         </div>
-        <button
+        <Button
           type="button"
-          className={SECONDARY_BUTTON_CLASS}
+          variant="outline"
           onClick={() => setConfirming(true)}
           disabled={remove.isPending}
         >
           {remove.isPending ? 'Removing…' : 'Remove'}
-        </button>
+        </Button>
       </div>
       <ConfirmDialog
         isOpen={confirming}

@@ -9,11 +9,8 @@ import { useState } from 'react';
 
 
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { SettingsRow, SettingsSection } from '@/components/ui';
+import { Button, SettingsRow, SettingsSection } from '@/components/ui';
 import { useModelCatalog } from '@/features/model/hooks/useModelCatalog';
-import { cn } from '@/lib/utils';
-
-import { GHOST_BUTTON_CLASS } from '../settingsStyles';
 
 export function CatalogManagementSection() {
   const { cacheStats, refreshCatalog, clearCache, loadCacheStats } = useModelCatalog({
@@ -52,21 +49,22 @@ export function CatalogManagementSection() {
         title="Cache"
         actions={
           <>
-            <button
+            <Button
               type="button"
+              variant="ghost"
               onClick={() => void handleRefresh()}
               disabled={isRefreshing}
-              className={GHOST_BUTTON_CLASS}
             >
               {isRefreshing ? 'Refreshing…' : 'Refresh'}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="ghost"
               onClick={() => setIsConfirmingClear(true)}
-              className={cn(GHOST_BUTTON_CLASS, 'text-danger-fg hover:text-danger-fg')}
+              className="text-danger-fg hover:text-danger-fg"
             >
               Clear
-            </button>
+            </Button>
           </>
         }
       >

@@ -62,29 +62,7 @@ impl LearningCurriculumRepository {
                 ));
             }
         }
-        let other_min: Option<i64> = sqlx::query_scalar(
-            "SELECT MIN(j.rank) FROM jobs j JOIN learning_jobs lj ON lj.job_id=j.id WHERE lj.program_id=? AND j.kind=? AND j.status IN ('pending','running') AND j.id<>? AND j.rank IS NOT NULL",
-        )
-        .bind(&request.program_id)
-        .bind(LESSON_PREPARATION)
-        .bind(&request.job_id)
-        .fetch_one(&mut *tx)
-        .await?;
-        let already_strict_min = matches!(
-            (existing.rank, other_min),
-            (Some(current), Some(other)) if current < other
-        ) || matches!((existing.rank, other_min), (Some(_), None));
-        if !already_strict_min {
-            let all_min: Option<i64> = sqlx::query_scalar(
-                "SELECT MIN(j.rank) FROM jobs j JOIN learning_jobs lj ON lj.job_id=j.id WHERE lj.program_id=? AND j.kind=? AND j.status IN ('pending','running') AND j.rank IS NOT NULL",
-            )
-            .bind(&request.program_id)
-            .bind(LESSON_PREPARATION)
-            .fetch_one(&mut *tx)
-            .await?;
-            let new_rank = all_min.unwrap_or(0).saturating_sub(1);
-            JobStore::set_rank_in(&mut tx, &request.job_id, new_rank).await?;
-        }
+        JobStore::rank_first_in(&mut tx, &request.job_id).await?;
         operation.record(&mut tx, &request.job_id).await?;
         let job = Self::job_on(&mut tx, &request.job_id).await?;
         tx.commit().await?;

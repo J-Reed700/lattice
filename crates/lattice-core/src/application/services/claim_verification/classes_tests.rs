@@ -212,7 +212,7 @@ async fn an_outage_stays_an_error_and_another_policy_makes_no_call() {
         .await;
     assert!(matches!(wrong, ClassJudgment::Unusable));
     let wrong = checker(&llm, CheckPolicy::Consistency)
-        .check_knowledge("S.", None)
+        .check_knowledge("S.", None, KnowledgeStopRule::Unanimity)
         .await;
     assert!(matches!(wrong, ClassJudgment::Unusable));
     assert!(llm.sent().is_empty());
@@ -227,7 +227,11 @@ async fn the_knowledge_judge_asks_three_times_at_temperature_and_keeps_every_sam
     ]);
     let outcome = judged(
         checker(&llm, CheckPolicy::Knowledge)
-            .check_knowledge("OCR reads pixels into text.", None)
+            .check_knowledge(
+                "OCR reads pixels into text.",
+                None,
+                KnowledgeStopRule::Unanimity,
+            )
             .await,
     );
     let verdicts: Vec<KnowledgeVerdict> = outcome.samples.iter().map(|s| s.verdict).collect();
@@ -259,7 +263,11 @@ async fn a_knowledge_check_with_a_case_sends_the_case_before_the_statement_and_s
     let case = "A rope is cut into a piece of 3 units and a piece of 4 units.";
     judged(
         checker(&llm, CheckPolicy::Knowledge)
-            .check_knowledge("Together the pieces make 7 units.", Some(case))
+            .check_knowledge(
+                "Together the pieces make 7 units.",
+                Some(case),
+                KnowledgeStopRule::Unanimity,
+            )
             .await,
     );
     let sent = llm.sent();
@@ -282,10 +290,109 @@ async fn a_sample_that_cannot_be_read_leaves_the_statement_unchecked() {
         Reply::Text("{}".into()),
     ]);
     let judgment = checker(&llm, CheckPolicy::Knowledge)
-        .check_knowledge("OCR reads pixels into text.", None)
+        .check_knowledge(
+            "OCR reads pixels into text.",
+            None,
+            KnowledgeStopRule::Unanimity,
+        )
         .await;
     assert!(matches!(judgment, ClassJudgment::Unusable), "{judgment:?}");
     assert_eq!(llm.sent().len(), 3, "no further samples after a bad one");
+}
+
+#[tokio::test]
+async fn check_knowledge_short_circuits_on_needs_source_and_splits_while_keeping_unanimity() {
+    use crate::domain::learning::acceptance::Outcome;
+
+    let llm = Scripted::new(vec![answer("needs_source")]);
+    let outcome = judged(
+        checker(&llm, CheckPolicy::Knowledge)
+            .check_knowledge(
+                "Vendor X caps batches at 50 rows.",
+                None,
+                KnowledgeStopRule::Unanimity,
+            )
+            .await,
+    );
+    assert_eq!(llm.sent().len(), 1);
+    assert_eq!(outcome.knowledge_outcome(), Outcome::NeedsSource);
+    assert_eq!(outcome.veto_outcome(), Outcome::Stands);
+
+    for (first, second) in [("true_common", "false"), ("false", "true_common")] {
+        let llm = Scripted::new(vec![answer(first), answer(second)]);
+        let outcome = judged(
+            checker(&llm, CheckPolicy::Knowledge)
+                .check_knowledge("Split statement.", None, KnowledgeStopRule::Unanimity)
+                .await,
+        );
+        assert_eq!(llm.sent().len(), 2);
+        assert_eq!(outcome.knowledge_outcome(), Outcome::NeedsSource);
+        assert_eq!(outcome.veto_outcome(), Outcome::Stands);
+    }
+
+    let llm = Scripted::new(vec![
+        answer("true_common"),
+        answer("true_common"),
+        answer("true_common"),
+    ]);
+    let outcome = judged(
+        checker(&llm, CheckPolicy::Knowledge)
+            .check_knowledge(
+                "HTTP GET retrieves a resource.",
+                None,
+                KnowledgeStopRule::Unanimity,
+            )
+            .await,
+    );
+    assert_eq!(llm.sent().len(), 3);
+    assert_eq!(outcome.knowledge_outcome(), Outcome::Stands);
+
+    let llm = Scripted::new(vec![answer("false"), answer("false"), answer("false")]);
+    let outcome = judged(
+        checker(&llm, CheckPolicy::Knowledge)
+            .check_knowledge(
+                "HTTP GET deletes every resource.",
+                None,
+                KnowledgeStopRule::Unanimity,
+            )
+            .await,
+    );
+    assert_eq!(llm.sent().len(), 3);
+    assert_eq!(outcome.knowledge_outcome(), Outcome::Refuted);
+}
+
+#[tokio::test]
+async fn check_knowledge_veto_short_circuits_on_first_non_false_sample() {
+    use crate::domain::learning::acceptance::Outcome;
+
+    for first in ["true_common", "needs_source"] {
+        let llm = Scripted::new(vec![answer(first)]);
+        let outcome = judged(
+            checker(&llm, CheckPolicy::Knowledge)
+                .check_knowledge("Not false.", None, KnowledgeStopRule::Veto)
+                .await,
+        );
+        assert_eq!(llm.sent().len(), 1);
+        assert_eq!(outcome.veto_outcome(), Outcome::Stands);
+    }
+
+    let llm = Scripted::new(vec![answer("false"), answer("true_common")]);
+    let outcome = judged(
+        checker(&llm, CheckPolicy::Knowledge)
+            .check_knowledge("Second sample disagrees.", None, KnowledgeStopRule::Veto)
+            .await,
+    );
+    assert_eq!(llm.sent().len(), 2);
+    assert_eq!(outcome.veto_outcome(), Outcome::Stands);
+
+    let llm = Scripted::new(vec![answer("false"), answer("false"), answer("false")]);
+    let outcome = judged(
+        checker(&llm, CheckPolicy::Knowledge)
+            .check_knowledge("All three false.", None, KnowledgeStopRule::Veto)
+            .await,
+    );
+    assert_eq!(llm.sent().len(), 3);
+    assert_eq!(outcome.veto_outcome(), Outcome::Refuted);
 }
 
 #[test]

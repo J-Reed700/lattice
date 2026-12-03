@@ -102,7 +102,7 @@ fn job(status: LearningGenerationJobStatus) -> LearningGenerationJob {
         result_id: None,
         error: None,
         error_code: None,
-        ended_by_update: false,
+        ended_by: None,
         lesson_ids: Vec::new(),
         held_lesson_ids: Vec::new(),
         rank: None,

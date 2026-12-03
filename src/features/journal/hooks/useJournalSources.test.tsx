@@ -5,10 +5,11 @@ import { act, renderHook as renderBareHook, waitFor } from '@testing-library/rea
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import VaultAPI from '@/lib/api';
+import { parseMessageMetadataSources } from '@/shared/conversations/sourceMetadata';
 import { deferred } from '@/tests/deferred';
 import type { SnapshotMessage } from '@/types/api/dailyNotes';
 
-import { collectEntrySources, getSourceOpenUrl, parseMessageSources, useJournalSources } from './useJournalSources';
+import { collectEntrySources, getSourceOpenUrl, useJournalSources } from './useJournalSources';
 
 function message(sources: unknown[], role: SnapshotMessage['role'] = 'assistant'): SnapshotMessage {
   return { id: crypto.randomUUID(), role, content: 'Reply', createdAt: '2026-10-08T12:00:00Z', metadata: JSON.stringify({ sources }) };
@@ -34,22 +35,23 @@ beforeEach(() => {
 
 const source = { documentId: 'doc-a', filePath: '/docs/café.md', fileName: 'café.md', excerpt: 'Saved evidence', score: 0.7 };
 
-it.each([null, undefined, '', '{broken', 'null', '42', '[]', '{}', '{"sources":{}}'])('treats malformed or absent metadata %s as having no references', metadata => {
-  expect(parseMessageSources(metadata)).toEqual([]);
+it.each([null, undefined, '', '{broken', 'null', '42', '[]', '{}', '{"sources":{}}', '{"sourceReferences":[]}'])('treats malformed, absent, or legacy metadata %s as having no references', metadata => {
+  expect(parseMessageMetadataSources(metadata)).toEqual([]);
 });
 
-it.each(['sources', 'sourceReferences', 'source_references'])('reads %s without losing exact path or document identity', key => {
-  expect(parseMessageSources(JSON.stringify({ [key]: [source] }))).toEqual([{ ...source, category: 'Document', mimeType: '' }]);
+it('reads metadata.sources without losing exact path or document identity', () => {
+  const [parsed] = parseMessageMetadataSources(JSON.stringify({ sources: [source] }));
+  expect(parsed).toMatchObject({ ...source, category: 'Unknown', mimeType: 'text/plain' });
 });
 
-it('normalizes legacy field names, finite scores and whole excerpts', () => {
-  const [parsed] = parseMessageSources(JSON.stringify({ sources: [{ document_id: ' doc-a ', file_path: ' https://example.org/page ', file_name: ' Page ', mime_type: 'text/html', content: 'x'.repeat(700), score: '0.9' }] }));
-  expect(parsed).toMatchObject({ documentId: 'doc-a', filePath: 'https://example.org/page', fileName: 'Page', mimeType: 'text/html', category: 'Web Source', score: 0 });
-  expect(parsed.excerpt).toHaveLength(700);
+it('normalizes legacy field names, finite scores and whole content', () => {
+  const [parsed] = parseMessageMetadataSources(JSON.stringify({ sources: [{ document_id: ' doc-a ', file_path: ' https://example.org/page ', file_name: ' Page ', mime_type: 'text/html', content: 'x'.repeat(700), score: '0.9' }] }));
+  expect(parsed).toMatchObject({ documentId: 'doc-a', filePath: 'https://example.org/page', fileName: 'Page', mimeType: 'text/html', category: 'Web Article', score: 0.9 });
+  expect(parsed.content).toHaveLength(700);
 });
 
 it('preserves sparse citation IDs independently of source order', () => {
-  const parsed = parseMessageSources(JSON.stringify({ sources: [
+  const parsed = parseMessageMetadataSources(JSON.stringify({ sources: [
     { ...source, citationId: 7 },
     { ...source, citation_id: 2 },
     { ...source, citationId: -1 },
@@ -58,13 +60,13 @@ it('preserves sparse citation IDs independently of source order', () => {
 });
 
 it('ignores non-object entries and arrays inside a sources list', () => {
-  expect(parseMessageSources(JSON.stringify({ sources: [null, 0, true, 'source', [], source] }))).toHaveLength(1);
+  expect(parseMessageMetadataSources(JSON.stringify({ sources: [null, 0, true, 'source', [], source] }))).toHaveLength(1);
 });
 
 it('derives a readable name and safely defaults malformed optional fields', () => {
-  const [named, unnamed] = parseMessageSources(JSON.stringify({ sources: [{ uri: '/資料/notes.txt' }, { fileName: ' ', filePath: 123, excerpt: false, score: null }] }));
-  expect(named).toMatchObject({ fileName: 'notes.txt', filePath: '/資料/notes.txt' });
-  expect(unnamed).toMatchObject({ documentId: null, fileName: 'Untitled source', filePath: 'unknown://source', excerpt: '', score: 0 });
+  const [named, unnamed] = parseMessageMetadataSources(JSON.stringify({ sources: [{ uri: '/資料/notes.txt' }, { fileName: ' ', filePath: 123, excerpt: false, score: null }] }));
+  expect(named).toMatchObject({ fileName: '/資料/notes.txt', filePath: '/資料/notes.txt' });
+  expect(unnamed).toMatchObject({ documentId: 'source:unknown://source', fileName: 'unknown://source', filePath: 'unknown://source', excerpt: undefined, score: 0 });
 });
 
 it('merges repeated references without merging different document versions', () => {
@@ -74,7 +76,7 @@ it('merges repeated references without merging different document versions', () 
     message([{ ...source, documentId: 'doc-b', score: 0.5 }]),
   ]);
   expect(collected).toHaveLength(2);
-  expect(collected[0]).toMatchObject({ documentId: 'doc-a', score: 0.9, excerpt: 'Saved evidence', category: 'Document', mimeType: 'text/markdown' });
+  expect(collected[0]).toMatchObject({ documentId: 'doc-a', score: 0.9, excerpt: 'Saved evidence', category: 'Unknown', mimeType: 'text/markdown' });
   expect(collected[1].documentId).toBe('doc-b');
 });
 
@@ -84,7 +86,7 @@ it('uses filename order to break equal scores deterministically', () => {
 });
 
 it('opens web references through safe URLs and keeps local sources local', () => {
-  const [web, local, unsafe] = parseMessageSources(JSON.stringify({ sources: [
+  const [web, local, unsafe] = parseMessageMetadataSources(JSON.stringify({ sources: [
     { ...source, filePath: 'https://example.org/evidence' }, source,
     { ...source, filePath: 'javascript:alert(1)' },
   ] }));

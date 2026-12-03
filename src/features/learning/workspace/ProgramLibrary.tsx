@@ -4,6 +4,7 @@ import { Archive, ArrowRight, Layers3, LoaderCircle, Plus, Upload } from 'lucide
 
 import { PlainError } from '@/components/PlainError';
 import { Skeleton } from '@/components/Skeleton';
+import { ProgressRing } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import {
   describeOutlineStage,
@@ -82,59 +83,12 @@ function OutlineGenerationBanner({ generation }: { generation: OutlineGeneration
   </section>;
 }
 
-const PROGRESS_RING_SIZE = 44;
-const PROGRESS_RING_STROKE = 3.25;
-const PROGRESS_RING_RADIUS = (PROGRESS_RING_SIZE - PROGRESS_RING_STROKE) / 2;
-const PROGRESS_RING_CIRCUMFERENCE = 2 * Math.PI * PROGRESS_RING_RADIUS;
-
-function CourseProgressRing({ percent, active }: { percent: number; active: boolean }) {
-  const clamped = active ? Math.max(0, Math.min(100, percent)) : 0;
-  const dashOffset = PROGRESS_RING_CIRCUMFERENCE * (1 - clamped / 100);
-  const center = PROGRESS_RING_SIZE / 2;
-
-  return (
-    <span aria-hidden="true" className="relative inline-grid h-11 w-11 shrink-0 place-items-center">
-      <svg
-        width={PROGRESS_RING_SIZE}
-        height={PROGRESS_RING_SIZE}
-        viewBox={`0 0 ${PROGRESS_RING_SIZE} ${PROGRESS_RING_SIZE}`}
-        className="-rotate-90"
-      >
-        <circle
-          cx={center}
-          cy={center}
-          r={PROGRESS_RING_RADIUS}
-          fill="none"
-          strokeWidth={PROGRESS_RING_STROKE}
-          className="stroke-border-default"
-        />
-        {clamped > 0 && (
-          <circle
-            cx={center}
-            cy={center}
-            r={PROGRESS_RING_RADIUS}
-            fill="none"
-            strokeWidth={PROGRESS_RING_STROKE}
-            strokeLinecap="round"
-            strokeDasharray={PROGRESS_RING_CIRCUMFERENCE}
-            strokeDashoffset={dashOffset}
-            className="stroke-accent transition-[stroke-dashoffset] duration-300 ease-out motion-reduce:transition-none"
-          />
-        )}
-      </svg>
-      <span className="absolute font-sans text-[11px] font-semibold tabular-nums leading-none text-text-primary">
-        {active ? `${clamped}%` : '0%'}
-      </span>
-    </span>
-  );
-}
-
 function Progress({ program }: { program: LearningProgramSummaryDto }) {
   const active = program.status === 'active';
   const percent = program.lessonCount ? Math.min(100, Math.round((program.completedLessons / program.lessonCount) * 100)) : 0;
   return <div className="studio-program-progress">
     <span className="studio-program-progress-label">{active ? `${program.completedLessons} / ${program.lessonCount} complete` : 'Draft outline'}</span>
-    {program.lessonCount > 0 && <CourseProgressRing percent={percent} active={active} />}
+    {program.lessonCount > 0 && <ProgressRing percent={percent} active={active} />}
   </div>;
 }
 
@@ -266,8 +220,11 @@ export function ProgramLibrary({ programs, loading, error, onRetry, onOpen, onBu
       </div>
       <div className="studio-library-actions">
         <EditModeToggle />
-        <Button variant="outline" type="button" onClick={onImport}><Upload size={14} /> Import a course…</Button>
-        <Button variant="outline" type="button" onClick={onExport}><Archive size={14} /> Export all courses…</Button>
+        <span className="hidden h-4 w-px bg-border-subtle sm:inline-block" aria-hidden="true" />
+        <div role="group" aria-label="Course portability" className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border-subtle bg-surface-sunken/70 p-0.5">
+          <Button variant="ghost" size="sm" type="button" className="h-7 rounded-md px-2.5 text-xs text-text-secondary hover:bg-surface hover:text-text-primary" onClick={onImport}><Upload size={13} /> Import a course…</Button>
+          <Button variant="ghost" size="sm" type="button" className="h-7 rounded-md px-2.5 text-xs text-text-secondary hover:bg-surface hover:text-text-primary" onClick={onExport}><Archive size={13} /> Export all courses…</Button>
+        </div>
         <Button type="button" onClick={onBuild}><Plus size={14} /> {generatingOutline ? 'View outline progress' : 'New course'}</Button>
       </div>
     </header>

@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use crate::assessment_engine::checks::{
-    repeated_option, validate_candidate, MULTI_SELECT_OPTIONS, SINGLE_CHOICE_OPTIONS, TRUE_FALSE,
+    comparable, validate_candidate, MULTI_SELECT_OPTIONS, SINGLE_CHOICE_OPTIONS, TRUE_FALSE,
 };
 use crate::assessment_engine::{
     LearningAssessmentCandidate, LearningAssessmentKey, LearningItemFormat,
@@ -17,10 +17,9 @@ use crate::assessment_generation::StoredItem;
 use crate::assessment_repository::{
     content_hash, CandidateReviewStatus, LearningAssessmentRepository, StoredCandidate,
 };
+use crate::edits::editability_for;
 use crate::edits::keys::{self, affected, learning_scope};
-use crate::edits::BEING_PREPARED;
 use crate::lessons::claim_reviews::repository::{blocks, questions};
-use lattice_core::domain::learning::claim_review::LessonReviewState;
 use lattice_core::shared::edits::{
     Change, ContentKind, EditRegistry, Editability, FieldProblem, FieldSpec, Loaded, TextFormat,
 };
@@ -80,24 +79,166 @@ pub(crate) async fn ledger_unit(
     }))
 }
 
-/// Maps a claim location field name to the JSON Pointer inside `learning.question`.
-pub(crate) fn document_path(format: LearningItemFormat, field: &str) -> String {
-    match field {
-        "prompt" => "/prompt".into(),
-        "explanation" => "/explanation".into(),
-        _ => {
-            if let Some(index) = field.strip_prefix("options/") {
-                match format {
-                    LearningItemFormat::SingleChoice | LearningItemFormat::MultiSelect => {
-                        return format!("/choices/{index}/text");
-                    }
-                    LearningItemFormat::TrueFalse => return "/answer".into(),
-                    _ => {}
+/// One mapping between a claim ledger field and a JSON Pointer inside `learning.question`.
+#[derive(Clone, Copy)]
+enum FieldTarget {
+    Fixed {
+        ledger: &'static str,
+        pointer: &'static str,
+    },
+    Indexed {
+        ledger_prefix: &'static str,
+        pointer_prefix: &'static str,
+        pointer_suffix: &'static str,
+    },
+}
+
+const COMMON_FIELDS: &[FieldTarget] = &[
+    FieldTarget::Fixed {
+        ledger: "prompt",
+        pointer: "/prompt",
+    },
+    FieldTarget::Fixed {
+        ledger: "explanation",
+        pointer: "/explanation",
+    },
+];
+
+const CHOICE_FIELDS: &[FieldTarget] = &[
+    FieldTarget::Fixed {
+        ledger: "prompt",
+        pointer: "/prompt",
+    },
+    FieldTarget::Indexed {
+        ledger_prefix: "options/",
+        pointer_prefix: "/choices/",
+        pointer_suffix: "/text",
+    },
+    FieldTarget::Fixed {
+        ledger: "explanation",
+        pointer: "/explanation",
+    },
+    FieldTarget::Indexed {
+        ledger_prefix: "rationales/",
+        pointer_prefix: "/choices/",
+        pointer_suffix: "/rationale",
+    },
+];
+
+const TRUE_FALSE_FIELDS: &[FieldTarget] = &[
+    FieldTarget::Fixed {
+        ledger: "prompt",
+        pointer: "/prompt",
+    },
+    FieldTarget::Fixed {
+        ledger: "options/0",
+        pointer: "/answer",
+    },
+    FieldTarget::Fixed {
+        ledger: "options/1",
+        pointer: "/answer",
+    },
+    FieldTarget::Fixed {
+        ledger: "explanation",
+        pointer: "/explanation",
+    },
+];
+
+fn field_targets(format: LearningItemFormat) -> &'static [FieldTarget] {
+    match format {
+        LearningItemFormat::SingleChoice | LearningItemFormat::MultiSelect => CHOICE_FIELDS,
+        LearningItemFormat::TrueFalse => TRUE_FALSE_FIELDS,
+        _ => COMMON_FIELDS,
+    }
+}
+
+/// Maps a claim location field name to its JSON Pointer inside `learning.question`.
+pub(crate) fn document_path(format: LearningItemFormat, field: &str) -> Option<String> {
+    field_targets(format)
+        .iter()
+        .find_map(|target| match target {
+            FieldTarget::Fixed { ledger, pointer } if *ledger == field => {
+                Some((*pointer).to_owned())
+            }
+            FieldTarget::Indexed {
+                ledger_prefix,
+                pointer_prefix,
+                pointer_suffix,
+            } => {
+                let index = field.strip_prefix(ledger_prefix)?;
+                (!index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| format!("{pointer_prefix}{index}{pointer_suffix}"))
+            }
+            _ => None,
+        })
+}
+
+/// Extracts `(prompt, body_text, ledger_fields)` from a `learning.question` document using
+/// the same per-format field table as [`document_path`].
+pub(crate) fn question_fields(
+    format: LearningItemFormat,
+    doc: &Value,
+) -> (String, String, Vec<(String, String)>) {
+    let mut prompt = String::new();
+    let mut body_parts = Vec::new();
+    let mut fields = Vec::new();
+    let choice_count = doc
+        .get("choices")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+
+    for target in field_targets(format) {
+        match *target {
+            FieldTarget::Fixed { ledger, pointer } => {
+                let value = if format == LearningItemFormat::TrueFalse && pointer == "/answer" {
+                    let slot = ledger
+                        .strip_prefix("options/")
+                        .and_then(|raw| raw.parse::<usize>().ok());
+                    slot.and_then(|idx| TRUE_FALSE.get(idx))
+                        .copied()
+                        .unwrap_or_default()
+                        .to_owned()
+                } else {
+                    doc.pointer(pointer)
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned()
+                };
+                if ledger == "prompt" {
+                    prompt = value.clone();
+                } else {
+                    body_parts.push(value.clone());
+                }
+                fields.push((ledger.to_owned(), value));
+            }
+            FieldTarget::Indexed {
+                ledger_prefix,
+                pointer_prefix,
+                pointer_suffix,
+            } => {
+                let values: Vec<String> = (0..choice_count)
+                    .map(|slot| {
+                        let ptr = format!("{pointer_prefix}{slot}{pointer_suffix}");
+                        doc.pointer(&ptr)
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned()
+                    })
+                    .collect();
+                if ledger_prefix == "rationales/"
+                    && values.iter().all(|reason| reason.trim().is_empty())
+                {
+                    continue;
+                }
+                for (slot, value) in values.into_iter().enumerate() {
+                    body_parts.push(value.clone());
+                    fields.push((format!("{ledger_prefix}{slot}"), value));
                 }
             }
-            format!("/{field}")
         }
     }
+
+    (prompt, body_parts.join("\n\n"), fields)
 }
 
 pub(crate) fn document_of(stored: &StoredCandidate) -> Value {
@@ -227,29 +368,13 @@ pub(crate) fn composed(
                     path: Some("/choices".into()),
                     message: NO_RIGHT.into(),
                 });
-            } else if stored.candidate.format == LearningItemFormat::SingleChoice
-                && rights.len() > 1
-            {
-                problems.push(FieldProblem {
-                    path: Some("/choices".into()),
-                    message: "Only one choice can be marked right.".into(),
-                });
             }
 
-            if repeated_option(&texts).is_some() {
-                let mut seen = HashSet::new();
-                for (index, text) in texts.iter().enumerate() {
-                    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                    if !seen.insert(normalized) {
-                        problems.push(FieldProblem {
-                            path: Some(format!("/choices/{index}/text")),
-                            message: SAME_CHOICES.into(),
-                        });
-                    }
-                }
-                if !problems.iter().any(|p| p.message == SAME_CHOICES) {
+            let mut seen = HashSet::new();
+            for (index, text) in texts.iter().enumerate() {
+                if !seen.insert(comparable(text)) {
                     problems.push(FieldProblem {
-                        path: Some("/choices".into()),
+                        path: Some(format!("/choices/{index}/text")),
                         message: SAME_CHOICES.into(),
                     });
                 }
@@ -416,20 +541,11 @@ impl ContentKind for QuestionKind {
         };
         let place = questions::place_of(&mut *unit, key).await?;
 
-        let editability = if home
-            .review_state
-            .as_deref()
-            .is_some_and(|state| state != LessonReviewState::Ready.as_str())
-        {
-            Editability::NotNow {
-                reason: BEING_PREPARED.into(),
-            }
-        } else if place.in_open_quiz {
-            Editability::NotNow {
+        let editability = match editability_for(home.review_state) {
+            Editability::Editable if place.in_open_quiz => Editability::NotNow {
                 reason: IN_A_QUIZ.into(),
-            }
-        } else {
-            Editability::Editable
+            },
+            other => other,
         };
 
         let mut notes = Vec::new();
@@ -531,5 +647,76 @@ impl ContentKind for QuestionKind {
         )
         .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn document_path_maps_rationales_and_options_to_choice_pointers() {
+        assert_eq!(
+            document_path(LearningItemFormat::SingleChoice, "prompt").as_deref(),
+            Some("/prompt")
+        );
+        assert_eq!(
+            document_path(LearningItemFormat::SingleChoice, "options/1").as_deref(),
+            Some("/choices/1/text")
+        );
+        assert_eq!(
+            document_path(LearningItemFormat::SingleChoice, "rationales/1").as_deref(),
+            Some("/choices/1/rationale")
+        );
+        assert_eq!(
+            document_path(LearningItemFormat::MultiSelect, "rationales/0").as_deref(),
+            Some("/choices/0/rationale")
+        );
+        assert_eq!(
+            document_path(LearningItemFormat::SingleChoice, "explanation").as_deref(),
+            Some("/explanation")
+        );
+        assert_eq!(
+            document_path(LearningItemFormat::TrueFalse, "options/0").as_deref(),
+            Some("/answer")
+        );
+        assert_eq!(
+            document_path(LearningItemFormat::ShortAnswer, "rubric/0/description"),
+            None
+        );
+    }
+
+    #[test]
+    fn question_fields_reads_every_pointer_from_the_shared_table() {
+        let doc = json!({
+            "prompt": "Which holds?",
+            "choices": [
+                { "text": "A", "correct": true, "rationale": "" },
+                { "text": "B", "correct": false, "rationale": "B is backwards." }
+            ],
+            "explanation": "A holds."
+        });
+        let (prompt, body, fields) = question_fields(LearningItemFormat::SingleChoice, &doc);
+        assert_eq!(prompt, "Which holds?");
+        assert_eq!(body, "A\n\nB\n\nA holds.\n\n\n\nB is backwards.");
+        assert_eq!(
+            fields,
+            vec![
+                ("prompt".into(), "Which holds?".into()),
+                ("options/0".into(), "A".into()),
+                ("options/1".into(), "B".into()),
+                ("explanation".into(), "A holds.".into()),
+                ("rationales/0".into(), "".into()),
+                ("rationales/1".into(), "B is backwards.".into()),
+            ]
+        );
+        for (ledger_field, value) in fields {
+            let ptr = document_path(LearningItemFormat::SingleChoice, &ledger_field)
+                .expect("every extracted field has a document path");
+            assert_eq!(
+                doc.pointer(&ptr).and_then(Value::as_str),
+                Some(value.as_str())
+            );
+        }
     }
 }

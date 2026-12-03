@@ -1,7 +1,7 @@
 //! Non-blocking Markdown structure notices (ordered-list gaps and unclosed code fences).
 
 use super::types::FieldNotice;
-use crate::shared::text::segmentation::{code_fences, item_marker_end};
+use crate::shared::text::segmentation::{code_fences, item_marker_end, CodeFence};
 
 struct OrderedItem {
     indent: usize,
@@ -69,21 +69,37 @@ fn flush_list(list: ActiveList, path: &str, notices: &mut Vec<FieldNotice>) {
     }
 }
 
-pub(crate) fn markdown_notices(path: &str, text: &str) -> Vec<FieldNotice> {
-    let fences = code_fences(text);
-    let mut notices = Vec::new();
-    for fence in &fences {
-        if fence.closing.is_none() {
-            let line = line_number_at(text, fence.opening.start);
-            notices.push(FieldNotice {
-                path: path.to_owned(),
-                code: "open_code_fence".to_owned(),
-                message: format!("A code block that opens at line {line} is never closed."),
-                line: Some(line),
-            });
+fn pop_lists_while(
+    active_lists: &mut Vec<ActiveList>,
+    path: &str,
+    notices: &mut Vec<FieldNotice>,
+    mut keep: impl FnMut(&ActiveList) -> bool,
+) {
+    while let Some(top) = active_lists.last() {
+        if keep(top) {
+            break;
+        }
+        if let Some(popped) = active_lists.pop() {
+            flush_list(popped, path, notices);
         }
     }
+}
 
+fn pop_lists_before_indent(
+    active_lists: &mut Vec<ActiveList>,
+    indent: usize,
+    path: &str,
+    notices: &mut Vec<FieldNotice>,
+) {
+    pop_lists_while(active_lists, path, notices, |top| indent >= top.marker_end);
+}
+
+fn collect_list_notices(
+    path: &str,
+    text: &str,
+    fences: &[CodeFence],
+    notices: &mut Vec<FieldNotice>,
+) {
     let mut active_lists: Vec<ActiveList> = Vec::new();
     let mut after_blank = false;
     let mut byte_offset = 0usize;
@@ -100,14 +116,7 @@ pub(crate) fn markdown_notices(path: &str, text: &str) -> Vec<FieldNotice> {
 
         if in_fence {
             if after_blank {
-                while let Some(top) = active_lists.last() {
-                    if indent >= top.marker_end {
-                        break;
-                    }
-                    if let Some(popped) = active_lists.pop() {
-                        flush_list(popped, path, &mut notices);
-                    }
-                }
+                pop_lists_before_indent(&mut active_lists, indent, path, notices);
             }
             continue;
         }
@@ -118,17 +127,11 @@ pub(crate) fn markdown_notices(path: &str, text: &str) -> Vec<FieldNotice> {
         }
 
         if let Some(item) = parse_ordered_item(line) {
-            while let Some(top) = active_lists.last() {
+            pop_lists_while(&mut active_lists, path, notices, |top| {
                 let compatible_indent = item.indent == top.indent || item.indent >= top.marker_end;
-                if compatible_indent
+                compatible_indent
                     && !(after_blank && item.indent != top.indent && item.indent < top.marker_end)
-                {
-                    break;
-                }
-                if let Some(popped) = active_lists.pop() {
-                    flush_list(popped, path, &mut notices);
-                }
-            }
+            });
             if let Some(top) = active_lists
                 .last_mut()
                 .filter(|top| top.indent == item.indent)
@@ -146,36 +149,31 @@ pub(crate) fn markdown_notices(path: &str, text: &str) -> Vec<FieldNotice> {
             continue;
         }
 
-        if item_marker_end(line).is_some() {
-            while let Some(top) = active_lists.last() {
-                if indent >= top.marker_end {
-                    break;
-                }
-                if let Some(popped) = active_lists.pop() {
-                    flush_list(popped, path, &mut notices);
-                }
-            }
-            after_blank = false;
-            continue;
-        }
-
-        if after_blank {
-            while let Some(top) = active_lists.last() {
-                if indent >= top.marker_end {
-                    break;
-                }
-                if let Some(popped) = active_lists.pop() {
-                    flush_list(popped, path, &mut notices);
-                }
-            }
+        if item_marker_end(line).is_some() || after_blank {
+            pop_lists_before_indent(&mut active_lists, indent, path, notices);
         }
         after_blank = false;
     }
 
-    while let Some(popped) = active_lists.pop() {
-        flush_list(popped, path, &mut notices);
+    pop_lists_while(&mut active_lists, path, notices, |_| false);
+}
+
+pub(crate) fn markdown_notices(path: &str, text: &str) -> Vec<FieldNotice> {
+    let fences = code_fences(text);
+    let mut notices = Vec::new();
+    for fence in &fences {
+        if fence.closing.is_none() {
+            let line = line_number_at(text, fence.opening.start);
+            notices.push(FieldNotice {
+                path: path.to_owned(),
+                code: "open_code_fence".to_owned(),
+                message: format!("A code block that opens at line {line} is never closed."),
+                line: Some(line),
+            });
+        }
     }
 
+    collect_list_notices(path, text, &fences, &mut notices);
     notices.sort_by_key(|notice| notice.line.unwrap_or(0));
     notices
 }

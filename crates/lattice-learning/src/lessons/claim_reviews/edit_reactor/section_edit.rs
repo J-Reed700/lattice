@@ -7,13 +7,14 @@ use lattice_core::domain::learning::claim_review::{
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::WriteTx;
 
-use super::{user_resolution, LabelSource, Planned};
-use crate::lessons::claim_reviews::published_edit::{confirmed_sentence_in, placed};
-use crate::lessons::claim_reviews::published_rewrite::{FieldPlan, Written};
-use crate::lessons::claim_reviews::repository::append_in;
+use super::super::checker_examples::LabelSource;
+use super::super::published_edit::{confirmed_sentence_in, placed, Recorded};
+use super::super::published_rewrite::{FieldPlan, Written};
+use super::super::repository::append_in;
+use super::super::settle::{user_resolution, Planned};
 
 /// A statement that ends with the rewrite, and what takes its place.
-pub(in crate::lessons::claim_reviews) struct Ending<'a> {
+pub(super) struct Ending<'a> {
     pub entry: &'a ClaimLedgerEntry,
     /// The statement's sentence as its field wrote it.
     pub before: String,
@@ -22,13 +23,12 @@ pub(in crate::lessons::claim_reviews) struct Ending<'a> {
 }
 
 /// What `record_edit` wrote and ended for the claims reactor's receipt and settlement.
-pub(in crate::lessons::claim_reviews) struct EditRecord<'a> {
+pub(super) struct EditRecord<'a> {
     pub planned: Vec<Planned<'a>>,
-    pub acted: Vec<(String, u32)>,
-    pub created: Vec<String>,
+    pub recorded: Recorded,
 }
 
-pub(in crate::lessons::claim_reviews) fn endings<'a>(
+pub(super) fn endings<'a>(
     claims: &'a [ClaimLedgerEntry],
     plan: &FieldPlan,
     old: &str,
@@ -62,7 +62,7 @@ pub(in crate::lessons::claim_reviews) fn endings<'a>(
 /// Writes the events of an edit inside its transaction: each sentence the user
 /// wrote as a statement they confirmed, and for each statement that ends the
 /// edit or removal it stood under. Returns what to settle plus acted/created IDs.
-pub(in crate::lessons::claim_reviews) async fn record_edit<'a>(
+pub(super) async fn record_edit<'a>(
     tx: &mut WriteTx,
     lesson_id: &str,
     unit: usize,
@@ -80,7 +80,7 @@ pub(in crate::lessons::claim_reviews) async fn record_edit<'a>(
             span: Some(item.span),
         };
         confirmed_sentence_in(tx, lesson_id, &item.successor, location, user).await?;
-        created.push(item.successor.0.clone());
+        created.push(item.successor.clone());
     }
     let machine = user.as_machine();
     let mut planned = Vec::with_capacity(ending.len());
@@ -113,7 +113,7 @@ pub(in crate::lessons::claim_reviews) async fn record_edit<'a>(
             resolution.event.clone(),
         )
         .await?;
-        acted.push((item.entry.claim_id().0.clone(), ordinal));
+        acted.push((item.entry.claim_id().clone(), ordinal));
         if let Some((successor, _)) = &item.after {
             let superseded = ClaimEvent::Superseded {
                 successor: Some(successor.clone()),
@@ -135,7 +135,6 @@ pub(in crate::lessons::claim_reviews) async fn record_edit<'a>(
     }
     Ok(EditRecord {
         planned,
-        acted,
-        created,
+        recorded: Recorded { acted, created },
     })
 }

@@ -13,6 +13,8 @@
  * to a message which never appears passes `onSettled`.
  */
 
+import { utf16Span } from '@/shared/edits/offsets';
+
 /** Matches the `chat-message-highlight` keyframes in `index.css`. */
 const MESSAGE_HIGHLIGHT_MS = 1500;
 const MESSAGE_HIGHLIGHT_CLASS = 'chat-message-highlighted';
@@ -69,24 +71,13 @@ export interface DecodedSpan {
  */
 export function decodeValidatedSpan(span: ValidatedSpan): DecodedSpan | null {
   const { content, startByte, endByte } = span;
-  if (!Number.isInteger(startByte) || !Number.isInteger(endByte)) return null;
-  if (startByte < 0 || endByte <= startByte) return null;
-
-  const bytes = new TextEncoder().encode(content);
-  if (endByte > bytes.length) return null;
-
-  try {
-    // `fatal` refuses a range that begins or ends inside a character rather
-    // than decoding the broken edge to U+FFFD, which would highlight half a
-    // letter and read as a rendering bug instead of a bad offset.
-    const decoder = new TextDecoder('utf-8', { fatal: true });
-    return {
-      text: decoder.decode(bytes.subarray(startByte, endByte)),
-      charStart: decoder.decode(bytes.subarray(0, startByte)).length,
-    };
-  } catch {
-    return null;
-  }
+  if (endByte <= startByte) return null;
+  const range = utf16Span(content, startByte, endByte);
+  if (!range) return null;
+  return {
+    text: content.slice(range.start, range.end),
+    charStart: range.start,
+  };
 }
 
 interface FlattenedText {

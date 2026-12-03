@@ -11,6 +11,7 @@ import type { ChatResponse, ChatStreamEventDto } from '@/lib/bindings';
 import { isBoundChat } from '@/shared/conversations/boundChats';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import type { GenerationOutcome, RegenerateOptions } from '@/shared/conversations/conversationsStore.types';
+import { parseSources } from '@/shared/conversations/sourceMetadata';
 import { conversationDraftKey, readDraft, setDraft } from '@/shared/drafts/drafts';
 import type { ApiResult } from '@/types';
 import { ErrorCode } from '@/types/api/errorCodes';
@@ -25,7 +26,7 @@ import { extendReply, textPiece, writtenOf, type ReplyPiece } from '@/utils/repl
 
 import {
   applyCapturedSources, applyVerificationPatch, type CapturedSourcesPatch, isCapturePending,
-  isVerificationPending, markVerificationInterrupted, mergeImages, mergeStep, parseImages, parseSources,
+  isVerificationPending, markVerificationInterrupted, mergeImages, mergeStep, parseImages,
   type VerificationPatch, VERIFICATION_WAIT_MS,
 } from './messageMetadata';
 import { prepareOptimisticMessages, reconcilePersistedMessages } from './optimisticMessages';

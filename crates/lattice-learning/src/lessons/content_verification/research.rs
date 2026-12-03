@@ -7,7 +7,6 @@ use crate::model_call;
 use crate::references::{admission, web_research};
 #[cfg(test)]
 use lattice_core::application::contracts::web::WebSearchInput;
-use lattice_core::application::contracts::web::WebSearchResult;
 use lattice_core::application::ports::WebServiceTrait;
 use lattice_core::shared::http::url_identity::identity;
 use lattice_core::shared::persistence::Database;
@@ -20,13 +19,13 @@ pub(crate) mod tests;
 
 const RESEARCH_KEYS: Protocol = lattice_core::protocol!("research", 1);
 
+mod claim_kind;
 mod gaps;
 mod query;
 mod saving;
-use gaps::{
-    claim_gap as claim_gap_value, is_scenario_local_gap, select_need_candidates, topic_gap,
-    NeedSearch,
-};
+mod search;
+use claim_kind::is_scenario_local_gap;
+use gaps::{claim_gap, topic_gap, ResearchGap};
 pub(super) use query::select_noted;
 pub use query::select_references;
 #[cfg(test)]
@@ -35,6 +34,7 @@ pub(crate) use query::{selection_cost, selection_room};
 #[cfg(test)]
 pub(crate) use query::{Hit, Input, ResearchQuery};
 use saving::Saving;
+use search::{need_key, select_need_candidates, NeedSearch};
 
 #[derive(Clone)]
 struct Context {
@@ -219,17 +219,12 @@ pub(super) async fn expand<'a>(
             if hints.iter().any(|(at, _)| at == index) {
                 return true;
             }
-            let normalized = f
-                .statement
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_ascii_lowercase();
+            let normalized = lattice_core::shared::text::same_text::fold(&f.statement);
             seen_statements.insert(normalized)
         })
         .map(|(_, f)| f.clone())
         .collect();
-    let gaps: Vec<_> = looked_for
+    let gaps: Vec<ResearchGap> = looked_for
         .iter()
         .map(|f| {
             let missing = if f.wants_research() {
@@ -237,7 +232,7 @@ pub(super) async fn expand<'a>(
             } else {
                 HINTED
             };
-            claim_gap_value(f, missing, &references.sources, &context.topic, &companies)
+            claim_gap(f, missing, &references.sources, &context.topic, &companies)
         })
         .collect();
     if gaps.is_empty() {
@@ -300,9 +295,9 @@ async fn plan_needs_batched(
             Ok(planned) => {
                 any_ok = true;
                 for mut item in planned {
-                    let query = item.need.line();
-                    if !searched.contains(&query) {
-                        searched.push(query);
+                    let key = need_key(&item.need);
+                    if !searched.contains(&key) {
+                        searched.push(key);
                     }
                     item.gap += offset;
                     combined.push(item);
@@ -434,7 +429,7 @@ enum Gaps {
 
 /// What one research round is asked for.
 struct Round<'r> {
-    gaps: &'r [Value],
+    gaps: &'r [ResearchGap],
     /// The user's hints, searched verbatim before the planned queries.
     hints: &'r [String],
     kind: Gaps,
@@ -449,8 +444,12 @@ async fn research<'a>(
     round: Round<'_>,
 ) -> Result<Expansion<'a>> {
     let Round { gaps, hints, kind } = round;
+    let gap_values = gaps::as_values(gaps);
     crate::lesson_progress::phase(
-        crate::lesson_progress::Phase::Research,
+        match kind {
+            Gaps::Claims => crate::lesson_progress::Phase::Research,
+            Gaps::Topics => crate::lesson_progress::Phase::References,
+        },
         match kind {
             Gaps::Claims => "Finding authoritative references for unresolved statements",
             Gaps::Topics => "Finding references for lesson topics no saved reference covers",
@@ -481,7 +480,7 @@ async fn research<'a>(
         llm,
         &context.topic,
         kind,
-        gaps,
+        &gap_values,
         references.catalog(llm),
         &already_searched,
     )
@@ -499,10 +498,8 @@ async fn research<'a>(
         }
     }
     for web_research::GapNeed { gap, need } in planned {
-        if !needs
-            .iter()
-            .any(|(existing, _)| existing.kind == need.kind && existing.line() == need.line())
-        {
+        let key = need_key(&need);
+        if !needs.iter().any(|(existing, _)| need_key(existing) == key) {
             needs.push((need, Some(gap)));
         }
     }
@@ -572,6 +569,7 @@ async fn research<'a>(
             llm,
             context,
             gaps,
+            gap_values: &gap_values,
             urls: &urls,
             need: &need,
             gap,
@@ -657,8 +655,7 @@ async fn research<'a>(
             {
                 let searched_for = gap
                     .and_then(|gap| gaps.get(gap))
-                    .and_then(|gap| gap.get("claim").or_else(|| gap.get("topic")))
-                    .and_then(Value::as_str)
+                    .and_then(|gap| gap.claim.as_deref().or(gap.topic.as_deref()))
                     .map_or_else(|| "a hint".to_owned(), |what| format!("\"{what}\""));
                 trace::decided(
                     Stage::Research,

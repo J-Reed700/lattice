@@ -5,6 +5,7 @@ import { listen } from '@tauri-apps/api/event';
 
 import { useApi } from '@/contexts/ApiContext';
 import { CORPUS_SHAPE_QUERY_KEY } from '@/features/corpus-shape/hooks/useCorpusShapeQuery';
+import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import VaultAPI, { type ApiClient } from '@/lib/api';
 import type { IndexStatus } from '@/types';
 import type { IndexingActivity } from '@/types/api/files';
@@ -81,7 +82,7 @@ function onIndexingProgress(subscriber: ProgressSubscriber): () => void {
 function invalidateViewsAfterIndexing(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: LIBRARY_DOCUMENTS_QUERY_KEY });
   void queryClient.invalidateQueries({ queryKey: INDEXED_FOLDERS_QUERY_KEY });
-  void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+  void queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
   void queryClient.invalidateQueries({ queryKey: CORPUS_SHAPE_QUERY_KEY });
   void queryClient.invalidateQueries({ queryKey: INDEXING_ACTIVITIES_QUERY_KEY });
 }

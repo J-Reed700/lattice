@@ -7,32 +7,11 @@ import { CitationSourcesRow } from '@/features/reading/components/CitationSource
 import { useCitationInteractions } from '@/features/reading/hooks/useCitationInteractions';
 import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
 import { useReaderStore } from '@/features/reading/stores/readerStore';
-import { parseSources } from '@/shared/conversations/sourceMetadata';
+import { parseMessageMetadataSources } from '@/shared/conversations/sourceMetadata';
 import { useDrawnReply } from '@/shared/conversations/useDrawnReply';
 import type { SnapshotMessage } from '@/types/api/dailyNotes';
 import type { SourceWithMetadata } from '@/types/conversation';
 import { sanitizeFileName } from '@/utils/sanitize';
-
-/**
- * Parses full structured source metadata from an insight message while
- * accepting legacy `sourceReferences` / `source_references` arrays.
- */
-export function parseInsightSources(metadata: string | null | undefined): SourceWithMetadata[] {
-  if (!metadata) return [];
-  try {
-    const parsed = JSON.parse(metadata) as Record<string, unknown>;
-    const rawSources = Array.isArray(parsed.sources)
-      ? parsed.sources
-      : Array.isArray(parsed.sourceReferences)
-        ? parsed.sourceReferences
-        : Array.isArray(parsed.source_references)
-          ? parsed.source_references
-          : [];
-    return parseSources(rawSources);
-  } catch {
-    return [];
-  }
-}
 
 interface InsightMessageProps {
   message: SnapshotMessage;
@@ -45,7 +24,7 @@ export function InsightMessage({ message, onOpenSource }: InsightMessageProps) {
   const drawn = useDrawnReply(message);
 
   const sources = useMemo(
-    () => attachAnchoredOccurrences(parseInsightSources(message.metadata), message.reply),
+    () => attachAnchoredOccurrences(parseMessageMetadataSources(message.metadata), message.reply),
     [message.metadata, message.reply],
   );
 

@@ -95,22 +95,20 @@ async fn interrupted_coverage_reuses_each_completed_passage() -> Result<()> {
             .collect(),
     };
     crate::lesson_drafts::run(&db, &repo, &job, &lesson, async {
-        assert!(coverage::audit(&model, &content, &inventory, None)
-            .await
-            .is_err());
+        assert!(coverage::audit(&model, &content, &inventory).await.is_err());
         assert_eq!(model.fidelity_calls.load(Ordering::Relaxed), 2);
         Ok(())
     })
     .await?;
     // A new task-local context must recover the persisted results, not memory.
     crate::lesson_drafts::run(&db, &repo, &job, &lesson, async {
-        let audited = coverage::audit(&model, &content, &inventory, None).await?;
+        let audited = coverage::audit(&model, &content, &inventory).await?;
         assert!(audited.units.iter().all(|unit| unit.complete));
         assert_eq!(model.fidelity_calls.load(Ordering::Relaxed), 3);
-        coverage::audit(&model, &content, &inventory, None).await?;
+        coverage::audit(&model, &content, &inventory).await?;
         assert_eq!(model.fidelity_calls.load(Ordering::Relaxed), 3);
         content[1]["body"] = json!(format!("{GOOD} Follow these practice instructions."));
-        coverage::audit(&model, &content, &inventory, None).await?;
+        coverage::audit(&model, &content, &inventory).await?;
         assert_eq!(model.fidelity_calls.load(Ordering::Relaxed), 4);
         Ok(())
     })

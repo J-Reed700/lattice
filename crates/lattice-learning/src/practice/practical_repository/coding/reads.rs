@@ -1,10 +1,9 @@
 //! Reading coding sessions: one in full, the list, a run's stored detail, and what the Practice page counts as due.
 use super::super::{
-    decode, parse_run_status, parse_speaker, uuid, InternalActivitySnapshot,
-    LearningPracticalRepository,
+    decode, parse_run_status, uuid, InternalActivitySnapshot, LearningPracticalRepository,
 };
 use super::{from_name, parse_row, problem_of, row_on, scope_of, to_u32, verdict_of};
-use crate::practical_dto::{CaseCheckDetailDto, LearningSimulationTurnDto};
+use crate::practical_dto::CaseCheckDetailDto;
 use crate::practice::coding::patterns;
 use crate::practice::coding::records::{
     SessionBundle, StoredDebrief, StoredEvent, StoredExample, StoredRating, StoredRun,
@@ -101,35 +100,6 @@ async fn runs_on(
     Ok(runs)
 }
 
-async fn turns_on(
-    connection: &mut SqliteConnection,
-    program_id: &str,
-    session_id: &str,
-) -> Result<Vec<LearningSimulationTurnDto>> {
-    let version_texts =
-        crate::references::source_library::version_texts_on(&mut *connection, program_id).await?;
-    sqlx::query("SELECT * FROM learning_simulation_turns WHERE session_id=? ORDER BY ordinal")
-        .bind(session_id)
-        .fetch_all(&mut *connection)
-        .await?
-        .iter()
-        .map(|turn| {
-            let mut citations: Vec<crate::dto::LearningPracticeCitationDto> =
-                decode(turn.get("citations_json"))?;
-            crate::dto::LearningPracticeCitationDto::hydrate_list(&mut citations, &version_texts);
-            Ok(LearningSimulationTurnDto {
-                id: turn.get("id"),
-                ordinal: turn.get("ordinal"),
-                speaker: parse_speaker(turn.get("speaker"))?,
-                content: turn.get("content"),
-                citations,
-                model_name: turn.get("model_name"),
-                created_at: turn.get("created_at"),
-            })
-        })
-        .collect()
-}
-
 fn points_of(value: i64) -> Result<u8> {
     u8::try_from(value).map_err(|_| AppError::Database("Stored points are out of range.".into()))
 }
@@ -210,7 +180,10 @@ impl LearningPracticalRepository {
             events: events_on(&mut tx, session_id).await?,
             examples: examples_on(&mut tx, session_id).await?,
             runs: runs_on(&mut tx, session_id, None).await?,
-            turns: turns_on(&mut tx, program_id, session_id).await?,
+            turns: LearningPracticalRepository::simulation_turns_on(
+                &mut tx, program_id, session_id,
+            )
+            .await?,
             scorecard: scorecard_on(&mut tx, session_id).await?,
             debrief: debrief_on(&mut tx, session_id).await?,
             row,

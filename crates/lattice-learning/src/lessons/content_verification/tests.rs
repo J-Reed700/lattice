@@ -843,7 +843,7 @@ pub(crate) fn fixture_response(prompt: &str) -> Option<String> {
         );
     }
     if prompt.starts_with("Audit inventory fidelity.") {
-        return Some(json!({"missingAssertions":[],"reason":"The fixture inventory faithfully represents the original assertions."}).to_string());
+        return Some(json!({"missingAssertions":[],"analysis":"The fixture inventory faithfully represents the original assertions."}).to_string());
     }
     if prompt.starts_with("You decide whether one statement is standard knowledge of its field") {
         return Some(json!({"verdict":"needs_source","reason":"The fixture's statements are not standard knowledge."}).to_string());
@@ -936,7 +936,7 @@ impl Model {
                     .is_some_and(|id| id.starts_with(&format!("unit-{index}-")))
                     && passage_text(&data["targetPassage"]) == GOOD
                 {
-                    return Ok(json!({"missingAssertions":[{"sentenceId":data["targetPassage"]["sentences"][0]["id"],"statement":"An additional original assertion is missing from this fixture inventory."}],"reason":"The fixture names one omission."}).to_string());
+                    return Ok(json!({"missingAssertions":[{"sentenceId":data["targetPassage"]["sentences"][0]["id"],"statement":"An additional original assertion is missing from this fixture inventory."}],"analysis":"The fixture names one omission."}).to_string());
                 }
             }
         }

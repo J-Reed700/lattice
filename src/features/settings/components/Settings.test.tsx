@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { toast } from '@/stores/toastStore';
 
-import { Settings, tabGroups } from './Settings';
+import { Settings } from './Settings';
 import {
   ALL_SETTINGS_TABS,
   getDomainForTab,
@@ -466,10 +466,8 @@ describe('Settings', () => {
   });
 
   it('keeps the model role pickers on the tab labelled Downloaded, which the guidance sentences name', () => {
-    const tabs = tabGroups.flatMap((group) => group.tabs);
-
-    expect(tabs.find((tab) => tab.id === 'downloaded-models')?.label).toBe('Downloaded');
-    expect(tabs.find((tab) => tab.id === 'models')?.label).toBe('Models');
+    expect(ALL_SETTINGS_TABS.find((tab) => tab.id === 'downloaded-models')?.label).toBe('Downloaded');
+    expect(ALL_SETTINGS_TABS.find((tab) => tab.id === 'models')?.label).toBe('Models');
   });
 
   it('does not announce autosave', () => {

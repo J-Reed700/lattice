@@ -16,15 +16,20 @@ export function CourseNavigator({ modules, moduleId, lessonId, disabled, onModul
   children?: ReactNode;
 }) {
   const current = modules.find((module) => module.id === moduleId);
-  const moduleOptions = modules.map((module, index) => ({
-    value: module.id,
-    label: `Module ${index + 1}: ${module.title}`,
-    description: `${module.lessons.filter((lesson) => lesson.completed).length} of ${module.lessons.length} lessons complete`,
-    keywords: module.lessons.map((lesson) => lesson.title),
-    indicator: module.lessons.length > 0 && module.lessons.every((lesson) => lesson.completed)
-      ? <Check size={14} aria-hidden="true" />
-      : <span className="font-mono text-[10px]" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>,
-  }));
+  const moduleOptions = modules.map((module, index) => {
+    const cleanTitle =
+      module.title.replace(new RegExp(`^module\\s+0?${index + 1}\\s*[:·—-]\\s*`, 'i'), '').trim()
+      || module.title;
+    return {
+      value: module.id,
+      label: `Module ${index + 1}: ${cleanTitle}`,
+      description: `${module.lessons.filter((lesson) => lesson.completed).length} of ${module.lessons.length} lessons complete`,
+      keywords: module.lessons.map((lesson) => lesson.title),
+      indicator: module.lessons.length > 0 && module.lessons.every((lesson) => lesson.completed)
+        ? <Check size={14} aria-hidden="true" />
+        : <span className="font-mono text-[10px]" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>,
+    };
+  });
   const lessonOptions = [
     { value: '', label: 'No lesson selected', description: 'Work without a lesson context' },
     ...(current?.lessons.map((lesson, index) => ({
@@ -40,6 +45,7 @@ export function CourseNavigator({ modules, moduleId, lessonId, disabled, onModul
       <label htmlFor="module-select" className="sr-only">Module</label>
       <SearchableSelect id="module-select" label="Module" value={moduleId} disabled={disabled || !modules.length} searchPlaceholder="Find a module…" emptyMessage="No modules match your search." options={moduleOptions} onValueChange={(id) => { const next = modules.find((module) => module.id === id); if (next) onModuleChange(next); }} />
     </div>
+    <span aria-hidden="true" className="select-none text-xs text-text-muted">/</span>
     <div className="studio-course-picker">
       <label htmlFor="lesson-select" className="sr-only">Lesson</label>
       <SearchableSelect id="lesson-select" label="Lesson context" value={lessonId} disabled={disabled || !current?.lessons.length} searchPlaceholder="Find a lesson…" emptyMessage="No lessons match your search." options={lessonOptions} onValueChange={onLessonChange} />

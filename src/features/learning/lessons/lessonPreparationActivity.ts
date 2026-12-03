@@ -1,5 +1,11 @@
 import { heldLessonIds } from '@/features/learning/lessons/review/claimReviewPresentation';
-import type { LearningGenerationActivity, LearningGenerationJob, LearningGenerationPhase, LearningStatementPlan } from '@/lib/bindings';
+import type {
+  LearningGenerationActivity,
+  LearningGenerationJob,
+  LearningGenerationJobKind,
+  LearningGenerationPhase,
+  LearningStatementPlan,
+} from '@/lib/bindings';
 
 export type PreparationPhase = { title: string; detail: string; next: string; group: number };
 
@@ -79,6 +85,33 @@ export function preparationDuration(seconds: number): string {
   return `${total}s`;
 }
 
+export function jobKindLabel(kind: LearningGenerationJobKind): string {
+  switch (kind) {
+    case 'lesson_preparation':
+      return 'Lesson preparation';
+    case 'program_outline':
+      return 'Program outline';
+    case 'assessment_variant':
+      return 'Assessment variant';
+    case 'adaptive_follow_up':
+      return 'Adaptive follow-up';
+    case 'practical_activity':
+      return 'Practical activity';
+    case 'quiz_bank':
+      return 'Quiz questions';
+    case 'quiz_grading':
+      return 'Grading quiz';
+    case 'course_plan':
+      return 'Planning topics';
+  }
+}
+
+export function isJobReconnecting(
+  job: Pick<LearningGenerationJob, 'status' | 'error'> | null | undefined,
+): boolean {
+  return job?.status === 'pending' && Boolean(job.error);
+}
+
 /** What a lesson preparation job is doing, as both the full panel and the compact line show it. */
 export type PreparationState = {
   /** Running, waiting for a slot, or about to start. */
@@ -99,7 +132,7 @@ export function preparationState(job: LearningGenerationJob | undefined, pending
     active: job ? ['pending', 'running'].includes(job.status) : pending,
     paused: job?.status === 'cancelled',
     queued,
-    reconnecting: queued && Boolean(job?.error),
+    reconnecting: isJobReconnecting(job),
     phase: job?.activity ? shownPhase(job.activity) : undefined,
     held: heldLessonIds(job),
   };

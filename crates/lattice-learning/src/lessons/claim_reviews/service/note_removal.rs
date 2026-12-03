@@ -9,11 +9,12 @@ use lattice_core::shared::edits::{ContentEdits, Uncommitted};
 use lattice_core::shared::error::{AppError, Result};
 
 use super::super::checker_examples::LabelSource;
-use super::super::published_undo;
+use super::super::published_actions;
 use super::super::repository::{blocks, check_revision, revision_conflict};
+use super::super::settle::{add_kinds, settle_in, user_resolution, Planned};
 use super::super::teaching_claims::name_claims;
 use super::super::teaching_findings::{TeachingFindingDto, TeachingFindingsRepository};
-use super::{add_kinds, batch_refusal, settle, user_resolution, ClaimReviewService, Planned};
+use super::{batch_refusal, commit_edits, ClaimReviewService};
 use crate::edits::keys;
 
 const NO_NOTES: &str = "Choose the teaching notes first.";
@@ -27,6 +28,8 @@ pub struct NoteSentencesRemoved {
     pub revision: i64,
     /// The claims the removal ended, in the order it ended them.
     pub claim_ids: Vec<String>,
+    /// Query invalidation keys reported by `ContentEdits`.
+    pub affected: Vec<String>,
 }
 
 impl ClaimReviewService {
@@ -54,7 +57,7 @@ impl ClaimReviewService {
         let mut findings = TeachingFindingsRepository::new(self.database.clone())
             .list(lesson_id)
             .await?;
-        let edits = crate::edits::content_edits(&self.database)?;
+        let edits = self.content_edits().await?;
         let (bodies, newest) = {
             let mut read = self.database.begin_read().await?;
             let bodies = blocks::section_bodies_in(&mut read, lesson_id).await?;
@@ -74,7 +77,7 @@ impl ClaimReviewService {
             read.commit().await?;
             (bodies, map)
         };
-        name_claims(&ledger, &bodies, &newest, &mut findings);
+        name_claims(&ledger, &bodies, &newest, &mut findings)?;
         let mut chosen: Vec<&TeachingFindingDto> = Vec::new();
         for key in finding_keys {
             let finding = findings
@@ -106,15 +109,14 @@ impl ClaimReviewService {
         let (ended, moved, mut revision, uncommitted) = self
             .remove_sentences(&edits, &review, &ledger, &chosen)
             .await?;
-        for pending in uncommitted {
-            let _ = edits.committed(pending).await;
-        }
+        let affected = commit_edits(&edits, uncommitted).await;
         if self.redecide(lesson_id, moved).await? {
             revision = self.store.load(lesson_id).await?.revision;
         }
         Ok(NoteSentencesRemoved {
             revision: revision.0,
             claim_ids: ended.into_iter().map(|id| id.0).collect(),
+            affected,
         })
     }
 
@@ -134,14 +136,14 @@ impl ClaimReviewService {
         let mut tx = self.database.begin_write().await?;
         check_revision(&mut tx, lesson_id, ledger.revision).await?;
         let (ended, through_claims, written, uncommitted) =
-            published_undo::remove_note_sentences_in(&mut tx, edits, ledger, chosen).await?;
+            published_actions::remove_note_sentences_in(&mut tx, edits, ledger, chosen).await?;
         let mut moved = Vec::new();
         for id in &through_claims {
             if let Some(entry) = ledger.claims.iter().find(|entry| entry.claim_id() == id) {
                 let resolution =
                     user_resolution(UserAction::Remove, None, Some(LabelSource::UserRemove));
                 let item = Planned { entry, resolution };
-                let kinds = settle::settle_in(&mut tx, review, lesson_id, &item).await?;
+                let kinds = settle_in(&mut tx, review, lesson_id, &item).await?;
                 add_kinds(&mut moved, kinds);
             }
         }

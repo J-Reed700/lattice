@@ -1,6 +1,6 @@
 //! A reply as the frontend draws it: text between references.
 
-use crate::domain::citation::Relation;
+pub use crate::domain::citation::Relation;
 use serde::{Deserialize, Serialize};
 
 /// A line range a reference names inside what it points at.
@@ -9,35 +9,6 @@ use serde::{Deserialize, Serialize};
 pub struct LinesDto {
     pub first: u32,
     pub last: u32,
-}
-
-/// How a sentence uses a source, as the frontend names it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum RelationDto {
-    Quotes,
-    Restates,
-    Summarizes,
-    Infers,
-    Agrees,
-    Backs,
-    Cites,
-    Contradicts,
-}
-
-impl From<Relation> for RelationDto {
-    fn from(relation: Relation) -> Self {
-        match relation {
-            Relation::Quotes => Self::Quotes,
-            Relation::Restates => Self::Restates,
-            Relation::Summarizes => Self::Summarizes,
-            Relation::Infers => Self::Infers,
-            Relation::Agrees => Self::Agrees,
-            Relation::Backs => Self::Backs,
-            Relation::Cites => Self::Cites,
-            Relation::Contradicts => Self::Contradicts,
-        }
-    }
 }
 
 /// A span of a source version's saved text, in UTF-8 bytes.
@@ -51,7 +22,7 @@ pub struct ByteSpanDto {
 /// The words a citation rests on, with where they stand when that is known.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-pub struct AnchorDto {
+pub struct QuoteDto {
     pub exact: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span: Option<ByteSpanDto>,
@@ -61,14 +32,14 @@ pub struct AnchorDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SupportDto {
-    pub relation: RelationDto,
-    pub anchors: Vec<AnchorDto>,
+    pub relation: Relation,
+    pub anchors: Vec<QuoteDto>,
 }
 
 impl Default for SupportDto {
     fn default() -> Self {
         Self {
-            relation: RelationDto::Cites,
+            relation: Relation::Cites,
             anchors: Vec::new(),
         }
     }
@@ -85,21 +56,21 @@ impl SupportDto {
             .into_iter()
             .filter_map(|excerpt| {
                 let trimmed = excerpt.as_ref().trim();
-                (!trimmed.is_empty()).then(|| AnchorDto {
+                (!trimmed.is_empty()).then(|| QuoteDto {
                     exact: trimmed.to_string(),
                     span: None,
                 })
             })
             .collect();
         Self {
-            relation: RelationDto::Cites,
+            relation: Relation::Cites,
             anchors,
         }
     }
 
     /// Check `quote` against `full_text` with `same_text`: if found, emit
-    /// `RelationDto::Quotes` with the exact UTF-8 byte span in `full_text`;
-    /// otherwise emit `RelationDto::Cites`.
+    /// `Relation::Quotes` with the exact UTF-8 byte span in `full_text`;
+    /// otherwise emit `Relation::Cites`.
     pub fn verify_quote(full_text: Option<&str>, quote: &str) -> Self {
         let trimmed = quote.trim();
         if trimmed.is_empty() {
@@ -110,8 +81,8 @@ impl SupportDto {
         {
             if let Some(exact) = text.get(start..end) {
                 return Self {
-                    relation: RelationDto::Quotes,
-                    anchors: vec![AnchorDto {
+                    relation: Relation::Quotes,
+                    anchors: vec![QuoteDto {
                         exact: exact.to_string(),
                         span: Some(ByteSpanDto { start, end }),
                     }],
@@ -119,8 +90,8 @@ impl SupportDto {
             }
         }
         Self {
-            relation: RelationDto::Cites,
-            anchors: vec![AnchorDto {
+            relation: Relation::Cites,
+            anchors: vec![QuoteDto {
                 exact: trimmed.to_string(),
                 span: None,
             }],
@@ -159,13 +130,13 @@ pub enum ReplyPieceDto {
 
 #[cfg(test)]
 mod support_tests {
-    use super::{ByteSpanDto, RelationDto, SupportDto};
+    use super::{ByteSpanDto, Relation, SupportDto};
 
     #[test]
     fn verify_quote_returns_quotes_with_utf8_byte_span_when_found() {
         let full = "Intro — résumé section.\nExact words matter here.";
         let support = SupportDto::verify_quote(Some(full), "Exact  words\nmatter");
-        assert_eq!(support.relation, RelationDto::Quotes);
+        assert_eq!(support.relation, Relation::Quotes);
         assert_eq!(support.anchors.len(), 1);
         assert_eq!(support.anchors[0].exact, "Exact words matter");
         let start = full.find("Exact words").unwrap();
@@ -176,18 +147,18 @@ mod support_tests {
     #[test]
     fn verify_quote_falls_back_to_cites_when_unmatched_or_missing_text() {
         let missing = SupportDto::verify_quote(Some("Different text."), "Not present");
-        assert_eq!(missing.relation, RelationDto::Cites);
+        assert_eq!(missing.relation, Relation::Cites);
         assert_eq!(missing.anchors.len(), 1);
         assert_eq!(missing.anchors[0].exact, "Not present");
         assert_eq!(missing.anchors[0].span, None);
 
         let no_text = SupportDto::verify_quote(None, "Cited wording");
-        assert_eq!(no_text.relation, RelationDto::Cites);
+        assert_eq!(no_text.relation, Relation::Cites);
         assert_eq!(no_text.anchors.len(), 1);
         assert_eq!(no_text.anchors[0].span, None);
 
         let blank = SupportDto::verify_quote(Some("Text"), "   ");
-        assert_eq!(blank.relation, RelationDto::Cites);
+        assert_eq!(blank.relation, Relation::Cites);
         assert!(blank.anchors.is_empty());
     }
 }

@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 
-import { anchoredCardDetails, CitationCard } from '@/features/reading/citations';
+import { anchoredCardDetails, CitationCard, isWebSource } from '@/features/reading/citations';
 import { formatSourceLocation } from '@/shared/sources/passageLocator';
 import type { SourceWithMetadata } from '@/types/conversation';
 
@@ -35,11 +35,6 @@ interface SourceCitationsProps {
   resolvedLocations?: Map<string, string>;
   onViewSource: (_source: SourceWithMetadata, _occurrence?: number | null, _chunkId?: string) => void;
 }
-
-const isWebSource = (source: SourceWithMetadata): boolean => {
-  const category = source.category?.toLowerCase() ?? '';
-  return source.documentId.startsWith('web:') || category.includes('web article');
-};
 
 export function SourceCitations({
   sources,

@@ -31,12 +31,29 @@ export function useLoadedModels() {
     queryKey: LOADED_MODELS_QUERY_KEY,
     queryFn: () => loadLoadedModels(api),
     staleTime: 15_000,
-    refetchInterval: (query) => (query.state.data?.some((entry) => entry.degraded) ? DEGRADED_RECHECK_MS : false),
+    refetchInterval: (query) =>
+      query.state.data?.some((entry) => entry.model.kind === 'local' || entry.degraded)
+        ? DEGRADED_RECHECK_MS
+        : false,
   });
   return query.data ?? EMPTY;
 }
 
 const EMPTY: LoadedModelDto[] = [];
+
+/**
+ * The loaded local instance matching `modelId`, if any.
+ */
+export function loadedLocalModelFor(
+  modelId: string,
+  loaded: LoadedModelDto[],
+): LoadedModelDto | null {
+  return (
+    loaded.find(
+      (entry) => entry.model.kind === 'local' && entry.model.model_id === modelId,
+    ) ?? null
+  );
+}
 
 /**
  * Why `model` is running on the CPU, when a loaded instance of it is; `null`

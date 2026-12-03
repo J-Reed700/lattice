@@ -138,7 +138,11 @@ export function LibraryToolbar({
         </TabsList>
       </Tabs>
 
-      <div className="ml-auto flex items-center gap-2">
+      <div
+        role="group"
+        aria-label="Sort and grouping"
+        className="ml-auto flex items-center gap-1.5"
+      >
         <Select
           value={sortValue}
           onValueChange={(value) => {
@@ -160,6 +164,8 @@ export function LibraryToolbar({
             ))}
           </SelectContent>
         </Select>
+
+        <span className="hidden h-4 w-px bg-border-subtle sm:inline-block" aria-hidden="true" />
 
         <button
           type="button"

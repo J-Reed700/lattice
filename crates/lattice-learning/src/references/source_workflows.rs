@@ -48,8 +48,7 @@ pub fn captured_page(
             "The page did not contain usable article text.".into(),
         ));
     }
-    let title = page.output.title.clone().unwrap_or_default();
-    Ok(web_capture(page, requested_url, title))
+    Ok(web_capture(page, requested_url, None))
 }
 
 /// Saves a page the user added by its address (`added_by = user`).

@@ -1031,6 +1031,8 @@ export async function installLearningStudioBackend(page: Page) {
       filePath: "/test/library/field-notes.txt",
       excerpt: source.excerpt,
       url: source.url,
+      citationId: 1,
+      support: { relation: "quotes" as const, anchors: [] },
     });
 
     const decidePracticeProposal = (command: string, args: MockArgs) => {

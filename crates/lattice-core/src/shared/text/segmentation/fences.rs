@@ -60,6 +60,11 @@ pub fn code_fences(markdown: &str) -> Vec<CodeFence> {
     fences
 }
 
+/// Whether `line` opens (or closes) a fenced code block (```` ``` ```` or `~~~`).
+pub fn opens_fence(line: &str) -> bool {
+    Fence::opened_by(line).is_some()
+}
+
 /// Whether byte `at` lies in a fence, its opening and closing lines included.
 pub fn in_code_fence(markdown: &str, at: usize) -> bool {
     code_fences(markdown)

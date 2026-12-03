@@ -33,7 +33,8 @@ use self::lexical::LexicalClaim;
 use lattice_core::application::services::claim_verification::ClaimVerdict;
 
 /// Why a claim was left unverified, so the UI can say which.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum UnverifiedReason {
     /// The judge was asked and returned nothing usable.
     JudgeFailed,
@@ -44,34 +45,35 @@ pub(super) enum UnverifiedReason {
     LowConfidence,
 }
 
-impl UnverifiedReason {
-    pub(super) fn as_str(self) -> &'static str {
-        match self {
-            Self::JudgeFailed => "judge_failed",
-            Self::NoText => "no_text",
-            Self::LowConfidence => "low_confidence",
-        }
-    }
-}
-
 /// Which pass produced a verdict. Surfaced so the UI can say how a claim was
 /// checked rather than implying every verdict carries the same weight.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum VerificationMethod {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::features::conversation::chat) enum VerificationMethod {
     Lexical,
     Judge,
     /// The quoted words were looked for in the passage.
     Quote,
 }
 
-impl VerificationMethod {
-    pub(super) fn as_str(self) -> &'static str {
-        match self {
-            Self::Lexical => "lexical",
-            Self::Judge => "judge",
-            Self::Quote => "quote",
-        }
-    }
+/// Persisted JSON representation of one claim verdict inside
+/// `metadata.verification.claimVerdicts`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::features::conversation::chat) struct StoredClaimVerdict {
+    pub(in crate::features::conversation::chat) sentence: String,
+    #[serde(default)]
+    pub(in crate::features::conversation::chat) citation_ids: Vec<u32>,
+    pub(in crate::features::conversation::chat) verdict: ClaimVerdict,
+    #[serde(default)]
+    pub(in crate::features::conversation::chat) evidence_quote: Option<String>,
+    pub(in crate::features::conversation::chat) method: VerificationMethod,
+    #[serde(default)]
+    pub(in crate::features::conversation::chat) confidence: Option<f32>,
+    #[serde(default)]
+    pub(in crate::features::conversation::chat) reason: Option<String>,
+    #[serde(default)]
+    pub(in crate::features::conversation::chat) unverified_reason: Option<UnverifiedReason>,
 }
 
 /// One claim sentence and what was concluded about it.
@@ -219,26 +221,23 @@ impl GroundingReport {
     ///
     /// Additive: every key the UI already reads keeps its name and meaning.
     pub fn metadata_json(&self) -> serde_json::Value {
-        let verdicts: Vec<serde_json::Value> = self
+        let verdicts: Vec<StoredClaimVerdict> = self
             .claims
             .iter()
-            .map(|claim| {
-                let citation_ids: Vec<u32> = claim
+            .map(|claim| StoredClaimVerdict {
+                sentence: claim.sentence.clone(),
+                citation_ids: claim
                     .citation_ids
                     .iter()
                     .copied()
                     .filter(|id| *id >= 1)
-                    .collect();
-                serde_json::json!({
-                    "sentence": claim.sentence,
-                    "citationIds": citation_ids,
-                    "verdict": claim.verdict.as_str(),
-                    "evidenceQuote": claim.evidence_quote.as_deref(),
-                    "method": claim.method.as_str(),
-                    "confidence": claim.confidence,
-                    "reason": claim.reason.as_deref(),
-                    "unverifiedReason": claim.unverified_reason.map(UnverifiedReason::as_str),
-                })
+                    .collect(),
+                verdict: claim.verdict,
+                evidence_quote: claim.evidence_quote.clone(),
+                method: claim.method,
+                confidence: claim.confidence,
+                reason: claim.reason.clone(),
+                unverified_reason: claim.unverified_reason,
             })
             .collect();
 

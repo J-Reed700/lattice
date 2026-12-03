@@ -156,16 +156,14 @@ pub(super) async fn build_row(
             filled.unanswered.join(", ")
         )
     });
-    let mut row = CompareRowDto {
+    Ok(CompareRowDto {
         document_id: document.id.clone(),
         title: document.title.clone(),
         file_path: document.file_path.clone(),
         cells: filled.cells,
         error,
         degraded: filled.degraded,
-    };
-    number_row_citations(std::slice::from_mut(&mut row));
-    Ok(row)
+    })
 }
 
 /// The cells of one document's row, the columns the model gave no usable

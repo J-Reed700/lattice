@@ -10,12 +10,14 @@ use std::collections::{BTreeSet, HashSet};
 
 use lattice_core::application::contracts::sources::SourceDto;
 use lattice_core::shared::text::same_text::{self, long_enough_quote, quotation};
+use lattice_core::shared::text::{
+    quotation_inner, quotation_spans, split_bracketed_edits, unwrap_case_edits,
+};
 
 use super::lexical::{passage_text, prose_lines, source_index, split_sentences, LexicalClaim};
 use super::marked;
 use crate::features::conversation::chat::reply_text::ReplyText;
 
-const QUOTE_MARKS: &[char] = &['"', '\u{201c}', '\u{201d}'];
 const ELLIPSES: &[&str] = &["...", "\u{2026}"];
 
 struct Quotation<'a> {
@@ -65,65 +67,30 @@ pub(in crate::features::conversation::chat) fn matched_quotations(
     prose: &str,
     source_text: &str,
 ) -> Vec<(usize, usize)> {
-    let mut spans = Vec::new();
-    let marks: Vec<usize> = prose.match_indices(QUOTE_MARKS).map(|(at, _)| at).collect();
-    let mut index = 0;
-    while let (Some(&open), Some(&close)) = (marks.get(index), marks.get(index + 1)) {
-        let before = prose.get(..open).unwrap_or_default();
-        let inner = prose.get(open..close).map(past_mark).unwrap_or_default();
-        if !opens_quotation(before, inner) {
-            index += 1;
-            continue;
-        }
-        index += 2;
-        for fragment in quoted_sentences(inner) {
-            if let Some(span) = quotation(source_text, &fragment) {
-                spans.push(span);
-            }
-        }
-    }
-    spans
+    quotation_spans(prose)
+        .into_iter()
+        .filter_map(|span| quotation_inner(prose, span))
+        .flat_map(quoted_sentences)
+        .filter_map(|fragment| quotation(source_text, &fragment))
+        .collect()
 }
 
 /// The cited quotations of one line. Claims are cut at a full stop even inside
 /// a quotation, so these are read from the line, not from its sentences.
 fn quotations(line: &str) -> Vec<Quotation<'_>> {
-    let marks: Vec<usize> = line.match_indices(QUOTE_MARKS).map(|(at, _)| at).collect();
-    let mut found = Vec::new();
-    let mut index = 0;
-    while let (Some(&open), Some(&close)) = (marks.get(index), marks.get(index + 1)) {
-        let before = line.get(..open).unwrap_or_default();
-        let text = line.get(open..close).map(past_mark).unwrap_or_default();
-        if !opens_quotation(before, text) {
-            index += 1;
-            continue;
-        }
-        index += 2;
-        let behind = markers_behind(line.get(close..).map(past_mark).unwrap_or_default());
-        if !behind.is_empty() {
-            found.push(Quotation {
+    quotation_spans(line)
+        .into_iter()
+        .filter_map(|span| {
+            let text = quotation_inner(line, span.clone())?;
+            let before = line.get(..span.start).unwrap_or_default();
+            let after = line.get(span.end..).unwrap_or_default();
+            let behind = markers_behind(after);
+            (!behind.is_empty()).then(|| Quotation {
                 text,
                 cited: behind.union(&markers_before(before)).copied().collect(),
-            });
-        }
-    }
-    found
-}
-
-fn past_mark(text: &str) -> &str {
-    let mut chars = text.chars();
-    chars.next();
-    chars.as_str()
-}
-
-/// An opening mark follows a space or bracket and comes before a word, which
-/// tells it from the inch mark in `a 6" pipe`.
-fn opens_quotation(before: &str, text: &str) -> bool {
-    !before
-        .chars()
-        .next_back()
-        .is_some_and(char::is_alphanumeric)
-        && text.chars().next().is_some_and(|c| !c.is_whitespace())
+            })
+        })
+        .collect()
 }
 
 fn markers_behind(text: &str) -> BTreeSet<u32> {
@@ -174,77 +141,11 @@ fn quoted_sentences(text: &str) -> Vec<String> {
     }
     parts
         .into_iter()
-        .flat_map(between_edits)
+        .flat_map(split_bracketed_edits)
         .flat_map(split_sentences)
         .map(|sentence| unwrap_case_edits(sentence.trim()))
         .filter(|sentence| long_enough_quote(sentence))
         .collect()
-}
-
-/// `text` either side of each bracketed edit, such as "[must]". "[t]he" only
-/// changes a letter's case, which the comparison ignores.
-fn between_edits(text: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    for (open, _) in text.match_indices('[') {
-        let Some((inside, _)) = text.get(open + 1..).and_then(|r| r.split_once(']')) else {
-            break;
-        };
-        if inside.chars().count() == 1 && inside.chars().all(char::is_alphabetic) {
-            continue;
-        }
-        parts.push(text.get(start..open).unwrap_or_default());
-        start = open + inside.len() + 2;
-    }
-    parts.push(text.get(start..).unwrap_or_default());
-    parts
-}
-
-/// Unwraps single-letter case edits like `[t]he` into `the` so `same_text` can
-/// match them without ignoring square brackets elsewhere.
-fn unwrap_case_edits(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut cursor = 0;
-    while let Some(rel_open) = text.get(cursor..).and_then(|rest| rest.find('[')) {
-        let open = cursor + rel_open;
-        let Some((inside, _)) = text.get(open + 1..).and_then(|rest| rest.split_once(']')) else {
-            break;
-        };
-        if inside.chars().count() == 1 && inside.chars().all(char::is_alphabetic) {
-            out.push_str(text.get(cursor..open).unwrap_or_default());
-            out.push_str(inside);
-            cursor = open + inside.len() + 2;
-        } else {
-            let end = open + 1;
-            out.push_str(text.get(cursor..end).unwrap_or_default());
-            cursor = end;
-        }
-    }
-    out.push_str(text.get(cursor..).unwrap_or_default());
-    out
-}
-
-/// Quoted stretches inside `prose` (character spans `(open_quote, close_quote_end)`),
-/// used to tell already-quoted prose from unquoted prose.
-pub(in crate::features::conversation::chat) fn quoted_ranges(prose: &str) -> Vec<(usize, usize)> {
-    let marks: Vec<usize> = prose.match_indices(QUOTE_MARKS).map(|(at, _)| at).collect();
-    let mut ranges = Vec::new();
-    let mut index = 0;
-    while let (Some(&open), Some(&close)) = (marks.get(index), marks.get(index + 1)) {
-        let before = prose.get(..open).unwrap_or_default();
-        let inner = prose.get(open..close).map(past_mark).unwrap_or_default();
-        if !opens_quotation(before, inner) {
-            index += 1;
-            continue;
-        }
-        index += 2;
-        let close_end = prose
-            .get(close..)
-            .and_then(|rest| rest.chars().next().map(|ch| close + ch.len_utf8()))
-            .unwrap_or(close);
-        ranges.push((open, close_end));
-    }
-    ranges
 }
 
 #[cfg(test)]

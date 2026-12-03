@@ -20,6 +20,28 @@ export function joinPointer(...parts: string[]): string {
   return `/${segments.join('/')}`;
 }
 
+/** Finds the field spec at `targetPath`, including leaf fields inside list members (e.g. `/choices/1/text`). */
+export function findFieldForPath(
+  form: readonly FieldSpec[],
+  targetPath: string,
+): FieldSpec | undefined {
+  const targetSegments = parsePointer(targetPath);
+  for (const field of form) {
+    if (field.path === targetPath) return field;
+    if (field.type !== 'list') continue;
+    const listSegments = parsePointer(field.path);
+    if (targetSegments.length <= listSegments.length + 1) continue;
+    const prefixMatches = listSegments.every((seg, i) => targetSegments[i] === seg);
+    if (!prefixMatches) continue;
+    const indexSegment = targetSegments[listSegments.length];
+    if (!/^\d+$/.test(indexSegment)) continue;
+    const leafPath = joinPointer(...targetSegments.slice(listSegments.length + 1));
+    const found = findFieldForPath(field.item, leafPath);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 export function readPointer(root: JsonValue, pointer: string): JsonValue | undefined {
   const segments = parsePointer(pointer);
   let cursor: JsonValue | undefined = root;

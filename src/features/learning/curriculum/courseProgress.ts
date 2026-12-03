@@ -1,4 +1,4 @@
-import { preparationQueue, queuedLesson } from '@/features/learning/lessons/preparationQueue';
+import { resolveLessonPreparation } from '@/features/learning/lessons/preparationControlModel';
 import type { LearningPlanDto, LearningPracticeWorkspaceDto, LearningProgramDto, LearningQuizOverviewDto, LearningQuizStatusDto } from '@/lib/bindings';
 
 export type CourseStep = { kind: 'lesson' | 'guided' | 'assignment' | 'assessment' | 'quiz' | 'starting_point' | 'recall'; title: string; reason: string; lessonId?: string; sessionId?: string; formId?: string };
@@ -50,7 +50,8 @@ export function nextCourseStep(program: LearningProgramDto, practice?: LearningP
   const current = lessons.find((l) => l.id === program.summary.currentLessonId && !l.completed) ?? lessons.find((l) => !l.completed);
   if (current) {
     if (current.preparation !== 'ready') {
-      if (queuedLesson(preparationQueue(plan?.jobs ?? []), current.id)) return { kind: 'lesson', title: 'Open your next lesson', reason: `${current.title} is queued and opens when it is ready.`, lessonId: current.id };
+      const prep = resolveLessonPreparation(current, plan?.jobs ?? []);
+      if (prep.status === 'running' || prep.status === 'queued') return { kind: 'lesson', title: 'Open your next lesson', reason: `${current.title} is queued and opens when it is ready.`, lessonId: current.id };
       return { kind: 'lesson', title: 'Prepare your next lesson', reason: current.title, lessonId: current.id };
     }
     const submissions = practice?.sessions.filter((s) => s.lessonId === current.id && s.status === 'submitted') ?? [];

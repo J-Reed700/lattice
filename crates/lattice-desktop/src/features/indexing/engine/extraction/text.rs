@@ -6,11 +6,8 @@ use crate::infrastructure::extraction::markup::decode_text_bytes;
 use std::path::Path;
 
 /// Extract content from plain text or markdown files.
-pub async fn extract_text_file(
-    path: &Path,
-    max_file_size: Option<u64>,
-) -> Result<ExtractedContent> {
-    super::check_file_size(path, max_file_size).await?;
+pub async fn extract_text_file(path: &Path) -> Result<ExtractedContent> {
+    super::check_file_readable(path).await?;
 
     let bytes = tokio::fs::read(path).await.map_err(|e| IndexingError::Io {
         message: e.to_string(),
@@ -57,7 +54,7 @@ mod tests {
         writeln!(temp_file, "Test content").unwrap();
         writeln!(temp_file, "Second line").unwrap();
 
-        let result = extract_text_file(temp_file.path(), None).await;
+        let result = extract_text_file(temp_file.path()).await;
 
         assert!(result.is_ok());
         let content = result.unwrap();
@@ -71,7 +68,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("legacy.txt");
         std::fs::write(&path, b"R\xE9sum\xE9 \x96 2019\n").unwrap();
-        let content = extract_text_file(&path, None).await.unwrap();
+        let content = extract_text_file(&path).await.unwrap();
         assert_eq!(content.text, "R\u{e9}sum\u{e9} \u{2013} 2019\n");
     }
 }

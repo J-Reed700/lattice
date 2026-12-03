@@ -68,9 +68,13 @@ impl From<&AppError> for ErrorCode {
             AppError::Network(_) => ErrorCode::NetworkError,
             AppError::HttpStatus { .. } => ErrorCode::HttpStatus,
             AppError::RateLimitExceeded(_) => ErrorCode::RateLimitExceeded,
-            AppError::ServiceNotAvailable(_) => ErrorCode::ServiceNotAvailable,
+            AppError::ServiceNotAvailable(_) | AppError::InsufficientMemory(_) => {
+                ErrorCode::ServiceNotAvailable
+            }
             AppError::ModelRejected(_) => ErrorCode::ModelRejected,
-            AppError::ModelAnswerUnusable(_) => ErrorCode::ModelAnswerUnusable,
+            AppError::ModelAnswerUnusable(_) | AppError::AnswerOverBudget(_) => {
+                ErrorCode::ModelAnswerUnusable
+            }
             AppError::AnswerCutOff(_) => ErrorCode::AnswerCutOff,
             AppError::AiModelsNotInstalled(_) | AppError::ModelLoadFailed(_) => {
                 ErrorCode::ModelNotLoaded
@@ -341,12 +345,19 @@ impl From<AppError> for ApiError {
                 message: "Service not available".to_string(),
                 details: Some(msg.clone()),
             },
+            AppError::InsufficientMemory(ref msg) => ApiError {
+                code,
+                message: "Insufficient memory".to_string(),
+                details: Some(msg.clone()),
+            },
             AppError::ModelRejected(ref msg) => ApiError {
                 code,
                 message: "The model rejected the request".to_string(),
                 details: Some(msg.clone()),
             },
-            AppError::ModelAnswerUnusable(ref msg) | AppError::AnswerCutOff(ref msg) => ApiError {
+            AppError::ModelAnswerUnusable(ref msg)
+            | AppError::AnswerCutOff(ref msg)
+            | AppError::AnswerOverBudget(ref msg) => ApiError {
                 code,
                 message: "The model's answer could not be used".to_string(),
                 details: Some(msg.clone()),

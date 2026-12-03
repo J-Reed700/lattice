@@ -4,7 +4,7 @@ use super::evidence_checks::holders;
 use super::learner_view::statement_class;
 use super::{ClaimVerdict, EvidencePassage, Finding};
 use crate::lesson_evidence::LearningStatementClassDto;
-use lattice_core::application::contracts::replies::{AnchorDto, ByteSpanDto};
+use lattice_core::application::contracts::replies::{ByteSpanDto, QuoteDto};
 use lattice_core::application::services::claim_verification::PartKind;
 use lattice_core::domain::citation::{relation_of, Anchor, Grounds, Relation};
 use lattice_core::domain::provenance::Label;
@@ -234,7 +234,7 @@ pub(super) fn cited(finding: &Finding) -> Option<Cited<'_>> {
 
 /// `anchor` as the wire carries it, its words cut from `passage`; none when
 /// the anchor does not lie in that passage.
-pub(super) fn anchor_dto(passage: &EvidencePassage, anchor: &Anchor) -> Option<AnchorDto> {
+pub(super) fn anchor_dto(passage: &EvidencePassage, anchor: &Anchor) -> Option<QuoteDto> {
     if !holds(passage, anchor) {
         return None;
     }
@@ -242,7 +242,7 @@ pub(super) fn anchor_dto(passage: &EvidencePassage, anchor: &Anchor) -> Option<A
         anchor.start_byte.checked_sub(passage.start_byte)?
             ..anchor.end_byte.checked_sub(passage.start_byte)?,
     )?;
-    Some(AnchorDto {
+    Some(QuoteDto {
         exact: exact.to_string(),
         span: Some(ByteSpanDto {
             start: anchor.start_byte,

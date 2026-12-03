@@ -8,17 +8,17 @@ use lattice_core::domain::learning::claim_review::{
 };
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::WriteTx;
-#[cfg(test)]
-use lattice_core::shared::text::segmentation::sentences;
+use serde::{Deserialize, Serialize};
 
 use super::actions::{in_section_body, ONLY_SECTION};
-use super::published_edit::{placed, update_report, user_sentence_in, Recorded, CHANGED};
+use super::published_edit::{
+    overlapping_live, placed, update_report, user_sentence_in, Recorded, TargetMatch, CHANGED,
+};
 use super::repository::append_in;
 use crate::content_verification::TakenOut;
-#[cfg(test)]
-use lattice_core::shared::text::same_text::common_prefix;
 
 /// Planned removal of a sentence (with optional creation of an ad-hoc sentence claim).
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct RemovePlan {
     pub unit: usize,
     pub old_body: String,
@@ -69,43 +69,6 @@ pub(super) fn without_sentence(body: &str, range: (usize, usize)) -> String {
     format!("{kept_before}{separator}{kept_after}")
 }
 
-#[cfg(test)]
-pub(super) type Removal = (String, Option<String>, Option<String>);
-
-#[cfg(test)]
-pub(super) fn removal_text(old: &str, new: &str) -> Option<Removal> {
-    let at = common_prefix(old, new);
-    let kept = new.len().checked_sub(at)?;
-    let end = old.len().checked_sub(kept)?;
-    let text = old.get(at..end.max(at))?;
-    if format!("{}{}{}", new.get(..at)?, text, new.get(at..)?) != old || text.is_empty() {
-        return None;
-    }
-    let spans = sentences(new);
-    let mut before = spans.iter().rposition(|&(_, end)| end <= at);
-    let mut after = spans
-        .iter()
-        .position(|&(start, _)| start >= at)
-        .unwrap_or(spans.len());
-    loop {
-        let start = before.and_then(|i| spans.get(i)).map_or(0, |span| span.0);
-        let stop = spans.get(after).map_or(new.len(), |span| span.1);
-        let follows = new.get(start..at).filter(|context| !context.is_empty());
-        let precedes = new.get(at..stop).filter(|context| !context.is_empty());
-        let joined = format!("{}{}", follows.unwrap_or(""), precedes.unwrap_or(""));
-        let alone = follows.is_none() || precedes.is_none();
-        if alone || span_of(new, &joined).is_some() {
-            return Some((
-                text.to_owned(),
-                follows.map(str::to_owned),
-                precedes.map(str::to_owned),
-            ));
-        }
-        before = before.and_then(|i| i.checked_sub(1));
-        after = (after + 1).min(spans.len());
-    }
-}
-
 fn only_marker(prefix: &str) -> bool {
     prefix
         .trim_matches(|c: char| {
@@ -136,27 +99,6 @@ fn without_line(head: &str, rest: &str) -> String {
     format!("{head}{rest}")
 }
 
-fn overlapping_live(
-    claims: &[ClaimLedgerEntry],
-    target: Option<&ClaimId>,
-    unit: usize,
-    range: (usize, usize),
-    body: &str,
-) -> Vec<ClaimId> {
-    claims
-        .iter()
-        .filter(|entry| {
-            target.is_some_and(|id| entry.claim_id() == id)
-                || (in_section_body(entry)
-                    && entry.location().unit_index == unit
-                    && !entry.state().is_gone()
-                    && placed(entry, body)
-                        .is_some_and(|(start, end)| start < range.1 && range.0 < end))
-        })
-        .map(|entry| entry.claim_id().clone())
-        .collect()
-}
-
 /// Plans removal of the sentence holding `claim_id` in `body`.
 pub(super) fn plan(
     claims: &[ClaimLedgerEntry],
@@ -172,7 +114,7 @@ pub(super) fn plan(
     }
     let unit = target.location().unit_index;
     let range = placed(target, body).ok_or_else(|| AppError::InvalidInput(CHANGED.into()))?;
-    let removed = overlapping_live(claims, Some(claim_id), unit, range, body);
+    let removed = overlapping_live(claims, TargetMatch::Include(claim_id), unit, range, body);
     let new_body = without_sentence(body, range);
     let removed_text = body.get(range.0..range.1).unwrap_or_default().to_owned();
     Ok(RemovePlan {
@@ -195,7 +137,7 @@ pub(super) fn plan_sentence(
     body: &str,
 ) -> Result<RemovePlan> {
     let range = span_of(body, sentence).ok_or_else(|| AppError::InvalidInput(CHANGED.into()))?;
-    let removed = overlapping_live(claims, None, unit, range, body);
+    let removed = overlapping_live(claims, TargetMatch::Any, unit, range, body);
     let new_body = without_sentence(body, range);
     Ok(RemovePlan {
         unit,
@@ -248,8 +190,6 @@ pub(super) async fn record_in(
     for id in &targets {
         let text_removed = ClaimEvent::TextRemoved {
             text: removal.removed_text.clone(),
-            follows: None,
-            precedes: None,
         };
         append_in(tx, lesson_id, id, machine.clone(), text_removed).await?;
         let removed_event = ClaimEvent::UserAction {

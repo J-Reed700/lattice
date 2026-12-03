@@ -74,7 +74,10 @@ async fn a_completed_job_continues_with_its_saved_work_for_what_is_left() -> Res
     assert_eq!(child.progress_total, 1);
     assert_eq!(child.progress_current, 0);
     assert_eq!(child.subject_id.as_deref(), Some("course"));
-    assert_eq!(child.staged_result, Some(json!({"draft": "saved"})));
+    assert_eq!(
+        child.staged_result.as_option(),
+        Some(&json!({"draft": "saved"}))
+    );
     assert_eq!(
         store.checkpoint(&next.id, "step").await?,
         Some(json!({"done": 1}))

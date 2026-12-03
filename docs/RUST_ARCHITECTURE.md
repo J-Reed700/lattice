@@ -164,9 +164,13 @@ kind's jobs left running by the last process (requeue or mark interrupted, per
 kind), then delivers saved pending work. Submission is idempotent on the
 operation ID; a reused ID with a different payload hash is rejected. A kind may
 bound its concurrency and run one job per subject at a time (Learning: one
-preparation per course). Cancellation commits the status before signalling the
-worker's token, and every worker transition is conditional on the job still
-running, so a late result never overwrites it. Temporary outages defer a job
+preparation per course). Direct cancellation (`JobRuntime::cancel`) signals the
+worker's token and blocks dispatch before committing `cancelled` on the urgent
+write lane; transactional cancellation (`JobStore::cancel_in` or `reset_in` +
+`JobRuntime::cancelled`) commits `cancelled` atomically with the caller's own
+writes and then signals any active worker. In both paths every worker
+transition is conditional on the job still running, so a late result never
+overwrites it. Temporary outages defer a job
 with a growing retry delay instead of failing it; a retry is a new attempt
 linked by `retry_of_job_id` that inherits the staged result, activity and
 checkpoints. Each transition is published to the renderer as `jobs://status`.

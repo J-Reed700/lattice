@@ -412,7 +412,11 @@ impl JobRuntime {
             .map(serde_json::Value::to_string)
             .collect();
         saved.sort_unstable();
-        saved.extend(job.staged_result.as_ref().map(serde_json::Value::to_string));
+        saved.extend(
+            job.staged_result
+                .as_option()
+                .map(serde_json::Value::to_string),
+        );
         let mut digest = Sha256::new();
         for item in &saved {
             digest.update(item.as_bytes());

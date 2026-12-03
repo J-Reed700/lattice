@@ -535,8 +535,17 @@ mod tests {
             (PARTS, KnowledgeVerdict::NeedsSource),
         ];
         for (statement, verdict) in cases {
-            let outcome = judged(knowledge.check_knowledge(statement, None).await);
-            assert_eq!(outcome.samples.len(), KNOWLEDGE_SAMPLES as usize);
+            let outcome = judged(
+                knowledge
+                    .check_knowledge(statement, None, KnowledgeStopRule::Unanimity)
+                    .await,
+            );
+            let expected_samples = if verdict == KnowledgeVerdict::NeedsSource {
+                1
+            } else {
+                KNOWLEDGE_SAMPLES as usize
+            };
+            assert_eq!(outcome.samples.len(), expected_samples);
             assert!(
                 outcome
                     .samples
@@ -546,7 +555,7 @@ mod tests {
             );
         }
         let with_case = knowledge
-            .check_knowledge(COMMON, Some("A worked case."))
+            .check_knowledge(COMMON, Some("A worked case."), KnowledgeStopRule::Unanimity)
             .await;
         assert!(judged(with_case).is_common());
     }
@@ -636,7 +645,7 @@ mod tests {
     async fn prompt_snapshot_knowledge() {
         let model = ScriptedModel::judging(truth());
         let outcome = checker(&model, CheckPolicy::Knowledge)
-            .check_knowledge(COMMON, Some("A worked case."))
+            .check_knowledge(COMMON, Some("A worked case."), KnowledgeStopRule::Unanimity)
             .await;
         assert!(judged(outcome).is_common());
         assert_snapshot::<Knowledge>(&model, "knowledge");

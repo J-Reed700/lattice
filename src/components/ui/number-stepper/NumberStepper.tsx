@@ -2,6 +2,8 @@ import { forwardRef, useId, useState } from 'react';
 
 import { Minus, Plus } from 'lucide-react';
 
+import { FieldError, FieldHelper, FieldLabel } from '@/components/ui/field/FieldMessage';
+import { clampNumber } from '@/components/ui/field/numberUtils';
 import { cn } from '@/lib/utils';
 
 /**
@@ -49,13 +51,6 @@ function stepPrecision(step: number): number {
     return decimals + Number(exp);
   }
   return (str.split('.')[1] ?? '').length;
-}
-
-function clampNumber(n: number, min?: number, max?: number): number {
-  let clamped = n;
-  if (min !== undefined && clamped < min) clamped = min;
-  if (max !== undefined && clamped > max) clamped = max;
-  return Object.is(clamped, -0) ? 0 : clamped;
 }
 
 function roundToStep(n: number, step: number): number {
@@ -201,14 +196,7 @@ const NumberStepper = forwardRef<HTMLInputElement, NumberStepperProps>(
 
     return (
       <div className={cn('inline-flex flex-col', className)}>
-        {label && (
-          <label
-            htmlFor={inputId}
-            className="mb-1.5 block text-xs font-medium text-text-secondary"
-          >
-            {label}
-          </label>
-        )}
+        {label && <FieldLabel htmlFor={inputId}>{label}</FieldLabel>}
 
         <div
           className={cn(
@@ -289,16 +277,12 @@ const NumberStepper = forwardRef<HTMLInputElement, NumberStepperProps>(
           </button>
         </div>
 
-        {error && (
-          <p id={errorId} role="alert" className="mt-1.5 text-xs text-danger-fg">
-            {error}
-          </p>
-        )}
+        {error && <FieldError id={errorId}>{error}</FieldError>}
 
         {helperText && !error && (
-          <p id={helperId} className="mt-1.5 text-xs text-text-secondary">
+          <FieldHelper id={helperId} className="mt-1.5">
             {helperText}
-          </p>
+          </FieldHelper>
         )}
       </div>
     );

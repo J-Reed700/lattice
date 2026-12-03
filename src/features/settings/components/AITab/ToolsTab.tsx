@@ -495,9 +495,7 @@ export function ToolsTab() {
                       integer
                       value={tool.defaultMaxResults}
                       onDraftChange={(next) => updateCustomTool(index, 'defaultMaxResults', next)}
-                      onCommit={(next) =>
-                        updateCustomTool(index, 'defaultMaxResults', Math.max(1, Math.round(next)))
-                      }
+                      onCommit={(next) => updateCustomTool(index, 'defaultMaxResults', next)}
                     />
                   </Field>
                 </div>

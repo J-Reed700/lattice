@@ -1410,7 +1410,8 @@ fn an_order_reads_with_the_fields_beside_it() {
 #[test]
 fn an_empty_cite_some_is_unanswered_when_things_are_shown() {
     with_showing(2, 0, |showing| {
-        let told = "cites names none of the things shown: name at least one.";
+        let told =
+            "cites names none of the things shown: name at least one. Use shown handles such as s1.";
         for text in [r#"{"cites":[]}"#, r#"{"cites":["s9"]}"#] {
             assert_eq!(
                 <Whole<Backed> as Single>::read(&written(text, Ended::Complete), showing),
@@ -2773,5 +2774,319 @@ fn empty_change_and_cite_constrain_to_empty_arrays_under_counts_only() {
             let schema = schema_of::<Whole<Rich>>(showing, held);
             assert_dialect(&schema);
         }
+    });
+}
+
+#[derive(Debug, PartialEq)]
+struct NestedGroup {
+    cites: Vec<Picked<Sheet>>,
+    fallback_used: bool,
+}
+
+#[derive(Debug, PartialEq)]
+struct NestedItem {
+    inner: NestedGroup,
+}
+
+#[derive(Debug, PartialEq)]
+struct NestedRoot {
+    nested: Vec<NestedItem>,
+}
+
+impl Authored for NestedGroup {
+    fn form() -> Form {
+        Form::new().cite_some::<Sheet>("cites")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        let cites = fields.cite::<Sheet>("cites");
+        let extra = fields.cite::<Sheet>("extra");
+        let recovered = cites.is_empty() && !extra.is_empty();
+        let cites = fields.require_some("cites", cites, extra)?;
+        Some(Self {
+            cites,
+            fallback_used: recovered,
+        })
+    }
+}
+
+impl Authored for NestedItem {
+    fn form() -> Form {
+        Form::new().group::<NestedGroup>("inner")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        Some(Self {
+            inner: fields.group("inner")?,
+        })
+    }
+}
+
+impl Authored for NestedRoot {
+    fn form() -> Form {
+        Form::new().list::<NestedItem>("nested")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        Some(Self {
+            nested: fields.list("nested")?,
+        })
+    }
+}
+
+#[test]
+fn nested_cite_some_and_require_some_report_path_and_recover() {
+    with_showing(2, 0, |showing| {
+        let empty = r#"{"nested":[{"inner":{"cites":[]}}]}"#;
+        let Settled::Unanswered(Why::Refused(msg)) =
+            <Whole<NestedRoot> as Single>::read(&written(empty, Ended::Complete), showing)
+        else {
+            panic!("expected Why::Refused");
+        };
+        assert!(
+            msg.contains(
+                "nested[0].inner.cites names none of the things shown: name at least one."
+            ),
+            "{msg}"
+        );
+        assert!(msg.contains("Use shown handles such as s1."), "{msg}");
+
+        let recovered = r#"{"nested":[{"inner":{"cites":[],"extra":["s2","s2","s1"]}}]}"#;
+        let Settled::Answered(root) =
+            <Whole<NestedRoot> as Single>::read(&written(recovered, Ended::Complete), showing)
+        else {
+            panic!("expected fallback recovery");
+        };
+        assert!(root.nested[0].inner.fallback_used);
+        assert_eq!(
+            root.nested[0]
+                .inner
+                .cites
+                .iter()
+                .map(|c| c.handle.written())
+                .collect::<Vec<_>>(),
+            vec!["s2", "s1"]
+        );
+    });
+}
+
+#[derive(Debug, PartialEq)]
+struct MultiCheckItem {
+    verdict: Verdict,
+    sheet: Picked<Sheet>,
+    count: u32,
+}
+
+impl Authored for MultiCheckItem {
+    fn form() -> Form {
+        Form::new()
+            .word::<Verdict>("verdict")
+            .point::<Sheet>("sheet")
+            .number("count")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        let verdict = fields.word("verdict");
+        let sheet = fields.point::<Sheet>("sheet");
+        let count = fields.number("count");
+        Some(Self {
+            verdict: verdict?,
+            sheet: sheet?,
+            count: count?,
+        })
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct MultiCheckRoot {
+    items: Vec<MultiCheckItem>,
+    ordered: Vec<Picked<Sheet>>,
+}
+
+impl Authored for MultiCheckRoot {
+    fn form() -> Form {
+        Form::new()
+            .list::<MultiCheckItem>("items")
+            .order::<Sheet>("ordered")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        let items = fields.list::<MultiCheckItem>("items");
+        let ordered = fields.order::<Sheet>("ordered");
+        Some(Self {
+            items: items?,
+            ordered: ordered?,
+        })
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct OwnNote {
+    opt: Picked<Opt>,
+    note: String,
+}
+
+impl Authored for OwnNote {
+    fn form() -> Form {
+        Form::new().own::<Opt>("opt").text("note")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        let opt = fields.own::<Opt>("opt");
+        let note = fields.text("note");
+        Some(Self {
+            opt: opt?,
+            note: note?,
+        })
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct OwnVerdict {
+    verdict: Verdict,
+}
+
+impl Authored for OwnVerdict {
+    fn form() -> Form {
+        Form::new().word::<Verdict>("verdict")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        Some(Self {
+            verdict: fields.word("verdict")?,
+        })
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct EachOwnItem {
+    owns: Vec<(Picked<Opt>, OwnVerdict)>,
+}
+
+impl Authored for EachOwnItem {
+    fn form() -> Form {
+        Form::new().each_own::<Opt, OwnVerdict>("owns")
+    }
+
+    fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
+        Some(Self {
+            owns: fields.each_own::<Opt, OwnVerdict>("owns")?,
+        })
+    }
+}
+
+#[test]
+fn fields_and_shape_diagnose_accumulate_multiple_errors_across_lists_orders_and_own_handles() {
+    with_showing(2, 2, |showing| {
+        let bad_reply = json!({
+            "items": [
+                {"verdict": "maybe", "sheet": "s9", "count": -1},
+                {"verdict": "yes", "sheet": "s1", "count": "NaN"}
+            ],
+            "ordered": ["s1", "s1"]
+        })
+        .to_string();
+        let diagnostics = <Whole<MultiCheckRoot> as Single>::diagnose(
+            &written(&bad_reply, Ended::Complete),
+            showing,
+        );
+        let formatted: Vec<String> = diagnostics.iter().map(super::FieldError::format).collect();
+        for expected in [
+            "items[0].verdict: value \"maybe\" is not an allowed word",
+            "items[0].sheet: handle \"s9\" is not shown",
+            "items[0].count: expected a non-negative integer, got -1",
+            "items[1].count: expected a non-negative integer, got \"NaN\"",
+            "ordered[1]: duplicate handle s1",
+            "ordered: missing shown handle s2",
+        ] {
+            assert!(
+                formatted.iter().any(|line| line.contains(expected)),
+                "missing '{expected}' in {formatted:?}"
+            );
+        }
+
+        let bad_own_reply = json!({
+            "entries": [
+                {"of": "s1", "opt": "o9", "note": 42},
+                {"of": "s2", "opt": "o8", "note": "ok"}
+            ]
+        })
+        .to_string();
+        let own_diagnostics = <Each<Sheet, OwnNote> as PerItem>::diagnose(
+            &written(&bad_own_reply, Ended::Complete),
+            showing,
+        );
+        let own_formatted: Vec<String> = own_diagnostics
+            .iter()
+            .map(super::FieldError::format)
+            .collect();
+        for expected in [
+            "entries[0].opt: handle \"o9\" does not belong to s1",
+            "entries[0].note: expected \"string\", got integer",
+            "entries[1].opt: handle \"o8\" does not belong to s2",
+        ] {
+            assert!(
+                own_formatted.iter().any(|line| line.contains(expected)),
+                "missing '{expected}' in {own_formatted:?}"
+            );
+        }
+
+        // Cross-item own-handle check: s1 has [o1, o2], s2 has only [o1], so "o2" is invalid for s2.
+        let mut asymmetric_scope = Scope::for_question();
+        let mut asymmetric = asymmetric_scope.request();
+        let sheets = vec![Sheet(0), Sheet(1)];
+        let shown_sheets = asymmetric.show(&sheets).unwrap();
+        let mut sheet_handles = shown_sheets.iter().map(|(handle, _)| handle);
+        let first_sheet = sheet_handles.next().unwrap();
+        let second_sheet = sheet_handles.next().unwrap();
+        asymmetric.under(first_sheet, &[Opt(0), Opt(1)]).unwrap();
+        asymmetric.under(second_sheet, &[Opt(0)]).unwrap();
+        let cross_item_reply = json!({
+            "entries": [
+                {"of": "s2", "opt": "o2", "note": "ok"}
+            ]
+        })
+        .to_string();
+        let cross_diagnostics = <Each<Sheet, OwnNote> as PerItem>::diagnose(
+            &written(&cross_item_reply, Ended::Complete),
+            &asymmetric,
+        );
+        let cross_formatted: Vec<String> = cross_diagnostics
+            .iter()
+            .map(super::FieldError::format)
+            .collect();
+        assert!(
+            cross_formatted.iter().any(|line| {
+                line.contains("entries[0].opt: handle \"o2\" does not belong to s2 (valid: o1)")
+            }),
+            "{cross_formatted:?}"
+        );
+
+        let empty_owns_reply = json!({
+            "entries": [
+                {"of": "s1", "owns": []}
+            ]
+        })
+        .to_string();
+        let missing_own_diagnostics = <Each<Sheet, EachOwnItem> as PerItem>::diagnose(
+            &written(&empty_owns_reply, Ended::Complete),
+            showing,
+        );
+        let missing_formatted: Vec<String> = missing_own_diagnostics
+            .iter()
+            .map(super::FieldError::format)
+            .collect();
+        assert!(
+            missing_formatted
+                .iter()
+                .any(|line| line.contains("entries[0].owns: missing entry for own handle o1")),
+            "{missing_formatted:?}"
+        );
+        assert!(
+            missing_formatted
+                .iter()
+                .any(|line| line.contains("entries[0].owns: missing entry for own handle o2")),
+            "{missing_formatted:?}"
+        );
     });
 }

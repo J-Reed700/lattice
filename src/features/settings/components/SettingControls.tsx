@@ -1,11 +1,12 @@
 /**
- * Shared minimalist Settings control wrappers built on Wave 1 `@/components/ui`
- * primitives (`Select`, `Slider`, `NumberStepper`).
+ * Shared minimalist Settings control wrappers built on `@/components/ui`
+ * primitives (`Select`, `Slider`, `NumberStepper`, `Input`).
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import {
+  Input,
   NumberStepper,
   Select,
   SelectContent,
@@ -13,6 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
   Slider,
+  type NumberStepperSize,
 } from '@/components/ui';
 import { cn } from '@/lib/utils';
 
@@ -80,16 +82,45 @@ export function SettingsSelect({
   );
 }
 
-export interface SettingsNumberFieldProps {
-  id?: string;
-  value: number;
+export interface NumericSettingSpec {
   min?: number;
   max?: number;
   step?: number;
   integer?: boolean;
+  decimals?: number;
+}
+
+export function normalizeNumericSetting(
+  raw: number,
+  { min, max, step, integer, decimals }: NumericSettingSpec,
+): number {
+  let next = raw;
+  if (min !== undefined && next < min) next = min;
+  if (max !== undefined && next > max) next = max;
+  const isInteger = integer ?? (step !== undefined && step >= 1);
+  if (isInteger) {
+    next = Math.round(next);
+  } else if (decimals !== undefined) {
+    next = Number(next.toFixed(decimals));
+  }
+  return Object.is(next, -0) ? 0 : next;
+}
+
+function resolveTypedNumber(raw: string | null, fallback: number): number {
+  if (raw === null) return fallback;
+  const trimmed = raw.trim();
+  if (trimmed === '') return fallback;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+export interface SettingsNumberFieldProps extends NumericSettingSpec {
+  id?: string;
+  value: number;
   disabled?: boolean;
   prefix?: string;
   suffix?: string;
+  size?: NumberStepperSize;
   'aria-label'?: string;
   className?: string;
   inputClassName?: string;
@@ -97,14 +128,6 @@ export interface SettingsNumberFieldProps {
   onDraftChange?: (value: number) => void;
   /** Called once when the user commits (blur, Enter, step button, or arrow key). */
   onCommit: (value: number) => void;
-}
-
-function normalizeCommit(raw: number, min?: number, max?: number, integer?: boolean): number {
-  let next = raw;
-  if (min !== undefined && next < min) next = min;
-  if (max !== undefined && next > max) next = max;
-  if (integer) next = Math.round(next);
-  return Object.is(next, -0) ? 0 : next;
 }
 
 /**
@@ -118,16 +141,20 @@ export function SettingsNumberField({
   min,
   max,
   step = 1,
-  integer = false,
+  integer,
+  decimals,
   disabled = false,
   prefix,
   suffix,
+  size = 'md',
   'aria-label': ariaLabel,
   className,
   inputClassName,
   onDraftChange,
   onCommit,
 }: SettingsNumberFieldProps) {
+  const isInteger = integer ?? step >= 1;
+  const spec: NumericSettingSpec = { min, max, step, integer: isInteger, decimals };
   const latestRef = useRef<number>(value);
   const isTypingRef = useRef(false);
   const dirtyRef = useRef(false);
@@ -138,7 +165,7 @@ export function SettingsNumberField({
   }, [value]);
 
   const commitValue = (candidate: number) => {
-    const normalized = normalizeCommit(candidate, min, max, integer);
+    const normalized = normalizeNumericSetting(candidate, spec);
     latestRef.current = normalized;
     dirtyRef.current = false;
     rawInputRef.current = null;
@@ -187,23 +214,17 @@ export function SettingsNumberField({
       onKeyDown={(event) => {
         if (event.key === 'Enter') {
           isTypingRef.current = false;
-          const parsed = rawInputRef.current !== null && rawInputRef.current.trim() !== ''
-            ? Number(rawInputRef.current.trim())
-            : Number.NaN;
-          commitValue(Number.isFinite(parsed) ? parsed : latestRef.current);
+          commitValue(resolveTypedNumber(rawInputRef.current, latestRef.current));
         }
       }}
       onBlur={() => {
         isTypingRef.current = false;
         if (dirtyRef.current || rawInputRef.current !== null) {
-          const parsed = rawInputRef.current !== null && rawInputRef.current.trim() !== ''
-            ? Number(rawInputRef.current.trim())
-            : Number.NaN;
-          commitValue(Number.isFinite(parsed) ? parsed : latestRef.current);
+          commitValue(resolveTypedNumber(rawInputRef.current, latestRef.current));
         } else {
           // Even an untouched blur notifies callers that rely on blur-to-settle
           // (callers compare against stored values to avoid no-op writes).
-          onCommit(normalizeCommit(latestRef.current, min, max, integer));
+          onCommit(normalizeNumericSetting(latestRef.current, spec));
         }
       }}
     >
@@ -213,13 +234,14 @@ export function SettingsNumberField({
         min={min}
         max={max}
         step={step}
+        size={size}
         disabled={disabled}
         prefix={prefix}
         suffix={suffix}
         aria-label={ariaLabel}
         inputClassName={inputClassName}
         onValueChange={(next) => {
-          const normalized = integer ? Math.round(next) : next;
+          const normalized = normalizeNumericSetting(next, spec);
           latestRef.current = normalized;
           onDraftChange?.(normalized);
           if (!isTypingRef.current) {
@@ -233,16 +255,104 @@ export function SettingsNumberField({
   );
 }
 
-export interface RangeStepperControlProps {
+export interface SettingsNullableNumberFieldProps extends NumericSettingSpec {
+  id?: string;
+  value: number | null;
+  disabled?: boolean;
+  placeholder?: string;
+  'aria-label'?: string;
+  className?: string;
+  /** True while the parent has unlocked an empty field before the first keystroke. */
+  pendingEmpty?: boolean;
+  onDraftChange?: (value: number | null) => void;
+  onCommit: (value: number | null) => void;
+}
+
+/**
+ * Numeric Settings input that allows `null` (blank = "use automatic / model default"),
+ * normalizing committed values through {@link normalizeNumericSetting}.
+ */
+export function SettingsNullableNumberField({
+  id,
+  value,
+  min,
+  max,
+  step = 1,
+  integer = true,
+  decimals,
+  disabled = false,
+  placeholder,
+  'aria-label': ariaLabel,
+  className,
+  pendingEmpty = false,
+  onDraftChange,
+  onCommit,
+}: SettingsNullableNumberFieldProps) {
+  const [entry, setEntry] = useState<string | null>(null);
+  const spec: NumericSettingSpec = { min, max, step, integer, decimals };
+
+  const commit = () => {
+    const raw = entry ?? (pendingEmpty || value === null ? '' : String(value));
+    setEntry(null);
+    const trimmed = raw.trim();
+    if (trimmed === '') {
+      onCommit(null);
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      onCommit(value);
+      return;
+    }
+    const normalized = normalizeNumericSetting(parsed, spec);
+    onDraftChange?.(normalized);
+    onCommit(normalized);
+  };
+
+  const displayed = entry ?? (value === null ? '' : String(value));
+
+  return (
+    <Input
+      id={id}
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      disabled={disabled}
+      placeholder={placeholder}
+      aria-label={ariaLabel}
+      value={displayed}
+      onChange={(event) => {
+        const raw = event.target.value;
+        setEntry(raw);
+        if (!onDraftChange) return;
+        const trimmed = raw.trim();
+        if (trimmed === '') {
+          onDraftChange(null);
+          return;
+        }
+        const parsed = Number(trimmed);
+        if (Number.isFinite(parsed)) {
+          onDraftChange(integer ? Math.round(parsed) : parsed);
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') commit();
+      }}
+      onBlur={commit}
+      className={cn('text-right tabular-nums', className)}
+    />
+  );
+}
+
+export interface RangeStepperControlProps extends NumericSettingSpec {
   id: string;
   label: string;
   value: number;
   min: number;
-  max: number;
   /** Optional slider upper bound when the stepper allows values above the slider track. */
   sliderMax?: number;
   step: number;
-  integer?: boolean;
   disabled?: boolean;
   suffix?: string;
   minLabel?: string;
@@ -265,7 +375,8 @@ export function RangeStepperControl({
   max,
   sliderMax,
   step,
-  integer = false,
+  integer,
+  decimals,
   disabled = false,
   suffix,
   minLabel,
@@ -274,7 +385,9 @@ export function RangeStepperControl({
   onDraftChange,
   onCommit,
 }: RangeStepperControlProps) {
-  const sliderUpper = sliderMax ?? max;
+  const isInteger = integer ?? step >= 1;
+  const spec: NumericSettingSpec = { min, max, step, integer: isInteger, decimals };
+  const sliderUpper = sliderMax ?? max ?? 1;
   const latestSliderRef = useRef(value);
   const sliderMovedRef = useRef(false);
 
@@ -285,7 +398,7 @@ export function RangeStepperControl({
   const commitSliderIfMoved = () => {
     if (!sliderMovedRef.current) return;
     sliderMovedRef.current = false;
-    onCommit(normalizeCommit(latestSliderRef.current, min, max, integer));
+    onCommit(normalizeNumericSetting(latestSliderRef.current, spec));
   };
 
   return (
@@ -302,7 +415,7 @@ export function RangeStepperControl({
           formatValue={formatValue}
           aria-label={`${label} slider`}
           onValueChange={(next) => {
-            const normalized = integer ? Math.round(next) : next;
+            const normalized = normalizeNumericSetting(next, { min, max: sliderUpper, step, integer: isInteger, decimals });
             latestSliderRef.current = normalized;
             sliderMovedRef.current = true;
             onDraftChange?.(normalized);
@@ -317,9 +430,10 @@ export function RangeStepperControl({
         id={id}
         value={value}
         min={min}
-        max={sliderMax !== undefined ? undefined : max}
+        max={max}
         step={step}
-        integer={integer}
+        integer={isInteger}
+        decimals={decimals}
         disabled={disabled}
         suffix={suffix}
         inputClassName="w-14"

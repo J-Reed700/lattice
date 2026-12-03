@@ -175,8 +175,7 @@ pub async fn acquire(
                 continue;
             }
         };
-        let title = page.output.title.clone().unwrap_or_else(|| url.into());
-        let captured = capture::web_capture(page, url, title);
+        let captured = capture::web_capture(page, url, None);
         if let Err(error) = validate_capture(&captured) {
             tracing::warn!(url, %error, "Skipping invalid captured reference content");
             acquisition_errors.push(format!("{url}: {error}"));
@@ -236,8 +235,7 @@ pub async fn ensure_before_use_sources(
                 )
             })?;
             let page = deps.web.fetch_reference_page(url).await?;
-            let title = page.output.title.clone().unwrap_or_else(|| url.into());
-            Ok::<_, lattice_core::shared::error::AppError>(capture::web_capture(page, url, title))
+            Ok::<_, lattice_core::shared::error::AppError>(capture::web_capture(page, url, None))
         }
         .await;
         let (captured, failure) = match refreshed {

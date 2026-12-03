@@ -23,6 +23,17 @@ pub(super) fn read(text: &str) -> Option<Document> {
         .find_map(|(at, _)| object_at(text, at))
 }
 
+/// The first JSON object in `text` as a [`Value::Object`], including any
+/// closed items of an open list if the reply was cut off. `None` when no JSON
+/// object begins in `text`.
+pub(in crate::application::services::model_contract) fn read_value(text: &str) -> Option<Value> {
+    let mut document = read(text)?;
+    if let Some((key, items)) = document.open_list.take() {
+        document.fields.entry(key).or_insert(Value::Array(items));
+    }
+    Some(Value::Object(document.fields))
+}
+
 /// Where a value ends.
 enum End {
     /// The value closed; the offset is one past its last byte.

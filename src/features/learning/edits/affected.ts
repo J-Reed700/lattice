@@ -8,8 +8,17 @@ import {
   learningProgramKey,
   learningQuizOverviewKey,
 } from '@/features/learning/api/learningQueryKeys';
+import type { EditActionName } from '@/lib/bindings';
 import { registerAffected } from '@/shared/edits/affected';
 import { registerActionLabel } from '@/shared/edits/origins';
+
+const LEARNING_ACTION_LABELS: Record<EditActionName, string> = {
+  'claim.edit': 'Edited in the claim review',
+  'claim.remove': 'Removed in the claim review',
+  'claim.put_back': 'Put back in the claim review',
+  'claim.restore': 'Original restored in the claim review',
+  'claim.remove_sentence': 'Sentence removed from a teaching note',
+};
 
 let registered = false;
 
@@ -54,9 +63,7 @@ export function registerLearningAffected(): void {
     await client.invalidateQueries({ queryKey: ['study'] });
   });
 
-  registerActionLabel('claim.edit', 'Edited in the claim review');
-  registerActionLabel('claim.remove', 'Removed in the claim review');
-  registerActionLabel('claim.put_back', 'Put back in the claim review');
-  registerActionLabel('claim.restore', 'Original restored in the claim review');
-  registerActionLabel('teaching.remove_sentence', 'Sentence removed from a teaching note');
+  for (const [name, label] of Object.entries(LEARNING_ACTION_LABELS)) {
+    registerActionLabel(name, label);
+  }
 }

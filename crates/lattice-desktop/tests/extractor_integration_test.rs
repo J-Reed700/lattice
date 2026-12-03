@@ -4,6 +4,9 @@
 
 use lattice::features::indexing::content_extraction_adapter::ContentExtractionAdapter;
 use lattice::features::indexing::engine::extraction::ContentExtractor;
+use lattice::infrastructure::services::memory_admission::{
+    check_indexing_admission, MemoryOperation, HEADROOM_DIVISOR, INDEXING_MEMORY_MULTIPLIER,
+};
 use lattice_core::application::ports::content_extraction_port::ContentExtractionPort;
 use lattice_core::shared::error::AppError;
 use std::path::Path;
@@ -32,7 +35,7 @@ async fn empty_files_are_valid_content_with_zero_counts() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("empty.txt");
     std::fs::write(&path, b"").unwrap();
-    let extracted = ContentExtractor::with_max_size(0)
+    let extracted = ContentExtractor::new()
         .extract_from_file(&path)
         .await
         .unwrap();
@@ -57,13 +60,19 @@ async fn markdown_aliases_and_case_keep_their_mime_type() {
 }
 
 #[tokio::test]
-async fn file_size_limit_is_inclusive_and_counts_bytes_not_characters() {
+async fn memory_admission_limit_is_inclusive_and_counts_bytes_not_characters() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("boundary.txt");
+    // 8 bytes = 2 UTF-8 chars; headroom 8 * INDEXING_MEMORY_MULTIPLIER requires available = 8 * multiplier * HEADROOM_DIVISOR.
+    let available = Some(8 * INDEXING_MEMORY_MULTIPLIER * HEADROOM_DIVISOR);
     std::fs::write(&path, "🦀🦀").unwrap();
-    let extractor = ContentExtractor::with_max_size(8);
+    let size_ok = std::fs::metadata(&path).unwrap().len();
+    assert_eq!(size_ok, 8);
+    assert!(check_indexing_admission(&path, size_ok, available)
+        .into_result(MemoryOperation::Index, &path, size_ok)
+        .is_ok());
     assert_eq!(
-        extractor
+        ContentExtractor::new()
             .extract_from_file(&path)
             .await
             .unwrap()
@@ -71,17 +80,19 @@ async fn file_size_limit_is_inclusive_and_counts_bytes_not_characters() {
             .char_count,
         2
     );
+
     std::fs::write(&path, "🦀🦀x").unwrap();
+    let size_over = std::fs::metadata(&path).unwrap().len();
+    assert_eq!(size_over, 9);
+    let refused = check_indexing_admission(&path, size_over, available).into_result(
+        MemoryOperation::Index,
+        &path,
+        size_over,
+    );
     assert!(matches!(
-        extractor.extract_from_file(&path).await,
-        Err(AppError::FileTooLarge {
-            size_bytes: 9,
-            max_size_bytes: 8,
-            ..
-        })
+        refused,
+        Err(AppError::InsufficientMemory(msg)) if msg.contains("Insufficient available memory")
     ));
-    std::fs::write(&path, "ok").unwrap();
-    assert_eq!(extractor.extract_from_file(&path).await.unwrap().text, "ok");
 }
 
 #[tokio::test]

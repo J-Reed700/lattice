@@ -127,7 +127,7 @@ fn matching_module<'a>(
     matches.next().is_none().then_some(found)
 }
 
-fn project_with_sources(
+pub fn project(
     program: &LearningProgramDto,
     draft: &OutlineDraft,
     sources: &[LearningSourceDto],
@@ -277,22 +277,17 @@ fn project_with_sources(
         }
     }
 
-    for (index, citation) in citations.iter_mut().enumerate() {
-        citation.number = (index + 1) as u32;
+    crate::dto::number_citations(
+        &mut citations,
+        |citation| Some(citation.number),
+        |citation, number| citation.number = number,
+    );
+    for citation in &mut citations {
         let source_text = sources
             .iter()
             .find(|source| source.id == citation.source_id)
-            .or_else(|| {
-                program
-                    .sources
-                    .iter()
-                    .find(|source| source.id == citation.source_id)
-            })
             .map(|source| source.excerpt.as_str());
-        citation.support = lattice_core::application::contracts::replies::SupportDto::verify_quote(
-            source_text,
-            &citation.quote,
-        );
+        citation.support = crate::dto::Cited::new(source_text, &citation.quote).support;
     }
 
     LearningOutlineEvidenceDto {
@@ -301,14 +296,6 @@ fn project_with_sources(
         citations,
         unavailable_count,
     }
-}
-
-pub fn project(
-    program: &LearningProgramDto,
-    saved: &OutlineDraft,
-    sources: &[LearningSourceDto],
-) -> LearningOutlineEvidenceDto {
-    project_with_sources(program, saved, sources)
 }
 
 pub async fn get(
@@ -649,7 +636,7 @@ mod tests {
         for citation in &evidence.citations {
             assert_eq!(
                 citation.support.relation,
-                lattice_core::application::contracts::replies::RelationDto::Quotes
+                lattice_core::application::contracts::replies::Relation::Quotes
             );
             assert_eq!(citation.support.anchors.len(), 1);
             let span = citation.support.anchors[0]
@@ -723,7 +710,7 @@ mod tests {
         assert_eq!(citation.number, 1);
         assert_eq!(
             citation.support.relation,
-            lattice_core::application::contracts::replies::RelationDto::Quotes
+            lattice_core::application::contracts::replies::Relation::Quotes
         );
         let span = citation.support.anchors[0].span.expect("UTF-8 byte span");
         assert_eq!(span.start as usize, prefix.len());

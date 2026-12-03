@@ -214,6 +214,36 @@ pub(crate) async fn complete_checked<T>(
 /// The two-step form continues the request's user message, which a learning
 /// request carries in its task. One that also carries evidence passages,
 /// which the planner selects, is made in one step.
+async fn discard_draft_on(key: &str, error: &AppError) -> Result<()> {
+    // An unusable or oversized answer may stem from a flawed draft, so retry from a fresh draft.
+    if matches!(
+        ErrorClass::of(error),
+        ErrorClass::Unusable | ErrorClass::DoesNotFit
+    ) {
+        lesson_drafts::record_checkpoint(key, Value::Null).await?;
+    }
+    Ok(())
+}
+
+async fn one_step_call<T>(
+    llm: &dyn LLMPort,
+    call: &ContractCall,
+    mut request: GroundedRequest,
+    progress: Option<&OutlineProgress>,
+    native: bool,
+    accept: impl Fn(&str) -> Result<T> + Send + Sync,
+) -> Result<T> {
+    if native {
+        enable_native_thinking(&mut request);
+    }
+    let direct = Learning {
+        call,
+        progress,
+        step: Step::Direct,
+    };
+    answer(llm, call, &direct, request, &accept).await
+}
+
 pub(crate) async fn complete_checked_request<T>(
     llm: &dyn LLMPort,
     call: &ContractCall,
@@ -222,21 +252,19 @@ pub(crate) async fn complete_checked_request<T>(
     reasoning: Option<ReasonFirst<'_>>,
     accept: impl Fn(&str) -> Result<T> + Send + Sync,
 ) -> Result<T> {
-    let one_step = || async {
-        let mut direct_request = request.clone();
-        if should_think_natively(llm, &direct_request, reasoning) {
-            enable_native_thinking(&mut direct_request);
+    let drafted = match reasoning_for(llm, &request, reasoning) {
+        Reasoning::Draft(plan) => {
+            match run_draft(llm, &request, *plan, progress, DraftBy::Call(call)).await? {
+                Some(drafted) => drafted,
+                None => return one_step_call(llm, call, request, progress, false, accept).await,
+            }
         }
-        let direct = Learning {
-            call,
-            progress,
-            step: Step::Direct,
-        };
-        answer(llm, call, &direct, direct_request, &accept).await
-    };
-    let drafted = match drafted(llm, &request, progress, reasoning, DraftBy::Call(call)).await? {
-        Some(drafted) => drafted,
-        None => return one_step().await,
+        Reasoning::Native => {
+            return one_step_call(llm, call, request, progress, true, accept).await
+        }
+        Reasoning::Direct => {
+            return one_step_call(llm, call, request, progress, false, accept).await;
+        }
     };
     lesson_progress::stage(structuring(drafted.subject, drafted.tokens));
     let answering = Learning {
@@ -247,13 +275,7 @@ pub(crate) async fn complete_checked_request<T>(
     let value = match answer(llm, call, &answering, drafted.answer_step, &accept).await {
         Ok(value) => value,
         Err(error) => {
-            // An unusable or oversized answer may stem from a flawed draft, so retry from a fresh draft.
-            if matches!(
-                ErrorClass::of(&error),
-                ErrorClass::Unusable | ErrorClass::DoesNotFit
-            ) {
-                lesson_drafts::record_checkpoint(&drafted.key, Value::Null).await?;
-            }
+            discard_draft_on(&drafted.key, &error).await?;
             return Err(error);
         }
     };
@@ -265,6 +287,13 @@ pub(crate) async fn complete_checked_request<T>(
 enum DraftBy<'a> {
     Call(&'a ContractCall),
     Steps,
+}
+
+/// How `complete_checked_request` or `Asking::send` runs a request.
+enum Reasoning<'a> {
+    Draft(Box<DraftPlan<'a>>),
+    Native,
+    Direct,
 }
 
 /// What a request drafts with, when it is answered in two steps.
@@ -289,34 +318,40 @@ fn enable_native_thinking(request: &mut GroundedRequest) {
     }
 }
 
-/// Whether `request` should skip the two-step prose draft and instead run as
-/// a single structured request with native on-demand thinking enabled.
-fn should_think_natively(
-    llm: &dyn LLMPort,
-    request: &GroundedRequest,
-    reasoning: Option<ReasonFirst<'_>>,
-) -> bool {
-    reasoning.is_some_and(|r| r.kind.reasons_first())
-        && request.evidence().is_empty()
-        && !llm.thinks_before_answering()
-        && llm.supports_native_thinking()
-}
-
-/// The plan to draft `request`, or `None` when it is answered in one step.
-fn draft_plan<'a>(
+/// Decides once whether `request` runs a two-step prose draft, native thinking,
+/// or a direct one-step call.
+fn reasoning_for<'a>(
     llm: &dyn LLMPort,
     request: &GroundedRequest,
     reasoning: Option<ReasonFirst<'a>>,
-) -> Option<DraftPlan<'a>> {
+) -> Reasoning<'a> {
     // A model that thinks before every answer or supports on-demand native
     // thinking reasons first already, and Claude's reasoning-extraction
     // classifier refuses the prose draft as a request for its chain of
     // thought: every draft came back empty, each billed for its whole prompt.
-    let reasoning = reasoning
+    let Some(reasoning) = reasoning
         .filter(|reasoning| reasoning.kind.reasons_first())
         .filter(|_| request.evidence().is_empty())
         .filter(|_| !llm.thinks_before_answering())
-        .filter(|_| !llm.supports_native_thinking())?;
+    else {
+        return Reasoning::Direct;
+    };
+    if llm.supports_native_thinking() {
+        return Reasoning::Native;
+    }
+    match build_draft_plan(llm, request, reasoning) {
+        Some(plan) => Reasoning::Draft(Box::new(plan)),
+        None => Reasoning::Direct,
+    }
+}
+
+/// Builds the draft plan once `reasoning_for` decided a two-step prose draft
+/// applies; returns `None` when the window cannot hold a draft beside Step 2.
+fn build_draft_plan<'a>(
+    llm: &dyn LLMPort,
+    request: &GroundedRequest,
+    reasoning: ReasonFirst<'a>,
+) -> Option<DraftPlan<'a>> {
     let subject = reasoning.subject;
     let paragraph = format!("{TWO_STEPS} {} {DRAFT_CLOSE}", reasoning.brief);
     let draft_request = request.draft_step(&paragraph);
@@ -367,17 +402,14 @@ struct Drafted<'a> {
     reused: bool,
 }
 
-/// The draft of `request`, saved or written now; `None` when the request is answered in one step.
-async fn drafted<'a>(
+/// Executes a planned two-step draft; `None` when the draft does not fit or was empty.
+async fn run_draft<'a>(
     llm: &dyn LLMPort,
     request: &GroundedRequest,
+    plan: DraftPlan<'a>,
     progress: Option<&OutlineProgress>,
-    reasoning: Option<ReasonFirst<'a>>,
     by: DraftBy<'_>,
 ) -> Result<Option<Drafted<'a>>> {
-    let Some(plan) = draft_plan(llm, request, reasoning) else {
-        return Ok(None);
-    };
     let subject = plan.subject;
     let saved = lesson_drafts::checkpoint(&plan.key)
         .await?
@@ -535,24 +567,24 @@ impl Asking<'_> {
 #[async_trait::async_trait]
 impl ask::Transport for Asking<'_> {
     async fn send(&self, llm: &dyn LLMPort, mut request: GroundedRequest) -> Result<ask::Sent> {
-        let Some(drafted) =
-            drafted(llm, &request, self.progress, self.reasoning, DraftBy::Steps).await?
-        else {
-            if should_think_natively(llm, &request, self.reasoning) {
-                enable_native_thinking(&mut request);
+        let drafted = match reasoning_for(llm, &request, self.reasoning) {
+            Reasoning::Draft(plan) => {
+                match run_draft(llm, &request, *plan, self.progress, DraftBy::Steps).await? {
+                    Some(drafted) => drafted,
+                    None => return self.step(llm, request, Step::Direct).await,
+                }
             }
-            return self.step(llm, request, Step::Direct).await;
+            Reasoning::Native => {
+                enable_native_thinking(&mut request);
+                return self.step(llm, request, Step::Direct).await;
+            }
+            Reasoning::Direct => return self.step(llm, request, Step::Direct).await,
         };
         lesson_progress::stage(structuring(drafted.subject, drafted.tokens));
         let sent = match self.step(llm, drafted.answer_step, Step::Answer).await {
             Ok(sent) => sent,
             Err(error) => {
-                if matches!(
-                    ErrorClass::of(&error),
-                    ErrorClass::Unusable | ErrorClass::DoesNotFit
-                ) {
-                    lesson_drafts::record_checkpoint(&drafted.key, Value::Null).await?;
-                }
+                discard_draft_on(&drafted.key, &error).await?;
                 return Err(error);
             }
         };
@@ -568,7 +600,7 @@ impl ask::Transport for Asking<'_> {
     }
 
     async fn unanswered(&self, llm: &dyn LLMPort, request: &GroundedRequest) -> Result<()> {
-        if let Some(plan) = draft_plan(llm, request, self.reasoning) {
+        if let Reasoning::Draft(plan) = reasoning_for(llm, request, self.reasoning) {
             lesson_drafts::record_checkpoint(&plan.key, Value::Null).await?;
         }
         Ok(())

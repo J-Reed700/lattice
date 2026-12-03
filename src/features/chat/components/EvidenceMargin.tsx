@@ -2,11 +2,10 @@ import { useEffect, useMemo, useRef } from 'react';
 
 import { Columns3 } from 'lucide-react';
 
-import { anchoredCardDetails, CitationCard } from '@/features/reading/citations';
+import { CitationCard, citationCardProps } from '@/features/reading/citations';
 import { formatSourceLocation } from '@/shared/sources/passageLocator';
 import type { ClaimVerdict, SourceWithMetadata } from '@/types/conversation';
 import { vaultDocumentIds } from '@/utils/conversationExport';
-import { sanitizeFileName } from '@/utils/sanitize';
 
 
 
@@ -116,10 +115,12 @@ export function EvidenceMargin({
               .filter(Boolean)
               .join(' · ');
             const claims = claimLine(number, claimVerdicts);
-            const passage = (source.excerpt || source.content || '').trim();
             const matchedOcc =
               activeOccurrence?.number === number ? activeOccurrence.occurrence : null;
-            const { relation, excerpts, trail } = anchoredCardDetails(source, matchedOcc);
+            const { title, passage, relation, excerpts, trail } = citationCardProps(
+              source,
+              matchedOcc,
+            );
             return (
               <li key={number}>
                 <button
@@ -136,7 +137,7 @@ export function EvidenceMargin({
                 >
                   <CitationCard
                     number={number}
-                    title={sanitizeFileName(source.fileName)}
+                    title={title}
                     relation={relation}
                     excerpts={excerpts}
                     passage={passage}

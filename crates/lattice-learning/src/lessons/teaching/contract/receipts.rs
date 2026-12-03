@@ -85,12 +85,9 @@ impl Receipts {
         else {
             return;
         };
-        if let Ok(full) = serde_json::from_value::<SavedReceipts>(kept.clone()) {
+        if let Ok(full) = serde_json::from_value::<SavedReceipts>(kept) {
             self.sentences = full.sentences;
             self.find = full.find;
-        } else if let Ok(legacy) = serde_json::from_value::<BTreeMap<String, Vec<String>>>(kept) {
-            self.sentences = legacy;
-            self.find = None;
         }
     }
 

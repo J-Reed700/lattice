@@ -74,13 +74,30 @@ pub fn publisher(signals: &ProvenanceSignals) -> Option<String> {
     .map(str::to_owned)
 }
 
+/// First non-empty trimmed candidate, or `None` when every candidate is blank.
+fn pick_non_empty<'a>(candidates: impl IntoIterator<Item = Option<&'a str>>) -> Option<String> {
+    candidates
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
 /// A fetched reference page as a capture: its text, the publisher its
 /// signals name, and the signals themselves.
 pub fn web_capture(
     page: ReferencePage,
     requested_url: &str,
-    title: String,
+    title_hint: Option<&str>,
 ) -> CapturedLearningSource {
+    let title = pick_non_empty([
+        page.output.title.as_deref(),
+        title_hint,
+        Some(page.output.url.as_str()),
+        Some(requested_url),
+    ])
+    .unwrap_or_else(|| "Web reference".to_owned());
     CapturedLearningSource {
         title,
         publisher: publisher(&page.signals),

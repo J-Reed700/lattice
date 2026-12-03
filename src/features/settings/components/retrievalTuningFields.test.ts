@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { normalizeFieldValue, normalizeTuningPairBounds, TUNING_GROUPS } from './retrievalTuningFields';
+import { normalizeTuningPairBounds, TUNING_GROUPS } from './retrievalTuningFields';
+import { normalizeNumericSetting } from './SettingControls';
 
 const base = {
   docShortlistCandidateMin: 10, docShortlistCandidateMax: 40,
@@ -19,12 +20,12 @@ describe('retrievalTuningFields', () => {
 
   it('rounds whole-number fields without a ceiling, and clamps and keeps two decimals for ratios', () => {
     const whole = { key: 'docShortlistDocMin', label: '', min: 1, step: 1 } as const;
-    const ratio = { key: 'docSupportMultiHitRatioMin', label: '', min: 0, max: 1, step: 0.01 } as const;
-    expect(normalizeFieldValue(whole as never, 300)).toBe(300);
-    expect(normalizeFieldValue(whole as never, 0)).toBe(1);
-    expect(normalizeFieldValue(whole as never, 2.6)).toBe(3);
-    expect(normalizeFieldValue(ratio as never, 0.12345)).toBe(0.12);
-    expect(normalizeFieldValue(ratio as never, -1)).toBe(0);
+    const ratio = { key: 'docSupportMultiHitRatioMin', label: '', min: 0, max: 1, step: 0.01, decimals: 2 } as const;
+    expect(normalizeNumericSetting(300, whole)).toBe(300);
+    expect(normalizeNumericSetting(0, whole)).toBe(1);
+    expect(normalizeNumericSetting(2.6, whole)).toBe(3);
+    expect(normalizeNumericSetting(0.12345, ratio)).toBe(0.12);
+    expect(normalizeNumericSetting(-1, ratio)).toBe(0);
   });
 
   it.each([

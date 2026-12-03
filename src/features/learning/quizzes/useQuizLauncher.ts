@@ -1,13 +1,19 @@
 import { useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
+import { learningPlanKey } from '@/features/learning/api/learningQueryKeys';
+import { useCancelLearningGenerationJob } from '@/features/learning/curriculum/useLearningPlan';
 import {
   EMPTY_PROGRAM_QUIZ_LAUNCHER,
   scopeKey,
   useQuizLauncherStore,
 } from '@/features/learning/quizzes/quizLauncherStore';
 import { usePrepareQuizBank, useStartQuiz } from '@/features/learning/quizzes/useQuizzes';
-import type { LearningQuizMode, LearningQuizStatusDto } from '@/lib/bindings';
+import type {
+  LearningPlanDto,
+  LearningQuizMode,
+  LearningQuizStatusDto,
+} from '@/lib/bindings';
 
 export { scopeKey };
 
@@ -21,6 +27,7 @@ export function useQuizLauncher(programId: string, onOpen: (formId: string) => v
   const client = useQueryClient();
   const start = useStartQuiz();
   const prepare = usePrepareQuizBank();
+  const cancelJob = useCancelLearningGenerationJob();
   const state = useQuizLauncherStore((store) => store.programs[programId] ?? EMPTY_PROGRAM_QUIZ_LAUNCHER);
   const takeOperationId = useQuizLauncherStore((store) => store.takeOperationId);
   const clearOperationId = useQuizLauncherStore((store) => store.clearOperationId);
@@ -75,6 +82,24 @@ export function useQuizLauncher(programId: string, onOpen: (formId: string) => v
   const prepareAll = (statuses: LearningQuizStatusDto[]) =>
     runPrepareAll(programId, statuses, api, client);
 
+  const cancelBank = (status: LearningQuizStatusDto) =>
+    runScope(programId, status, async () => {
+      const jobId = status.preparingJobId;
+      if (!jobId) return;
+      const key = `cancel:${scopeKey(status.scope)}:${jobId}`;
+      const expectedRevision =
+        client.getQueryData<LearningPlanDto>(learningPlanKey(programId))?.programRevision
+        ?? 0;
+      await cancelJob.mutateAsync({
+        operationId: takeOperationId(programId, key),
+        programId,
+        jobId,
+        expectedRevision,
+        jobKind: 'quiz_bank',
+      });
+      clearOperationId(programId, key);
+    });
+
   const retakeOf = (status: LearningQuizStatusDto) => status.latest?.formId ?? status.best?.formId ?? null;
 
   return {
@@ -82,6 +107,7 @@ export function useQuizLauncher(programId: string, onOpen: (formId: string) => v
     startFresh,
     prepareBank,
     prepareAll,
+    cancelBank,
     preparingAll: state.preparingAll,
     retake: (status: LearningQuizStatusDto, mode: LearningQuizMode = 'graded') => begin(status, mode, retakeOf(status)),
     resume: (status: LearningQuizStatusDto) => { if (status.activeFormId) onOpen(status.activeFormId); },

@@ -6,12 +6,8 @@ use std::path::Path;
 use tokio::io::{AsyncReadExt, BufReader};
 
 /// Extract content from CSV or TSV files.
-pub async fn extract_csv_file(
-    path: &Path,
-    mime_type: &str,
-    max_file_size: Option<u64>,
-) -> Result<ExtractedContent> {
-    super::check_file_size(path, max_file_size).await?;
+pub async fn extract_csv_file(path: &Path, mime_type: &str) -> Result<ExtractedContent> {
+    super::check_file_readable(path).await?;
 
     let file = tokio::fs::File::open(path)
         .await
@@ -116,7 +112,7 @@ mod tests {
         let path = temp_file.path().with_extension("csv");
         std::fs::copy(temp_file.path(), &path).unwrap();
 
-        let result = extract_csv_file(&path, "text/csv", None).await;
+        let result = extract_csv_file(&path, "text/csv").await;
 
         assert!(result.is_ok());
         let content = result.unwrap();

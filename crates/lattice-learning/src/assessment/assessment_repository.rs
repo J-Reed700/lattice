@@ -17,15 +17,22 @@ mod submission;
 mod unverified;
 
 pub(crate) use bank::{
-    candidate_review_status_in, content_hash, insert_bank_items_in, quoted_questions_in,
-    set_candidate_review_status_in,
+    candidate_review_status_in, content_hash, insert_bank_items_in, lesson_question_source_ids_in,
+    program_companies_on, quoted_questions_in, set_candidate_review_status_in, CandidateOrigin,
 };
 pub use bank::{BankItem, CandidateReviewStatus};
 pub use contests::{ContestInput, Regrade};
 pub use submission::ItemGrade;
-pub(crate) use unverified::{sync_disputed_questions_in, unverified_question_indices};
+pub(crate) use unverified::sync_disputed_questions_in;
 
 const STALE_EVIDENCE_MS: i64 = 90 * 24 * 60 * 60 * 1000;
+
+pub(crate) struct MissingOutcome {
+    pub module_id: String,
+    pub module_title: String,
+    pub ordinal: i64,
+    pub title: String,
+}
 
 fn invalid(s: impl Into<String>) -> AppError {
     AppError::InvalidInput(s.into())
@@ -456,9 +463,19 @@ impl LearningAssessmentRepository {
         }
         Ok(())
     }
-    /// Module outcomes, one per line of each module's outcome list.
-    pub(crate) async fn ensure_outcomes(tx: &mut WriteTx, program_id: &str) -> Result<()> {
-        for module in sqlx::query("SELECT id,title,outcomes_json FROM learning_modules WHERE program_id=? ORDER BY ordinal").bind(program_id).fetch_all(&mut **tx).await? {
+    /// Missing module outcomes, one per line of each module's outcome list not yet saved.
+    pub(crate) async fn missing_outcomes_in(
+        connection: &mut SqliteConnection,
+        program_id: &str,
+    ) -> Result<Vec<MissingOutcome>> {
+        let mut missing = Vec::new();
+        for module in sqlx::query(
+            "SELECT id,title,outcomes_json FROM learning_modules WHERE program_id=? ORDER BY ordinal",
+        )
+        .bind(program_id)
+        .fetch_all(&mut *connection)
+        .await?
+        {
             let module_id: String = module.get("id");
             let module_title: String = module.get("title");
             let outcomes: Vec<String> = decode(module.get("outcomes_json"))?;
@@ -467,11 +484,40 @@ impl LearningAssessmentRepository {
                 if title.is_empty() {
                     continue;
                 }
-                let existing: Option<String> = sqlx::query_scalar("SELECT id FROM learning_outcome_definitions WHERE program_id=? AND module_id=? AND ordinal=? AND lesson_id IS NULL").bind(program_id).bind(&module_id).bind(ordinal as i64).fetch_optional(&mut **tx).await?;
+                let existing: Option<String> = sqlx::query_scalar(
+                    "SELECT id FROM learning_outcome_definitions WHERE program_id=? AND module_id=? AND ordinal=? AND lesson_id IS NULL",
+                )
+                .bind(program_id)
+                .bind(&module_id)
+                .bind(ordinal as i64)
+                .fetch_optional(&mut *connection)
+                .await?;
                 if existing.is_none() {
-                    sqlx::query("INSERT INTO learning_outcome_definitions(id,program_id,module_id,lesson_id,title,description,ordinal,created_at) VALUES(?,?,?,NULL,?,?,?,?)").bind(uuid::Uuid::new_v4().to_string()).bind(program_id).bind(&module_id).bind(title).bind(format!("Outcome for {module_title}: {title}")).bind(ordinal as i64).bind(now()).execute(&mut **tx).await?;
+                    missing.push(MissingOutcome {
+                        module_id: module_id.clone(),
+                        module_title: module_title.clone(),
+                        ordinal: ordinal as i64,
+                        title: title.to_owned(),
+                    });
                 }
             }
+        }
+        Ok(missing)
+    }
+
+    /// Module outcomes, one per line of each module's outcome list.
+    pub(crate) async fn ensure_outcomes(tx: &mut WriteTx, program_id: &str) -> Result<()> {
+        for item in Self::missing_outcomes_in(tx, program_id).await? {
+            sqlx::query("INSERT INTO learning_outcome_definitions(id,program_id,module_id,lesson_id,title,description,ordinal,created_at) VALUES(?,?,?,NULL,?,?,?,?)")
+                .bind(uuid::Uuid::new_v4().to_string())
+                .bind(program_id)
+                .bind(&item.module_id)
+                .bind(&item.title)
+                .bind(format!("Outcome for {}: {}", item.module_title, item.title))
+                .bind(item.ordinal)
+                .bind(now())
+                .execute(&mut **tx)
+                .await?;
         }
         Ok(())
     }

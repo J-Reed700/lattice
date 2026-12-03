@@ -260,7 +260,10 @@ async fn a_retry_links_a_new_attempt_that_inherits_saved_work() -> Result<()> {
     assert_eq!(child.progress_current, 0);
     assert_eq!(child.progress_message, "Retry queued");
     assert!(child.error_message.is_none());
-    assert_eq!(child.staged_result, Some(json!({"draft": "saved"})));
+    assert_eq!(
+        child.staged_result.as_option(),
+        Some(&json!({"draft": "saved"}))
+    );
     assert_eq!(child.activity, Some(json!({"phase": "a"})));
     assert_eq!(child.requested, json!({"target": "first"}));
     assert_eq!(
@@ -1759,17 +1762,23 @@ async fn summary_reads_omit_staged_results_while_get_and_staged_preserve_them() 
 
     assert_eq!(
         store.get(&id).await?.staged_result,
-        Some(json!({"big": "payload"}))
+        StagedResult::Some(json!({"big": "payload"}))
     );
     assert_eq!(store.staged(&id).await?, Some(json!({"big": "payload"})));
-    assert_eq!(store.get_summary(&id).await?.staged_result, None);
+    assert_eq!(
+        store.get_summary(&id).await?.staged_result,
+        StagedResult::NotLoaded
+    );
     let mut read = db.begin_read().await?;
     assert_eq!(
         JobStore::list_summaries_for_subject_in(&mut read, KIND, "s").await?[0].staged_result,
-        None
+        StagedResult::NotLoaded
     );
     read.commit().await?;
-    assert_eq!(store.live(KIND).await?[0].staged_result, None);
+    assert_eq!(
+        store.live(KIND).await?[0].staged_result,
+        StagedResult::NotLoaded
+    );
 
     handler.release.add_permits(1);
     finished(&runtime, &id).await;
@@ -1948,52 +1957,5 @@ async fn work_exit_wakes_dispatcher_after_registration_drops_without_poll_delay(
 
     runtime.cancel(&job.id).await?;
     finished(&runtime, &job.id).await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn batch_runtime_cancel_helpers_stop_and_recover_all_jobs() -> Result<()> {
-    let runtime = JobRuntime::with_poll_interval(database().await, Duration::from_secs(60));
-    let (handler, mut started) = gate();
-    runtime
-        .register(
-            KIND,
-            handler,
-            JobKindConfig::new(RecoveryPolicy::Requeue).concurrency(4),
-        )
-        .await?;
-
-    let mut ids = Vec::new();
-    for i in 0..3 {
-        let job = runtime
-            .submit(&new_job(KIND, &format!("batch-{i}"), None))
-            .await?;
-        ids.push(job.id);
-    }
-    for _ in 0..3 {
-        next(&mut started).await;
-    }
-
-    runtime.begin_cancel_many(&ids);
-    for id in &ids {
-        finished(&runtime, id).await;
-    }
-    runtime.abort_cancel_many(&ids);
-    for _ in 0..3 {
-        next(&mut started).await;
-    }
-
-    runtime.begin_cancel_many(&ids);
-    for id in &ids {
-        runtime.store().cancel(id).await?;
-    }
-    runtime.finish_cancel_many(&ids).await;
-    for id in &ids {
-        finished(&runtime, id).await;
-        assert_eq!(
-            runtime.store().get_summary(id).await?.status,
-            JobStatus::Cancelled
-        );
-    }
     Ok(())
 }

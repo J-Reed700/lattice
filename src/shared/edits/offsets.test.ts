@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { byteToUtf16, rangeOf, utf16ToByte } from './offsets';
+import { byteToUtf16, rangeOf, utf16Span, utf16ToByte } from './offsets';
 
 describe('offsets', () => {
   const sample = 'aé—𝄞b';
@@ -33,9 +33,13 @@ describe('offsets', () => {
     expect(byteToUtf16(sample, -1)).toBeNull();
   });
 
-  it('resolves rangeOf only when the byte span holds the exact text', () => {
+  it('resolves rangeOf and utf16Span only when the byte span holds the exact text', () => {
     const startByte = utf16ToByte(sample, 2);
     const endByte = utf16ToByte(sample, 5);
+    expect(utf16Span(sample, startByte, endByte)).toEqual({ start: 2, end: 5 });
+    expect(utf16Span(sample, 2, 6)).toBeNull();
+    expect(utf16Span(sample, 6, 3)).toBeNull();
+    expect(utf16Span('', 0, 0)).toEqual({ start: 0, end: 0 });
     expect(rangeOf(sample, { exact: '—𝄞', prefix: null, suffix: null, startByte, endByte })).toEqual([2, 5]);
     expect(rangeOf(sample, { exact: 'wrong', prefix: null, suffix: null, startByte, endByte })).toBeNull();
     expect(rangeOf('aé—XYb', { exact: '—𝄞', prefix: null, suffix: null, startByte, endByte })).toBeNull();

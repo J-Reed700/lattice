@@ -52,12 +52,11 @@ pub(super) async fn lesson_inputs(
         .collect();
     let mut marks = edits.marks(&mut tx.reading(), &refs).await?;
     let lesson_ref = keys::lesson_ref(lesson_id);
-    if let Ok(lesson_marks) = edits
-        .marks(&mut tx.reading(), std::slice::from_ref(&lesson_ref))
-        .await
-    {
-        marks.extend(lesson_marks);
-    }
+    marks.extend(
+        edits
+            .marks(&mut tx.reading(), std::slice::from_ref(&lesson_ref))
+            .await?,
+    );
     tx.commit().await?;
     Ok(LessonInputs {
         title,

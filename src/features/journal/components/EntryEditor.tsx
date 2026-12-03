@@ -9,7 +9,7 @@ import { EntryFromConversation } from '@/features/journal/components/EntryFromCo
 import { EntryHeader } from '@/features/journal/components/EntryHeader';
 import { EntryHighlightsStrip } from '@/features/journal/components/EntryHighlightsStrip';
 import { JournalContextRail } from '@/features/journal/components/JournalContextRail';
-import { JournalFormattingPill, useDomTiptapEditor } from '@/features/journal/components/JournalFormattingPill';
+import { JournalFormattingPill } from '@/features/journal/components/JournalFormattingPill';
 import type { SynthesisScope, WeekCandidateCounts } from '@/features/journal/components/SynthesizePopover';
 import type { JournalEntrySummary } from '@/features/journal/hooks/useJournalEntries';
 import type { JournalSourceSummary } from '@/features/journal/hooks/useJournalSources';
@@ -18,10 +18,13 @@ import { CitationHoverCard, type CitationHover } from '@/features/reading/compon
 import { FilePreviewModal } from '@/features/reading/components/FilePreviewModal';
 import { SourceCitations } from '@/features/reading/components/SourceCitations';
 import { useReaderStore } from '@/features/reading/stores/readerStore';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { cn } from '@/lib/utils';
 import { locatorFromSource } from '@/shared/sources/passageLocator';
 import type { SnapshotMessage, WorkspaceNote } from '@/types/api/dailyNotes';
 import type { SourceWithMetadata } from '@/types/conversation';
+
+import type { Editor } from '@tiptap/react';
 
 import './journal-editor.css';
 
@@ -128,12 +131,8 @@ export function EntryEditor({
   openContextRequest = 0,
 }: EntryEditorProps) {
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
-  const [editorContainer, setEditorContainer] = useState<HTMLDivElement | null>(null);
-  const handleEditorContainerRef = useCallback((node: HTMLDivElement | null) => {
-    editorContainerRef.current = node;
-    setEditorContainer(node);
-  }, []);
-  const tiptapEditor = useDomTiptapEditor(editorContainer, activeNote?.id ?? null);
+  const [tiptapEditor, setTiptapEditor] = useState<Editor | null>(null);
+  const isCompactLayout = useMediaQuery('(max-width: 1023px)');
   const [railOpen, setRailOpen] = useState(readRailOpen);
   const [hover, setHover] = useState<CitationHover | null>(null);
   const [seenOpenRequest, setSeenOpenRequest] = useState(openContextRequest);
@@ -228,13 +227,8 @@ export function EntryEditor({
   }, [activeNote, citationMap, noteSources, openJournalCitation, openReader]);
 
   useEffect(() => {
-    const compact = window.matchMedia('(max-width: 1023px)');
-    const closeForCompactLayout = (event: MediaQueryListEvent) => {
-      if (event.matches) setRailOpen(false);
-    };
-    compact.addEventListener('change', closeForCompactLayout);
-    return () => compact.removeEventListener('change', closeForCompactLayout);
-  }, []);
+    if (isCompactLayout) setRailOpen(false);
+  }, [isCompactLayout]);
 
   const toggleRail = useCallback(() => {
     setRailOpen((open) => {
@@ -347,12 +341,13 @@ export function EntryEditor({
                   }
                 />
                 <div
-                  ref={handleEditorContainerRef}
+                  ref={editorContainerRef}
                   className="journal-editorial-prose mx-auto min-h-[52vh] w-full max-w-[740px] flex-1 px-8 font-serif text-[17px] leading-[1.85] text-text-primary lg:px-14"
                 >
                   <TiptapEditor
                     value={activeNote.content ?? ''}
                     onChange={onUpdateNoteContent}
+                    onEditorReady={setTiptapEditor}
                     ariaLabel="Journal entry"
                     placeholder="A thought, a question, a place to begin…"
                     selectionActions={selectionActions}

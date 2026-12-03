@@ -7,8 +7,8 @@
 use super::classify::{classify, ruling, saved_class, Case, ToSort};
 use super::*;
 use lattice_core::application::services::claim_verification::{
-    ClassJudgment, ConsistencyOutcome, KnowledgeOutcome, KnowledgeSample, KnowledgeVerdict,
-    CONSISTENCY_POLICY, KNOWLEDGE_POLICY,
+    consistency_basis, knowledge_basis, ClassJudgment, ConsistencyOutcome, KnowledgeOutcome,
+    KnowledgeSample, KnowledgeStopRule, KnowledgeVerdict, CONSISTENCY_POLICY,
 };
 use lattice_core::domain::learning::acceptance::KNOWLEDGE_SAMPLES;
 
@@ -196,6 +196,7 @@ pub(super) fn consistency_key(
         "{CONSISTENCY_POLICY}:{}",
         sha256_hex(
             json!({
+                "basis": consistency_basis(),
                 "model": llm.model_name(),
                 "context": llm.max_context_tokens(),
                 "statement": statement,
@@ -241,13 +242,20 @@ pub(super) async fn consistency_of(
     }
 }
 
-/// Where the knowledge judge's three samples on `statement`, asked with
-/// `case`, are saved.
-pub(super) fn knowledge_key(llm: &dyn LLMPort, statement: &str, case: Option<&str>) -> String {
+/// Where the knowledge judge's samples on `statement`, asked with `case` under
+/// `stop_rule`, are saved.
+pub(super) fn knowledge_key(
+    llm: &dyn LLMPort,
+    statement: &str,
+    case: Option<&str>,
+    stop_rule: KnowledgeStopRule,
+) -> String {
     format!(
-        "{KNOWLEDGE_POLICY}:{}",
+        "{}:{}",
+        stop_rule.policy(),
         sha256_hex(
             json!({
+                "basis": knowledge_basis(),
                 "model": llm.model_name(),
                 "context": llm.max_context_tokens(),
                 "statement": statement,
@@ -258,21 +266,22 @@ pub(super) fn knowledge_key(llm: &dyn LLMPort, statement: &str, case: Option<&st
     )
 }
 
-/// The knowledge judge's three samples saved under `key`, when they were asked
-/// before.
+/// The knowledge judge's samples saved under `key`, when asked before.
 pub(super) async fn saved_knowledge(key: &str) -> Result<Option<KnowledgeOutcome>> {
     Ok(crate::lesson_drafts::checkpoint(key)
         .await?
         .and_then(|value| serde_json::from_value::<KnowledgeOutcome>(value).ok()))
 }
 
-/// The knowledge judge's three samples on `statement` and its `case`, asked
-/// for and saved under `key`. `None` when a reply could not be read.
+/// Ask `check_knowledge` under `stop_rule`, hold an active model request for UI
+/// state while awaiting, record only the actual number of samples taken, and
+/// checkpoint `Judged` outcomes under `key`.
 pub(super) async fn knowledge_of(
     llm: &dyn LLMPort,
     key: &str,
     statement: &str,
     case: Option<&str>,
+    stop_rule: KnowledgeStopRule,
 ) -> Result<Option<KnowledgeOutcome>> {
     let checker = ClaimChecker::for_policy(
         llm,
@@ -280,12 +289,17 @@ pub(super) async fn knowledge_of(
         CheckPolicy::Knowledge,
     );
     let judged = {
-        let _model_calls = crate::lesson_progress::model_calls(
-            KNOWLEDGE_SAMPLES,
-            crate::lesson_progress::Term::Reading,
-        );
-        checker.check_knowledge(statement, case).await
+        let _active = crate::lesson_progress::request();
+        checker.check_knowledge(statement, case, stop_rule).await
     };
+    let actual_calls = match &judged {
+        ClassJudgment::Judged(outcome) => {
+            u32::try_from(outcome.samples.len()).unwrap_or(KNOWLEDGE_SAMPLES)
+        }
+        ClassJudgment::Unusable | ClassJudgment::Failed(_) => 1,
+    };
+    let _recorded =
+        crate::lesson_progress::model_calls(actual_calls, crate::lesson_progress::Term::Reading);
     match judged {
         ClassJudgment::Judged(outcome) => {
             crate::lesson_drafts::record_checkpoint(key, serde_json::to_value(&outcome)?).await?;

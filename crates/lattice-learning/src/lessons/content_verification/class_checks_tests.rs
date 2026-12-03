@@ -255,13 +255,13 @@ async fn each_statement_meets_the_check_its_class_names() -> Result<()> {
         .collect();
     assert_eq!(accounted, [COMMON, REASONED, GOOD]);
     assert!(report.issues.is_empty(), "{:?}", report.issues);
-    // The model sorted the three in one call. The Common statement and the
-    // Reasoning one met the knowledge judge's three samples, the Reasoning
-    // one also the consistency judge, and only the Sourced one the strict
-    // check.
+    // The model sorted the three in one call. The Common statement met the
+    // knowledge judge's three samples, the Reasoning one met the consistency
+    // judge plus one veto sample (stopping at its first non-false answer), and
+    // only the Sourced one met the strict check.
     assert_eq!(model.calls("sort"), 1);
     assert_eq!(model.calls("consistency"), 1);
-    assert_eq!(model.calls("knowledge"), 6);
+    assert_eq!(model.calls("knowledge"), 4);
     assert_eq!(model.strict_calls(), 1);
     let common = &report.findings[0];
     assert!(common.evidence.is_empty() && common.supporting_quote.is_none());
@@ -556,11 +556,12 @@ async fn a_rewritten_statement_is_checked_as_its_parent_was_and_the_calls_are_th
         .is_some_and(|body| body.contains(REWRITTEN) && !body.contains(REASONED)));
     assert!(report.issues.is_empty(), "{:?}", report.issues);
     // The first pass sorted; the rewrite did not meet the sort again but the
-    // consistency check and the veto, as the statement it replaced would have.
+    // consistency check and the veto (short-circuiting on its first non-false
+    // sample), as the statement it replaced would have.
     assert_eq!(model.calls("sort"), 1);
     assert_eq!(model.calls("repair"), 1);
     assert_eq!(model.calls("consistency"), 2);
-    assert_eq!(model.calls("knowledge"), 3);
+    assert_eq!(model.calls("knowledge"), 1);
     let ledger = ClaimReviewRepository::new(db.clone())
         .load(&lesson_id)
         .await?;
@@ -574,9 +575,8 @@ async fn a_rewritten_statement_is_checked_as_its_parent_was_and_the_calls_are_th
     );
     // The calls are the sum of the plan's terms along this path: the sort,
     // the statement's consistency call, then the rewrite, its consistency
-    // re-check and the veto's three samples of the part of G a rewrite that
-    // passes uses.
-    assert_eq!(trace.calls, 1 + 1 + (1 + 1 + 3));
+    // re-check and the veto's short-circuited sample.
+    assert_eq!(trace.calls, 1 + 1 + (1 + 1 + 1));
     assert!(trace.only_came_down(), "{:?}", trace.ceilings);
     assert!(
         trace.within_the_ceiling(),
@@ -613,7 +613,7 @@ async fn a_judgment_is_asked_once_and_a_resumed_pass_restores_it() -> Result<()>
             model.calls("consistency"),
             model.calls("knowledge"),
         );
-        assert_eq!(asked, (1, 1, 6));
+        assert_eq!(asked, (1, 1, 4));
         verify_and_repair(
             &model,
             "{}",
@@ -1487,7 +1487,7 @@ async fn a_statement_the_model_calls_internal_that_its_samples_do_not_call_false
     )
     .await?;
 
-    assert_eq!(model.calls("knowledge"), 3);
+    assert_eq!(model.calls("knowledge"), 1);
     let written: Value = serde_json::from_str(&raw)?;
     assert!(
         written["blocks"][0]["body"]

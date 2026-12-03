@@ -11,6 +11,7 @@
 use std::collections::HashSet;
 
 use lattice_core::application::ports::llm_port::RequestSize;
+use lattice_core::application::services::model_contract::shape::compact_schema_for_prompt;
 use lattice_core::shared::error::AppError;
 use serde_json::Value;
 
@@ -236,38 +237,173 @@ pub(crate) enum StructuredOutputFault {
 }
 
 impl StructuredOutputFault {
-    /// Converts a recoverable structured-output fault into the typed
-    /// [`AppError`] callers recover on, leaving [`Self::SchemaRejected`] to the
-    /// backend's refusal path.
-    pub(crate) fn into_error(self, description: String) -> Option<AppError> {
+    /// Converts a structured-output fault into the typed [`AppError`] callers
+    /// and durable runners react to. Every variant maps to [`ErrorClass::Unusable`]
+    /// (`AnswerCutOff`, `ModelAnswerUnusable`, or `ModelRejected`), so
+    /// [`Self::SchemaRejected`] never falls through to a transient error class.
+    pub(crate) fn into_error(self, description: String) -> AppError {
         match self {
-            Self::CutOff => Some(AppError::AnswerCutOff(description)),
-            Self::UnusableOutput => Some(AppError::ModelAnswerUnusable(description)),
-            Self::SchemaRejected => None,
+            Self::CutOff => AppError::AnswerCutOff(description),
+            Self::UnusableOutput => AppError::ModelAnswerUnusable(description),
+            Self::SchemaRejected => AppError::ModelRejected(description),
         }
     }
+}
+
+/// Classifies a server-reported error as a structured-output fault and builds
+/// its typed [`AppError`] with uniform wording across backends.
+pub(crate) fn structured_output_error(
+    kind: &str,
+    message: &str,
+    backend: &str,
+    status: Option<reqwest::StatusCode>,
+) -> Option<AppError> {
+    let fault = classify_structured_output(kind, message)?;
+    let suffix = status.map_or_else(String::new, |status| format!(" (HTTP {status})"));
+    let description = match fault {
+        StructuredOutputFault::CutOff => {
+            format!("{backend} truncated the structured output{suffix}.")
+        }
+        StructuredOutputFault::UnusableOutput => {
+            format!("{backend} did not return valid structured output{suffix}.")
+        }
+        StructuredOutputFault::SchemaRejected => {
+            format!("{backend} rejected the structured output schema{suffix}.")
+        }
+    };
+    Some(fault.into_error(description))
+}
+
+/// Substrings inside a structured-output failure message indicating the
+/// generation ran out of output tokens before closing the JSON value.
+const CUT_OFF_NEEDLES: &[&str] = &[
+    "finish_reason=length",
+    "finish_reason: length",
+    "\"finish_reason\":\"length\"",
+    "\"finish_reason\": \"length\"",
+    "max_tokens",
+    "max_output_tokens",
+    "output budget",
+    "token limit",
+    "token budget",
+    "incomplete",
+    "truncated",
+    "cut off",
+    "unexpected end of json",
+    "eof while parsing",
+];
+
+/// Lowercase prefixes for server-side post-hoc JSON Schema validation failures
+/// where the validator rejected a completed JSON object against `response_format`.
+const POST_HOC_SCHEMA_VALIDATION_PREFIXES: &[&str] = &[
+    "model output failed the json schema",
+    "model output did not satisfy schema",
+    "model output did not satisfy the json schema",
+    "model output failed json schema",
+    "schema validation failed",
+];
+
+/// Additional prefix for a server failure reporting that the model did not
+/// produce valid JSON at all.
+const INVALID_JSON_OUTPUT_PREFIX: &str = "model did not return valid json";
+
+/// Substrings identifying a server's refusal to compile or accept a JSON
+/// schema / grammar (`SchemaRejected`), shared across Anthropic and the
+/// cross-backend structured-output classifier.
+const SCHEMA_REFUSAL_NEEDLES: &[&str] = &[
+    "grammar",
+    "invalid schema",
+    "invalid_json_schema",
+    "invalid json schema",
+    "unsupported schema",
+    "schema is too complex",
+    "schema compilation",
+    "failed to compile schema",
+    "failed to parse schema",
+    "output_config.format",
+    "schemas contains",
+];
+
+/// Whether `message` explains that the provider rejected the response schema or
+/// grammar rather than the model's answer.
+pub(crate) fn is_schema_refusal_message(message: &str) -> bool {
+    let msg_lower = message.to_ascii_lowercase();
+    SCHEMA_REFUSAL_NEEDLES
+        .iter()
+        .any(|needle| msg_lower.contains(needle))
+}
+
+/// Builds the unconstrained prompt instruction asking the model to follow
+/// `schema` in words, compacting oversized enum lists via `lattice-core`'s
+/// canonical [`compact_schema_for_prompt`] helper.
+pub(crate) fn schema_in_words(schema: Option<&Value>) -> String {
+    let schema_text = schema.and_then(|schema| {
+        let mut compact = schema.clone();
+        compact_schema_for_prompt(&mut compact);
+        serde_json::to_string(&compact).ok()
+    });
+    match schema_text {
+        Some(schema_text) => format!(
+            "Respond with a single valid JSON object that matches this JSON Schema (no markdown fences or commentary):\n{schema_text}"
+        ),
+        None => "Respond with a single valid JSON object that matches the requested fields (no markdown fences or commentary).".to_owned(),
+    }
+}
+
+fn matches_model_output_validation_prefix(msg_trimmed: &str, include_invalid_json: bool) -> bool {
+    POST_HOC_SCHEMA_VALIDATION_PREFIXES
+        .iter()
+        .any(|prefix| msg_trimmed.starts_with(prefix))
+        || (include_invalid_json && msg_trimmed.starts_with(INVALID_JSON_OUTPUT_PREFIX))
+}
+
+/// Whether the server's error message is a post-hoc JSON Schema validation
+/// failure (`strata` / OpenAI-compatible validator rejecting the completed
+/// JSON object against `response_format`), which relaxing greedy sampling on
+/// the same grammar is unlikely to cure without dropping `response_format`.
+pub(crate) fn is_post_hoc_schema_validation_failure(message: &str) -> bool {
+    let msg_trimmed = message.trim_start().to_ascii_lowercase();
+    matches_model_output_validation_prefix(&msg_trimmed, false)
 }
 
 /// Classifies a server-reported error as a structured-output fault when its
 /// error `kind` or `message` identifies a structured-output / JSON-schema
 /// generation failure.
 ///
-/// Context-size refusals always return `None` so they stay on the window-size
-/// refusal path. Once a failure is identified as structured-output related,
-/// schema/grammar rejections map to [`StructuredOutputFault::SchemaRejected`],
-/// length/budget cutoffs map to [`StructuredOutputFault::CutOff`], and every
-/// other generation or validation failure defaults to
-/// [`StructuredOutputFault::UnusableOutput`] so new server phrasings do not
-/// fall through to fatal [`AppError::InvalidState`].
+/// Order of checks:
+/// 1. Known model-output validation prefixes are checked first (scanning only
+///    the server prefix before any echoed `{` or `[`) so echoed model JSON
+///    prose containing words like `context`, `grammar`, or `truncated` cannot
+///    hijack classification into a window-size refusal or schema rejection.
+/// 2. Context-size refusals then return `None` so they stay on the window-size
+///    refusal path.
+/// 3. Remaining structured-output failures map schema/grammar refusals to
+///    [`StructuredOutputFault::SchemaRejected`], length/budget cutoffs to
+///    [`StructuredOutputFault::CutOff`], and every other generation or
+///    validation failure to [`StructuredOutputFault::UnusableOutput`].
 pub(crate) fn classify_structured_output(
     kind: &str,
     message: &str,
 ) -> Option<StructuredOutputFault> {
+    let msg_lower = message.to_ascii_lowercase();
+    let msg_trimmed = msg_lower.trim_start();
+
+    if matches_model_output_validation_prefix(msg_trimmed, true) {
+        let prefix_end = msg_trimmed.find(['{', '[']).unwrap_or(msg_trimmed.len());
+        let server_prefix = &msg_trimmed[..prefix_end];
+        if CUT_OFF_NEEDLES
+            .iter()
+            .any(|needle| server_prefix.contains(needle))
+        {
+            return Some(StructuredOutputFault::CutOff);
+        }
+        return Some(StructuredOutputFault::UnusableOutput);
+    }
+
     if is_size_refusal(None, kind, message) {
         return None;
     }
     let kind_lower = kind.to_ascii_lowercase();
-    let msg_lower = message.to_ascii_lowercase();
 
     let kind_is_structured = [
         "structured_output",
@@ -309,43 +445,16 @@ pub(crate) fn classify_structured_output(
     }
 
     let schema_rejected = kind_lower.contains("grammar")
-        || [
-            "grammar",
-            "invalid schema",
-            "invalid_json_schema",
-            "invalid json schema",
-            "unsupported schema",
-            "schema is too complex",
-            "schema compilation",
-            "failed to compile schema",
-            "failed to parse schema",
-            "output_config.format",
-            "schemas contains",
-        ]
-        .iter()
-        .any(|needle| msg_lower.contains(needle));
+        || SCHEMA_REFUSAL_NEEDLES
+            .iter()
+            .any(|needle| msg_lower.contains(needle));
     if schema_rejected {
         return Some(StructuredOutputFault::SchemaRejected);
     }
 
-    let cut_off = [
-        "finish_reason=length",
-        "finish_reason: length",
-        "\"finish_reason\":\"length\"",
-        "\"finish_reason\": \"length\"",
-        "max_tokens",
-        "max_output_tokens",
-        "output budget",
-        "token limit",
-        "token budget",
-        "incomplete",
-        "truncated",
-        "cut off",
-        "unexpected end of json",
-        "eof while parsing",
-    ]
-    .iter()
-    .any(|needle| msg_lower.contains(needle));
+    let cut_off = CUT_OFF_NEEDLES
+        .iter()
+        .any(|needle| msg_lower.contains(needle));
     if cut_off {
         return Some(StructuredOutputFault::CutOff);
     }

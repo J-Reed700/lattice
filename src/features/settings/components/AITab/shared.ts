@@ -2,7 +2,6 @@
  * Shared constants and utilities for AI settings sub-tabs.
  */
 
-import { settingsFieldClass, settingsTextareaClass } from '@/components/ui';
 import type {
   CustomToolSettings as ApiCustomToolSettings,
 } from '@/types/api/settings';
@@ -108,29 +107,11 @@ export const CUSTOM_TOOL_PRESETS: CustomToolPreset[] = [
   },
 ];
 
-// Settings panes share one field look. Re-exported here so the AI sub-tabs
-// don't each reach for the primitive path.
-export const INPUT_CLASS = settingsFieldClass;
-
-export const TEXTAREA_CLASS = settingsTextareaClass;
-
 export {
   NUMBER_FIELD_CLASS,
-  SECONDARY_BUTTON_CLASS,
-  GHOST_BUTTON_CLASS,
-  PRIMARY_BUTTON_CLASS,
   ROW_ACTION_CLASS,
   SWITCH_CLASS,
 } from '../settingsStyles';
-
-export const toFinite = (value: string, fallback: number) => {
-  if (value.trim() === '') return fallback;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-};
-
-export const clamp = (value: number, min: number, max: number) =>
-  Math.min(max, Math.max(min, value));
 
 export const normalizeCustomTool = (tool: ApiCustomToolSettings): ApiCustomToolSettings => {
   const maxResults = Number.isFinite(tool.defaultMaxResults)

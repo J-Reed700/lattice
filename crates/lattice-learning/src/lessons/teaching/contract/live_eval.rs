@@ -4,9 +4,9 @@
 #![allow(clippy::indexing_slicing)]
 
 use super::confirm::{self, Read, Verdicts};
-use super::reading::{Clash, Hit};
+use super::reading::{Clash, Hit, Located};
 use super::sentence::{self, Lesson};
-use super::{parts_of, rule_on_reports, Item, Located, Part};
+use super::{parts_of, rule_on_reports, Item, Part, PlanItemKind};
 use crate::review_findings::{FindingSite, ReviewFinding};
 use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::model_contract::shown::Kind;
@@ -131,11 +131,11 @@ pub async fn live_confirm_planned(llm: &dyn LLMPort, case: &Value) -> Result<Val
         .get("candidate")
         .ok_or_else(|| invalid("Missing candidate in confirm planned case"))?;
     let parts = parts_of(candidate);
-    let kind: &'static str = match case.get("kind").and_then(Value::as_str) {
-        Some("idea") => "idea",
-        Some("term") => "term",
-        Some("action") => "action",
-        Some("contrast") => "contrast",
+    let kind = match case.get("kind").and_then(Value::as_str) {
+        Some("idea") => PlanItemKind::Idea,
+        Some("term") => PlanItemKind::Term,
+        Some("action") => PlanItemKind::Action,
+        Some("contrast") => PlanItemKind::Contrast,
         other => return Err(invalid(format!("Unknown planned item kind {other:?}"))),
     };
     let text = case
@@ -143,7 +143,7 @@ pub async fn live_confirm_planned(llm: &dyn LLMPort, case: &Value) -> Result<Val
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("Missing text in confirm planned case"))?;
     let item = Item {
-        id: format!("{kind}-0"),
+        id: format!("{}-0", kind.as_str()),
         kind,
         text: text.to_owned(),
     };

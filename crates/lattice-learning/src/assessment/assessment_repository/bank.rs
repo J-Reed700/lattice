@@ -5,8 +5,11 @@ use super::{
     candidate_from_row, candidate_outcomes_in, decode, format_name, json,
     LearningAssessmentRepository, StoredCandidate, CANDIDATE_COLUMNS,
 };
+use crate::assessment::item_review::RepeatKey;
 use crate::assessment_engine::{self as engine, LearningBlueprintRequirement, Shortfall};
-use crate::assessment_generation::{AuthoringNeed, BankPass, MaterialPassage, StoredItem};
+use crate::assessment_generation::{
+    AuthoredItem, AuthoringNeed, BankPass, MaterialPassage, StoredItem,
+};
 use crate::bank_writing::bank_steps;
 use crate::dto::{LearningQuizScopeDto, LearningQuizScopeKind};
 use crate::lessons::claim_reviews::repository::waiting_questions_in;
@@ -93,6 +96,136 @@ pub(crate) async fn mark_candidate_reported_in(
     Ok(())
 }
 
+/// Origin of a candidate row in `learning_assessment_candidates`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CandidateOrigin {
+    Lesson,
+    Bank,
+    Migrated,
+}
+
+impl CandidateOrigin {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Lesson => "lesson",
+            Self::Bank => "bank",
+            Self::Migrated => "migrated",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw {
+            "lesson" => Ok(Self::Lesson),
+            "bank" => Ok(Self::Bank),
+            "migrated" => Ok(Self::Migrated),
+            other => Err(AppError::InvalidState(format!(
+                "Unknown candidate origin: {other}"
+            ))),
+        }
+    }
+
+    pub const fn is_lesson_own(self) -> bool {
+        matches!(self, Self::Lesson | Self::Migrated)
+    }
+}
+
+/// Scope for querying a lesson's own candidate questions (`origin IN ('lesson','migrated')`).
+pub(crate) enum LessonQuestionScope<'a> {
+    Program(&'a str),
+    Lesson(&'a str),
+}
+
+/// One of a lesson's own questions in `learning_assessment_candidates`, ordered
+/// by `rowid` with its 0-based `ordinal` within `lesson_id`.
+pub(crate) struct LessonQuestionRow {
+    pub id: String,
+    pub lesson_id: String,
+    pub ordinal: usize,
+    pub review_status: CandidateReviewStatus,
+}
+
+/// Canonical SQL derivation of each lesson's own questions in deterministic
+/// `rowid` order across all assessment/bank readers and claim sync.
+pub(crate) async fn lesson_questions_in(
+    connection: &mut SqliteConnection,
+    scope: LessonQuestionScope<'_>,
+) -> Result<Vec<LessonQuestionRow>> {
+    let rows: Vec<(String, String, String)> = match scope {
+        LessonQuestionScope::Program(program_id) => {
+            sqlx::query_as(
+                "SELECT id, lesson_id, review_status FROM learning_assessment_candidates \
+             WHERE program_id=? AND origin IN ('lesson','migrated') AND lesson_id IS NOT NULL \
+             ORDER BY rowid",
+            )
+            .bind(program_id)
+            .fetch_all(&mut *connection)
+            .await?
+        }
+        LessonQuestionScope::Lesson(lesson_id) => {
+            sqlx::query_as(
+                "SELECT id, lesson_id, review_status FROM learning_assessment_candidates \
+             WHERE lesson_id=? AND origin IN ('lesson','migrated') \
+             ORDER BY rowid",
+            )
+            .bind(lesson_id)
+            .fetch_all(&mut *connection)
+            .await?
+        }
+    };
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    rows.into_iter()
+        .map(|(id, lesson_id, status)| {
+            let ordinal = *seen.entry(lesson_id.clone()).or_insert(0);
+            if let Some(count) = seen.get_mut(&lesson_id) {
+                *count += 1;
+            }
+            Ok(LessonQuestionRow {
+                id,
+                lesson_id,
+                ordinal,
+                review_status: CandidateReviewStatus::parse(&status)?,
+            })
+        })
+        .collect()
+}
+
+/// Source version IDs referenced by `lesson_id`'s blocks and non-dropped own
+/// questions (`origin IN ('lesson','migrated')`).
+pub(crate) async fn lesson_question_source_ids_in(
+    connection: &mut SqliteConnection,
+    lesson_id: &str,
+) -> Result<Vec<String>> {
+    let mut source_ids = Vec::new();
+    for row in sqlx::query(
+        "SELECT source_ids_json FROM learning_blocks WHERE lesson_id=? \
+         UNION ALL \
+         SELECT source_version_ids_json AS source_ids_json \
+         FROM learning_assessment_candidates \
+         WHERE lesson_id=? AND origin IN ('lesson','migrated') AND review_status<>'dropped'",
+    )
+    .bind(lesson_id)
+    .bind(lesson_id)
+    .fetch_all(&mut *connection)
+    .await?
+    {
+        let ids: Vec<String> = decode(row.get("source_ids_json"))?;
+        source_ids.extend(ids);
+    }
+    Ok(source_ids)
+}
+
+/// Resolves ungrounded external company names once for `program_id`.
+pub(crate) async fn program_companies_on(
+    connection: &mut SqliteConnection,
+    program_id: &str,
+) -> Result<Vec<String>> {
+    let program = crate::repository::LearningRepository::get_on(connection, program_id).await?;
+    Ok(crate::lessons::company_framing::ungrounded_companies(
+        &[&program.summary.goal, &program.prior_knowledge],
+        &program.sources,
+    ))
+}
+
 /// An item on its way into the bank.
 #[derive(Debug, Clone)]
 pub struct BankItem {
@@ -105,6 +238,18 @@ pub struct BankItem {
     /// `agreed` for items forms may draw, `dropped` for a lesson question the
     /// bank's checks reject, kept so the lesson's questions keep their places.
     pub review_status: CandidateReviewStatus,
+}
+
+impl From<AuthoredItem> for BankItem {
+    fn from(authored: AuthoredItem) -> Self {
+        Self {
+            item: authored.candidate,
+            source_quote: authored.source_quote,
+            lesson_id: authored.lesson_id,
+            origin: CandidateOrigin::Bank.as_str(),
+            review_status: CandidateReviewStatus::Agreed,
+        }
+    }
 }
 
 /// A stable content token: same format, stem and options, same item.
@@ -156,8 +301,9 @@ pub(crate) async fn insert_bank_items_in(
         .bind(&hash)
         .fetch_optional(&mut **tx)
         .await?;
+        let origin = CandidateOrigin::parse(entry.origin)?;
         if repeated.is_some() {
-            if entry.origin != "lesson" {
+            if !origin.is_lesson_own() {
                 continue;
             }
             hash = sha256_hex(format!("{hash}\0{}", item.id));
@@ -177,7 +323,7 @@ pub(crate) async fn insert_bank_items_in(
             .bind(&hash)
             .bind(now())
             .bind(review_status)
-            .bind(entry.origin)
+            .bind(origin.as_str())
             .bind(&entry.lesson_id)
             .bind(&entry.source_quote)
             .bind(json(&item.left)?)
@@ -273,17 +419,12 @@ impl LearningAssessmentRepository {
         let waiting = waiting_questions_in(connection, program_id).await?;
         let mut held_back = Box::pin(unverified_candidates_in(connection, program_id)).await?;
         if !waiting.is_empty() {
-            let own: Vec<(String, String)> = sqlx::query_as("SELECT id, lesson_id FROM learning_assessment_candidates WHERE program_id=? AND origin IN ('lesson','migrated') AND lesson_id IS NOT NULL ORDER BY rowid")
-                .bind(program_id)
-                .fetch_all(&mut *connection)
-                .await?;
-            let mut seen: HashMap<String, usize> = HashMap::new();
-            for (id, lesson_id) in own {
-                let index = seen.entry(lesson_id.clone()).or_insert(0);
-                if waiting.contains(&(lesson_id, *index)) {
-                    held_back.insert(id);
+            for question in
+                lesson_questions_in(connection, LessonQuestionScope::Program(program_id)).await?
+            {
+                if waiting.contains(&(question.lesson_id, question.ordinal)) {
+                    held_back.insert(question.id);
                 }
-                *index += 1;
             }
         }
         rows.iter()
@@ -350,7 +491,7 @@ impl LearningAssessmentRepository {
         program_id: &str,
         lesson_id: &str,
     ) -> Result<Vec<StoredItem>> {
-        let rows = sqlx::query(sqlx::AssertSqlSafe(format!("SELECT {CANDIDATE_COLUMNS} FROM learning_assessment_candidates c JOIN learning_assessment_answer_keys k ON k.candidate_id=c.id WHERE c.program_id=? AND c.lesson_id=? AND c.origin='lesson' AND c.review_status='agreed' ORDER BY c.id")))
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!("SELECT {CANDIDATE_COLUMNS} FROM learning_assessment_candidates c JOIN learning_assessment_answer_keys k ON k.candidate_id=c.id WHERE c.program_id=? AND c.lesson_id=? AND c.origin IN ('lesson','migrated') AND c.review_status='agreed' ORDER BY c.id")))
             .bind(program_id)
             .bind(lesson_id)
             .fetch_all(&mut *connection)
@@ -358,14 +499,11 @@ impl LearningAssessmentRepository {
         let waiting = waiting_questions_in(connection, program_id).await?;
         let mut held_back = Box::pin(unverified_candidates_in(connection, program_id)).await?;
         if !waiting.is_empty() {
-            let own: Vec<String> = sqlx::query_scalar("SELECT id FROM learning_assessment_candidates WHERE program_id=? AND lesson_id=? AND origin IN ('lesson','migrated') ORDER BY rowid")
-                .bind(program_id)
-                .bind(lesson_id)
-                .fetch_all(&mut *connection)
-                .await?;
-            for (index, id) in own.into_iter().enumerate() {
-                if waiting.contains(&(lesson_id.to_owned(), index)) {
-                    held_back.insert(id);
+            for question in
+                lesson_questions_in(connection, LessonQuestionScope::Lesson(lesson_id)).await?
+            {
+                if waiting.contains(&(question.lesson_id, question.ordinal)) {
+                    held_back.insert(question.id);
                 }
             }
         }
@@ -375,8 +513,44 @@ impl LearningAssessmentRepository {
             .collect()
     }
 
+    /// Needs, program-level ungrounded company names, and typed repeat keys per outcome.
+    pub(crate) async fn bank_plan(
+        database: &Database,
+        program_id: &str,
+        scope: &LearningQuizScopeDto,
+        top_up: bool,
+    ) -> Result<BankAuthoringPlan> {
+        let mut tx = database.begin_write().await?;
+        let (needs, bank) = Box::pin(Self::bank_needs_with_bank_in(
+            &mut tx, program_id, scope, top_up,
+        ))
+        .await?;
+        let companies = if needs.is_empty() {
+            Vec::new()
+        } else {
+            program_companies_on(&mut tx, program_id).await?
+        };
+        tx.commit().await?;
+        let mut held_keys: HashMap<String, Vec<RepeatKey>> = HashMap::new();
+        for stored in &bank {
+            let key = RepeatKey::of(&stored.candidate);
+            for outcome_id in &stored.candidate.outcome_ids {
+                held_keys
+                    .entry(outcome_id.clone())
+                    .or_default()
+                    .push(key.clone());
+            }
+        }
+        Ok(BankAuthoringPlan {
+            needs,
+            companies,
+            held_keys,
+        })
+    }
+
     /// [`Self::bank_needs_in`] as a unit of work of its own: working out a
     /// need stores the outcomes and the blueprint revision it reads.
+    #[cfg(test)]
     pub(crate) async fn bank_needs(
         database: &Database,
         program_id: &str,
@@ -433,11 +607,22 @@ impl LearningAssessmentRepository {
         scope: &LearningQuizScopeDto,
         top_up: bool,
     ) -> Result<Vec<AuthoringNeed>> {
+        let (needs, _) =
+            Box::pin(Self::bank_needs_with_bank_in(tx, program_id, scope, top_up)).await?;
+        Ok(needs)
+    }
+
+    async fn bank_needs_with_bank_in(
+        tx: &mut WriteTx,
+        program_id: &str,
+        scope: &LearningQuizScopeDto,
+        top_up: bool,
+    ) -> Result<(Vec<AuthoringNeed>, Vec<StoredCandidate>)> {
         Self::ensure_outcomes(tx, program_id).await?;
         let Some((blueprint, _)) =
             quiz_blueprints::ensure_blueprint_in(tx, program_id, scope).await?
         else {
-            return Ok(vec![]);
+            return Ok((vec![], vec![]));
         };
         let requirements = quiz_blueprints::requirements_in(tx, &blueprint).await?;
         let bank = Box::pin(Self::bank_in(tx, program_id)).await?;
@@ -487,7 +672,7 @@ impl LearningAssessmentRepository {
                 existing_prompts: bank
                     .iter()
                     .filter(|c| c.candidate.outcome_ids.contains(&requirement.outcome_id))
-                    .map(|c| crate::assessment::item_review::item_repeat_descriptor(&c.candidate))
+                    .map(|c| RepeatKey::of(&c.candidate).describe())
                     .collect(),
             });
         }
@@ -497,7 +682,7 @@ impl LearningAssessmentRepository {
         if scope.kind != LearningQuizScopeKind::Lesson {
             needs.sort_by_key(|n| (n.pass, n.lesson_id.is_none()));
         }
-        Ok(needs)
+        Ok((needs, bank))
     }
 
     /// What a requirement's items are written from: its outcome and the lesson text under it; None when no
@@ -536,6 +721,13 @@ impl LearningAssessmentRepository {
             material,
         }))
     }
+}
+
+/// Authoring needs plus program-wide company context and typed held repeat keys.
+pub(crate) struct BankAuthoringPlan {
+    pub needs: Vec<AuthoringNeed>,
+    pub companies: Vec<String>,
+    pub held_keys: HashMap<String, Vec<RepeatKey>>,
 }
 
 /// What one requirement's needs are written from.

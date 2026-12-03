@@ -12,12 +12,8 @@ use std::path::Path;
 use zip::ZipArchive;
 
 /// Extract content from ODT files.
-pub async fn extract_odt(
-    path: &Path,
-    max_file_size: Option<u64>,
-    workers: &ExtractionWorkers,
-) -> Result<ExtractedContent> {
-    super::check_file_size(path, max_file_size).await?;
+pub async fn extract_odt(path: &Path, workers: &ExtractionWorkers) -> Result<ExtractedContent> {
+    super::check_file_readable(path).await?;
 
     let path_clone = path.to_path_buf();
     let text = run_archive_work(workers, path.to_path_buf(), move || {

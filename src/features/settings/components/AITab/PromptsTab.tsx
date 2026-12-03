@@ -8,9 +8,13 @@ import { PageHeader, SettingsRow, SettingsSection, Switch, Textarea } from '@/co
 import { toast } from '@/stores/toastStore';
 import type { LLMSettings as ApiLLMSettings } from '@/types/api/settings';
 
-import { SWITCH_CLASS, clamp } from './shared';
+import { SWITCH_CLASS } from './shared';
 import { useLlmSettings } from './useLlmSettings';
-import { RangeStepperControl, SettingsNumberField } from '../SettingControls';
+import {
+  RangeStepperControl,
+  SettingsNumberField,
+  type NumericSettingSpec,
+} from '../SettingControls';
 
 type VerificationSettings = ApiLLMSettings['verification'];
 
@@ -28,12 +32,11 @@ const VERIFICATION_DEFAULTS: VerificationSettings = {
 
 type VerificationNumericKey = 'temperature' | 'topP' | 'topK';
 
-type VerificationFieldConfig = {
+type VerificationFieldConfig = NumericSettingSpec & {
   key: VerificationNumericKey;
   label: string;
   inputId: string;
   min: number;
-  max?: number;
   step: number;
 };
 
@@ -45,15 +48,11 @@ const VERIFICATION_FIELDS: VerificationFieldConfig[] = [
     min: 0,
     max: 2,
     step: 0.05,
+    decimals: 2,
   },
-  { key: 'topP', label: 'Top P', inputId: 'verification-top-p', min: 0, max: 1, step: 0.05 },
-  { key: 'topK', label: 'Top K', inputId: 'verification-top-k', min: 0, step: 1 },
+  { key: 'topP', label: 'Top P', inputId: 'verification-top-p', min: 0, max: 1, step: 0.05, decimals: 2 },
+  { key: 'topK', label: 'Top K', inputId: 'verification-top-k', min: 0, step: 1, integer: true },
 ];
-
-function normalizeVerificationValue(field: VerificationFieldConfig, value: number): number {
-  const clamped = clamp(value, field.min, field.max ?? Infinity);
-  return field.step >= 1 ? Math.round(clamped) : Number(clamped.toFixed(2));
-}
 
 export function PromptsTab() {
   const { llmSettings, isLoading, saveLlmUpdates } = useLlmSettings();
@@ -100,10 +99,9 @@ export function PromptsTab() {
     }
   };
 
-  const saveVerificationField = async (field: VerificationFieldConfig, value: number) => {
+  const saveVerificationField = async (field: VerificationFieldConfig, normalized: number) => {
     if (!llmSettings) return;
 
-    const normalized = normalizeVerificationValue(field, value);
     setVerificationDraft((previous) => ({ ...previous, [field.key]: normalized }));
     if (llmSettings.verification?.[field.key] === normalized) return;
 
@@ -209,6 +207,8 @@ export function PromptsTab() {
                 min={field.min}
                 max={field.max}
                 step={field.step}
+                integer={field.integer}
+                decimals={field.decimals}
                 disabled={!verificationEnabled}
                 value={verificationDraft[field.key]}
                 onDraftChange={(next) =>
@@ -221,13 +221,14 @@ export function PromptsTab() {
                 id={field.inputId}
                 min={field.min}
                 step={field.step}
-                integer={field.step >= 1}
+                integer={field.integer}
+                decimals={field.decimals}
                 disabled={!verificationEnabled}
                 value={verificationDraft[field.key]}
                 onDraftChange={(next) =>
                   setVerificationDraft((previous) => ({
                     ...previous,
-                    [field.key]: field.step >= 1 ? Math.round(next) : next,
+                    [field.key]: next,
                   }))
                 }
                 onCommit={(next) => void saveVerificationField(field, next)}

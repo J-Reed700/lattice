@@ -18,9 +18,8 @@ import type {
   LessonPreparationControlStatus,
   LessonPreparationRow,
   ModulePreparationGroup,
-  PreparationJobWithRank,
 } from '@/features/learning/lessons/preparationControlModel';
-import type { LearningModuleDto } from '@/lib/bindings';
+import type { LearningGenerationJob, LearningModuleDto } from '@/lib/bindings';
 import { jobErrorToError, learnerError } from '@/lib/errorHandling';
 import { ErrorCode } from '@/types/api/errorCodes';
 
@@ -127,9 +126,9 @@ export type PreparationControlModuleSectionProps = {
   onToggleModuleSelection: (lessonIds: string[]) => void;
   onToggleLessonSelection: (lessonId: string) => void;
   onPrepareLessons: (lessonIds: string[], label: string) => void;
-  onPauseJob: (job: PreparationJobWithRank, title: string) => void;
-  onResumeOrRetryJob: (job: PreparationJobWithRank, label: string) => void;
-  onPrioritizeJob: (job: PreparationJobWithRank) => void;
+  onPauseJob: (job: LearningGenerationJob, title: string) => void;
+  onResumeOrRetryJob: (job: LearningGenerationJob, label: string) => void;
+  onPrioritizeJob: (job: LearningGenerationJob) => void;
   onRequestReset: (lessonId: string, title: string) => void;
   onOpenLesson: (module: LearningModuleDto, lessonId: string) => void;
   onReviewLesson: (lessonId: string, module: LearningModuleDto) => void;

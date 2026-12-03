@@ -168,22 +168,14 @@ pub(super) fn citations_of(
         if quote.trim().is_empty() {
             continue;
         }
-        let citation = crate::dto::LearningPracticeCitationDto {
-            source_id: excerpt.source.value().clone(),
-            version_id: excerpt.version.value().clone(),
-            quote: quote.to_owned(),
-            number: 0,
-            support: lattice_core::application::contracts::replies::SupportDto::verify_quote(
-                Some(&excerpt.text.0),
-                quote,
-            ),
-        };
+        let citation = crate::dto::LearningPracticeCitationDto::new(
+            excerpt.source.value().clone(),
+            excerpt.version.value().clone(),
+            quote,
+        );
         if !citations.contains(&citation) {
             citations.push(citation);
         }
-    }
-    for (index, citation) in citations.iter_mut().enumerate() {
-        citation.number = (index + 1) as u32;
     }
     citations
 }

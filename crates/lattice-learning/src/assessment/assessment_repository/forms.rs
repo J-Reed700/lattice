@@ -634,71 +634,65 @@ fn item_source_citations(
         if !seen.insert(version_id.as_str()) {
             continue;
         }
-        let info = version_sources.get(version_id);
-        let source_id = info
+        let source_id = version_sources
+            .get(version_id)
             .map(|(source_id, _)| source_id.clone())
             .unwrap_or_default();
-        let full_text = info.map(|(_, text)| text.as_str());
-        let support = if quote.is_empty() {
-            lattice_core::application::contracts::replies::SupportDto::default()
-        } else {
-            lattice_core::application::contracts::replies::SupportDto::verify_quote(
-                full_text, quote,
-            )
-        };
-        citations.push(LearningPracticeCitationDto {
-            number: (citations.len() + 1) as u32,
+        citations.push(LearningPracticeCitationDto::new(
             source_id,
-            version_id: version_id.clone(),
-            quote: quote.to_string(),
-            support,
-        });
+            version_id.clone(),
+            quote,
+        ));
     }
+    hydrate_citations(
+        &mut citations,
+        |citation| Some(citation.number),
+        |citation, number| citation.number = number,
+        |citation| {
+            let full_text = version_sources
+                .get(&citation.version_id)
+                .map(|(_, text)| text.as_str());
+            citation.support = Cited::new(full_text, &citation.quote).support;
+        },
+    );
     citations
+}
+
+fn rationale_criterion_has_citation(criterion: &LearningCriterionRationaleDto) -> bool {
+    criterion
+        .source_quote
+        .as_deref()
+        .is_some_and(|quote| !quote.trim().is_empty())
+        && criterion.source_version_id.is_some()
 }
 
 fn hydrate_rationale_citations(
     rationale: &mut LearningGradeRationaleDto,
     version_sources: &HashMap<String, (String, String)>,
 ) {
-    let mut next_number = 1u32;
-    for criterion in &mut rationale.criteria {
-        let Some(quote) = criterion
-            .source_quote
-            .as_deref()
-            .map(str::trim)
-            .filter(|q| !q.is_empty())
-            .map(str::to_owned)
-        else {
-            continue;
-        };
-        let Some(version_id) = criterion.source_version_id.as_deref() else {
-            continue;
-        };
-        let number = match criterion.source_number.filter(|n| *n > 0) {
-            Some(existing) => existing,
-            None => next_number,
-        };
-        next_number = next_number.max(number + 1);
-        criterion.source_number = Some(number);
-        let full_text = version_sources
-            .get(version_id)
-            .map(|(_, text)| text.as_str());
-        if let Some(full_text) = full_text {
-            criterion.source_support = Some(
-                lattice_core::application::contracts::replies::SupportDto::verify_quote(
-                    Some(full_text),
-                    &quote,
-                ),
-            );
-        } else if criterion.source_support.is_none() {
-            criterion.source_support = Some(
-                lattice_core::application::contracts::replies::SupportDto::verify_quote(
-                    None, &quote,
-                ),
-            );
-        }
-    }
+    hydrate_citations(
+        &mut rationale.criteria,
+        |criterion| {
+            rationale_criterion_has_citation(criterion)
+                .then(|| criterion.source_number.unwrap_or(0))
+        },
+        |criterion, number| criterion.source_number = Some(number),
+        |criterion| {
+            if let (Some(quote), Some(version_id)) = (
+                criterion
+                    .source_quote
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|q| !q.is_empty()),
+                criterion.source_version_id.as_deref(),
+            ) {
+                let full_text = version_sources
+                    .get(version_id)
+                    .map(|(_, text)| text.as_str());
+                criterion.source_support = Some(Cited::new(full_text, quote).support);
+            }
+        },
+    );
 }
 
 fn apply_unlive_grading_feedback(

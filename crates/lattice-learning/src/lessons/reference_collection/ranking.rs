@@ -35,7 +35,8 @@ impl<'a> ReferenceCollection<'a> {
                 .get_or_try_init(|| async {
                     let store = PassageStore::memory().await?;
                     for source in &self.sources {
-                        write_version(&store, &source.id, "", &source.excerpt).await?;
+                        let hash = lattice_core::shared::hash::sha256_hex(&source.excerpt);
+                        write_version(&store, &source.id, &hash, &source.excerpt).await?;
                     }
                     Ok::<_, AppError>(Arc::new(store))
                 })

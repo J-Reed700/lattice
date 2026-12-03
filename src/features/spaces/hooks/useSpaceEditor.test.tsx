@@ -100,7 +100,7 @@ describe('useSpaceEditor', () => {
     expect(created).toBe(false);
     expect(api.createConversationSpace).toHaveBeenCalledWith(expect.objectContaining({ name: 'Space 3' }));
     expect(store.setSelectedSpace).not.toHaveBeenCalled();
-    expect(toast.error).toHaveBeenCalledWith('Could not update space', { message: expect.stringContaining('Database is locked') });
+    expect(toast.error).toHaveBeenCalledWith("Couldn't create space", { message: expect.stringContaining('Database is locked') });
   });
 
   it('saves trimmed drafts, falling back to the old name and dropping blanks and bad colours', async () => {

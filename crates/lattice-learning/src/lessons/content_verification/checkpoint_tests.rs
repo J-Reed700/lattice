@@ -278,9 +278,7 @@ async fn interrupted_coverage_retains_omissions_without_reusing_them_after_corre
         ..Model::new()
     };
     lesson_drafts::run(&db, &repo, &job.id, lesson_id, async {
-        assert!(coverage::audit(&model, &content, &inventory, None)
-            .await
-            .is_err());
+        assert!(coverage::audit(&model, &content, &inventory).await.is_err());
         assert_eq!(model.audited(), vec![0, 1, 2, 3]);
         Ok(())
     })
@@ -301,7 +299,7 @@ async fn interrupted_coverage_retains_omissions_without_reusing_them_after_corre
     assert!(JobStore::new(db.clone()).claim(&job.id).await?.is_some());
     lesson_drafts::run(&db, &repo, &job.id, lesson_id, async {
         let model = Model::new();
-        let coverage = coverage::audit(&model, &content, &inventory, None).await?;
+        let coverage = coverage::audit(&model, &content, &inventory).await?;
         assert_eq!(model.audited(), vec![4]);
         assert_eq!(coverage.units.len(), 5);
         assert!(
@@ -319,21 +317,21 @@ async fn interrupted_coverage_retains_omissions_without_reusing_them_after_corre
             .statement
             .push_str(" An additional extracted assertion.");
         let model = Model::new();
-        let checked = coverage::audit(&model, &content, &corrected, None).await?;
+        let checked = coverage::audit(&model, &content, &corrected).await?;
         assert_eq!(model.audited(), vec![1]);
         assert!(checked.units.iter().all(|unit| unit.complete));
 
         let mut changed = content.clone();
         changed[2]["body"] = json!(format!("{GOOD} Another original assertion."));
         let model = Model::new();
-        coverage::audit(&model, &changed, &corrected, None).await?;
+        coverage::audit(&model, &changed, &corrected).await?;
         assert_eq!(model.audited(), vec![2]);
 
         let model = Model {
             name: "different-coverage-model",
             ..Model::new()
         };
-        coverage::audit(&model, &changed, &corrected, None).await?;
+        coverage::audit(&model, &changed, &corrected).await?;
         assert_eq!(model.audited(), vec![0, 1, 2, 3, 4]);
         Ok(())
     })

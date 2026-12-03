@@ -95,24 +95,19 @@ impl LearningRecallRepository {
         if sources.is_empty() {
             // A deck card always names a source; this one is the learner's own.
             let excerpt = "Learner-authored recall card without an external source.";
-            sources.push(StudySourceDto {
-                chunk_id: format!("learning-recall:{}", req.card_id),
-                document_id: String::new(),
-                file_name: "Personal recall card".into(),
-                file_path: String::new(),
-                excerpt: excerpt.into(),
-                url: None,
-                citation_id: 1,
-                support: lattice_core::application::contracts::replies::SupportDto::cites([
-                    excerpt,
-                ]),
-            });
+            sources.push(StudySourceDto::cited(
+                format!("learning-recall:{}", req.card_id),
+                String::new(),
+                "Personal recall card",
+                String::new(),
+                excerpt,
+                None,
+                None,
+            ));
+            StudySourceDto::number_all(&mut sources);
         }
         let source_json = json(&sources)?;
-        let study_format = match req.format {
-            LearningRecallCardFormat::MultipleChoice => "multiple_choice",
-            _ => "question_answer",
-        };
+        let study_format = StudyCardFormat::from(req.format).as_str();
         let answer = if req.format == LearningRecallCardFormat::MultipleChoice {
             req.content
                 .options
@@ -124,9 +119,6 @@ impl LearningRecallRepository {
         };
         let timestamp = now();
         if new_card {
-            let prompt_json = json(&req.content.prompt)?;
-            let answer_json = json(&req.content)?;
-            let source_version_ids_json = json(&req.source_version_ids)?;
             sqlx::query("INSERT INTO study_cards(id,deck_id,question,answer,options_json,correct_index,explanation,source_json,topic,due_at,format) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
                 .bind(&req.card_id)
                 .bind(&deck_id)
@@ -141,29 +133,27 @@ impl LearningRecallRepository {
                 .bind(study_format)
                 .execute(&mut *tx)
                 .await?;
-            sqlx::query("INSERT INTO learning_recall_card_profiles(card_id,program_id,format,prompt_json,answer_json,source_version_ids_json,content_revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)")
-                .bind(&req.card_id)
-                .bind(&req.program_id)
-                .bind(format_name(req.format))
-                .bind(&prompt_json)
-                .bind(&answer_json)
-                .bind(&source_version_ids_json)
-                .bind(revision)
-                .bind(timestamp)
-                .bind(timestamp)
-                .execute(&mut *tx)
-                .await?;
-            card_text::insert_card_version(
-                &mut tx,
-                &req.card_id,
+            card_text::NewCardProfile {
+                card_id: &req.card_id,
+                program_id: &req.program_id,
+                format: req.format,
+                content: &req.content,
+                source_version_ids: &req.source_version_ids,
                 revision,
-                format_name(req.format),
-                &prompt_json,
-                &answer_json,
-                &source_version_ids_json,
-                req.change_reason.trim(),
-                timestamp,
-            )
+                at: timestamp,
+            }
+            .insert_in(&mut tx)
+            .await?;
+            card_text::CardVersion {
+                card_id: &req.card_id,
+                revision,
+                format: req.format,
+                content: &req.content,
+                source_version_ids: &req.source_version_ids,
+                change_reason: req.change_reason.trim(),
+                at: timestamp,
+            }
+            .insert_in(&mut tx)
             .await?;
         } else {
             sqlx::query("UPDATE study_cards SET source_json=?,format=? WHERE id=?")
@@ -337,7 +327,7 @@ impl LearningRecallRepository {
         version_ids: &[String],
     ) -> Result<Vec<StudySourceDto>> {
         let mut out = Vec::with_capacity(version_ids.len());
-        for (index, version_id) in version_ids.iter().enumerate() {
+        for version_id in version_ids {
             let row = sqlx::query("SELECT v.id,v.title,v.excerpt,v.resolved_url,v.requested_url,s.id source_id,s.origin,s.kind,d.file_name,d.file_path FROM learning_source_versions v JOIN learning_source_library s ON s.program_id=v.program_id AND s.id=v.source_id LEFT JOIN documents d ON d.id=s.origin WHERE v.program_id=? AND v.id=?")
                 .bind(program_id)
                 .bind(version_id)
@@ -348,23 +338,19 @@ impl LearningRecallRepository {
             let requested: Option<String> = row.get("requested_url");
             let is_web: String = row.get("kind");
             let excerpt: String = row.get("excerpt");
-            out.push(StudySourceDto {
-                chunk_id: row.get("id"),
-                document_id: row.get("source_id"),
-                file_name: row
-                    .get::<Option<String>, _>("file_name")
-                    .unwrap_or(row.get("title")),
-                file_path: row
-                    .get::<Option<String>, _>("file_path")
+            out.push(StudySourceDto::cited(
+                row.get::<String, _>("id"),
+                row.get::<String, _>("source_id"),
+                row.get::<Option<String>, _>("file_name")
+                    .unwrap_or_else(|| row.get("title")),
+                row.get::<Option<String>, _>("file_path")
                     .unwrap_or_default(),
-                support: lattice_core::application::contracts::replies::SupportDto::cites([
-                    excerpt.as_str(),
-                ]),
                 excerpt,
-                url: (is_web == "web").then(|| url.or(requested)).flatten(),
-                citation_id: (index + 1) as u32,
-            });
+                (is_web == "web").then(|| url.or(requested)).flatten(),
+                None,
+            ));
         }
+        StudySourceDto::number_all(&mut out);
         Ok(out)
     }
 }

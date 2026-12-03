@@ -244,12 +244,128 @@ pub(crate) struct Observation {
     code: String,
     result: LearningLabExecutionResult,
 }
+
+const EXECUTION_KEYS: Protocol = lattice_core::protocol!("example-execution", 1);
+const MAX_CONCURRENT_EXAMPLE_RUNS: usize = 4;
+
+fn example_run_limits() -> LearningLabLimits {
+    LearningLabLimits {
+        timeout_seconds: 5,
+        output_bytes: 8192,
+        ..Default::default()
+    }
+}
+
+/// Key for a deterministic example-execution cache entry, including the
+/// runtime version, code hash, and execution limits.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct RunKey {
+    runtime_version: String,
+    code_sha256: String,
+    timeout_seconds: u64,
+    memory_megabytes: u32,
+    cpu_millis: u32,
+    process_limit: u32,
+    output_bytes: usize,
+}
+
+impl RunKey {
+    pub(crate) fn new(
+        runtime: LearningBuiltinRuntime,
+        code_sha256: String,
+        limits: &LearningLabLimits,
+    ) -> Self {
+        Self {
+            runtime_version: runtime.version().to_owned(),
+            code_sha256,
+            timeout_seconds: limits.timeout_seconds,
+            memory_megabytes: limits.memory_megabytes,
+            cpu_millis: limits.cpu_millis,
+            process_limit: limits.process_limit,
+            output_bytes: limits.output_bytes,
+        }
+    }
+
+    fn checkpoint_key(&self) -> String {
+        EXECUTION_KEYS.key(sha256_hex(
+            json!({
+                "runtime": self.runtime_version,
+                "code": self.code_sha256,
+                "timeoutSeconds": self.timeout_seconds,
+                "memoryMegabytes": self.memory_megabytes,
+                "cpuMillis": self.cpu_millis,
+                "processLimit": self.process_limit,
+                "outputBytes": self.output_bytes,
+            })
+            .to_string(),
+        ))
+    }
+}
+
+/// Shared cache of completed example runs backed by in-memory state and
+/// `lesson_drafts` checkpoints. Transient failures (`TimedOut`, `Cancelled`,
+/// `RuntimeUnavailable`) are never cached.
+#[derive(Default)]
+pub(crate) struct ExampleRuns {
+    runs: std::sync::Mutex<HashMap<RunKey, LearningLabExecutionResult>>,
+}
+
+impl ExampleRuns {
+    async fn get(&self, key: &RunKey) -> Result<Option<LearningLabExecutionResult>> {
+        let in_memory = self
+            .runs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(key)
+            .cloned()
+            .filter(|result| is_cacheable(&result.status));
+        if in_memory.is_some() {
+            return Ok(in_memory);
+        }
+        let saved = crate::lesson_drafts::checkpoint(&key.checkpoint_key())
+            .await?
+            .and_then(|value| serde_json::from_value::<LearningLabExecutionResult>(value).ok())
+            .filter(|result| is_cacheable(&result.status));
+        if let Some(result) = &saved {
+            self.runs
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert(key.clone(), result.clone());
+        }
+        Ok(saved)
+    }
+
+    async fn put(&self, key: RunKey, result: &LearningLabExecutionResult) -> Result<()> {
+        if !is_cacheable(&result.status) {
+            return Ok(());
+        }
+        let checkpoint_key = key.checkpoint_key();
+        self.runs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(key, result.clone());
+        crate::lesson_drafts::record_checkpoint(&checkpoint_key, serde_json::to_value(result)?)
+            .await
+    }
+}
+
+fn is_cacheable(status: &LearningLabRunStatus) -> bool {
+    matches!(
+        status,
+        LearningLabRunStatus::Passed | LearningLabRunStatus::Failed
+    )
+}
+
+fn is_unavailable(status: &LearningLabRunStatus) -> bool {
+    matches!(
+        status,
+        LearningLabRunStatus::RuntimeUnavailable | LearningLabRunStatus::Cancelled
+    )
+}
+
 impl Observation {
     pub(crate) fn unavailable(&self) -> bool {
-        matches!(
-            self.result.status,
-            LearningLabRunStatus::RuntimeUnavailable | LearningLabRunStatus::Cancelled
-        )
+        is_unavailable(&self.result.status)
     }
     pub(crate) fn passed(&self) -> bool {
         self.result.status == LearningLabRunStatus::Passed
@@ -276,43 +392,31 @@ impl Observation {
         format!("Execution on {} for the exact code below:\n{}\nStatus: {:?}; stdout (JSON string preserving whitespace): {}\nstderr: {}", self.runtime, self.code, self.result.status, json!(self.result.stdout), json!(self.result.stderr))
     }
 }
-async fn run(
+
+async fn run_result(
     runtimes: &BuiltinRuntimes,
-    id: String,
     runtime: LearningBuiltinRuntime,
     code: String,
-    unit: Option<usize>,
-) -> Result<Observation> {
+    limits: LearningLabLimits,
+) -> Result<LearningLabExecutionResult> {
     let cancellation = CancellationToken::new();
     // Dropping verification (timeout, cancelled preparation) stops its guest.
     let _guard = cancellation.clone().drop_guard();
-    let result = runtimes
+    runtimes
         .execute(
             BuiltinLabExecutionSpec {
                 run_id: uuid::Uuid::new_v4().to_string(),
                 runtime,
                 files: vec![LearningLabFile {
                     path: runtime.entrypoint().into(),
-                    content: code.clone(),
+                    content: code,
                 }],
                 read_only_paths: vec![runtime.entrypoint().into()],
-                limits: LearningLabLimits {
-                    timeout_seconds: 5,
-                    output_bytes: 8192,
-                    ..Default::default()
-                },
+                limits,
             },
             cancellation,
         )
-        .await?;
-    Ok(Observation {
-        id,
-        unit,
-        runtime: runtime.version().into(),
-        code_sha256: sha256_hex(&code),
-        code,
-        result,
-    })
+        .await
 }
 
 /// Recognize fenced examples without rewriting the rendered code. An
@@ -345,11 +449,37 @@ fn examples(body: &str) -> Result<Vec<(LearningBuiltinRuntime, String)>> {
     Ok(result)
 }
 
+#[cfg(test)]
 pub(crate) async fn observe(
     runtimes: &BuiltinRuntimes,
     candidate: &Value,
 ) -> Result<Vec<Observation>> {
-    let mut observations = Vec::new();
+    observe_cached(runtimes, candidate, &ExampleRuns::default()).await
+}
+
+struct PlannedExample {
+    id: String,
+    unit: usize,
+    key: RunKey,
+    code: String,
+}
+
+struct UniqueRun {
+    runtime: LearningBuiltinRuntime,
+    key: RunKey,
+    code: String,
+}
+
+pub(crate) async fn observe_cached(
+    runtimes: &BuiltinRuntimes,
+    candidate: &Value,
+    cache: &ExampleRuns,
+) -> Result<Vec<Observation>> {
+    let limits = example_run_limits();
+    let mut planned = Vec::new();
+    let mut unique: Vec<UniqueRun> = Vec::new();
+    let mut seen_keys = HashSet::new();
+
     for (index, block) in candidate["blocks"]
         .as_array()
         .into_iter()
@@ -364,19 +494,71 @@ pub(crate) async fn observe(
                 .into_iter()
                 .enumerate()
         {
-            observations.push(
-                run(
-                    runtimes,
-                    format!("block-{index}-example-{example_index}"),
+            let code_sha256 = sha256_hex(&code);
+            let key = RunKey::new(runtime, code_sha256, &limits);
+            if seen_keys.insert(key.clone()) {
+                unique.push(UniqueRun {
                     runtime,
-                    code,
-                    Some(index),
-                )
-                .await?,
-            );
+                    key: key.clone(),
+                    code: code.clone(),
+                });
+            }
+            planned.push(PlannedExample {
+                id: format!("block-{index}-example-{example_index}"),
+                unit: index,
+                key,
+                code,
+            });
         }
     }
-    Ok(observations)
+
+    let mut results: HashMap<RunKey, LearningLabExecutionResult> =
+        HashMap::with_capacity(unique.len());
+    let mut pending = Vec::new();
+
+    for item in unique {
+        if let Some(result) = cache.get(&item.key).await? {
+            results.insert(item.key, result);
+            continue;
+        }
+        pending.push(item);
+    }
+
+    let executed: Vec<Result<(RunKey, LearningLabExecutionResult)>> =
+        futures::stream::iter(pending.into_iter().map(|item| {
+            let limits = limits.clone();
+            async move {
+                let result = run_result(runtimes, item.runtime, item.code, limits).await?;
+                Ok((item.key, result))
+            }
+        }))
+        .buffer_unordered(MAX_CONCURRENT_EXAMPLE_RUNS)
+        .collect()
+        .await;
+
+    for outcome in executed {
+        let (key, result) = outcome?;
+        cache.put(key.clone(), &result).await?;
+        results.insert(key, result);
+    }
+
+    planned
+        .into_iter()
+        .map(|entry| {
+            let result = results
+                .get(&entry.key)
+                .cloned()
+                .ok_or_else(|| AppError::InternalError("Missing execution observation".into()))?;
+            Ok(Observation {
+                id: entry.id,
+                unit: Some(entry.unit),
+                runtime: entry.key.runtime_version,
+                code_sha256: entry.key.code_sha256,
+                code: entry.code,
+                result,
+            })
+        })
+        .collect()
 }
 
 /// Unsupported languages remain visible limitations, never execution passes.
@@ -465,6 +647,102 @@ mod capacity_tests {
         assert!(
             evidence.iter().any(|p| p.source_id == "example-reference"),
             "Long execution output must not erase source evidence: the runs are the citation's page, the source the course's"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn observe_cached_reuses_unchanged_examples_and_never_caches_unavailable_or_timed_out(
+    ) -> Result<()> {
+        let code_a = "console.log('alpha');\n";
+        let code_b = "console.log('beta');\n";
+        let code_b_edited = "console.log('beta-v2');\n";
+        let pass1 = json!({"blocks":[
+            {"kind":"worked_example","body":format!("```javascript\n{code_a}```")},
+            {"kind":"check","body":format!("```javascript\n{code_b}```")},
+        ]});
+        let runtimes = BuiltinRuntimes::for_tests();
+        let cache = ExampleRuns::default();
+
+        let first = observe_cached(&runtimes, &pass1, &cache).await?;
+        assert_eq!(first.len(), 2);
+        assert!(first.iter().all(Observation::passed));
+        assert_eq!(cache.runs.lock().unwrap().len(), 2);
+
+        // Overwrite block-0's cached stdout with a sentinel to prove pass 2 hits the cache
+        // instead of re-executing, while preserving the pass's block id and unit index.
+        let limits = example_run_limits();
+        let key_a = RunKey::new(
+            LearningBuiltinRuntime::Javascript,
+            sha256_hex(code_a),
+            &limits,
+        );
+        cache.runs.lock().unwrap().get_mut(&key_a).unwrap().stdout = "cached-alpha\n".into();
+
+        // Pass 2 reorders block_a to unit 2 and keeps block_b unchanged: both come from cache.
+        let pass2 = json!({"blocks":[
+            {"kind":"explanation","body":"prose"},
+            {"kind":"check","body":format!("```javascript\n{code_b}```")},
+            {"kind":"worked_example","body":format!("```javascript\n{code_a}```")},
+        ]});
+        let second = observe_cached(&runtimes, &pass2, &cache).await?;
+        assert_eq!(second.len(), 2);
+        assert_eq!(second[0].id, "block-1-example-0");
+        assert_eq!(second[0].unit, Some(1));
+        assert_eq!(second[0].result.stdout.trim(), "beta");
+        assert_eq!(second[1].id, "block-2-example-0");
+        assert_eq!(second[1].unit, Some(2));
+        assert_eq!(second[1].result.stdout.trim(), "cached-alpha");
+
+        // Pass 3 edits one block: only the edited code executes; the untouched block stays cached.
+        let pass3 = json!({"blocks":[
+            {"kind":"worked_example","body":format!("```javascript\n{code_a}```")},
+            {"kind":"check","body":format!("```javascript\n{code_b_edited}```")},
+        ]});
+        let third = observe_cached(&runtimes, &pass3, &cache).await?;
+        assert_eq!(third.len(), 2);
+        assert_eq!(third[0].result.stdout.trim(), "cached-alpha");
+        assert_eq!(third[1].result.stdout.trim(), "beta-v2");
+        assert_eq!(cache.runs.lock().unwrap().len(), 3);
+
+        // Unavailable/Cancelled/TimedOut results must never be read from or written to the cache.
+        let py_code = "print('missing python')\n";
+        let py_key = RunKey::new(LearningBuiltinRuntime::Python, sha256_hex(py_code), &limits);
+        for transient_status in [
+            LearningLabRunStatus::RuntimeUnavailable,
+            LearningLabRunStatus::Cancelled,
+            LearningLabRunStatus::TimedOut,
+        ] {
+            let probe = ExampleRuns::default();
+            probe
+                .put(
+                    py_key.clone(),
+                    &LearningLabExecutionResult {
+                        status: transient_status.clone(),
+                        exit_code: None,
+                        stdout: String::new(),
+                        stderr: "transient".into(),
+                        output_truncated: false,
+                        duration_ms: 0,
+                    },
+                )
+                .await?;
+            assert!(
+                probe.get(&py_key).await?.is_none(),
+                "{transient_status:?} must never be cached"
+            );
+        }
+        let no_python = BuiltinRuntimes::new(None);
+        let py_candidate = json!({"blocks":[
+            {"kind":"worked_example","body":format!("```python\n{py_code}```")},
+        ]});
+        let fresh_cache = ExampleRuns::default();
+        let unavailable = observe_cached(&no_python, &py_candidate, &fresh_cache).await?;
+        assert_eq!(unavailable.len(), 1);
+        assert!(unavailable[0].unavailable());
+        assert!(
+            fresh_cache.runs.lock().unwrap().is_empty(),
+            "RuntimeUnavailable results must never be cached"
         );
         Ok(())
     }

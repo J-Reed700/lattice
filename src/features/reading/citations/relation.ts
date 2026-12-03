@@ -1,7 +1,7 @@
-import type { RelationDto } from '@/lib/bindings';
+import type { Relation } from '@/lib/bindings';
 
 /** The words a card or a line puts before the source's title, by how a statement uses its source. */
-export const RELATION_LABELS: Record<RelationDto, string> = {
+export const RELATION_LABELS: Record<Relation, string> = {
   quotes: 'Quoted from',
   restates: 'Paraphrased from',
   summarizes: 'Summarized from',
@@ -13,7 +13,7 @@ export const RELATION_LABELS: Record<RelationDto, string> = {
 };
 
 /** What a relation reads as in a name that joins it to the source's title. */
-const NAME_PHRASES: Record<RelationDto, string> = {
+const NAME_PHRASES: Record<Relation, string> = {
   quotes: 'quoted from',
   restates: 'paraphrased from',
   summarizes: 'summarized from',
@@ -24,11 +24,11 @@ const NAME_PHRASES: Record<RelationDto, string> = {
   contradicts: 'contradicted by',
 };
 
-export function relationLabel(relation: RelationDto): string {
+export function relationLabel(relation: Relation): string {
   return RELATION_LABELS[relation];
 }
 
 /** The name a screen reader gives a citation: its number, how it is used when known, and the source's title. */
-export function citationAccessibleName(number: number, title: string, relation?: RelationDto | null): string {
+export function citationAccessibleName(number: number, title: string, relation?: Relation | null): string {
   return relation ? `Source ${number}, ${NAME_PHRASES[relation]} ${title}` : `Source ${number}, ${title}`;
 }

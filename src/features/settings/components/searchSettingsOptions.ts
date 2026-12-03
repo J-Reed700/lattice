@@ -18,12 +18,3 @@ export const QUANTIZATIONS: { value: Quantization; label: string }[] = [
   { value: 'f32', label: '32-bit float' },
   { value: 'i8', label: '8-bit integer' },
 ];
-
-export function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
-
-export function toFinite(value: string, fallback: number): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}

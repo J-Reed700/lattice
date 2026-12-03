@@ -1,3 +1,6 @@
+import { useState } from 'react';
+
+import { X } from 'lucide-react';
 import { Link } from 'react-router';
 
 import type { CourseIndexStatusDto } from '@/lib/bindings';
@@ -55,31 +58,45 @@ function IndexBar({ status }: { status: IndexingStatus }) {
 export function CourseIndexNotice({ programId }: { programId: string }) {
   useCourseIndexStatusEvents(programId);
   const status = useCourseIndexStatus(programId);
+  const [dismissedForProgram, setDismissedForProgram] = useState<string | null>(null);
   const words = describeCourseIndex(status);
   if (!status || !words) return null;
-  const frame = 'mt-3 rounded-xl border border-accent/30 bg-accent/5 px-4 py-3';
   if (status.state !== 'indexing') {
+    if (status.state === 'noEmbeddingModel' && dismissedForProgram === programId) return null;
     return (
-      <p role="status" className={`${frame} text-sm leading-6 text-text-primary`}>
-        {words}
-        {status.state === 'noEmbeddingModel' && <> · <Link to={EMBEDDING_SETTINGS} className="text-accent underline underline-offset-2">Open model settings</Link></>}
-      </p>
+      <div role="status" className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface-sunken/70 px-3 py-1.5 text-xs leading-5 text-text-secondary">
+        <p className="min-w-0 flex-1">
+          {words}
+          {status.state === 'noEmbeddingModel' && <> · <Link to={EMBEDDING_SETTINGS} className="font-medium text-accent underline underline-offset-2">Open model settings</Link></>}
+        </p>
+        {status.state === 'noEmbeddingModel' && (
+          <button
+            type="button"
+            aria-label="Dismiss search notice"
+            title="Dismiss"
+            onClick={() => setDismissedForProgram(programId)}
+            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-text-muted transition-colors hover:bg-surface hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
+        )}
+      </div>
     );
   }
   const counts = describeIndexCounts(status);
   const left = describeTimeLeft(status);
   return (
-    <section role="status" aria-label="Course index" className={frame}>
+    <section role="status" aria-label="Course index" className="mt-2.5 rounded-xl border border-accent/25 bg-accent/5 px-3.5 py-2.5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <p className="flex min-w-0 items-center gap-2 text-sm font-medium text-text-primary">
+        <p className="flex min-w-0 items-center gap-2 text-xs font-medium text-text-primary">
           {!status.waitingTurn && <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent motion-reduce:animate-none" />}
           {words}
         </p>
         {/* The counts move with every batch; only a change of state is announced. */}
-        {left && <p aria-live="off" className="text-sm tabular-nums text-text-secondary">{left}</p>}
+        {left && <p aria-live="off" className="text-xs tabular-nums text-text-secondary">{left}</p>}
       </div>
       <IndexBar status={status} />
-      <p className="mt-2 text-xs leading-5 text-text-secondary">
+      <p className="mt-1.5 text-xs leading-5 text-text-secondary">
         {counts && <><span aria-live="off" className="font-medium tabular-nums text-text-primary">{counts}</span> · </>}
         {describeIndexingMeanwhile(status)}
       </p>

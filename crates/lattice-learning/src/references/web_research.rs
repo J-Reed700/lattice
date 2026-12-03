@@ -802,12 +802,7 @@ pub(crate) async fn capture(
     result: &WebSearchResult,
 ) -> Result<Option<CapturedLearningSource>> {
     let page = web.fetch_reference_page(&result.url).await?;
-    let title = page
-        .output
-        .title
-        .clone()
-        .unwrap_or_else(|| result.title.clone());
-    let captured = web_capture(page, &result.url, title);
+    let captured = web_capture(page, &result.url, Some(result.title.as_str()));
     if crate::sources::validate_capture(&captured).is_err() {
         return Ok(None);
     }
