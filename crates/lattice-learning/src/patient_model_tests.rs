@@ -391,3 +391,26 @@ async fn a_failure_that_is_not_an_outage_also_ends_the_wait() {
         Some("answered")
     );
 }
+
+#[tokio::test]
+async fn persistent_transient_errors_stop_at_the_attempt_cap() {
+    let mut flaky = Flaky::new(vec![]);
+    flaky.always = true;
+    flaky.error = || AppError::Network("persistent transient failure".into());
+    let recorder = Recorder::default();
+    let error = PatientModel::new(&flaky, &recorder)
+        .with_backoff(FAST)
+        .complete(&legacy::completion(legacy::Completion::default()))
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(error, AppError::Network(_)), "{error}");
+    assert_eq!(
+        flaky.calls.load(Ordering::Relaxed),
+        MAX_TRANSIENT_RETRIES + 1
+    );
+    assert_eq!(
+        recorder.events.lock().unwrap().last().map(String::as_str),
+        Some("answered")
+    );
+}

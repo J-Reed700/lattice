@@ -22,26 +22,30 @@ use std::collections::{HashMap, HashSet};
 
 /// The heading a check section's reveal starts under (learning science
 /// lessons §3.3): the learner commits to an answer to what is above it
-/// before what is below it is shown. `checkReveal.ts` splits on the same line.
+/// before what is below it is shown.
 pub(crate) const CHECK_REVEAL: &str = "### Check your thinking";
+
+/// Whether `line` is the check-reveal delimiter heading (`##` to `####`
+/// "Check your thinking", case-insensitive).
+pub(crate) fn is_check_reveal(line: &str) -> bool {
+    let trimmed = line.trim();
+    lattice_core::shared::text::heading_level(trimmed).is_some_and(|level| {
+        (2..=4).contains(&level)
+            && trimmed
+                .get(level..)
+                .is_some_and(|title| title.trim().eq_ignore_ascii_case("Check your thinking"))
+    })
+}
 
 /// A check's case and its reveal, split at its `CHECK_REVEAL` line: `None`
 /// unless exactly one line is that heading (at level two to four) and both
 /// halves hold text. Claim extraction uses it to know a reveal's
 /// misconceptions are named as wrong, and the lesson serves the halves.
 pub(crate) fn split_check(body: &str) -> Option<(&str, &str)> {
-    let is_reveal = |line: &str| {
-        let line = line.trim();
-        let level = line.chars().take_while(|c| *c == '#').count();
-        (2..=4).contains(&level)
-            && line
-                .get(level..)
-                .is_some_and(|title| title.trim().eq_ignore_ascii_case("Check your thinking"))
-    };
     let mut offset = 0;
     let mut found = None;
     for line in body.split_inclusive('\n') {
-        if is_reveal(line) {
+        if is_check_reveal(line) {
             if found.is_some() {
                 return None;
             }
@@ -324,6 +328,18 @@ pub(crate) fn lesson_rules(
     };
     let (blocks, questions) = (items("blocks"), items("questions"));
     let mut findings = Vec::new();
+    findings.extend(title_findings(blocks));
+    findings.extend(fence_findings(blocks));
+    findings.extend(repeat_findings(blocks));
+    findings.extend(shape_findings);
+    findings.extend(check_holdback_findings(blocks));
+    findings.extend(question_findings(questions));
+    findings.extend(scaffolding_and_uncited_findings(blocks, questions));
+    findings
+}
+
+fn title_findings(blocks: &[Value]) -> Vec<ReviewFinding> {
+    let mut findings = Vec::new();
     let mut titles = HashMap::new();
     for (index, block) in blocks.iter().enumerate() {
         let site = FindingSite::Section(index);
@@ -350,6 +366,11 @@ pub(crate) fn lesson_rules(
             titles.insert(fold(title), index);
         }
     }
+    findings
+}
+
+fn fence_findings(blocks: &[Value]) -> Vec<ReviewFinding> {
+    let mut findings = Vec::new();
     for (index, block) in blocks.iter().enumerate() {
         if code_fences(text(block, "body"))
             .iter()
@@ -364,6 +385,11 @@ pub(crate) fn lesson_rules(
             ));
         }
     }
+    findings
+}
+
+fn repeat_findings(blocks: &[Value]) -> Vec<ReviewFinding> {
+    let mut findings = Vec::new();
     let mut seen = HashSet::new();
     for (index, block) in blocks.iter().enumerate() {
         let mut reported = HashSet::new();
@@ -432,7 +458,11 @@ pub(crate) fn lesson_rules(
             }
         }
     }
-    findings.extend(shape_findings);
+    findings
+}
+
+fn check_holdback_findings(blocks: &[Value]) -> Vec<ReviewFinding> {
+    let mut findings = Vec::new();
     for (index, block) in blocks.iter().enumerate() {
         if text(block, "kind") != "check" {
             continue;
@@ -448,6 +478,11 @@ pub(crate) fn lesson_rules(
             ));
         }
     }
+    findings
+}
+
+fn question_findings(questions: &[Value]) -> Vec<ReviewFinding> {
+    let mut findings = Vec::new();
     let mut prompts = HashMap::new();
     for (index, question) in questions.iter().enumerate() {
         let site = FindingSite::Question(index);
@@ -516,6 +551,11 @@ pub(crate) fn lesson_rules(
             }
         }
     }
+    findings
+}
+
+fn scaffolding_and_uncited_findings(blocks: &[Value], questions: &[Value]) -> Vec<ReviewFinding> {
+    let mut findings = Vec::new();
     for (index, block) in blocks.iter().enumerate() {
         let site = FindingSite::Section(index);
         scaffolding(block, &["body"], site, &mut findings);
@@ -591,22 +631,17 @@ fn choice_findings(
             ),
         ));
     }
-    let subject: Vec<&str> = [text(question, "prompt"), text(question, "quote")]
-        .into_iter()
-        .chain(options.iter().map(String::as_str))
-        .collect();
-    let has_option_position = std::iter::once(text(question, "explanation"))
-        .chain(reasons(question))
-        .any(|text| {
-            crate::assessment::assessment_engine::checks::option_position_reference_in(
-                text,
-                options.len(),
-                &subject,
-            )
-        });
-    if has_option_position {
+    if crate::assessment::assessment_engine::checks::option_position_fault_parts(
+        text(question, "prompt"),
+        options,
+        &[],
+        text(question, "quote"),
+        std::iter::once(text(question, "explanation")).chain(reasons(question)),
+    )
+    .is_some()
+    {
         found.push(structure(
-            Rule::AnswerInPrompt,
+            Rule::ChoiceByPosition,
             site,
             format!("{label} refers to an answer choice by letter, number, or position."),
             format!(

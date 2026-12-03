@@ -2518,6 +2518,7 @@ async function runExtendedStudioJourney(page: Page, width: number, height: numbe
   expect(movedBack).toEqual({ policies: ["merge_safe", "merge_safe", "replace_after_backup"], cancelCalls: 2, appliedReplacePreview: true, importedProgramId: "program-learning-1" });
 
   await workspace.getByRole("tab", { name: "Sources", exact: true }).click();
+  await page.getByRole("group", { name: "Sources view" }).getByRole("button", { name: "Reconnect quotes & versions", exact: true }).click();
   const sources = page.getByTestId("source-maintenance");
   await expect(sources.getByRole("heading", { name: "Reconnect quotes and saved versions" })).toBeVisible();
   await sources.getByRole("button", { name: "Remove source" }).click();

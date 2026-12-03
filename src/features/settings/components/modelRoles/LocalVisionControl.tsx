@@ -11,7 +11,7 @@ import { useState } from 'react';
 
 import { Eye } from 'lucide-react';
 
-import { Switch } from '@/components/ui';
+import { Button, Switch } from '@/components/ui';
 import { DownloadFailure } from '@/features/model/components/Downloads/DownloadFailure';
 import { InlineDownloadStatus } from '@/features/model/components/Downloads/InlineDownloadStatus';
 import { useDownloadPhase } from '@/features/model/hooks/useDownloadPhase';
@@ -24,7 +24,7 @@ import { toast } from '@/stores/toastStore';
 import type { DownloadedModel } from '@/types/downloadedModels';
 
 import { useModelRoles } from './ModelRolesContext';
-import { SECONDARY_BUTTON_CLASS, SWITCH_CLASS } from '../settingsStyles';
+import { SWITCH_CLASS } from '../settingsStyles';
 
 export function formatProjectorSize(bytes: number): string {
   const mb = bytes / (1024 * 1024);
@@ -106,15 +106,16 @@ export function LocalVisionControl({ model, vision }: { model: DownloadedModel; 
 
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-      <button
+      <Button
         type="button"
+        variant="outline"
+        size="sm"
         onClick={() => void startDownload()}
         disabled={isStarting || !downloadsSettled || !modelsFetchedAfterMount}
-        className={`${SECONDARY_BUTTON_CLASS} h-7 gap-1.5 px-2.5 text-xs`}
       >
         <Eye className="h-3.5 w-3.5" aria-hidden="true" />
         {isStarting ? 'Starting…' : `Download vision projector (${size})`}
-      </button>
+      </Button>
       {download?.state === 'Failed' ? (
         <DownloadFailure download={download} />
       ) : (

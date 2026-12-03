@@ -17,6 +17,7 @@ const hooks = vi.hoisted(() => ({
   warmUpActiveChatModel: vi.fn(),
   warmUpActiveUtilityModel: vi.fn(),
   warmUpLearningModel: vi.fn(),
+  unloadLocalModel: vi.fn(),
   deleteDownloadedModel: vi.fn(),
   loaded: [] as LoadedModelDto[],
   shortfall: null as LearningWindowShortfallDto | null,
@@ -286,5 +287,46 @@ describe('LocalModelRow load status', () => {
     });
 
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('shows Offload model for a loaded local model even with no active role, and disables it while in use', async () => {
+    const user = userEvent.setup();
+    roles.llmSettings = makeAppSettings().llm;
+    hooks.unloadLocalModel.mockResolvedValue(true);
+    hooks.loaded = [{
+      model: { kind: 'local', model_id: 'qwen3-4b' },
+      provider: 'local-sidecar',
+      context_tokens: 32_768,
+      in_flight: 0,
+      pinned_by: [],
+      loaded_at: '',
+      last_used_at: '',
+      gpu_bytes: 2 * 1024 ** 3,
+      degraded: null,
+    }];
+
+    const unroled: DownloadedModel = { ...utilityModel(), is_active_for_utility: false };
+    const { rerender } = renderRow(unroled);
+
+    expect(screen.getByRole('status')).toHaveTextContent('Loaded in memory');
+    const offloadBtn = screen.getByRole('button', { name: 'Offload model' });
+    expect(offloadBtn).toBeEnabled();
+    await user.click(offloadBtn);
+    expect(hooks.unloadLocalModel).toHaveBeenCalledWith('qwen3-4b');
+
+    hooks.loaded = [{
+      ...hooks.loaded[0],
+      in_flight: 1,
+      pinned_by: ['learning: Quiz'],
+    }];
+    rerender(
+      <TooltipProvider>
+        <LocalModelRow model={unroled} />
+      </TooltipProvider>,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('in use (learning: Quiz)');
+    expect(
+      screen.getByRole('button', { name: 'Cannot offload: in use (learning: Quiz)' }),
+    ).toBeDisabled();
   });
 });

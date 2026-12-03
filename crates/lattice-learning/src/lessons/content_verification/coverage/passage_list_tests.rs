@@ -61,7 +61,7 @@ async fn empty_and_reflection_units_produce_complete_true_without_llm_calls() ->
             .collect(),
     };
     let silent = ScriptedModel::new();
-    let audited = audit(&silent, &content, &inventory, None).await?;
+    let audited = audit(&silent, &content, &inventory).await?;
     assert_eq!(audited.units.len(), 3);
     for (index, unit) in audited.units.iter().enumerate() {
         assert_eq!(unit.index, index);
@@ -112,7 +112,7 @@ async fn non_empty_passages_route_directly_to_fidelity_audit_skipping_verbatim()
         assert_eq!(task["targetPassage"]["id"], "unit-1-passage-0");
         json!({"analysis": "Represented.", "missingAssertions": []})
     });
-    let audited = audit(&complete_model, &content, &inventory, None).await?;
+    let audited = audit(&complete_model, &content, &inventory).await?;
     assert!(audited.units.iter().all(|unit| unit.complete));
     assert_eq!(structured_sent(&complete_model).len(), 1);
 
@@ -123,7 +123,7 @@ async fn non_empty_passages_route_directly_to_fidelity_audit_skipping_verbatim()
             "missingAssertions": [{"sentenceId": sentence_id, "statement": PARAPHRASED}]
         })
     });
-    let gapped = audit(&gap_model, &content, &inventory, None).await?;
+    let gapped = audit(&gap_model, &content, &inventory).await?;
     assert!(gapped.units[0].complete);
     assert!(!gapped.units[1].complete);
     assert_eq!(gapped.units[1].missing_assertions.len(), 1);
@@ -160,7 +160,7 @@ async fn saved_unit_coverage_is_reused_and_invalidated_when_section_or_claims_ch
 
     let first = asking();
     crate::lesson_drafts::run(&db, &repo, &job, &lesson, async {
-        let audited = audit(&first, &content, &inventory, None).await?;
+        let audited = audit(&first, &content, &inventory).await?;
         assert!(audited.units[0].complete);
         assert_eq!(structured_sent(&first).len(), 1);
         Ok(())
@@ -169,21 +169,21 @@ async fn saved_unit_coverage_is_reused_and_invalidated_when_section_or_claims_ch
 
     let silent = ScriptedModel::new();
     crate::lesson_drafts::run(&db, &repo, &job, &lesson, async {
-        let reused = audit(&silent, &content, &inventory, None).await?;
+        let reused = audit(&silent, &content, &inventory).await?;
         assert!(reused.units[0].complete);
         assert_eq!(structured_sent(&silent).len(), 0);
 
         let changed_content =
             vec![json!({"kind": "teaching", "body": "The harbour gate opens at noon."})];
         let after_content = asking();
-        audit(&after_content, &changed_content, &inventory, None).await?;
+        audit(&after_content, &changed_content, &inventory).await?;
         assert_eq!(structured_sent(&after_content).len(), 1);
 
         let mut changed_inventory = inventory.clone();
         changed_inventory.units[0].claims[0].statement =
             "The harbour gate opens at sunrise.".into();
         let after_claims = asking();
-        audit(&after_claims, &content, &changed_inventory, None).await?;
+        audit(&after_claims, &content, &changed_inventory).await?;
         assert_eq!(structured_sent(&after_claims).len(), 1);
         Ok(())
     })

@@ -1,5 +1,6 @@
 //! Structured server failure parsing, sanitization, and final-frame timing metrics.
 
+use crate::features::llm::resend::{HttpFailure, Verdict};
 use crate::features::llm::scheduler::rejection;
 use lattice_core::application::ports::llm_port::{RequestSize, ServedTiming};
 use lattice_core::shared::error::AppError;
@@ -164,13 +165,13 @@ impl ServerFailure {
     /// The server was not there to answer, or asked to wait: worth retrying
     /// however often it happens, and never a verdict on the request.
     pub fn outage(&self) -> bool {
-        matches!(self.status, Some(408 | 429 | 502 | 503 | 504))
+        HttpFailure::verdict(self.status) == Verdict::Resend
     }
 
     /// The server failed while working on the request: worth one more try
     /// with a fresh prompt cache, but the same failure twice is deterministic.
     pub fn server_error(&self) -> bool {
-        matches!(self.status, Some(500..=599)) && !self.outage()
+        HttpFailure::verdict(self.status) == Verdict::ResendOnce
     }
 
     /// The server refused the request itself; sending it again changes
@@ -210,6 +211,14 @@ impl ServerFailure {
     pub fn structured_output_fault(&self) -> Option<rejection::StructuredOutputFault> {
         rejection::classify_structured_output(
             &self.kind,
+            self.message.as_deref().unwrap_or_default(),
+        )
+    }
+
+    /// Whether the failure is a post-hoc JSON Schema validation error where
+    /// dropping `response_format` immediately saves a wasted intermediate attempt.
+    pub fn is_post_hoc_schema_validation_failure(&self) -> bool {
+        rejection::is_post_hoc_schema_validation_failure(
             self.message.as_deref().unwrap_or_default(),
         )
     }
@@ -258,19 +267,16 @@ impl ServerFailure {
         } else {
             format!("{}{}: {words}", self.preface, self.kind)
         };
-        if let Some(error) = self
-            .structured_output_fault()
-            .and_then(|fault| fault.into_error(description.clone()))
-        {
-            return error;
+        if let Some(fault) = self.structured_output_fault() {
+            if fault == rejection::StructuredOutputFault::SchemaRejected && self.refusal() {
+                return self.rejected(request_texts, None, false);
+            }
+            return fault.into_error(description);
         }
-        match self.status {
-            Some(429) => AppError::RateLimitExceeded(description),
-            Some(408 | 502 | 503 | 504) => AppError::Network(description),
-            _ if self.refusal() => self.rejected(request_texts, None, false),
-            Some(500..=599) => AppError::ServiceNotAvailable(description),
-            _ => AppError::InvalidState(description),
+        if self.refusal() {
+            return self.rejected(request_texts, None, false);
         }
+        HttpFailure::classify(self.status, &self.kind, description).1
     }
 
     /// The failure as a rejection retrying cannot change: the server refused
@@ -376,7 +382,7 @@ mod tests {
             other.structured_output_fault(),
             Some(rejection::StructuredOutputFault::SchemaRejected)
         );
-        assert!(matches!(other.error(&[]), AppError::InvalidState(_)));
+        assert!(matches!(other.error(&[]), AppError::ModelRejected(_)));
     }
 
     #[test]

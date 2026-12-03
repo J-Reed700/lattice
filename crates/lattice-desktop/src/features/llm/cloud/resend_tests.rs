@@ -226,7 +226,7 @@ async fn a_client_timeout_with_no_deadline_reaches_the_caller_as_a_lost_connecti
 async fn server_errors_are_sent_again_under_the_shared_rule() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(500))
+        .respond_with(ResponseTemplate::new(503))
         .up_to_n_times(3)
         .mount(&server)
         .await;
@@ -242,6 +242,41 @@ async fn server_errors_are_sent_again_under_the_shared_rule() {
         Err(error) => panic!("gave up after server errors: {error:?}"),
     }
     assert_eq!(server.received_requests().await.unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn http_408_is_resent_and_500_is_resent_once() {
+    let timeout_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(408))
+        .up_to_n_times(1)
+        .mount(&timeout_server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(reply("Recovered")))
+        .mount(&timeout_server)
+        .await;
+    let response = client_at(format!("{}/responses", timeout_server.uri()))
+        .complete(&unlimited())
+        .await
+        .unwrap();
+    assert_eq!(response.text, "Recovered");
+    assert_eq!(timeout_server.received_requests().await.unwrap().len(), 2);
+
+    let err_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&err_server)
+        .await;
+    let error = client_at(format!("{}/responses", err_server.uri()))
+        .complete(&unlimited())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, AppError::ServiceNotAvailable(_)),
+        "{error:?}"
+    );
+    assert_eq!(err_server.received_requests().await.unwrap().len(), 2);
 }
 
 #[tokio::test]

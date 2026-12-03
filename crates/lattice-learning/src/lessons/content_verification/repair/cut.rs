@@ -16,7 +16,7 @@ use lattice_core::domain::learning::acceptance::{AcceptancePolicy, Goal, Outcome
 use lattice_core::domain::learning::claim_review::{ClaimId, CutPlace};
 use lattice_core::shared::text::same_text::{overlaps, stands};
 use lattice_core::shared::text::segmentation::{code_fences, in_code_fence};
-use lattice_core::shared::text::{item_marker_end, sentences};
+use lattice_core::shared::text::{item_marker_end, opens_block, sentences};
 
 /// What taking a claim's text out of its field comes to.
 enum Cut {
@@ -71,29 +71,6 @@ fn has_blank_line(separator: &str) -> bool {
     lines.next();
     lines.next_back();
     lines.any(|line| line.trim().is_empty())
-}
-
-fn is_heading(line: &str) -> bool {
-    headings::heading_level(line).is_some()
-}
-
-fn is_rule(line: &str) -> bool {
-    let mut marks = line.chars().filter(|c| !c.is_whitespace());
-    let Some(first) = marks.next().filter(|c| matches!(c, '-' | '*' | '_' | '=')) else {
-        return false;
-    };
-    let rest: Vec<_> = marks.collect();
-    rest.len() >= 2 && rest.iter().all(|&c| c == first)
-}
-
-fn opens_block(line: &str) -> bool {
-    let trimmed = line.trim_start();
-    item_marker_end(line).is_some()
-        || is_heading(line)
-        || is_rule(line)
-        || trimmed.starts_with(['>', '|'])
-        || trimmed.starts_with("```")
-        || trimmed.starts_with("~~~")
 }
 
 fn next_line_at(text: &str, offset: usize) -> &str {

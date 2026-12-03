@@ -23,10 +23,12 @@ mod tests;
 pub use align::{align, common_subsequence, Alignment, Fate};
 pub use code::{is_blank, opens_item, Code};
 pub(crate) use fences::block_content;
-pub use fences::{code_fences, in_code_fence, CodeFence};
+pub use fences::{code_fences, in_code_fence, opens_fence, CodeFence};
 pub use measure::{Bytes, Chars, Measure, Words};
 pub use pack::{partition, widen, windows, Overflow, Plan, Rung};
-pub use prose::{code_spans, item_marker_end, Flowed, Prose};
+pub use prose::{
+    code_spans, heading_level, is_heading, is_rule, item_marker_end, opens_block, Flowed, Prose,
+};
 
 /// A byte range of a text, both ends on char boundaries.
 pub type Span = std::ops::Range<usize>;

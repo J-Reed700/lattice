@@ -454,7 +454,7 @@ fn cloud_connection(
     let chosen = settings.model_window(model);
     let chosen = ModelWindowDto {
         max_output_tokens: match tuning {
-            Tuning::Standard | Tuning::Utility => chosen.max_output_tokens,
+            Tuning::Standard => chosen.max_output_tokens,
             Tuning::Router => u32::try_from(generation.max_tokens).ok(),
         },
         ..chosen

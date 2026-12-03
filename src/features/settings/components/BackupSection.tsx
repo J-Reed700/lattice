@@ -22,7 +22,7 @@ import { useMemo, useState } from 'react';
 import { Archive, Download, Upload } from 'lucide-react';
 
 import { ConfirmDialog } from '@/components/ConfirmDialog/ConfirmDialog';
-import { SettingsRow, SettingsSection } from '@/components/ui';
+import { Button, SettingsRow, SettingsSection } from '@/components/ui';
 import { useRestoreLockoutStore } from '@/features/backup/restoreLockoutStore';
 import {
   isIndexingActive,
@@ -41,10 +41,6 @@ import {
 import { ArchiveSetupWizard, type ArchiveWizardMode } from './ArchiveSetupWizard';
 import { formatBackupDate, formatBytes } from './backupFormat';
 import { OffDeviceBackup } from './OffDeviceBackup';
-import {
-  GHOST_BUTTON_CLASS,
-  SECONDARY_BUTTON_CLASS,
-} from './settingsStyles';
 import {
   useArchiveStatusQuery,
   useCreateArchiveNowMutation,
@@ -325,14 +321,14 @@ export function BackupSection() {
       <SettingsSection
         title="Backups"
         actions={
-          <button
+          <Button
             type="button"
+            variant="outline"
             onClick={runBackup}
             disabled={isBackingUp || isIndexing}
-            className={SECONDARY_BUTTON_CLASS}
           >
             {isBackingUp ? 'Backing up…' : 'Back up now'}
-          </button>
+          </Button>
         }
       >
         {!backups || backups.length === 0 ? (
@@ -370,24 +366,24 @@ export function BackupSection() {
                   ) : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
                     onClick={() => setPendingRestore(backup)}
                     disabled={isIndexing || restoreBackup.isPending}
                     title={
                       isIndexing ? 'Wait for indexing to finish before restoring.' : undefined
                     }
-                    className={GHOST_BUTTON_CLASS}
                   >
                     Restore…
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
+                    variant="ghost"
                     onClick={() => void showInFolder(backup.path)}
-                    className={GHOST_BUTTON_CLASS}
                   >
                     Show
-                  </button>
+                  </Button>
                 </div>
               </div>
             );
@@ -437,22 +433,22 @@ export function BackupSection() {
           hint="Written to the app's exports folder."
         >
           <div className="flex items-center gap-2">
-            <button
+            <Button
               type="button"
+              variant="outline"
               onClick={() => runExport('markdown')}
               disabled={isExporting}
-              className={SECONDARY_BUTTON_CLASS}
             >
               Markdown
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="outline"
               onClick={() => runExport('json')}
               disabled={isExporting}
-              className={SECONDARY_BUTTON_CLASS}
             >
               JSON
-            </button>
+            </Button>
           </div>
         </SettingsRow>
       </SettingsSection>

@@ -13,8 +13,9 @@ mod schema;
 
 pub(super) use keeps::read_keeps;
 pub(super) use reader::{
-    read_change, read_each, read_flagged, read_lead, read_new, read_pick, read_pick_some,
-    read_value,
+    diagnose_change, diagnose_each, diagnose_flagged, diagnose_new, diagnose_pick,
+    diagnose_pick_some, diagnose_value, read_change, read_each, read_flagged, read_lead, read_new,
+    read_pick, read_pick_some, read_value,
 };
 pub(super) use schema::{
     change_schema, each_schema, flagged_schema, new_schema, pick_schema, pick_some_schema,

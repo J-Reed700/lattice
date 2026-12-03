@@ -5,7 +5,7 @@ use lattice_core::domain::learning::claim_review::{
     ClaimActionKind, ClaimEvent, ClaimLedgerEntry, UnitKind, UserAction,
 };
 use lattice_core::shared::edits::NewestEdit;
-use lattice_core::shared::error::AppError;
+use lattice_core::shared::error::{AppError, Result};
 
 use super::published_restore::{ended_by_section_edit, undoable_in_published};
 
@@ -30,12 +30,14 @@ pub(super) fn offered(
     entry: &ClaimLedgerEntry,
     published: bool,
     newest: Option<&NewestEdit>,
-) -> Vec<ClaimActionKind> {
-    entry
-        .available_actions()
-        .into_iter()
-        .filter(|action| !published || offered_when_published(entry, *action, newest))
-        .collect()
+) -> Result<Vec<ClaimActionKind>> {
+    let mut actions = Vec::new();
+    for action in entry.available_actions() {
+        if !published || offered_when_published(entry, action, newest)? {
+            actions.push(action);
+        }
+    }
+    Ok(actions)
 }
 
 /// Whether the claim's last user event is an Accept, the one thing a
@@ -64,17 +66,25 @@ fn offered_when_published(
     entry: &ClaimLedgerEntry,
     action: ClaimActionKind,
     newest: Option<&NewestEdit>,
-) -> bool {
+) -> Result<bool> {
+    if action.writes_section_text() {
+        return Ok(in_section_body(entry));
+    }
     match action {
         ClaimActionKind::Confirm | ClaimActionKind::Unconfirm | ClaimActionKind::AttachEvidence => {
-            true
+            Ok(true)
         }
-        ClaimActionKind::Edit
-        | ClaimActionKind::Remove
-        | ClaimActionKind::PutBack
-        | ClaimActionKind::RestoreOriginal => in_section_body(entry),
-        ClaimActionKind::Undo => undoes_an_accept(entry) || undoable_in_published(entry, newest),
-        ClaimActionKind::ResearchWithHint => false,
+        ClaimActionKind::Undo => {
+            if undoes_an_accept(entry) {
+                return Ok(true);
+            }
+            undoable_in_published(entry, newest)
+        }
+        ClaimActionKind::ResearchWithHint => Ok(false),
+        other => {
+            debug_assert!(!other.writes_section_text());
+            Ok(false)
+        }
     }
 }
 
@@ -96,14 +106,12 @@ pub(super) fn refusal(entry: &ClaimLedgerEntry, action: ClaimActionKind) -> Opti
         }
         return None;
     }
-    if !entry.allows(action) || offered_when_published(entry, action, None) {
+    if !entry.allows(action) || matches!(offered_when_published(entry, action, None), Ok(true)) {
         return None;
     }
-    Some(match action {
-        ClaimActionKind::Edit
-        | ClaimActionKind::Remove
-        | ClaimActionKind::PutBack
-        | ClaimActionKind::RestoreOriginal => AppError::InvalidInput(ONLY_SECTION.into()),
-        _ => AppError::InvalidState(PUBLISHED.into()),
+    Some(if action.writes_section_text() {
+        AppError::InvalidInput(ONLY_SECTION.into())
+    } else {
+        AppError::InvalidState(PUBLISHED.into())
     })
 }

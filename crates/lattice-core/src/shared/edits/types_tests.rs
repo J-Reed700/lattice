@@ -5,8 +5,9 @@ use serde_json::{json, Value};
 use super::types::{
     Consequence, ContentAddress, ContentEditHistory, ContentEditOutcome, ContentEditPreview,
     ContentEditQuery, ContentEditRecord, ContentEditRequest, ContentEditSummary, ContentRef,
-    EditOp, EditOrigin, EditScope, EditSource, Editability, EditableContent, FieldChange,
-    FieldNotice, FieldProblem, FieldSpec, RelatedContent, RevertContentEditRequest, TextFormat,
+    EditActionName, EditOp, EditOrigin, EditScope, EditSource, Editability, EditableContent,
+    FieldChange, FieldNotice, FieldProblem, FieldSpec, RelatedContent, RevertContentEditRequest,
+    TextFormat,
 };
 use crate::shared::text::selector::TextSelector;
 
@@ -221,7 +222,7 @@ fn ops_sources_origins_and_editability_variants_match_spec() {
         ),
         (
             EditSource::Action {
-                name: "claim.remove".into(),
+                name: EditActionName::ClaimRemove,
             },
             json!({ "type": "action", "name": "claim.remove" }),
         ),
@@ -240,7 +241,7 @@ fn ops_sources_origins_and_editability_variants_match_spec() {
         ),
         (
             EditOrigin::Action {
-                name: "claim.edit".into(),
+                name: EditActionName::ClaimEdit,
             },
             json!({ "type": "action", "name": "claim.edit" }),
         ),

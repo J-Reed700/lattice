@@ -1,6 +1,6 @@
 //! Parsing Chat Completions JSON envelopes into typed [`CompletionResponse`] values.
 
-use super::streaming;
+use super::{streaming, REASONING_KEYS};
 #[cfg(test)]
 use crate::features::llm::fitting::ResponseBudget;
 use lattice_core::application::ports::llm_port::{
@@ -27,11 +27,11 @@ pub(crate) fn parse_completion_with_budget(
         .get("choices")
         .and_then(Value::as_array)
         .and_then(|c| c.first())
-        .ok_or_else(|| AppError::Network("llama.cpp returned no completion choices".into()))?;
+        .ok_or_else(|| AppError::InvalidState("llama.cpp returned no completion choices".into()))?;
     let message = choice
         .get("message")
         .filter(|m| m.is_object())
-        .ok_or_else(|| AppError::Network("llama.cpp returned no completion message".into()))?;
+        .ok_or_else(|| AppError::InvalidState("llama.cpp returned no completion message".into()))?;
     let finish_reason = choice
         .get("finish_reason")
         .and_then(Value::as_str)
@@ -43,7 +43,7 @@ pub(crate) fn parse_completion_with_budget(
         .flatten()
         .collect();
     if raw_calls.len() > max_tool_calls {
-        return Err(AppError::InvalidState(
+        return Err(AppError::AnswerOverBudget(
             "llama.cpp tool call count exceeds output budget".into(),
         ));
     }
@@ -143,13 +143,14 @@ pub(crate) fn parse_completion_with_budget(
     // re-read of the newest turn's visible output, which it cached with the
     // reasoning still in place; that is small next to carrying every round's.
     if let Some(object) = assistant.as_object_mut() {
-        object.remove("reasoning_content");
-        object.remove("reasoning");
+        for key in REASONING_KEYS {
+            object.remove(key);
+        }
         if let Some(cleaned) = &cleaned_content {
             object.insert("content".into(), json!(cleaned));
         }
     }
-    let reasoning = ["reasoning_content", "reasoning"]
+    let reasoning = REASONING_KEYS
         .iter()
         .find_map(|key| message.get(key).and_then(Value::as_str))
         .map(str::trim)
@@ -174,7 +175,7 @@ pub(crate) fn parse_completion_with_budget(
         first_token_logprobs: choice
             .get("logprobs")
             .filter(|_| {
-                !["reasoning_content", "reasoning"].iter().any(|key| {
+                !REASONING_KEYS.iter().any(|key| {
                     message
                         .get(key)
                         .and_then(Value::as_str)

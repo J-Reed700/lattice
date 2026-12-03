@@ -699,3 +699,18 @@ fn a_marker_that_names_nothing_cites_nothing() {
     assert!(!claims[0].supported);
     assert!(claims[0].claim_text.contains("[s9]"));
 }
+
+#[test]
+fn ellipsis_keeps_one_sentence_and_unicode_bullets_inherit_lead_in_citations() {
+    let held = [source("Version 2 is required for this workflow.")];
+    let answer = reply(
+        "Intro requirements [s1]:\n• Version 2... is required.",
+        &held,
+    );
+    let sentences = sentences_with_citations(&marked::marked(&answer));
+    assert_eq!(sentences.len(), 3, "{sentences:?}");
+    assert_eq!(sentences[1].0, "• Version 2...");
+    assert_eq!(sentences[1].1, vec![1]);
+    assert_eq!(sentences[2].0, "is required.");
+    assert_eq!(sentences[2].1, vec![1]);
+}

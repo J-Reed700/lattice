@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { checkWords, citationNumbers, citationsByNumber, claimMarkVerdict, partOpening, partsOfKind, passageKey, resolutionText, UNSTATED_PARTS } from '@/features/learning/model/evidencePresentation';
-import type { AnchorDto, LearningCitationDto, LearningClaimEvidenceDto, LearningClaimPartDto, LearningEvidencePassageDto } from '@/lib/bindings';
+import type { LearningCitationDto, LearningClaimEvidenceDto, LearningClaimPartDto, LearningEvidencePassageDto, QuoteDto } from '@/lib/bindings';
 
 const passage = (version: string, startByte = 0): LearningEvidencePassageDto => ({
   sourceVersionId: version, startByte, endByte: startByte + 5,
@@ -112,8 +112,8 @@ describe('how a statement was checked, in words', () => {
 });
 
 describe('where the reader opens for a part that names source sentences', () => {
-  const anchor = (start: number, end: number): AnchorDto => ({ exact: 'Quote', span: { start, end } });
-  const part = (kind: LearningClaimPartDto['kind'], anchors: AnchorDto[] | undefined, sourceVersionId: string | null = null): LearningClaimPartDto => ({
+  const anchor = (start: number, end: number): QuoteDto => ({ exact: 'Quote', span: { start, end } });
+  const part = (kind: LearningClaimPartDto['kind'], anchors: QuoteDto[] | undefined, sourceVersionId: string | null = null): LearningClaimPartDto => ({
     part: 'A part', kind, sourceVersionId, anchors,
   });
   const statement = (overrides: Partial<LearningClaimEvidenceDto> = {}): LearningClaimEvidenceDto => ({

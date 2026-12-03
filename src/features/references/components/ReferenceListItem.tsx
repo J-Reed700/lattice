@@ -1,11 +1,9 @@
-import { useState } from 'react';
-
 import { ArrowUpRight, Bookmark, Check, Copy, Trash2 } from 'lucide-react';
 
 import { IconButton } from '@/components/ui/IconButton';
+import { formatInboxTime, InboxRow } from '@/features/references/components/InboxRow';
 import { bookmarkOrigin, bookmarkPreview, bookmarkTitle } from '@/features/references/model/inboxItems';
 import type { ConversationMessageBookmarkDto } from '@/types';
-
 
 interface ReferenceListItemProps {
   bookmark: ConversationMessageBookmarkDto;
@@ -18,16 +16,7 @@ interface ReferenceListItemProps {
   onDelete: () => void;
 }
 
-function formatTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
-
-/**
- * Single reference row: title on one line, an "Origin · time" meta line, and a
- * one-line preview. Active item uses Option A's crisp raised card pill.
- */
+/** Single saved-reference row in the References inbox. */
 export function ReferenceListItem({
   bookmark,
   isActive,
@@ -38,45 +27,15 @@ export function ReferenceListItem({
   onCopy,
   onDelete,
 }: ReferenceListItemProps) {
-  const [isHovering, setIsHovering] = useState(false);
-  const [isFocusWithin, setIsFocusWithin] = useState(false);
-  // Hidden actions must not be tab stops, but a keyboard user still has to be
-  // able to reach them: focusing the row reveals them, exactly like hovering.
-  const showActions = isHovering || isFocusWithin;
-
   const originLabel = bookmarkOrigin(isJournalOrigin);
   const { title: displayTitle, hasTitle } = bookmarkTitle(bookmark);
   const preview = bookmarkPreview(bookmark);
-  const metaLine = [originLabel, formatTime(bookmark.createdAt)].filter(Boolean).join(' · ');
+  const metaLine = [originLabel, formatInboxTime(bookmark.createdAt)].filter(Boolean).join(' · ');
 
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      aria-current={isActive ? 'page' : undefined}
-      onMouseEnter={() => setIsHovering(true)}
-      onMouseLeave={() => setIsHovering(false)}
-      onFocus={() => setIsFocusWithin(true)}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-          setIsFocusWithin(false);
-        }
-      }}
-      onClick={onSelect}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onSelect();
-        }
-      }}
-      className={`group relative w-full cursor-pointer rounded-xl px-3 py-2.5 transition-[background-color,box-shadow] duration-fast ${
-        isActive
-          ? 'bg-surface shadow-sm ring-1 ring-border-subtle'
-          : 'hover:bg-surface/65'
-      }`}
-    >
-      <div className="flex items-center gap-1.5">
-        {isCaptured ? (
+    <InboxRow
+      icon={
+        isCaptured ? (
           <Check
             className="h-3 w-3 shrink-0 text-accent"
             strokeWidth={2}
@@ -88,46 +47,36 @@ export function ReferenceListItem({
             strokeWidth={1.75}
             aria-hidden="true"
           />
-        )}
-        <span
-          className={`min-w-0 flex-1 truncate font-sans text-ui tracking-[-0.01em] ${
-            hasTitle
-              ? `text-text-primary${isActive ? ' font-semibold' : ' font-medium'}`
-              : 'italic text-text-muted'
-          }`}
-          title={displayTitle}
-        >
-          {displayTitle}
-        </span>
-      </div>
-
-      <p className="mt-1 truncate text-[11.5px] text-text-muted">{metaLine}</p>
-
-      {preview && <p className="mt-0.5 truncate text-xs text-text-tertiary">{preview}</p>}
-
-      <div
-        className={`absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-lg pl-1.5 transition-opacity duration-fast ${
-          isActive ? 'bg-surface/95' : 'bg-surface-raised/95'
-        } ${
-          showActions ? 'opacity-100' : 'pointer-events-none opacity-0'
-        }`}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <IconButton label="Open in origin" tabIndex={showActions ? 0 : -1} onClick={onOpenInOrigin}>
-          <ArrowUpRight />
-        </IconButton>
-        <IconButton label="Copy reference" tabIndex={showActions ? 0 : -1} onClick={onCopy}>
-          <Copy />
-        </IconButton>
-        <IconButton
-          label="Delete reference"
-          tabIndex={showActions ? 0 : -1}
-          className="hover:text-danger-fg"
-          onClick={onDelete}
-        >
-          <Trash2 />
-        </IconButton>
-      </div>
-    </div>
+        )
+      }
+      title={displayTitle}
+      titleClassName={
+        hasTitle
+          ? `text-text-primary${isActive ? ' font-semibold' : ' font-medium'}`
+          : 'italic text-text-muted'
+      }
+      metaLine={metaLine}
+      preview={preview}
+      isActive={isActive}
+      onSelect={onSelect}
+      renderActions={(showActions) => (
+        <>
+          <IconButton label="Open in origin" tabIndex={showActions ? 0 : -1} onClick={onOpenInOrigin}>
+            <ArrowUpRight />
+          </IconButton>
+          <IconButton label="Copy reference" tabIndex={showActions ? 0 : -1} onClick={onCopy}>
+            <Copy />
+          </IconButton>
+          <IconButton
+            label="Delete reference"
+            tabIndex={showActions ? 0 : -1}
+            className="hover:text-danger-fg"
+            onClick={onDelete}
+          >
+            <Trash2 />
+          </IconButton>
+        </>
+      )}
+    />
   );
 }

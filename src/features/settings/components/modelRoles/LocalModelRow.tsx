@@ -12,12 +12,16 @@
 
 import { useEffect, useState } from 'react';
 
-import { Box, Flame, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Box, Flame, PowerOff, SlidersHorizontal, Trash2 } from 'lucide-react';
 
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { IconButton } from '@/components/ui';
 import { useDownloadedModels } from '@/features/model/hooks/useDownloadedModels';
-import { degradedReasonFor, useLoadedModels } from '@/features/model/hooks/useLoadedModels';
+import {
+  degradedReasonFor,
+  loadedLocalModelFor,
+  useLoadedModels,
+} from '@/features/model/hooks/useLoadedModels';
 import { useModelWarmupStore } from '@/features/model/stores/modelWarmupStore';
 import type { RoleWarmupState, WarmupRole } from '@/features/model/stores/modelWarmupStore';
 import { toast } from '@/stores/toastStore';
@@ -44,14 +48,25 @@ export function LocalModelRow({ model }: Props) {
   const learningActive = isLearningModel(model, llmSettings);
   const roles = ROLES.filter((role) => canModelFulfillRole(model, role));
   const activeRoles = roles.filter((role) => role.isActive(model, llmSettings, activeModels));
-  const { deleteDownloadedModel, warmUpActiveChatModel, warmUpActiveUtilityModel, warmUpLearningModel } =
-    useDownloadedModels();
+  const {
+    deleteDownloadedModel,
+    warmUpActiveChatModel,
+    warmUpActiveUtilityModel,
+    warmUpLearningModel,
+    unloadLocalModel,
+  } = useDownloadedModels();
   const loadedModels = useLoadedModels();
+  const loadedEntry = loadedLocalModelFor(model.model_id, loadedModels);
+  const inUse = loadedEntry ? loadedEntry.in_flight > 0 || loadedEntry.pinned_by.length > 0 : false;
+  const offloadDisabledReason = inUse && loadedEntry
+    ? `Cannot offload: in use (${loadedEntry.pinned_by.length > 0 ? loadedEntry.pinned_by.join(', ') : `${loadedEntry.in_flight} active`})`
+    : null;
   const degraded = degradedReasonFor(modelRefForRow(model, llmSettings), loadedModels);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isWarming, setIsWarming] = useState(false);
+  const [isUnloading, setIsUnloading] = useState(false);
   const chatWarmup = useModelWarmupStore((state) => state.chat);
   const utilityWarmup = useModelWarmupStore((state) => state.utility);
   const learningWarmup = useModelWarmupStore((state) => state.learning);
@@ -127,6 +142,23 @@ export function LocalModelRow({ model }: Props) {
     }
   };
 
+  const handleOffload = async () => {
+    setIsUnloading(true);
+    try {
+      const unloaded = await unloadLocalModel(model.model_id);
+      toast.success(
+        unloaded ? `${model.model_name} offloaded` : `${model.model_name} was not loaded`,
+        { message: unloaded ? 'Released from memory.' : undefined },
+      );
+    } catch (error) {
+      toast.error("Couldn't offload the model", {
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setIsUnloading(false);
+    }
+  };
+
   const handleDelete = async () => {
     setIsDeleting(true);
     try {
@@ -196,7 +228,11 @@ export function LocalModelRow({ model }: Props) {
           ) : degraded ? (
             // Loaded, but on the CPU: it works, slowly, and says why.
             <div role="status" title={degraded} className="mt-0.5 line-clamp-3 wrap-break-word text-xs text-text-secondary">
-              {isReady ? 'Ready' : 'Loaded'} (on CPU: {degraded})
+              {isReady ? 'Ready' : 'Loaded'} (on CPU: {degraded}){inUse && loadedEntry ? ` · in use (${loadedEntry.pinned_by.join(', ')})` : ''}
+            </div>
+          ) : loadedEntry ? (
+            <div role="status" className="mt-0.5 line-clamp-3 wrap-break-word text-xs text-text-secondary">
+              Loaded in memory{loadedEntry.gpu_bytes ? ` · ${formatFileSize(loadedEntry.gpu_bytes)}` : ''}{inUse ? ` · in use (${loadedEntry.pinned_by.length > 0 ? loadedEntry.pinned_by.join(', ') : `${loadedEntry.in_flight} active`})` : ''}
             </div>
           ) : null}
           {learningActive ? (
@@ -227,6 +263,19 @@ export function LocalModelRow({ model }: Props) {
                 disabled={isWarming}
               >
                 <Flame />
+              </IconButton>
+            ) : null}
+            {loadedEntry ? (
+              <IconButton
+                label={
+                  isUnloading
+                    ? 'Offloading…'
+                    : offloadDisabledReason ?? 'Offload model'
+                }
+                onClick={handleAsyncEvent(handleOffload)}
+                disabled={isUnloading || inUse}
+              >
+                <PowerOff />
               </IconButton>
             ) : null}
             <IconButton

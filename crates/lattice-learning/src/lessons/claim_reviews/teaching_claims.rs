@@ -12,6 +12,7 @@ use lattice_core::domain::learning::claim_review::{
     span_of, Actor, ClaimLedgerEntry, ClaimState, Ledger,
 };
 use lattice_core::shared::edits::NewestEdit;
+use lattice_core::shared::error::Result;
 
 use super::actions::in_section_body;
 use super::published_edit::placed;
@@ -43,7 +44,7 @@ pub(super) fn name_claims(
     bodies: &HashMap<usize, String>,
     newest: &HashMap<usize, NewestEdit>,
     findings: &mut [TeachingFindingDto],
-) {
+) -> Result<()> {
     for finding in findings {
         if let Some(body) = finding
             .unit_index
@@ -88,22 +89,19 @@ pub(super) fn name_claims(
             let quote = &entry.location().quote;
             narrow(quote, None, entry.statement(), quote).0
         };
-        let removals: Vec<(String, i64, bool)> = ledger
-            .claims
-            .iter()
-            .filter(in_unit)
-            .filter_map(|entry| match entry.state() {
-                ClaimState::Removed {
-                    at,
-                    by: Actor::User,
-                } if narrowed(entry).trim() == sentence => Some((
-                    entry.claim_id().0.clone(),
-                    *at,
-                    undoable_in_published(entry, newest.get(&unit)),
-                )),
-                _ => None,
-            })
-            .collect();
+        let mut removals: Vec<(String, i64, bool)> = Vec::new();
+        for entry in ledger.claims.iter().filter(in_unit) {
+            if let ClaimState::Removed {
+                at,
+                by: Actor::User,
+            } = entry.state()
+            {
+                if narrowed(entry).trim() == sentence {
+                    let undoable = undoable_in_published(entry, newest.get(&unit))?;
+                    removals.push((entry.claim_id().0.clone(), *at, undoable));
+                }
+            }
+        }
         let Some(latest) = removals.iter().map(|(_, at, _)| *at).max() else {
             continue;
         };
@@ -115,20 +113,22 @@ pub(super) fn name_claims(
             .filter_map(|(id, _, undoable)| undoable.then_some(id))
             .collect();
     }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::edits::keys;
-    use crate::lessons::claim_reviews::edit_reactor::ClaimsReceipt;
+    use crate::lessons::claim_reviews::edit_reactor::{ClaimsReceipt, ReceiptStep};
+    use crate::lessons::claim_reviews::published_edit::Recorded;
     use crate::lessons::claim_reviews::teaching_findings::{
         TeachingFindingKindDto, TeachingPassageRoleDto,
     };
     use lattice_core::domain::learning::claim_review::{
         ClaimEvent, ClaimId, ClaimLocation, EventProvenance, Revision, UnitKind, UserAction,
     };
-    use lattice_core::shared::edits::EditOrigin;
+    use lattice_core::shared::edits::{EditActionName, EditOrigin};
 
     const SENTENCE: &str = "The reader keeps every field name exactly as written.";
     const NEIGHBOUR: &str = "A second sentence stays in the section.";
@@ -159,8 +159,6 @@ mod tests {
                 provenance(Actor::Machine, at),
                 ClaimEvent::TextRemoved {
                     text: SENTENCE.into(),
-                    follows: None,
-                    precedes: Some(NEIGHBOUR.into()),
                 },
             )
             .unwrap();
@@ -288,13 +286,14 @@ mod tests {
 
     fn newest_for(unit: usize, acted: Vec<(&str, u32)>) -> HashMap<usize, NewestEdit> {
         let receipt = ClaimsReceipt {
-            acted: acted
-                .into_iter()
-                .map(|(id, ord)| (id.to_owned(), ord))
-                .collect(),
-            created: Vec::new(),
-            step: "taken_out".into(),
-            revert: false,
+            recorded: Recorded {
+                acted: acted
+                    .into_iter()
+                    .map(|(id, ord)| (ClaimId(id.to_owned()), ord))
+                    .collect(),
+                created: Vec::new(),
+            },
+            step: ReceiptStep::TakenOut,
         };
         HashMap::from([(
             unit,
@@ -302,7 +301,7 @@ mod tests {
                 content: keys::section_ref("l1", unit),
                 edit_id: "e1".into(),
                 origin: EditOrigin::Action {
-                    name: "claim.remove".into(),
+                    name: EditActionName::ClaimRemove,
                 },
                 unbroken: true,
                 revision: "rev".into(),
@@ -327,7 +326,8 @@ mod tests {
             &bodies(0, NEIGHBOUR),
             &newest_for(0, vec![("a", ord_a), ("b", ord_b)]),
             &mut findings,
-        );
+        )
+        .unwrap();
         assert_eq!(findings[0].state, TeachingFindingStateDto::Resolved);
         assert_eq!(findings[0].resolution, Some(TeachingResolutionDto::Removed));
         assert_eq!(findings[0].resolved_at, Some(250));
@@ -344,7 +344,8 @@ mod tests {
             &bodies(0, NEIGHBOUR),
             &newest_for(0, vec![("wide", ord)]),
             &mut findings,
-        );
+        )
+        .unwrap();
         assert_eq!(findings[0].state, TeachingFindingStateDto::Resolved);
         assert_eq!(findings[0].resolution, Some(TeachingResolutionDto::Removed));
         assert_eq!(named(&findings), [vec!["wide".to_owned()]]);
@@ -361,7 +362,8 @@ mod tests {
             &bodies(0, &before),
             &HashMap::new(),
             &mut findings,
-        );
+        )
+        .unwrap();
         assert_eq!(findings[0].state, TeachingFindingStateDto::Waiting);
         assert_eq!(findings[0].resolution, None);
         assert_eq!(named(&findings), [vec!["a".to_owned()]]);
@@ -397,7 +399,8 @@ mod tests {
             &bodies(0, NEIGHBOUR),
             &newest_for(0, vec![("a", ordinal)]),
             &mut findings,
-        );
+        )
+        .unwrap();
         for finding in &findings {
             assert_eq!(finding.state, TeachingFindingStateDto::Resolved);
             assert_eq!(finding.resolution, Some(TeachingResolutionDto::Removed));
@@ -411,7 +414,8 @@ mod tests {
             &bodies(0, &before),
             &HashMap::new(),
             &mut findings,
-        );
+        )
+        .unwrap();
         assert_eq!(findings[0].state, TeachingFindingStateDto::Kept);
         assert_eq!(findings[0].resolution, None);
         assert_eq!(findings[1].state, TeachingFindingStateDto::Resolved);
@@ -439,7 +443,8 @@ mod tests {
             &bodies(0, NEIGHBOUR),
             &newest_for(0, vec![("a", ord)]),
             &mut findings,
-        );
+        )
+        .unwrap();
         for finding in &findings {
             assert_eq!(finding.state, TeachingFindingStateDto::Resolved);
             assert_eq!(finding.resolution, Some(TeachingResolutionDto::Removed));
@@ -460,7 +465,8 @@ mod tests {
             &bodies(0, &before),
             &HashMap::new(),
             &mut findings,
-        );
+        )
+        .unwrap();
         assert_eq!(findings[0].state, TeachingFindingStateDto::Waiting);
         assert_eq!(findings[0].resolution, None);
         assert_eq!(named(&findings), [Vec::<String>::new()]);
@@ -476,7 +482,8 @@ mod tests {
             &bodies(0, NEIGHBOUR),
             &HashMap::new(),
             &mut findings,
-        );
+        )
+        .unwrap();
         assert_eq!(findings[0].state, TeachingFindingStateDto::Waiting);
         assert_eq!(findings[0].resolution, None);
         assert_eq!(named(&findings), [Vec::<String>::new()]);
@@ -492,7 +499,8 @@ mod tests {
             &bodies(0, NEIGHBOUR),
             &HashMap::new(),
             &mut findings,
-        );
+        )
+        .unwrap();
         assert_eq!(findings[0].state, TeachingFindingStateDto::Waiting);
         assert_eq!(named(&findings), [Vec::<String>::new()]);
     }
@@ -509,7 +517,8 @@ mod tests {
             &bodies(0, NEIGHBOUR),
             &HashMap::new(),
             &mut findings,
-        );
+        )
+        .unwrap();
         assert_eq!(findings[0].state, TeachingFindingStateDto::Resolved);
         assert_eq!(findings[0].resolution, Some(TeachingResolutionDto::Removed));
         assert_eq!(findings[0].resolved_at, Some(250));
@@ -526,7 +535,8 @@ mod tests {
             &bodies(0, NEIGHBOUR),
             &HashMap::new(),
             &mut findings,
-        );
+        )
+        .unwrap();
         assert_eq!(findings[0].state, TeachingFindingStateDto::Resolved);
         assert_eq!(findings[0].resolution, Some(TeachingResolutionDto::Removed));
         assert_eq!(findings[0].resolved_at, Some(100));
@@ -549,7 +559,8 @@ mod tests {
             &bodies(0, body),
             &HashMap::new(),
             &mut findings,
-        );
+        )
+        .unwrap();
         findings[0].removable
     }
 
@@ -561,7 +572,8 @@ mod tests {
             &bodies(0, &both()),
             &HashMap::new(),
             &mut findings,
-        );
+        )
+        .unwrap();
         assert!(findings[0].removable);
         assert_eq!(named(&findings), [Vec::<String>::new()]);
     }
@@ -575,7 +587,8 @@ mod tests {
             &bodies(0, &before),
             &HashMap::new(),
             &mut findings,
-        );
+        )
+        .unwrap();
         assert!(findings[0].removable);
         assert_eq!(named(&findings), [vec!["a".to_owned()]]);
     }

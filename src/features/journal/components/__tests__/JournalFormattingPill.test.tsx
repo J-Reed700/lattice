@@ -5,10 +5,9 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
 import { TiptapEditor } from '@/components/TiptapEditor';
-import {
-  JournalFormattingPill,
-  useDomTiptapEditor,
-} from '@/features/journal/components/JournalFormattingPill';
+import { JournalFormattingPill } from '@/features/journal/components/JournalFormattingPill';
+
+import type { Editor } from '@tiptap/react';
 
 function Harness({
   initial = 'Compost pile reached peak heat.',
@@ -19,8 +18,7 @@ function Harness({
 }) {
   const [markdown, setMarkdown] = useState(initial);
   const [isLoading, setIsLoading] = useState(initialLoading);
-  const [container, setContainer] = useState<HTMLDivElement | null>(null);
-  const editor = useDomTiptapEditor(container, 'note-1');
+  const [editor, setEditor] = useState<Editor | null>(null);
 
   return (
     <div>
@@ -31,8 +29,13 @@ function Harness({
       {isLoading ? (
         <p>Loading journal…</p>
       ) : (
-        <div ref={setContainer}>
-          <TiptapEditor value={markdown} onChange={setMarkdown} ariaLabel="Journal entry" />
+        <div>
+          <TiptapEditor
+            value={markdown}
+            onChange={setMarkdown}
+            onEditorReady={setEditor}
+            ariaLabel="Journal entry"
+          />
         </div>
       )}
       <output data-testid="md">{markdown}</output>

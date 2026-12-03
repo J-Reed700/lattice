@@ -42,7 +42,7 @@ mod classify;
 pub(crate) use classify::quoted_wording;
 mod coverage;
 #[cfg(any(test, feature = "test-support"))]
-pub use coverage::live_mapping_fixture;
+pub use coverage::live_fidelity_fixture;
 mod evidence_checks;
 #[cfg(any(test, feature = "test-support"))]
 pub use evidence_checks::page_budget;
@@ -67,7 +67,6 @@ mod readings;
 mod resolution;
 #[cfg(any(test, feature = "test-support"))]
 pub use inventory::revisions::live_revision_fixture;
-pub(crate) use resolution::is_claim_active_unverified;
 #[cfg(any(test, feature = "test-support"))]
 pub async fn live_inventory_fixture(llm: &dyn LLMPort, content: &[Value]) -> Result<Value> {
     let db = lattice_core::shared::persistence::Database::new(crate::test_support::pool().await?);
@@ -105,6 +104,8 @@ mod rounds;
 pub(crate) use rounds::Rounds;
 mod section_checkpoints;
 mod sections;
+mod unverified_policy;
+pub(crate) use unverified_policy::{UnverifiedClaim, UnverifiedPolicy};
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 #[cfg(test)]
@@ -298,6 +299,8 @@ struct ClaimChecks {
     /// readings: the answer size a page of the course is budgeted by
     /// (`evidence_checks::page_budget`).
     answers: std::sync::Mutex<evidence_checks::AnswerSize>,
+    /// Cached example runs across passes in the same verification job.
+    executions: execution::ExampleRuns,
     /// The sections that go out of the lesson (claim classes design §3.10):
     /// their statements are not sorted or judged and their examples not
     /// reported.
@@ -436,65 +439,6 @@ pub struct LessonVerificationReport {
     /// their place, so an Undo brings them back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     replaced_findings: Vec<report::ReplacedFindings>,
-}
-
-fn finding_is_unverified(finding: &Finding) -> bool {
-    matches!(
-        finding.resolution,
-        Some(resolution::Resolution::Unverified { .. })
-    ) || (finding.verdict != ClaimVerdict::Supported && finding.resolution.is_none())
-}
-
-/// Unverified or unsettled finding quotes keyed by block ordinal (`unit < block_count`).
-pub(crate) fn report_unverified_block_quotes(
-    report: &LessonVerificationReport,
-    block_count: usize,
-) -> std::collections::HashMap<usize, Vec<&str>> {
-    let mut by_block: std::collections::HashMap<usize, Vec<&str>> =
-        std::collections::HashMap::new();
-    for finding in &report.findings {
-        if finding.unit < block_count && finding_is_unverified(finding) {
-            by_block
-                .entry(finding.unit)
-                .or_default()
-                .push(&finding.quote);
-        }
-    }
-    by_block
-}
-
-/// Counts `(unverified, verified)` findings per block ordinal (`unit < block_count`).
-pub(crate) fn report_block_claim_counts(
-    report: &LessonVerificationReport,
-    block_count: usize,
-) -> std::collections::HashMap<usize, (usize, usize)> {
-    let mut counts: std::collections::HashMap<usize, (usize, usize)> =
-        std::collections::HashMap::new();
-    for finding in &report.findings {
-        if finding.unit < block_count {
-            let entry = counts.entry(finding.unit).or_default();
-            if finding_is_unverified(finding) {
-                entry.0 += 1;
-            } else {
-                entry.1 += 1;
-            }
-        }
-    }
-    counts
-}
-
-/// Seeded question indices (`0..questions.len()`) carrying an unverified or
-/// unsettled finding in `report`.
-pub(crate) fn report_unverified_question_indices(
-    report: &LessonVerificationReport,
-    block_count: usize,
-) -> HashSet<usize> {
-    report
-        .findings
-        .iter()
-        .filter(|finding| finding.unit >= block_count && finding_is_unverified(finding))
-        .map(|finding| finding.unit - block_count)
-        .collect()
 }
 
 fn units(candidate: &Value) -> Result<Vec<Value>> {
@@ -688,7 +632,7 @@ pub async fn judge_batch_for_publication(
 pub async fn live_coverage_fixture(
     llm: &dyn LLMPort,
     data: &Value,
-    progress: &crate::outline_progress::OutlineProgress,
+    _progress: &crate::outline_progress::OutlineProgress,
 ) -> Result<Value> {
     let entries = data["units"]
         .as_array()
@@ -721,6 +665,6 @@ pub async fn live_coverage_fixture(
             .collect(),
     };
     Ok(serde_json::to_value(
-        coverage::audit(llm, &content, &inventory, Some(progress)).await?,
+        coverage::audit(llm, &content, &inventory).await?,
     )?)
 }

@@ -122,17 +122,89 @@ pub(crate) const CHECK_TASK: &str = "Check the lesson against its course plan";
 pub(crate) const FIND_TASK: &str = "Find what the lesson uses before it teaches it, what contradicts itself and what points at what the learner cannot see";
 pub(crate) const REPORTS_TASK: &str = "Rule on what a review reported";
 
+macro_rules! used_entry {
+    ($scope:expr, $uses_where:expr) => {
+        concat!(
+            " Give one entry of kind usedBeforeTaught for each such thing",
+            $scope,
+            ": in what, its name, a noun phrase, never a sentence; in uses, cite every sentence",
+            $uses_where,
+            " that asks the learner to use it before the lesson has taught it; in taughtLater, cite the sentences with which the lesson first teaches it after those places, empty when it never does."
+        )
+    };
+}
+
+macro_rules! clash_entry {
+    () => {
+        " Give one entry of kind contradiction with both statements, each cited as the sentence it is."
+    };
+}
+
+macro_rules! unseen_entry {
+    () => {
+        " Give one entry of kind unseen with the sentence, what it points at, and in neverShown whether the learner never sees it."
+    };
+}
+
+macro_rules! find_close {
+    () => {
+        "\nThink and report only about genuine defects — skip already-taught items, consistent pairs, and clean parts. Report nothing about style, wording or length. Give no entries when nothing applies."
+    };
+}
+
 /// The ask whether the lesson teaches each planned item.
 pub(crate) const PLANNED_SYSTEM: &str = concat!(intro!(), "Run one check over the whole lesson.\n1. ", planned_check!(), " Cite in units the sentences that teach it, by the names they are shown under; units is empty when the item is not taught.\nReport nothing about style, wording or length.");
 
 /// The ask what the lesson uses before it teaches it, says against itself, or points at without showing.
-pub(crate) const FIND_SYSTEM: &str = concat!(intro!(), "Run three checks, each over the whole lesson.\n1. ", used_check!(), " Give one entry of kind usedBeforeTaught for each such thing, however many parts use it: in what, its name, a noun phrase, never a sentence; in uses, cite every sentence that asks the learner to use it before the lesson has taught it; in taughtLater, cite the sentences with which the lesson first teaches it after those places, empty when it never does.\n2. ", clash_check!(), " Give one entry of kind contradiction with both statements, each cited as the sentence it is.\n3. ", unseen_check!(), " Give one entry of kind unseen with the sentence, what it points at, and in neverShown whether the learner never sees it.\nThink and report only about genuine defects — skip already-taught items, consistent pairs, and clean parts. Report nothing about style, wording or length. Give no entries when nothing applies.");
+pub(crate) const FIND_SYSTEM: &str = concat!(
+    intro!(),
+    "Run three checks, each over the whole lesson.\n1. ",
+    used_check!(),
+    used_entry!(", however many parts use it", ""),
+    "\n2. ",
+    clash_check!(),
+    clash_entry!(),
+    "\n3. ",
+    unseen_check!(),
+    unseen_entry!(),
+    find_close!()
+);
 
 /// Scoped `LessonContractFind` instructions when only deletions occurred on a previously clean lesson.
-pub(crate) const FIND_DELETION_SYSTEM: &str = concat!(intro!(), "A prior check found no defects in this lesson before sentences or parts were removed. Scope check 1 to what follows the removal, and check 2 and check 3 for defects the removal could introduce:\n1. ", used_check!(), " Check only the parts in focusParts (whose sentences are listed in focusSentences; if focusParts is empty, skip check 1); read earlier parts only as context for what the lesson has already taught. Give one entry of kind usedBeforeTaught for each such thing used in focusParts, however many parts use it: in what, its name, a noun phrase, never a sentence; in uses, cite every sentence in focusSentences that asks the learner to use it before the lesson has taught it; in taughtLater, cite the sentences with which the lesson first teaches it after those places, empty when it never does.\n2. ", clash_check!(), " Removing a qualifier, negation, exception, or scope condition can leave remaining sentences contradicting each other\u{2014}even when another check also applies, compare every remaining statement across sections and questions (including prompts, correct options, rationales, and explanations) against prior rules and defaults without inventing unstated transitions, mode switches, or exceptions not written in the lesson (read references like 'this setting', 'this choice', or 'this release' as what the lesson actually sets). Give one entry of kind contradiction with both statements, each cited as the sentence it is.\n3. ", unseen_check!(), " Check whether any remaining sentence now points at text above or below, an example, table, or step number that was removed. Give one entry of kind unseen with the sentence, what it points at, and in neverShown whether the learner never sees it.\nThink and report only about genuine defects — skip already-taught items, consistent pairs, and clean parts. Report nothing about style, wording or length. Give no entries when nothing applies.");
+pub(crate) const FIND_DELETION_SYSTEM: &str = concat!(
+    intro!(),
+    "A prior check found no defects in this lesson before sentences or parts were removed. Scope check 1 to what follows the removal, and check 2 and check 3 for defects the removal could introduce:\n1. ",
+    used_check!(),
+    " Check only the parts in focusParts (whose sentences are listed in focusSentences; if focusParts is empty, skip check 1); read earlier parts only as context for what the lesson has already taught.",
+    used_entry!(" used in focusParts, however many parts use it", " in focusSentences"),
+    "\n2. ",
+    clash_check!(),
+    " Removing a qualifier, negation, exception, or scope condition can leave remaining sentences contradicting each other\u{2014}even when another check also applies, compare every remaining statement across sections and questions (including prompts, correct options, rationales, and explanations) against prior rules and defaults without inventing unstated transitions, mode switches, or exceptions not written in the lesson (read references like 'this setting', 'this choice', or 'this release' as what the lesson actually sets).",
+    clash_entry!(),
+    "\n3. ",
+    unseen_check!(),
+    " Check whether any remaining sentence now points at text above or below, an example, table, or step number that was removed.",
+    unseen_entry!(),
+    find_close!()
+);
 
 /// Scoped `LessonContractFind` instructions when a subset of sentences was added or edited on a previously clean lesson.
-pub(crate) const FIND_EDITED_SYSTEM: &str = concat!(intro!(), "A prior check found no defects in the unchanged parts of this lesson. Scope these three checks to what changed:\n1. ", used_check!(), " Check only parts in focusParts (whose sentences are listed in focusSentences), reading earlier parts as context for what the lesson has already taught. Give one entry of kind usedBeforeTaught for each such thing used in focusParts: in what, its name, a noun phrase, never a sentence; in uses, cite every sentence in focusSentences that asks the learner to use it before the lesson has taught it; in taughtLater, cite the sentences with which the lesson first teaches it after those places, empty when it never does.\n2. ", clash_check!(), " Check ONLY whether any changed sentence listed in changedSentences contradicts any sentence in the lesson (pairs where neither sentence is in changedSentences were already verified). Give one entry of kind contradiction with both statements, each cited as the sentence it is.\n3. ", unseen_check!(), " Check the changed parts listed in changedParts and whether any remaining sentence now points at text, an example, table, or step number that was removed during the edit. Give one entry of kind unseen with the sentence, what it points at, and in neverShown whether the learner never sees it.\nThink and report only about genuine defects — skip already-taught items, consistent pairs, and clean parts. Report nothing about style, wording or length. Give no entries when nothing applies.");
+pub(crate) const FIND_EDITED_SYSTEM: &str = concat!(
+    intro!(),
+    "A prior check found no defects in the unchanged parts of this lesson. Scope these three checks to what changed:\n1. ",
+    used_check!(),
+    " Check only parts in focusParts (whose sentences are listed in focusSentences), reading earlier parts as context for what the lesson has already taught.",
+    used_entry!(" used in focusParts", " in focusSentences"),
+    "\n2. ",
+    clash_check!(),
+    " Check ONLY whether any changed sentence listed in changedSentences contradicts any sentence in the lesson (pairs where neither sentence is in changedSentences were already verified).",
+    clash_entry!(),
+    "\n3. ",
+    unseen_check!(),
+    " Check the changed parts listed in changedParts and whether any remaining sentence now points at text, an example, table, or step number that was removed during the edit.",
+    unseen_entry!(),
+    find_close!()
+);
 
 /// The ask which of a review's reports are of a kind the check decides.
 pub(crate) const REPORTS_SYSTEM: &str = concat!(intro!(), "Run four checks, each over the whole lesson.\n1. ", planned_check!(), "\n2. ", used_check!(), "\n3. ", clash_check!(), "\n4. ", unseen_check!(), "\nReport nothing about style, wording or length. reported lists defects a review of this lesson described, each with its id. A report is a pointer where to read again, not evidence. Read the parts each one names again. For every report give in about decided when the defect it describes is of a kind these four checks decide, whether or not it holds; other when it is of any other kind.");
@@ -195,22 +267,39 @@ pub(super) struct Ruled {
     pub(super) outside: Vec<usize>,
 }
 
+/// What kind of planned item the course plan gave the lesson.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlanItemKind {
+    Idea,
+    Term,
+    Action,
+    Contrast,
+}
+
+impl PlanItemKind {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Idea => "idea",
+            Self::Term => "term",
+            Self::Action => "action",
+            Self::Contrast => "contrast",
+        }
+    }
+}
+
 /// One thing the course plan gives the lesson.
 pub(crate) struct Item {
     id: String,
-    kind: &'static str,
+    kind: PlanItemKind,
     pub(crate) text: String,
 }
 
 impl Item {
     /// Whether added teaching of this item goes in `part`: the planned confusion in a contrast section, any other item in a section that takes teaching.
     fn belongs_in(&self, part: &Part) -> bool {
-        part.block_kind().is_some_and(|kind| {
-            if self.kind == "contrast" {
-                kind == LearningBlockKind::Contrast
-            } else {
-                kind.takes_teaching()
-            }
+        part.block_kind().is_some_and(|kind| match self.kind {
+            PlanItemKind::Contrast => kind == LearningBlockKind::Contrast,
+            PlanItemKind::Idea | PlanItemKind::Term | PlanItemKind::Action => kind.takes_teaching(),
         })
     }
 }
@@ -239,7 +328,11 @@ impl Part {
 
 pub(crate) fn items_of(entry: &Value) -> Vec<Item> {
     let mut items = Vec::new();
-    for (name, kind) in [("ideas", "idea"), ("terms", "term"), ("actions", "action")] {
+    for (name, kind) in [
+        ("ideas", PlanItemKind::Idea),
+        ("terms", PlanItemKind::Term),
+        ("actions", PlanItemKind::Action),
+    ] {
         let listed = entry
             .get(name)
             .and_then(Value::as_array)
@@ -248,7 +341,7 @@ pub(crate) fn items_of(entry: &Value) -> Vec<Item> {
             .filter_map(Value::as_str);
         for (number, text) in listed.enumerate() {
             items.push(Item {
-                id: format!("{kind}-{number}"),
+                id: format!("{}-{number}", kind.as_str()),
                 kind,
                 text: text.to_owned(),
             });
@@ -261,7 +354,7 @@ pub(crate) fn items_of(entry: &Value) -> Vec<Item> {
     {
         items.push(Item {
             id: "contrast".into(),
-            kind: "contrast",
+            kind: PlanItemKind::Contrast,
             text: contrast.to_owned(),
         });
     }
@@ -324,15 +417,6 @@ fn parts_of(lesson: &Value) -> Vec<Part> {
     parts
 }
 
-/// Where a sentence stands in a part: which of its texts, the byte span in
-/// that text, and the exact words there.
-struct Located {
-    text: usize,
-    start: usize,
-    end: usize,
-    exact: String,
-}
-
 pub(crate) fn at_position<'a>(
     plan: Option<&'a Vec<Value>>,
     name: &'a str,
@@ -340,42 +424,6 @@ pub(crate) fn at_position<'a>(
     plan.into_iter()
         .flatten()
         .filter(move |entry| entry.get("position").and_then(Value::as_str) == Some(name))
-}
-
-/// The last section that takes teaching before a part that sets a task or asks a question, when the part itself does not take it.
-fn teaching_before(candidate: &Value, site: FindingSite) -> Option<FindingSite> {
-    let blocks = candidate.get("blocks").and_then(Value::as_array)?;
-    let teaches = |block: &Value| {
-        block
-            .get("kind")
-            .and_then(Value::as_str)
-            .and_then(LearningBlockKind::parse)
-            .is_some_and(|kind| kind.takes_teaching())
-    };
-    let upto = match site {
-        FindingSite::Section(index) => {
-            if blocks.get(index).is_some_and(teaches) {
-                return None;
-            }
-            index
-        }
-        FindingSite::Question(_) => blocks.len(),
-        FindingSite::Lesson => return None,
-    };
-    blocks
-        .iter()
-        .take(upto)
-        .rposition(teaches)
-        .map(FindingSite::Section)
-}
-
-fn how_to_teach(kind: &str) -> &'static str {
-    match kind {
-        "idea" => "explain it in a section.",
-        "term" => "say what it means.",
-        "action" => "show the learner how to perform it: the exact steps, and the result the learner should get.",
-        _ => "set the planned confusion beside the idea in the contrast block.",
-    }
 }
 
 /// The sections and the questions of `parts`, as the checks show them.
@@ -608,39 +656,31 @@ fn outside_of(ruled: &[Settled<About>]) -> Vec<usize> {
         .collect()
 }
 
-async fn check_with(
-    llm: &dyn LLMPort,
-    authoring_context: &Value,
-    candidate: &Value,
-    protected: &[Protected],
-    mut receipts: Option<&mut Receipts>,
-    reported: &[&ReviewFinding],
-    check_planned: bool,
-) -> Result<Ruled> {
-    let parts = parts_of(candidate);
-    if parts.is_empty() {
-        return Ok(Ruled::default());
+enum CheckMode<'a> {
+    Full(&'a mut Receipts),
+    ReportsOnly,
+}
+
+impl<'a> CheckMode<'a> {
+    fn receipts(&self) -> Option<&Receipts> {
+        match self {
+            Self::Full(receipts) => Some(*receipts),
+            Self::ReportsOnly => None,
+        }
     }
-    if let Some(receipts) = receipts.as_deref_mut() {
-        receipts.lapse(&parts);
+
+    fn receipts_mut(&mut self) -> Option<&mut Receipts> {
+        match self {
+            Self::Full(receipts) => Some(*receipts),
+            Self::ReportsOnly => None,
+        }
     }
+}
+
+fn course_of(authoring_context: &Value, this: Option<&Value>) -> (Course, Vec<Value>) {
     let plan = authoring_context
         .pointer("/courseSequence/coursePlan")
         .and_then(Value::as_array);
-    let this = at_position(plan, "this").next();
-    let items: Vec<Item> = if check_planned {
-        this.map(items_of)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|item| {
-                receipts
-                    .as_deref()
-                    .is_none_or(|receipts| !receipts.holds(item))
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
     let earlier: Vec<Value> = at_position(plan, "earlier")
         .map(|entry| json!({"title":entry.get("title"),"actions":entry.get("actions"),"terms":entry.get("terms")}))
         .collect();
@@ -684,6 +724,44 @@ async fn check_with(
         module: Told(module_title.map_or(Value::Null, |title| json!(title))),
         outline: Told(Value::Array(outline)),
     };
+    (course, earlier)
+}
+
+fn find_plan(receipts: Option<&Receipts>, course_digest: &str, parts: &[PartDigest]) -> FindPlan {
+    receipts.map_or(FindPlan::Full, |receipts| {
+        receipts.find_plan(course_digest, parts)
+    })
+}
+
+async fn check_with(
+    llm: &dyn LLMPort,
+    authoring_context: &Value,
+    candidate: &Value,
+    protected: &[Protected],
+    mut mode: CheckMode<'_>,
+    reported: &[&ReviewFinding],
+) -> Result<Ruled> {
+    let parts = parts_of(candidate);
+    if parts.is_empty() {
+        return Ok(Ruled::default());
+    }
+    if let Some(receipts) = mode.receipts_mut() {
+        receipts.lapse(&parts);
+    }
+    let plan = authoring_context
+        .pointer("/courseSequence/coursePlan")
+        .and_then(Value::as_array);
+    let this = at_position(plan, "this").next();
+    let items: Vec<Item> = match &mode {
+        CheckMode::Full(receipts) => this
+            .map(items_of)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|item| !receipts.holds(item))
+            .collect(),
+        CheckMode::ReportsOnly => Vec::new(),
+    };
+    let (course, earlier) = course_of(authoring_context, this);
     let lesson = Lesson::of(&parts, parts.len(), |_| false);
     let texts = lesson.texts();
     let current_course_digest = course_digest(&course);
@@ -700,9 +778,7 @@ async fn check_with(
         "Checking what the review reported against the course plan"
     });
     let (taught, found, outside) = if reports.is_empty() {
-        let find_plan = receipts.as_deref().map_or(FindPlan::Full, |receipts| {
-            receipts.find_plan(&current_course_digest, &current_parts)
-        });
+        let find_plan = find_plan(mode.receipts(), &current_course_digest, &current_parts);
         let (taught, found) = futures::try_join!(
             ask_planned(llm, &course, &lesson, &planned),
             ask_findings_for_plan(llm, &course, &lesson, &[], &parts, &find_plan),
@@ -723,16 +799,14 @@ async fn check_with(
             .filter(|(index, _)| !outside.contains(index))
             .map(|(_, report)| report.clone())
             .collect();
-        if !check_planned && decided_reports.is_empty() {
+        if matches!(mode, CheckMode::ReportsOnly) && decided_reports.is_empty() {
             return Ok(Ruled {
                 findings: Vec::new(),
                 outside,
             });
         }
         let find_plan = if decided_reports.is_empty() {
-            receipts.as_deref().map_or(FindPlan::Full, |receipts| {
-                receipts.find_plan(&current_course_digest, &current_parts)
-            })
+            find_plan(mode.receipts(), &current_course_digest, &current_parts)
         } else {
             FindPlan::Full
         };
@@ -750,7 +824,7 @@ async fn check_with(
         &earlier,
     )
     .await?;
-    if let Some(receipts) = receipts {
+    if let Some(receipts) = mode.receipts_mut() {
         for (item, hits) in &settled.taught {
             receipts.record(item, hits);
         }
@@ -786,9 +860,8 @@ pub(super) async fn check(
         authoring_context,
         candidate,
         protected,
-        Some(receipts),
+        CheckMode::Full(receipts),
         reported,
-        true,
     )
     .await
 }
@@ -810,9 +883,8 @@ pub(super) async fn rule_on_reports(
         authoring_context,
         candidate,
         protected,
-        None,
+        CheckMode::ReportsOnly,
         reported,
-        false,
     )
     .await
 }

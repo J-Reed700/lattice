@@ -5,7 +5,7 @@ use crate::features::llm::backend::{
 };
 use crate::features::llm::engine::vision::not_set_up_to_see;
 use crate::features::llm::fitting::{Fitted, OutputLimits, Thinking};
-use crate::features::llm::resend::Resend;
+use crate::features::llm::resend::{retry_after, HttpFailure, Resend, Verdict};
 use crate::features::llm::scheduler::{rejection, InferenceScheduler, SchedulerRegistry};
 use async_trait::async_trait;
 use lattice_core::application::services::model_contract::shape::Schema;
@@ -143,13 +143,13 @@ impl CloudLlm {
         bound_body: bool,
         resend: &mut Resend<'_>,
     ) -> Result<(reqwest::Response, Instant)> {
-        let mut last_error = None;
-        let mut throttles = 0u32;
         loop {
             let remaining =
                 deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
             if remaining.is_some_and(|remaining| remaining.is_zero()) {
-                return Err(last_error.unwrap_or_else(|| self.budget_error()));
+                return Err(resend
+                    .take_throttle_error()
+                    .unwrap_or_else(|| self.budget_error()));
             }
             let request = self.client.post(&self.endpoint).json(body);
             let request = match remaining.filter(|_| bound_body) {
@@ -199,58 +199,21 @@ impl CloudLlm {
                 if let Some(refusal) = refusal {
                     return Err(refusal);
                 }
-                if let Some(fault) = rejection::classify_structured_output(kind, reason) {
-                    let description = match fault {
-                        rejection::StructuredOutputFault::CutOff => format!(
-                            "{} truncated the structured output (HTTP {status}).",
-                            self.protocol.shown_name()
-                        ),
-                        rejection::StructuredOutputFault::UnusableOutput => format!(
-                            "{} did not return valid structured output (HTTP {status}).",
-                            self.protocol.shown_name()
-                        ),
-                        rejection::StructuredOutputFault::SchemaRejected => String::new(),
-                    };
-                    if let Some(typed) = fault.into_error(description) {
-                        return Err(typed);
-                    }
+                if let Some(typed) = rejection::structured_output_error(
+                    kind,
+                    reason,
+                    self.protocol.shown_name(),
+                    Some(status),
+                ) {
+                    return Err(typed);
                 }
                 return Err(error);
             }
-            let retry_after = response
-                .headers()
-                .get("retry-after")
-                .and_then(|h| h.to_str().ok())
-                .and_then(|v| v.parse::<u64>().ok());
-            let error = refusal(self.protocol, response).await;
-            let rate_limited = matches!(error, AppError::RateLimitExceeded(_));
-            let overloaded = status.as_u16() == 529;
-            if !(rate_limited || overloaded) {
-                if !status.is_server_error() {
-                    return Err(error);
-                }
-                resend
-                    .after(error, retry_after.map(Duration::from_secs), false)
-                    .await?;
-                continue;
-            }
-            let asked_to_wait = rate_limited && retry_after.is_some();
-            if throttles >= 2 && !asked_to_wait {
-                return Err(error);
-            }
-            let delay = self
-                .scheduler
-                .throttled(retry_after.map(Duration::from_secs));
-            // Sleeping past the deadline would report a budget expiry instead of
-            // the provider's own reason for refusing.
-            if deadline
-                .is_some_and(|deadline| deadline.saturating_duration_since(Instant::now()) <= delay)
-            {
-                return Err(error);
-            }
-            last_error = Some(error);
-            self.scheduler.until_open().await;
-            throttles = throttles.saturating_add(1);
+            let asked = retry_after(response.headers());
+            let (verdict, error) = classify_refusal(self.protocol, response).await;
+            resend
+                .after_classified(verdict, Some(status.as_u16()), "", error, asked, false)
+                .await?;
         }
     }
 
@@ -309,7 +272,8 @@ impl CloudLlm {
             self.protocol.name(),
             deadline.map(tokio::time::Instant::from_std),
             None,
-        );
+        )
+        .with_scheduler(&self.scheduler);
         loop {
             let (response, _) = self
                 .send_with_fallback(&body, deadline, true, &mut resend)
@@ -317,7 +281,7 @@ impl CloudLlm {
             match read_bounded_json(
                 response,
                 budget.max_whole_bytes,
-                || AppError::Network("Cloud response exceeds output budget size limit".into()),
+                || budget.over_whole_bytes("Cloud"),
                 |e| self.exchange_failure(e, deadline, "Invalid cloud response"),
                 |e| AppError::Network(format!("Invalid cloud response: {e}")),
             )
@@ -327,14 +291,10 @@ impl CloudLlm {
                 // edge between reading and writing, so it is not timed.
                 Ok(value) => {
                     let parsed = self.protocol.parse_reply(value)?;
-                    if parsed.tool_calls.len() > budget.max_tool_calls {
-                        return Err(AppError::InvalidState(
-                            "Cloud response tool call count exceeds output budget".into(),
-                        ));
-                    }
+                    budget.check_tool_calls(parsed.tool_calls.len(), "Cloud")?;
                     return Ok(parsed);
                 }
-                Err(error @ AppError::Network(_)) if !is_output_budget_error(&error) => {
+                Err(error @ AppError::Network(_)) => {
                     resend.after(error, None, false).await?;
                 }
                 Err(error) => return Err(error),
@@ -360,7 +320,8 @@ impl CloudLlm {
             self.protocol.name(),
             deadline.map(tokio::time::Instant::from_std),
             on_retry,
-        );
+        )
+        .with_scheduler(&self.scheduler);
         request
             .within_time_budget(async {
                 loop {
@@ -390,9 +351,23 @@ impl CloudLlm {
                     )
                     .await
                     {
-                        Err(error @ AppError::Network(_)) if !is_output_budget_error(&error) => {
+                        Err(error) => {
+                            let verdict = match &error {
+                                AppError::Network(_) | AppError::RateLimitExceeded(_) => {
+                                    Verdict::Resend
+                                }
+                                AppError::ServiceNotAvailable(_) => Verdict::ResendOnce,
+                                _ => return Err(error),
+                            };
                             resend
-                                .after(error, None, delivered.load(Ordering::Relaxed))
+                                .after_classified(
+                                    verdict,
+                                    None,
+                                    "",
+                                    error,
+                                    None,
+                                    delivered.load(Ordering::Relaxed),
+                                )
                                 .await?
                         }
                         answer => return answer,
@@ -481,62 +456,79 @@ fn credit_balance_error(shown: &str) -> AppError {
     ))
 }
 
-/// Whether `error` indicates a deterministic response-size or count budget rejection
-/// rather than a transient transport failure.
-fn is_output_budget_error(error: &AppError) -> bool {
-    matches!(error, AppError::Network(message) if message.contains("exceeds output budget"))
-}
-
 /// The error for a refused response; only a 429's body is read, as it alone
 /// tells an account with nothing left from a busy one. The body is never
 /// shown.
 async fn refusal(api: &dyn ProviderApi, response: reqwest::Response) -> AppError {
+    classify_refusal(api, response).await.1
+}
+
+async fn classify_refusal(
+    api: &dyn ProviderApi,
+    response: reqwest::Response,
+) -> (Verdict, AppError) {
     let status = response.status();
     let reply = if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
         response.json::<Value>().await.unwrap_or(Value::Null)
     } else {
         Value::Null
     };
-    status_error(api, status, &reply)
+    classify_status(api, status, &reply)
 }
 
 /// A provider's refusal, typed by what waiting can change: a rejected key or
 /// an unknown model is a setting to fix, a rate limit or server error is an
 /// outage, and any other refusal would be refused again.
+#[cfg_attr(not(test), allow(dead_code))]
 fn status_error(api: &dyn ProviderApi, status: reqwest::StatusCode, reply: &Value) -> AppError {
+    classify_status(api, status, reply).1
+}
+
+fn classify_status(
+    api: &dyn ProviderApi,
+    status: reqwest::StatusCode,
+    reply: &Value,
+) -> (Verdict, AppError) {
     let (shown, name) = (api.shown_name(), api.name());
-    match status.as_u16() {
-        401 => AppError::InvalidConfig(format!(
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS && api.out_of_credit(status, reply) {
+        return (
+            Verdict::Fail,
+            AppError::InvalidConfig(format!(
+                "{shown} says the account has no credit or quota left (HTTP 429): add credit \
+                 to the account, or choose another model in Settings → AI"
+            )),
+        );
+    }
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS && api.spend_limit_reached(status, reply) {
+        return (
+            Verdict::Fail,
+            AppError::InvalidConfig(format!(
+                "{shown} refused the request because the provider account reached its monthly \
+                 spend limit (HTTP 429): raise the limit on the provider's account page, or \
+                 choose another model in Settings → AI"
+            )),
+        );
+    }
+    let description = match status.as_u16() {
+        401 => format!(
             "{shown} rejected the saved API key (HTTP {status}): replace it in Settings → AI"
-        )),
-        403 => AppError::InvalidConfig(format!(
+        ),
+        403 => format!(
             "{shown} refused the saved API key access to this model (HTTP {status}): check the \
              key's permissions, or choose another model in Settings → AI"
-        )),
-        404 => AppError::InvalidConfig(format!(
+        ),
+        404 => format!(
             "{shown} does not offer the configured model (HTTP {status}): choose another in \
              Settings → AI"
-        )),
-        402 => AppError::InvalidConfig(format!(
-            "{shown} needs the account's billing or payment details fixed (HTTP {status}): fix them \
-             on the provider's account page, or choose another model in Settings → AI"
-        )),
-        429 if api.out_of_credit(status, reply) => AppError::InvalidConfig(format!(
-            "{shown} says the account has no credit or quota left (HTTP 429): add credit to the \
-             account, or choose another model in Settings → AI"
-        )),
-        429 if api.spend_limit_reached(status, reply) => AppError::InvalidConfig(format!(
-            "{shown} refused the request because the provider account reached its monthly spend \
-             limit (HTTP 429): raise the limit on the provider's account page, or choose another \
-             model in Settings → AI"
-        )),
-        429 => AppError::RateLimitExceeded(format!("{name} API returned HTTP {status}")),
-        408 => AppError::Network(format!("{name} API returned HTTP {status}")),
-        _ if status.is_server_error() => {
-            AppError::Network(format!("{name} API returned HTTP {status}"))
-        }
-        _ => AppError::ModelRejected(format!("{shown} rejected this request (HTTP {status}).")),
-    }
+        ),
+        402 => format!(
+            "{shown} needs the account's billing or payment details fixed (HTTP {status}): fix \
+             them on the provider's account page, or choose another model in Settings → AI"
+        ),
+        408 | 429 | 500..=599 => format!("{name} API returned HTTP {status}"),
+        _ => format!("{shown} rejected this request (HTTP {status})."),
+    };
+    HttpFailure::classify(Some(status.as_u16()), "", description)
 }
 
 #[cfg(test)]

@@ -6,9 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import type { DashboardData } from '@/features/dashboard/hooks/useDashboardQuery';
+import type { HomeCourse } from '@/features/dashboard/model/homeCourses';
 import { openDocumentFile } from '@/features/files/hooks/useLibraryDocumentActions';
 import { OPEN_PALETTE_EVENT } from '@/features/palette/hooks/useCommandPalette';
 import VaultAPI from '@/lib/api';
+import { ConversationSnapshotProvider } from '@/shared/conversations/conversationsStore';
+import type { ConversationsState } from '@/shared/conversations/conversationsStore.types';
+import type { ConversationSpaceDto } from '@/types';
 
 import { Dashboard } from './Dashboard';
 
@@ -16,8 +20,13 @@ const queries = vi.hoisted(() => ({
   dashboard: vi.fn(),
   week: vi.fn(),
   corpus: vi.fn(),
+  spaces: vi.fn(),
+  courses: vi.fn(),
+  setSelectedSpace: vi.fn(),
 }));
 vi.mock('@/features/dashboard/hooks/useDashboardQuery', () => ({ useDashboardQuery: queries.dashboard }));
+vi.mock('@/features/dashboard/hooks/useHomeCourses', () => ({ useHomeCourses: queries.courses }));
+vi.mock('@/features/spaces/api/queries', () => ({ useSpacesQuery: queries.spaces }));
 vi.mock('@/features/journal/hooks/useWeeklySynthesisCandidatesQuery', () => ({ useWeeklySynthesisCandidatesQuery: queries.week }));
 vi.mock('@/features/corpus-shape/hooks/useCorpusShapeQuery', () => ({ useCorpusShapeQuery: queries.corpus }));
 vi.mock('@/features/files/hooks/useLibraryDocumentActions', () => ({ openDocumentFile: vi.fn() }));
@@ -32,7 +41,49 @@ function data(overrides: Partial<DashboardData> = {}): DashboardData {
   return {
     stats: { documentCount: 1234, storageBytes: 2048, folderCount: 1, lastIndexedAt: null, fileTypes: [] },
     recentDocuments: [], recentConversations: [], todayJournalEntry: null, preferredJournalSpaceId: null,
-    recentReferences: [], journalSpaceIds: [], courses: [], spaces: [], ...overrides,
+    recentReferences: [], journalSpaceIds: [], ...overrides,
+  };
+}
+
+function makeSpace(overrides: Partial<ConversationSpaceDto> & { id: string; name: string }): ConversationSpaceDto {
+  return {
+    description: null,
+    icon: null,
+    accentColor: null,
+    spacePrompt: null,
+    toolPreferencesJson: null,
+    isArchived: false,
+    sortOrder: 0,
+    createdAt: '',
+    updatedAt: '',
+    ...overrides,
+  };
+}
+
+function makeCourse(overrides: Partial<HomeCourse['summary']> & Partial<Omit<HomeCourse, 'summary'>> & { id: string; title: string }): HomeCourse {
+  const {
+    currentLessonId = null,
+    currentLessonTitle = null,
+    currentModuleTitle = null,
+    currentLessonMinutes = null,
+    ...summary
+  } = overrides;
+  return {
+    summary: {
+      goal: '',
+      status: 'active',
+      revision: 1,
+      moduleCount: 0,
+      lessonCount: 0,
+      completedLessons: 0,
+      currentLessonId,
+      createdAt: 1700000000,
+      ...summary,
+    },
+    currentLessonId,
+    currentLessonTitle,
+    currentModuleTitle,
+    currentLessonMinutes,
   };
 }
 
@@ -41,9 +92,30 @@ function Location() {
   return <output aria-label="location">{location.pathname + location.search}</output>;
 }
 
-function renderHome(value: Partial<{ data: DashboardData; isLoading: boolean; error: Error | null }> = { data: data() }) {
-  queries.dashboard.mockReturnValue({ data: undefined, isLoading: false, error: null, ...value });
-  render(<MemoryRouter initialEntries={['/home']}><Dashboard /><Location /></MemoryRouter>);
+function renderHome(
+  value: Partial<{
+    data: DashboardData;
+    isLoading: boolean;
+    error: Error | null;
+    courses: HomeCourse[];
+    coursesError: Error | null;
+    spaces: ConversationSpaceDto[];
+    spacesError: Error | null;
+  }> = { data: data() },
+) {
+  const { courses = [], coursesError = null, spaces = [], spacesError = null, ...dashValue } = value;
+  queries.dashboard.mockReturnValue({ data: undefined, isLoading: false, error: null, ...dashValue });
+  queries.courses.mockReturnValue({ courses, error: coursesError, isLoading: false, refetch: vi.fn() });
+  queries.spaces.mockReturnValue({ data: spaces, error: spacesError, refetch: vi.fn() });
+  const store = { setSelectedSpace: queries.setSelectedSpace } as unknown as ConversationsState;
+  render(
+    <ConversationSnapshotProvider value={store}>
+      <MemoryRouter initialEntries={['/home']}>
+        <Dashboard />
+        <Location />
+      </MemoryRouter>
+    </ConversationSnapshotProvider>,
+  );
 }
 
 const location = () => screen.getByRole('status', { name: 'location' }).textContent;
@@ -54,6 +126,7 @@ beforeEach(() => {
   localStorage.removeItem('home.weeklySynthesis.dismissedWeek');
   queries.week.mockReturnValue({ data: undefined });
   queries.corpus.mockReturnValue({ data: undefined });
+  queries.setSelectedSpace.mockReset();
   vi.mocked(openDocumentFile).mockReset();
 });
 afterEach(() => vi.useRealTimers());
@@ -273,38 +346,37 @@ describe('Dashboard', () => {
   it('surfaces active Learning Studio courses with current module, lesson progress, and 1-click resume', async () => {
     const user = userEvent.setup();
     renderHome({
-      data: data({
-        courses: [
-          {
-            id: 'prog-bio',
-            title: 'Cellular Energetics',
-            goal: 'Master ATP synthesis and respiration',
-            status: 'active',
-            moduleCount: 3,
-            lessonCount: 8,
-            completedLessons: 5,
-            currentLessonId: 'lesson-oxphos',
-            currentLessonTitle: 'Oxidative Phosphorylation',
-            currentModuleTitle: 'Module 2 · Mitochondria',
-            currentLessonMinutes: 15,
-            createdAt: 1700000000,
-          },
-          {
-            id: 'prog-hist',
-            title: 'Roman Infrastructure',
-            goal: 'Aqueducts and road networks',
-            status: 'active',
-            moduleCount: 2,
-            lessonCount: 4,
-            completedLessons: 1,
-            currentLessonId: 'lesson-viaducts',
-            currentLessonTitle: 'Gravity-fed Aqueducts',
-            currentModuleTitle: 'Module 1 · Water',
-            currentLessonMinutes: 20,
-            createdAt: 1699000000,
-          },
-        ],
-      }),
+      data: data(),
+      courses: [
+        makeCourse({
+          id: 'prog-bio',
+          title: 'Cellular Energetics',
+          goal: 'Master ATP synthesis and respiration',
+          status: 'active',
+          moduleCount: 3,
+          lessonCount: 8,
+          completedLessons: 5,
+          currentLessonId: 'lesson-oxphos',
+          currentLessonTitle: 'Oxidative Phosphorylation',
+          currentModuleTitle: 'Module 2 · Mitochondria',
+          currentLessonMinutes: 15,
+          createdAt: 1700000000,
+        }),
+        makeCourse({
+          id: 'prog-hist',
+          title: 'Roman Infrastructure',
+          goal: 'Aqueducts and road networks',
+          status: 'active',
+          moduleCount: 2,
+          lessonCount: 4,
+          completedLessons: 1,
+          currentLessonId: 'lesson-viaducts',
+          currentLessonTitle: 'Gravity-fed Aqueducts',
+          currentModuleTitle: 'Module 1 · Water',
+          currentLessonMinutes: 20,
+          createdAt: 1699000000,
+        }),
+      ],
     });
 
     expect(screen.getByText('Cellular Energetics')).toBeInTheDocument();
@@ -320,52 +392,51 @@ describe('Dashboard', () => {
 
   it('uses status-aware CTAs on secondary course cards and omits progress bar when lessonCount is 0', () => {
     renderHome({
-      data: data({
-        courses: [
-          {
-            id: 'prog-ready',
-            title: 'Quantum Mechanics',
-            goal: 'Wavefunctions',
-            status: 'active',
-            moduleCount: 2,
-            lessonCount: 4,
-            completedLessons: 0,
-            currentLessonId: 'l1',
-            currentLessonTitle: 'Wave-Particle Duality',
-            currentModuleTitle: 'Module 1',
-            currentLessonMinutes: 12,
-            createdAt: 1700000300,
-          },
-          {
-            id: 'prog-done',
-            title: 'Linear Algebra',
-            goal: 'Eigenvalues',
-            status: 'active',
-            moduleCount: 2,
-            lessonCount: 4,
-            completedLessons: 4,
-            currentLessonId: 'l4',
-            currentLessonTitle: 'SVD',
-            currentModuleTitle: 'Module 2',
-            currentLessonMinutes: 10,
-            createdAt: 1700000200,
-          },
-          {
-            id: 'prog-draft',
-            title: 'Organic Synthesis',
-            goal: 'Drafting outline',
-            status: 'draft',
-            moduleCount: 0,
-            lessonCount: 0,
-            completedLessons: 0,
-            currentLessonId: null,
-            currentLessonTitle: null,
-            currentModuleTitle: null,
-            currentLessonMinutes: null,
-            createdAt: 1700000100,
-          },
-        ],
-      }),
+      data: data(),
+      courses: [
+        makeCourse({
+          id: 'prog-ready',
+          title: 'Quantum Mechanics',
+          goal: 'Wavefunctions',
+          status: 'active',
+          moduleCount: 2,
+          lessonCount: 4,
+          completedLessons: 0,
+          currentLessonId: 'l1',
+          currentLessonTitle: 'Wave-Particle Duality',
+          currentModuleTitle: 'Module 1',
+          currentLessonMinutes: 12,
+          createdAt: 1700000300,
+        }),
+        makeCourse({
+          id: 'prog-done',
+          title: 'Linear Algebra',
+          goal: 'Eigenvalues',
+          status: 'active',
+          moduleCount: 2,
+          lessonCount: 4,
+          completedLessons: 4,
+          currentLessonId: 'l4',
+          currentLessonTitle: 'SVD',
+          currentModuleTitle: 'Module 2',
+          currentLessonMinutes: 10,
+          createdAt: 1700000200,
+        }),
+        makeCourse({
+          id: 'prog-draft',
+          title: 'Organic Synthesis',
+          goal: 'Drafting outline',
+          status: 'draft',
+          moduleCount: 0,
+          lessonCount: 0,
+          completedLessons: 0,
+          currentLessonId: null,
+          currentLessonTitle: null,
+          currentModuleTitle: null,
+          currentLessonMinutes: null,
+          createdAt: 1700000100,
+        }),
+      ],
     });
 
     expect(screen.getByRole('button', { name: /Quantum Mechanics/ })).toHaveTextContent('Start lesson');
@@ -374,27 +445,34 @@ describe('Dashboard', () => {
     expect(screen.queryByRole('progressbar', { name: 'Organic Synthesis progress' })).not.toBeInTheDocument();
   });
 
+  it('shows a course load error instead of pretending no courses exist', () => {
+    renderHome({ data: data(), coursesError: new Error('studio offline') });
+    expect(screen.getByRole('alert')).toHaveTextContent("Couldn’t load courses: studio offline");
+    expect(screen.queryByRole('button', { name: /Start a course in Studio/ })).not.toBeInTheDocument();
+  });
+
   it('offers a clean Studio invitation when no courses exist yet', async () => {
     const user = userEvent.setup();
-    renderHome({ data: data({ courses: [] }) });
+    renderHome({ data: data(), courses: [] });
     await user.click(screen.getByRole('button', { name: /Start a course in Studio/ }));
     expect(location()).toBe('/studio?new=1');
   });
 
-  it('surfaces active Spaces and jumps directly into a selected Space in Chat', async () => {
+  it('surfaces active Spaces and jumps directly into a selected Space in Chat via the provider', async () => {
     const user = userEvent.setup();
     conversationUiStore.setState({ selectedSpaceId: null });
     renderHome({
-      data: data({
-        spaces: [
-          { id: 'sp-bio', name: 'Cell Biology', description: null, icon: null, accentColor: '#0f766e' },
-          { id: 'sp-arch', name: 'Architecture', description: null, icon: null, accentColor: '#b45309' },
-        ],
-      }),
+      data: data(),
+      spaces: [
+        makeSpace({ id: 'sp-bio', name: 'Cell Biology', accentColor: '#0f766e' }),
+        makeSpace({ id: 'sp-arch', name: 'Architecture', accentColor: '#b45309' }),
+        makeSpace({ id: 'sp-old', name: 'Old', isArchived: true }),
+      ],
     });
 
+    expect(screen.queryByRole('button', { name: 'Old' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Cell Biology' }));
-    expect(conversationUiStore.getState().selectedSpaceId).toBe('sp-bio');
+    expect(queries.setSelectedSpace).toHaveBeenCalledWith('sp-bio');
     expect(location()).toBe('/chat');
   });
 });

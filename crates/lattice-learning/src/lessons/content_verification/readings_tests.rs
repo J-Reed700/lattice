@@ -1316,7 +1316,7 @@ async fn the_veto_reading_fails_only_when_every_sample_calls_it_false() -> Resul
         ]
     );
     assert!(
-        reads[1].finding().reason.contains("(0 of 3)"),
+        reads[1].finding().reason.contains("(0 of 1)"),
         "a request for a source is no falsity: {}",
         reads[1].finding().reason
     );
@@ -2098,4 +2098,68 @@ async fn consistency_shows_every_passage_its_judge_holds() -> Result<()> {
         .sum();
     assert_eq!(shown, 3, "{asked:?}");
     Ok(())
+}
+
+#[tokio::test]
+async fn veto_short_circuit_receipt_does_not_skip_full_knowledge_check_while_full_receipt_satisfies_veto(
+) -> Result<()> {
+    let pool = crate::tests::pool().await?;
+    let db = Database::new(pool);
+    let (repo, job, lesson_id) = batch_scheduler_tests::setup(&db).await?;
+    let references = ReferenceCollection::lexical(&sources())?;
+    let world = world_of(&references, Citations::default());
+
+    lesson_drafts::run(&db, &repo, &job, &lesson_id, async {
+        // Part A: Running Veto first on a statement takes 1 call, and a later Knowledge check
+        // MUST still ask all 3 unanimous samples instead of reusing the 1-sample veto receipt.
+        let model = Classes::new(&[]);
+        let veto_reads =
+            read_all(Reading::Veto, &model, &world, &[(0, claim(TRUE_COMMON))]).await?;
+        assert_eq!(veto_reads[0].outcome(), Outcome::Stands);
+        assert_eq!(model.calls("knowledge"), 1);
+
+        let knowledge_reads = read_all(
+            Reading::Knowledge,
+            &model,
+            &world,
+            &[(0, claim(TRUE_COMMON))],
+        )
+        .await?;
+        assert_eq!(knowledge_reads[0].outcome(), Outcome::Stands);
+        assert_eq!(
+            model.calls("knowledge"),
+            4,
+            "1-sample veto receipt must never satisfy a full 3-sample Knowledge check"
+        );
+
+        // Part B: Running Knowledge first (on a distinct statement) takes 3 calls, and a later
+        // Veto check reuses that full receipt with 0 extra calls.
+        let model2 = Classes::new(&[]);
+        let full_reads = read_all(
+            Reading::Knowledge,
+            &model2,
+            &world,
+            &[(0, claim(WANTS_A_SOURCE))],
+        )
+        .await?;
+        // WANTS_A_SOURCE isn't in model2's .knows overrides so Classes defaults to true_common x3.
+        assert_eq!(full_reads[0].outcome(), Outcome::Stands);
+        assert_eq!(model2.calls("knowledge"), 3);
+
+        let veto_reused = read_all(
+            Reading::Veto,
+            &model2,
+            &world,
+            &[(0, claim(WANTS_A_SOURCE))],
+        )
+        .await?;
+        assert_eq!(veto_reused[0].outcome(), Outcome::Stands);
+        assert_eq!(
+            model2.calls("knowledge"),
+            3,
+            "Veto should reuse an existing full Knowledge receipt for 0 additional calls"
+        );
+        Ok(())
+    })
+    .await
 }

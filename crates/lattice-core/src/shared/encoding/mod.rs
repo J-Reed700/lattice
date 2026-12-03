@@ -7,7 +7,76 @@
 //! - `bytes_to_f32_slice` — zero-copy view, errors on misalignment
 //! - `bytes_to_f32_vec` — always-safe copy into a properly-aligned `Vec<f32>`
 
+use std::fmt::Write;
+
+use serde_json::Value;
+
 use crate::shared::error::{AppError, Result};
+
+fn push_escaped_json(text: &str, out: &mut String) {
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn write_canonical_json(value: &Value, out: &mut String) {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(true) => out.push_str("true"),
+        Value::Bool(false) => out.push_str("false"),
+        Value::Number(num) => {
+            let _ = write!(out, "{num}");
+        }
+        Value::String(text) => push_escaped_json(text, out),
+        Value::Array(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_canonical_json(item, out);
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            let mut entries: Vec<(&str, &Value)> =
+                map.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            entries.sort_by(|left, right| left.0.cmp(right.0));
+            out.push('{');
+            for (index, (key, val)) in entries.into_iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                push_escaped_json(key, out);
+                out.push(':');
+                write_canonical_json(val, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// Canonical JSON serialization of `value`: object keys sorted at every depth,
+/// no whitespace. Two equal values always hash the same regardless of key order.
+pub fn canonical_json(value: &Value) -> String {
+    let mut out = String::new();
+    write_canonical_json(value, &mut out);
+    out
+}
 
 /// Zero-copy view of bytes as `&[f32]`. Errors if the input is
 /// misaligned for f32; callers wanting a fallback should use

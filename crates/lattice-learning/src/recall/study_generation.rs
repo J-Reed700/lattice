@@ -636,6 +636,9 @@ pub(super) async fn generate(
             error
         }
     })?;
+    if found.items.is_empty() && found.rest == Some(Why::NoRoom) {
+        return Err(AppError::InvalidInput(TOO_SMALL.into()));
+    }
     let texts: Vec<&str> = ordered
         .iter()
         .map(|source| source.excerpt.as_str())

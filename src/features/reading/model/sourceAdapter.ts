@@ -17,6 +17,7 @@ import type {
   StudySourceDto,
   SupportDto,
 } from '@/lib/bindings';
+import { displayHostname } from '@/shared/sources/libraryPaths';
 import { formatSourceLocation } from '@/shared/sources/passageLocator';
 import type { DocumentMetadata, SearchResult } from '@/types';
 import type { PassageLocator, SourceWithMetadata } from '@/types/conversation';
@@ -49,7 +50,7 @@ function fileNameFromPathOrUrl(pathOrUrl: string, fallback = 'Untitled source'):
     try {
       const parsed = new URL(trimmed);
       const lastSegment = parsed.pathname.split('/').filter(Boolean).pop();
-      return lastSegment ? decodeURIComponent(lastSegment) : parsed.hostname.replace(/^www\./, '');
+      return lastSegment ? decodeURIComponent(lastSegment) : (displayHostname(trimmed) ?? parsed.hostname);
     } catch {
       return trimmed;
     }

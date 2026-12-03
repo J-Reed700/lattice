@@ -36,6 +36,7 @@ const PHRASES: &[(&str, Kind)] = &[
     ("of this lesson", Kind::Lesson),
     ("for this lesson", Kind::Lesson),
     ("from this lesson", Kind::Lesson),
+    ("fits this lesson", Kind::Lesson),
     ("nothing in this lesson", Kind::Lesson),
     ("taught in this lesson", Kind::Lesson),
     ("based on the provided", Kind::Source),
@@ -356,5 +357,26 @@ mod tests {
         assert!(!has_long_quoted_span(
             "the term \"ACID\" is contrasted with which property the text calls \"BASE\""
         ));
+    }
+
+    #[test]
+    fn meta_talk_rule_examples_are_all_caught_by_phrases() {
+        let rule = crate::assessment::item_review::meta_talk_rule!();
+        for example in [
+            "under the rules of this course",
+            "in this lesson's terms",
+            "this lesson's principles",
+            "fits this lesson",
+            "nothing in this lesson shows",
+        ] {
+            assert!(
+                rule.contains(example),
+                "meta_talk_rule!() missing example {example:?}"
+            );
+            assert!(
+                flagged(example, "x"),
+                "meta_talk_rule!() example {example:?} is not matched by PHRASES"
+            );
+        }
     }
 }

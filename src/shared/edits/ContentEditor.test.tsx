@@ -7,6 +7,7 @@ import { useToastStore } from '@/stores/toastStore';
 
 import { ContentEditor } from './ContentEditor';
 import { openEditor, useEditorStore } from './editorStore';
+import { utf16ToByte } from './offsets';
 
 import type { ContentEditOutcome, ContentEditPreview, EditableContent, FieldSpec } from './types';
 
@@ -196,6 +197,48 @@ describe('ContentEditor', () => {
     await waitFor(() => {
       expect(nextTextarea).toHaveFocus();
       expect(nextTextarea.selectionStart).toBe(nextTextarea.selectionEnd);
+    });
+  });
+
+  it('aims, focuses, and selects fragments inside list-member fields such as /choices/1/text', async () => {
+    const choiceText = 'Beta second choice';
+    const editableWithList = makeEditable({
+      document: {
+        title: 'Question 1',
+        summary: 'Summary',
+        body: 'Body',
+        featured: false,
+        category: 0,
+        minutes: 5,
+        choices: [
+          { text: 'Alpha', correct: true },
+          { text: choiceText, correct: false },
+        ],
+      },
+    });
+    mocks.openContentEdit.mockResolvedValue(editableWithList);
+
+    renderEditor();
+    const start = choiceText.indexOf('second');
+    const end = start + 'second'.length;
+    openEditor({
+      content,
+      path: '/choices/1/text',
+      fragment: {
+        exact: 'second',
+        prefix: null,
+        suffix: null,
+        startByte: utf16ToByte(choiceText, start),
+        endByte: utf16ToByte(choiceText, end),
+      },
+    });
+
+    const choice2 = await screen.findByRole('group', { name: 'Choice 2' });
+    const choiceInput = within(choice2).getByLabelText('Choice text') as HTMLInputElement;
+    await waitFor(() => {
+      expect(choiceInput).toHaveFocus();
+      expect(choiceInput.selectionStart).toBe(start);
+      expect(choiceInput.selectionEnd).toBe(end);
     });
   });
 

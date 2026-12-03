@@ -95,6 +95,15 @@ interface SourcePathLike {
 export const isCourseSource = (source: { documentId?: string | null }): boolean =>
   Boolean(source.documentId?.startsWith('course:'));
 
+/** A cited web page rather than a document in the vault. */
+export function isWebSource(
+  source: Pick<SourcePathLike, 'documentId' | 'category'>,
+): boolean {
+  if (source.documentId?.startsWith('web:')) return true;
+  const normalizedCategory = (source.category ?? '').toLowerCase().replace(/[_-]+/g, ' ').trim();
+  return normalizedCategory.includes(WEB_ARTICLE_CATEGORY) || normalizedCategory === 'web';
+}
+
 export function getSourceExternalUrl(source: SourcePathLike): string | null {
   const filePath = source.filePath ?? '';
   const maybePath = source.path ?? '';

@@ -31,6 +31,18 @@ impl StudyCardFormat {
     }
 }
 
+impl From<crate::portability_dto::LearningRecallCardFormat> for StudyCardFormat {
+    fn from(format: crate::portability_dto::LearningRecallCardFormat) -> Self {
+        use crate::portability_dto::LearningRecallCardFormat as F;
+        match format {
+            F::MultipleChoice => Self::MultipleChoice,
+            F::QuestionAnswer | F::Cloze | F::Reverse | F::CodePrediction | F::Reconstruction => {
+                Self::QuestionAnswer
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StudySourceDto {
@@ -43,10 +55,44 @@ pub struct StudySourceDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     /// Backend-supplied 1-based citation number within the card's cited sources.
-    #[serde(default)]
     pub citation_id: u32,
-    #[serde(default)]
     pub support: lattice_core::application::contracts::replies::SupportDto,
+}
+
+impl StudySourceDto {
+    /// Construct an unnumbered citation (`citation_id = 0`) whose `support`
+    /// is derived via [`crate::dto::Cited::new`].
+    pub fn cited(
+        chunk_id: impl Into<String>,
+        document_id: impl Into<String>,
+        file_name: impl Into<String>,
+        file_path: impl Into<String>,
+        excerpt: impl Into<String>,
+        url: Option<String>,
+        full_text: Option<&str>,
+    ) -> Self {
+        let excerpt = excerpt.into();
+        let cited = crate::dto::Cited::new(full_text, &excerpt);
+        Self {
+            chunk_id: chunk_id.into(),
+            document_id: document_id.into(),
+            file_name: file_name.into(),
+            file_path: file_path.into(),
+            excerpt,
+            url,
+            citation_id: cited.number,
+            support: cited.support,
+        }
+    }
+
+    /// Assign sequential 1-based `citation_id`s to sources whose `citation_id` is `0`.
+    pub fn number_all(sources: &mut [Self]) {
+        crate::dto::number_citations(
+            sources,
+            |source| Some(source.citation_id),
+            |source, number| source.citation_id = number,
+        );
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]

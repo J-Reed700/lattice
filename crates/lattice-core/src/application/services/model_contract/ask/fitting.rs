@@ -1,20 +1,21 @@
 //! Fitting a request to the model's context window, choosing its schema,
 //! and building follow-ups when a reply is cut off or refused.
 
+use std::collections::HashSet;
+
 use super::super::request::GroundedRequest;
-use super::super::shape::{Held, Schema, Shape};
+use super::super::shape::{
+    compact_schema_for_prompt, FieldError, FieldErrorKind, Held, Schema, Shape,
+};
 use super::super::shown::{Scope, Showing};
-use super::diagnostics::NOT_READ;
+use super::diagnostics::Correction;
+#[cfg(test)]
+pub(super) use super::schema_validation::describe_schema_mismatches;
+use super::schema_validation::{CompiledSchema, MAX_REPORTED_ISSUES};
 use super::{Answered, Followup, Says, Sent};
 use crate::application::ports::llm_port::LLMPort;
 use crate::application::services::grounded_generation::{self, CallOptions};
 use crate::shared::error::Result;
-use serde_json::Value;
-
-/// Enum arrays longer than this (such as large pointer-handle lists that are
-/// already shown inline in the prompt) are elided in the schema reminder so
-/// structural keys and nesting stay clear.
-const MAX_SCHEMA_REMINDER_ENUM: usize = 12;
 
 /// The one place a request is built from what a contract says.
 fn request_of(says: Says, schema: Option<Schema>, call: &CallOptions) -> GroundedRequest {
@@ -31,18 +32,39 @@ fn request_of(says: Says, schema: Option<Schema>, call: &CallOptions) -> Grounde
     request
 }
 
-/// The schema the backend holds the model to: with the lengths the request sets, else with enumerated
-/// pointers, else with plain ones.
-fn schema_for<C: Answered>(llm: &dyn LLMPort, showing: &Showing<'_>) -> Option<Schema> {
-    let counts = <C::Answer as Shape>::schema(showing, Held::Counts)?;
+/// The schema the backend holds the model to (`request`), paired with the
+/// strict enum-enforcing compiled validator used locally to diagnose invalid replies (`validate`).
+struct Schemas {
+    request: Option<Schema>,
+    validate: Option<CompiledSchema>,
+}
+
+fn schema_for<C: Answered>(llm: &dyn LLMPort, showing: &Showing<'_>) -> Schemas {
+    let Some(counts) = <C::Answer as Shape>::schema(showing, Held::Counts) else {
+        return Schemas {
+            request: None,
+            validate: None,
+        };
+    };
     if llm.enforces(&counts) {
-        return Some(counts);
+        return Schemas {
+            request: Some(counts.clone()),
+            validate: Some(CompiledSchema::compile(counts)),
+        };
     }
-    let enums = <C::Answer as Shape>::schema(showing, Held::Enums)?;
-    if enums != counts && llm.enforces(&enums) {
-        return Some(enums);
+    let enums = <C::Answer as Shape>::schema(showing, Held::Enums);
+    if let Some(enums_schema) = enums.as_ref() {
+        if enums_schema != &counts && llm.enforces(enums_schema) {
+            return Schemas {
+                request: enums.clone(),
+                validate: enums.map(CompiledSchema::compile),
+            };
+        }
     }
-    <C::Answer as Shape>::schema(showing, Held::Plain)
+    Schemas {
+        request: <C::Answer as Shape>::schema(showing, Held::Plain),
+        validate: enums.or(Some(counts)).map(CompiledSchema::compile),
+    }
 }
 
 /// What `input` shows on a fresh request of `scope`, and the request that says it.
@@ -52,10 +74,27 @@ pub(super) fn render<'s, C: Answered>(
     input: &C::Input,
     call: &CallOptions,
 ) -> Result<(Showing<'s>, GroundedRequest)> {
+    let (showing, request, _) = render_validated::<C>(llm, scope, input, call)?;
+    Ok((showing, request))
+}
+
+/// What `input` shows on a fresh request of `scope`, the request that says it,
+/// and the strict compiled local validator used to diagnose replies even when
+/// the backend falls back to [`Held::Plain`].
+pub(super) fn render_validated<'s, C: Answered>(
+    llm: &dyn LLMPort,
+    scope: &'s mut Scope,
+    input: &C::Input,
+    call: &CallOptions,
+) -> Result<(Showing<'s>, GroundedRequest, Option<CompiledSchema>)> {
     let mut showing = scope.request();
     let says = C::says(input, &mut showing)?;
-    let schema = schema_for::<C>(llm, &showing);
-    Ok((showing, request_of(says, schema, call)))
+    let schemas = schema_for::<C>(llm, &showing);
+    Ok((
+        showing,
+        request_of(says, schemas.request, call),
+        schemas.validate,
+    ))
 }
 
 /// The tokens the request for `input` leaves for material, by the planner's
@@ -151,217 +190,67 @@ pub(super) async fn larger_if_room(llm: &dyn LLMPort, sent: &Sent) -> Option<Fol
     (grows && fits(llm, &larger).await).then_some(Followup(larger))
 }
 
-/// Strips oversized `enum` arrays from a schema clone so a `NOT_READ` reminder
-/// stays small while keeping every required property and wrapper object intact.
-fn compact_schema_for_reminder(value: &mut Value) {
-    match value {
-        Value::Object(map) => {
-            if let Some(Value::Array(items)) = map.get("enum") {
-                if items.len() > MAX_SCHEMA_REMINDER_ENUM {
-                    map.remove("enum");
-                }
-            }
-            for child in map.values_mut() {
-                compact_schema_for_reminder(child);
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                compact_schema_for_reminder(item);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Attempts to parse JSON from a model reply (stripping optional markdown
-/// fences) so `NOT_READ` retries can pinpoint missing or misplaced fields.
-fn parse_json_for_diagnosis(text: &str) -> Option<Value> {
-    let trimmed = text.trim();
-    if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
-        return Some(value);
-    }
-    let without_fence = trimmed
-        .strip_prefix("```json")
-        .or_else(|| trimmed.strip_prefix("```"))
-        .and_then(|rest| rest.strip_suffix("```"))
-        .map(str::trim)?;
-    serde_json::from_str::<Value>(without_fence).ok()
-}
-
-fn value_matches_schema_type(value: &Value, expected: &str) -> bool {
-    match expected {
-        "object" => value.is_object(),
-        "array" => value.is_array(),
-        "string" => value.is_string(),
-        "boolean" => value.is_boolean(),
-        "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
-        "number" => value.is_number(),
-        "null" => value.is_null(),
-        _ => true,
-    }
-}
-
-fn collect_schema_mismatches(
-    value: &Value,
-    schema: &Value,
-    path: &str,
-    mismatches: &mut Vec<String>,
-) {
-    let Some(schema_obj) = schema.as_object() else {
-        return;
-    };
-    if let Some(branches) = schema_obj
-        .get("oneOf")
-        .or_else(|| schema_obj.get("anyOf"))
-        .and_then(Value::as_array)
+/// Deduplicates schema and field-reader diagnostics on `(path, kind)`, keeping
+/// schema errors first and skipping `Refused` when the correction lead already
+/// states that refusal.
+fn merge_diagnostics(
+    schema_errors: Vec<FieldError>,
+    field_errors: &[FieldError],
+    skip_refused: bool,
+) -> Vec<FieldError> {
+    let mut seen: HashSet<(String, FieldErrorKind)> = HashSet::new();
+    let mut merged = Vec::new();
+    for error in schema_errors
+        .into_iter()
+        .chain(field_errors.iter().cloned())
     {
-        let matched = branches.iter().any(|branch| {
-            let mut probe = Vec::new();
-            collect_schema_mismatches(value, branch, path, &mut probe);
-            probe.is_empty()
-        });
-        if !matched {
-            mismatches.push(format!("{path}: does not match any allowed schema variant"));
+        if skip_refused && error.kind == FieldErrorKind::Refused {
+            continue;
         }
-        return;
+        if !seen.insert((error.path.clone(), error.kind)) {
+            continue;
+        }
+        if merged.len() >= MAX_REPORTED_ISSUES {
+            break;
+        }
+        merged.push(error);
     }
-    if let Some(expected_type) = schema_obj.get("type") {
-        let type_ok = match expected_type {
-            Value::String(ty) => value_matches_schema_type(value, ty),
-            Value::Array(types) => types
-                .iter()
-                .filter_map(Value::as_str)
-                .any(|ty| value_matches_schema_type(value, ty)),
-            _ => true,
-        };
-        if !type_ok {
-            mismatches.push(format!("{path}: expected {expected_type}"));
-            return;
-        }
-    }
-    if let Some(allowed) = schema_obj.get("enum").and_then(Value::as_array) {
-        if !allowed.iter().any(|candidate| candidate == value) {
-            mismatches.push(format!("{path}: value is not in allowed enum"));
-            return;
-        }
-    }
-    if let Some(object) = value.as_object() {
-        if let Some(required) = schema_obj.get("required").and_then(Value::as_array) {
-            let missing: Vec<&str> = required
-                .iter()
-                .filter_map(Value::as_str)
-                .filter(|key| !object.contains_key(*key))
-                .collect();
-            if !missing.is_empty() {
-                mismatches.push(format!(
-                    "{path}: missing required field(s): {}",
-                    missing.join(", ")
-                ));
-            }
-        }
-        let properties = schema_obj.get("properties").and_then(Value::as_object);
-        if schema_obj
-            .get("additionalProperties")
-            .and_then(Value::as_bool)
-            == Some(false)
-        {
-            if let Some(props) = properties {
-                let unexpected: Vec<&str> = object
-                    .keys()
-                    .map(String::as_str)
-                    .filter(|key| !props.contains_key(*key))
-                    .collect();
-                if !unexpected.is_empty() {
-                    mismatches.push(format!(
-                        "{path}: unexpected field(s): {}",
-                        unexpected.join(", ")
-                    ));
-                }
-            }
-        }
-        if let Some(props) = properties {
-            for (key, prop_schema) in props {
-                if let Some(child) = object.get(key) {
-                    let child_path = if path == "root" {
-                        key.clone()
-                    } else {
-                        format!("{path}.{key}")
-                    };
-                    collect_schema_mismatches(child, prop_schema, &child_path, mismatches);
-                }
-            }
-        }
-    } else if let Some(array) = value.as_array() {
-        if let Some(min_items) = schema_obj.get("minItems").and_then(Value::as_u64) {
-            if (array.len() as u64) < min_items {
-                mismatches.push(format!(
-                    "{path}: has {} item(s), expected at least {min_items}",
-                    array.len()
-                ));
-            }
-        }
-        if let Some(max_items) = schema_obj.get("maxItems").and_then(Value::as_u64) {
-            if (array.len() as u64) > max_items {
-                mismatches.push(format!(
-                    "{path}: has {} item(s), expected at most {max_items}",
-                    array.len()
-                ));
-            }
-        }
-        if let Some(item_schema) = schema_obj.get("items") {
-            for (index, item) in array.iter().enumerate() {
-                collect_schema_mismatches(
-                    item,
-                    item_schema,
-                    &format!("{path}[{index}]"),
-                    mismatches,
-                );
-            }
-        }
-    }
+    merged
 }
 
-/// Diffs a JSON reply against `schema` so a `NOT_READ` retry can name the
-/// exact missing, unexpected, or mistyped fields.
-pub(super) fn describe_schema_mismatches(text: &str, schema: &Value) -> Vec<String> {
-    let Some(value) = parse_json_for_diagnosis(text) else {
-        return Vec::new();
-    };
-    let mut mismatches = Vec::new();
-    collect_schema_mismatches(&value, schema, "root", &mut mismatches);
-    mismatches
-}
-
-/// Formats `told` with any structural mismatches found in `sent.text` and,
-/// when `include_schema` is true, the compacted JSON schema. Context-window
-/// fitting is handled by [`correction_for`] via [`fits`], never by a hardcoded
-/// byte cap.
-fn not_read_correction(sent: &Sent, told: &str, include_schema: bool) -> Option<String> {
-    if told != NOT_READ {
+/// Formats `correction.told` with any structural or field-level mismatches found in
+/// `sent.text` and, when `include_schema && correction.restate_schema`, the
+/// compacted JSON schema. Context-window fitting is handled by [`correction_for`]
+/// via [`fits`], never by a hardcoded byte cap.
+fn not_read_correction(
+    sent: &Sent,
+    correction: &Correction,
+    mismatches: &[FieldError],
+    include_schema: bool,
+) -> Option<String> {
+    if (!correction.restate_schema || !include_schema) && mismatches.is_empty() {
         return None;
     }
-    let schema = sent.request.schema.as_ref()?;
-    let mismatches = describe_schema_mismatches(&sent.text, schema.as_json());
-    if !include_schema && mismatches.is_empty() {
-        return None;
-    }
-    let mut message = told.to_owned();
+    let mut message = correction.told.clone();
     if !mismatches.is_empty() {
         message.push_str("\nProblems with your previous answer:\n");
-        for issue in &mismatches {
+        for issue in mismatches {
             message.push_str("- ");
-            message.push_str(issue);
+            message.push_str(&issue.format());
             message.push('\n');
         }
         message.pop();
     }
-    if include_schema {
-        let mut compact = schema.as_json().clone();
-        compact_schema_for_reminder(&mut compact);
-        if let Ok(rendered) = serde_json::to_string(&compact) {
-            message.push_str("\nFollow this exact JSON schema:\n");
-            message.push_str(&rendered);
+    if include_schema && correction.restate_schema {
+        if let Some(schema) = sent.request.schema.as_ref() {
+            let mut compact = schema.as_json().clone();
+            compact_schema_for_prompt(&mut compact);
+            if let Ok(rendered) = serde_json::to_string(&compact) {
+                message.push_str("\nFollow this exact JSON schema:\n");
+                message.push_str(&rendered);
+            } else if mismatches.is_empty() {
+                return None;
+            }
         } else if mismatches.is_empty() {
             return None;
         }
@@ -369,9 +258,40 @@ fn not_read_correction(sent: &Sent, told: &str, include_schema: bool) -> Option<
     Some(message)
 }
 
-/// The step that asks again after `sent`, quoting `told`; restated when the reply does not fit.
-pub(super) async fn correction_for(llm: &dyn LLMPort, sent: &Sent, told: &str) -> Option<Followup> {
-    if let Some(with_schema) = not_read_correction(sent, told, true) {
+/// The step that asks again after `sent`, quoting `correction.told`; restated
+/// when the reply does not fit.
+pub(super) async fn correction_for(
+    llm: &dyn LLMPort,
+    sent: &Sent,
+    correction: &Correction,
+    validation_schema: Option<&CompiledSchema>,
+    field_errors: &[FieldError],
+) -> Option<Followup> {
+    let compiled_fallback;
+    let validator = match validation_schema {
+        Some(validator) => Some(validator),
+        None => match sent.request.schema.as_ref() {
+            Some(schema) => {
+                compiled_fallback = CompiledSchema::compile(schema.clone());
+                Some(&compiled_fallback)
+            }
+            None => None,
+        },
+    };
+    let schema_errors = validator
+        .map(|schema| schema.describe(&sent.text))
+        .unwrap_or_default();
+    let mismatches = merge_diagnostics(schema_errors, field_errors, correction.is_refusal);
+    if !mismatches.is_empty() {
+        let sample: Vec<String> = mismatches.iter().take(5).map(FieldError::format).collect();
+        tracing::info!(
+            target: "lattice::answers",
+            total = mismatches.len(),
+            issues = ?sample,
+            "Contract reply failed schema diagnostics"
+        );
+    }
+    if let Some(with_schema) = not_read_correction(sent, correction, &mismatches, true) {
         let corrected = sent.request.corrected(&sent.text, &with_schema);
         if fits(llm, &corrected).await {
             return Some(Followup(corrected));
@@ -381,7 +301,7 @@ pub(super) async fn correction_for(llm: &dyn LLMPort, sent: &Sent, told: &str) -
             return Some(Followup(restated));
         }
     }
-    if let Some(with_mismatches) = not_read_correction(sent, told, false) {
+    if let Some(with_mismatches) = not_read_correction(sent, correction, &mismatches, false) {
         let corrected = sent.request.corrected(&sent.text, &with_mismatches);
         if fits(llm, &corrected).await {
             return Some(Followup(corrected));
@@ -391,10 +311,10 @@ pub(super) async fn correction_for(llm: &dyn LLMPort, sent: &Sent, told: &str) -
             return Some(Followup(restated));
         }
     }
-    let corrected = sent.request.corrected(&sent.text, told);
+    let corrected = sent.request.corrected(&sent.text, &correction.told);
     if fits(llm, &corrected).await {
         return Some(Followup(corrected));
     }
-    let restated = sent.request.restated(told);
+    let restated = sent.request.restated(&correction.told);
     fits(llm, &restated).await.then_some(Followup(restated))
 }

@@ -217,18 +217,15 @@ impl LearningRepository {
                 String::new()
             };
             let excerpt: String = source.get("excerpt");
-            citations.push(StudySourceDto {
+            citations.push(StudySourceDto::cited(
                 chunk_id,
                 document_id,
-                file_name: source.get("title"),
+                source.get::<String, _>("title"),
                 file_path,
-                support: lattice_core::application::contracts::replies::SupportDto::cites([
-                    excerpt.as_str(),
-                ]),
                 excerpt,
                 url,
-                citation_id: (citations.len() + 1) as u32,
-            });
+                None,
+            ));
         }
         if citations.is_empty() {
             let excerpt = if generated {
@@ -236,23 +233,21 @@ impl LearningRepository {
             } else {
                 "Learner-authored recall card without an external source."
             };
-            citations.push(StudySourceDto {
-                chunk_id: format!("learning-memory:{draft_id}"),
-                document_id: String::new(),
-                file_name: if generated {
-                    row.get("lesson_title")
+            citations.push(StudySourceDto::cited(
+                format!("learning-memory:{draft_id}"),
+                String::new(),
+                if generated {
+                    row.get::<String, _>("lesson_title")
                 } else {
                     "Personal learning card".into()
                 },
-                file_path: String::new(),
-                excerpt: excerpt.into(),
-                url: None,
-                citation_id: 1,
-                support: lattice_core::application::contracts::replies::SupportDto::cites([
-                    excerpt,
-                ]),
-            });
+                String::new(),
+                excerpt,
+                None,
+                None,
+            ));
         }
+        StudySourceDto::number_all(&mut citations);
         let now = chrono::Utc::now().timestamp_millis();
         let card_id = uuid::Uuid::new_v4().to_string();
         let answer: String = row.get("answer");

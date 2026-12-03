@@ -4,7 +4,6 @@
 use crate::dto::LearningSourceDto;
 use crate::reference_collection::ReferenceCollection;
 use crate::review_findings::FindingSite;
-use lattice_core::shared::text::sentences;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -210,100 +209,6 @@ pub(super) fn restore_quotes_in(candidate: &mut Value, sources: &Table) -> usize
     restored
 }
 
-fn content_terms(text: &str) -> std::collections::HashSet<String> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|word| word.chars().count() >= 4)
-        .map(str::to_lowercase)
-        .collect()
-}
-
-/// The run of one to four whole sentences of `excerpt` that shares the largest
-/// share of `target`'s terms and passes the quote rules. This chooses
-/// provenance text for a citation, never evidence: every factual claim is
-/// checked separately against independently retrieved passages before
-/// publication.
-fn nearest_passage_span(excerpt: &str, target: &str) -> Option<(f64, usize, String)> {
-    let wanted_index: std::collections::HashMap<String, usize> = content_terms(target)
-        .into_iter()
-        .enumerate()
-        .map(|(idx, term)| (term, idx))
-        .collect();
-    let wanted_len = wanted_index.len();
-    if wanted_len == 0 {
-        return None;
-    }
-    let spans = sentences(excerpt);
-    let sentence_hits: Vec<Vec<usize>> = spans
-        .iter()
-        .map(|&(start, end)| {
-            let mut hits = Vec::new();
-            if let Some(slice) = excerpt.get(start..end) {
-                for word in slice.split(|c: char| !c.is_alphanumeric()) {
-                    if word.chars().count() < 4 {
-                        continue;
-                    }
-                    if let Some(&idx) = wanted_index.get(&word.to_lowercase()) {
-                        if !hits.contains(&idx) {
-                            hits.push(idx);
-                        }
-                    }
-                }
-            }
-            hits
-        })
-        .collect();
-    let mut seen = vec![0usize; wanted_len];
-    let mut stamp = 0usize;
-    let mut best: Option<(f64, usize, String)> = None;
-    for first in 0..spans.len() {
-        let end_limit = spans.len().min(first + 4);
-        let any_hit = sentence_hits
-            .get(first..end_limit)
-            .is_some_and(|window| window.iter().any(|hits| !hits.is_empty()));
-        if !any_hit {
-            continue;
-        }
-        stamp = stamp.saturating_add(1);
-        let mut shared = 0usize;
-        for last in first..end_limit {
-            if let Some(hits) = sentence_hits.get(last) {
-                for &idx in hits {
-                    if let Some(slot) = seen.get_mut(idx) {
-                        if *slot != stamp {
-                            *slot = stamp;
-                            shared += 1;
-                        }
-                    }
-                }
-            }
-            if shared == 0 {
-                continue;
-            }
-            let (Some(&(start, _)), Some(&(_, end))) = (spans.get(first), spans.get(last)) else {
-                continue;
-            };
-            let Some(text) = excerpt.get(start..end).map(str::trim) else {
-                continue;
-            };
-            if text.chars().count() > crate::generation::MAX_QUOTE_CHARS {
-                break;
-            }
-            let share = shared as f64 / wanted_len as f64;
-            let beats_best = best.as_ref().is_none_or(|(top, _, kept)| {
-                share > *top || (share == *top && text.len() < kept.len())
-            });
-            if !beats_best {
-                continue;
-            }
-            if crate::generation::validate_excerpt_quote(text, excerpt).is_err() {
-                continue;
-            }
-            best = Some((share, shared, text.to_owned()));
-        }
-    }
-    best
-}
-
 /// Every text of a lesson block or question except its citation.
 fn item_text(item: &Value) -> String {
     let mut parts = Vec::new();
@@ -333,9 +238,9 @@ fn nearest(
     excerpts
         .iter()
         .filter_map(|(source, excerpt)| {
-            nearest_passage_span(excerpt, target)
+            crate::reference_collection::best_quotation(target, excerpt)
                 .filter(|(_, shared, _)| *shared >= terms)
-                .map(|(share, _, text)| (share, *source, text))
+                .map(|(share, _, text)| (share, *source, text.to_owned()))
         })
         .max_by(|a, b| {
             a.0.partial_cmp(&b.0)

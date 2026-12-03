@@ -19,16 +19,25 @@ function location(program: LearningProgramDto, path: string) {
   return lesson ? `${module.title} · ${lesson.title}` : module.title;
 }
 
-export function OutlineReviewPanel({ program, generation, repair }: {
-  program: LearningProgramDto; generation?: OutlineOperation; repair: ReturnType<typeof useRepairLearningOutline>;
+export function OutlineReviewPanel({ program, generation, repair, placement = 'header' }: {
+  program: LearningProgramDto; generation?: OutlineOperation; repair: ReturnType<typeof useRepairLearningOutline>; placement?: 'header' | 'provenance';
 }) {
   const review = program.outlineReview;
   const operation = generation?.isPending ? generation : repair;
   const pending = operation.isPending;
   if (!review) return null;
   const passed = review.status === 'passed';
-  // Once the course is accepted, a passed outline is a fact, not a task: one line.
+  // Once the course is accepted, a passed outline belongs in course provenance rather than taking a permanent header row.
   if (passed && program.summary.status === 'active' && !pending) {
+    if (placement === 'header' && review.issues.length === 0) return null;
+    if (placement === 'provenance') {
+      const references = program.sources.length;
+      return <div aria-label="Outline review" className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-secondary">
+        <CheckCircle2 size={14} className="shrink-0 text-success-fg" aria-hidden="true" />
+        <span>Outline checks passed</span>
+        {references > 0 && <span className="text-text-muted">· {references} {references === 1 ? 'reference' : 'references'}</span>}
+      </div>;
+    }
     const references = program.sources.length;
     return <section aria-label="Outline review" className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-secondary">
       <CheckCircle2 size={14} className="shrink-0 text-success-fg" aria-hidden="true" />
@@ -37,6 +46,7 @@ export function OutlineReviewPanel({ program, generation, repair }: {
       {review.issues.length > 0 && <details className="w-full"><summary className="cursor-pointer text-text-muted">Advisory suggestions ({review.issues.length})</summary><ul className="mt-2 space-y-1">{review.issues.map((issue, index) => <li key={issue.id || `${issue.path}:${index}`}><span className="font-medium text-text-primary">{location(program, issue.path)}</span> · {issue.message}</li>)}</ul></details>}
     </section>;
   }
+  if (placement === 'provenance') return null;
   return <section aria-label="Outline review" className={`mt-4 rounded-xl border bg-surface p-5 shadow-sm ${passed ? 'border-success/30' : 'border-warning/30'}`}>
     <div className="flex flex-col items-start gap-4 sm:flex-row sm:justify-between"><div className="min-w-0 w-full flex-1"><h2 className="flex items-center gap-2 font-sans text-lg font-semibold tracking-[-0.02em] text-text-primary">{passed ? <CheckCircle2 size={18} className="text-success-fg" /> : <Wrench size={18} className="text-accent" />}{passed ? 'Outline checks passed' : review.status === 'unchecked' ? 'Saved draft · review incomplete' : `Saved draft · ${review.issues.length} unresolved ${review.issues.length === 1 ? 'finding' : 'findings'}`}</h2><p className="mt-2 text-sm leading-6 text-text-secondary">{review.note}</p><p className="mt-1 text-xs text-text-muted">{review.repairPasses} repair {review.repairPasses === 1 ? 'pass' : 'passes'} saved. {passed ? 'This is an AI review; lesson content receives separate checks when prepared.' : 'You can inspect this draft now. Resolve its findings before accepting the course.'}</p></div>
       {(!passed || review.issues.length > 0) && !pending && program.summary.status === 'draft' && <button type="button" onClick={() => {

@@ -4403,6 +4403,7 @@ dependencies = [
  "h2",
  "hex",
  "http",
+ "jsonschema",
  "libc",
  "mockall",
  "objc",

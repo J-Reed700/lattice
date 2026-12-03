@@ -23,7 +23,7 @@ import {
 import { createCitationMap } from '@/utils/citations';
 import { drawReply, replyOf } from '@/utils/replyPieces';
 import { sanitizeFileName } from '@/utils/sanitize';
-import { isCourseSource } from '@/utils/sourcePreview';
+import { isCourseSource, isWebSource } from '@/utils/sourcePreview';
 
 /** How many ungrounded sentences a verification line names before it counts. */
 const MAX_NAMED_UNSUPPORTED = 3;
@@ -68,20 +68,7 @@ export interface ConversationExportOptions {
   now?: Date;
 }
 
-/**
- * A cited web page rather than a document in the vault.
- *
- * Two tests because two things produce sources: the backend prefixes a web
- * result's id with `web:`, and older payloads only carried the category.
- */
-export function isWebSource(
-  source: Pick<SourceWithMetadata, 'documentId' | 'category'>,
-): boolean {
-  return (
-    source.documentId.startsWith('web:') ||
-    (source.category ?? '').toLowerCase().includes('web article')
-  );
-}
+export { isWebSource };
 
 /**
  * The distinct vault documents an answer rests on, in citation order.

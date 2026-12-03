@@ -31,6 +31,8 @@ export interface TiptapEditorProps {
   onCitationClick?: (number: number, occurrence: number) => void;
   onCitationHover?: (number: number, occurrence: number, rect: DOMRect) => void;
   onCitationLeave?: () => void;
+  /** Called with the live TipTap editor when mounted, and `null` on unmount/destroy. */
+  onEditorReady?: (editor: Editor | null) => void;
 }
 
 /**
@@ -50,9 +52,12 @@ export function TiptapEditor({
   onCitationClick,
   onCitationHover,
   onCitationLeave,
+  onEditorReady,
 }: TiptapEditorProps) {
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onEditorReadyRef = useRef(onEditorReady);
+  onEditorReadyRef.current = onEditorReady;
   const citationNumbersRef = useRef<readonly number[]>(citationNumbers);
   citationNumbersRef.current = citationNumbers;
   const onCitationClickRef = useRef(onCitationClick);
@@ -135,6 +140,13 @@ export function TiptapEditor({
     if (!editor || editor.isDestroyed) return;
     editor.view.dispatch(editor.state.tr.setMeta(citationMarksKey, citationSignature));
   }, [editor, citationSignature]);
+
+  useEffect(() => {
+    onEditorReadyRef.current?.(editor && !editor.isDestroyed ? editor : null);
+    return () => {
+      onEditorReadyRef.current?.(null);
+    };
+  }, [editor]);
 
   if (!editor) return null;
 

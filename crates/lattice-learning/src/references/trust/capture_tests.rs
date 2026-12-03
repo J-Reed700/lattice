@@ -156,7 +156,6 @@ async fn refreshing_a_source_does_not_hold_the_database_while_comparing_it_with_
         &distinct_words(1_000, WORDS),
         page_signals(url, json!({})),
     );
-    let title = page.output.title.clone().unwrap();
     let library = course.library.clone();
     let request = RefreshLearningSourceRequestDto {
         operation_id: id(),
@@ -165,7 +164,7 @@ async fn refreshing_a_source_does_not_hold_the_database_while_comparing_it_with_
         expected_revision: 0,
     };
     assert_writes_go_on_during(&course, async move {
-        let captured = super::capture::web_capture(page, url, title);
+        let captured = super::capture::web_capture(page, url, None);
         library.refresh(&request, Some(captured), None).await
     })
     .await;
@@ -634,7 +633,6 @@ async fn a_refresh_and_a_reimport_record_provenance_for_their_new_versions() -> 
     let refreshed_signals = page_signals(url, json!({ "site_name": "Example Docs" }));
     let refreshed_page =
         super::test_support::reference_page(url, &article("second", 10), refreshed_signals);
-    let title = refreshed_page.output.title.clone().unwrap();
     course
         .library
         .refresh(
@@ -644,7 +642,7 @@ async fn a_refresh_and_a_reimport_record_provenance_for_their_new_versions() -> 
                 source_id: first.source_id.clone(),
                 expected_revision: 0,
             },
-            Some(super::capture::web_capture(refreshed_page, url, title)),
+            Some(super::capture::web_capture(refreshed_page, url, None)),
             None,
         )
         .await?;
@@ -714,5 +712,75 @@ async fn a_refresh_and_a_reimport_record_provenance_for_their_new_versions() -> 
             reason: NO_PRIOR_PROVENANCE.into()
         }
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn blank_web_titles_fall_back_before_saving() -> Result<()> {
+    let course = course().await?;
+    let url = "https://spring.io/guides/gs/cloud-circuit-breaker/";
+    let text = article("circuit-breaker", 10);
+
+    let mut blank_page =
+        super::test_support::reference_page(url, &text, page_signals(url, json!({})));
+    blank_page.output.title = Some(String::new());
+    let captured = super::capture::web_capture(blank_page, url, Some("   "));
+    assert_eq!(captured.title, url);
+    course
+        .library
+        .add_selected_once(
+            NewLearningSource {
+                operation_id: &id(),
+                source_id: &id(),
+                version_id: &id(),
+                program_id: &course.program_id,
+                kind: LearningSourceKind::Web,
+                operation_kind: "add_web",
+                origin: url,
+                requested_url: Some(url),
+                freshness: LearningSourcePolicy::Fixed,
+            },
+            captured,
+            lattice_core::shared::hash::sha256_hex(&text),
+            Some("fallback title"),
+        )
+        .await?;
+
+    let mut whitespace_page =
+        super::test_support::reference_page(url, &text, page_signals(url, json!({})));
+    whitespace_page.output.title = Some("   \n\t ".to_owned());
+    let mut blank_url_page = whitespace_page;
+    blank_url_page.output.url = String::new();
+    let captured_blank_url = super::capture::web_capture(blank_url_page, "   ", None);
+    assert_eq!(captured_blank_url.title, "Web reference");
+
+    let mut page_titled =
+        super::test_support::reference_page(url, &text, page_signals(url, json!({})));
+    page_titled.output.title = Some("Page Title".to_owned());
+    assert_eq!(
+        super::capture::web_capture(page_titled, url, Some("Search Hint")).title,
+        "Page Title"
+    );
+
+    let mut untitled_redirect = super::test_support::reference_page(
+        "https://x.org/b",
+        &text,
+        page_signals("https://x.org/b", json!({})),
+    );
+    untitled_redirect.output.title = None;
+    assert_eq!(
+        super::capture::web_capture(
+            untitled_redirect.clone(),
+            "http://x.org/a",
+            Some("Search Hint")
+        )
+        .title,
+        "Search Hint"
+    );
+    assert_eq!(
+        super::capture::web_capture(untitled_redirect, "http://x.org/a", None).title,
+        "https://x.org/b"
+    );
+
     Ok(())
 }

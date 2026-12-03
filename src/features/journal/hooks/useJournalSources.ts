@@ -7,23 +7,12 @@ import {
   journalEntryMessagesQueryOptions,
   type JournalEntrySummary,
 } from '@/features/journal/hooks/useJournalEntries';
+import { parseMessageMetadataSources } from '@/shared/conversations/sourceMetadata';
 import type { SnapshotMessage } from '@/types/api/dailyNotes';
+import type { SourceWithMetadata } from '@/types/conversation';
 import { getSourceExternalUrl } from '@/utils/sourcePreview';
 
-
 const JOURNAL_SOURCE_SCAN_LIMIT = 24;
-
-export interface JournalMessageSource {
-  /** Stable inline marker from the original message; legacy snapshots omit it. */
-  citationId?: number;
-  documentId: string | null;
-  fileName: string;
-  filePath: string;
-  category: string;
-  mimeType: string;
-  excerpt: string;
-  score: number;
-}
 
 export interface JournalSourceSummary {
   key: string;
@@ -39,61 +28,12 @@ export interface JournalSourceSummary {
   conversationTitles: string[];
 }
 
-function asString(value: unknown, fallback = ''): string {
-  return typeof value === 'string' ? value : fallback;
-}
-
-function asNumber(value: unknown, fallback = 0): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
-
-export function parseMessageSources(metadata: string | null | undefined): JournalMessageSource[] {
-  if (!metadata) return [];
-  try {
-    const parsed = JSON.parse(metadata) as Record<string, unknown>;
-    const rawSources = Array.isArray(parsed.sources)
-      ? parsed.sources
-      : Array.isArray(parsed.sourceReferences)
-        ? parsed.sourceReferences
-        : Array.isArray(parsed.source_references)
-          ? parsed.source_references
-          : [];
-    if (!Array.isArray(rawSources)) return [];
-
-    return rawSources
-      .filter((value): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value))
-      .map((source) => {
-        const filePath = asString(
-          source.filePath ?? source.file_path ?? source.path ?? source.url ?? source.uri,
-        ).trim();
-        const derivedName = filePath.split('/').pop() ?? '';
-        const fileName = asString(source.fileName ?? source.file_name, derivedName || 'Untitled source').trim();
-        const documentId = asString(source.documentId ?? source.document_id).trim();
-        const score = asNumber(source.score, 0);
-        const excerpt = asString(source.excerpt ?? source.content).trim();
-        const citationId = asNumber(source.citationId ?? source.citation_id, 0);
-        return {
-          ...(Number.isInteger(citationId) && citationId > 0 ? { citationId } : {}),
-          documentId: documentId || null,
-          fileName: fileName || 'Untitled source',
-          filePath: filePath || 'unknown://source',
-          category: asString(source.category, filePath.startsWith('http') ? 'Web Source' : 'Document'),
-          mimeType: asString(source.mimeType ?? source.mime_type),
-          excerpt,
-          score,
-        };
-      });
-  } catch {
-    return [];
-  }
-}
-
-export function collectEntrySources(messages: SnapshotMessage[]): JournalMessageSource[] {
-  const byKey = new Map<string, JournalMessageSource>();
+export function collectEntrySources(messages: SnapshotMessage[]): SourceWithMetadata[] {
+  const byKey = new Map<string, SourceWithMetadata>();
   for (const message of messages) {
-    const sources = parseMessageSources(message.metadata);
+    const sources = parseMessageMetadataSources(message.metadata);
     for (const source of sources) {
-      const key = `${source.documentId ?? ''}|${source.filePath}|${source.fileName}`;
+      const key = `${source.documentId}|${source.filePath}|${source.fileName}`;
       const existing = byKey.get(key);
       if (!existing) {
         byKey.set(key, { ...source });
@@ -101,8 +41,14 @@ export function collectEntrySources(messages: SnapshotMessage[]): JournalMessage
       }
       if (source.score > existing.score) existing.score = source.score;
       if (!existing.excerpt && source.excerpt) existing.excerpt = source.excerpt;
-      if (!existing.mimeType && source.mimeType) existing.mimeType = source.mimeType;
-      if (!existing.category && source.category) existing.category = source.category;
+      if (!existing.content && source.content) existing.content = source.content;
+      if (!existing.webSnapshot && source.webSnapshot) existing.webSnapshot = source.webSnapshot;
+      if (existing.mimeType === 'text/plain' && source.mimeType !== 'text/plain') {
+        existing.mimeType = source.mimeType;
+      }
+      if (existing.category === 'Unknown' && source.category !== 'Unknown') {
+        existing.category = source.category;
+      }
     }
   }
   return [...byKey.values()].sort((a, b) => {
@@ -111,7 +57,9 @@ export function collectEntrySources(messages: SnapshotMessage[]): JournalMessage
   });
 }
 
-export function getSourceOpenUrl(source: JournalMessageSource | JournalSourceSummary): string | null {
+export function getSourceOpenUrl(
+  source: Pick<SourceWithMetadata, 'documentId' | 'filePath' | 'category' | 'mimeType'> | JournalSourceSummary,
+): string | null {
   return getSourceExternalUrl({
     filePath: source.filePath,
     path: source.documentId?.startsWith('web:') ? source.documentId.slice(4) : undefined,
@@ -175,9 +123,10 @@ export function useJournalSources(options: {
       if (!messages || messages.length === 0) continue;
       for (const message of messages) {
         if (message.role !== 'assistant') continue;
-        const sources = parseMessageSources(message.metadata);
+        const sources = parseMessageMetadataSources(message.metadata);
         for (const source of sources) {
-          const key = `${source.documentId ?? ''}|${source.filePath}|${source.fileName}`;
+          const excerpt = (source.excerpt ?? source.content).trim();
+          const key = `${source.documentId}|${source.filePath}|${source.fileName}`;
           const existing = byKey.get(key);
           if (!existing) {
             byKey.set(key, {
@@ -187,7 +136,7 @@ export function useJournalSources(options: {
               filePath: source.filePath,
               category: source.category,
               mimeType: source.mimeType,
-              excerpt: source.excerpt,
+              excerpt,
               score: source.score,
               referenceCount: 1,
               conversationIds: [conversation.id],
@@ -197,10 +146,14 @@ export function useJournalSources(options: {
           }
           existing.referenceCount += 1;
           if (source.score > existing.score) existing.score = source.score;
-          if (!existing.excerpt && source.excerpt) existing.excerpt = source.excerpt;
+          if (!existing.excerpt && excerpt) existing.excerpt = excerpt;
           if (!existing.documentId && source.documentId) existing.documentId = source.documentId;
-          if (!existing.mimeType && source.mimeType) existing.mimeType = source.mimeType;
-          if (!existing.category && source.category) existing.category = source.category;
+          if (existing.mimeType === 'text/plain' && source.mimeType !== 'text/plain') {
+            existing.mimeType = source.mimeType;
+          }
+          if (existing.category === 'Unknown' && source.category !== 'Unknown') {
+            existing.category = source.category;
+          }
           if (!existing.conversationIds.includes(conversation.id)) {
             existing.conversationIds.push(conversation.id);
             existing.conversationTitles.push(conversation.title);

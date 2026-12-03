@@ -17,24 +17,24 @@ const REVIEW_ANSWER_TOKENS: usize = 6000;
 
 pub(in crate::lessons) const ANSWER_FORM_HEAD: &str =
     "Answer with items. Each item holds one entry, and the entry's kind says what it is.";
-#[cfg(test)]
 pub(in crate::lessons) const CONCERN_FORM_HEAD: &str =
     "An issue's concern is the one concern it fails.";
 
 /// How the entries of an answer are written, given whether any passages or open findings are shown.
 pub(super) fn answer_form(has_passages: bool, has_open: bool) -> String {
-    let mut form = String::from(ANSWER_FORM_HEAD);
-    if has_open {
-        form.push_str(" An entry of kind issue is a defect of the whole material, as the issues described above: its note says what is wrong, and continues is the id of the open finding it continues, or none.");
+    let continues = if has_open {
+        "the id of the open finding it continues, or none"
     } else {
-        form.push_str(" An entry of kind issue is a defect of the whole material, as the issues described above: its note says what is wrong, and continues is none.");
-    }
+        "none"
+    };
+    let mut form = format!(
+        "{ANSWER_FORM_HEAD} An entry of kind issue is a defect of the whole material, as the issues described above: its note says what is wrong, and continues is {continues}."
+    );
     if has_passages {
-        if has_open {
-            form.push_str(" An entry of kind sectionDefect is a defect in a section in review, as the sectionDefects described above: passageId is the passage where it shows, finding says what is wrong, and continues is as for an issue.");
-        } else {
-            form.push_str(" An entry of kind sectionDefect is a defect in a section in review, as the sectionDefects described above: passageId is the passage where it shows, finding says what is wrong, and continues is none.");
-        }
+        let section_continues = if has_open { "as for an issue" } else { "none" };
+        form.push_str(&format!(
+            " An entry of kind sectionDefect is a defect in a section in review, as the sectionDefects described above: passageId is the passage where it shows, finding says what is wrong, and continues is {section_continues}."
+        ));
     }
     if has_open {
         form.push_str(" An entry of kind resolved gives in openFinding the id of an open finding whose defect is no longer in the candidate; an open finding that no entry names stays open.");
@@ -43,11 +43,13 @@ pub(super) fn answer_form(has_passages: bool, has_open: bool) -> String {
 }
 
 /// What a lesson's review adds to how its entries are written.
-fn concern_form(has_passages: bool) -> &'static str {
+fn concern_form(has_passages: bool) -> String {
     if has_passages {
-        " An issue's concern is the one concern it fails. A sectionDefect's concerns is a list of objects, each with a concern: one for every concern the section fails."
+        format!(
+            " {CONCERN_FORM_HEAD} A sectionDefect's concerns is a list of objects, each with a concern: one for every concern the section fails."
+        )
     } else {
-        " An issue's concern is the one concern it fails."
+        format!(" {CONCERN_FORM_HEAD}")
     }
 }
 
@@ -315,7 +317,7 @@ impl<L: Lens> Answered for TeachingReview<L> {
             answer_form(has_passages, has_open)
         );
         if L::REMIT == Remit::Lesson {
-            instructions.push_str(concern_form(has_passages));
+            instructions.push_str(&concern_form(has_passages));
         }
         let mut says = Says::new(instructions, Value::Object(task).to_string());
         says.output_tokens = REVIEW_ANSWER_TOKENS;

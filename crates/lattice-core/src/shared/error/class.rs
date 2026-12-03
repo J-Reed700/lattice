@@ -27,12 +27,13 @@ impl ErrorClass {
             AppError::Network(_) | AppError::RateLimitExceeded(_) | AppError::DatabaseBusy(_) => {
                 Self::Outage
             }
-            AppError::ServiceNotAvailable(_) => Self::Unavailable,
+            AppError::ServiceNotAvailable(_) | AppError::InsufficientMemory(_) => Self::Unavailable,
             AppError::HttpStatus { status, .. } if is_retry_later_status(*status) => {
                 Self::Unavailable
             }
             AppError::ModelAnswerUnusable(_)
             | AppError::AnswerCutOff(_)
+            | AppError::AnswerOverBudget(_)
             | AppError::ModelRejected(_) => Self::Unusable,
             AppError::PromptExceedsWindow { .. } | AppError::WindowTooSmall(_) => Self::DoesNotFit,
             AppError::HttpStatus { .. }
@@ -121,6 +122,7 @@ mod tests {
     fn a_service_that_says_it_cannot_answer_now_is_unavailable() {
         for unavailable in [
             AppError::ServiceNotAvailable("down".into()),
+            AppError::InsufficientMemory("low".into()),
             answered(429),
             answered(502),
             answered(503),
@@ -148,6 +150,7 @@ mod tests {
         for unusable in [
             AppError::ModelAnswerUnusable("no".into()),
             AppError::AnswerCutOff("no".into()),
+            AppError::AnswerOverBudget("too long".into()),
             AppError::ModelRejected("no".into()),
         ] {
             assert_eq!(ErrorClass::of(&unusable), ErrorClass::Unusable);

@@ -1,4 +1,5 @@
 mod claim_sentence;
+mod quotes;
 mod salience;
 pub mod same_text;
 pub mod segmentation;
@@ -8,13 +9,85 @@ mod source_chrome;
 mod value_terms;
 
 pub use claim_sentence::claim_sentence;
+pub use quotes::{
+    is_case_edit_bracket, quotation_inner, quotation_spans, split_bracketed_edits,
+    unwrap_case_edits, QUOTE_MARKS,
+};
 pub use salience::{informative_terms, is_stopword, select_informative_terms};
-pub use segmentation::{code_spans, item_marker_end, sentences};
+pub use segmentation::{
+    code_spans, heading_level, is_heading, is_rule, item_marker_end, opens_block, opens_fence,
+    sentences,
+};
 pub use sentences::{plain_sentence_context, plain_text};
 pub use source_chrome::strip_scraped_chrome;
 pub use value_terms::{
     capitalised_words, has_digit, padded_lowercase, MONTH_MARKERS, NEGATION_MARKERS,
 };
+
+/// Case sensitivity for [`contains_word`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordCase {
+    Sensitive,
+    IgnoreCase,
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Whether `haystack` contains `needle` as a whole word using Unicode-aware,
+/// edge-aware boundaries: whenever `needle` starts or ends with a word character
+/// (`char::is_alphanumeric` or `_`), the adjacent character in `haystack`, if
+/// any, must not be a word character.
+pub fn contains_word(haystack: &str, needle: &str, case: WordCase) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let (haystack_owned, needle_owned);
+    let (hay, pat) = match case {
+        WordCase::Sensitive => (haystack, needle),
+        WordCase::IgnoreCase => {
+            haystack_owned = haystack.to_lowercase();
+            needle_owned = needle.to_lowercase();
+            (haystack_owned.as_str(), needle_owned.as_str())
+        }
+    };
+    let starts_word = pat.chars().next().is_some_and(is_word_char);
+    let ends_word = pat.chars().next_back().is_some_and(is_word_char);
+    hay.match_indices(pat).any(|(pos, _)| {
+        let left_ok = !starts_word
+            || hay
+                .get(..pos)
+                .and_then(|head| head.chars().next_back())
+                .is_none_or(|c| !is_word_char(c));
+        let right_ok = !ends_word
+            || hay
+                .get(pos + pat.len()..)
+                .and_then(|tail| tail.chars().next())
+                .is_none_or(|c| !is_word_char(c));
+        left_ok && right_ok
+    })
+}
+
+/// Byte count in the decimal units the UI shows ("639 MB").
+pub fn human_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1000 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1000.0;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    let unit_name = UNITS.get(unit).copied().unwrap_or("TB");
+    if value >= 100.0 {
+        format!("{value:.0} {unit_name}")
+    } else {
+        format!("{value:.1} {unit_name}")
+    }
+}
 
 pub fn safe_truncate(input: &str, max_chars: usize) -> String {
     if max_chars == 0 {
@@ -105,7 +178,7 @@ pub fn extract_highlight_terms(query: &str, max_terms: usize) -> Vec<String> {
     let mut ranked: Vec<(String, f32)> = deduped
         .into_iter()
         .map(|term| {
-            let score = term_salience(&term);
+            let score = salience::term_salience(&term);
             (term, score)
         })
         .collect();
@@ -139,36 +212,6 @@ pub fn extract_highlight_terms(query: &str, max_terms: usize) -> Vec<String> {
     }
 
     selected
-}
-
-fn term_entropy(term: &str) -> f32 {
-    use std::collections::HashMap;
-
-    let len = term.len();
-    if len == 0 {
-        return 0.0;
-    }
-
-    let mut counts: HashMap<char, usize> = HashMap::new();
-    for ch in term.chars() {
-        *counts.entry(ch).or_insert(0) += 1;
-    }
-
-    let denom = len as f32;
-    counts.values().fold(0.0_f32, |acc, count| {
-        let p = (*count as f32) / denom;
-        if p <= f32::EPSILON {
-            acc
-        } else {
-            acc - p * p.log2()
-        }
-    })
-}
-
-fn term_salience(term: &str) -> f32 {
-    let entropy = term_entropy(term);
-    let length_factor = ((term.len() as f32) + 1.0).ln();
-    entropy * (0.65 + 0.35 * length_factor)
 }
 
 /// Build a query-aware excerpt from content.
@@ -417,5 +460,45 @@ mod tests {
         let terms = vec!["climate".to_string()];
         let excerpt = build_excerpt(content, &terms, 40);
         assert!(excerpt.to_lowercase().contains("climate"));
+    }
+
+    #[test]
+    fn contains_word_respects_unicode_underscores_and_multi_byte_boundaries() {
+        assert!(!contains_word(
+            "documo_prod",
+            "documo",
+            WordCase::IgnoreCase
+        ));
+        assert!(contains_word(
+            "use documo today",
+            "Documo",
+            WordCase::IgnoreCase
+        ));
+        assert!(!contains_word(
+            "use documo today",
+            "Documo",
+            WordCase::Sensitive
+        ));
+        assert!(contains_word(
+            "Émile_x then Émile.",
+            "Émile",
+            WordCase::Sensitive
+        ));
+        assert!(contains_word(
+            "Émile_x then Émile.",
+            "émile",
+            WordCase::IgnoreCase
+        ));
+        assert!(!contains_word("caféine", "café", WordCase::IgnoreCase));
+        assert!(contains_word("un café!", "café", WordCase::IgnoreCase));
+    }
+
+    #[test]
+    fn term_entropy_counts_unicode_characters_not_utf8_bytes() {
+        // "日" has 1 distinct char: entropy must be 0.0 (not positive from 3 UTF-8 bytes)
+        assert_eq!(salience::term_entropy("日"), 0.0);
+        // "日本語" has 3 distinct chars of equal frequency: log2(3)
+        let e = salience::term_entropy("日本語");
+        assert!((e - 3.0_f32.log2()).abs() < 1e-5, "got {e}");
     }
 }

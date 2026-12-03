@@ -1,49 +1,12 @@
 use lattice_core::domain::learning::claim_review::{
-    Actor, ClaimActionKind, ClaimEvent, EventProvenance, LessonReview, TrustVerdict, UserAction,
+    Actor, ClaimActionKind, EventProvenance, LessonReview,
 };
-use lattice_core::domain::provenance::ClaimKind;
 use lattice_core::shared::error::AppError;
 
-use super::super::checker_examples::LabelSource;
 use super::super::dto::ClaimActionRequestDto;
-use super::Resolution;
 use crate::persistence::now;
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-
-/// The event of a user's `action`, the accuracy label it gives and the
-/// verdict calibration records.
-pub(in crate::lessons::claim_reviews) fn user_resolution(
-    action: UserAction,
-    note: Option<String>,
-    label: Option<LabelSource>,
-) -> Resolution {
-    let trust = match &action {
-        UserAction::Confirm { .. } => Some(TrustVerdict::Confirm),
-        UserAction::Edit { .. } => Some(TrustVerdict::Edit),
-        UserAction::Remove => Some(TrustVerdict::Remove),
-        _ => None,
-    };
-    Resolution {
-        event: ClaimEvent::UserAction { action, note },
-        label,
-        unlabel: None,
-        trust,
-        forget: None,
-    }
-}
-
-/// Adds the kinds in `more` that `kinds` lacks.
-pub(in crate::lessons::claim_reviews) fn add_kinds(
-    kinds: &mut Vec<ClaimKind>,
-    more: Vec<ClaimKind>,
-) {
-    for kind in more {
-        if !kinds.contains(&kind) {
-            kinds.push(kind);
-        }
-    }
-}
 
 /// The text of a refusal as the user reads it, without the error's kind.
 pub(super) fn plain(error: &AppError) -> String {

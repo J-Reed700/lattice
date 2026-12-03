@@ -71,28 +71,40 @@ export function SelectionBar({
 
   return (
     <div
-      className="mb-3 flex min-h-11 flex-wrap items-center gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-1.5 shadow-sm"
+      className="mb-3 flex min-h-11 flex-wrap items-center gap-2 rounded-xl border border-border-subtle bg-surface px-3 py-1.5 shadow-sm"
       aria-label="Document selection actions"
     >
-      <span className="mr-1.5 text-ui font-medium tabular-nums text-text-primary">
+      <span className="rounded-md bg-surface-sunken px-2 py-1 text-xs font-medium tabular-nums text-text-primary">
         {selectedCount} selected
       </span>
-      <Button type="button" onClick={onAddToCollection}>
-        Add to collection
-      </Button>
-      {onRemoveFromCollection ? (
-        <BarAction label="Remove from collection" onClick={onRemoveFromCollection} />
-      ) : null}
-      <AddToSpace
-        spaces={spaces}
-        isLoadingSpaces={isLoadingSpaces}
-        isAssigningSpace={isAssigningSpace}
-        onAssign={onAssignToSpace}
-      />
-      <BarAction label="Compare" onClick={openCompare} disabled={selectedCount < 2} />
-      <BarAction label="Snapshot" onClick={onSnapshot} />
+
+      <div role="group" aria-label="Organize selection" className="flex flex-wrap items-center gap-1">
+        <Button type="button" size="sm" onClick={onAddToCollection}>
+          Add to collection
+        </Button>
+        {onRemoveFromCollection ? (
+          <BarAction label="Remove from collection" onClick={onRemoveFromCollection} />
+        ) : null}
+        <AddToSpace
+          spaces={spaces}
+          isLoadingSpaces={isLoadingSpaces}
+          isAssigningSpace={isAssigningSpace}
+          onAssign={onAssignToSpace}
+        />
+      </div>
+
+      <span className="hidden h-4 w-px bg-border-subtle sm:inline-block" aria-hidden="true" />
+
+      <div role="group" aria-label="Analyze selection" className="flex flex-wrap items-center gap-1">
+        <BarAction label="Compare" onClick={openCompare} disabled={selectedCount < 2} />
+        <BarAction label="Snapshot" onClick={onSnapshot} />
+      </div>
+
+      <span className="hidden h-4 w-px bg-border-subtle sm:inline-block" aria-hidden="true" />
+
       <BarAction label="Delete" onClick={onDelete} danger />
-      <div className="ml-auto flex items-center gap-1">
+
+      <div role="group" aria-label="Selection scope" className="ml-auto flex items-center gap-1 border-l border-border-subtle pl-2">
         <BarAction label="Select all" onClick={onSelectAll} />
         <BarAction label="Clear" onClick={onClear} muted />
       </div>

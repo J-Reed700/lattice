@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     curriculum::{
         LearningCurriculumLesson, LearningCurriculumLessonState, LearningCurriculumOperation,
-        LearningGenerationJobKind, LearningGenerationJobStatus,
+        LearningGenerationJobKind, LearningGenerationJobStatus, LearningJobEndReason,
     },
     dto::{AcceptLearningProgramRequestDto, LearningProgramDto},
     repository::LearningRepository,
@@ -458,10 +458,15 @@ async fn a_job_an_update_ended_says_so_and_another_does_not() -> Result<()> {
     jobs(&database)
         .fail(&ended.id, "generation_failed", "Synthetic failure")
         .await?;
-    sqlx::query("UPDATE jobs SET status = 'cancelled', error_code = 'ended_by_update', error_message = NULL WHERE id = ?")
-        .bind(&ended.id)
-        .execute(&pool)
-        .await?;
+    let mut tx = database.begin_write().await?;
+    JobStore::reset_in(
+        &mut tx,
+        &ended.id,
+        Some("ended_by_update"),
+        "Ended by update",
+    )
+    .await?;
+    tx.commit().await?;
     let other = repo
         .start_lesson_job(&start(&program.modules[0].lessons[0].id))
         .await?;
@@ -473,10 +478,10 @@ async fn a_job_an_update_ended_says_so_and_another_does_not() -> Result<()> {
     let listed = repo.jobs(&program.summary.id).await?;
     let flag = |id: &str| {
         let job = listed.iter().find(|job| job.id == id).unwrap();
-        serde_json::to_value(job).unwrap()["endedByUpdate"].clone()
+        serde_json::to_value(job).unwrap()["endedBy"].clone()
     };
-    assert_eq!(flag(&ended.id), serde_json::json!(true));
-    assert_eq!(flag(&other.id), serde_json::json!(false));
+    assert_eq!(flag(&ended.id), serde_json::json!("update"));
+    assert_eq!(flag(&other.id), serde_json::Value::Null);
     Ok(())
 }
 
@@ -1771,19 +1776,21 @@ async fn reset_lesson_preparation_cancels_active_and_quiz_jobs_wipes_artifacts_a
     );
     assert_eq!(result.program_revision, program.summary.revision);
     assert!(result.cancelled_job_ids.contains(&queued[0].id));
+    assert!(result.cancelled_job_ids.contains(&queued[1].id));
+    assert!(result.cancelled_job_ids.contains(&queued[2].id));
     assert!(result.cancelled_job_ids.contains(&quiz_m0_0));
     assert!(!result.cancelled_job_ids.contains(&quiz_m1_1));
 
     // Unrelated quiz bank job stays pending.
     assert_eq!(store.get(&quiz_m1_1).await?.status, JobStatus::Pending);
 
-    // Every reset lesson job is cancelled with error_message = NULL, ended_by_update = true,
+    // Every reset lesson job is cancelled with error_message = NULL, preparation_reset,
     // no checkpoints, and no staged_result_json.
     for job in &queued {
         let row = store.get(&job.id).await?;
         assert_eq!(row.status, JobStatus::Cancelled);
         assert_eq!(row.error_message, None);
-        assert_eq!(row.error_code.as_deref(), Some("ended_by_update"));
+        assert_eq!(row.error_code.as_deref(), Some("preparation_reset"));
         assert!(row.staged_result.is_none());
         assert!(store.checkpoints_with_prefix(&job.id, "").await?.is_empty());
     }
@@ -1791,9 +1798,11 @@ async fn reset_lesson_preparation_cancels_active_and_quiz_jobs_wipes_artifacts_a
     assert!(plan
         .jobs
         .iter()
-        .filter(|j| j.kind == LearningGenerationJobKind::LessonPreparation && !j.ended_by_update)
-        .collect::<Vec<_>>()
-        .is_empty());
+        .filter(|j| j.kind == LearningGenerationJobKind::LessonPreparation)
+        .all(|j| {
+            j.status == LearningGenerationJobStatus::Cancelled
+                && j.ended_by == Some(LearningJobEndReason::Reset)
+        }));
 
     // All lesson preparation artifacts are deleted; note link is preserved.
     for table in [
@@ -1839,7 +1848,7 @@ async fn reset_lesson_preparation_cancels_active_and_quiz_jobs_wipes_artifacts_a
         .await?;
     assert_eq!(re_queued.len(), 1);
     assert_eq!(re_queued[0].status, LearningGenerationJobStatus::Pending);
-    assert!(!re_queued[0].ended_by_update);
+    assert_eq!(re_queued[0].ended_by, None);
     Ok(())
 }
 
@@ -1970,6 +1979,9 @@ async fn reset_strips_only_selected_lesson_from_legacy_multi_lesson_job() -> Res
             }))
         })
         .await?;
+    store
+        .fail(&admitted.id, "generation_failed", "Stopped before reset")
+        .await?;
 
     let res = repo
         .reset_lesson_preparation(&ResetLearningLessonPreparationRequestDto {
@@ -1979,10 +1991,10 @@ async fn reset_strips_only_selected_lesson_from_legacy_multi_lesson_job() -> Res
             expected_revision: program.summary.revision,
         })
         .await?;
-    assert!(res.cancelled_job_ids.is_empty());
+    assert_eq!(res.cancelled_job_ids, vec![admitted.id.clone()]);
 
     let after = store.get(&admitted.id).await?;
-    assert_eq!(after.status, JobStatus::Running);
+    assert_eq!(after.status, JobStatus::Failed);
     assert!(store
         .checkpoint(&admitted.id, &lesson_checkpoint_key(&m0[0], "step"))
         .await?
@@ -1991,9 +2003,196 @@ async fn reset_strips_only_selected_lesson_from_legacy_multi_lesson_job() -> Res
         .checkpoint(&admitted.id, &lesson_checkpoint_key(&m0[1], "step"))
         .await?
         .is_some());
-    let drafts = after.staged_result.unwrap();
+    let drafts = after.staged_result.into_option().unwrap();
     assert!(drafts["drafts"].get(&m0[0]).is_none());
     assert!(drafts["drafts"].get(&m0[1]).is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn reset_stops_running_legacy_multi_lesson_job_instead_of_rewriting_in_place() -> Result<()> {
+    let pool = pool().await?;
+    let database = Database::new(pool.clone());
+    let program = active_program(&database).await?;
+    let m0 = lesson_ids(&program, 0);
+    let store = jobs(&database);
+    let repo = LearningCurriculumRepository::new(database.clone());
+
+    let admitted = store
+        .submit(&lattice_core::shared::runtime::jobs::NewJob {
+            kind: LESSON_PREPARATION.into(),
+            subject_id: Some(program.summary.id.clone()),
+            operation_id: op_id(),
+            payload_hash: "b".repeat(64),
+            requested: serde_json::json!({"lessonIds": [m0[0], m0[1]]}),
+            progress_total: 2,
+            message: "Running".into(),
+        })
+        .await?;
+    sqlx::query(
+        "INSERT INTO learning_jobs(job_id,program_id,base_revision_number,content_revision) VALUES(?,?,?,1)",
+    )
+    .bind(&admitted.id)
+    .bind(&program.summary.id)
+    .bind(program.summary.revision)
+    .execute(&pool)
+    .await?;
+    assert!(store.claim(&admitted.id).await?.is_some());
+    store
+        .put_checkpoint(
+            &admitted.id,
+            &lesson_checkpoint_key(&m0[0], "step"),
+            &serde_json::json!({"n": 1}),
+        )
+        .await?;
+
+    let res = repo
+        .reset_lesson_preparation(&ResetLearningLessonPreparationRequestDto {
+            operation_id: op_id(),
+            program_id: program.summary.id.clone(),
+            lesson_ids: vec![m0[0].clone()],
+            expected_revision: program.summary.revision,
+        })
+        .await?;
+    assert_eq!(res.cancelled_job_ids, vec![admitted.id.clone()]);
+    let after = store.get(&admitted.id).await?;
+    assert_eq!(after.status, JobStatus::Cancelled);
+    assert_eq!(after.error_code.as_deref(), Some("preparation_reset"));
+    assert!(store
+        .checkpoints_with_prefix(&admitted.id, "")
+        .await?
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn curriculum_revision_numbers_never_collide_across_drafts_corrections_and_reset(
+) -> Result<()> {
+    let pool = pool().await?;
+    let database = Database::new(pool.clone());
+    let mut program = active_program(&database).await?;
+    let repo = LearningCurriculumRepository::new(database.clone());
+    let m0 = lesson_ids(&program, 0);
+    let m1 = lesson_ids(&program, 1);
+
+    let initial_plan = repo.plan(&program.summary.id).await?;
+    let module_id = initial_plan.accepted_revision.unwrap().modules[0]
+        .id
+        .clone();
+
+    // Create a draft (r2).
+    let preview = repo
+        .preview(&PreviewLearningCurriculumRevisionRequestDto {
+            operation_id: op_id(),
+            program_id: program.summary.id.clone(),
+            expected_revision: program.summary.revision,
+            reason: "Add draft lesson".into(),
+            operations: vec![LearningCurriculumOperation::AddLesson {
+                module_id,
+                after_lesson_id: None,
+                lesson: LearningCurriculumLesson {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    title: "Draft Lesson".into(),
+                    objective: "Verify revision numbering.".into(),
+                    estimated_minutes: 15,
+                    state: LearningCurriculumLessonState::Outline,
+                    assessment_started: false,
+                    replacement_lesson_id: None,
+                },
+            }],
+        })
+        .await?;
+    let draft_id = preview.draft_revision.unwrap().id;
+
+    // Publish prepared lesson while draft exists -> allocates MAX+1 (r3).
+    let job = repo
+        .start_lesson_job(&StartLearningGenerationJobRequestDto {
+            operation_id: op_id(),
+            program_id: program.summary.id.clone(),
+            expected_revision: program.summary.revision,
+            kind: LearningGenerationJobKind::LessonPreparation,
+            request_json: serde_json::json!({"lessonIds": [m0[0]]}).to_string(),
+            progress_total: 1,
+        })
+        .await?;
+    assert!(jobs(&database).claim(&job.id).await?.is_some());
+    let mut prepared = crate::dto::PreparedLearningLesson {
+        verification: None,
+        blocks: vec![crate::dto::LearningBlockDto::new(
+            crate::dto::LearningBlockKind::Explanation,
+            "Verified teaching fixture".into(),
+            "A persisted explanation.".into(),
+            vec![],
+            vec![],
+        )],
+        questions: vec![],
+        keys: vec![],
+    };
+    prepared.verification = Some(crate::content_verification::tests::attest(
+        &m0[0], &prepared,
+    ));
+    repo.publish_prepared_lessons(
+        &job.id,
+        program.summary.revision,
+        &[(m0[0].clone(), prepared)],
+    )
+    .await?;
+
+    // Accept the older draft (r2), then reset m0[0] -> allocates MAX+1 (r4), no collision.
+    program = LearningRepository::new(database.clone())
+        .get(&program.summary.id)
+        .await?;
+    let accepted = repo
+        .accept_revision(&LearningCurriculumRevisionActionRequestDto {
+            operation_id: op_id(),
+            program_id: program.summary.id.clone(),
+            revision_id: draft_id,
+            expected_revision: program.summary.revision,
+        })
+        .await?;
+    assert_eq!(
+        accepted.accepted_revision.as_ref().unwrap().revision_number,
+        2
+    );
+
+    let reset = repo
+        .reset_lesson_preparation(&ResetLearningLessonPreparationRequestDto {
+            operation_id: op_id(),
+            program_id: program.summary.id.clone(),
+            lesson_ids: vec![m0[0].clone()],
+            expected_revision: accepted.program_revision,
+        })
+        .await?;
+    let after_reset = repo.plan(&program.summary.id).await?;
+    assert_eq!(
+        after_reset
+            .accepted_revision
+            .as_ref()
+            .unwrap()
+            .revision_number,
+        4
+    );
+
+    // Next preview allocates r5, and next publish while draft exists allocates r6.
+    let next_preview = repo
+        .preview(&PreviewLearningCurriculumRevisionRequestDto {
+            operation_id: op_id(),
+            program_id: program.summary.id.clone(),
+            expected_revision: reset.program_revision,
+            reason: "Skip second module lesson".into(),
+            operations: vec![LearningCurriculumOperation::SkipLesson {
+                lesson_id: m1[0].clone(),
+            }],
+        })
+        .await?;
+    assert_eq!(
+        next_preview
+            .draft_revision
+            .as_ref()
+            .unwrap()
+            .revision_number,
+        5
+    );
     Ok(())
 }
 
@@ -2231,38 +2430,6 @@ async fn cancelling_eleven_jobs_concurrently_under_heavy_write_load_succeeds_pro
             Some(serde_json::json!({"step": 1, "lesson": lesson_id}))
         );
     }
-
-    // Also cover batch cancel_jobs on a fresh pending batch in one urgent transaction.
-    let mut batch_ids = Vec::new();
-    for lesson_id in target_lessons.iter().take(3) {
-        let retried = repo
-            .retry_job(&LearningGenerationJobActionRequestDto {
-                operation_id: op_id(),
-                program_id: program.summary.id.clone(),
-                job_id: job_ids[target_lessons
-                    .iter()
-                    .position(|id| id == lesson_id)
-                    .unwrap()]
-                .clone(),
-                expected_revision: program.summary.revision,
-            })
-            .await?;
-        batch_ids.push(retried.id);
-    }
-    let batch_reqs: Vec<_> = batch_ids
-        .iter()
-        .map(|id| LearningGenerationJobActionRequestDto {
-            operation_id: op_id(),
-            program_id: program.summary.id.clone(),
-            job_id: id.clone(),
-            expected_revision: program.summary.revision,
-        })
-        .collect();
-    let batch_cancelled = repo.cancel_jobs(&batch_reqs).await?;
-    assert_eq!(batch_cancelled.len(), 3);
-    assert!(batch_cancelled
-        .iter()
-        .all(|j| j.status == LearningGenerationJobStatus::Cancelled));
     Ok(())
 }
 
@@ -2355,8 +2522,7 @@ async fn prioritize_job_lowers_rank_below_min_and_is_idempotent() -> Result<()> 
 }
 
 #[tokio::test]
-async fn preflight_cancel_rejects_invalid_requests_and_cancel_jobs_skips_terminal_siblings(
-) -> Result<()> {
+async fn preflight_cancel_rejects_invalid_requests_and_accepts_active_job() -> Result<()> {
     use crate::planning::curriculum_repository::CancelPreflight;
     use lattice_core::shared::runtime::jobs::{
         JobContext, JobHandler, JobKindConfig, JobOutcome, JobRuntime, JobStatus, RecoveryPolicy,
@@ -2406,7 +2572,7 @@ async fn preflight_cancel_rejects_invalid_requests_and_cancel_jobs_skips_termina
                 lesson: LearningCurriculumLesson {
                     id: uuid::Uuid::new_v4().to_string(),
                     title: format!("Batch lesson {i}"),
-                    objective: "Test preflight and batch skip".into(),
+                    objective: "Test preflight".into(),
                     estimated_minutes: 10,
                     state: LearningCurriculumLessonState::Outline,
                     assessment_started: false,
@@ -2435,7 +2601,7 @@ async fn preflight_cancel_rejects_invalid_requests_and_cancel_jobs_skips_termina
             .get(&program.summary.id)
             .await?;
     }
-    let lessons: Vec<String> = lesson_ids(&program, 0).into_iter().take(3).collect();
+    let lessons: Vec<String> = lesson_ids(&program, 0).into_iter().take(2).collect();
     let mut job_ids = Vec::new();
     for lesson_id in &lessons {
         let job = repo
@@ -2469,7 +2635,7 @@ async fn preflight_cancel_rejects_invalid_requests_and_cancel_jobs_skips_termina
     for id in &job_ids {
         runtime.submitted(id).await;
     }
-    for _ in 0..3 {
+    for _ in 0..2 {
         started_rx.recv().await.unwrap();
     }
     // Wait until job_ids[1] transitions to Completed concurrently.
@@ -2519,39 +2685,23 @@ async fn preflight_cancel_rejects_invalid_requests_and_cancel_jobs_skips_termina
         })
         .await
         .is_err());
+    let req = LearningGenerationJobActionRequestDto {
+        operation_id: op_id(),
+        program_id: program.summary.id.clone(),
+        job_id: job_ids[0].clone(),
+        expected_revision: program.summary.revision,
+    };
     assert!(matches!(
-        repo.preflight_cancel(&LearningGenerationJobActionRequestDto {
-            operation_id: op_id(),
-            program_id: program.summary.id.clone(),
-            job_id: job_ids[0].clone(),
-            expected_revision: program.summary.revision,
-        })
-        .await?,
+        repo.preflight_cancel(&req).await?,
         CancelPreflight::Proceed
     ));
 
-    // Batch cancel with live active tokens skips the already-Completed sibling
-    // rather than rolling back cancellation of job_ids[0] and job_ids[2].
-    let active_ids = [job_ids[0].clone(), job_ids[2].clone()];
-    runtime.begin_cancel_many(&active_ids);
-    let reqs: Vec<_> = job_ids
-        .iter()
-        .map(|id| LearningGenerationJobActionRequestDto {
-            operation_id: op_id(),
-            program_id: program.summary.id.clone(),
-            job_id: id.clone(),
-            expected_revision: program.summary.revision,
-        })
-        .collect();
-    let results = repo.cancel_jobs(&reqs).await?;
-    runtime.finish_cancel_many(&active_ids).await;
-
-    assert_eq!(results.len(), 3);
-    assert_eq!(results[0].status, LearningGenerationJobStatus::Cancelled);
-    assert_eq!(results[1].status, LearningGenerationJobStatus::Completed);
-    assert_eq!(results[2].status, LearningGenerationJobStatus::Cancelled);
+    runtime.begin_cancel(&job_ids[0]);
+    let cancelled = repo.cancel_job(&req).await?;
+    runtime.finish_cancel(&job_ids[0]).await;
+    assert_eq!(cancelled.status, LearningGenerationJobStatus::Cancelled);
     assert!(matches!(
-        repo.preflight_cancel(&reqs[0]).await?,
+        repo.preflight_cancel(&req).await?,
         CancelPreflight::Replayed(job) if job.status == LearningGenerationJobStatus::Cancelled
     ));
     Ok(())

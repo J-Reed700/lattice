@@ -343,7 +343,20 @@ pub async fn attach_to(
     others: Others<'_>,
     progress: &(dyn Fn(ClaimAttachProgressDto) + Send + Sync),
 ) -> Result<ClaimAttachReportDto> {
-    let report = attach_reporting(deps, request, others, progress).await;
+    let report = attach_reporting(deps, request, others, None, progress).await;
+    progress(ClaimAttachProgressDto::Done);
+    report
+}
+
+/// [`attach_to`] using a pre-built shared `ContentEdits` service.
+pub async fn attach_to_with_edits(
+    deps: &AttachDeps<'_>,
+    request: AttachRequest<'_>,
+    others: Others<'_>,
+    edits: Arc<lattice_core::shared::edits::ContentEdits>,
+    progress: &(dyn Fn(ClaimAttachProgressDto) + Send + Sync),
+) -> Result<ClaimAttachReportDto> {
+    let report = attach_reporting(deps, request, others, Some(edits), progress).await;
     progress(ClaimAttachProgressDto::Done);
     report
 }
@@ -451,6 +464,7 @@ async fn attach_reporting(
     deps: &AttachDeps<'_>,
     request: AttachRequest<'_>,
     others: Others<'_>,
+    edits: Option<Arc<lattice_core::shared::edits::ContentEdits>>,
     progress: &(dyn Fn(ClaimAttachProgressDto) + Send + Sync),
 ) -> Result<ClaimAttachReportDto> {
     let ledger = current_ledger(
@@ -498,7 +512,7 @@ async fn attach_reporting(
     };
     let outcome = check::judge(deps.llm, &statement, &passages).await?;
     let put_back = if entry.taken_out() {
-        Some(put_back_for(deps, request.lesson_id, request.claim_id, &outcome).await?)
+        Some(put_back_for(deps, request.lesson_id, request.claim_id, &outcome, edits).await?)
     } else {
         None
     };
@@ -573,6 +587,7 @@ async fn put_back_for(
     lesson_id: &str,
     claim_id: &ClaimId,
     outcome: &AttachOutcome,
+    edits: Option<Arc<lattice_core::shared::edits::ContentEdits>>,
 ) -> Result<PutBackOutcomeDto> {
     let supported = matches!(
         outcome,
@@ -581,7 +596,10 @@ async fn put_back_for(
     if !supported {
         return Ok(PutBackOutcomeDto::StaysOut);
     }
-    let service = super::service::ClaimReviewService::new(deps.database.clone());
+    let mut service = super::service::ClaimReviewService::new(deps.database.clone());
+    if let Some(edits) = edits {
+        service = service.with_edits(edits);
+    }
     let back = service.put_back_for_source(lesson_id, claim_id).await?;
     Ok(if back.is_some() {
         PutBackOutcomeDto::Back

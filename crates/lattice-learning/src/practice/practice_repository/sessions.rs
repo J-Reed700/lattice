@@ -46,10 +46,9 @@ impl LearningPracticeRepository {
                 "Prepare this lesson before starting a practice attempt.",
             ));
         }
-        let mut source_ids = Vec::<String>::new();
-        for row in sqlx::query("SELECT source_ids_json FROM learning_blocks WHERE lesson_id=? UNION ALL SELECT source_version_ids_json AS source_ids_json FROM learning_assessment_candidates WHERE lesson_id=? AND origin IN ('lesson','migrated') AND review_status<>'dropped'").bind(&req.lesson_id).bind(&req.lesson_id).fetch_all(&mut *tx).await? {
-            let ids:Vec<String>=decode(row.get("source_ids_json"))?; source_ids.extend(ids);
-        }
+        let mut source_ids =
+            crate::assessment_repository::lesson_question_source_ids_in(&mut tx, &req.lesson_id)
+                .await?;
         source_ids.sort();
         source_ids.dedup();
         for version_id in &source_ids {

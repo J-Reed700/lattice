@@ -35,9 +35,17 @@ export function useLessonClaimReview(programId: string, lessonId: string, enable
   });
 }
 
-async function refreshAfterAction(client: QueryClient, programId: string) {
+async function refreshAfterAction(
+  client: QueryClient,
+  programId: string,
+  affected?: readonly string[],
+) {
   registerLearningAffected();
-  await refreshAffected(['learning.claims', 'learning.program'], { feature: 'learning', container: programId }, client);
+  await refreshAffected(
+    affected ?? ['learning.claims', 'learning.program'],
+    { feature: 'learning', container: programId },
+    client,
+  );
 }
 
 export type ResolveClaimVariables = { claimId: string; action: ClaimActionRequestDto; expectedRevision: number };
@@ -55,7 +63,7 @@ export function useResolveLearningClaim(programId: string, lessonId: string) {
     mutationFn: async ({ claimId, action, expectedRevision }) => unwrap(await api.resolveLearningClaim({
       programId, lessonId, claimId, action, expectedRevision, operationId: operationId(),
     })),
-    onSettled: () => refreshAfterAction(client, programId),
+    onSettled: (data) => refreshAfterAction(client, programId, data?.affected),
   });
 }
 
@@ -74,7 +82,7 @@ export function useResolveLearningClaims(programId: string, lessonId: string) {
     mutationFn: async ({ claimIds, action, expectedRevision }) => unwrap(await api.resolveLearningClaims({
       programId, lessonId, claimIds, action, expectedRevision, operationId: operationId(),
     })),
-    onSettled: () => refreshAfterAction(client, programId),
+    onSettled: (data) => refreshAfterAction(client, programId, data?.affected),
   });
 }
 
@@ -91,7 +99,7 @@ export function useRemoveTeachingSentences(programId: string, lessonId: string) 
     mutationFn: async ({ findingKeys, expectedRevision }) => unwrap(await api.removeLearningTeachingSentences({
       programId, lessonId, findingKeys, expectedRevision,
     })),
-    onSettled: () => refreshAfterAction(client, programId),
+    onSettled: (data) => refreshAfterAction(client, programId, data?.affected),
   });
 }
 

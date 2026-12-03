@@ -12,6 +12,9 @@ pub const LESSON_PREPARATION: &str = "learning.lesson_preparation";
 /// The outcome code of a lesson preparation attempt an update ended: it has no saved work to resume.
 pub(crate) const ENDED_BY_UPDATE: &str = "ended_by_update";
 
+/// The outcome code of a lesson preparation attempt reset by the learner.
+pub(crate) const PREPARATION_RESET: &str = "preparation_reset";
+
 /// Lessons of one course prepare side by side: the state they share is set up
 /// under the course's setup lock, and how their model calls share the backend
 /// is the inference scheduler's decision. A running preparation resumes from

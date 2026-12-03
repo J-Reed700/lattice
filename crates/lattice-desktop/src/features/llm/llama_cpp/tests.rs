@@ -946,6 +946,7 @@ async fn response_status_preserves_outages_for_durable_callers() {
             408 | 503 => assert!(matches!(error, AppError::Network(_))),
             429 => assert!(matches!(error, AppError::RateLimitExceeded(_))),
             400 => assert!(matches!(error, AppError::ModelRejected(_))),
+            401 => assert!(matches!(error, AppError::InvalidConfig(_))),
             _ => assert!(matches!(error, AppError::InvalidState(_))),
         }
     }
@@ -1041,7 +1042,7 @@ fn streamed_server_errors_keep_their_failure_category() {
         (429, "rate"),
         (408, "network"),
         (400, "rejected"),
-        (401, "invalid"),
+        (401, "config"),
     ] {
         let mut decoder = streaming::Decoder::for_completion();
         let event = format!(
@@ -1055,6 +1056,7 @@ fn streamed_server_errors_keep_their_failure_category() {
             AppError::RateLimitExceeded(_) => "rate",
             AppError::Network(_) => "network",
             AppError::ModelRejected(_) => "rejected",
+            AppError::InvalidConfig(_) => "config",
             AppError::InvalidState(_) => "invalid",
             _ => panic!("Unexpected category"),
         };
@@ -2472,6 +2474,9 @@ async fn repeated_structured_output_failure_drops_response_format_with_schema_pr
                 content: "Check quality".into(),
             },
         ],
+        sampling: Some(
+            lattice_core::application::ports::llm_port::SamplingOverride::deterministic(),
+        ),
         json_schema: Some(json!({
             "type": "object",
             "properties": {"ok": {"type": "boolean"}},
@@ -2497,8 +2502,119 @@ async fn repeated_structured_output_failure_drops_response_format_with_schema_pr
     assert!(third.get("dry_multiplier").is_none());
     assert!(third.get("frequency_penalty").is_none());
     let system_prompt = third["messages"][0]["content"].as_str().unwrap();
-    assert!(system_prompt.contains("Review the lesson carefully."));
-    assert!(system_prompt.contains("\"required\":[\"ok\"]"));
+    assert_eq!(system_prompt, "Review the lesson carefully.");
+    let user_prompt = third["messages"][1]["content"].as_str().unwrap();
+    assert!(user_prompt.contains("Check quality"));
+    assert!(user_prompt.contains("\"required\":[\"ok\"]"));
+}
+
+#[tokio::test]
+async fn post_hoc_schema_validation_failure_drops_response_format_on_first_retry_even_when_greedy()
+{
+    let error_event = format!(
+        "data: {}\n\n",
+        json!({
+            "error": {
+                "type": "structured_output_failed",
+                "message": "model output failed the JSON Schema at /: property 'ok' is required"
+            }
+        })
+    );
+    let server = sequence_server(vec![
+        ResponseTemplate::new(200).set_body_string(error_event),
+        ResponseTemplate::new(200)
+            .set_body_string(stream_reply(json!({"content": "{\"ok\":true}"}), "stop")),
+    ])
+    .await;
+    let client = LlamaCppLlm::new(&settings(server.uri()), credential()).unwrap();
+    let request = legacy::completion(legacy::Completion {
+        input: vec![
+            CompletionInput::Message {
+                role: "system".into(),
+                content: "Review the lesson carefully.".into(),
+            },
+            CompletionInput::Message {
+                role: "user".into(),
+                content: "Check quality".into(),
+            },
+        ],
+        sampling: Some(
+            lattice_core::application::ports::llm_port::SamplingOverride::deterministic(),
+        ),
+        json_schema: Some(json!({
+            "type": "object",
+            "properties": {"ok": {"type": "boolean"}},
+            "required": ["ok"]
+        })),
+        ..Default::default()
+    });
+    let response = client.complete(&request).await.unwrap();
+    assert_eq!(response.text, "{\"ok\":true}");
+
+    let received = server.received_requests().await.unwrap();
+    assert_eq!(received.len(), 2);
+    let first: Value = serde_json::from_slice(&received[0].body).unwrap();
+    let second: Value = serde_json::from_slice(&received[1].body).unwrap();
+    assert!(first.get("response_format").is_some());
+    assert!(second.get("response_format").is_none());
+    assert_ne!(second.get("cache_prompt"), Some(&json!(false)));
+    assert_eq!(
+        second["messages"][0]["content"],
+        json!("Review the lesson carefully.")
+    );
+    let user_prompt = second["messages"][1]["content"].as_str().unwrap();
+    assert!(user_prompt.contains("Check quality"));
+    assert!(user_prompt.contains("\"required\":[\"ok\"]"));
+}
+
+#[tokio::test]
+async fn non_greedy_structured_output_failure_drops_response_format_on_first_retry() {
+    let error_event = format!(
+        "data: {}\n\n",
+        json!({
+            "error": {
+                "type": "structured_output_failed",
+                "message": "model did not return valid JSON: Expecting value: line 1 column 122"
+            }
+        })
+    );
+    let server = sequence_server(vec![
+        ResponseTemplate::new(200).set_body_string(error_event),
+        ResponseTemplate::new(200)
+            .set_body_string(stream_reply(json!({"content": "{\"ok\":true}"}), "stop")),
+    ])
+    .await;
+    let client = LlamaCppLlm::new(&settings(server.uri()), credential()).unwrap();
+    let request = legacy::completion(legacy::Completion {
+        input: vec![
+            CompletionInput::Message {
+                role: "system".into(),
+                content: "Author a lesson.".into(),
+            },
+            CompletionInput::Message {
+                role: "user".into(),
+                content: "Write module".into(),
+            },
+        ],
+        json_schema: Some(json!({
+            "type": "object",
+            "properties": {"ok": {"type": "boolean"}},
+            "required": ["ok"]
+        })),
+        ..Default::default()
+    });
+    let response = client.complete(&request).await.unwrap();
+    assert_eq!(response.text, "{\"ok\":true}");
+
+    let received = server.received_requests().await.unwrap();
+    assert_eq!(received.len(), 2);
+    let second: Value = serde_json::from_slice(&received[1].body).unwrap();
+    assert!(second.get("response_format").is_none());
+    assert_ne!(second.get("cache_prompt"), Some(&json!(false)));
+    assert!(second["messages"][1]["content"]
+        .as_str()
+        .unwrap()
+        .contains("\"required\":[\"ok\"]"));
 }
 
 #[test]

@@ -15,6 +15,7 @@ import { courseIndexKeys, useCourseIndexStatus } from '@/features/learning/sourc
 import { useLearningSourceVersion, useLearningSourceWorkspace } from '@/features/learning/sources/useLearningSources';
 import { newId } from '@/lib/api';
 import type { LearningSourceLibraryItemDto } from '@/lib/bindings';
+import { utf16ToByte } from '@/shared/edits/offsets';
 
 function sourceName(source: LearningSourceLibraryItemDto) {
   return source.activeVersion?.title ?? source.pendingVersion?.title ?? source.requestedUrl ?? source.versions[0]?.title ?? 'Saved source';
@@ -109,8 +110,8 @@ export function SourceMaintenancePanel({ programId }: { programId: string }) {
   const saveSelector = () => {
     if (!selected || !version.data?.fullText || !selection || selection.start >= selection.end) return;
     const fullText = version.data.fullText;
-    const startByte = new TextEncoder().encode(fullText.slice(0, selection.start)).length;
-    const endByte = new TextEncoder().encode(fullText.slice(0, selection.end)).length;
+    const startByte = utf16ToByte(fullText, selection.start);
+    const endByte = utf16ToByte(fullText, selection.end);
     const payload = { programId, sourceId: selected.id, sourceVersionId: versionId, startByte, endByte };
     const key = JSON.stringify(payload);
     let entry = retry.current.selector;
@@ -125,7 +126,7 @@ export function SourceMaintenancePanel({ programId }: { programId: string }) {
   const activeSources = sources.filter((source) => !source.deletedAt);
   const tombstones = sources.filter((source) => Boolean(source.deletedAt));
 
-  return <section className="mt-5 min-w-0 rounded-2xl border border-border bg-surface p-4 sm:p-6" data-testid="source-maintenance"><header><p className="text-[10px] font-semibold uppercase tracking-[.14em] text-accent">Source continuity</p><h3 className="mt-1 font-serif text-xl text-text-primary">Reconnect quotes and saved versions</h3><p className="mt-2 max-w-3xl text-xs leading-5 text-text-secondary">Find related passages in this program’s stored source versions, preserve exact quote selectors, and restore a version or remove a source with its history retained.</p></header>
+  return <section className="min-w-0 rounded-2xl border border-border-subtle bg-surface p-4 sm:p-6" data-testid="source-maintenance"><header><p className="text-[10px] font-semibold uppercase tracking-[.14em] text-accent">Source continuity</p><h3 className="mt-1 font-serif text-xl text-text-primary">Reconnect quotes and saved versions</h3><p className="mt-2 max-w-3xl text-xs leading-5 text-text-secondary">Find related passages in this program’s stored source versions, preserve exact quote selectors, and restore a version or remove a source with its history retained.</p></header>
     {statusMessage && <p role="status" className="mt-4 rounded-lg bg-emerald-500/10 p-3 text-xs leading-5 text-emerald-800">{statusMessage}</p>}{error && <div role="alert" className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-danger-muted p-3 text-xs text-danger-fg"><span>{error}</span>{reloadRequired ? <button type="button" disabled={workspace.isFetching} onClick={() => { void workspace.refetch(); setLastAction(null); }} className="inline-flex items-center gap-1 underline"><RotateCcw size={12} aria-hidden="true" />Reload source workspace</button> : failed && <button type="button" disabled={selectors.isPending || remove.isPending || restore.isPending} onClick={failed.retry} className="inline-flex items-center gap-1 underline"><RotateCcw size={12} aria-hidden="true" />Try again</button>}</div>}
     <div className="mt-4 grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
       <div className="min-w-0 space-y-4">

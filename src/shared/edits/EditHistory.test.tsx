@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { EditActionName } from '@/lib/bindings';
 import { useToastStore } from '@/stores/toastStore';
 
 import { EditHistory } from './EditHistory';
@@ -83,7 +84,7 @@ const sampleHistory: ContentEditHistory = {
     {
       id: 'edit-4',
       seq: 4,
-      origin: { type: 'action', name: 'unknown_action' },
+      origin: { type: 'action', name: 'unknown_action' as EditActionName },
       target: null,
       changes: [{ path: '/title', before: 'Quillet', after: null }],
       createdAt: 1_700_000_004_000,
@@ -152,6 +153,11 @@ describe('EditHistory', () => {
       expectedRevision: 'rev-4',
       andLater: true,
     });
+    expect(mocks.refreshAffected).toHaveBeenCalledWith(
+      ['lesson-outline'],
+      { feature: 'learning', container: 'lesson-1' },
+      expect.anything(),
+    );
     expect(useToastStore.getState().toasts.some((t) => t.title === 'Undone.')).toBe(true);
 
     fireEvent.click(redoBtn);

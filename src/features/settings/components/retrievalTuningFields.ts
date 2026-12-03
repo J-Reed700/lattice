@@ -1,6 +1,6 @@
 import type { RetrievalTuningSettings as ApiRetrievalTuningSettings } from '@/types/api/settings';
 
-import { clamp } from './searchSettingsOptions';
+import type { NumericSettingSpec } from './SettingControls';
 
 
 /// Only the numeric knobs get a number input. `sufficiencyRetryEnabled` is a
@@ -10,11 +10,10 @@ export type NumericTuningKey = {
   [K in keyof ApiRetrievalTuningSettings]: ApiRetrievalTuningSettings[K] extends number ? K : never;
 }[keyof ApiRetrievalTuningSettings];
 
-export type NumericFieldConfig = {
+export type NumericFieldConfig = NumericSettingSpec & {
   key: NumericTuningKey;
   label: string;
   min: number;
-  max?: number;
   step: number;
 };
 
@@ -98,6 +97,7 @@ const SUFFICIENCY_FIELDS: NumericFieldConfig[] = [
     min: 0,
     max: 1,
     step: 0.01,
+    decimals: 2,
   },
   {
     key: 'sufficiencyMinTermCoverage',
@@ -105,6 +105,7 @@ const SUFFICIENCY_FIELDS: NumericFieldConfig[] = [
     min: 0,
     max: 1,
     step: 0.01,
+    decimals: 2,
   },
 ];
 
@@ -114,12 +115,14 @@ const DOC_SUPPORT_FIELDS: NumericFieldConfig[] = [
     label: 'Doc support multi-hit factor',
     min: 0.01,
     step: 0.01,
+    decimals: 2,
   },
   {
     key: 'docSupportSingleHitRatioFactor',
     label: 'Doc support single-hit factor',
     min: 0.01,
     step: 0.01,
+    decimals: 2,
   },
   {
     key: 'docSupportMultiHitRatioMin',
@@ -127,6 +130,7 @@ const DOC_SUPPORT_FIELDS: NumericFieldConfig[] = [
     min: 0,
     max: 1,
     step: 0.01,
+    decimals: 2,
   },
   {
     key: 'docSupportMultiHitRatioMax',
@@ -134,6 +138,7 @@ const DOC_SUPPORT_FIELDS: NumericFieldConfig[] = [
     min: 0,
     max: 1,
     step: 0.01,
+    decimals: 2,
   },
   {
     key: 'docSupportSingleHitRatioMin',
@@ -141,6 +146,7 @@ const DOC_SUPPORT_FIELDS: NumericFieldConfig[] = [
     min: 0,
     max: 1,
     step: 0.01,
+    decimals: 2,
   },
   {
     key: 'docSupportSingleHitRatioMax',
@@ -148,6 +154,7 @@ const DOC_SUPPORT_FIELDS: NumericFieldConfig[] = [
     min: 0,
     max: 1,
     step: 0.01,
+    decimals: 2,
   },
 ];
 
@@ -159,14 +166,6 @@ export const TUNING_GROUPS: TuningGroup[] = [
   { title: 'Corrective retrieval', fields: SUFFICIENCY_FIELDS },
   { title: 'Document support ratios', fields: DOC_SUPPORT_FIELDS },
 ];
-
-export function normalizeFieldValue(field: NumericFieldConfig, value: number): number {
-  const clamped = clamp(value, field.min, field.max ?? Infinity);
-  if (field.step >= 1) {
-    return Math.round(clamped);
-  }
-  return Number(clamped.toFixed(2));
-}
 
 export function normalizeTuningPairBounds(
   key: NumericTuningKey,

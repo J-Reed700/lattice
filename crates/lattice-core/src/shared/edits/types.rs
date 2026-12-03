@@ -87,6 +87,21 @@ pub enum EditOp {
     Remove { path: String },
 }
 
+/// Known action names recorded on programmatic edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub enum EditActionName {
+    #[serde(rename = "claim.edit")]
+    ClaimEdit,
+    #[serde(rename = "claim.remove")]
+    ClaimRemove,
+    #[serde(rename = "claim.put_back")]
+    ClaimPutBack,
+    #[serde(rename = "claim.restore")]
+    ClaimRestore,
+    #[serde(rename = "claim.remove_sentence")]
+    ClaimRemoveSentence,
+}
+
 /// Where a caller-initiated edit request comes from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -98,7 +113,7 @@ pub enum EditSource {
         model: String,
     },
     Action {
-        name: String,
+        name: EditActionName,
     },
 }
 
@@ -113,7 +128,7 @@ pub enum EditOrigin {
         model: String,
     },
     Action {
-        name: String,
+        name: EditActionName,
     },
     Revert {
         #[serde(rename = "editId")]

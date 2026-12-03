@@ -63,31 +63,6 @@ impl LearningCurriculumRepository {
         Self::commit_job_action(tx, request, JobAction::Cancel).await
     }
 
-    /// Commits multiple cancellations in a single urgent write transaction.
-    ///
-    /// Already-terminal jobs (`Completed`, `Failed`, `Cancelled`) are skipped
-    /// so a concurrent finish does not roll back pauses for active siblings,
-    /// while invalid inputs, missing jobs, or program revision conflicts still
-    /// fail the batch atomically. Callers cancelling jobs tracked by a live
-    /// runtime should pair this with `JobRuntime::begin_cancel_many` and
-    /// `finish_cancel_many` / `abort_cancel_many`.
-    pub async fn cancel_jobs(
-        &self,
-        requests: &[LearningGenerationJobActionRequestDto],
-    ) -> Result<Vec<LearningGenerationJob>> {
-        if requests.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut tx = self.db.urgent().begin_write().await?;
-        let mut jobs = Vec::with_capacity(requests.len());
-        for request in requests {
-            let id = Self::cancel_batch_item_on(&mut tx, request).await?;
-            jobs.push(Self::job_on(&mut tx, &id).await?);
-        }
-        tx.commit().await?;
-        Ok(jobs)
-    }
-
     /// Saves a new attempt that inherits the job's saved work. The caller
     /// dispatches it.
     pub async fn retry_job(
@@ -175,22 +150,6 @@ impl LearningCurriculumRepository {
             content_is_current: scope.content_revision
                 == Some(program.get::<i64, _>("content_revision")),
         })
-    }
-
-    async fn cancel_batch_item_on(
-        tx: &mut WriteTx,
-        request: &LearningGenerationJobActionRequestDto,
-    ) -> Result<String> {
-        let payload = match Self::validate_job_action_on(tx, request, JobAction::Cancel).await? {
-            ValidatedJobAction::Replayed(id) => return Ok(id),
-            ValidatedJobAction::Ready { payload, .. } => payload,
-        };
-        if JobStore::cancel_if_active_in(tx, &request.job_id).await? {
-            Self::action_operation(request, JobAction::Cancel, &payload)
-                .record(tx, &request.job_id)
-                .await?;
-        }
-        Ok(request.job_id.clone())
     }
 
     pub(super) async fn job_action_on(

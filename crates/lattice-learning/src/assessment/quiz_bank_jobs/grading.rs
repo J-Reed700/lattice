@@ -243,17 +243,25 @@ impl QuizGradingWorker {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QuizGradingRequest {
+    program_id: String,
+    form_id: String,
+    #[serde(default)]
+    contest_id: Option<String>,
+}
+
 #[async_trait::async_trait]
 impl JobHandler for QuizGradingWorker {
     async fn run(&self, context: &JobContext) -> Result<JobOutcome> {
-        let job = context.job();
-        let program_id = requested_str(job, "programId")?.to_string();
-        let form_id = requested_str(job, "formId")?.to_string();
-        let contest_id = job
-            .requested
-            .get("contestId")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned);
+        let request: QuizGradingRequest = serde_json::from_value(context.job().requested.clone())
+            .map_err(|_| {
+            AppError::InvalidInput("The quiz grading job request is invalid.".into())
+        })?;
+        let program_id = request.program_id;
+        let form_id = request.form_id;
+        let contest_id = request.contest_id;
         let repo = LearningAssessmentRepository::new(self.database.clone());
         let contest = match &contest_id {
             Some(id) => match repo.contest_input(id).await? {

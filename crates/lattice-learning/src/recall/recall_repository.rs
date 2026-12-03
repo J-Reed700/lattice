@@ -94,7 +94,7 @@ impl LearningRecallRepository {
             .await?;
         for row in rows {
             let card_id: String = row.get("id");
-            let study_format = super::study_repository::parse_card_format(row.get("format"))?;
+            let study_format = StudyCardFormat::parse(row.get("format"))?;
             let format = match study_format {
                 StudyCardFormat::MultipleChoice => LearningRecallCardFormat::MultipleChoice,
                 StudyCardFormat::QuestionAnswer => LearningRecallCardFormat::QuestionAnswer,
@@ -116,29 +116,28 @@ impl LearningRecallRepository {
                 .card_source_versions(&mut tx, program_id, &card_id)
                 .await?;
             let timestamp = now();
-            let prompt_json = json(&content.prompt)?;
-            let answer_json = json(&content)?;
-            sqlx::query("INSERT INTO learning_recall_card_profiles(card_id,program_id,format,prompt_json,answer_json,source_version_ids_json,content_revision,created_at,updated_at) VALUES(?,?,?,?,?,?,1,?,?)")
-                .bind(&card_id)
-                .bind(program_id)
-                .bind(format_name(format))
-                .bind(prompt_json)
-                .bind(answer_json)
-                .bind(json(&source_ids)?)
-                .bind(timestamp)
-                .bind(timestamp)
-                .execute(&mut *tx)
-                .await?;
-            sqlx::query("INSERT INTO learning_recall_card_versions(card_id,revision,format,prompt_json,answer_json,source_version_ids_json,change_reason,created_at) VALUES(?,1,?,?,?,?,?,?)")
-                .bind(&card_id)
-                .bind(format_name(format))
-                .bind(json(&content.prompt)?)
-                .bind(json(&content)?)
-                .bind(json(&source_ids)?)
-                .bind("Accepted into the program's recall deck")
-                .bind(timestamp)
-                .execute(&mut *tx)
-                .await?;
+            card_text::NewCardProfile {
+                card_id: &card_id,
+                program_id,
+                format,
+                content: &content,
+                source_version_ids: &source_ids,
+                revision: 1,
+                at: timestamp,
+            }
+            .insert_in(&mut tx)
+            .await?;
+            card_text::CardVersion {
+                card_id: &card_id,
+                revision: 1,
+                format,
+                content: &content,
+                source_version_ids: &source_ids,
+                change_reason: "Accepted into the program's recall deck",
+                at: timestamp,
+            }
+            .insert_in(&mut tx)
+            .await?;
         }
         tx.commit().await.map_err(AppError::from)
     }

@@ -11,7 +11,7 @@ fn stream_rejects_oversized_single_event_without_newline_above_output_budget() {
     let mut decoder = streaming::Decoder::with_budget(budget);
     let oversized = vec![b'x'; budget.max_event_bytes + 1];
     let error = decoder.push(&oversized).unwrap_err();
-    assert!(matches!(error, AppError::Network(_)), "{error:?}");
+    assert!(matches!(error, AppError::AnswerOverBudget(_)), "{error:?}");
     assert!(error.to_string().contains("output budget"), "{error}");
 }
 
@@ -30,7 +30,7 @@ fn stream_rejects_total_bytes_exceeding_output_budget() {
         }
     }
     let error = rejected.expect("stream exceeding byte budget must fail");
-    assert!(matches!(error, AppError::InvalidState(_)), "{error:?}");
+    assert!(matches!(error, AppError::AnswerOverBudget(_)), "{error:?}");
     assert!(error.to_string().contains("output budget"), "{error}");
 }
 
@@ -70,8 +70,8 @@ fn stream_enforces_token_event_budget_while_allowing_within_budget_and_progress_
     let error = over_decoder
         .push(format!("data: {fifth}\n\n").as_bytes())
         .unwrap_err();
-    assert!(matches!(error, AppError::InvalidState(_)), "{error:?}");
-    assert!(error.to_string().contains("token events"), "{error}");
+    assert!(matches!(error, AppError::AnswerOverBudget(_)), "{error:?}");
+    assert!(error.to_string().contains("token event"), "{error}");
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn tool_calls_beyond_output_budget_are_rejected_in_stream_and_whole_response() {
         .push(format!("data: {fifth}\n\n").as_bytes())
         .unwrap_err();
     assert!(
-        matches!(stream_err, AppError::InvalidState(_)),
+        matches!(stream_err, AppError::AnswerOverBudget(_)),
         "{stream_err:?}"
     );
     assert!(
@@ -140,7 +140,7 @@ fn tool_calls_beyond_output_budget_are_rejected_in_stream_and_whole_response() {
     )
     .unwrap_err();
     assert!(
-        matches!(whole_err, AppError::InvalidState(_)),
+        matches!(whole_err, AppError::AnswerOverBudget(_)),
         "{whole_err:?}"
     );
     assert!(
@@ -180,6 +180,6 @@ async fn test_connection_rejects_oversized_non_streamed_completion_response() {
     let error = LlamaCppLlm::test_connection(&connection, None)
         .await
         .unwrap_err();
-    assert!(matches!(error, AppError::InvalidState(_)), "{error:?}");
+    assert!(matches!(error, AppError::AnswerOverBudget(_)), "{error:?}");
     assert!(error.to_string().contains("output budget"), "{error}");
 }

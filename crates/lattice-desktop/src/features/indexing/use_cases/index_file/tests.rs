@@ -881,8 +881,8 @@ async fn prepare_for_indexing_refuses_when_estimated_footprint_exceeds_available
 
     let err = refused_use_case.execute(request.clone()).await.unwrap_err();
     assert!(
-        matches!(&err, AppError::ServiceNotAvailable(msg) if msg.contains("Insufficient available memory")),
-        "expected ServiceNotAvailable, got {err:?}"
+        matches!(&err, AppError::InsufficientMemory(msg) if msg.contains("Insufficient available memory")),
+        "expected InsufficientMemory, got {err:?}"
     );
     assert_eq!(count(&pool, "documents").await, 0);
 

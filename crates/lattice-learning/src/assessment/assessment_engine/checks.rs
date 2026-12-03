@@ -75,7 +75,7 @@ pub fn cloze_blanks(prompt: &str) -> Vec<usize> {
     found
 }
 
-fn comparable(option: &str) -> String {
+pub(crate) fn comparable(option: &str) -> String {
     let composed: String = option
         .nfc()
         .map(|c| match c {
@@ -469,22 +469,51 @@ pub(crate) fn authored_content_faults_for(
             );
         }
     }
-    let option_count = candidate.options.len().max(candidate.left.len());
-    let subject_text: Vec<&str> = std::iter::once(candidate.prompt.as_str())
-        .chain(candidate.options.iter().map(String::as_str))
-        .chain(candidate.left.iter().map(String::as_str))
-        .chain((!quote.trim().is_empty()).then_some(quote))
-        .collect();
-    if std::iter::once(candidate.explanation.as_str())
-        .chain(candidate.distractor_rationales.iter().map(String::as_str))
-        .any(|text| option_position_reference_in(text, option_count, &subject_text))
-    {
-        faults.push(
-            "Names an answer choice by letter, number, or position instead of stating what it says (options are shuffled)."
-                .into(),
-        );
+    if let Some(fault) = option_position_fault(candidate, quote) {
+        faults.push(fault);
     }
     faults
+}
+
+const OPTION_POSITION_FAULT: &str =
+    "Names an answer choice by letter, number, or position instead of stating what it says (options are shuffled).";
+
+/// Check whether any feedback text (`explanation`, `distractor_rationales`, etc.)
+/// names one of the item's options by letter, number, or position without that
+/// phrase appearing in the item's own subject text (`prompt`, `options`, `left`, `quote`).
+pub(crate) fn option_position_fault_parts<'a>(
+    prompt: &str,
+    options: &[String],
+    left: &[String],
+    quote: &str,
+    feedback: impl IntoIterator<Item = &'a str>,
+) -> Option<&'static str> {
+    let option_count = options.len().max(left.len());
+    let subject_text: Vec<&str> = std::iter::once(prompt)
+        .chain(options.iter().map(String::as_str))
+        .chain(left.iter().map(String::as_str))
+        .chain((!quote.trim().is_empty()).then_some(quote))
+        .collect();
+    feedback
+        .into_iter()
+        .any(|text| option_position_reference_in(text, option_count, &subject_text))
+        .then_some(OPTION_POSITION_FAULT)
+}
+
+/// Canonical option-position guard for any [`LearningAssessmentCandidate`].
+pub(crate) fn option_position_fault(
+    candidate: &LearningAssessmentCandidate,
+    quote: &str,
+) -> Option<String> {
+    option_position_fault_parts(
+        &candidate.prompt,
+        &candidate.options,
+        &candidate.left,
+        quote,
+        std::iter::once(candidate.explanation.as_str())
+            .chain(candidate.distractor_rationales.iter().map(String::as_str)),
+    )
+    .map(str::to_owned)
 }
 
 mod text;

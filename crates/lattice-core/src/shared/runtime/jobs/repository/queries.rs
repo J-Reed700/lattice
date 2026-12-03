@@ -1,5 +1,5 @@
 use super::super::{JobRecord, JobStatus};
-use super::{not_found, now, parse, JobStore, STOPPED_THE_APP, SUMMARY_COLUMNS};
+use super::{full_columns, not_found, now, parse, summary_columns, JobStore, STOPPED_THE_APP};
 use crate::shared::error::{AppError, Result};
 use crate::shared::persistence::Page;
 use sqlx::SqliteConnection;
@@ -21,7 +21,8 @@ impl JobStore {
     }
 
     pub async fn find_in(connection: &mut SqliteConnection, id: &str) -> Result<Option<JobRecord>> {
-        sqlx::query("SELECT * FROM jobs WHERE id=?")
+        let sql = format!("SELECT {} FROM jobs WHERE id=?", full_columns());
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(id)
             .fetch_optional(connection)
             .await?
@@ -35,7 +36,7 @@ impl JobStore {
         connection: &mut SqliteConnection,
         id: &str,
     ) -> Result<Option<JobRecord>> {
-        let sql = format!("SELECT {SUMMARY_COLUMNS} FROM jobs WHERE id=?");
+        let sql = format!("SELECT {} FROM jobs WHERE id=?", summary_columns());
         sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(id)
             .fetch_optional(connection)
@@ -58,16 +59,18 @@ impl JobStore {
         kind: &str,
         subject_id: &str,
     ) -> Result<Vec<JobRecord>> {
-        sqlx::query(
-            "SELECT * FROM jobs WHERE kind=? AND subject_id=? ORDER BY created_at DESC,rowid DESC",
-        )
-        .bind(kind)
-        .bind(subject_id)
-        .fetch_all(connection)
-        .await?
-        .iter()
-        .map(parse)
-        .collect()
+        let sql = format!(
+            "SELECT {} FROM jobs WHERE kind=? AND subject_id=? ORDER BY created_at DESC,rowid DESC",
+            full_columns()
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(kind)
+            .bind(subject_id)
+            .fetch_all(connection)
+            .await?
+            .iter()
+            .map(parse)
+            .collect()
     }
 
     /// A subject's jobs of one kind without `staged_result_json`, newest first.
@@ -77,7 +80,8 @@ impl JobStore {
         subject_id: &str,
     ) -> Result<Vec<JobRecord>> {
         let sql = format!(
-            "SELECT {SUMMARY_COLUMNS} FROM jobs WHERE kind=? AND subject_id=? ORDER BY created_at DESC,rowid DESC"
+            "SELECT {} FROM jobs WHERE kind=? AND subject_id=? ORDER BY created_at DESC,rowid DESC",
+            summary_columns()
         );
         sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(kind)
@@ -93,7 +97,8 @@ impl JobStore {
     pub async fn live(&self, kind: &str) -> Result<Vec<JobRecord>> {
         let mut read = self.db.begin_read().await?;
         let sql = format!(
-            "SELECT {SUMMARY_COLUMNS} FROM jobs WHERE kind=? AND status IN (?,?) ORDER BY created_at,rowid"
+            "SELECT {} FROM jobs WHERE kind=? AND status IN (?,?) ORDER BY created_at,rowid",
+            summary_columns()
         );
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(kind)
@@ -112,7 +117,8 @@ impl JobStore {
             serde_json::to_string(kinds).map_err(|e| AppError::Serialization(e.to_string()))?;
         let mut read = self.db.begin_read().await?;
         let sql = format!(
-            "SELECT {SUMMARY_COLUMNS} FROM jobs WHERE kind IN (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM jobs retry WHERE retry.retry_of_job_id=jobs.id) ORDER BY created_at DESC,rowid DESC LIMIT ? OFFSET ?"
+            "SELECT {} FROM jobs WHERE kind IN (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM jobs retry WHERE retry.retry_of_job_id=jobs.id) ORDER BY created_at DESC,rowid DESC LIMIT ? OFFSET ?",
+            summary_columns()
         );
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(kinds)
@@ -130,7 +136,8 @@ impl JobStore {
     pub async fn due(&self, kind: &str) -> Result<Vec<JobRecord>> {
         let mut read = self.db.begin_read().await?;
         let sql = format!(
-            "SELECT {SUMMARY_COLUMNS} FROM jobs WHERE kind=? AND status=? AND (retry_not_before IS NULL OR retry_not_before<=?) ORDER BY coalesce(rank,9223372036854775807),created_at,rowid"
+            "SELECT {} FROM jobs WHERE kind=? AND status=? AND (retry_not_before IS NULL OR retry_not_before<=?) ORDER BY coalesce(rank,9223372036854775807),created_at,rowid",
+            summary_columns()
         );
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(kind)

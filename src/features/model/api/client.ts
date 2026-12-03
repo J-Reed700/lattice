@@ -71,6 +71,13 @@ export const modelApi = {
     apiCall('warm_up_learning_model'),
 
   /**
+   * Offload every idle loaded instance of a local model from memory.
+   * Returns whether any loaded instance was unloaded; fails if in use.
+   */
+  unloadLocalModel: async (modelId: string): Promise<ApiResult<boolean>> =>
+    apiCall('unload_local_model', { modelId }),
+
+  /**
    * The models loaded right now, who holds each, and which fell back to the
    * CPU. Diagnostics, and the "on CPU" state of a model outside a turn.
    */

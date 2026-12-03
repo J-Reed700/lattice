@@ -1,40 +1,10 @@
-import type { AnchorDto } from '@/lib/bindings';
+import type { QuoteDto } from '@/lib/bindings';
+import { utf16Span, type Utf16Span } from '@/shared/edits/offsets';
 
 /** A range of UTF-16 code units of a string. */
-export interface TextSpan {
-  start: number;
-  end: number;
-}
+export type TextSpan = Utf16Span;
 
-/** The UTF-8 length of one code point. */
-function utf8Length(codePoint: number): number {
-  if (codePoint < 0x80) return 1;
-  if (codePoint < 0x800) return 2;
-  if (codePoint < 0x10000) return 3;
-  return 4;
-}
-
-/**
- * The UTF-16 range of `text` that holds bytes `[startByte, endByte)` of its UTF-8 form.
- * None when either byte falls inside a character or past the end.
- */
-export function utf16Span(text: string, startByte: number, endByte: number): TextSpan | null {
-  if (!Number.isInteger(startByte) || !Number.isInteger(endByte) || startByte < 0 || endByte < startByte) {
-    return null;
-  }
-  let start: number | null = startByte === 0 ? 0 : null;
-  let end: number | null = endByte === 0 ? 0 : null;
-  let byte = 0;
-  let unit = 0;
-  for (const char of text) {
-    if (byte >= endByte) break;
-    byte += utf8Length(char.codePointAt(0) ?? 0);
-    unit += char.length;
-    if (byte === startByte) start = unit;
-    if (byte === endByte) end = unit;
-  }
-  return start !== null && end !== null ? { start, end } : null;
-}
+export { utf16Span };
 
 /** The copy of `exact` in `text` whose start is nearest `expected`, or the first when there is no expectation. */
 function nearestCopy(text: string, exact: string, expected: number | null): TextSpan | null {
@@ -58,11 +28,11 @@ function nearestCopy(text: string, exact: string, expected: number | null): Text
  */
 export function placeAnchors(
   text: string,
-  anchors: readonly AnchorDto[],
+  anchors: readonly QuoteDto[],
   base = 0,
-): { ranges: TextSpan[]; missing: AnchorDto[] } {
+): { ranges: TextSpan[]; missing: QuoteDto[] } {
   const placed: TextSpan[] = [];
-  const missing: AnchorDto[] = [];
+  const missing: QuoteDto[] = [];
   for (const anchor of anchors) {
     let found: TextSpan | null = null;
     let expected: number | null = null;

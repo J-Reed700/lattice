@@ -3,7 +3,7 @@
 
 use super::prose::prose_without_fences;
 use crate::dto::LearningSourceDto;
-use lattice_core::shared::text::sentences;
+use lattice_core::shared::text::{contains_word, sentences, WordCase};
 
 #[cfg(test)]
 #[path = "company_framing_tests.rs"]
@@ -293,7 +293,7 @@ pub(crate) fn company_framing_fault_entries(
         let normalized = normalize_for_matching(sentence);
         for company in companies {
             let needle = company.to_ascii_lowercase();
-            if !contains_whole_phrase(&normalized, &needle) {
+            if !contains_word(&normalized, needle.trim(), WordCase::IgnoreCase) {
                 continue;
             }
             if sentence_attributes_company(&normalized, &needle) {
@@ -307,34 +307,6 @@ pub(crate) fn company_framing_fault_entries(
         }
     }
     faults
-}
-
-/// True when `text` contains `phrase` at ASCII alphanumeric word boundaries.
-pub(crate) fn contains_whole_phrase(haystack: &str, phrase: &str) -> bool {
-    let lower_haystack = haystack.to_ascii_lowercase();
-    let lower_phrase = phrase.trim().to_ascii_lowercase();
-    if lower_phrase.is_empty() {
-        return false;
-    }
-    let bytes = lower_haystack.as_bytes();
-    let mut from = 0;
-    while let Some(rel) = lower_haystack
-        .get(from..)
-        .and_then(|s| s.find(&lower_phrase))
-    {
-        let start = from + rel;
-        let end = start + lower_phrase.len();
-        let left_ok = start
-            .checked_sub(1)
-            .and_then(|idx| bytes.get(idx))
-            .is_none_or(|b| !b.is_ascii_alphanumeric());
-        let right_ok = bytes.get(end).is_none_or(|b| !b.is_ascii_alphanumeric());
-        if left_ok && right_ok {
-            return true;
-        }
-        from = start + 1;
-    }
-    false
 }
 
 fn normalize_for_matching(text: &str) -> String {
@@ -532,11 +504,12 @@ fn is_company_grounded(company: &str, sources: &[LearningSourceDto]) -> bool {
     let compact = company.to_ascii_lowercase().replace([' ', '-'], "");
     let hyphenated = company.to_ascii_lowercase().replace(' ', "-");
     sources.iter().any(|source| {
-        contains_whole_phrase(&source.title, company)
+        contains_word(&source.title, company.trim(), WordCase::IgnoreCase)
             || source.url.as_deref().is_some_and(|url| {
                 let lower_url = url.to_ascii_lowercase();
-                contains_whole_phrase(&lower_url, company)
-                    || (!hyphenated.is_empty() && contains_whole_phrase(&lower_url, &hyphenated))
+                contains_word(&lower_url, company.trim(), WordCase::IgnoreCase)
+                    || (!hyphenated.is_empty()
+                        && contains_word(&lower_url, hyphenated.trim(), WordCase::IgnoreCase))
                     || (!compact.is_empty() && lower_url.contains(&format!("{compact}.")))
             })
     })
@@ -544,7 +517,7 @@ fn is_company_grounded(company: &str, sources: &[LearningSourceDto]) -> bool {
 
 fn sentence_attributes_company(normalized: &str, company_lower: &str) -> bool {
     let possessive = format!("{company_lower}'s");
-    if contains_whole_phrase(normalized, &possessive) {
+    if contains_word(normalized, possessive.trim(), WordCase::IgnoreCase) {
         return true;
     }
 

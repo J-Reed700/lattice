@@ -498,12 +498,11 @@ pub(super) async fn mend_section(
         &crate::model_call::answer_options(),
     )
     .await?;
-    let list = if block { "blocks" } else { "questions" };
-    let validator = schema
-        .pointer(&format!("/properties/{list}/items"))
-        .cloned()
-        .unwrap_or_else(|| json!({"type":"object"}));
-    let validator = jsonschema::JSONSchema::compile(&validator).ok();
+    let section_part = if block {
+        super::super::repair::SectionPart::Block
+    } else {
+        super::super::repair::SectionPart::Question
+    };
     let material = base.material();
     let mut rows = Rows::of_part(&material, &part);
     let held = Held { wording };
@@ -527,11 +526,10 @@ pub(super) async fn mend_section(
         if before == after {
             continue;
         }
-        let valid = validator
-            .as_ref()
-            .is_some_and(|validator| validator.is_valid(after))
-            && before.get("kind") == after.get("kind");
-        if !valid {
+        if let Some(reason) =
+            super::super::repair::section_unfit(schema, section_part, before, after)
+        {
+            tracing::warn!(unit, %reason, "Flow repair rejected by section schema check");
             continue;
         }
         if crate::generation::reads_as_part(before, block)

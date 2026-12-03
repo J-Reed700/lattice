@@ -22,7 +22,7 @@ export function NavigationTabs<T extends string>({ label, value, options, onValu
   actions?: ReactNode;
   className?: string;
 }) {
-  return <Tabs value={value} onValueChange={(next) => onValueChange(next as T)} activationMode="manual" className={cn('ui-navigation-tabs', `ui-navigation-tabs--${appearance}`, className)}>
+  return <Tabs variant={appearance === 'underline' ? 'underline' : 'pill'} value={value} onValueChange={(next) => onValueChange(next as T)} activationMode="manual" className={cn('ui-navigation-tabs', `ui-navigation-tabs--${appearance}`, className)}>
     <TabsList aria-label={label} className="ui-navigation-tablist">
       {options.map((option) => <TabsTrigger key={option.id} id={idPrefix ? `${idPrefix}-${option.id}` : undefined} value={option.id} aria-controls={panelId} disabled={disabled} className="ui-navigation-tab" onMouseDown={(event) => { if (event.button === 0 && !event.ctrlKey && option.id === value) onReselect?.(option.id); }} onKeyDown={(event) => { if ((event.key === 'Enter' || event.key === ' ') && option.id === value) onReselect?.(option.id); }}>{option.label}{option.badge != null && <span className="ui-navigation-badge">{option.badge}</span>}</TabsTrigger>)}
     </TabsList>

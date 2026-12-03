@@ -204,33 +204,91 @@ impl LearningCurriculumRepository {
                 "A program needs at least one module before its plan can be edited.".into(),
             ));
         }
-        let revision = LearningCurriculumRevision {
-            id: uuid::Uuid::new_v4().to_string(),
+        let mut revision = LearningCurriculumRevision {
+            id: String::new(),
             program_id: program_id.into(),
             revision_number: 1,
             parent_revision_id: None,
-            reason: "Initial accepted curriculum snapshot".into(),
+            reason: String::new(),
             modules,
-            created_at: now(),
+            created_at: 0,
         };
-        curriculum::validate_curriculum(&revision)?;
-        let json = encode(&revision)?;
-        let digest = sha256_hex(&json);
-        let required = revision
-            .modules
-            .iter()
-            .flat_map(|m| &m.lessons)
-            .filter(|l| {
-                !matches!(
-                    l.state,
-                    LearningCurriculumLessonState::Skipped
-                        | LearningCurriculumLessonState::Replaced
-                        | LearningCurriculumLessonState::Challenged
-                )
-            })
-            .count() as i64;
-        sqlx::query("INSERT INTO learning_curriculum_revisions(id,program_id,revision,predecessor_id,status,reason,snapshot_json,snapshot_sha256,required_lesson_count,resume_lesson_id,created_at,accepted_at) VALUES(?,?,1,NULL,'accepted',?,?,?,?,?,?,?)")
-            .bind(&revision.id).bind(program_id).bind(&revision.reason).bind(json).bind(digest).bind(required).bind(current).bind(revision.created_at).bind(revision.created_at).execute(&mut **conn).await?;
+        Self::publish_accepted(
+            conn,
+            program_id,
+            None,
+            &mut revision,
+            "Initial accepted curriculum snapshot",
+            current.as_deref(),
+            now(),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub(super) async fn next_curriculum_revision_number(
+        conn: &mut sqlx::SqliteConnection,
+        program_id: &str,
+    ) -> Result<u32> {
+        let max_revision: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(revision), 0) FROM learning_curriculum_revisions WHERE program_id=?",
+        )
+        .bind(program_id)
+        .fetch_one(conn)
+        .await?;
+        u32::try_from(max_revision.saturating_add(1))
+            .map_err(|_| AppError::InvalidState("Curriculum revision overflow.".into()))
+    }
+
+    /// Supersedes `predecessor_id` (if any), allocates `MAX(revision) + 1`,
+    /// recomputes `required_lesson_count` from [`curriculum::required_count`],
+    /// and inserts `snapshot` as the new `'accepted'` curriculum revision.
+    pub(super) async fn publish_accepted(
+        tx: &mut WriteTx,
+        program_id: &str,
+        predecessor_id: Option<&str>,
+        snapshot: &mut LearningCurriculumRevision,
+        reason: &str,
+        resume_lesson_id: Option<&str>,
+        at: i64,
+    ) -> Result<()> {
+        let next_revision = Self::next_curriculum_revision_number(tx, program_id).await?;
+        snapshot.id = uuid::Uuid::new_v4().to_string();
+        snapshot.revision_number = next_revision;
+        snapshot.parent_revision_id = predecessor_id.map(str::to_owned);
+        snapshot.reason = reason.to_owned();
+        snapshot.created_at = at;
+        curriculum::validate_curriculum(snapshot)?;
+        let snapshot_json = encode(snapshot)?;
+        let snapshot_hash = sha256_hex(&snapshot_json);
+        let required = curriculum::required_count(&snapshot.modules) as i64;
+        if let Some(predecessor) = predecessor_id {
+            sqlx::query(
+                "UPDATE learning_curriculum_revisions SET status='superseded' WHERE id=? AND status='accepted'",
+            )
+            .bind(predecessor)
+            .execute(&mut **tx)
+            .await?;
+        }
+        sqlx::query(
+            "INSERT INTO learning_curriculum_revisions(\
+             id,program_id,revision,predecessor_id,status,reason,snapshot_json,snapshot_sha256,\
+             required_lesson_count,resume_lesson_id,created_at,accepted_at\
+             ) VALUES(?,?,?,?,'accepted',?,?,?,?,?,?,?)",
+        )
+        .bind(&snapshot.id)
+        .bind(program_id)
+        .bind(i64::from(next_revision))
+        .bind(predecessor_id)
+        .bind(&snapshot.reason)
+        .bind(snapshot_json)
+        .bind(snapshot_hash)
+        .bind(required)
+        .bind(resume_lesson_id)
+        .bind(at)
+        .bind(at)
+        .execute(&mut **tx)
+        .await?;
         Ok(())
     }
 
@@ -313,21 +371,25 @@ impl LearningCurriculumRepository {
                         .as_deref()
                         .and_then(|s| decode::<LearningCurriculumChange>(s).ok())
                     {
-                        return value;
+                        return Ok(value);
                     }
                     use crate::curriculum::LearningCurriculumChangeKind as K;
-                    let kind = match r.get::<String, _>("operation").as_str() {
+                    let op = r.get::<String, _>("operation");
+                    let kind = match op.as_str() {
                         "add" => K::Added,
-                        "edit" => K::Edited,
                         "move" => K::Moved,
                         "skip" => K::Skipped,
                         "replace" => K::Replaced,
                         "challenge" => K::Challenged,
-                        _ => K::Edited,
+                        other => {
+                            return Err(AppError::Database(format!(
+                                "Invalid stored curriculum change operation: {other}"
+                            )));
+                        }
                     };
                     let from_module_id: Option<String> = r.get("before_json");
                     let to_module_id: Option<String> = r.get("after_json");
-                    LearningCurriculumChange {
+                    Ok(LearningCurriculumChange {
                         kind,
                         lesson_id: r.get::<Option<String>, _>("lesson_id").unwrap_or_default(),
                         from_module_id,
@@ -335,9 +397,9 @@ impl LearningCurriculumRepository {
                         before: None,
                         after: None,
                         description: r.get("explanation"),
-                    }
+                    })
                 })
-                .collect();
+                .collect::<Result<Vec<_>>>()?;
             (
                 Some(revision),
                 changes,
@@ -404,7 +466,7 @@ impl LearningCurriculumRepository {
             ));
         }
         let (accepted_id, base) = self.accepted_tx(&mut tx, &request.program_id).await?;
-        let result = curriculum::apply_curriculum_revision(
+        let mut result = curriculum::apply_curriculum_revision(
             &base,
             None,
             crate::curriculum::LearningCurriculumRevisionRequest {
@@ -415,8 +477,6 @@ impl LearningCurriculumRepository {
                 operations: request.operations.clone(),
             },
         )?;
-        let json = encode(&result.revision)?;
-        let digest = sha256_hex(&json);
         let existing_draft: Option<String> = sqlx::query_scalar(
             "SELECT id FROM learning_curriculum_revisions WHERE program_id=? AND status='draft'",
         )
@@ -429,6 +489,11 @@ impl LearningCurriculumRepository {
                 .execute(&mut *tx)
                 .await?;
         }
+        result.revision.revision_number =
+            Self::next_curriculum_revision_number(&mut tx, &request.program_id).await?;
+        curriculum::validate_curriculum(&result.revision)?;
+        let json = encode(&result.revision)?;
+        let digest = sha256_hex(&json);
         let required = result.required_lesson_count_after as i64;
         let cursor: Option<String> =
             sqlx::query_scalar("SELECT current_lesson_id FROM learning_programs WHERE id=?")
@@ -452,7 +517,6 @@ impl LearningCurriculumRepository {
         for (ordinal, change) in result.changes.iter().enumerate() {
             let op = match change.kind {
                 crate::curriculum::LearningCurriculumChangeKind::Added => "add",
-                crate::curriculum::LearningCurriculumChangeKind::Edited => "edit",
                 crate::curriculum::LearningCurriculumChangeKind::Moved => "move",
                 crate::curriculum::LearningCurriculumChangeKind::Skipped => "skip",
                 crate::curriculum::LearningCurriculumChangeKind::Replaced => "replace",

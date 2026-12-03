@@ -1,7 +1,13 @@
 //! The order a quiz's bank is written in: a plan of steps, and a runner that hands the steps out one at a time.
+use crate::assessment::item_review::RepeatKey;
 use crate::assessment_engine::LearningBlueprintRequirement;
 use crate::assessment_generation::{Authored, AuthoringNeed, BankPass};
-use std::collections::VecDeque;
+use lattice_core::shared::text::same_text;
+use std::collections::{HashMap, VecDeque};
+
+const MIN_PASSAGES_TO_ROTATE: usize = 3;
+const MAX_QUOTES_PER_PASSAGE: usize = 2;
+const MIN_UNSATURATED_PASSAGES: usize = 2;
 
 /// The steps that write a quiz's bank, in order: the first form's worth of every requirement, then the rest of
 /// every requirement's bank target. `held[i]` is how many items the bank holds that `requirements[i]` can take.
@@ -39,8 +45,10 @@ fn pass_steps(
 /// A bank written need by need, in order.
 pub(crate) struct BankWriting {
     queue: VecDeque<AuthoringNeed>,
+    /// Typed repeat keys already held in the bank per outcome ID.
+    initial_held: HashMap<String, Vec<RepeatKey>>,
     /// Every question written so far, with the outcomes it counts for.
-    written: Vec<(Vec<String>, String)>,
+    written: Vec<(Vec<String>, RepeatKey)>,
     /// Kept source quotes so subsequent steps rotate onto fresher blocks.
     written_quotes: Vec<(Vec<String>, String)>,
     /// Requirements whose first form came back short.
@@ -48,13 +56,43 @@ pub(crate) struct BankWriting {
 }
 
 impl BankWriting {
+    #[cfg(test)]
     pub(crate) fn new(needs: Vec<AuthoringNeed>) -> Self {
+        Self::with_held(needs, HashMap::new())
+    }
+
+    pub(crate) fn with_held(
+        needs: Vec<AuthoringNeed>,
+        initial_held: HashMap<String, Vec<RepeatKey>>,
+    ) -> Self {
         Self {
             queue: needs.into(),
+            initial_held,
             written: Vec::new(),
             written_quotes: Vec::new(),
             short: Vec::new(),
         }
+    }
+
+    /// Typed repeat keys known for `need`'s outcome (held bank items plus
+    /// items already authored in earlier steps of this run).
+    pub(crate) fn held_keys_for(&self, need: &AuthoringNeed) -> Vec<RepeatKey> {
+        let mut keys = self
+            .initial_held
+            .get(&need.requirement.outcome_id)
+            .cloned()
+            .unwrap_or_else(|| {
+                need.existing_prompts
+                    .iter()
+                    .map(RepeatKey::from_prompt)
+                    .collect()
+            });
+        for (outcomes, key) in &self.written {
+            if outcomes.contains(&need.requirement.outcome_id) {
+                keys.push(key.clone());
+            }
+        }
+        keys
     }
 
     /// The next need to write. Its existing prompts also hold every prompt written before it for its outcome
@@ -66,9 +104,9 @@ impl BankWriting {
             if need.pass == BankPass::Retakes && self.short.contains(&need.requirement) {
                 continue;
             }
-            for (outcomes, prompt) in &self.written {
+            for (outcomes, key) in &self.written {
                 if outcomes.contains(&need.requirement.outcome_id) {
-                    need.existing_prompts.push(prompt.clone());
+                    need.existing_prompts.push(key.describe());
                 }
             }
             let outcome_quotes: Vec<&str> = self
@@ -77,19 +115,22 @@ impl BankWriting {
                 .filter(|(outcomes, _)| outcomes.contains(&need.requirement.outcome_id))
                 .map(|(_, quote)| quote.as_str())
                 .collect();
-            if !outcome_quotes.is_empty() && need.material.len() >= 3 {
+            if !outcome_quotes.is_empty() && need.material.len() >= MIN_PASSAGES_TO_ROTATE {
                 let counts: Vec<usize> = need
                     .material
                     .iter()
                     .map(|passage| passage_quote_count(&passage.text, &outcome_quotes))
                     .collect();
-                let unsaturated = counts.iter().filter(|&&c| c < 2).count();
-                if unsaturated >= 2 {
+                let unsaturated = counts
+                    .iter()
+                    .filter(|&&c| c < MAX_QUOTES_PER_PASSAGE)
+                    .count();
+                if unsaturated >= MIN_UNSATURATED_PASSAGES {
                     let filtered = need
                         .material
                         .iter()
                         .zip(&counts)
-                        .filter(|&(_, &c)| c < 2)
+                        .filter(|&(_, &c)| c < MAX_QUOTES_PER_PASSAGE)
                         .map(|(passage, _)| passage.clone())
                         .collect();
                     need.material = filtered;
@@ -109,10 +150,10 @@ impl BankWriting {
                 crate::assessment_engine::LearningAssessmentCandidate::from(item.candidate.clone());
             self.written.push((
                 item.candidate.outcome_ids.clone(),
-                crate::assessment::item_review::item_repeat_descriptor(&candidate),
+                RepeatKey::of(&candidate),
             ));
             let trimmed = item.source_quote.trim();
-            if trimmed.len() >= 30 {
+            if same_text::long_enough_quote(trimmed) {
                 self.written_quotes
                     .push((item.candidate.outcome_ids.clone(), trimmed.to_owned()));
             }
@@ -120,18 +161,10 @@ impl BankWriting {
     }
 }
 
-fn normalize_quote_ws(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 fn passage_quote_count(passage_text: &str, outcome_quotes: &[&str]) -> usize {
-    let norm_passage = normalize_quote_ws(passage_text);
     outcome_quotes
         .iter()
-        .filter(|quote| {
-            let norm_quote = normalize_quote_ws(quote);
-            norm_quote.len() >= 30 && norm_passage.contains(&norm_quote)
-        })
+        .filter(|quote| same_text::quotation(passage_text, quote).is_some())
         .count()
 }
 

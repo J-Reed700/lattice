@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
+import {
+  normalizeChunkExcerpt,
+  normalizeSource,
+  parseSources,
+} from '@/shared/conversations/sourceMetadata';
 import type { ConversationMessage } from '@/types/conversation';
 
 import {
@@ -12,10 +17,7 @@ import {
   mergeImages,
   mergeStep,
   messageImages,
-  normalizeChunkExcerpt,
-  normalizeSource,
   parseImages,
-  parseSources,
   parseTurnRecord,
   parseVerification,
 } from './messageMetadata';

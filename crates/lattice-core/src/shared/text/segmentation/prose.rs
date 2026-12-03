@@ -108,11 +108,22 @@ fn flowed_strength(text: &str, layout: &Layout, at: usize) -> Strength {
     }
 }
 
-/// Whether `line` is a Markdown heading: one to six `#` and a space.
-fn is_heading(line: &str) -> bool {
+/// The ATX heading level (`1..=6`) when `line` starts with 1 to 6 `#` followed
+/// by a space or tab; `None` otherwise.
+pub fn heading_level(line: &str) -> Option<usize> {
     let line = line.trim_start();
     let hashes = line.bytes().take_while(|&b| b == b'#').count();
-    (1..=6).contains(&hashes) && line.as_bytes().get(hashes) == Some(&b' ')
+    ((1..=6).contains(&hashes)
+        && line
+            .as_bytes()
+            .get(hashes)
+            .is_some_and(|&b| b == b' ' || b == b'\t'))
+    .then_some(hashes)
+}
+
+/// Whether `line` is a Markdown ATX heading: one to six `#` and a space or tab.
+pub fn is_heading(line: &str) -> bool {
+    heading_level(line).is_some()
 }
 
 /// Whether `line` opens a list item: a bullet or an ordered marker, and whitespace after it.
@@ -134,13 +145,24 @@ pub fn item_marker_end(line: &str) -> Option<usize> {
 }
 
 /// Whether `line` is a rule: three or more of one of `-`, `*`, `_` or `=`, with spaces between them.
-fn is_rule(line: &str) -> bool {
+pub fn is_rule(line: &str) -> bool {
     let mut marks = line.chars().filter(|c| !c.is_whitespace());
     let Some(first) = marks.next().filter(|c| matches!(c, '-' | '*' | '_' | '=')) else {
         return false;
     };
     let rest = marks.collect::<Vec<_>>();
     rest.len() >= 2 && rest.iter().all(|&c| c == first)
+}
+
+/// Whether `line` opens a Markdown block (list item, ATX heading, rule,
+/// fenced code block, blockquote, or table row).
+pub fn opens_block(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    item_marker_end(line).is_some()
+        || is_heading(line)
+        || is_rule(line)
+        || super::fences::opens_fence(line)
+        || trimmed.starts_with(['>', '|'])
 }
 
 /// What a text's lines hold that limits where it may be cut.
@@ -252,10 +274,7 @@ impl Layout {
 
     /// Whether a Markdown heading line starts at `at`, outside code.
     fn opens_section(&self, text: &str, at: usize) -> bool {
-        let heading = text.get(at..).is_some_and(|rest| {
-            let hashes = rest.bytes().take_while(|&b| b == b'#').count();
-            (1..=6).contains(&hashes) && rest.as_bytes().get(hashes) == Some(&b' ')
-        });
+        let heading = text.get(at..).is_some_and(is_heading);
         heading && text.get(..at).is_some_and(|head| head.ends_with('\n')) && !self.in_code(at)
     }
 }

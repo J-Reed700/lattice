@@ -164,34 +164,6 @@ fn best_source_index(claim: &str, sources: &[StoredSource]) -> Option<usize> {
         .map(|(index, _)| index)
 }
 
-fn normalize_study_sources(sources: &mut [StudySourceDto]) {
-    use lattice_core::application::contracts::replies::{RelationDto, SupportDto};
-    let mut used = std::collections::HashSet::new();
-    for source in sources.iter() {
-        if source.citation_id > 0 {
-            used.insert(source.citation_id);
-        }
-    }
-    let mut next = 1u32;
-    for source in sources.iter_mut() {
-        if source.citation_id == 0 {
-            while used.contains(&next) {
-                next += 1;
-            }
-            source.citation_id = next;
-            used.insert(next);
-            next += 1;
-        }
-        if source.support.anchors.is_empty() {
-            if !source.excerpt.trim().is_empty() {
-                source.support = SupportDto::cites([source.excerpt.as_str()]);
-            } else {
-                source.support.relation = RelationDto::Cites;
-            }
-        }
-    }
-}
-
 fn study_source(source: &StoredSource) -> StudySourceDto {
     let excerpt = source
         .excerpt
@@ -204,32 +176,32 @@ fn study_source(source: &StoredSource) -> StudySourceDto {
                 .map(|item| item.excerpt.as_str())
         })
         .unwrap_or(&source.content);
-    StudySourceDto {
-        chunk_id: source.chunk_id.clone(),
-        document_id: source.document_id.clone(),
-        file_name: source.file_name.clone(),
-        file_path: source.file_path.clone(),
-        excerpt: excerpt.to_owned(),
-        url: None,
-        citation_id: source.citation_id.unwrap_or(0),
-        support: lattice_core::application::contracts::replies::SupportDto::cites([excerpt]),
-    }
+    let mut dto = StudySourceDto::cited(
+        source.chunk_id.clone(),
+        source.document_id.clone(),
+        source.file_name.clone(),
+        source.file_path.clone(),
+        excerpt.to_owned(),
+        None,
+        None,
+    );
+    dto.citation_id = source.citation_id.unwrap_or(0);
+    dto
 }
 
 fn card(row: &SqliteRow) -> Result<StudyCardDto> {
     let stored: StoredSources = serde_json::from_str(row.get("source_json")).map_err(json)?;
-    let mut citations = match stored {
+    let citations = match stored {
         StoredSources::One(source) => vec![source],
         StoredSources::Many(sources) => sources,
     };
-    normalize_study_sources(&mut citations);
     let source = citations
         .first()
         .cloned()
         .ok_or_else(|| AppError::InvalidState("A study card has no source citation".into()))?;
     Ok(StudyCardDto {
         id: row.get("id"),
-        format: parse_card_format(row.get("format"))?,
+        format: StudyCardFormat::parse(row.get("format"))?,
         deck_id: row.get("deck_id"),
         question: row.get("question"),
         answer: row.get("answer"),
@@ -244,23 +216,6 @@ fn card(row: &SqliteRow) -> Result<StudyCardDto> {
         review_count: row.get("review_count"),
         lapses: row.get("lapses"),
     })
-}
-
-pub(super) fn parse_card_format(value: &str) -> Result<StudyCardFormat> {
-    match value {
-        "multiple_choice" => Ok(StudyCardFormat::MultipleChoice),
-        "question_answer" => Ok(StudyCardFormat::QuestionAnswer),
-        _ => Err(AppError::InvalidState(
-            "A study card has an unsupported format".into(),
-        )),
-    }
-}
-
-fn format_name(format: StudyCardFormat) -> &'static str {
-    match format {
-        StudyCardFormat::MultipleChoice => "multiple_choice",
-        StudyCardFormat::QuestionAnswer => "question_answer",
-    }
 }
 
 fn rating_name(rating: StudyRating) -> &'static str {
@@ -404,7 +359,7 @@ async fn insert_card(tx: &mut WriteTx, deck_id: &str, card: &StudyCardDto) -> Re
         .bind(serde_json::to_string(citations).map_err(json)?)
         .bind(&card.topic)
         .bind(card.due_at)
-        .bind(format_name(card.format))
+        .bind(card.format.as_str())
         .execute(&mut **tx)
         .await?;
     Ok(())
@@ -584,7 +539,7 @@ impl StudyRepository {
                     .filter(|source| seen_sources.insert(source.chunk_id.clone()))
                     .map(study_source)
                     .collect::<Vec<_>>();
-                normalize_study_sources(&mut citations);
+                StudySourceDto::number_all(&mut citations);
                 if !citations.is_empty() {
                     claims.push(VerifiedConversationClaim {
                         answer: claim.to_owned(),

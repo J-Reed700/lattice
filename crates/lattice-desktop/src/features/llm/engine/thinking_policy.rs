@@ -26,6 +26,7 @@ pub fn thinking_policy_for_info(
 /// The thinking policy a local model file needs. Laguna XS 2.1 repeats one
 /// special token until the output limit when its template's thinking is off,
 /// so it thinks on every request.
+#[cfg(test)]
 pub fn thinking_policy_for(model_path: &Path) -> ThinkingPolicy {
     let info = gguf_metadata::read_model_info(model_path);
     thinking_policy_for_info(model_path, info.as_ref())

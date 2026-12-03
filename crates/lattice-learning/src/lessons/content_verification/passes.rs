@@ -139,11 +139,12 @@ pub(super) async fn extract(
         }
         filtered
     };
-    let executions: Vec<_> = execution::observe(runtimes, &observed_candidate)
-        .await?
-        .into_iter()
-        .filter(|run| run.unit.is_none_or(|unit| !removed.contains(unit)))
-        .collect();
+    let executions: Vec<_> =
+        execution::observe_cached(runtimes, &observed_candidate, &checks.executions)
+            .await?
+            .into_iter()
+            .filter(|run| run.unit.is_none_or(|unit| !removed.contains(unit)))
+            .collect();
     if executions
         .iter()
         .any(|observation| observation.unavailable())

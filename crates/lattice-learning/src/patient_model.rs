@@ -37,9 +37,13 @@ impl WaitObserver for OutlineProgress {
     }
 }
 
-/// Run `attempt` until it succeeds or fails with a non-transient error,
-/// waiting `backoff` between transient failures. `attempt` receives the
-/// number of retries so far.
+/// Maximum number of retries after transient errors before giving up rather
+/// than spinning indefinitely.
+pub(crate) const MAX_TRANSIENT_RETRIES: usize = 12;
+
+/// Run `attempt` until it succeeds, fails with a non-transient error, or
+/// exhausts [`MAX_TRANSIENT_RETRIES`], waiting `backoff` between transient
+/// failures. `attempt` receives the number of retries so far.
 pub async fn patiently<T, F, Fut>(
     observer: &dyn WaitObserver,
     backoff: Backoff,
@@ -52,7 +56,9 @@ where
     let mut retries = 0usize;
     loop {
         match attempt(retries).await {
-            Err(error) if ErrorClass::of(&error).is_temporary() => {
+            Err(error)
+                if ErrorClass::of(&error).is_temporary() && retries < MAX_TRANSIENT_RETRIES =>
+            {
                 let delay = backoff.delay(u32::try_from(retries).unwrap_or(u32::MAX));
                 tracing::warn!(%error, retries, delay_seconds = delay.as_secs(), "The model server is temporarily unavailable; waiting to retry");
                 let until = tokio::time::Instant::now() + delay;
@@ -66,6 +72,11 @@ where
                     tokio::time::sleep(left.min(Duration::from_secs(1))).await;
                 }
                 retries += 1;
+            }
+            Err(error) if ErrorClass::of(&error).is_temporary() => {
+                tracing::warn!(%error, retries, "Stopping retries after reaching transient attempt cap");
+                observer.answered();
+                return Err(error);
             }
             result => {
                 observer.answered();

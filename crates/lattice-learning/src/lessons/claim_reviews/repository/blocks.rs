@@ -1,14 +1,21 @@
 //! A lesson's sections and its stored verification report.
 
-use lattice_core::shared::error::AppError;
-use std::collections::HashMap;
-
-use lattice_core::shared::error::Result;
+use lattice_core::domain::learning::claim_review::LessonReviewState;
+use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::{Database, WriteTx};
 use sqlx::{Row, SqliteConnection};
+use std::collections::HashMap;
 
 fn ordinal(unit: usize) -> i64 {
     i64::try_from(unit).unwrap_or(i64::MAX)
+}
+
+pub(crate) fn parse_review_state(raw: Option<String>) -> Result<Option<LessonReviewState>> {
+    raw.map(|state| {
+        LessonReviewState::from_column(&state)
+            .ok_or_else(|| AppError::Database(format!("Unknown lesson review state {state}")))
+    })
+    .transpose()
 }
 
 /// A lesson block joined with its course and any statement review state.
@@ -17,7 +24,7 @@ pub(crate) struct SectionRow {
     pub kind: String,
     pub title: String,
     pub body: String,
-    pub review_state: Option<String>,
+    pub review_state: Option<LessonReviewState>,
 }
 
 pub(crate) async fn section_row(
@@ -39,13 +46,16 @@ pub(crate) async fn section_row(
     .bind(unit_ordinal)
     .fetch_optional(&mut *connection)
     .await?;
-    Ok(row.map(|row| SectionRow {
-        program_id: row.get("program_id"),
-        kind: row.get("kind"),
-        title: row.get("title"),
-        body: row.get("body"),
-        review_state: row.get("review_state"),
-    }))
+    row.map(|row| {
+        Ok(SectionRow {
+            program_id: row.get("program_id"),
+            kind: row.get("kind"),
+            title: row.get("title"),
+            body: row.get("body"),
+            review_state: parse_review_state(row.get("review_state"))?,
+        })
+    })
+    .transpose()
 }
 
 pub(crate) async fn section_count(

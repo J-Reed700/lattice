@@ -7,27 +7,19 @@ use crate::infrastructure::extraction::markup::decode_text_bytes;
 use std::path::Path;
 
 /// Extract content from source, config and other text files as written.
-pub async fn extract_code_file(
-    path: &Path,
-    mime_type: &str,
-    max_file_size: Option<u64>,
-) -> Result<ExtractedContent> {
-    let text = read_text(path, max_file_size).await?;
+pub async fn extract_code_file(path: &Path, mime_type: &str) -> Result<ExtractedContent> {
+    let text = read_text(path).await?;
     Ok(content_of(text, mime_type))
 }
 
 /// Extract the visible text of an HTML file.
-pub async fn extract_html_file(
-    path: &Path,
-    mime_type: &str,
-    max_file_size: Option<u64>,
-) -> Result<ExtractedContent> {
-    let text = read_text(path, max_file_size).await?;
+pub async fn extract_html_file(path: &Path, mime_type: &str) -> Result<ExtractedContent> {
+    let text = read_text(path).await?;
     Ok(content_of(html_to_text(&text), mime_type))
 }
 
-async fn read_text(path: &Path, max_file_size: Option<u64>) -> Result<String> {
-    super::check_file_size(path, max_file_size).await?;
+async fn read_text(path: &Path) -> Result<String> {
+    super::check_file_readable(path).await?;
 
     let bytes = tokio::fs::read(path).await.map_err(|e| IndexingError::Io {
         message: e.to_string(),
@@ -70,7 +62,7 @@ mod tests {
         let path = temp_file.path().with_extension("rs");
         std::fs::copy(temp_file.path(), &path).unwrap();
 
-        let result = extract_code_file(&path, "text/x-rust", None).await;
+        let result = extract_code_file(&path, "text/x-rust").await;
 
         assert!(result.is_ok());
         let content = result.unwrap();
@@ -93,7 +85,7 @@ mod tests {
         let path = temp_file.path().with_extension("html");
         std::fs::copy(temp_file.path(), &path).unwrap();
 
-        let result = extract_html_file(&path, "text/html", None).await;
+        let result = extract_html_file(&path, "text/html").await;
 
         assert!(result.is_ok());
         let content = result.unwrap();
@@ -112,7 +104,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("page.html");
         std::fs::write(&path, b"<p>caf\xE9</p>").unwrap();
-        let content = extract_html_file(&path, "text/html", None).await.unwrap();
+        let content = extract_html_file(&path, "text/html").await.unwrap();
         assert_eq!(content.text, "caf\u{e9}");
     }
 }

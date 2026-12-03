@@ -157,7 +157,7 @@ async fn audit_fails_fast_when_one_section_errors_instead_of_draining_slow_sibli
     };
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        audit(&FailFastModel, &content, &inventory, None),
+        audit(&FailFastModel, &content, &inventory),
     )
     .await
     .expect("audit must fail fast instead of draining a stalled sibling");

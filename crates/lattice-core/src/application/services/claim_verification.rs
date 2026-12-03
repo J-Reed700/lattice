@@ -55,9 +55,10 @@ pub use bridge::{
     SentenceAt, ShownPassage, BRIDGE_SYSTEM,
 };
 pub use classes::{
-    ClassJudgment, Consistency, ConsistencyInput, ConsistencyOutcome, ConsistencyVerdict,
-    Knowledge, KnowledgeInput, KnowledgeOutcome, KnowledgeSample, KnowledgeVerdict,
-    CONSISTENCY_POLICY, CONSISTENCY_SYSTEM, KNOWLEDGE_CASE, KNOWLEDGE_POLICY, KNOWLEDGE_SYSTEM,
+    consistency_basis, knowledge_basis, ClassJudgment, Consistency, ConsistencyInput,
+    ConsistencyOutcome, ConsistencyVerdict, Knowledge, KnowledgeInput, KnowledgeOutcome,
+    KnowledgeSample, KnowledgeStopRule, KnowledgeVerdict, CONSISTENCY_POLICY, CONSISTENCY_SYSTEM,
+    KNOWLEDGE_CASE, KNOWLEDGE_POLICY, KNOWLEDGE_SYSTEM, KNOWLEDGE_VETO_POLICY,
 };
 use reading::{
     final_verdict, labeled_value, located_quote, normalize_reasoned_fields, read_reasoned,

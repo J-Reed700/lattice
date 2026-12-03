@@ -1,0 +1,13 @@
+{
+  "title": "Exponential backoff with cap and jitter in Python",
+  "goal": "Implement bounded exponential backoff with cap and deterministic/seeded jitter in Python for retrying transient HTTP 429 and 503 responses safely. Keep the lesson focused tightly on the supplied specification.",
+  "priorKnowledge": "Basic Python functions and loops.",
+  "objective": "Compute bounded exponential backoff delays in Python with min(cap, base * 2**attempt), apply full jitter, and verify behavior with runnable Python examples.",
+  "sources": [
+    {
+      "title": "Transient Retry Backoff and Jitter Specification",
+      "url": null,
+      "text": "Transient Retry Backoff Specification. Only transient failures such as HTTP 429 (Too Many Requests) and HTTP 503 (Service Unavailable) should be retried; permanent client errors such as HTTP 400 (Bad Request) should fail immediately without retrying.\n\nExponential backoff increases the wait between retry attempts by multiplying a base delay by a power of two. With zero-based retry attempt index `attempt` (0, 1, 2, ...), base delay `base`, and maximum cap `cap`, the capped exponential ceiling is:\n\n    ceiling = min(cap, base * (2 ** attempt))\n\nBecause synchronized clients retrying at identical timestamps create thundering herds on a recovering service, full jitter replaces the fixed ceiling with a randomized delay drawn uniformly from the closed interval `[0, ceiling]` (or `[0, ceiling)` using floating-point uniform sampling in Python's `random` module).\n\nWhen a server returns an explicit `Retry-After` delay header measured in seconds, the caller should wait at least `min(cap, retry_after)` rather than undercutting the server's requested cooldown.\n\nIn Python, keeping the pseudo-random number generator (`random.Random(seed)`) or delay function deterministic in tests allows unit tests to verify both the upper bound `delay <= cap` and retry progression across attempts."
+    }
+  ]
+}

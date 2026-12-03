@@ -51,7 +51,8 @@ pub use active_models::{
 };
 use external_models::sync_external_model_directories;
 pub use warm_up::{
-    warm_up_active_chat_model_impl, warm_up_active_utility_model_impl, warm_up_learning_model_impl,
+    unload_local_model_impl, warm_up_active_chat_model_impl, warm_up_active_utility_model_impl,
+    warm_up_learning_model_impl,
 };
 
 /// Response for get_models_with_metadata command

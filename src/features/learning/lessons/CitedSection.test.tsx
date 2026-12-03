@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CitedSection } from '@/features/learning/lessons/CitedSection';
 import { fromLearningEvidencePassage } from '@/features/reading/model/sourceAdapter';
 import { useReaderStore } from '@/features/reading/stores/readerStore';
-import type { AnchorDto, LearningCitationDto, LearningClaimEvidenceDto, LearningLessonEvidenceDto, RelationDto } from '@/lib/bindings';
+import type { LearningCitationDto, LearningClaimEvidenceDto, LearningLessonEvidenceDto, QuoteDto, Relation } from '@/lib/bindings';
 import { cites, said } from '@/tests/replyFixtures';
 import type { ReplyPiece } from '@/utils/replyPieces';
 
@@ -42,9 +42,9 @@ const report = (overrides: Partial<LearningLessonEvidenceDto> = {}): LearningLes
   ...overrides,
 });
 
-const anchor = (exact: string): AnchorDto => ({ exact, span: { start: 0, end: exact.length } });
+const anchor = (exact: string): QuoteDto => ({ exact, span: { start: 0, end: exact.length } });
 /** A chip as the backend sends one that says how its sentence uses the source. */
-const citesAs = (number: number, relation: RelationDto, anchors: AnchorDto[] = []): ReplyPiece => {
+const citesAs = (number: number, relation: Relation, anchors: QuoteDto[] = []): ReplyPiece => {
   const piece = cites(number);
   if (piece.type !== 'reference') throw new Error('a reference piece was expected');
   return { ...piece, reference: { ...piece.reference, support: { relation, anchors } } };

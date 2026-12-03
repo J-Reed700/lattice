@@ -73,6 +73,16 @@ pub enum ClaimActionKind {
     Undo,
 }
 
+impl ClaimActionKind {
+    /// Whether this action writes published lesson section text.
+    pub fn writes_section_text(self) -> bool {
+        matches!(
+            self,
+            Self::Edit | Self::Remove | Self::PutBack | Self::RestoreOriginal
+        )
+    }
+}
+
 /// An event the claim's state does not allow; nothing was appended.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LedgerError {
@@ -813,15 +823,7 @@ impl ClaimLedgerEntry {
         at: i64,
         event: &ClaimEvent,
     ) -> Result<(), LedgerError> {
-        let kind = match action {
-            UserAction::Confirm { .. } => ClaimActionKind::Confirm,
-            UserAction::Unconfirm => ClaimActionKind::Unconfirm,
-            UserAction::Edit { .. } => ClaimActionKind::Edit,
-            UserAction::Remove => ClaimActionKind::Remove,
-            UserAction::ResearchWithHint { .. } => ClaimActionKind::ResearchWithHint,
-            UserAction::PutBack { .. } => ClaimActionKind::PutBack,
-            UserAction::RestoreOriginal { .. } => ClaimActionKind::RestoreOriginal,
-        };
+        let kind = action.action_kind();
         if !self.allows(kind) {
             return Err(self.refuse(event));
         }

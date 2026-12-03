@@ -746,7 +746,7 @@ async fn each_content_refusal_gives_its_text_and_writes_nothing() -> Result<()> 
                     path: "/choices/1".into(),
                 },
             ],
-            "Choices (/choices) needs at least 2.",
+            "Choices needs at least 2.",
         ),
         (
             vec![replace("/choices/1/text", "  ")],
@@ -762,7 +762,7 @@ async fn each_content_refusal_gives_its_text_and_writes_nothing() -> Result<()> 
         ),
         (
             (4..9).map(add_choice).collect(),
-            "Choices (/choices) can have at most 8.",
+            "Choices can have at most 8.",
         ),
     ];
 

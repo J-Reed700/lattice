@@ -1,5 +1,6 @@
 import { type InputHTMLAttributes, forwardRef, useState, useEffect, useId } from 'react';
 
+import { FieldError, FieldFooter, FieldLabel } from '@/components/ui/field/FieldMessage';
 import { cn } from '@/lib/utils';
 
 /**
@@ -94,18 +95,10 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
     };
 
     const showRightContent = Boolean(rightIcon || isLoading || (showClearButton && charCount > 0));
-    const showFooter = Boolean((helperText && !error) || (showCharCount && maxLength));
 
     return (
       <div className="w-full">
-        {label && (
-          <label
-            htmlFor={inputId}
-            className="mb-1.5 block text-xs font-medium text-text-secondary"
-          >
-            {label}
-          </label>
-        )}
+        {label && <FieldLabel htmlFor={inputId}>{label}</FieldLabel>}
 
         <div className="relative">
           {leftIcon && (
@@ -188,54 +181,16 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
           )}
         </div>
 
-        {error && (
-          <p
-            id={errorId}
-            className="mt-1.5 flex items-start gap-1 text-xs text-danger-fg"
-            role="alert"
-          >
-            <svg
-              className="mt-0.5 h-3.5 w-3.5 shrink-0"
-              fill="currentColor"
-              viewBox="0 0 20 20"
-              aria-hidden="true"
-            >
-              <path
-                fillRule="evenodd"
-                d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z"
-                clipRule="evenodd"
-              />
-            </svg>
-            <span>{error}</span>
-          </p>
-        )}
+        {error && <FieldError id={errorId}>{error}</FieldError>}
 
-        {showFooter && (
-          <div className="mt-1.5 flex items-center justify-between gap-2">
-            {helperText && !error && (
-              <p
-                id={helperId}
-                className="text-xs text-text-secondary"
-              >
-                {helperText}
-              </p>
-            )}
-            {showCharCount && maxLength && (
-              <p
-                className={cn(
-                  'ml-auto text-xs tabular-nums',
-                  charCount >= maxLength
-                    ? 'text-[hsl(var(--danger-fg))]'
-                    : charCount > maxLength * 0.9
-                      ? 'text-[hsl(var(--warning-fg))]'
-                      : 'text-[hsl(var(--text-secondary))]',
-                )}
-              >
-                {charCount} / {maxLength}
-              </p>
-            )}
-          </div>
-        )}
+        <FieldFooter
+          helperText={helperText}
+          helperId={helperId}
+          error={error}
+          showCharCount={showCharCount}
+          maxLength={maxLength}
+          charCount={charCount}
+        />
       </div>
     );
   }

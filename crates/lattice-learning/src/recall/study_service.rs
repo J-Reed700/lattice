@@ -78,18 +78,15 @@ pub async fn passages(
                     continue;
                 }
             }
-            sources.push(StudySourceDto {
-                chunk_id: chunk.id.clone(),
-                document_id: id.clone(),
-                file_name: document.title.clone(),
-                file_path: document.file_path.clone(),
-                excerpt: chunk.text.clone(),
-                url: None,
-                citation_id: (sources.len() + 1) as u32,
-                support: lattice_core::application::contracts::replies::SupportDto::cites([chunk
-                    .text
-                    .as_str()]),
-            });
+            sources.push(StudySourceDto::cited(
+                chunk.id.clone(),
+                id.clone(),
+                document.title.clone(),
+                document.file_path.clone(),
+                chunk.text.clone(),
+                None,
+                None,
+            ));
         }
     }
     if sources.is_empty() {
@@ -97,6 +94,7 @@ pub async fn passages(
             "No passages matched that focus in the selected documents. Try a broader topic.".into(),
         ));
     }
+    StudySourceDto::number_all(&mut sources);
     Ok(sources)
 }
 

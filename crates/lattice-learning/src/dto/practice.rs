@@ -87,6 +87,69 @@ pub struct LearningPracticeCriterionDto {
     pub max_points: i64,
 }
 
+/// Canonical citation number and quote-support state computed via `same_text`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cited {
+    pub number: u32,
+    pub support: lattice_core::application::contracts::replies::SupportDto,
+}
+
+impl Cited {
+    /// Construct an unnumbered citation (`number = 0`) whose `support` is
+    /// derived from `quote` against optional `full_text` using `same_text`.
+    pub fn new(full_text: Option<&str>, quote: &str) -> Self {
+        Self {
+            number: 0,
+            support: lattice_core::application::contracts::replies::SupportDto::verify_quote(
+                full_text, quote,
+            ),
+        }
+    }
+}
+
+/// Assign sequential 1-based citation numbers to citable entries whose current
+/// number is `0`, avoiding collisions with already-assigned positive numbers.
+/// Return `None` from `current_number` to skip entries without a citation.
+pub fn number_citations<T>(
+    items: &mut [T],
+    mut current_number: impl FnMut(&T) -> Option<u32>,
+    mut set_number: impl FnMut(&mut T, u32),
+) {
+    let mut used = std::collections::HashSet::new();
+    for item in items.iter() {
+        if let Some(number) = current_number(item) {
+            if number > 0 {
+                used.insert(number);
+            }
+        }
+    }
+    let mut next = 1u32;
+    for item in items.iter_mut() {
+        if matches!(current_number(item), Some(0)) {
+            while used.contains(&next) {
+                next += 1;
+            }
+            set_number(item, next);
+            used.insert(next);
+            next += 1;
+        }
+    }
+}
+
+/// Assign missing 1-based citation numbers via [`number_citations`] and
+/// recompute `support` for every entry via `set_support`.
+pub fn hydrate_citations<T>(
+    items: &mut [T],
+    current_number: impl FnMut(&T) -> Option<u32>,
+    set_number: impl FnMut(&mut T, u32),
+    mut set_support: impl FnMut(&mut T),
+) {
+    number_citations(items, current_number, set_number);
+    for item in items.iter_mut() {
+        set_support(item);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LearningPracticeCitationDto {
@@ -100,22 +163,42 @@ pub struct LearningPracticeCitationDto {
 }
 
 impl LearningPracticeCitationDto {
-    /// Assign sequential citation numbers when missing and check every quote
-    /// against its saved version text with `same_text`.
+    /// Construct an unnumbered citation (`number = 0`) with `support` derived
+    /// via [`Cited::new`].
+    pub(crate) fn new(
+        source_id: impl Into<String>,
+        version_id: impl Into<String>,
+        quote: impl Into<String>,
+    ) -> Self {
+        let quote = quote.into();
+        let cited = Cited::new(None, &quote);
+        Self {
+            source_id: source_id.into(),
+            version_id: version_id.into(),
+            quote,
+            number: cited.number,
+            support: cited.support,
+        }
+    }
+
+    /// Assign sequential citation numbers when missing and recompute every
+    /// quote's `support` against its current version text with `same_text`.
     pub(crate) fn hydrate_list(
         citations: &mut [Self],
         version_texts: &std::collections::HashMap<String, String>,
     ) {
-        use lattice_core::application::contracts::replies::SupportDto;
-        for (index, citation) in citations.iter_mut().enumerate() {
-            if citation.number == 0 {
-                citation.number = (index + 1) as u32;
-            }
-            citation.support = SupportDto::verify_quote(
-                version_texts.get(&citation.version_id).map(String::as_str),
-                &citation.quote,
-            );
-        }
+        hydrate_citations(
+            citations,
+            |citation| Some(citation.number),
+            |citation, number| citation.number = number,
+            |citation| {
+                citation.support = Cited::new(
+                    version_texts.get(&citation.version_id).map(String::as_str),
+                    &citation.quote,
+                )
+                .support;
+            },
+        );
     }
 }
 

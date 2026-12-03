@@ -34,26 +34,28 @@ fn check_leaf(
     }
 }
 
-fn check_list(
-    path: &str,
-    label: &str,
-    item_label: &str,
-    min_items: u32,
-    max_items: Option<u32>,
-    item_specs: &[FieldSpec],
-    members: &[Value],
-    problems: &mut Vec<FieldProblem>,
-) {
-    if members.len() < usize::try_from(min_items).unwrap_or(usize::MAX) {
+fn check_list(spec: &FieldSpec, members: &[Value], problems: &mut Vec<FieldProblem>) {
+    let FieldSpec::List {
+        path,
+        label,
+        item_label,
+        min_items,
+        max_items,
+        item: item_specs,
+    } = spec
+    else {
+        return;
+    };
+    if members.len() < usize::try_from(*min_items).unwrap_or(usize::MAX) {
         problems.push(FieldProblem {
-            path: Some(path.to_owned()),
+            path: Some(path.clone()),
             message: format!("{label} needs at least {min_items}."),
         });
     }
     if let Some(max) = max_items {
-        if members.len() > usize::try_from(max).unwrap_or(usize::MAX) {
+        if members.len() > usize::try_from(*max).unwrap_or(usize::MAX) {
             problems.push(FieldProblem {
-                path: Some(path.to_owned()),
+                path: Some(path.clone()),
                 message: format!("{label} can have at most {max}."),
             });
         }
@@ -77,7 +79,7 @@ fn check_list(
             .count();
         if marked > 1 {
             problems.push(FieldProblem {
-                path: Some(path.to_owned()),
+                path: Some(path.clone()),
                 message: format!("Mark only one {item_label} as \"{flag_label}\"."),
             });
         }
@@ -106,25 +108,9 @@ pub(crate) fn form_problems(form: &[FieldSpec], document: &Value) -> Vec<FieldPr
             continue;
         };
         match spec {
-            FieldSpec::List {
-                label,
-                item_label,
-                min_items,
-                max_items,
-                item,
-                ..
-            } => {
+            FieldSpec::List { .. } => {
                 if let Some(members) = obj.get(key).and_then(Value::as_array) {
-                    check_list(
-                        path,
-                        label,
-                        item_label,
-                        *min_items,
-                        *max_items,
-                        item,
-                        members,
-                        &mut problems,
-                    );
+                    check_list(spec, members, &mut problems);
                 }
             }
             leaf => check_leaf(leaf, path, obj.get(key), &mut problems),

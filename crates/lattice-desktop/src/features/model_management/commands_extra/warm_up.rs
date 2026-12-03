@@ -62,6 +62,18 @@ pub async fn warm_up_learning_model_impl(container: &Container) -> Result<(), Ap
     Ok(())
 }
 
+/// Offload every idle loaded instance of local `model_id` from memory.
+pub async fn unload_local_model_impl(
+    container: &Container,
+    model_id: &str,
+) -> Result<bool, AppError> {
+    let validated_model_id = container
+        .security_context()
+        .input_validator()
+        .validate_model_name(model_id)?;
+    container.unload_local_model(&validated_model_id)
+}
+
 /// Warm up the currently active utility model.
 ///
 /// Utility models (HyDE expansion, intent routing, follow-up classifier)

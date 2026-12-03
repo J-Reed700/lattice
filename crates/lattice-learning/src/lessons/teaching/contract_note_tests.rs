@@ -16,7 +16,7 @@ fn part(index: usize) -> Part {
 fn missing_note(belongs: Option<&Part>) -> String {
     let item = Item {
         id: "action-1".to_owned(),
-        kind: "action",
+        kind: PlanItemKind::Action,
         text: "Hold the line".to_owned(),
     };
     let settled = Settled {

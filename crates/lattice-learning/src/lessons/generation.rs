@@ -19,7 +19,7 @@ use std::collections::HashSet;
 
 mod evidence;
 mod lesson;
-mod lesson_rules;
+pub(crate) mod lesson_rules;
 pub(crate) mod outline;
 mod recall;
 

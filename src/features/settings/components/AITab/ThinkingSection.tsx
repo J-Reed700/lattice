@@ -15,21 +15,25 @@ import {
 } from '@/components/ui';
 import type { LLMSettings as ApiLLMSettings } from '@/types/api/settings';
 
-import { SWITCH_CLASS, clamp } from './shared';
-import { RangeStepperControl, SettingsNumberField } from '../SettingControls';
+import { SWITCH_CLASS } from './shared';
+import {
+  RangeStepperControl,
+  SettingsNumberField,
+  type NumericSettingSpec,
+} from '../SettingControls';
 
 type Profile = ApiLLMSettings['thinkingSampling'];
 
-const PROFILE_FIELDS: {
-  key: keyof Profile;
-  label: string;
-  id: string;
-  min: number;
-  max?: number;
-  sliderMax?: number;
-  step: number;
-  integer?: boolean;
-}[] = [
+const PROFILE_FIELDS: Array<
+  NumericSettingSpec & {
+    key: keyof Profile;
+    label: string;
+    id: string;
+    min: number;
+    sliderMax?: number;
+    step: number;
+  }
+> = [
   { key: 'temperature', label: 'Thinking temperature', id: 'thinking-temperature', min: 0, max: 2, step: 0.05 },
   { key: 'topP', label: 'Thinking top P', id: 'thinking-top-p', min: 0, max: 1, step: 0.01 },
   { key: 'topK', label: 'Thinking top K', id: 'thinking-top-k', min: 0, step: 1, integer: true },
@@ -73,9 +77,7 @@ export function ThinkingSection({ llmSettings, saveLlmUpdates }: Props) {
     if (speculative.mode === 'mtpDraft') setDraftTokens(speculative.nMax);
   }, [speculative]);
 
-  const saveProfileField = (field: (typeof PROFILE_FIELDS)[number], candidate: number) => {
-    const raw = clamp(candidate, field.min, field.max ?? Infinity);
-    const value = field.integer ? Math.round(raw) : raw;
+  const saveProfileField = (field: (typeof PROFILE_FIELDS)[number], value: number) => {
     setProfileDraft((previous) => ({ ...previous, [field.key]: value }));
     if (llmSettings.thinkingSampling[field.key] === value) return;
     void saveLlmUpdates({
@@ -127,10 +129,11 @@ export function ThinkingSection({ llmSettings, saveLlmUpdates }: Props) {
                 id={field.id}
                 label={field.label}
                 min={field.min}
-                max={field.max ?? field.sliderMax ?? 2}
+                max={field.max}
                 sliderMax={field.sliderMax}
                 step={field.step}
                 integer={field.integer}
+                decimals={field.decimals}
                 value={profileDraft[field.key]}
                 onDraftChange={(next) =>
                   setProfileDraft((previous) => ({ ...previous, [field.key]: next }))
@@ -143,6 +146,7 @@ export function ThinkingSection({ llmSettings, saveLlmUpdates }: Props) {
                 min={field.min}
                 step={field.step}
                 integer={field.integer}
+                decimals={field.decimals}
                 value={profileDraft[field.key]}
                 onDraftChange={(next) =>
                   setProfileDraft((previous) => ({ ...previous, [field.key]: next }))
@@ -185,9 +189,8 @@ export function ThinkingSection({ llmSettings, saveLlmUpdates }: Props) {
             integer
             disabled={speculative.mode !== 'mtpDraft'}
             value={draftTokens}
-            onDraftChange={(next) => setDraftTokens(Math.max(1, Math.round(next)))}
-            onCommit={(next) => {
-              const nMax = Math.max(1, Math.round(next));
+            onDraftChange={setDraftTokens}
+            onCommit={(nMax) => {
               setDraftTokens(nMax);
               if (speculative.mode !== 'mtpDraft' || speculative.nMax === nMax) return;
               void saveLlmUpdates({ speculativeDecoding: { mode: 'mtpDraft', nMax } });

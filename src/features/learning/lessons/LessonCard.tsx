@@ -15,9 +15,10 @@ import { useLessonDraft } from '@/features/learning/lessons/active/useLessonDraf
 import { CitedSection } from '@/features/learning/lessons/CitedSection';
 import { LessonEvidencePanel, unverifiedCount } from '@/features/learning/lessons/LessonEvidencePanel';
 import { preparingLine } from '@/features/learning/lessons/lessonPreparationActivity';
-import { preparationQueue, queuedLesson, queuedLine } from '@/features/learning/lessons/preparationQueue';
+import { resolveLessonPreparation } from '@/features/learning/lessons/preparationControlModel';
+import { queuedLine } from '@/features/learning/lessons/preparationQueue';
 import { claimsCount, claimsNeedYou, statementsNotVerified, teachingNotesForYou } from '@/features/learning/lessons/review/claimReviewCopy';
-import { currentPreparationJobs, isWaitingForYou, jobHoldingLesson, reviewHold, type ReviewHold } from '@/features/learning/lessons/review/claimReviewPresentation';
+import { isWaitingForYou, reviewHold, type ReviewHold } from '@/features/learning/lessons/review/claimReviewPresentation';
 import { AuditLessonNow } from '@/features/learning/lessons/review/LessonAudit';
 import { isTeachingWaiting } from '@/features/learning/lessons/review/TeachingFindings';
 import { useLessonClaimReview } from '@/features/learning/lessons/review/useLessonClaimReview';
@@ -107,14 +108,13 @@ export function LessonCard({ lesson, moduleId, outlineEvidence, onOpenOutlineCit
   // from the review. A ready lesson may still have teaching notes waiting.
   // A draft course has no plan and no jobs, so it asks for none.
   const jobs = useLearningPlan(program.summary.status === 'active' ? program.summary.id : '').data?.jobs ?? [];
-  const holdingJob = lesson.preparation === 'outline' ? jobHoldingLesson(jobs, lesson.id) : null;
-  const activeJob = currentPreparationJobs(jobs).find((job) => job.status === 'pending' || job.status === 'running') ?? null;
+  const prep = resolveLessonPreparation(lesson, jobs);
   const review = useLessonClaimReview(
     program.summary.id,
     lesson.id,
-    Boolean(holdingJob) || expanded || lesson.preparation === 'ready',
+    prep.status === 'needs_review' || expanded || lesson.preparation === 'ready',
   );
-  const reviewState = review.data?.state ?? (holdingJob ? 'needs_review' : null);
+  const reviewState = review.data?.state ?? (prep.status === 'needs_review' ? 'needs_review' : null);
   const waiting = review.data?.claims.filter(isWaitingForYou).length ?? null;
   const teachingWaiting = review.data?.teachingFindings.filter(isTeachingWaiting).length ?? 0;
   const notVerified = unverifiedCount(evidenceReport.data);
@@ -127,23 +127,18 @@ export function LessonCard({ lesson, moduleId, outlineEvidence, onOpenOutlineCit
   };
   const cancel = useCancelLearningGenerationJob();
   const retryJob = useRetryLearningGenerationJob();
-  const place = lesson.preparation === 'outline' ? queuedLesson(preparationQueue(jobs), lesson.id) : null;
-  const queuedThis = place?.job.status === 'pending' ? place : null;
-  const preparingThis = lesson.preparation === 'outline' && (place ? place.job.status === 'running' : activeJob?.activity?.lessonTitle === lesson.title);
-  const preparingJob = place?.job ?? activeJob;
-  const failedThis = lesson.preparation === 'outline' && !place && !holdingJob
-    ? currentPreparationJobs(jobs)
-        .filter((job) => !job.endedByUpdate && job.lessonIds?.includes(lesson.id) && (job.status === 'failed' || job.status === 'cancelled'))
-        .sort((a, b) => b.createdAt - a.createdAt)[0] ?? null
-    : null;
+  const queuedThis = prep.status === 'queued' && prep.job ? { job: prep.job, ahead: Math.max(0, (prep.queueIndex ?? 1) - 1) } : null;
+  const preparingThis = prep.status === 'running';
+  const failedThis = prep.status === 'failed' ? prep.job : null;
+  const pausedThis = prep.status === 'paused' ? prep.job : null;
   // The first that applies, as §4.4 orders them.
   const statusLabel = reviewState === 'stopped' ? 'Stopped with a cause to fix'
     : needsReview ? holdLabel[hold]
-    : lesson.preparation === 'ready' ? ['Ready', teachingWaiting > 0 ? teachingNotesForYou(teachingWaiting) : null, notVerified > 0 ? statementsNotVerified(notVerified) : null].filter(Boolean).join(' · ')
+    : prep.status === 'ready' ? ['Ready', teachingWaiting > 0 ? teachingNotesForYou(teachingWaiting) : null, notVerified > 0 ? statementsNotVerified(notVerified) : null].filter(Boolean).join(' · ')
     : queuedThis ? queuedLine(queuedThis.ahead)
-    : preparingThis ? preparingLine(preparingJob?.activity)
-    : failedThis?.status === 'failed' ? 'Preparation failed'
-    : failedThis?.status === 'cancelled' ? 'Preparation paused'
+    : preparingThis ? preparingLine(prep.job?.activity)
+    : failedThis ? 'Preparation failed'
+    : pausedThis ? 'Preparation paused'
     : 'Outline';
   const reviewable = Boolean(onReview) && (needsReview || teachingWaiting > 0 || notVerified > 0);
   const openReview = () => onReview?.(program.summary.id, lesson.id);
@@ -166,8 +161,8 @@ export function LessonCard({ lesson, moduleId, outlineEvidence, onOpenOutlineCit
           <ChevronDown size={13} className={`shrink-0 text-text-muted transition ${expanded ? 'rotate-180' : ''}`} />
         </button>
         <span className="studio-lesson-status">{needsReview && <ClipboardCheck size={12} aria-hidden="true" className="mr-1 inline" />}{statusLabel}</span>
-        {queuedThis && <button type="button" disabled={cancel.isPending} onClick={() => cancel.mutate({ operationId: crypto.randomUUID(), programId: program.summary.id, jobId: queuedThis.job.id, expectedRevision: program.summary.revision })} className="studio-lesson-review disabled:opacity-50">Cancel</button>}
-        {failedThis?.status === 'failed' && <button type="button" disabled={retryJob.isPending || Boolean(waitsForIndex)} onClick={() => retryJob.mutate({ operationId: crypto.randomUUID(), programId: program.summary.id, jobId: failedThis.id, expectedRevision: program.summary.revision })} className="studio-lesson-review disabled:opacity-50">{retryJob.isPending ? 'Retrying…' : 'Retry'}</button>}
+        {queuedThis && <button type="button" disabled={cancel.isPending} onClick={() => cancel.mutate({ operationId: crypto.randomUUID(), programId: program.summary.id, jobId: queuedThis.job.id, expectedRevision: program.summary.revision, jobKind: queuedThis.job.kind })} className="studio-lesson-review disabled:opacity-50">{cancel.isPending ? 'Pausing…' : 'Pause'}</button>}
+        {failedThis && <button type="button" disabled={retryJob.isPending || Boolean(waitsForIndex)} onClick={() => retryJob.mutate({ operationId: crypto.randomUUID(), programId: program.summary.id, jobId: failedThis.id, expectedRevision: program.summary.revision })} className="studio-lesson-review disabled:opacity-50">{retryJob.isPending ? 'Retrying…' : 'Retry'}</button>}
         {reviewable && <button type="button" onClick={openReview} className="studio-lesson-review">Review</button>}
       </div>
       {expanded && <ResizableColumns id={bodyId} label="Lesson notes width" storageKey="lattice.studio.lesson-margin-width" className={`studio-lesson-body studio-lesson-layout ${hasMargin ? '' : 'without-margin'}`} sidebar={hasMargin ? (<aside className="studio-lesson-margin" aria-label={`Lesson outline and notes for ${lesson.title}`}><div className="studio-margin-sticky">
@@ -180,8 +175,24 @@ export function LessonCard({ lesson, moduleId, outlineEvidence, onOpenOutlineCit
             <h3 className="studio-lesson-heading">{lesson.title}</h3>
             <div className="studio-lesson-objective"><StudyTangentSelection moduleId={moduleId} lessonId={lesson.id} sectionIndex={null} sectionTitle="Lesson Objective"><span>{lesson.objective || (lesson.preparation === 'outline' ? 'A lesson in the program outline. Prepare it when you are ready.' : 'A focused lesson with explanation and worked example.')}</span></StudyTangentSelection></div>
           </Editable>
-          <p className="studio-lesson-meta"><span><Clock3 size={13} />About {lesson.estimatedMinutes} min</span><span>{lesson.blocks.length} {lesson.blocks.length === 1 ? 'section' : 'sections'}</span><span>{lesson.completed ? 'Self-reported complete' : 'Not marked complete'}</span></p>
-          {showCitations && <OutlineCitation citation={objectiveCitation} onOpen={onOpenOutlineCitation} className="mb-4 mt-0" />}
+          <div className="studio-lesson-meta-band">
+            <p className="studio-lesson-meta">
+              <span><Clock3 size={13} />About {lesson.estimatedMinutes} min</span>
+              <span>{lesson.blocks.length} {lesson.blocks.length === 1 ? 'section' : 'sections'}</span>
+              <span>{lesson.completed ? 'Self-reported complete' : 'Not marked complete'}</span>
+            </p>
+            {(showCitations || lesson.preparation === 'ready') && (
+              <div className="studio-lesson-provenance-cluster">
+                {showCitations && <OutlineCitation inline citation={objectiveCitation} onOpen={onOpenOutlineCitation} />}
+                {lesson.preparation === 'ready' && showCitations && (
+                  <LessonEvidencePanel key={lesson.id} programId={program.summary.id} lessonId={lesson.id} programRevision={program.summary.revision} report={evidenceReport} />
+                )}
+                {lesson.preparation === 'ready' && (
+                  <AuditLessonNow programId={program.summary.id} lessonId={lesson.id} />
+                )}
+              </div>
+            )}
+          </div>
           {lesson.preparation === 'outline' && topics}
           {lesson.preparation === 'outline' ? needsReview ? (
             <div className="space-y-4">
@@ -195,19 +206,17 @@ export function LessonCard({ lesson, moduleId, outlineEvidence, onOpenOutlineCit
             </div>
           ) : (
             <div className="space-y-3 border-t border-border pt-6">
-              {failedThis?.status === 'failed' && <PlainError error={failedThis.error ? jobErrorToError(failedThis) : new Error('Preparation failed. Your saved checkpoints remain.')} className="text-sm text-rose-700" />}
+              {failedThis && <PlainError error={failedThis.error ? jobErrorToError(failedThis) : new Error('Preparation failed. Your saved checkpoints remain.')} className="text-sm text-rose-700" />}
               <div className="flex flex-wrap items-center justify-between gap-4">
-              <div><h4 className="font-medium text-text-primary">{queuedThis ? 'Waiting its turn' : failedThis?.status === 'failed' ? 'Preparation stopped' : 'Ready when you are'}</h4><p className="mt-1 text-sm text-text-secondary">{queuedThis ? 'It starts when the lessons ahead of it finish. Cancel it from the lesson list.' : 'This prepares this lesson only. The accepted outline stays in place if preparation fails.'}</p></div>
+              <div><h4 className="font-medium text-text-primary">{queuedThis ? 'Waiting its turn' : failedThis ? 'Preparation stopped' : 'Ready when you are'}</h4><p className="mt-1 text-sm text-text-secondary">{queuedThis ? 'It starts when the lessons ahead of it finish. Pause it from the lesson list.' : 'This prepares this lesson only. The accepted outline stays in place if preparation fails.'}</p></div>
               {!queuedThis && <div className="flex flex-col items-start gap-1.5 sm:items-end">
-                <Button variant="outline" type="button" disabled={pending || preparingThis || program.summary.status !== 'active' || Boolean(waitsForIndex)} aria-describedby={heldByIndex ? indexWaitId : undefined} onClick={onPrepare} className="studio-button studio-button-primary disabled:opacity-50">{program.summary.status !== 'active' ? 'Accept the course to begin' : pending || preparingThis ? 'Preparing…' : failedThis?.status === 'failed' ? 'Retry lesson' : 'Prepare lesson'}</Button>
+                <Button variant="outline" type="button" disabled={pending || preparingThis || program.summary.status !== 'active' || Boolean(waitsForIndex)} aria-describedby={heldByIndex ? indexWaitId : undefined} onClick={onPrepare} className="studio-button studio-button-primary disabled:opacity-50">{program.summary.status !== 'active' ? 'Accept the course to begin' : pending || preparingThis ? 'Preparing…' : failedThis ? 'Retry lesson' : 'Prepare lesson'}</Button>
                 {heldByIndex && <p id={indexWaitId} className="text-xs tabular-nums text-text-secondary">{heldByIndex}</p>}
               </div>}
               </div>
             </div>
           ) : (
             <>
-              <AuditLessonNow programId={program.summary.id} lessonId={lesson.id} />
-              {showCitations && <LessonEvidencePanel key={lesson.id} programId={program.summary.id} lessonId={lesson.id} programRevision={program.summary.revision} report={evidenceReport} />}
               {!lesson.completed && program.summary.status === 'active' && <LessonWarmUp programId={program.summary.id} />}
               <div className="studio-lesson-sections">
                 {lesson.blocks.map((block, index) => {

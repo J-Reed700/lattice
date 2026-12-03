@@ -675,7 +675,7 @@ describe("Learning Studio Labs & simulations", () => {
         roundKind: "system_design",
         companyContext: "Ledger consistency, high throughput payment rails.",
       },
-      learnerBrief: "Conduct a tailored System design & architecture interview for Stripe (Staff Infrastructure Engineer).",
+      learnerBrief: "Conduct a tailored Design or plan interview for Stripe (Staff Infrastructure Engineer).",
     });
   });
 
@@ -723,8 +723,8 @@ describe("Learning Studio Labs & simulations", () => {
     // Verify Company Dossier in ActivityBrief
     expect(await screen.findByRole("heading", { name: "Linear" })).toBeVisible();
     expect(screen.getByText("Senior Frontend Engineer")).toBeVisible();
-    expect(screen.getAllByText("Technical deep-dive").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText("Technical deep-dive")[0]).toBeVisible();
+    expect(screen.getAllByText("Core knowledge deep-dive").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Core knowledge deep-dive")[0]).toBeVisible();
     expect(screen.getByText("https://linear.app")).toBeVisible();
     expect(screen.getByText(/2 preparation source\(s\) in library/)).toBeVisible();
     expect(

@@ -3,10 +3,10 @@ import type { ReactNode } from 'react';
 
 import { AudioLines, ChevronLeft, ChevronRight, FileText, MessageSquare, Search } from 'lucide-react';
 
+import { Button } from '@/components/ui';
 import type { ModelCategory, ModelRecommendation } from '@/types/modelCatalog';
 
 import { CATALOG_TEXT_BUTTON_CLASS } from './catalogUtils';
-import { SECONDARY_BUTTON_CLASS } from '../settingsStyles';
 
 
 export const CATALOG_PAGE_SIZE = 8;
@@ -98,13 +98,13 @@ export function ModelCatalogResults({
       </div>
       {pageCount > 1 ? (
         <nav aria-label="Catalog pages" className="mt-4 flex items-center justify-between gap-3">
-          <button type="button" disabled={currentPage === 1} onClick={() => changePage(currentPage - 1)} className={SECONDARY_BUTTON_CLASS}>
+          <Button type="button" variant="outline" disabled={currentPage === 1} onClick={() => changePage(currentPage - 1)}>
             <ChevronLeft className="h-4 w-4" aria-hidden="true" /> Previous
-          </button>
+          </Button>
           <span className="text-xs tabular-nums text-text-muted">Page {currentPage} of {pageCount}</span>
-          <button type="button" disabled={currentPage === pageCount} onClick={() => changePage(currentPage + 1)} className={SECONDARY_BUTTON_CLASS}>
+          <Button type="button" variant="outline" disabled={currentPage === pageCount} onClick={() => changePage(currentPage + 1)}>
             Next <ChevronRight className="h-4 w-4" aria-hidden="true" />
-          </button>
+          </Button>
         </nav>
       ) : null}
     </div>

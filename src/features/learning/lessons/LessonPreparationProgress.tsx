@@ -100,13 +100,11 @@ export function LessonPreparationStatus({ job, queuedMore = 0, failedJobs = [], 
   useReloadWhenPrepared(job, programId);
   // Lessons held for review are not a failure: one line each, leading to the review screen (§6.1).
   if (job && held.length > 0) {
-    return <section aria-label="Lesson preparation" className="my-3 rounded-xl border border-accent/30 bg-accent/5 px-4 py-3">
-      <ul className="space-y-2">{held.map((lessonId) => <HeldLessonLine key={lessonId} programId={programId} lessonId={lessonId}
+    return <section aria-label="Lesson preparation" className="my-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/25 bg-accent/5 px-3.5 py-2.5">
+      <ul className="min-w-0 flex-1 space-y-1.5">{held.map((lessonId) => <HeldLessonLine key={lessonId} programId={programId} lessonId={lessonId}
         title={lessonTitles?.[lessonId] ?? (held.length === 1 ? activity?.lessonTitle : null) ?? 'A lesson'} onReview={onReview} />)}</ul>
       {onManageQueue && (
-        <div className="mt-2.5 flex justify-end">
-          <button type="button" onClick={onManageQueue} className="min-h-8 rounded-full border border-accent/40 bg-bg px-3 text-xs font-medium text-text-primary">Manage queue</button>
-        </div>
+        <button type="button" onClick={onManageQueue} className="h-7 shrink-0 rounded-lg border border-border-default bg-surface px-2.5 text-xs font-medium text-text-primary shadow-2xs transition-colors hover:bg-surface-raised">Manage queue</button>
       )}
     </section>;
   }
@@ -130,31 +128,32 @@ export function LessonPreparationStatus({ job, queuedMore = 0, failedJobs = [], 
     : paused ? `Lesson preparation paused${phase ? ` · at ${phase.title.toLowerCase()}` : ''}${lesson ? ` · ${lesson}` : ''}`
     : `Lesson preparation ${job?.status}${lesson ? ` · ${lesson}` : ''}`;
   const showPrimary = Boolean(job && job.status !== 'completed') || pending;
-  return <section aria-label="Lesson preparation" className="my-3 rounded-xl border border-accent/30 bg-accent/5 px-4 py-3">
+  const showWorkflowDetails = active || paused;
+  return <section aria-label="Lesson preparation" className="my-2 rounded-xl border border-border-default bg-surface px-3.5 py-2.5 shadow-2xs">
     {showPrimary && <>
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-      <p className="flex min-w-0 flex-1 items-center gap-2 text-sm text-text-primary">
-        {active && !reconnecting ? <LoaderCircle size={16} className="shrink-0 animate-spin text-accent motion-reduce:animate-none" aria-hidden="true" /> : <CirclePause size={16} className="shrink-0 text-accent" aria-hidden="true" />}
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+      <p className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium text-text-primary">
+        {active && !reconnecting ? <LoaderCircle size={14} className="shrink-0 animate-spin text-accent motion-reduce:animate-none" aria-hidden="true" /> : <CirclePause size={14} className="shrink-0 text-accent" aria-hidden="true" />}
         <span role="status" className="min-w-0 wrap-break-word">{statusLine}</span>
-        {active && <><span aria-hidden="true" className="text-text-muted">·</span><span className="shrink-0 tabular-nums text-text-secondary" aria-live="off">{reconnecting ? 'Waiting to retry' : queued ? 'Waiting for a slot' : preparationDuration(elapsed)}</span></>}
+        {active && <><span aria-hidden="true" className="text-text-muted">·</span><span className="shrink-0 font-normal tabular-nums text-text-secondary" aria-live="off">{reconnecting ? 'Waiting to retry' : queued ? 'Waiting for a slot' : preparationDuration(elapsed)}</span></>}
       </p>
-      {job && <div className="flex flex-wrap items-center gap-2">
+      {job && <div className="flex flex-wrap items-center gap-1.5">
         <button type="button" disabled={cancel.isPending || retry.isPending || (!active && Boolean(waitsForIndex))} aria-describedby={!active && waitsForIndex ? indexWaitId : undefined} onClick={() => {
           cancel.reset(); retry.reset();
           if (active) cancel.mutate(request()); else retry.mutate(request());
-        }} className="min-h-9 rounded-full border border-accent/40 bg-bg px-3 text-xs font-medium text-text-primary disabled:opacity-50">{cancel.isPending ? 'Pausing…' : retry.isPending ? paused ? 'Resuming…' : 'Retrying…' : active ? 'Pause lesson preparation' : paused ? 'Resume lesson preparation' : 'Retry lesson preparation'}</button>
-        {onManageQueue && <button type="button" onClick={onManageQueue} className="min-h-9 rounded-full border border-accent/40 bg-bg px-3 text-xs font-medium text-text-primary">Manage queue</button>}
-        <button type="button" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(!expanded)} className="inline-flex min-h-9 items-center gap-1 rounded-full px-3 text-xs font-medium text-text-secondary hover:bg-bg">Details<ChevronDown size={14} className={expanded ? 'rotate-180' : ''} aria-hidden="true" /></button>
+        }} className="h-7 rounded-lg border border-border-default bg-surface-raised/60 px-2.5 text-xs font-medium text-text-primary transition-colors hover:bg-surface-raised disabled:opacity-50">{cancel.isPending ? 'Pausing…' : retry.isPending ? paused ? 'Resuming…' : 'Retrying…' : active ? 'Pause lesson preparation' : paused ? 'Resume lesson preparation' : 'Retry lesson preparation'}</button>
+        {onManageQueue && <button type="button" onClick={onManageQueue} className="h-7 rounded-lg border border-border-subtle bg-bg px-2.5 text-xs font-medium text-text-secondary transition-colors hover:border-border-default hover:text-text-primary">Manage queue</button>}
+        {showWorkflowDetails && <button type="button" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(!expanded)} className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-raised hover:text-text-primary">Details<ChevronDown size={13} className={expanded ? 'rotate-180' : ''} aria-hidden="true" /></button>}
       </div>}
     </div>
     {!active && waitsForIndex && <p id={indexWaitId} className="mt-1 text-xs tabular-nums text-text-secondary">{waitsForIndex}</p>}
-    {currentChecks && bar && <div role="progressbar" aria-label={bar.label} aria-valuenow={bar.value} aria-valuemin={0} aria-valuemax={bar.max} aria-valuetext={`${bar.text}${calls ? `; ${calls}` : ''}; ${activity.checksReused} saved checks reused`} className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-border"><div className="h-full rounded-full bg-accent transition-[width] motion-reduce:transition-none" style={{ width: `${Math.min(100, bar.value / bar.max * 100)}%` }} /></div>}
-    {actionError && <p role="alert" className="mt-2 text-xs text-rose-700">{actionError.message}</p>}
+    {currentChecks && bar && <div role="progressbar" aria-label={bar.label} aria-valuenow={bar.value} aria-valuemin={0} aria-valuemax={bar.max} aria-valuetext={`${bar.text}${calls ? `; ${calls}` : ''}; ${activity.checksReused} saved checks reused`} className="mt-2 h-1.5 overflow-hidden rounded-full bg-border"><div className="h-full rounded-full bg-accent transition-[width] motion-reduce:transition-none" style={{ width: `${Math.min(100, bar.value / bar.max * 100)}%` }} /></div>}
+    {actionError && <p role="alert" className="mt-1.5 text-xs text-rose-700">{actionError.message}</p>}
     {reconnecting && job?.error && <WaitingNotice code={job.errorCode} raw={job.error} />}
     {!active && !paused && (job?.error
-      ? <PlainError error={jobErrorToError(job)} className="mt-2 text-sm leading-6 text-rose-700" />
-      : <p role="alert" className="mt-2 text-sm leading-6 text-rose-700">{error || 'Preparation stopped. Your draft and completed checkpoints remain saved.'}</p>)}
-    {expanded && <div id={detailsId} className="mt-3 space-y-4 border-t border-accent/15 pt-3">
+      ? <PlainError error={jobErrorToError(job)} className="mt-1.5 text-xs leading-5 text-rose-700" />
+      : <p role="alert" className="mt-1.5 text-xs leading-5 text-rose-700">{error || 'Preparation stopped. Your draft and completed checkpoints remain saved.'}</p>)}
+    {showWorkflowDetails && expanded && <div id={detailsId} className="mt-3 space-y-4 border-t border-border-subtle pt-3">
       {showCurrentStep && job ? <LessonPreparationCurrentStep job={job} now={now} /> : <div>
         <h4 className="text-base font-semibold text-text-primary">{paused ? phase ? `Paused at: ${phase.title}` : 'Saved work is available' : reconnecting ? 'Preparation interrupted' : queued ? 'Waiting for a preparation slot' : phase?.title ?? (active ? 'Starting lesson preparation' : 'Saved work is available')}</h4>
         <p className="mt-2 text-sm leading-6 text-text-secondary">{paused ? 'Preparation stays paused until you choose Resume, even after reopening the app. Your draft and completed checkpoints are saved.' : reconnecting ? null : queued ? 'Your request is saved. Preparation continues automatically when a worker is available.' : phase?.detail ?? 'Preparation includes writing, reviewing the teaching and answer keys, and checking factual statements against saved references.'}</p>
@@ -188,22 +187,22 @@ export function LessonPreparationStatus({ job, queuedMore = 0, failedJobs = [], 
     </div>}
     </>}
     {failedJobs.length > 0 && (
-      <div className={showPrimary ? 'mt-3 space-y-2 border-t border-accent/15 pt-3' : 'space-y-2'}>
+      <div className={showPrimary ? 'mt-2.5 space-y-2 border-t border-border-subtle pt-2.5' : 'space-y-2'}>
         {failedJobs.map((failedJob, index) => {
           const failedTitle = failedJob.activity?.lessonTitle ?? lessonTitles?.[failedJob.lessonIds?.[0] ?? ''];
           return (
-            <div key={failedJob.id} className="flex flex-wrap items-start justify-between gap-2 text-sm">
+            <div key={failedJob.id} className="flex flex-wrap items-start justify-between gap-2 text-xs">
               <div className="min-w-0 flex-1">
                 <p role="status" className="font-medium text-text-primary">
                   {`Lesson preparation failed${failedTitle ? ` · ${failedTitle}` : ''}`}
                 </p>
                 {failedJob.error
-                  ? <PlainError error={jobErrorToError(failedJob)} className="mt-1 text-sm leading-6 text-rose-700" />
-                  : <p role="alert" className="mt-1 text-sm leading-6 text-rose-700">Preparation stopped. Your draft and completed checkpoints remain saved.</p>}
+                  ? <PlainError error={jobErrorToError(failedJob)} className="mt-1 text-xs leading-5 text-rose-700" />
+                  : <p role="alert" className="mt-1 text-xs leading-5 text-rose-700">Preparation stopped. Your draft and completed checkpoints remain saved.</p>}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 {!showPrimary && index === 0 && onManageQueue && (
-                  <button type="button" onClick={onManageQueue} className="min-h-9 rounded-full border border-accent/40 bg-bg px-3 text-xs font-medium text-text-primary">Manage queue</button>
+                  <button type="button" onClick={onManageQueue} className="h-7 rounded-lg border border-border-subtle bg-bg px-2.5 text-xs font-medium text-text-secondary transition-colors hover:border-border-default hover:text-text-primary">Manage queue</button>
                 )}
                 <button
                   type="button"
@@ -213,7 +212,7 @@ export function LessonPreparationStatus({ job, queuedMore = 0, failedJobs = [], 
                     retry.reset();
                     retry.mutate(request(failedJob.id));
                   }}
-                  className="min-h-9 rounded-full border border-accent/40 bg-bg px-3 text-xs font-medium text-text-primary disabled:opacity-50"
+                  className="h-7 rounded-lg border border-border-default bg-surface-raised/60 px-2.5 text-xs font-medium text-text-primary transition-colors hover:bg-surface-raised disabled:opacity-50"
                 >
                   {retry.isPending ? 'Retrying…' : 'Retry lesson preparation'}
                 </button>

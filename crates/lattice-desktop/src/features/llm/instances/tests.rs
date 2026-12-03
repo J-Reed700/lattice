@@ -1303,3 +1303,55 @@ fn a_changed_window_reloads_an_ollama_client() {
     let changed_window = changed(&settings(), |s| s.context_window = 32_768);
     assert!(invalidation::matches(&key, &changed_window));
 }
+
+#[tokio::test]
+async fn unload_local_model_drops_idle_instance_and_refuses_busy_instance() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = local_model(&dir, "local-one", 7 * GIB);
+    let instances = LlmInstances::new();
+    let budget =
+        FakeBudget::until_unloaded(Arc::new(AtomicBool::new(false)), |_| Admission::Fits {
+            needed: Footprint {
+                weights: 5 * GIB,
+                cache: GIB,
+                state: 0,
+                checkpoints: 0,
+                compute: 0,
+                window: 8_704,
+            },
+            spare: 4 * GIB,
+        });
+
+    // Not loaded yet: no-op returning false.
+    assert!(!instances.unload_local_model(&local.name).unwrap());
+
+    // Acquire with a holder -> busy: unload fails and names holder, keeping model loaded.
+    let unloaded = Arc::new(AtomicBool::new(false));
+    let held = acquire_local(
+        &instances,
+        &budget,
+        &local,
+        Some(Holder {
+            role: ModelRole::Learning,
+            work: "Writing Quiz".to_owned(),
+        }),
+        &unloaded,
+    )
+    .await
+    .unwrap()
+    .into_port();
+
+    let err = instances.unload_local_model(&local.name).unwrap_err();
+    assert!(err.to_string().contains("learning: Writing Quiz"), "{err}");
+    assert!(!unloaded.load(Ordering::SeqCst));
+    assert_eq!(instances.snapshot().len(), 1);
+
+    // Drop holder -> idle: unload succeeds and drops the server instance.
+    drop(held);
+    assert!(instances.unload_local_model(&local.name).unwrap());
+    assert!(unloaded.load(Ordering::SeqCst));
+    assert!(instances.snapshot().is_empty());
+
+    // Unloading again is a no-op returning false.
+    assert!(!instances.unload_local_model(&local.name).unwrap());
+}

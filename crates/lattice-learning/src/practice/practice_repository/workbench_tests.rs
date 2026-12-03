@@ -803,7 +803,7 @@ async fn in_practice_mode_hints_and_questions_are_given_but_worked_help_is_not()
 #[tokio::test]
 async fn get_session_hydrates_saved_source_citations_with_utf8_byte_spans_and_cites_fallback(
 ) -> Result<()> {
-    use lattice_core::application::contracts::replies::RelationDto;
+    use lattice_core::application::contracts::replies::Relation;
 
     let pool = crate::tests::pool().await?;
     let db = Database::new(pool.clone());
@@ -848,7 +848,7 @@ async fn get_session_hydrates_saved_source_citations_with_utf8_byte_spans_and_ci
     let cites = &fetched.tutor_turns[0].citations;
     assert_eq!(cites.len(), 2);
     assert_eq!(cites[0].number, 1);
-    assert_eq!(cites[0].support.relation, RelationDto::Quotes);
+    assert_eq!(cites[0].support.relation, Relation::Quotes);
     let span = cites[0].support.anchors[0].span.expect("byte span");
     assert_eq!(
         (span.start as usize, span.end as usize),
@@ -858,7 +858,7 @@ async fn get_session_hydrates_saved_source_citations_with_utf8_byte_spans_and_ci
     assert_eq!(cites[0].support.anchors[0].exact, quote);
 
     assert_eq!(cites[1].number, 2);
-    assert_eq!(cites[1].support.relation, RelationDto::Cites);
+    assert_eq!(cites[1].support.relation, Relation::Cites);
     assert_eq!(cites[1].support.anchors[0].span, None);
     assert_eq!(
         cites[1].support.anchors[0].exact,

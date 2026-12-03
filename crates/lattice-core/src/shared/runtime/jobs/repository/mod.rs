@@ -9,7 +9,10 @@ mod queries;
 mod recovery;
 mod worker_state;
 
-use super::{JobRecord, JobStatus};
+#[cfg(test)]
+mod tests;
+
+use super::{JobRecord, JobStatus, StagedResult};
 use crate::shared::error::{AppError, Result};
 use crate::shared::persistence::{Database, WriteTx};
 use sqlx::{sqlite::SqliteRow, Row};
@@ -24,9 +27,53 @@ pub const STOPPED_THE_APP: &str = "stopped_the_app";
 const STOPPED_THE_APP_MESSAGE: &str =
     "Lattice closed unexpectedly twice while this was running, so it was not resumed. Retry it to try again.";
 
-/// All columns of `jobs` except `staged_result_json`, which can hold large
-/// staged payloads that status polls, dispatches, and cancellations never read.
-const SUMMARY_COLUMNS: &str = "id,kind,subject_id,operation_id,payload_hash,status,requested_json,progress_current,progress_total,progress_message,activity_json,NULL AS staged_result_json,result_ref,error_code,cause_code,error_message,retry_of_job_id,retry_count,retry_not_before,created_at,started_at,finished_at,heartbeat_at,rank,revision";
+/// Every `jobs` column projected into [`JobRecord`]. Summary and full column
+/// lists are derived from this single list.
+pub(super) const JOB_COLUMNS: &[&str] = &[
+    "id",
+    "kind",
+    "subject_id",
+    "operation_id",
+    "payload_hash",
+    "status",
+    "requested_json",
+    "progress_current",
+    "progress_total",
+    "progress_message",
+    "activity_json",
+    "staged_result_json",
+    "result_ref",
+    "error_code",
+    "cause_code",
+    "error_message",
+    "retry_of_job_id",
+    "retry_count",
+    "retry_not_before",
+    "created_at",
+    "started_at",
+    "finished_at",
+    "heartbeat_at",
+    "rank",
+    "revision",
+];
+
+fn full_columns() -> String {
+    let mut cols = vec!["1 AS _staged_loaded".to_owned()];
+    cols.extend(JOB_COLUMNS.iter().map(|col| (*col).to_owned()));
+    cols.join(",")
+}
+
+fn summary_columns() -> String {
+    let mut cols = vec!["0 AS _staged_loaded".to_owned()];
+    cols.extend(JOB_COLUMNS.iter().map(|&col| {
+        if col == "staged_result_json" {
+            "NULL AS staged_result_json".to_owned()
+        } else {
+            col.to_owned()
+        }
+    }));
+    cols.join(",")
+}
 
 fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -64,6 +111,15 @@ fn parse(row: &SqliteRow) -> Result<JobRecord> {
             .map(decode)
             .transpose()
     };
+    let staged_loaded: bool = row.try_get::<i64, _>("_staged_loaded").unwrap_or(1) != 0;
+    let staged_result = if !staged_loaded {
+        StagedResult::NotLoaded
+    } else {
+        match json("staged_result_json")? {
+            Some(value) => StagedResult::Some(value),
+            None => StagedResult::None,
+        }
+    };
     Ok(JobRecord {
         id: row.get("id"),
         kind: row.get("kind"),
@@ -76,7 +132,7 @@ fn parse(row: &SqliteRow) -> Result<JobRecord> {
         progress_total: count(row, "progress_total"),
         progress_message: row.get("progress_message"),
         activity: json("activity_json")?,
-        staged_result: json("staged_result_json")?,
+        staged_result,
         result_ref: row.get("result_ref"),
         error_code: row.get("error_code"),
         cause_code: row.get("cause_code"),

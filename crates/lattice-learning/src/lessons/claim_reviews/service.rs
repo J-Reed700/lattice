@@ -6,6 +6,7 @@
 //! §13). Design: docs/design/2026-10-16-lesson-claim-review.md.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use lattice_core::application::ports::claim_review::ClaimReviewStore;
 use lattice_core::domain::learning::claim_review::{
@@ -17,20 +18,25 @@ use lattice_core::shared::edits::{ContentEdits, Uncommitted};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
 use serde_json::Value;
+use tokio::sync::OnceCell;
 
 use super::actions::{in_section_body, refusal, ONLY_SECTION};
 use super::checker_examples::LabelSource;
 use super::dto::ClaimActionRequestDto;
+use super::edit_reactor::PublishedTextAction;
+use super::published_actions::{self, finish_revision_in};
 use super::published_edit::{self, placed};
 use super::published_undo;
 use super::put_back;
 use super::repository::{
-    append_in, bump_revision, check_revision, reviews, revision_conflict, revision_in,
-    ClaimReviewRepository,
+    append_in, check_revision, reviews, revision_conflict, ClaimReviewRepository,
 };
+use super::settle::{self, add_kinds, user_resolution, Planned, Resolution};
+use super::trust_changed::redecide_kinds;
 use crate::content_verification::located_quote;
 use crate::curriculum::{LearningGenerationJob, LearningGenerationJobStatus};
 use crate::curriculum_repository::LearningCurriculumRepository;
+use crate::edits::keys;
 use crate::plan_dto::LearningGenerationJobActionRequestDto;
 use lattice_core::shared::text::plain_text;
 use lattice_core::shared::text::same_text::whole_sentences;
@@ -38,16 +44,17 @@ use lattice_core::shared::text::same_text::whole_sentences;
 mod change_detection;
 mod note_removal;
 mod refusals;
-mod section_edit;
-mod settle;
 
 pub use change_detection::changed_since;
 pub use note_removal::NoteSentencesRemoved;
-pub(super) use refusals::add_kinds;
-pub(super) use refusals::user_resolution;
 use refusals::{action_kind, batch_refusal, not_now, plain, provenance};
-pub(super) use section_edit::{endings, record_edit, EditRecord, Ending};
-pub(super) use settle::settle_planned_in;
+
+/// Result of resolving one or more claims, including the new review revision
+/// and all query invalidation keys reported by `ContentEdits`.
+pub struct ClaimActionOutcome {
+    pub revision: i64,
+    pub affected: Vec<String>,
+}
 
 /// §6.2: Resume reruns nothing that has not changed.
 pub const NOTHING_CHANGED: &str =
@@ -66,23 +73,7 @@ pub struct ClaimReviewService {
     pub(super) store: ClaimReviewRepository,
     drafts: LearningCurriculumRepository,
     pub(super) checker_model: Option<String>,
-}
-
-/// One claim's event, the accuracy label it gives (§15) or, on Undo, the
-/// label it takes back (`unlabel`), and the verdict calibration records
-/// (`trust`) or forgets on Undo (`forget`).
-pub(super) struct Resolution {
-    pub(super) event: ClaimEvent,
-    pub(super) label: Option<LabelSource>,
-    pub(super) unlabel: Option<LabelSource>,
-    pub(super) trust: Option<TrustVerdict>,
-    pub(super) forget: Option<TrustVerdict>,
-}
-
-/// A claim and the action checked for it, ready to write.
-pub(super) struct Planned<'a> {
-    pub(super) entry: &'a ClaimLedgerEntry,
-    pub(super) resolution: Resolution,
+    edits: Arc<OnceCell<Arc<ContentEdits>>>,
 }
 
 impl ClaimReviewService {
@@ -91,8 +82,23 @@ impl ClaimReviewService {
             store: ClaimReviewRepository::new(database.clone()),
             drafts: LearningCurriculumRepository::new(database.clone()),
             checker_model: None,
+            edits: Arc::new(OnceCell::new()),
             database,
         }
+    }
+
+    /// Injects the shared `ContentEdits` instance from the DI container so
+    /// claim-review reads and writes never rebuild the registry per call.
+    pub fn with_edits(mut self, edits: Arc<ContentEdits>) -> Self {
+        self.edits = Arc::new(OnceCell::new_with(Some(edits)));
+        self
+    }
+
+    pub(super) async fn content_edits(&self) -> Result<Arc<ContentEdits>> {
+        self.edits
+            .get_or_try_init(|| async { crate::edits::content_edits(&self.database) })
+            .await
+            .map(Arc::clone)
     }
 
     /// The configured Learning checker, read without loading a model. The
@@ -158,6 +164,20 @@ impl ClaimReviewService {
         action: ClaimActionRequestDto,
         expected_revision: i64,
     ) -> Result<i64> {
+        self.resolve_outcome(lesson_id, claim_id, action, expected_revision)
+            .await
+            .map(|outcome| outcome.revision)
+    }
+
+    /// Applies the user's `action` to `claim_id`, returning both the review's
+    /// new revision and the `affected` invalidation keys from `ContentEdits`.
+    pub async fn resolve_outcome(
+        &self,
+        lesson_id: &str,
+        claim_id: &str,
+        action: ClaimActionRequestDto,
+        expected_revision: i64,
+    ) -> Result<ClaimActionOutcome> {
         let ledger = self.store.load(lesson_id).await?;
         let review = ledger
             .review
@@ -197,6 +217,20 @@ impl ClaimReviewService {
         action: ClaimActionRequestDto,
         expected_revision: i64,
     ) -> Result<i64> {
+        self.resolve_many_outcome(lesson_id, claim_ids, action, expected_revision)
+            .await
+            .map(|outcome| outcome.revision)
+    }
+
+    /// Applies one action to every claim in `claim_ids`, returning both the
+    /// review's new revision and the `affected` invalidation keys.
+    pub async fn resolve_many_outcome(
+        &self,
+        lesson_id: &str,
+        claim_ids: &[String],
+        action: ClaimActionRequestDto,
+        expected_revision: i64,
+    ) -> Result<ClaimActionOutcome> {
         let kind = action_kind(&action);
         let in_bulk = match &action {
             ClaimActionRequestDto::Confirm {
@@ -338,7 +372,7 @@ impl ClaimReviewService {
     /// Writes the planned claims' events and text changes, and what each
     /// gives the checker examples and trust calibration, in one unit of work
     /// under `revision`, then re-decides the claims a moved bar touches.
-    /// Returns the review's revision after.
+    /// Returns the review's revision after and affected invalidation keys.
     async fn carry_out(
         &self,
         review: &LessonReview,
@@ -346,24 +380,32 @@ impl ClaimReviewService {
         revision: Revision,
         planned: Vec<Planned<'_>>,
         batch_undo: bool,
-    ) -> Result<i64> {
-        let edits = crate::edits::content_edits(&self.database)?;
-        let (written, moved, uncommitted) = self
+    ) -> Result<ClaimActionOutcome> {
+        let edits = self.content_edits().await?;
+        let (mut written, moved, uncommitted) = self
             .commit(&edits, review, lesson_id, revision, &planned, batch_undo)
             .await?;
-        for pending in uncommitted {
-            let _ = edits.committed(pending).await;
-        }
+        let affected = commit_edits(&edits, uncommitted).await;
         // A bar the verdicts moved may have re-decided this lesson's claims.
         if self.redecide(lesson_id, moved).await? {
-            return Ok(self.store.load(lesson_id).await?.revision.0);
+            written = self.store.load(lesson_id).await?.revision;
         }
-        Ok(written.0)
+        Ok(ClaimActionOutcome {
+            revision: written.0,
+            affected,
+        })
+    }
+
+    /// Re-decides the claims of every kind whose bar a settlement moved;
+    /// whether that re-decided one of this lesson's claims.
+    async fn redecide(&self, lesson_id: &str, moved: Vec<ClaimKind>) -> Result<bool> {
+        let redecided = redecide_kinds(&self.database, moved).await?;
+        Ok(redecided.lessons.iter().any(|lesson| lesson == lesson_id))
     }
 
     /// The planned claims' events, and in a published lesson the edits and
     /// removals of its text, written with their settlement in one
-    /// transaction that checks the review's revision and advances it once.
+    /// transaction that checks the review's revision.
     /// Returns the revision after, the kinds whose bar the verdicts moved, and
     /// any pending edit follow-ups.
     async fn commit(
@@ -397,20 +439,29 @@ impl ClaimReviewService {
                 continue;
             }
             match &item.resolution.event {
-                event @ ClaimEvent::UserAction {
-                    action:
-                        UserAction::Edit { .. }
-                        | UserAction::Remove
-                        | UserAction::PutBack { .. }
-                        | UserAction::RestoreOriginal { .. },
-                    ..
-                } if published => {
-                    let pending = published_undo::apply_claim_action_in(
-                        &mut tx, edits, lesson_id, item.entry, event, &mut ended,
-                    )
-                    .await?;
-                    uncommitted.push(pending);
-                    wrote_via_edits = true;
+                ClaimEvent::UserAction { action, .. } if published => {
+                    if let Some(text_action) = PublishedTextAction::of(action) {
+                        let (step_ended, pending) = published_actions::apply_claim_action_in(
+                            &mut tx,
+                            edits,
+                            lesson_id,
+                            item.entry,
+                            text_action,
+                        )
+                        .await?;
+                        ended.extend(step_ended);
+                        uncommitted.push(pending);
+                        wrote_via_edits = true;
+                    } else {
+                        append_in(
+                            &mut tx,
+                            lesson_id,
+                            id,
+                            user.clone(),
+                            item.resolution.event.clone(),
+                        )
+                        .await?;
+                    }
                 }
                 event @ ClaimEvent::UserAction {
                     action: UserAction::PutBack { .. },
@@ -451,17 +502,13 @@ impl ClaimReviewService {
             );
             wrote_via_edits = true;
         }
-        let written = if wrote_via_edits {
-            revision_in(&mut tx, lesson_id).await?.unwrap_or(revision)
-        } else {
-            bump_revision(&mut tx, lesson_id).await?
-        };
+        let written = finish_revision_in(&mut tx, lesson_id, wrote_via_edits, revision).await?;
         let mut moved = Vec::new();
         for item in planned {
             let kinds = settle::settle_in(&mut tx, review, lesson_id, item).await?;
             add_kinds(&mut moved, kinds);
         }
-        if published {
+        if published && !wrote_via_edits {
             crate::assessment_repository::sync_disputed_questions_in(&mut tx, lesson_id).await?;
         }
         tx.commit().await?;
@@ -681,4 +728,25 @@ impl ClaimReviewService {
                 AppError::NotFound("The statement's section is not in the draft.".into())
             })
     }
+}
+
+/// Runs post-commit follow-ups for `uncommitted` edits and collects all unique
+/// `affected` invalidation keys (always including `learning.claims`).
+pub(super) async fn commit_edits(
+    edits: &ContentEdits,
+    uncommitted: Vec<Uncommitted>,
+) -> Vec<String> {
+    let mut affected = Vec::new();
+    for pending in uncommitted {
+        let outcome = edits.committed(pending).await;
+        for name in outcome.affected {
+            if !affected.contains(&name) {
+                affected.push(name);
+            }
+        }
+    }
+    if !affected.iter().any(|name| name == keys::affected::CLAIMS) {
+        affected.push(keys::affected::CLAIMS.into());
+    }
+    affected
 }

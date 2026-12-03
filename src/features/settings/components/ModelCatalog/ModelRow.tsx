@@ -8,6 +8,7 @@
 
 import { Check, CircleCheck, Download, Loader2, Play, RotateCw, TriangleAlert } from 'lucide-react';
 
+import { Button } from '@/components/ui';
 import { SeesImagesMark } from '@/features/model/components/SeesImagesMark';
 import type { ModelDownloadSummary } from '@/features/model/hooks/useDownloadState';
 import type { ShownFit } from '@/features/model/hooks/useModelFits';
@@ -18,7 +19,6 @@ import { VISION_CAPABILITY } from '@/utils/visionGeometry';
 
 import { embeddingBlockReason, formatCompact, formatSize, modelMetaLine } from './catalogUtils';
 import { hasModelVersions, modelQuantization } from './quantization';
-import { SECONDARY_BUTTON_CLASS } from '../settingsStyles';
 
 
 interface ModelRowProps {
@@ -82,11 +82,12 @@ export function ModelRow({
               {percentage != null ? `Paused · ${Math.round(percentage)}%` : 'Paused'}
             </span>
             {onResume ? (
-              <button
+              <Button
                 type="button"
+                variant="outline"
                 disabled={isStarting}
                 onClick={onResume}
-                className={`${SECONDARY_BUTTON_CLASS} gap-1.5`}
+                className="gap-1.5"
               >
                 {isStarting ? (
                   <>
@@ -99,7 +100,7 @@ export function ModelRow({
                     Resume
                   </>
                 )}
-              </button>
+              </Button>
             ) : null}
           </div>
         );
@@ -123,11 +124,12 @@ export function ModelRow({
             >
               Failed
             </span>
-            <button
+            <Button
               type="button"
+              variant="outline"
               disabled={isStarting}
               onClick={onRetry ?? onDownload}
-              className={`${SECONDARY_BUTTON_CLASS} gap-1.5`}
+              className="gap-1.5"
             >
               {isStarting ? (
                 <>
@@ -140,7 +142,7 @@ export function ModelRow({
                   Retry
                 </>
               )}
-            </button>
+            </Button>
           </div>
         );
       }
@@ -188,10 +190,10 @@ export function ModelRow({
     if (!isDownloadable) return null;
 
     return (
-      <button type="button" onClick={onDownload} className={`${SECONDARY_BUTTON_CLASS} gap-1.5`}>
+      <Button type="button" variant="outline" onClick={onDownload} className="gap-1.5">
         <Download className="h-3.5 w-3.5" aria-hidden="true" />
         Download
-      </button>
+      </Button>
     );
   };
 

@@ -16,7 +16,7 @@ import { toast } from '@/stores/toastStore';
 import { CLOUD_PROVIDER_NAMES, modelRefKey } from '@/utils/chatModelSelection';
 
 import { MIN_CONTEXT_LENGTH, TokenLimitField } from './TokenLimitField';
-import { clamp } from '../AITab/shared';
+import { normalizeNumericSetting } from '../SettingControls';
 
 const MIN_OUTPUT_TOKENS = 1;
 
@@ -49,7 +49,11 @@ function LimitControl({ label, help, min, reported, following, chosen, onSave, f
       else setDraft(inForce);
       return;
     }
-    const value = Math.round(clamp(draft, min, reported ?? Number.MAX_SAFE_INTEGER));
+    const value = normalizeNumericSetting(draft, {
+      min,
+      max: reported ?? undefined,
+      integer: true,
+    });
     setDraft(value);
     if (value !== inForce) onSave(value);
   };

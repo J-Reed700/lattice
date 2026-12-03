@@ -1,12 +1,12 @@
 import { formatDistanceToNow } from 'date-fns';
 
-import { SettingsSection } from '@/components/ui';
+import { Button } from '@/components/ui/button';
+import { SettingsSection } from '@/components/ui/SettingsSection';
 import {
   useIndexingActivitiesQuery,
   useIndexingControlMutation,
   useIndexingStatusQuery,
 } from '@/features/files/hooks/useIndexingStatusQuery';
-import { SECONDARY_BUTTON_CLASS } from '@/features/settings/components/settingsStyles';
 
 import { FailedItemsList } from './FailedItemsList';
 import { formatFailureLine, formatIndexingLine } from './formatIndexingStatus';
@@ -46,32 +46,32 @@ export function IndexingActivitySection() {
         steerable ? (
           <>
             {paused ? (
-              <button
+              <Button
                 type="button"
-                className={SECONDARY_BUTTON_CLASS}
+                variant="outline"
                 onClick={() => control.mutate('resume')}
                 disabled={control.isPending}
               >
                 Resume
-              </button>
+              </Button>
             ) : (
-              <button
+              <Button
                 type="button"
-                className={SECONDARY_BUTTON_CLASS}
+                variant="outline"
                 onClick={() => control.mutate('pause')}
                 disabled={control.isPending}
               >
                 Pause
-              </button>
+              </Button>
             )}
-            <button
+            <Button
               type="button"
-              className={SECONDARY_BUTTON_CLASS}
+              variant="outline"
               onClick={() => control.mutate('cancel')}
               disabled={control.isPending}
             >
               Stop
-            </button>
+            </Button>
           </>
         ) : null
       }

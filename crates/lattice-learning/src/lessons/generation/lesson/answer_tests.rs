@@ -601,10 +601,32 @@ async fn an_answer_with_an_uncited_section_is_not_read_when_sources_are_shown() 
     let model = writing(|_, user| {
         let mut answer = written_answer(user);
         answer["ideas"][0]["sections"][0]["cites"] = json!([]);
+        answer["ideas"][0]["sections"][0]["citations"] = json!([]);
         answer.to_string()
     });
 
-    assert_refused_for_citing_nothing(write(&model, &input, "Write it.").await);
+    let err = write(&model, &input, "Write it.").await.unwrap_err();
+    let msg = err.to_string();
+    assert!(
+        msg.contains(
+            "ideas[0].sections[0].cites names none of the things shown: name at least one."
+        ),
+        "{msg}"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_with_empty_cites_recovers_from_citations_when_sources_are_shown() {
+    let input = Input::of(&stored_prompt(), &sources(), StandardShape.lengths()).unwrap();
+    let model = writing(|_, user| {
+        let mut answer = written_answer(user);
+        answer["ideas"][0]["sections"][0]["cites"] = json!([]);
+        answer.to_string()
+    });
+
+    let stored: Value =
+        serde_json::from_str(&write(&model, &input, "Write it.").await.unwrap()).unwrap();
+    assert_eq!(stored["blocks"][0]["sourceIndex"], json!(0));
 }
 
 #[tokio::test]

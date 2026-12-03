@@ -158,21 +158,7 @@ pub async fn read_file_content_impl(
 ) -> Result<String, AppError> {
     let use_case = container.read_file_content_use_case();
     let request = ReadFileContentRequestDto { path };
-    let result = use_case.execute(request).await;
-
-    match result {
-        Ok(dto) => Ok(dto.content),
-        Err(AppError::FileTooLarge {
-            size_bytes,
-            max_size_bytes,
-            ..
-        }) => Err(AppError::InvalidInput(format!(
-            "File too large for available memory to preview (max {}, file is {})",
-            crate::infrastructure::services::memory_admission::format_bytes(max_size_bytes),
-            crate::infrastructure::services::memory_admission::format_bytes(size_bytes),
-        ))),
-        Err(e) => Err(e),
-    }
+    Ok(use_case.execute(request).await?.content)
 }
 
 /// Core implementation - Reads the content of a file as bytes for preview purposes
@@ -186,21 +172,7 @@ pub async fn read_file_bytes_impl(
 ) -> Result<Vec<u8>, AppError> {
     let use_case = container.read_file_bytes_use_case();
     let request = ReadFileBytesRequestDto { path };
-    let result = use_case.execute(request).await;
-
-    match result {
-        Ok(bytes) => Ok(bytes),
-        Err(AppError::FileTooLarge {
-            size_bytes,
-            max_size_bytes,
-            ..
-        }) => Err(AppError::InvalidInput(format!(
-            "File too large for available memory to preview (max {}, file is {})",
-            crate::infrastructure::services::memory_admission::format_bytes(max_size_bytes),
-            crate::infrastructure::services::memory_admission::format_bytes(size_bytes),
-        ))),
-        Err(e) => Err(e),
-    }
+    use_case.execute(request).await
 }
 
 /// Legacy Tauri shim - Reads the content of a file for preview purposes
@@ -213,19 +185,37 @@ pub async fn read_file_content(
     read_file_content_impl(&container, path).await
 }
 
-/// Wrap raw file bytes in a binary Tauri IPC response (no JSON number-array encoding).
-fn into_binary_ipc_response(bytes: Vec<u8>) -> tauri::ipc::Response {
-    tauri::ipc::Response::new(bytes)
+/// Binary Tauri IPC response (raw bytes without JSON number-array encoding)
+/// typed as `ArrayBuffer` in generated TypeScript bindings.
+pub struct BinaryIpcResponse(tauri::ipc::Response);
+
+impl BinaryIpcResponse {
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self(tauri::ipc::Response::new(bytes))
+    }
+}
+
+impl tauri::ipc::IpcResponse for BinaryIpcResponse {
+    fn body(self) -> tauri::Result<tauri::ipc::InvokeResponseBody> {
+        self.0.body()
+    }
+}
+
+impl specta::Type for BinaryIpcResponse {
+    fn inline(_type_map: &mut specta::TypeMap, _generics: specta::Generics) -> specta::DataType {
+        specta::datatype::GenericType::from(std::borrow::Cow::Borrowed("ArrayBuffer")).into()
+    }
 }
 
 /// Legacy Tauri shim - Reads the content of a file as raw binary bytes over Tauri IPC.
 #[tauri::command]
+#[specta::specta]
 pub async fn read_file_bytes(
     path: String,
     container: State<'_, Container>,
-) -> Result<tauri::ipc::Response, AppError> {
+) -> Result<BinaryIpcResponse, AppError> {
     let bytes = read_file_bytes_impl(&container, path).await?;
-    Ok(into_binary_ipc_response(bytes))
+    Ok(BinaryIpcResponse::new(bytes))
 }
 
 /// Core implementation - Retrieves file metadata (size and modification time) for a given path

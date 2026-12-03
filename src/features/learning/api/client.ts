@@ -4,9 +4,9 @@ import type * as Wire from '@/lib/bindings';
 import type { CommandArgList, CommandName } from '@/shared/ipc/transport';
 import type { ApiResult } from '@/types';
 
+import { generationJobsApi } from './generationJobs';
 import { learningCall } from './learningCall';
 import { lessonReviewApi } from './lessonReview';
-import { preparationControlApi } from './preparationControl';
 
 async function invokeCommand<C extends CommandName>(
   command: C,
@@ -65,27 +65,7 @@ export const learningApi = {
   ): Promise<ApiResult<Wire.LearningDiagnosticAttemptDto>> =>
     learningCall('skip_learning_diagnostic', { request }),
 
-  startLearningGenerationJob: (
-    request: Wire.StartLearningGenerationJobRequestDto,
-  ): Promise<ApiResult<Wire.LearningGenerationJob>> =>
-    learningCall('start_learning_generation_job', { request }),
-
-  cancelLearningGenerationJob: (
-    request: Wire.LearningGenerationJobActionRequestDto,
-  ): Promise<ApiResult<Wire.LearningGenerationJob>> =>
-    learningCall('cancel_learning_generation_job', { request }),
-
-  retryLearningGenerationJob: (
-    request: Wire.LearningGenerationJobActionRequestDto,
-  ): Promise<ApiResult<Wire.LearningGenerationJob>> =>
-    learningCall('retry_learning_generation_job', { request }),
-
-  ...preparationControlApi,
-
-  getLearningGenerationJob: (
-    id: string,
-  ): Promise<ApiResult<Wire.LearningGenerationJob>> =>
-    learningCall('get_learning_generation_job', { id }),
+  ...generationJobsApi,
 
   getLearningProgram: (
     id: string,

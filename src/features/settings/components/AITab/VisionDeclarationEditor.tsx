@@ -30,9 +30,8 @@ import {
   type VisionPreset,
 } from '@/utils/visionGeometry';
 
-import { NUMBER_FIELD_CLASS } from './shared';
 import { useLlmSettings } from './useLlmSettings';
-import { SettingsSelect } from '../SettingControls';
+import { SettingsNumberField, SettingsSelect } from '../SettingControls';
 
 type Choice = 'off' | 'conservative' | 'custom' | VisionPreset;
 
@@ -168,25 +167,19 @@ export function VisionDeclarationEditor({ value, defaultGeometry, onChange, mode
 function GeometryFields({ id, geometry, onCommit }: { id: string; geometry: VisionGeometry; onCommit: (next: VisionGeometry) => void }) {
   const fields = FIELDS[geometry.kind];
   const values = geometry as unknown as Record<string, number>;
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
 
-  // A saved change (or another preset) replaces whatever was being typed.
+  // A saved change (or another preset) clears any previous validation problem.
   useEffect(() => {
-    setDrafts({});
     setProblem(null);
   }, [geometry]);
 
-  const commit = (key: string) => {
-    const raw = drafts[key];
-    if (raw === undefined) return;
-    const parsed = Number(raw.trim());
-    if (raw.trim() === '' || !Number.isInteger(parsed) || parsed < 0 || parsed > 0xffff_ffff) {
+  const commit = (key: string, parsed: number) => {
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 0xffff_ffff) {
       setProblem('Use a whole number of 0 or more.');
       return;
     }
     if (parsed === values[key]) {
-      setDrafts((previous) => Object.fromEntries(Object.entries(previous).filter(([name]) => name !== key)));
       setProblem(null);
       return;
     }
@@ -223,22 +216,25 @@ function GeometryFields({ id, geometry, onCommit }: { id: string; geometry: Visi
         })}
       </div>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-3 gap-y-2">
-        {fields.map((field) => (
-          <label key={field.key} className="flex min-w-0 flex-col gap-1 text-xs text-text-muted">
-            {field.label}
-            <input
-              type="number"
-              inputMode="numeric"
-              min={0}
-              step={1}
-              value={drafts[field.key] ?? String(values[field.key])}
-              onChange={(event) => setDrafts((previous) => ({ ...previous, [field.key]: event.target.value }))}
-              onBlur={() => commit(field.key)}
-              onKeyDown={(event) => { if (event.key === 'Enter') commit(field.key); }}
-              className={cn(NUMBER_FIELD_CLASS, 'h-7 w-full text-xs')}
-            />
-          </label>
-        ))}
+        {fields.map((field) => {
+          const fieldId = `${id}-${field.key}`;
+          return (
+            <div key={field.key} className="flex min-w-0 flex-col gap-1 text-xs text-text-muted">
+              <label htmlFor={fieldId}>{field.label}</label>
+              <SettingsNumberField
+                id={fieldId}
+                min={0}
+                step={1}
+                integer
+                size="sm"
+                value={values[field.key]}
+                onCommit={(parsed) => commit(field.key, parsed)}
+                className="w-full"
+                inputClassName="w-full flex-1 text-xs"
+              />
+            </div>
+          );
+        })}
       </div>
       {problem ? <p role="alert" className="mt-2 text-xs text-danger-fg">{problem}</p> : null}
     </div>

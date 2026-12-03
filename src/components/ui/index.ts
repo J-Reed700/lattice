@@ -61,3 +61,5 @@ export type { SplitHandleProps } from './SplitHandle';
 export { SortableList } from './SortableList';
 export { PairingBoard } from './PairingBoard';
 export { SaveStatus } from './SaveStatus';
+export { ProgressRing } from './ProgressRing';
+export type { ProgressRingProps } from './ProgressRing';

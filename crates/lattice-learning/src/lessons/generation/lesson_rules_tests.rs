@@ -1103,6 +1103,30 @@ fn a_lesson_question_whose_key_is_in_its_prompt_is_a_finding() {
 }
 
 #[test]
+fn answer_in_prompt_and_choice_by_position_have_distinct_finding_ids() {
+    let mut candidate = question_case(
+        "Which rule says the Alpha limit stays inside the marked line?",
+        [
+            "the Alpha limit stays inside the marked line",
+            "Bravo lets the limit move past the marked line",
+            "Charlie ignores the marked line in every case",
+            "Delta stops the limit before the marked line",
+        ],
+        0,
+    );
+    candidate["questions"][0]["explanation"] = json!("Option A is the right choice.");
+    let ids = rule_ids(&lesson_rules(&candidate));
+    assert_eq!(
+        ids,
+        [
+            "rule/answer-in-prompt/question-0",
+            "rule/choice-by-position/question-0"
+        ],
+        "{ids:?}"
+    );
+}
+
+#[test]
 fn consecutive_duplicates_and_prefix_stutters_in_prose_and_lists_are_findings() {
     let mut candidate = lesson();
     candidate["blocks"][7]["body"] = json!(

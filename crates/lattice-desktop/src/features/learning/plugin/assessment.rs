@@ -263,6 +263,7 @@ pub(super) fn quiz_workers(
     (
         crate::features::learning::quiz_bank_jobs::QuizBankWorker {
             database: container.database().clone(),
+            edits: std::sync::Arc::clone(container.content_edits()),
             load_llm: loader(container.clone(), model_requirements::assessment()),
         },
         crate::features::learning::quiz_bank_jobs::QuizGradingWorker {

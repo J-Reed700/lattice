@@ -1,19 +1,6 @@
 //! Deterministic wording guards for option-position references and
 //! non-choice distractor leaks in quiz items and lesson questions.
-
-fn contains_word_bounded_ascii(haystack: &str, needle: &str) -> bool {
-    let bytes = haystack.as_bytes();
-    haystack.match_indices(needle).any(|(pos, _)| {
-        let left_ok = pos
-            .checked_sub(1)
-            .and_then(|idx| bytes.get(idx))
-            .is_none_or(|b| !(b.is_ascii_alphanumeric() || *b == b'_'));
-        let right_ok = bytes
-            .get(pos + needle.len())
-            .is_none_or(|b| !(b.is_ascii_alphanumeric() || *b == b'_'));
-        left_ok && right_ok
-    })
-}
+use lattice_core::shared::text::{contains_word, WordCase};
 
 /// Which of an item's options a phrase would name: a zero-based slot, or the
 /// final one.
@@ -32,7 +19,7 @@ const CASE_SENSITIVE_PHRASES: &[(&str, Slot)] = &[
     ("Choice A", Slot::At(0)),
 ];
 
-/// Phrases matched against the lower-cased text.
+/// Phrases matched case-insensitively.
 const LOWERCASE_PHRASES: &[(&str, Slot)] = &[
     ("option b", Slot::At(1)),
     ("option c", Slot::At(2)),
@@ -82,28 +69,26 @@ pub(crate) fn option_position_reference_in(
     subject_text: &[&str],
 ) -> bool {
     let normalized = text.replace('\u{2019}', "'");
-    let lower = normalized.to_ascii_lowercase();
     let subject: Vec<String> = subject_text
         .iter()
         .map(|part| part.replace('\u{2019}', "'"))
         .collect();
-    let subject_lower: Vec<String> = subject.iter().map(|p| p.to_ascii_lowercase()).collect();
     let names_an_option = |slot: Slot| match slot {
         Slot::At(index) => index < option_count,
         Slot::Last => option_count >= 2,
     };
     CASE_SENSITIVE_PHRASES.iter().any(|(phrase, slot)| {
         names_an_option(*slot)
-            && contains_word_bounded_ascii(&normalized, phrase)
+            && contains_word(&normalized, phrase, WordCase::Sensitive)
             && !subject
                 .iter()
-                .any(|s| contains_word_bounded_ascii(s, phrase))
+                .any(|s| contains_word(s, phrase, WordCase::Sensitive))
     }) || LOWERCASE_PHRASES.iter().any(|(phrase, slot)| {
         names_an_option(*slot)
-            && contains_word_bounded_ascii(&lower, phrase)
-            && !subject_lower
+            && contains_word(&normalized, phrase, WordCase::IgnoreCase)
+            && !subject
                 .iter()
-                .any(|s| contains_word_bounded_ascii(s, phrase))
+                .any(|s| contains_word(s, phrase, WordCase::IgnoreCase))
     })
 }
 
@@ -120,10 +105,11 @@ pub(super) fn contains_non_choice_distractor_reference(text: &str, quote: &str) 
         "wrong option",
         "wrong options",
     ];
-    let lower = text.replace('\u{2019}', "'").to_ascii_lowercase();
-    let quote = quote.replace('\u{2019}', "'").to_ascii_lowercase();
+    let normalized = text.replace('\u{2019}', "'");
+    let quote = quote.replace('\u{2019}', "'").to_lowercase();
     PHRASES.iter().any(|phrase| {
-        contains_word_bounded_ascii(&lower, phrase) && !quote.contains(phrase.trim_end_matches('s'))
+        contains_word(&normalized, phrase, WordCase::IgnoreCase)
+            && !quote.contains(phrase.trim_end_matches('s'))
     })
 }
 

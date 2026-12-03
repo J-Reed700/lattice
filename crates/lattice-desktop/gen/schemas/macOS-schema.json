@@ -3867,6 +3867,78 @@
           "markdownDescription": "Denies the start_vision_projector_download command without any pre-configured scope."
         },
         {
+          "description": "Enables the apply_content_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "edits:allow-apply-content-edit",
+          "markdownDescription": "Enables the apply_content_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_content_edit_history command without any pre-configured scope.",
+          "type": "string",
+          "const": "edits:allow-get-content-edit-history",
+          "markdownDescription": "Enables the get_content_edit_history command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_content_edits command without any pre-configured scope.",
+          "type": "string",
+          "const": "edits:allow-list-content-edits",
+          "markdownDescription": "Enables the list_content_edits command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_content_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "edits:allow-open-content-edit",
+          "markdownDescription": "Enables the open_content_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the preview_content_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "edits:allow-preview-content-edit",
+          "markdownDescription": "Enables the preview_content_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the revert_content_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "edits:allow-revert-content-edit",
+          "markdownDescription": "Enables the revert_content_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the apply_content_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "edits:deny-apply-content-edit",
+          "markdownDescription": "Denies the apply_content_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_content_edit_history command without any pre-configured scope.",
+          "type": "string",
+          "const": "edits:deny-get-content-edit-history",
+          "markdownDescription": "Denies the get_content_edit_history command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_content_edits command without any pre-configured scope.",
+          "type": "string",
+          "const": "edits:deny-list-content-edits",
+          "markdownDescription": "Denies the list_content_edits command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_content_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "edits:deny-open-content-edit",
+          "markdownDescription": "Denies the open_content_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the preview_content_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "edits:deny-preview-content-edit",
+          "markdownDescription": "Denies the preview_content_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the revert_content_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "edits:deny-revert-content-edit",
+          "markdownDescription": "Denies the revert_content_edit command without any pre-configured scope."
+        },
+        {
           "description": "Enables the generate_embedding command without any pre-configured scope.",
           "type": "string",
           "const": "embeddings:allow-generate-embedding",
@@ -5055,18 +5127,6 @@
           "markdownDescription": "Enables the edit_learning_course_plan_entry command without any pre-configured scope."
         },
         {
-          "description": "Enables the edit_learning_lesson_question command without any pre-configured scope.",
-          "type": "string",
-          "const": "learning:allow-edit-learning-lesson-question",
-          "markdownDescription": "Enables the edit_learning_lesson_question command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the edit_learning_lesson_section command without any pre-configured scope.",
-          "type": "string",
-          "const": "learning:allow-edit-learning-lesson-section",
-          "markdownDescription": "Enables the edit_learning_lesson_section command without any pre-configured scope."
-        },
-        {
           "description": "Enables the ensure_learning_lesson_note command without any pre-configured scope.",
           "type": "string",
           "const": "learning:allow-ensure-learning-lesson-note",
@@ -5185,12 +5245,6 @@
           "type": "string",
           "const": "learning:allow-get-learning-lesson-evidence",
           "markdownDescription": "Enables the get_learning_lesson_evidence command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the get_learning_lesson_question command without any pre-configured scope.",
-          "type": "string",
-          "const": "learning:allow-get-learning-lesson-question",
-          "markdownDescription": "Enables the get_learning_lesson_question command without any pre-configured scope."
         },
         {
           "description": "Enables the get_learning_memory command without any pre-configured scope.",
@@ -5421,6 +5475,12 @@
           "markdownDescription": "Enables the prepare_learning_lesson command without any pre-configured scope."
         },
         {
+          "description": "Enables the prepare_learning_lessons command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:allow-prepare-learning-lessons",
+          "markdownDescription": "Enables the prepare_learning_lessons command without any pre-configured scope."
+        },
+        {
           "description": "Enables the prepare_learning_module command without any pre-configured scope.",
           "type": "string",
           "const": "learning:allow-prepare-learning-module",
@@ -5449,6 +5509,12 @@
           "type": "string",
           "const": "learning:allow-preview-learning-pack-import",
           "markdownDescription": "Enables the preview_learning_pack_import command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the prioritize_learning_generation_job command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:allow-prioritize-learning-generation-job",
+          "markdownDescription": "Enables the prioritize_learning_generation_job command without any pre-configured scope."
         },
         {
           "description": "Enables the reassess_learning_source_trust command without any pre-configured scope.",
@@ -5515,6 +5581,12 @@
           "type": "string",
           "const": "learning:allow-request-learning-tutor-response",
           "markdownDescription": "Enables the request_learning_tutor_response command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the reset_learning_lesson_preparation command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:allow-reset-learning-lesson-preparation",
+          "markdownDescription": "Enables the reset_learning_lesson_preparation command without any pre-configured scope."
         },
         {
           "description": "Enables the resolve_learning_claim command without any pre-configured scope.",
@@ -5811,12 +5883,6 @@
           "markdownDescription": "Enables the update_learning_source_policy command without any pre-configured scope."
         },
         {
-          "description": "Enables the update_study_card command without any pre-configured scope.",
-          "type": "string",
-          "const": "learning:allow-update-study-card",
-          "markdownDescription": "Enables the update_study_card command without any pre-configured scope."
-        },
-        {
           "description": "Denies the accept_learning_card_draft command without any pre-configured scope.",
           "type": "string",
           "const": "learning:deny-accept-learning-card-draft",
@@ -6105,18 +6171,6 @@
           "markdownDescription": "Denies the edit_learning_course_plan_entry command without any pre-configured scope."
         },
         {
-          "description": "Denies the edit_learning_lesson_question command without any pre-configured scope.",
-          "type": "string",
-          "const": "learning:deny-edit-learning-lesson-question",
-          "markdownDescription": "Denies the edit_learning_lesson_question command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the edit_learning_lesson_section command without any pre-configured scope.",
-          "type": "string",
-          "const": "learning:deny-edit-learning-lesson-section",
-          "markdownDescription": "Denies the edit_learning_lesson_section command without any pre-configured scope."
-        },
-        {
           "description": "Denies the ensure_learning_lesson_note command without any pre-configured scope.",
           "type": "string",
           "const": "learning:deny-ensure-learning-lesson-note",
@@ -6235,12 +6289,6 @@
           "type": "string",
           "const": "learning:deny-get-learning-lesson-evidence",
           "markdownDescription": "Denies the get_learning_lesson_evidence command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the get_learning_lesson_question command without any pre-configured scope.",
-          "type": "string",
-          "const": "learning:deny-get-learning-lesson-question",
-          "markdownDescription": "Denies the get_learning_lesson_question command without any pre-configured scope."
         },
         {
           "description": "Denies the get_learning_memory command without any pre-configured scope.",
@@ -6471,6 +6519,12 @@
           "markdownDescription": "Denies the prepare_learning_lesson command without any pre-configured scope."
         },
         {
+          "description": "Denies the prepare_learning_lessons command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:deny-prepare-learning-lessons",
+          "markdownDescription": "Denies the prepare_learning_lessons command without any pre-configured scope."
+        },
+        {
           "description": "Denies the prepare_learning_module command without any pre-configured scope.",
           "type": "string",
           "const": "learning:deny-prepare-learning-module",
@@ -6499,6 +6553,12 @@
           "type": "string",
           "const": "learning:deny-preview-learning-pack-import",
           "markdownDescription": "Denies the preview_learning_pack_import command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the prioritize_learning_generation_job command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:deny-prioritize-learning-generation-job",
+          "markdownDescription": "Denies the prioritize_learning_generation_job command without any pre-configured scope."
         },
         {
           "description": "Denies the reassess_learning_source_trust command without any pre-configured scope.",
@@ -6565,6 +6625,12 @@
           "type": "string",
           "const": "learning:deny-request-learning-tutor-response",
           "markdownDescription": "Denies the request_learning_tutor_response command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the reset_learning_lesson_preparation command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:deny-reset-learning-lesson-preparation",
+          "markdownDescription": "Denies the reset_learning_lesson_preparation command without any pre-configured scope."
         },
         {
           "description": "Denies the resolve_learning_claim command without any pre-configured scope.",
@@ -6861,12 +6927,6 @@
           "markdownDescription": "Denies the update_learning_source_policy command without any pre-configured scope."
         },
         {
-          "description": "Denies the update_study_card command without any pre-configured scope.",
-          "type": "string",
-          "const": "learning:deny-update-study-card",
-          "markdownDescription": "Denies the update_study_card command without any pre-configured scope."
-        },
-        {
           "description": "Enables the create_mention command without any pre-configured scope.",
           "type": "string",
           "const": "mention:allow-create-mention",
@@ -7131,6 +7191,12 @@
           "markdownDescription": "Enables the set_active_utility_model command without any pre-configured scope."
         },
         {
+          "description": "Enables the unload_local_model command without any pre-configured scope.",
+          "type": "string",
+          "const": "model:allow-unload-local-model",
+          "markdownDescription": "Enables the unload_local_model command without any pre-configured scope."
+        },
+        {
           "description": "Enables the warm_up_active_chat_model command without any pre-configured scope.",
           "type": "string",
           "const": "model:allow-warm-up-active-chat-model",
@@ -7333,6 +7399,12 @@
           "type": "string",
           "const": "model:deny-set-active-utility-model",
           "markdownDescription": "Denies the set_active_utility_model command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the unload_local_model command without any pre-configured scope.",
+          "type": "string",
+          "const": "model:deny-unload-local-model",
+          "markdownDescription": "Denies the unload_local_model command without any pre-configured scope."
         },
         {
           "description": "Denies the warm_up_active_chat_model command without any pre-configured scope.",

@@ -2,11 +2,11 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { RelationDto } from '@/lib/bindings';
+import type { Relation } from '@/lib/bindings';
 
 import { CitationCard } from '../CitationCard';
 
-const LABELS: [RelationDto, string][] = [
+const LABELS: [Relation, string][] = [
   ['quotes', 'Quoted from'],
   ['restates', 'Paraphrased from'],
   ['summarizes', 'Summarized from'],

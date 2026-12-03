@@ -5,8 +5,11 @@ import { MemoryRouter, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { ConversationsProvider } from '@/features/chat/controller/ConversationsProvider';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
+import { spaceGlyphColor } from '@/features/spaces/model/spaces';
 import { VaultAPI } from '@/lib/api';
+import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import type { ConversationSpaceDto } from '@/types';
 
 import { RailSpacesSection } from '../RailSpacesSection';
@@ -40,20 +43,31 @@ function renderSpaces({
   compact = false,
   isOnChat = false,
   initialPath = '/home',
-}: { compact?: boolean; isOnChat?: boolean; initialPath?: string } = {}) {
-  const client = new QueryClient({
+  client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
-  });
-  return render(
+  }),
+}: { compact?: boolean; isOnChat?: boolean; initialPath?: string; client?: QueryClient } = {}) {
+  const wrap = (c: boolean, onChat: boolean, path: string) => (
     <QueryClientProvider client={client}>
-      <TooltipProvider>
-        <MemoryRouter initialEntries={[initialPath]}>
-          <RailSpacesSection compact={compact} isOnChat={isOnChat} />
-          <Location />
-        </MemoryRouter>
-      </TooltipProvider>
-    </QueryClientProvider>,
+      <ConversationsProvider>
+        <TooltipProvider>
+          <MemoryRouter initialEntries={[path]}>
+            <RailSpacesSection compact={c} isOnChat={onChat} />
+            <Location />
+          </MemoryRouter>
+        </TooltipProvider>
+      </ConversationsProvider>
+    </QueryClientProvider>
   );
+  const view = render(wrap(compact, isOnChat, initialPath));
+  return {
+    client,
+    ...view,
+    rerenderWith: (next: { compact?: boolean; isOnChat?: boolean; initialPath?: string }) =>
+      view.rerender(
+        wrap(next.compact ?? compact, next.isOnChat ?? isOnChat, next.initialPath ?? initialPath),
+      ),
+  };
 }
 
 describe('RailSpacesSection', () => {
@@ -62,6 +76,9 @@ describe('RailSpacesSection', () => {
     localStorage.clear();
     conversationUiStore.setState({ selectedSpaceId: null, activeConversationId: null });
     api.listConversationSpaces = vi.fn().mockResolvedValue({ ok: true, data: [] });
+    api.listConversationsExplorer = vi.fn().mockResolvedValue({ ok: true, data: { conversations: [] } });
+    api.getConversationMessages = vi.fn().mockResolvedValue({ ok: true, data: { messages: [], total: 0 } });
+    api.getConversation = vi.fn().mockResolvedValue({ ok: true, data: null });
     api.createConversationSpace = vi.fn().mockResolvedValue({
       ok: true,
       data: makeSpace(99, { id: 'space-new', name: 'Biochemistry' }),
@@ -98,7 +115,7 @@ describe('RailSpacesSection', () => {
       ],
     });
 
-    const { rerender } = renderSpaces({ isOnChat: false });
+    const { rerenderWith } = renderSpaces({ isOnChat: false });
 
     expect(await screen.findByRole('button', { name: 'Space: Research' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Space: Design' })).toBeInTheDocument();
@@ -111,22 +128,87 @@ describe('RailSpacesSection', () => {
     expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent('/chat');
 
     // Re-render as if we are now on /chat; clicking the active space again clears back to All spaces
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    rerender(
-      <QueryClientProvider client={client}>
-        <TooltipProvider>
-          <MemoryRouter initialEntries={['/chat']}>
-            <RailSpacesSection compact={false} isOnChat />
-            <Location />
-          </MemoryRouter>
-        </TooltipProvider>
-      </QueryClientProvider>,
-    );
+    rerenderWith({ compact: false, isOnChat: true, initialPath: '/chat' });
 
     const activeBtn = await screen.findByRole('button', { name: 'Space: Research' });
     expect(activeBtn).toHaveAttribute('aria-pressed', 'true');
     await user.click(activeBtn);
     expect(conversationUiStore.getState().selectedSpaceId).toBeNull();
+  });
+
+  it('uses the provider setSelectedSpace rule to clear an active conversation from another space and reload on Chat', async () => {
+    const user = userEvent.setup();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+    });
+    client.setQueryData(conversationKeys.detail('conv-design'), {
+      id: 'conv-design',
+      spaceId: 's-design',
+      title: 'Design thread',
+      createdAt: '2026-10-01T00:00:00Z',
+      updatedAt: '2026-10-20T00:00:00Z',
+      messages: [],
+    });
+    conversationUiStore.setState({ selectedSpaceId: 's-design', activeConversationId: 'conv-design' });
+    api.listConversationSpaces.mockResolvedValue({
+      ok: true,
+      data: [
+        makeSpace(1, { id: 's-research', name: 'Research' }),
+        makeSpace(2, { id: 's-design', name: 'Design' }),
+      ],
+    });
+
+    renderSpaces({ isOnChat: true, initialPath: '/chat', client });
+    const researchBtn = await screen.findByRole('button', { name: 'Space: Research' });
+    api.listConversationsExplorer.mockClear();
+
+    await user.click(researchBtn);
+    expect(conversationUiStore.getState().selectedSpaceId).toBe('s-research');
+    expect(conversationUiStore.getState().activeConversationId).toBeNull();
+    await waitFor(() =>
+      expect(api.listConversationsExplorer).toHaveBeenCalledWith(
+        expect.objectContaining({ spaceId: 's-research' }),
+      ),
+    );
+  });
+
+  it('avoids colliding with archived space names on create and keeps dot colour independent of list position', async () => {
+    const user = userEvent.setup();
+    api.listConversationSpaces.mockResolvedValue({
+      ok: true,
+      data: [
+        makeSpace(1, { id: 's-alpha', name: 'Alpha', accentColor: null }),
+        makeSpace(2, { id: 's-arch', name: 'Research', accentColor: null, isArchived: true }),
+      ],
+    });
+    api.createConversationSpace.mockResolvedValue({
+      ok: true,
+      data: makeSpace(3, { id: 's-res-2', name: 'Research 2' }),
+    });
+
+    renderSpaces();
+    const alphaBtn = await screen.findByRole('button', { name: 'Space: Alpha' });
+    const dotInRail = alphaBtn.querySelector('span[style]') as HTMLElement;
+    expect(dotInRail.style.backgroundColor).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Manage spaces' }));
+    const popover = await screen.findByRole('dialog');
+    const dotInPopover = within(popover)
+      .getByText('Alpha')
+      .closest('button')
+      ?.querySelector('span[style]') as HTMLElement;
+    expect(dotInPopover.style.backgroundColor).toBe(dotInRail.style.backgroundColor);
+    expect(spaceGlyphColor({ id: 's-alpha', accentColor: null })).toBeTruthy();
+
+    await user.click(within(popover).getByRole('button', { name: 'New space' }));
+    await user.type(within(popover).getByLabelText('New space name'), 'Research');
+    await user.click(within(popover).getByRole('button', { name: 'Add' }));
+
+    await waitFor(() =>
+      expect(api.createConversationSpace).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Research 2' }),
+      ),
+    );
   });
 
   it('caps direct rail spaces at 5, shows +N More spaces, and persists pin configuration', async () => {
@@ -239,22 +321,12 @@ describe('RailSpacesSection', () => {
       data: [makeSpace(1, { id: 'sp-1', name: 'Research' })],
     });
 
-    const { rerender } = renderSpaces({ isOnChat: false });
+    const { rerenderWith } = renderSpaces({ isOnChat: false });
     const offChatBtn = await screen.findByRole('button', { name: 'Space: Research' });
     expect(offChatBtn).toHaveAttribute('aria-pressed', 'true');
     expect(offChatBtn).not.toHaveClass('bg-surface');
 
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    rerender(
-      <QueryClientProvider client={client}>
-        <TooltipProvider>
-          <MemoryRouter initialEntries={['/chat']}>
-            <RailSpacesSection compact={false} isOnChat />
-            <Location />
-          </MemoryRouter>
-        </TooltipProvider>
-      </QueryClientProvider>,
-    );
+    rerenderWith({ compact: false, isOnChat: true, initialPath: '/chat' });
     const onChatBtn = await screen.findByRole('button', { name: 'Space: Research' });
     expect(onChatBtn).toHaveClass('bg-surface', 'shadow-sm', 'ring-1', 'ring-border-subtle');
   });

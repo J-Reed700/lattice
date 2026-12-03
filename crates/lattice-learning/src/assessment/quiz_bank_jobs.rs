@@ -9,9 +9,7 @@ use crate::assessment_generation::{
     self as generation, AuthoredItem, AuthoringNeed, MaterialPassage, RawGrade, ShortAnswer,
     StoredItem, WrittenAnswer,
 };
-use crate::assessment_repository::{
-    BankItem, CandidateReviewStatus, ItemGrade, LearningAssessmentRepository,
-};
+use crate::assessment_repository::{BankItem, ItemGrade, LearningAssessmentRepository};
 use crate::bank_writing::BankWriting;
 use crate::curriculum_repository::lesson_rank_in;
 use crate::dto::{
@@ -93,6 +91,49 @@ pub struct BankReport {
     pub dropped: Vec<String>,
 }
 
+/// Typed `result_ref` payload for completed `learning.quiz_bank` jobs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct QuizBankResult(usize);
+
+impl QuizBankResult {
+    fn encode(self) -> String {
+        format!("quiz_bank:{}", self.0)
+    }
+
+    fn parse(raw: Option<&str>) -> usize {
+        raw.and_then(|result| result.strip_prefix("quiz_bank:"))
+            .and_then(|count| count.parse().ok())
+            .unwrap_or(0)
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QuizBankRequest {
+    program_id: String,
+    scope: LearningQuizScopeDto,
+    #[serde(default)]
+    top_up: bool,
+    #[serde(default)]
+    lesson_stage: bool,
+}
+
+async fn store_authored_items(
+    database: &Database,
+    program_id: &str,
+    items: Vec<AuthoredItem>,
+    author_model: &str,
+) -> Result<usize> {
+    let bank_items: Vec<BankItem> = items.into_iter().map(BankItem::from).collect();
+    LearningAssessmentRepository::insert_bank_items(
+        database,
+        program_id,
+        &bank_items,
+        Some(author_model),
+    )
+    .await
+}
+
 /// Write a quiz's missing questions with `llm` now, as the `quiz_bank` job's
 /// general path does (per-format authoring, code checks, shuffled options,
 /// blinded key review), without the job runner. For the course eval's live
@@ -104,32 +145,17 @@ pub async fn prepare_bank_now(
     scope: &LearningQuizScopeDto,
     top_up: bool,
 ) -> Result<BankReport> {
-    let needs =
-        LearningAssessmentRepository::bank_needs(database, program_id, scope, top_up).await?;
+    let plan = LearningAssessmentRepository::bank_plan(database, program_id, scope, top_up).await?;
     let mut report = BankReport::default();
-    let mut writing = BankWriting::new(needs);
+    let mut writing = BankWriting::with_held(plan.needs, plan.held_keys);
     while let Some(need) = writing.next() {
-        let authored = generation::author_items(llm, &need).await?;
+        let held_keys = writing.held_keys_for(&need);
+        let authored =
+            generation::author_items_with_keys(llm, &need, &held_keys, &plan.companies).await?;
         writing.wrote(&need, &authored);
         report.dropped.extend(authored.dropped);
-        let items: Vec<BankItem> = authored
-            .items
-            .into_iter()
-            .map(|item| BankItem {
-                item: item.candidate,
-                source_quote: item.source_quote,
-                lesson_id: item.lesson_id,
-                origin: "bank",
-                review_status: CandidateReviewStatus::Agreed,
-            })
-            .collect();
-        report.written += LearningAssessmentRepository::insert_bank_items(
-            database,
-            program_id,
-            &items,
-            Some(llm.model_name()),
-        )
-        .await?;
+        report.written +=
+            store_authored_items(database, program_id, authored.items, llm.model_name()).await?;
     }
     Ok(report)
 }
@@ -188,12 +214,7 @@ pub async fn lesson_stage_report(database: &Database, job_id: &str) -> Result<Op
     if job.status != JobStatus::Completed {
         return Ok(None);
     }
-    let written = job
-        .result_ref
-        .as_deref()
-        .and_then(|result| result.strip_prefix("quiz_bank:"))
-        .and_then(|count| count.parse().ok())
-        .unwrap_or(0);
+    let written = QuizBankResult::parse(job.result_ref.as_deref());
     let dropped = match store.checkpoint(job_id, LESSON_BANK_CHECKPOINT).await? {
         Some(saved) => serde_json::from_value::<LessonBank>(saved)?.dropped,
         None => Vec::new(),
@@ -201,18 +222,12 @@ pub async fn lesson_stage_report(database: &Database, job_id: &str) -> Result<Op
     Ok(Some(BankReport { written, dropped }))
 }
 
-fn requested_str<'a>(job: &'a JobRecord, field: &str) -> Result<&'a str> {
-    job.requested
-        .get(field)
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| AppError::InvalidInput(format!("The quiz job has no {field}.")))
-}
-
 /// Writes a quiz's question bank.
 #[derive(Clone)]
 pub struct QuizBankWorker {
     pub database: Database,
     pub load_llm: ModelLoader,
+    pub edits: Arc<lattice_core::shared::edits::ContentEdits>,
 }
 
 #[async_trait::async_trait]
@@ -220,34 +235,22 @@ impl JobHandler for QuizBankWorker {
     async fn run(&self, context: &JobContext) -> Result<JobOutcome> {
         let _activity =
             lattice_core::shared::runtime::user_activity::UserActivity::begin("Preparing a quiz");
-        let job = context.job();
-        let program_id = requested_str(job, "programId")?.to_string();
-        let scope: LearningQuizScopeDto =
-            serde_json::from_value(job.requested.get("scope").cloned().unwrap_or_default())
-                .map_err(|_| AppError::InvalidInput("The quiz job names no quiz.".into()))?;
-        let top_up = job
-            .requested
-            .get("topUp")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
-        let needs = Box::pin(LearningAssessmentRepository::bank_needs(
+        let request: QuizBankRequest = serde_json::from_value(context.job().requested.clone())
+            .map_err(|_| AppError::InvalidInput("The quiz job request is invalid.".into()))?;
+        let plan = LearningAssessmentRepository::bank_plan(
             &self.database,
-            &program_id,
-            &scope,
-            top_up,
-        ))
+            &request.program_id,
+            &request.scope,
+            request.top_up,
+        )
         .await?;
-        let lesson_stage = job
-            .requested
-            .get("lessonStage")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
-        if lesson_stage && !needs.is_empty() {
-            return Box::pin(self.run_lesson_stage(context, &program_id, &scope)).await;
+        if request.lesson_stage && !plan.needs.is_empty() {
+            return Box::pin(self.run_lesson_stage(context, &request.program_id, &request.scope))
+                .await;
         }
-        if needs.is_empty() {
+        if plan.needs.is_empty() {
             return Ok(JobOutcome::Completed {
-                result_ref: "quiz_bank:0".into(),
+                result_ref: QuizBankResult(0).encode(),
                 message: "This quiz's questions are ready.".into(),
             });
         }
@@ -257,11 +260,11 @@ impl JobHandler for QuizBankWorker {
         let pin = pin?;
         let llm = pin.llm.as_ref();
         let total = context.job().progress_total;
-        let planned = needs.len();
+        let planned = plan.needs.len();
         let mut written = 0usize;
         let mut dropped = 0usize;
         let mut taken = 0usize;
-        let mut writing = BankWriting::new(needs);
+        let mut writing = BankWriting::with_held(plan.needs, plan.held_keys);
         while let Some(need) = writing.next() {
             context
                 .progress(
@@ -271,8 +274,14 @@ impl JobHandler for QuizBankWorker {
                 )
                 .await?;
             taken += 1;
+            let held_keys = writing.held_keys_for(&need);
             let Some(authored) = context
-                .until_cancelled(Box::pin(generation::author_items(llm, &need)))
+                .until_cancelled(Box::pin(generation::author_items_with_keys(
+                    llm,
+                    &need,
+                    &held_keys,
+                    &plan.companies,
+                )))
                 .await
             else {
                 return Ok(JobOutcome::Stopped);
@@ -280,29 +289,24 @@ impl JobHandler for QuizBankWorker {
             let authored = authored?;
             writing.wrote(&need, &authored);
             dropped += authored.dropped.len();
-            let items: Vec<BankItem> = authored
-                .items
-                .into_iter()
-                .map(|item| BankItem {
-                    item: item.candidate,
-                    source_quote: item.source_quote,
-                    lesson_id: item.lesson_id,
-                    origin: "bank",
-                    review_status: CandidateReviewStatus::Agreed,
-                })
-                .collect();
-            written += LearningAssessmentRepository::insert_bank_items(
+            written += store_authored_items(
                 &self.database,
-                &program_id,
-                &items,
-                Some(llm.model_name()),
+                &request.program_id,
+                authored.items,
+                llm.model_name(),
             )
             .await?;
         }
         Ok(JobOutcome::Completed {
-            result_ref: format!("quiz_bank:{written}"),
-            message: completion_message(&self.database, &program_id, &scope, written, dropped)
-                .await?,
+            result_ref: QuizBankResult(written).encode(),
+            message: completion_message(
+                &self.database,
+                &request.program_id,
+                &request.scope,
+                written,
+                dropped,
+            )
+            .await?,
         })
     }
 
@@ -312,6 +316,52 @@ impl JobHandler for QuizBankWorker {
 }
 
 impl QuizBankWorker {
+    async fn author_and_checkpoint_lesson_bank(
+        &self,
+        context: &JobContext,
+        program_id: &str,
+        lesson_id: &str,
+        pinned: &mut Option<PinnedModel>,
+    ) -> Result<Option<LessonBank>> {
+        let inputs =
+            repository::lesson_inputs(&self.database, &self.edits, program_id, lesson_id).await?;
+        let pin = match pinned.as_ref() {
+            Some(pin) => pin,
+            None => {
+                let Some(loaded) = context.until_cancelled((self.load_llm)()).await else {
+                    return Ok(None);
+                };
+                pinned.insert(loaded?)
+            }
+        };
+        let Some(bank) = context
+            .until_cancelled(
+                Box::pin(lesson_bank_stage(
+                    pin.llm.as_ref(),
+                    &self.database,
+                    LessonBankRequest {
+                        program_id,
+                        lesson_id,
+                        title: &inputs.title,
+                        objective: &inputs.objective,
+                        material: inputs.material,
+                        seeds: inputs.seeds,
+                    },
+                ))
+                .instrument(trace::lesson_span(lesson_id)),
+            )
+            .await
+        else {
+            return Ok(None);
+        };
+        let mut bank = bank?;
+        bank.marks = inputs.marks;
+        context
+            .put_checkpoint(LESSON_BANK_CHECKPOINT, &serde_json::to_value(&bank)?)
+            .await?;
+        Ok(Some(bank))
+    }
+
     /// A published lesson's bank: its stage runs on the lesson's own rows,
     /// saves its output under a checkpoint, and repeats if an edit landed
     /// while authoring ran.
@@ -328,7 +378,6 @@ impl QuizBankWorker {
         context
             .progress(0, "Writing this lesson's quiz questions", None)
             .await?;
-        let edits = crate::edits::content_edits(&self.database)?;
         let mut saved: Option<LessonBank> = context
             .checkpoint(LESSON_BANK_CHECKPOINT)
             .await?
@@ -338,44 +387,17 @@ impl QuizBankWorker {
             let bank = match saved.take() {
                 Some(bank) => bank,
                 None => {
-                    let inputs =
-                        repository::lesson_inputs(&self.database, &edits, program_id, lesson_id)
-                            .await?;
-                    let pin = match pinned.as_ref() {
-                        Some(pin) => pin,
-                        None => {
-                            let Some(loaded) = context.until_cancelled((self.load_llm)()).await
-                            else {
-                                return Ok(JobOutcome::Stopped);
-                            };
-                            pinned.insert(loaded?)
-                        }
-                    };
-                    let Some(bank) = context
-                        .until_cancelled(
-                            Box::pin(lesson_bank_stage(
-                                pin.llm.as_ref(),
-                                &self.database,
-                                LessonBankRequest {
-                                    program_id,
-                                    lesson_id,
-                                    title: &inputs.title,
-                                    objective: &inputs.objective,
-                                    material: inputs.material,
-                                    seeds: inputs.seeds,
-                                },
-                            ))
-                            .instrument(trace::lesson_span(lesson_id)),
+                    let Some(bank) = self
+                        .author_and_checkpoint_lesson_bank(
+                            context,
+                            program_id,
+                            lesson_id,
+                            &mut pinned,
                         )
-                        .await
+                        .await?
                     else {
                         return Ok(JobOutcome::Stopped);
                     };
-                    let mut bank = bank?;
-                    bank.marks = inputs.marks;
-                    context
-                        .put_checkpoint(LESSON_BANK_CHECKPOINT, &serde_json::to_value(&bank)?)
-                        .await?;
                     bank
                 }
             };
@@ -383,20 +405,15 @@ impl QuizBankWorker {
                 .items
                 .iter()
                 .map(|authored| {
-                    let mut item = authored.candidate.clone();
-                    item.outcome_ids = vec![bank.outcome_id.clone()];
-                    BankItem {
-                        item,
-                        source_quote: authored.source_quote.clone(),
-                        lesson_id: Some(lesson_id.to_owned()),
-                        origin: "bank",
-                        review_status: CandidateReviewStatus::Agreed,
-                    }
+                    let mut bank_item = BankItem::from(authored.clone());
+                    bank_item.item.outcome_ids = vec![bank.outcome_id.clone()];
+                    bank_item.lesson_id = Some(lesson_id.to_owned());
+                    bank_item
                 })
                 .collect();
             match repository::publish_lesson_bank(
                 &self.database,
-                &edits,
+                &self.edits,
                 program_id,
                 &bank.marks,
                 &items,
@@ -411,27 +428,9 @@ impl QuizBankWorker {
                 }
                 repository::Published::Written(written) => {
                     let dropped = bank.dropped.len();
-                    trace::lesson_span(lesson_id).in_scope(|| {
-                        for authored in &bank.items {
-                            trace::decided(
-                                trace::Stage::Quiz,
-                                &format!("question {}", authored.candidate.prompt),
-                                "kept",
-                                "written for the quiz bank and reviewed",
-                            );
-                        }
-                        for reason in &bank.dropped {
-                            trace::decided(trace::Stage::Quiz, "quiz item", "dropped", reason);
-                        }
-                        trace::decided(
-                            trace::Stage::Quiz,
-                            "quiz bank",
-                            "written",
-                            &format!("{written} items inserted, {dropped} dropped"),
-                        );
-                    });
+                    trace_lesson_bank(lesson_id, &bank, written);
                     return Ok(JobOutcome::Completed {
-                        result_ref: format!("quiz_bank:{written}"),
+                        result_ref: QuizBankResult(written).encode(),
                         message: completion_message(
                             &self.database,
                             program_id,
@@ -445,6 +444,29 @@ impl QuizBankWorker {
             }
         }
     }
+}
+
+fn trace_lesson_bank(lesson_id: &str, bank: &LessonBank, written: usize) {
+    let dropped = bank.dropped.len();
+    trace::lesson_span(lesson_id).in_scope(|| {
+        for authored in &bank.items {
+            trace::decided(
+                trace::Stage::Quiz,
+                &format!("question {}", authored.candidate.prompt),
+                "kept",
+                "written for the quiz bank and reviewed",
+            );
+        }
+        for reason in &bank.dropped {
+            trace::decided(trace::Stage::Quiz, "quiz item", "dropped", reason);
+        }
+        trace::decided(
+            trace::Stage::Quiz,
+            "quiz bank",
+            "written",
+            &format!("{written} items inserted, {dropped} dropped"),
+        );
+    });
 }
 
 mod grading;

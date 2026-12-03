@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { ArrowDownToLine, Boxes, FolderPlus, X } from 'lucide-react';
 
-import { PageHeader, SettingsRow, SettingsSection } from '@/components/ui';
+import { Button, PageHeader, SettingsRow, SettingsSection } from '@/components/ui';
 import { useModelDownloadPath } from '@/features/model/hooks/useModelDownloadPath';
 import { useModelCatalogStore } from '@/features/model/stores/modelCatalogStore';
 import { useRegisterPaletteCommands } from '@/features/palette/hooks/useRegisterPaletteCommands';
@@ -15,7 +15,7 @@ import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsSt
 import { toast } from '@/stores/toastStore';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
-import { ROW_ACTION_CLASS, SECONDARY_BUTTON_CLASS } from './shared';
+import { ROW_ACTION_CLASS } from './shared';
 import { useLlmSettings } from './useLlmSettings';
 import { HuggingFaceSettings } from '../HuggingFaceSettings';
 import { ModelCatalogBrowser } from '../ModelCatalog';
@@ -113,9 +113,9 @@ export function ModelsTab() {
         description="Find and download models for the way you work."
         className="mb-4"
         actions={
-          <button type="button" className={SECONDARY_BUTTON_CLASS} onClick={() => window.dispatchEvent(new CustomEvent('settings:navigate-tab', { detail: { tab: 'downloaded-models' } }))}>
+          <Button type="button" variant="outline" onClick={() => window.dispatchEvent(new CustomEvent('settings:navigate-tab', { detail: { tab: 'downloaded-models' } }))}>
             <ArrowDownToLine className="mr-2 h-4 w-4" aria-hidden="true" /> Downloaded models
-          </button>
+          </Button>
         }
       />
 
@@ -124,14 +124,14 @@ export function ModelsTab() {
           title="Catalog"
           className="model-catalog-section"
           actions={
-            <button
+            <Button
               type="button"
+              variant="outline"
               onClick={() => setIsModelCatalogExpanded((previous) => !previous)}
               aria-expanded={isModelCatalogExpanded}
-              className={SECONDARY_BUTTON_CLASS}
             >
               {isModelCatalogExpanded ? 'Hide catalog' : 'Browse catalog'}
-            </button>
+            </Button>
           }
         >
           {isModelCatalogExpanded ? (
@@ -179,15 +179,15 @@ export function ModelsTab() {
       <SettingsSection
         title="External model folders"
         actions={
-          <button
+          <Button
             type="button"
+            variant="outline"
             onClick={handleAsyncEvent(handleAddExternalDirectory)}
             disabled={isAddingExternalDirectory}
-            className={SECONDARY_BUTTON_CLASS}
           >
             <FolderPlus className="mr-2 h-4 w-4" aria-hidden="true" />
             {isAddingExternalDirectory ? 'Adding…' : 'Add folder'}
-          </button>
+          </Button>
         }
       >
         {externalModelDirectories.length === 0 ? (

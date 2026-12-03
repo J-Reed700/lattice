@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 
 import { useSpaceMutations } from '@/features/spaces/api/queries';
+import { useCreateSpace } from '@/features/spaces/hooks/useCreateSpace';
 import {
   buildSpaceToolPreferencesJson,
   GENERAL_SPACE_ID,
   normalizeHexColor,
   parseSpaceToolPreferences,
-  uniqueName,
 } from '@/features/spaces/model/spaces';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import { toast } from '@/stores/toastStore';
@@ -26,6 +26,7 @@ export function useSpaceEditor() {
   const loadConversations = useConversationsStore((state) => state.loadConversations);
   const selectedSpace = spaces.find(space => space.id === selectedSpaceId) ?? null;
   const mutations = useSpaceMutations();
+  const { createSpace: createSpaceRecord, isCreatingSpace } = useCreateSpace(spaces);
   const [isSpaceEditorOpen, setIsSpaceEditorOpen] = useState(false);
   const [spaceNameDraft, setSpaceNameDraft] = useState('');
   const [spaceDescriptionDraft, setSpaceDescriptionDraft] = useState('');
@@ -67,30 +68,12 @@ export function useSpaceEditor() {
    * selects it and opens its editor. Resolves `true` once created.
    */
   const createSpace = async (requestedName: string): Promise<boolean> => {
-    const name = uniqueName(requestedName, spaces.map((space) => space.name), 'Space');
-    try {
-      const created = await mutations.create.mutateAsync({
-        name,
-        description: null,
-        icon: null,
-        accentColor: null,
-        spacePrompt: null,
-        toolPreferencesJson: buildSpaceToolPreferencesJson({
-          knowledgeBase: false,
-          strictSources: false,
-          webSearch: false,
-          deepResearchMode: false,
-        }),
-      });
-      setSelectedSpace(created.id);
-      await loadConversations({ spaceId: created.id });
-      setIsSpaceEditorOpen(true);
-      toast.success('Space created', { message: name });
-      return true;
-    } catch (error) {
-      toast.error('Could not update space', { message: errorMessage(error) });
-      return false;
-    }
+    const created = await createSpaceRecord(requestedName);
+    if (!created) return false;
+    setSelectedSpace(created.id);
+    await loadConversations({ spaceId: created.id });
+    setIsSpaceEditorOpen(true);
+    return true;
   };
 
   const saveSpaceEnvironment = async () => {
@@ -154,7 +137,7 @@ export function useSpaceEditor() {
   return {
     isSpaceEditorOpen,
     setIsSpaceEditorOpen,
-    isCreatingSpace: mutations.create.isPending,
+    isCreatingSpace,
     isSavingSpace: mutations.update.isPending,
     isArchivingSpace: mutations.archive.isPending && mutations.archive.variables?.spaceId === selectedSpaceId,
     isRestoringSpace: mutations.archive.isPending && mutations.archive.variables?.spaceId !== selectedSpaceId,

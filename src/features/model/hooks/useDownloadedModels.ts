@@ -142,6 +142,12 @@ export const useDownloadedModels = (options: { refetchOnMount?: 'always' } = {})
   const warmUpActiveUtilityModel = useCallback(() => warmUp(api.warmUpActiveUtilityModel), [api.warmUpActiveUtilityModel, warmUp]);
   /** Loads the Learning model set in Settings; a failure changes no setting. */
   const warmUpLearningModel = useCallback(() => warmUp(api.warmUpLearningModel), [api.warmUpLearningModel, warmUp]);
+  const unloadLocalModel = useCallback(async (modelId: string): Promise<boolean> => {
+    const result = await api.unloadLocalModel(modelId);
+    await queryClient.invalidateQueries({ queryKey: LOADED_MODELS_QUERY_KEY });
+    if (!result.ok) throw new Error(result.error);
+    return result.data;
+  }, [api, queryClient]);
 
   return {
     downloadedModels,
@@ -156,6 +162,7 @@ export const useDownloadedModels = (options: { refetchOnMount?: 'always' } = {})
     warmUpActiveChatModel,
     warmUpActiveUtilityModel,
     warmUpLearningModel,
+    unloadLocalModel,
     setActiveEmbeddingModel: setActiveEmbeddingMutation.mutateAsync,
     setActiveUtilityModel: setActiveUtilityMutation.mutateAsync,
     clearActiveChatModel: clearActiveChatMutation.mutateAsync,

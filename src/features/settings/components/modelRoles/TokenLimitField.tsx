@@ -10,9 +10,9 @@ import type { ReactNode } from 'react';
 
 import { HelpCircle } from 'lucide-react';
 
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui';
+import { Slider, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui';
 
-import { NUMBER_FIELD_CLASS, toFinite } from '../AITab/shared';
+import { SettingsNullableNumberField } from '../SettingControls';
 
 export const MIN_CONTEXT_LENGTH = 1;
 
@@ -81,40 +81,45 @@ export function TokenLimitField({ label, help, min, max, value, placeholder, onC
         </div>
 
         <div className="flex items-center gap-2">
-          <input
+          <SettingsNullableNumberField
             aria-label={label}
-            type="number"
             min={min}
             max={max ?? undefined}
             step={512}
-            value={value ?? ''}
+            integer
+            value={value}
             placeholder={placeholder}
-            onChange={(event) => {
-              if (onClear && event.target.value.trim() === '') {
-                onClear();
+            className="w-28"
+            onDraftChange={(next) => {
+              if (next === null) {
+                onClear?.();
                 return;
               }
-              onChange(Math.round(toFinite(event.target.value, value ?? min)));
+              onChange(next);
             }}
-            onBlur={onCommit}
-            className={NUMBER_FIELD_CLASS}
+            onCommit={(next) => {
+              if (next === null) {
+                if (onClear) onClear();
+              } else {
+                onChange(next);
+              }
+              onCommit?.();
+            }}
           />
         </div>
       </div>
 
       {max !== null ? (
         <div className="mt-3">
-          <input
+          <Slider
             aria-label={`${label} Slider`}
-            type="range"
             min={0}
             max={max}
             step={512}
             value={Math.min(Math.max(value ?? min, min), max)}
-            onChange={(event) => onChange(Number(event.target.value))}
+            onValueChange={onChange}
             onPointerUp={onCommit}
             onKeyUp={onCommit}
-            className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-surface accent-[hsl(var(--accent))]"
           />
           {children}
         </div>

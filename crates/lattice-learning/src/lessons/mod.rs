@@ -1,5 +1,38 @@
 //! Lessons capabilities owned by Learning Studio.
 
+/// Canonical rule for what written practice/tutoring and lab runtimes can do
+/// (`LESSONS-4`): single source of truth shared by the writer and reviewers.
+macro_rules! practice_capabilities {
+    (writer) => {
+        concat!(
+            "Do not describe how practice is reviewed. Never promise automatic code execution, ",
+            "external peer review or expert certification. ",
+            "A learner may run code in a lab after starting a supported runtime."
+        )
+    };
+    (review) => {
+        concat!(
+            "Written practice and tutor feedback review text; they do not execute code or run tests. ",
+            "Reject promises of automatic test execution, external peer review, or expert certification. ",
+            "Separate lab activities may run code only when the learner configures and starts a runtime."
+        )
+    };
+    (concern) => {
+        concat!(
+            "The lesson promises automatic test execution, external peer review or expert certification. ",
+            "Written practice and tutor feedback review text only; code runs only in a separate lab runtime the learner configures and starts."
+        )
+    };
+    (closing) => {
+        concat!(
+            "Written tutoring only reviews submitted text; it cannot run code/tests or provide ",
+            "external peer review or expert certification. Flag any promise otherwise, even if an ",
+            "earlier review missed it. Code execution requires a separate learner-started lab runtime."
+        )
+    };
+}
+pub(crate) use practice_capabilities;
+
 mod block_kinds;
 pub(crate) mod call_plan;
 pub mod claim_reviews;

@@ -221,7 +221,7 @@ async fn stalled_streams_and_oversized_events_fail() {
             &|_| Ok(()),
         )
         .unwrap_err();
-    assert!(matches!(err, AppError::Network(_)), "{err:?}");
+    assert!(matches!(err, AppError::AnswerOverBudget(_)), "{err:?}");
     assert!(err.to_string().contains("output budget"), "{err}");
 }
 
@@ -432,7 +432,7 @@ fn cloud_stream_guards_reject_over_budget_events_bytes_tokens_and_tool_calls() {
     let err = over_tokens
         .push(&too_many, &|_| Ok(()), &|_| Ok(()))
         .unwrap_err();
-    assert!(matches!(err, AppError::Network(_)), "{err:?}");
+    assert!(matches!(err, AppError::AnswerOverBudget(_)), "{err:?}");
     assert!(err.to_string().contains("token event count"), "{err}");
 
     // 2. Over-budget total stream bytes via keepalive/ignored frames.
@@ -452,7 +452,7 @@ fn cloud_stream_guards_reject_over_budget_events_bytes_tokens_and_tool_calls() {
         }
     }
     let err = rejected.expect("oversized cloud stream must fail");
-    assert!(matches!(err, AppError::Network(_)), "{err:?}");
+    assert!(matches!(err, AppError::AnswerOverBudget(_)), "{err:?}");
     assert!(
         err.to_string().contains("response exceeds output budget"),
         "{err}"
@@ -469,7 +469,7 @@ fn cloud_stream_guards_reject_over_budget_events_bytes_tokens_and_tool_calls() {
     let err = tool_decoder
         .push(&frames(&tool_events), &|_| Ok(()), &|_| Ok(()))
         .unwrap_err();
-    assert!(matches!(err, AppError::Network(_)), "{err:?}");
+    assert!(matches!(err, AppError::AnswerOverBudget(_)), "{err:?}");
     assert!(err.to_string().contains("tool call count"), "{err}");
 
     // 4. Over-budget Anthropic content blocks (max_tokens = 2 -> max_blocks = 4).
@@ -486,6 +486,42 @@ fn cloud_stream_guards_reject_over_budget_events_bytes_tokens_and_tool_calls() {
     let err = block_decoder
         .push(&frames(&block_events), &|_| Ok(()), &|_| Ok(()))
         .unwrap_err();
-    assert!(matches!(err, AppError::Network(_)), "{err:?}");
+    assert!(matches!(err, AppError::AnswerOverBudget(_)), "{err:?}");
     assert!(err.to_string().contains("content block count"), "{err}");
+}
+
+#[test]
+fn cloud_stream_failure_events_classify_schema_rejections_and_invalid_requests_as_permanent() {
+    let mut schema_decoder = Decoder::new(protocols(CloudProvider::Openai).completion);
+    let schema_err = schema_decoder
+        .push(
+            &frames(&[json!({
+                "type": "response.failed",
+                "response": {"error": {"code": "structured_output_failed", "message": "grammar compilation error"}}
+            })]),
+            &|_| Ok(()),
+            &|_| Ok(()),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(schema_err, AppError::ModelRejected(_)),
+        "{schema_err:?}"
+    );
+
+    let mut invalid_decoder = Decoder::new(protocols(CloudProvider::Anthropic).completion);
+    let invalid_err = invalid_decoder
+        .push(
+            &frames(&[json!({
+                "type": "error",
+                "error": {"type": "invalid_request_error", "message": "sensitive prompt"}
+            })]),
+            &|_| Ok(()),
+            &|_| Ok(()),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(invalid_err, AppError::ModelRejected(_)),
+        "{invalid_err:?}"
+    );
+    assert!(!invalid_err.to_string().contains("sensitive prompt"));
 }

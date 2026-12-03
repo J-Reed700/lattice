@@ -286,12 +286,32 @@ export function SourcesPanel({ programId, active = true, onOpenReview }: {
   if (workspace.error) return <section className="rounded-2xl border border-border bg-surface p-8"><h3 className="font-serif text-2xl text-text-primary">The source library could not be opened</h3><p role="alert" className="mt-2 text-sm text-rose-700">{workspace.error.message}</p><button type="button" onClick={() => void workspace.refetch()} className="mt-4 rounded-full border border-accent/40 px-4 py-2 text-sm text-accent">Retry</button></section>;
 
   return <div className="min-w-0" data-testid="learning-sources-workspace">
-    <header className="mb-4 flex flex-wrap items-end justify-between gap-4 rounded-xl border border-border-subtle bg-surface-raised/60 p-5 sm:p-6">
-      <div><p className="text-[10px] font-semibold uppercase tracking-[.16em] text-accent">Program materials</p><h2 className="mt-1 font-serif text-2xl text-text-primary sm:text-3xl">Sources</h2><p className="mt-2 max-w-2xl text-sm leading-6 text-text-secondary">Build the reference collection used to write and check your lessons. Saved versions remain available for offline reading.</p></div>
-      <button ref={addTriggerRef} type="button" disabled={mutationBusy} onClick={() => { setFormError(''); setDismissed(true); setAddOpen(true); }} className="inline-flex h-8 items-center gap-2 rounded-lg bg-action px-3.5 text-ui font-medium text-action-fg shadow-action hover:bg-action-hover disabled:opacity-50"><Plus size={15} /> Add material</button>
-      <div className="grid w-full grid-cols-2 gap-2 sm:grid-cols-5">{[
-        ['Downloaded', counts.downloaded], ['Pinned', counts.pinned], ['Update available', counts.updates], ['Failed checks', counts.failed], ['Incomplete captures', counts.legacy],
-      ].map(([label, count]) => <div key={label} className="rounded-lg border border-border-subtle bg-surface px-3 py-2.5"><div className="text-[9px] font-semibold uppercase tracking-wider text-text-muted">{label}</div><div className="mt-1 font-serif text-xl tabular-nums text-text-primary">{count}</div></div>)}</div>
+    <header className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface-raised/50 px-4 py-3.5 sm:px-5">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+          <h2 className="font-serif text-xl text-text-primary sm:text-2xl">Sources</h2>
+          <span className="text-xs tabular-nums text-text-muted">
+            {counts.downloaded} downloaded · {counts.pinned} pinned
+          </span>
+          {counts.updates > 0 && (
+            <span className="rounded-full bg-warning-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-warning-fg">
+              {counts.updates} update{counts.updates === 1 ? '' : 's'}
+            </span>
+          )}
+          {counts.failed > 0 && (
+            <span className="rounded-full bg-danger-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-danger-fg">
+              {counts.failed} failed check{counts.failed === 1 ? '' : 's'}
+            </span>
+          )}
+          {counts.legacy > 0 && (
+            <span className="rounded-full border border-border-subtle bg-surface px-2 py-0.5 text-[11px] tabular-nums text-text-muted">
+              {counts.legacy} bounded capture{counts.legacy === 1 ? '' : 's'}
+            </span>
+          )}
+        </div>
+        <p className="mt-1 max-w-2xl text-xs leading-5 text-text-secondary">Reference collection used to write and check your lessons. Saved versions remain available for offline reading.</p>
+      </div>
+      <button ref={addTriggerRef} type="button" disabled={mutationBusy} onClick={() => { setFormError(''); setDismissed(true); setAddOpen(true); }} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-action px-3.5 text-ui font-medium text-action-fg shadow-action hover:bg-action-hover disabled:opacity-50"><Plus size={14} /> Add material</button>
     </header>
 
     {!addOpen && mutationBusy && <p role="status" className="mb-4 rounded-xl border border-border bg-surface px-4 py-3 text-sm text-text-secondary">{recheckProgress ? progressLine(recheckProgress) : 'Saving source…'}</p>}

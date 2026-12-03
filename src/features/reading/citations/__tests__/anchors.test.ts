@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import type { AnchorDto } from '@/lib/bindings';
+import type { QuoteDto } from '@/lib/bindings';
 
 import { placeAnchors, utf16Span } from '../anchors';
 
 const bytesBefore = (text: string, index: number): number => new TextEncoder().encode(text.slice(0, index)).length;
 
 /** An anchor on `exact`'s `copy`-th appearance in `text`, its span in bytes counted from `base`. */
-function anchorOn(text: string, exact: string, copy = 0, base = 0): AnchorDto {
+function anchorOn(text: string, exact: string, copy = 0, base = 0): QuoteDto {
   let at = -1;
   for (let seen = 0; seen <= copy; seen += 1) at = text.indexOf(exact, at + 1);
   return {
@@ -85,7 +85,7 @@ describe('placeAnchors', () => {
   });
 
   it('reports an anchor whose words are not in the text as missing', () => {
-    const gone: AnchorDto = { exact: 'Never written here.', span: { start: 0, end: 19 } };
+    const gone: QuoteDto = { exact: 'Never written here.', span: { start: 0, end: 19 } };
     const { ranges, missing } = placeAnchors(text, [gone, anchorOn(text, 'Café ☕ opens early.')]);
 
     expect(missing).toEqual([gone]);

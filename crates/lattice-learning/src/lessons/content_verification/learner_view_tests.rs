@@ -1,6 +1,9 @@
 use super::*;
-use crate::content_verification::{tests::attest, CheckedPart, Classed, EvidencePassage};
+use crate::content_verification::{
+    tests::attest, CheckedPart, ClaimVerdict, Classed, EvidencePassage,
+};
 use crate::dto::{LearningBlockDto, LearningBlockKind, PreparedLearningLesson};
+use crate::lesson_evidence::UnverifiedReasonDto;
 use crate::reference_collection::PassageKind;
 use lattice_core::domain::learning::claim_review::ClassifiedBy;
 use lattice_core::domain::provenance::Label;
@@ -293,7 +296,7 @@ fn a_missing_reference_is_not_relabelled_as_executed_evidence() {
 #[test]
 fn a_lesson_reads_with_numbered_citations_its_statements_stand_on() {
     use lattice_core::application::contracts::replies::{
-        RelationDto, ReplyPieceDto, ReplyReferenceDto, SupportDto,
+        Relation, ReplyPieceDto, ReplyReferenceDto, SupportDto,
     };
 
     let (mut lesson, mut report) = fixture();
@@ -374,9 +377,9 @@ fn a_lesson_reads_with_numbered_citations_its_statements_stand_on() {
         view.sections[0].pieces,
         vec![
             text("Quillet reads source text."),
-            mark(RelationDto::Backs),
+            mark(Relation::Backs),
             text(" It then emits tokens."),
-            mark(RelationDto::Agrees),
+            mark(Relation::Agrees),
         ]
     );
 }

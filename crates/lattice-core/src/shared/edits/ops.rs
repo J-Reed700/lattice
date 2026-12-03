@@ -294,43 +294,6 @@ fn apply_one(doc: &mut Value, form: &[FieldSpec], op: &EditOp) -> Result<EditOp>
     }
 }
 
-fn check_list_bounds(doc: &Value, form: &[FieldSpec]) -> Result<()> {
-    let Some(obj) = doc.as_object() else {
-        return Err(bad_path("/", "document root must be an object."));
-    };
-    for spec in form {
-        let FieldSpec::List {
-            path,
-            label,
-            min_items,
-            max_items,
-            ..
-        } = spec
-        else {
-            continue;
-        };
-        let key = key_of(spec, path)?;
-        let len = obj
-            .get(key)
-            .and_then(Value::as_array)
-            .ok_or_else(|| bad_path(path, "list field is missing from document."))?
-            .len();
-        if len < usize::try_from(*min_items).unwrap_or(usize::MAX) {
-            return Err(AppError::InvalidInput(format!(
-                "{label} ({path}) needs at least {min_items}."
-            )));
-        }
-        if let Some(max) = max_items {
-            if len > usize::try_from(*max).unwrap_or(usize::MAX) {
-                return Err(AppError::InvalidInput(format!(
-                    "{label} ({path}) can have at most {max}."
-                )));
-            }
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn apply_ops(
     document: &Value,
     form: &[FieldSpec],
@@ -341,7 +304,6 @@ pub(crate) fn apply_ops(
     for op in ops {
         inverses.push(apply_one(&mut next, form, op)?);
     }
-    check_list_bounds(&next, form)?;
     inverses.reverse();
     Ok((next, inverses))
 }

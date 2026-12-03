@@ -184,15 +184,19 @@ fn a_worked_example_whose_only_text_is_the_statement_s_sentence_has_no_case() {
 
 #[test]
 fn a_knowledge_receipt_is_kept_apart_by_the_case_it_was_asked_with() {
+    use lattice_core::application::services::claim_verification::KnowledgeStopRule;
     let model = Classes::new(&[]);
 
-    let bare = knowledge_key(&model, ROPE_TOTAL, None);
-    let rope = knowledge_key(&model, ROPE_TOTAL, Some(ROPE));
-    let other = knowledge_key(&model, ROPE_TOTAL, Some(CUT));
+    let bare = knowledge_key(&model, ROPE_TOTAL, None, KnowledgeStopRule::Unanimity);
+    let rope = knowledge_key(&model, ROPE_TOTAL, Some(ROPE), KnowledgeStopRule::Unanimity);
+    let other = knowledge_key(&model, ROPE_TOTAL, Some(CUT), KnowledgeStopRule::Unanimity);
 
     assert_ne!(bare, rope);
     assert_ne!(rope, other);
-    assert_eq!(rope, knowledge_key(&model, ROPE_TOTAL, Some(ROPE)));
+    assert_eq!(
+        rope,
+        knowledge_key(&model, ROPE_TOTAL, Some(ROPE), KnowledgeStopRule::Unanimity)
+    );
 }
 
 #[tokio::test]

@@ -121,15 +121,18 @@ pub(in super::super) async fn job_running(
     subject_id: &str,
 ) -> Result<bool> {
     let mut read = database.begin_read().await?;
-    let running: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 FROM jobs WHERE kind=? AND subject_id=? AND status IN ('pending','running') LIMIT 1",
+    let jobs = lattice_core::shared::runtime::jobs::JobStore::list_summaries_for_subject_in(
+        &mut read, kind, subject_id,
     )
-    .bind(kind)
-    .bind(subject_id)
-    .fetch_optional(&mut *read)
     .await?;
     read.commit().await?;
-    Ok(running.is_some())
+    Ok(jobs.iter().any(|job| {
+        matches!(
+            job.status,
+            lattice_core::shared::runtime::jobs::JobStatus::Pending
+                | lattice_core::shared::runtime::jobs::JobStatus::Running
+        )
+    }))
 }
 
 pub(in super::super) async fn cited_by_reports(

@@ -162,7 +162,7 @@ describe('Course page', () => {
 
   it('does not show preparation an update ended as the course\'s current preparation', async () => {
     const plan = { programId: 'program-1', jobs: [
-      job({ status: 'cancelled', endedByUpdate: true, progressMessage: 'Preparation starts again under the new pipeline', createdAt: Date.now() - 600_000, finishedAt: Date.now() - 300_000 }),
+      job({ status: 'cancelled', endedBy: 'update', progressMessage: 'Preparation starts again under the new pipeline', createdAt: Date.now() - 600_000, finishedAt: Date.now() - 300_000 }),
     ] };
     api.plan.mockResolvedValue({ ok: true, data: plan });
     api.review.mockResolvedValue({ ok: true, data: null });
@@ -199,7 +199,7 @@ describe('Course page', () => {
       const second = screen.getByRole('button', { name: /^Blood vessels/ }).closest('article') as HTMLElement;
       expect(within(second).getByText('Queued · 1 ahead')).toBeVisible();
       api.cancel.mockResolvedValue({ ok: true, data: queuedJob('job-three', 'lesson-5', 1000) });
-      await user.click(within(card).getByRole('button', { name: 'Cancel' }));
+      await user.click(within(card).getByRole('button', { name: 'Pause' }));
       await waitFor(() => expect(api.cancel).toHaveBeenCalledWith({ operationId: expect.any(String), programId: 'program-1', jobId: 'job-three', expectedRevision: 9 }));
     });
 

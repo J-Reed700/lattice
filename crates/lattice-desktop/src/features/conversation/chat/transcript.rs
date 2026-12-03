@@ -82,6 +82,23 @@ fn claims_without_old_markers(metadata: Option<String>) -> Option<String> {
     changed.then(|| value.to_string()).or(metadata)
 }
 
+fn parse_metadata_and_sources(raw: Option<&str>) -> (serde_json::Value, Vec<SourceDto>) {
+    let metadata: serde_json::Value = raw
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or(serde_json::Value::Null);
+    let sources: Vec<SourceDto> = metadata
+        .get("sources")
+        .and_then(|sources| serde_json::from_value(sources.clone()).ok())
+        .unwrap_or_default();
+    (metadata, sources)
+}
+
+/// Converts a message's raw `metadata` JSON and `reply` into frontend pieces.
+pub(super) fn pieces_of(message_metadata: Option<&str>, reply: &ReplyText) -> Vec<ReplyPieceDto> {
+    let (metadata, sources) = parse_metadata_and_sources(message_metadata);
+    reply_support::pieces(reply, &sources, metadata.get("verification"))
+}
+
 /// What each assistant message is as the frontend draws it, by message id: its
 /// saved references, or for a message saved before them its old `[n]` read once
 /// against that message's own sources, which are named in the conversation's
@@ -100,15 +117,7 @@ async fn replies_of(
         .iter()
         .filter(|message| matches!(message.role, MessageRole::Assistant))
     {
-        let metadata: serde_json::Value = message
-            .metadata
-            .as_deref()
-            .and_then(|metadata| serde_json::from_str(metadata).ok())
-            .unwrap_or(serde_json::Value::Null);
-        let sources: Vec<SourceDto> = metadata
-            .get("sources")
-            .and_then(|sources| serde_json::from_value(sources.clone()).ok())
-            .unwrap_or_default();
+        let (metadata, sources) = parse_metadata_and_sources(message.metadata.as_deref());
         let reply = ReplyText::stored(&message.content, &metadata).unwrap_or_else(|| {
             ReplyText::legacy(&names, source.as_ref(), &message.content, &sources)
         });

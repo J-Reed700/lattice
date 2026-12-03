@@ -66,6 +66,88 @@ pub(crate) fn shared_terms(query: &str, text: &str) -> usize {
         .count()
 }
 
+/// The run of one to four whole sentences of `excerpt` that shares the largest
+/// share of `target`'s `content_terms` and passes `validate_excerpt_quote`.
+pub(crate) fn best_quotation<'s>(target: &str, excerpt: &'s str) -> Option<(f64, usize, &'s str)> {
+    let wanted_index: HashMap<String, usize> = content_terms(target)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .enumerate()
+        .map(|(idx, term)| (term, idx))
+        .collect();
+    let wanted_len = wanted_index.len();
+    if wanted_len == 0 {
+        return None;
+    }
+    let spans = lattice_core::shared::text::sentences(excerpt);
+    let sentence_hits: Vec<Vec<usize>> = spans
+        .iter()
+        .map(|&(start, end)| {
+            let mut hits = Vec::new();
+            if let Some(slice) = excerpt.get(start..end) {
+                for term in content_terms(slice) {
+                    if let Some(&idx) = wanted_index.get(&term) {
+                        if !hits.contains(&idx) {
+                            hits.push(idx);
+                        }
+                    }
+                }
+            }
+            hits
+        })
+        .collect();
+    let mut seen = vec![0usize; wanted_len];
+    let mut stamp = 0usize;
+    let mut best: Option<(f64, usize, &'s str)> = None;
+    for first in 0..spans.len() {
+        let end_limit = spans.len().min(first + 4);
+        let any_hit = sentence_hits
+            .get(first..end_limit)
+            .is_some_and(|window| window.iter().any(|hits| !hits.is_empty()));
+        if !any_hit {
+            continue;
+        }
+        stamp = stamp.saturating_add(1);
+        let mut shared = 0usize;
+        for last in first..end_limit {
+            if let Some(hits) = sentence_hits.get(last) {
+                for &idx in hits {
+                    if let Some(slot) = seen.get_mut(idx) {
+                        if *slot != stamp {
+                            *slot = stamp;
+                            shared += 1;
+                        }
+                    }
+                }
+            }
+            if shared == 0 {
+                continue;
+            }
+            let (Some(&(start, _)), Some(&(_, end))) = (spans.get(first), spans.get(last)) else {
+                continue;
+            };
+            let Some(text) = excerpt.get(start..end).map(str::trim) else {
+                continue;
+            };
+            if text.chars().count() > crate::generation::MAX_QUOTE_CHARS {
+                break;
+            }
+            let share = shared as f64 / wanted_len as f64;
+            let beats_best = best.as_ref().is_none_or(|(top, _, kept)| {
+                share > *top || (share == *top && text.len() < kept.len())
+            });
+            if !beats_best {
+                continue;
+            }
+            if crate::generation::validate_excerpt_quote(text, excerpt).is_err() {
+                continue;
+            }
+            best = Some((share, shared, text));
+        }
+    }
+    best
+}
+
 /// The terms that say what one query is about.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Subject {

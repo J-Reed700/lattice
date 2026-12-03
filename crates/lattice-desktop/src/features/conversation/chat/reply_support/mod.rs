@@ -11,36 +11,48 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use lattice_core::application::contracts::replies::{
-    AnchorDto, ByteSpanDto, RelationDto, ReplyPieceDto, SupportDto,
+    ByteSpanDto, QuoteDto, Relation, ReplyPieceDto, SupportDto,
 };
 use lattice_core::application::contracts::sources::SourceDto;
 use lattice_core::application::services::claim_verification::ClaimVerdict;
 use lattice_core::application::services::model_contract::shown::Kind;
 use lattice_core::application::services::tool_handles::Source;
 use lattice_core::shared::markdown_math::inline_math_spans;
-use lattice_core::shared::text::same_text;
 use lattice_core::shared::text::segmentation::{code_fences, CodeFence};
+use lattice_core::shared::text::{quotation_spans, same_text};
 use serde_json::Value;
 
 use self::sentences::{assign_sentences, split_sentence_spans, SentenceSpan};
 use self::unquoted::find_unquoted_in_sentence;
 use super::reply_text::{wire, Placed, ReplyText};
-use super::verification::{lexical, quotes};
+use super::verification::{lexical, quotes, StoredClaimVerdict, VerificationMethod};
 
 #[derive(Debug, Clone)]
-struct StoredVerdict {
-    sentence: String,
+struct IndexedVerdict {
+    stored: StoredClaimVerdict,
     folded: String,
-    citation_ids: Vec<u32>,
-    verdict: ClaimVerdict,
-    evidence_quote: Option<String>,
-    method: String,
 }
 
 #[derive(Debug, Clone)]
 struct ReferenceSupport {
     support: Option<SupportDto>,
     quoted_span: Option<Range<usize>>,
+}
+
+struct ReplyLayout<'a> {
+    reply: &'a ReplyText,
+    fences: Vec<CodeFence>,
+    formulas: Vec<Range<usize>>,
+}
+
+impl<'a> ReplyLayout<'a> {
+    fn of(reply: &'a ReplyText) -> Self {
+        Self {
+            reply,
+            fences: code_fences(&reply.text),
+            formulas: inline_math_spans(&reply.text),
+        }
+    }
 }
 
 struct SourceText<'a> {
@@ -71,11 +83,11 @@ impl<'a> SourceText<'a> {
         &self,
         quote: &str,
         matched: fn(&str, &str) -> Option<(usize, usize)>,
-    ) -> Option<AnchorDto> {
+    ) -> Option<QuoteDto> {
         if let Some(full) = self.full {
             if let Some((start, end)) = matched(full, quote) {
                 if let Some(exact) = full.get(start..end) {
-                    return Some(AnchorDto {
+                    return Some(QuoteDto {
                         exact: exact.to_owned(),
                         span: Some(ByteSpanDto { start, end }),
                     });
@@ -84,7 +96,7 @@ impl<'a> SourceText<'a> {
         }
         if let Some((start, end)) = matched(self.passage, quote) {
             if let Some(exact) = self.passage.get(start..end) {
-                return Some(AnchorDto {
+                return Some(QuoteDto {
                     exact: exact.to_owned(),
                     span: None,
                 });
@@ -95,9 +107,9 @@ impl<'a> SourceText<'a> {
 
     /// Locates `quote` inside `web_snapshot.text` if available, else returns an
     /// unspanned anchor carrying `quote`.
-    fn anchor_from_evidence(&self, quote: &str) -> AnchorDto {
+    fn anchor_from_evidence(&self, quote: &str) -> QuoteDto {
         self.anchor_for_find(quote, same_text::find)
-            .unwrap_or_else(|| AnchorDto {
+            .unwrap_or_else(|| QuoteDto {
                 exact: quote.to_owned(),
                 span: None,
             })
@@ -117,89 +129,184 @@ pub(crate) fn pieces(
     }
 
     let verdicts = parse_verdicts(verification);
-    let fences = code_fences(&reply.text);
-    let formulas = inline_math_spans(&reply.text);
-    let sentences = split_sentence_spans(reply, &fences, &formulas);
+    let layout = ReplyLayout::of(reply);
+    let sentences = split_sentence_spans(reply, &layout.fences, &layout.formulas);
     let ref_sentences = assign_sentences(reply, &sentences);
 
     let mut per_ref: Vec<ReferenceSupport> = Vec::with_capacity(reply.references.len());
-    let mut quoted_spans: Vec<Range<usize>> = Vec::new();
+    let mut kept_quotes: Vec<Range<usize>> = Vec::new();
 
     for (ref_index, placed) in reply.references.iter().enumerate() {
         let sentence = ref_sentences
             .get(ref_index)
             .and_then(|&idx| idx.and_then(|i| sentences.get(i)));
-        let outcome = evaluate_reference(
-            reply, placed, sentence, &fences, &formulas, sources, &verdicts,
-        );
+        let outcome = evaluate_reference(&layout, placed, sentence, sources, &verdicts);
         if let Some(span) = outcome.quoted_span.clone() {
-            if can_keep_quoted_span(reply, &quoted_spans, &span) {
-                quoted_spans.push(span);
+            if can_keep_quoted_span(reply, &kept_quotes, &span) {
+                kept_quotes.push(span);
             }
         }
         per_ref.push(outcome);
     }
 
-    assemble_pieces(reply, &per_ref, &quoted_spans)
+    assemble_pieces(reply, &per_ref, &kept_quotes)
 }
 
-fn evaluate_reference(
+fn cites_support() -> ReferenceSupport {
+    ReferenceSupport {
+        support: Some(SupportDto {
+            relation: Relation::Cites,
+            anchors: Vec::new(),
+        }),
+        quoted_span: None,
+    }
+}
+
+fn ineligible_support<'v, 's>(
     reply: &ReplyText,
     placed: &Placed,
-    sentence: Option<&SentenceSpan>,
-    fences: &[CodeFence],
-    formulas: &[Range<usize>],
-    sources: &[SourceDto],
-    verdicts: &[StoredVerdict],
-) -> ReferenceSupport {
+    sentence: Option<&'s SentenceSpan>,
+    verdicts: &'v [IndexedVerdict],
+) -> Result<(&'v IndexedVerdict, &'s SentenceSpan, String), ReferenceSupport> {
     if placed.reference.prefix != Source::PREFIX {
-        return ReferenceSupport {
+        return Err(ReferenceSupport {
             support: None,
             quoted_span: None,
-        };
+        });
     }
-
-    let cites_relation = SupportDto {
-        relation: RelationDto::Cites,
-        anchors: Vec::new(),
-    };
-
     let Some(sentence) = sentence else {
-        return ReferenceSupport {
-            support: Some(cites_relation),
-            quoted_span: None,
-        };
+        return Err(cites_support());
     };
     if sentence.in_fence || sentence.is_heading {
-        return ReferenceSupport {
-            support: Some(cites_relation),
-            quoted_span: None,
-        };
+        return Err(cites_support());
     }
-
     let sentence_plain = reply.without_references_in(sentence.range.clone());
     let Some(verdict) = find_matching_verdict(&sentence_plain, placed.reference.number, verdicts)
     else {
-        return ReferenceSupport {
-            support: Some(cites_relation),
-            quoted_span: None,
-        };
+        return Err(cites_support());
     };
-
-    if verdict.verdict != ClaimVerdict::Supported {
-        return ReferenceSupport {
-            support: Some(cites_relation),
-            quoted_span: None,
-        };
+    if verdict.stored.verdict != ClaimVerdict::Supported {
+        return Err(cites_support());
     }
+    Ok((verdict, sentence, sentence_plain))
+}
+
+fn explicit_quote_support(
+    reply: &ReplyText,
+    sentence: &SentenceSpan,
+    placed: &Placed,
+    text: &SourceText<'_>,
+    haystack: &str,
+) -> Option<ReferenceSupport> {
+    let prose = explicit_quote_context(reply, sentence, placed);
+    let spans = quotes::matched_quotations(&prose, haystack);
+    if spans.is_empty() {
+        return None;
+    }
+    let anchors = spans
+        .into_iter()
+        .filter_map(|(start, end)| {
+            let exact = haystack.get(start..end)?;
+            text.anchor_for_find(exact, same_text::quotation)
+                .or_else(|| {
+                    Some(QuoteDto {
+                        exact: exact.to_owned(),
+                        span: None,
+                    })
+                })
+        })
+        .collect();
+    Some(ReferenceSupport {
+        support: Some(SupportDto {
+            relation: Relation::Quotes,
+            anchors,
+        }),
+        quoted_span: None,
+    })
+}
+
+fn unquoted_quote_support(
+    layout: &ReplyLayout<'_>,
+    sentence: &SentenceSpan,
+    placed: &Placed,
+    text: &SourceText<'_>,
+    haystack: &str,
+) -> Option<ReferenceSupport> {
+    let (prose_span, exact_quote) = find_unquoted_in_sentence(
+        layout.reply,
+        sentence,
+        placed,
+        &layout.fences,
+        &layout.formulas,
+        haystack,
+    )?;
+    let anchor = text
+        .anchor_for_find(&exact_quote, same_text::quotation)
+        .unwrap_or(QuoteDto {
+            exact: exact_quote,
+            span: None,
+        });
+    Some(ReferenceSupport {
+        support: Some(SupportDto {
+            relation: Relation::Quotes,
+            anchors: vec![anchor],
+        }),
+        quoted_span: Some(prose_span),
+    })
+}
+
+fn verbatim_or_quote_method_support(
+    verdict: &StoredClaimVerdict,
+    sentence_plain: &str,
+    source: &SourceDto,
+    text: &SourceText<'_>,
+    haystack: &str,
+) -> Option<ReferenceSupport> {
+    let is_verbatim = verdict.method == VerificationMethod::Quote
+        || (verdict.method == VerificationMethod::Lexical
+            && lexical::is_verbatim_copy(sentence_plain, source));
+    if !is_verbatim {
+        return None;
+    }
+    let candidate = verdict
+        .evidence_quote
+        .as_deref()
+        .map(str::trim)
+        .filter(|quote| !quote.is_empty())
+        .map(str::to_owned)
+        .or_else(|| lexical::best_sentence(sentence_plain, haystack));
+    let anchors = candidate
+        .map(|quote| vec![text.anchor_from_evidence(&quote)])
+        .unwrap_or_default();
+    Some(ReferenceSupport {
+        support: Some(SupportDto {
+            relation: Relation::Quotes,
+            anchors,
+        }),
+        quoted_span: None,
+    })
+}
+
+fn evaluate_reference(
+    layout: &ReplyLayout<'_>,
+    placed: &Placed,
+    sentence: Option<&SentenceSpan>,
+    sources: &[SourceDto],
+    verdicts: &[IndexedVerdict],
+) -> ReferenceSupport {
+    let (verdict, sentence, sentence_plain) =
+        match ineligible_support(layout.reply, placed, sentence, verdicts) {
+            Ok(tuple) => tuple,
+            Err(early) => return early,
+        };
 
     let Some(source) =
         lexical::source_index(placed.reference.number, sources).and_then(|idx| sources.get(idx))
     else {
         return ReferenceSupport {
             support: Some(SupportDto {
-                relation: RelationDto::Backs,
-                anchors: backs_anchors_without_source(verdict),
+                relation: Relation::Backs,
+                anchors: backs_anchors_without_source(&verdict.stored),
             }),
             quoted_span: None,
         };
@@ -207,103 +314,48 @@ fn evaluate_reference(
 
     let text = SourceText::of(source);
     let haystack = text.haystack();
-
-    // 1. Explicit quoted words inside `"..."` or `“...”` for this sentence/chip.
-    if !haystack.trim().is_empty() {
-        let prose_for_explicit = explicit_quote_context(reply, sentence, placed);
-        let spans = quotes::matched_quotations(&prose_for_explicit, haystack);
-        if !spans.is_empty() {
-            let anchors = spans
-                .into_iter()
-                .filter_map(|(start, end)| {
-                    let exact = haystack.get(start..end)?;
-                    text.anchor_for_find(exact, same_text::quotation)
-                        .or_else(|| {
-                            Some(AnchorDto {
-                                exact: exact.to_owned(),
-                                span: None,
-                            })
-                        })
-                })
-                .collect();
-            return ReferenceSupport {
-                support: Some(SupportDto {
-                    relation: RelationDto::Quotes,
-                    anchors,
-                }),
-                quoted_span: None,
-            };
-        }
-
-        // 2. Unquoted exact quotation in prose -> wrap as `Quoted` and mark `Quotes`.
-        if let Some((prose_span, exact_quote)) =
-            find_unquoted_in_sentence(reply, sentence, placed, fences, formulas, haystack)
-        {
-            let anchor = text
-                .anchor_for_find(&exact_quote, same_text::quotation)
-                .unwrap_or(AnchorDto {
-                    exact: exact_quote,
-                    span: None,
-                });
-            return ReferenceSupport {
-                support: Some(SupportDto {
-                    relation: RelationDto::Quotes,
-                    anchors: vec![anchor],
-                }),
-                quoted_span: Some(prose_span),
-            };
-        }
-
-        // 3. Explicit `verbatim` / `quote` method or near-verbatim lexical settlement.
-        let method_is_verbatim = verdict.method == "verbatim"
-            || verdict.method == "quote"
-            || (verdict.method == "lexical" && lexical::is_verbatim_copy(&sentence_plain, source));
-        if method_is_verbatim {
-            let candidate = verdict
-                .evidence_quote
-                .as_deref()
-                .map(str::trim)
-                .filter(|quote| !quote.is_empty())
-                .map(str::to_owned)
-                .or_else(|| lexical::best_sentence(&sentence_plain, haystack));
-            let anchors = candidate
-                .map(|quote| vec![text.anchor_from_evidence(&quote)])
-                .unwrap_or_default();
-            return ReferenceSupport {
-                support: Some(SupportDto {
-                    relation: RelationDto::Quotes,
-                    anchors,
-                }),
-                quoted_span: None,
-            };
-        }
-    } else if verdict.method == "verbatim" || verdict.method == "quote" {
+    if haystack.trim().is_empty() {
+        let relation = if verdict.stored.method == VerificationMethod::Quote {
+            Relation::Quotes
+        } else {
+            Relation::Backs
+        };
         return ReferenceSupport {
             support: Some(SupportDto {
-                relation: RelationDto::Quotes,
-                anchors: backs_anchors_without_source(verdict),
+                relation,
+                anchors: backs_anchors_without_source(&verdict.stored),
             }),
             quoted_span: None,
         };
     }
 
-    // 4. Supported by verifier -> `Backs` with evidence quote anchor when known.
-    ReferenceSupport {
-        support: Some(SupportDto {
-            relation: RelationDto::Backs,
-            anchors: backs_anchors_for_source(verdict, &text),
-        }),
-        quoted_span: None,
-    }
+    explicit_quote_support(layout.reply, sentence, placed, &text, haystack)
+        .or_else(|| unquoted_quote_support(layout, sentence, placed, &text, haystack))
+        .or_else(|| {
+            verbatim_or_quote_method_support(
+                &verdict.stored,
+                &sentence_plain,
+                source,
+                &text,
+                haystack,
+            )
+        })
+        .unwrap_or_else(|| ReferenceSupport {
+            support: Some(SupportDto {
+                relation: Relation::Backs,
+                anchors: backs_anchors_for_source(&verdict.stored, &text),
+            }),
+            quoted_span: None,
+        })
 }
 
-fn backs_anchors_without_source(verdict: &StoredVerdict) -> Vec<AnchorDto> {
+fn backs_anchors_without_source(verdict: &StoredClaimVerdict) -> Vec<QuoteDto> {
     verdict
         .evidence_quote
         .as_deref()
         .map(str::trim)
         .filter(|quote| !quote.is_empty())
-        .map(|quote| AnchorDto {
+        .map(|quote| QuoteDto {
             exact: quote.to_owned(),
             span: None,
         })
@@ -311,7 +363,7 @@ fn backs_anchors_without_source(verdict: &StoredVerdict) -> Vec<AnchorDto> {
         .collect()
 }
 
-fn backs_anchors_for_source(verdict: &StoredVerdict, text: &SourceText<'_>) -> Vec<AnchorDto> {
+fn backs_anchors_for_source(verdict: &StoredClaimVerdict, text: &SourceText<'_>) -> Vec<QuoteDto> {
     let Some(quote) = verdict
         .evidence_quote
         .as_deref()
@@ -324,7 +376,7 @@ fn backs_anchors_for_source(verdict: &StoredVerdict, text: &SourceText<'_>) -> V
         return vec![anchor];
     }
     if verdict.citation_ids.len() <= 1 || text.haystack().trim().is_empty() {
-        return vec![AnchorDto {
+        return vec![QuoteDto {
             exact: quote.to_owned(),
             span: None,
         }];
@@ -349,15 +401,27 @@ fn explicit_quote_context(reply: &ReplyText, sentence: &SentenceSpan, placed: &P
         .range
         .start
         .max(sentence.range.end.min(placed.range.end));
-    let base_slice = reply.without_references_in(sentence.range.start..end);
-    let has_odd_quote = base_slice.matches(['"', '\u{201c}', '\u{201d}']).count() % 2 == 1;
-    let from = if has_odd_quote {
+    let to = end.min(reply.text.len());
+    let line_end = reply
+        .text
+        .get(to..)
+        .and_then(|tail| tail.find('\n'))
+        .map_or(reply.text.len(), |at| to + at);
+    let line = reply.text.get(line_start..line_end).unwrap_or_default();
+    let rel_sent_start = sentence.range.start.saturating_sub(line_start);
+    let opens_earlier = quotation_spans(line)
+        .into_iter()
+        .any(|span| span.start < rel_sent_start && rel_sent_start < span.end);
+    let from = if opens_earlier {
         prev_ref_end.min(sentence.range.start)
     } else {
         sentence.range.start
     };
-    let to = end.min(reply.text.len());
     reply.without_references_in(from..to)
+}
+
+fn ranges_overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
+    a.start < b.end && b.start < a.end
 }
 
 fn can_keep_quoted_span(
@@ -368,13 +432,11 @@ fn can_keep_quoted_span(
     if candidate.start >= candidate.end {
         return false;
     }
-    let overlaps_existing = existing
-        .iter()
-        .any(|kept| candidate.start < kept.end && kept.start < candidate.end);
+    let overlaps_existing = existing.iter().any(|kept| ranges_overlap(candidate, kept));
     let crosses_reference = reply
         .references
         .iter()
-        .any(|placed| placed.range.start < candidate.end && candidate.start < placed.range.end);
+        .any(|placed| ranges_overlap(candidate, &placed.range));
     !overlaps_existing && !crosses_reference
 }
 
@@ -455,7 +517,7 @@ fn push_chunk(
     }
 }
 
-fn parse_verdicts(verification: Option<&Value>) -> Vec<StoredVerdict> {
+fn parse_verdicts(verification: Option<&Value>) -> Vec<IndexedVerdict> {
     let Some(items) = verification
         .and_then(|v| v.get("claimVerdicts"))
         .and_then(Value::as_array)
@@ -465,40 +527,10 @@ fn parse_verdicts(verification: Option<&Value>) -> Vec<StoredVerdict> {
     items
         .iter()
         .filter_map(|item| {
-            let sentence = item.get("sentence")?.as_str()?.trim().to_owned();
-            let verdict = match item.get("verdict")?.as_str()? {
-                "supported" => ClaimVerdict::Supported,
-                "contradicted" => ClaimVerdict::Contradicted,
-                "unsupported" => ClaimVerdict::Unsupported,
-                "unverified" => ClaimVerdict::Unverified,
-                _ => return None,
-            };
-            let citation_ids = item
-                .get("citationIds")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| u32::try_from(v.as_u64()?).ok())
-                        .collect()
-                })
-                .unwrap_or_default();
-            let evidence_quote = item
-                .get("evidenceQuote")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            let method = item
-                .get("method")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            Some(StoredVerdict {
-                folded: same_text::fold(&sentence),
-                sentence,
-                citation_ids,
-                verdict,
-                evidence_quote,
-                method,
-            })
+            let mut stored: StoredClaimVerdict = serde_json::from_value(item.clone()).ok()?;
+            stored.sentence = stored.sentence.trim().to_owned();
+            let folded = same_text::fold(&stored.sentence);
+            Some(IndexedVerdict { stored, folded })
         })
         .collect()
 }
@@ -506,22 +538,24 @@ fn parse_verdicts(verification: Option<&Value>) -> Vec<StoredVerdict> {
 fn find_matching_verdict<'a>(
     sentence_plain: &str,
     citation_number: u32,
-    verdicts: &'a [StoredVerdict],
-) -> Option<&'a StoredVerdict> {
+    verdicts: &'a [IndexedVerdict],
+) -> Option<&'a IndexedVerdict> {
     let folded_sentence = same_text::fold(sentence_plain);
     let folded_trimmed = same_text::fold(sentence_plain.trim_end_matches('.'));
-    let mut best: Option<(u8, usize, &'a StoredVerdict)> = None;
+    let mut best: Option<(u8, usize, &'a IndexedVerdict)> = None;
 
     for verdict in verdicts {
-        if !verdict.citation_ids.is_empty() && !verdict.citation_ids.contains(&citation_number) {
+        if !verdict.stored.citation_ids.is_empty()
+            && !verdict.stored.citation_ids.contains(&citation_number)
+        {
             continue;
         }
-        let verdict_trimmed = same_text::fold(verdict.sentence.trim_end_matches('.'));
+        let verdict_trimmed = same_text::fold(verdict.stored.sentence.trim_end_matches('.'));
         let tier = if !folded_sentence.is_empty() && verdict.folded == folded_sentence {
             3u8
         } else if !folded_trimmed.is_empty() && verdict_trimmed == folded_trimmed {
             2u8
-        } else if same_text::overlap(&verdict.sentence, sentence_plain) {
+        } else if same_text::overlap(&verdict.stored.sentence, sentence_plain) {
             1u8
         } else {
             continue;

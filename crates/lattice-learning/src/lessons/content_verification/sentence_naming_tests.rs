@@ -209,7 +209,7 @@ fn audits(prompt: &str) -> String {
     );
     json!({
         "missingAssertions":[{"sentenceId":THIRD_ID,"statement":ABOUT_THIRD}],
-        "reason":"One assertion is absent.",
+        "analysis":"One assertion is absent.",
     })
     .to_string()
 }
@@ -230,7 +230,7 @@ async fn added_quotes() -> std::result::Result<Vec<String>, String> {
         }],
     };
     let model = Naming::new(audits);
-    let mut coverage = coverage::audit(&model, &content, &inventory, None)
+    let mut coverage = coverage::audit(&model, &content, &inventory)
         .await
         .map_err(|error| error.to_string())?;
     let rewrites = claim_ledger::Rewrites::default();

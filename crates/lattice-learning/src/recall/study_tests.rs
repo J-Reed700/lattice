@@ -578,7 +578,7 @@ fn the_study_deck_request_shows_what_the_model_is_told_and_nothing_internal() {
 
 #[test]
 fn study_rejects_unknown_persisted_card_formats() {
-    assert!(super::study_repository::parse_card_format("future_format").is_err());
+    assert!(super::study_dto::StudyCardFormat::parse("future_format").is_err());
 }
 #[tokio::test]
 async fn decks_reviews_edits_and_deletion_persist_atomically() -> anyhow::Result<()> {
@@ -938,7 +938,7 @@ async fn the_consolidation_migration_moves_every_card_onto_fsrs() -> anyhow::Res
     for statement in [
         "INSERT INTO learning_programs(id,title,goal,status,revision,prior_knowledge,minutes_per_session,model_name,created_at) VALUES('program','Recall','Remember','active',1,'',30,'model',0)",
         "INSERT INTO study_decks(id,title,focus,study_goal,model_name,created_at) VALUES('deck','Deck','Focus','','model',0)",
-        "INSERT INTO study_cards(id,deck_id,question,answer,options_json,correct_index,explanation,source_json,topic,due_at,interval_days,review_count,lapses,format,scheduler_version) VALUES('expanding','deck','Q','A','[]',0,'E','{\"chunkId\":\"c\",\"documentId\":\"d\",\"fileName\":\"f\",\"filePath\":\"p\",\"excerpt\":\"e\"}','t',5000,3,2,1,'question_answer','expanding_v1')",
+        "INSERT INTO study_cards(id,deck_id,question,answer,options_json,correct_index,explanation,source_json,topic,due_at,interval_days,review_count,lapses,format,scheduler_version) VALUES('expanding','deck','Q','A','[]',0,'E','{\"chunkId\":\"c\",\"documentId\":\"d\",\"fileName\":\"f\",\"filePath\":\"p\",\"excerpt\":\"e\",\"citationId\":1,\"support\":{\"relation\":\"cites\",\"anchors\":[{\"exact\":\"e\"}]}}','t',5000,3,2,1,'question_answer','expanding_v1')",
         "INSERT INTO study_cards(id,deck_id,question,answer,options_json,correct_index,explanation,source_json,topic,due_at,interval_days,review_count,lapses,format,scheduler_version) VALUES('fsrs','deck','Q','A','[]',0,'E','{}','t',9000,2,1,0,'question_answer','fsrs_6_v1')",
         "INSERT INTO study_reviews(id,card_id,reviewed_at,rating,mode,correct,selected_option,scheduler_version) VALUES('r1','expanding',1000,'good','flashcard',NULL,NULL,'expanding_v1'),('r2','expanding',2000,'again','flashcard',NULL,NULL,'expanding_v1')",
         "INSERT INTO learning_recall_card_profiles(card_id,program_id,format,prompt_json,answer_json,source_version_ids_json,scheduler_version,scheduler_state_json,content_revision,created_at,updated_at) VALUES('fsrs','program','question_answer','\"Q\"','{}','[]','fsrs_6_v1','{\"version\":\"fsrs_6_v1\",\"stability\":4.5,\"difficulty\":5.25,\"last_reviewed_at\":7000,\"due_at\":9000,\"interval_days\":2,\"review_count\":1}',1,0,0)",

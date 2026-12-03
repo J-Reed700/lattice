@@ -118,6 +118,43 @@ impl JobStore {
         Ok(())
     }
 
+    /// Ensures `id` has strictly the lowest `rank` among active (`pending` or
+    /// `running`) jobs of the same `(kind, subject_id)`, updating it if needed.
+    /// Returns the job's resulting rank.
+    pub async fn rank_first_in(tx: &mut WriteTx, id: &str) -> Result<i64> {
+        let row = sqlx::query("SELECT kind,subject_id,rank FROM jobs WHERE id=?")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .ok_or_else(not_found)?;
+        let kind: String = row.get("kind");
+        let subject_id: Option<String> = row.get("subject_id");
+        let rank: Option<i64> = row.get("rank");
+        let other_min: Option<i64> = sqlx::query_scalar(
+            "SELECT MIN(rank) FROM jobs WHERE kind=? AND subject_id IS ? AND status IN ('pending','running') AND id<>? AND rank IS NOT NULL",
+        )
+        .bind(&kind)
+        .bind(&subject_id)
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await?;
+        let already_strict_min = matches!(
+            (rank, other_min),
+            (Some(current), Some(other)) if current < other
+        ) || matches!((rank, other_min), (Some(_), None));
+        if already_strict_min {
+            return Ok(rank.unwrap_or_default());
+        }
+        let new_rank = other_min
+            .into_iter()
+            .chain(rank)
+            .min()
+            .unwrap_or(0)
+            .saturating_sub(1);
+        Self::set_rank_in(tx, id, new_rank).await?;
+        Ok(new_rank)
+    }
+
     pub async fn cancel(&self, id: &str) -> Result<()> {
         let mut tx = self.db.urgent().begin_write().await?;
         Self::cancel_in(&mut tx, id).await?;
@@ -167,14 +204,39 @@ impl JobStore {
         Self::mark_cancelled_in(tx, id).await
     }
 
-    /// Cancels `id` when still pending, running, or interrupted, returning
-    /// `Ok(false)` without failing if it already reached a terminal status.
-    pub async fn cancel_if_active_in(tx: &mut WriteTx, id: &str) -> Result<bool> {
-        if !Self::is_cancellable(Self::status_in(tx, id).await?) {
-            return Ok(false);
+    /// Cancels or resets `id`, clearing staged output, activity, saved-work
+    /// counters, and checkpoints inside the caller's transaction. Records a
+    /// cancelled event unless `id` is already cancelled with `error_code`.
+    /// Returns the job's status prior to the reset.
+    pub async fn reset_in(
+        tx: &mut WriteTx,
+        id: &str,
+        error_code: Option<&str>,
+        message: &str,
+    ) -> Result<JobStatus> {
+        let row = sqlx::query("SELECT status,error_code FROM jobs WHERE id=?")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .ok_or_else(not_found)?;
+        let prev_status = parse_status(row.get::<String, _>("status").as_str())?;
+        let prev_error_code: Option<String> = row.get("error_code");
+        let stamp = now();
+        if prev_status != JobStatus::Cancelled || prev_error_code.as_deref() != error_code {
+            record_event(tx, id, JobStatus::Cancelled, message, stamp).await?;
         }
-        Self::mark_cancelled_in(tx, id).await?;
-        Ok(true)
+        sqlx::query("UPDATE jobs SET status='cancelled',finished_at=coalesce(finished_at,?),error_code=?,error_message=NULL,cause_code=NULL,result_ref=NULL,staged_result_json=NULL,activity_json=NULL,saved_work=0,recovery_mark=0,unsaved_starts=0,retry_not_before=NULL,progress_message=? WHERE id=?")
+            .bind(stamp)
+            .bind(error_code)
+            .bind(message)
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM job_checkpoints WHERE job_id=?")
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
+        Ok(prev_status)
     }
 
     pub async fn retry(&self, id: &str, operation_id: &str, message: &str) -> Result<Admitted> {

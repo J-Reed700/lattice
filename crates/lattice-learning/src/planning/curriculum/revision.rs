@@ -13,7 +13,7 @@ fn immutable(lesson: &LearningCurriculumLesson) -> bool {
     lesson.state == LearningCurriculumLessonState::Completed || lesson.assessment_started
 }
 
-fn required_count(modules: &[LearningCurriculumModule]) -> usize {
+pub(crate) fn required_count(modules: &[LearningCurriculumModule]) -> usize {
     modules
         .iter()
         .flat_map(|module| &module.lessons)

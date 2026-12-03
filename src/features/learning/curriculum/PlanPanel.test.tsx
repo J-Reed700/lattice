@@ -125,16 +125,18 @@ describe('Learning Studio Plan editor', () => {
     expect(lines[0]).toMatch(/^Paused at Checking the repaired draft again · /);
   });
 
-  it('lists an attempt an update ended as history, with nothing to resume or retry', async () => {
+  it('lists an attempt an update or reset ended as history, with distinct copy and nothing to resume or retry', async () => {
     const running = plan().jobs[0];
     mocks.getPlan.mockResolvedValue(ok(plan({ jobs: [
-      { ...running, id: 'job-ended', status: 'cancelled', retryOfJobId: null, createdAt: 1_790_000_000_000, finishedAt: 1_790_000_001_000, endedByUpdate: true, error: null, activity: null, progressMessage: 'Preparation starts again under the new pipeline' },
+      { ...running, id: 'job-ended-update', status: 'cancelled', retryOfJobId: null, createdAt: 1_790_000_000_000, finishedAt: 1_790_000_001_000, endedBy: 'update', error: null, activity: null, progressMessage: 'Preparation starts again under the new pipeline' },
+      { ...running, id: 'job-ended-reset', status: 'cancelled', retryOfJobId: null, createdAt: 1_790_000_002_000, finishedAt: 1_790_000_003_000, endedBy: 'reset', error: null, activity: null, progressMessage: 'Reset by learner' },
     ] })));
     renderPlan();
-    const disclosure = (await screen.findByText('Earlier attempts (1)')).closest('details')!;
+    const disclosure = (await screen.findByText('Earlier attempts (2)')).closest('details')!;
     const lines = within(disclosure).getAllByRole('listitem').map((item) => item.textContent);
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/^Ended by a Lattice update · /);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^Ended by a course reset · /);
+    expect(lines[1]).toMatch(/^Ended by a Lattice update · /);
     expect(screen.queryByRole('button', { name: /Resume lesson preparation|Retry lesson preparation|Retry/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/Paused/)).not.toBeInTheDocument();
   });

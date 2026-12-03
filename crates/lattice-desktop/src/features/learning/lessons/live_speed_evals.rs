@@ -464,5 +464,227 @@ fn speed_eval_fixtures_parse_and_have_balanced_cases() -> Result<()> {
     assert_eq!(confirm["uses"].as_array().unwrap().len(), 8);
     assert_eq!(confirm["clashes"].as_array().unwrap().len(), 8);
     crate::features::learning::teaching::contract_eval::validate_confirm_quotes(&confirm)?;
+
+    let knowledge_veto: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("live_fixtures/knowledge_veto_cases.json"))?;
+    assert_eq!(knowledge_veto.len(), 20);
+    assert_eq!(
+        knowledge_veto
+            .iter()
+            .filter(|c| c["category"] == "true_common")
+            .count(),
+        6
+    );
+    assert_eq!(
+        knowledge_veto
+            .iter()
+            .filter(|c| c["category"] == "needs_source")
+            .count(),
+        6
+    );
+    assert_eq!(
+        knowledge_veto
+            .iter()
+            .filter(|c| c["category"] == "false")
+            .count(),
+        4
+    );
+    assert_eq!(
+        knowledge_veto
+            .iter()
+            .filter(|c| matches!(c["category"].as_str(), Some("case_right" | "case_wrong")))
+            .count(),
+        4
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "runs 20 knowledge & veto short-circuit cases against a live model"]
+async fn live_knowledge_veto_eval() -> Result<()> {
+    use lattice_core::application::ports::llm_port::SamplingOverride;
+    use lattice_core::application::services::claim_verification::{
+        CheckPolicy, ClaimChecker, ClassJudgment,
+    };
+    use lattice_core::domain::learning::acceptance::{Outcome, KNOWLEDGE_SAMPLES};
+
+    fn outcome_label(outcome: Outcome) -> &'static str {
+        match outcome {
+            Outcome::Stands => "stands",
+            Outcome::Refuted => "refuted",
+            Outcome::NeedsSource => "needs_source",
+            other => panic!("unexpected knowledge outcome {other:?}"),
+        }
+    }
+
+    let config = crate::tests::live_llama_cpp::settings()?;
+    let directory = eval_dir("knowledge-veto")?;
+    let model = ObservedModel::new(&config, directory.clone(), 0).await?;
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("live_fixtures/knowledge_veto_cases.json"))?;
+    let checker = ClaimChecker::for_policy(
+        &model,
+        SamplingOverride::deterministic(),
+        CheckPolicy::Knowledge,
+    );
+
+    let started = Instant::now();
+    let mut results = Vec::new();
+    let mut failures = Vec::new();
+    let mut knowledge_calls_total = 0usize;
+    let mut veto_calls_total = 0usize;
+
+    for (index, case) in cases.iter().enumerate() {
+        let name = case["name"].as_str().unwrap_or("unnamed");
+        let category = case["category"].as_str().unwrap_or("unknown");
+        let statement = case["statement"].as_str().unwrap();
+        let scenario = case["case"].as_str();
+        let expected_knowledge = case["expectedKnowledge"].as_str().unwrap();
+        let expected_veto = case["expectedVeto"].as_str().unwrap();
+
+        let (k0, _, _) = model.usage();
+        let t_k = Instant::now();
+        let k_judgment = checker
+            .check_knowledge(
+                statement,
+                scenario,
+                lattice_core::application::services::claim_verification::KnowledgeStopRule::Unanimity,
+            )
+            .await;
+        let k_elapsed = t_k.elapsed().as_secs_f64();
+        let (k1, _, _) = model.usage();
+        let k_calls = k1 - k0;
+        knowledge_calls_total += k_calls;
+
+        let (actual_knowledge, k_samples) = match k_judgment {
+            ClassJudgment::Judged(outcome) => (
+                outcome_label(outcome.knowledge_outcome()).to_owned(),
+                outcome.samples.len(),
+            ),
+            other => {
+                failures.push(format!(
+                    "case {index} ({name}) knowledge unusable/failed: {other:?}"
+                ));
+                ("unusable".to_owned(), 0)
+            }
+        };
+
+        let (v0, _, _) = model.usage();
+        let t_v = Instant::now();
+        let v_judgment = checker
+            .check_knowledge(
+                statement,
+                scenario,
+                lattice_core::application::services::claim_verification::KnowledgeStopRule::Veto,
+            )
+            .await;
+        let v_elapsed = t_v.elapsed().as_secs_f64();
+        let (v1, _, _) = model.usage();
+        let v_calls = v1 - v0;
+        veto_calls_total += v_calls;
+
+        let (actual_veto, v_samples) = match v_judgment {
+            ClassJudgment::Judged(outcome) => (
+                outcome_label(outcome.veto_outcome()).to_owned(),
+                outcome.samples.len(),
+            ),
+            other => {
+                failures.push(format!(
+                    "case {index} ({name}) veto unusable/failed: {other:?}"
+                ));
+                ("unusable".to_owned(), 0)
+            }
+        };
+
+        let passed = actual_knowledge == expected_knowledge && actual_veto == expected_veto;
+        if !passed
+            && !failures
+                .iter()
+                .any(|f| f.starts_with(&format!("case {index} ({name})")))
+        {
+            failures.push(format!(
+                "case {index} ({name}) mismatch: knowledge {actual_knowledge} != {expected_knowledge} (calls={k_calls}), veto {actual_veto} != {expected_veto} (calls={v_calls})"
+            ));
+        }
+        println!(
+            "KNOWLEDGE [{:02}/{}] {:36} {} | k={}({}c,{:.2}s) v={}({}c,{:.2}s)",
+            index + 1,
+            cases.len(),
+            name,
+            if passed { "PASS" } else { "FAIL" },
+            actual_knowledge,
+            k_calls,
+            k_elapsed,
+            actual_veto,
+            v_calls,
+            v_elapsed,
+        );
+        results.push(serde_json::json!({
+            "index": index,
+            "name": name,
+            "category": category,
+            "passed": passed,
+            "expectedKnowledge": expected_knowledge,
+            "actualKnowledge": actual_knowledge,
+            "knowledgeCalls": k_calls,
+            "knowledgeSamples": k_samples,
+            "knowledgeSeconds": k_elapsed,
+            "expectedVeto": expected_veto,
+            "actualVeto": actual_veto,
+            "vetoCalls": v_calls,
+            "vetoSamples": v_samples,
+            "vetoSeconds": v_elapsed,
+        }));
+    }
+
+    let baseline_calls_per_suite = cases.len() * usize::try_from(KNOWLEDGE_SAMPLES).unwrap();
+    let total_calls = knowledge_calls_total + veto_calls_total;
+    let baseline_total = baseline_calls_per_suite * 2;
+    let calls_saved = baseline_total.saturating_sub(total_calls);
+    let reduction_pct = (calls_saved as f64 / baseline_total as f64) * 100.0;
+    let passed_count = cases.len() - failures.len();
+    let (_, total_in, total_out) = model.usage();
+    let summary = serde_json::json!({
+        "suite": "knowledge_veto",
+        "model": model.model_name(),
+        "totalCases": cases.len(),
+        "passed": passed_count,
+        "failed": failures.len(),
+        "knowledgeCalls": knowledge_calls_total,
+        "vetoCalls": veto_calls_total,
+        "baselineCalls": baseline_total,
+        "callsSaved": calls_saved,
+        "reductionPct": reduction_pct,
+        "totalInputTokens": total_in,
+        "totalOutputTokens": total_out,
+        "wallSeconds": started.elapsed().as_secs_f64(),
+        "results": results,
+    });
+    std::fs::write(
+        directory.join("summary.json"),
+        serde_json::to_vec_pretty(&summary)?,
+    )?;
+    println!(
+        "KNOWLEDGE+VETO SUMMARY: {passed_count}/{} passed | k_calls={knowledge_calls_total}/{baseline_calls_per_suite} v_calls={veto_calls_total}/{baseline_calls_per_suite} total={total_calls}/{baseline_total} saved={calls_saved} ({reduction_pct:.1}%) wall={:.1}s",
+        cases.len(),
+        started.elapsed().as_secs_f64()
+    );
+    // On the 20-case suite (14 non-false + 6 false), the theoretical minimum is 14*1 + 6*3 = 32
+    // calls (53.3% of the 60-call baseline). Assert veto calls stay well below 2/3 of baseline.
+    assert!(
+        veto_calls_total * 3 <= baseline_calls_per_suite * 2,
+        "expected veto short-circuit to cut calls by >=33%: veto_calls={veto_calls_total}, baseline={baseline_calls_per_suite}"
+    );
+    assert!(
+        knowledge_calls_total < baseline_calls_per_suite,
+        "expected knowledge short-circuit to save calls on needs_source/splits: knowledge_calls={knowledge_calls_total}, baseline={baseline_calls_per_suite}"
+    );
+    assert!(
+        failures.is_empty(),
+        "Knowledge/veto eval failures ({}/{}):\n{}",
+        failures.len(),
+        cases.len(),
+        failures.join("\n")
+    );
     Ok(())
 }

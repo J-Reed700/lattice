@@ -7,13 +7,12 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use crate::dto::LearningBlockKind;
+use crate::edits::editability_for;
 use crate::edits::keys::{self, affected, learning_scope, section_key};
-use crate::edits::BEING_PREPARED;
 use crate::lessons::claim_reviews::repository::blocks;
 use crate::lessons::generation::split_check;
-use lattice_core::domain::learning::claim_review::LessonReviewState;
 use lattice_core::shared::edits::{
-    Change, ContentKind, EditRegistry, Editability, FieldProblem, FieldSpec, Loaded, TextFormat,
+    Change, ContentKind, EditRegistry, FieldProblem, FieldSpec, Loaded, TextFormat,
 };
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::{Reading, WriteTx};
@@ -62,17 +61,7 @@ impl ContentKind for SectionKind {
         let Some(row) = blocks::section_row(&mut *unit, lesson_id, ordinal).await? else {
             return Ok(None);
         };
-        let editability = if row
-            .review_state
-            .as_deref()
-            .is_some_and(|state| state != LessonReviewState::Ready.as_str())
-        {
-            Editability::NotNow {
-                reason: BEING_PREPARED.into(),
-            }
-        } else {
-            Editability::Editable
-        };
+        let editability = editability_for(row.review_state);
         Ok(Some(Loaded {
             label: format!("Section {}: {}", ordinal + 1, row.title),
             scope: learning_scope(&row.program_id),

@@ -3,7 +3,7 @@ use crate::content_verification::support::{cited, Cited};
 use crate::content_verification::{CheckedPart, ClaimVerdict, Classed, EvidencePassage, Finding};
 use crate::reference_collection::PassageKind;
 use lattice_core::application::contracts::replies::{
-    AnchorDto, ByteSpanDto, RelationDto, ReplyPieceDto, ReplyReferenceDto, SupportDto,
+    ByteSpanDto, QuoteDto, ReplyPieceDto, ReplyReferenceDto, SupportDto,
 };
 use lattice_core::application::services::claim_verification::PartKind;
 use lattice_core::domain::citation::{Anchor, Relation};
@@ -104,7 +104,7 @@ fn text(body: &str) -> ReplyPieceDto {
     ReplyPieceDto::Text { text: body.into() }
 }
 
-fn cite_as(n: u32, relation: RelationDto, anchors: Vec<AnchorDto>) -> ReplyPieceDto {
+fn cite_as(n: u32, relation: Relation, anchors: Vec<QuoteDto>) -> ReplyPieceDto {
     ReplyPieceDto::Reference {
         reference: ReplyReferenceDto {
             written: format!("[{n}]"),
@@ -118,11 +118,11 @@ fn cite_as(n: u32, relation: RelationDto, anchors: Vec<AnchorDto>) -> ReplyPiece
 }
 
 fn cite(n: u32) -> ReplyPieceDto {
-    cite_as(n, RelationDto::Agrees, Vec::new())
+    cite_as(n, Relation::Agrees, Vec::new())
 }
 
-fn words(exact: &str, start: usize, end: usize) -> AnchorDto {
-    AnchorDto {
+fn words(exact: &str, start: usize, end: usize) -> QuoteDto {
+    QuoteDto {
         exact: exact.into(),
         span: Some(ByteSpanDto { start, end }),
     }
@@ -433,7 +433,7 @@ fn compared_only_passages_are_numbered_after_every_cited_one_and_get_no_chip() {
         numbered.sections[0],
         vec![
             text("One."),
-            cite_as(1, RelationDto::Restates, vec![words("p1", 0, 2)]),
+            cite_as(1, Relation::Restates, vec![words("p1", 0, 2)]),
         ]
     );
     assert_eq!(numbered.sections[1], vec![text("Two."), cite(2)]);
@@ -564,7 +564,7 @@ fn a_chip_carries_the_relation_and_the_anchors_of_its_own_passage() {
             text("The lesson says the second."),
             cite_as(
                 1,
-                RelationDto::Restates,
+                Relation::Restates,
                 vec![words("Second sentence.", 116, 132)]
             ),
         ]
@@ -597,12 +597,12 @@ fn a_statement_on_two_passages_gets_two_chips_each_with_its_own_anchors() {
             text("The lesson joins both."),
             cite_as(
                 1,
-                RelationDto::Summarizes,
+                Relation::Summarizes,
                 vec![words("Alpha says one.", 0, 15)]
             ),
             cite_as(
                 2,
-                RelationDto::Summarizes,
+                Relation::Summarizes,
                 vec![words("Beta says two.", 50, 64)]
             ),
         ]
@@ -659,7 +659,7 @@ fn a_quoted_statement_is_drawn_as_a_quoted_piece_with_its_chip_after_it() {
         vec![
             text("He wrote: "),
             quoted(quote),
-            cite_as(1, RelationDto::Quotes, vec![words(quote, 0, 31)]),
+            cite_as(1, Relation::Quotes, vec![words(quote, 0, 31)]),
             text(" Then left."),
         ]
     );
@@ -678,7 +678,7 @@ fn a_quoted_statement_whose_point_moved_past_a_code_span_stays_unquoted() {
         numbered.sections[0],
         vec![
             text("Read the value of `config.name.first`"),
-            cite_as(1, RelationDto::Quotes, vec![words(quote, 0, 30)]),
+            cite_as(1, Relation::Quotes, vec![words(quote, 0, 30)]),
             text(" aloud."),
         ]
     );

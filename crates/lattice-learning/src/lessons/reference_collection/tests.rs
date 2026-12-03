@@ -569,3 +569,77 @@ async fn retrieve_relevant_within_stops_at_subject_cutoff_and_exceeds_six_thousa
         .all(|passage| passage.source_id.starts_with("crane-")));
     Ok(())
 }
+
+#[tokio::test]
+async fn additive_reopen_reuses_in_memory_store_while_edits_and_removals_rebuild() -> Result<()> {
+    let alpha = LearningSourceDto {
+        id: "alpha".into(),
+        title: "Alpha".into(),
+        url: None,
+        excerpt: "Quillet tokenizes ASCIIIdentifiers safely.".into(),
+        acquired_at: 1,
+    };
+    let beta = LearningSourceDto {
+        id: "beta".into(),
+        title: "Beta".into(),
+        url: None,
+        excerpt: "Braidwind schedules retry queues.".into(),
+        acquired_at: 2,
+    };
+
+    let initial = ReferenceCollection::lexical(std::slice::from_ref(&alpha))?;
+    let hits_initial = initial.retrieve("ASCIIIdentifiers", 5).await?;
+    assert_eq!(hits_initial.len(), 1);
+    let initial_store = match &initial.index {
+        Index::Memory(cell) => Arc::clone(cell.get().expect("store initialized")),
+        Index::Course { .. } => unreachable!(),
+    };
+    let expr = lattice_index::passage_index::text_search::match_words(
+        "ASCIIIdentifiers",
+        lattice_index::passage_index::text_search::WordMatch::Whole,
+    )
+    .unwrap();
+    let alpha_ids_before: Vec<i64> = initial_store
+        .full_text(&expr, None, 10)
+        .await?
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert!(!alpha_ids_before.is_empty());
+
+    // Purely additive reopen reuses the exact same PassageStore Arc and keeps alpha's passage IDs.
+    let expanded = initial.reopen(&[alpha.clone(), beta.clone()]).await?;
+    let expanded_store = match &expanded.index {
+        Index::Memory(cell) => Arc::clone(cell.get().expect("store reused")),
+        Index::Course { .. } => unreachable!(),
+    };
+    assert!(Arc::ptr_eq(&initial_store, &expanded_store));
+    let alpha_ids_after: Vec<i64> = expanded_store
+        .full_text(&expr, None, 10)
+        .await?
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(alpha_ids_after, alpha_ids_before);
+    assert_eq!(expanded_store.documents("").await?.len(), 2);
+    assert_eq!(expanded.retrieve("ASCIIIdentifiers", 5).await?.len(), 1);
+    assert_eq!(expanded.retrieve("Braidwind", 5).await?.len(), 1);
+
+    // Non-additive reopen (removed alpha or edited beta) builds a separate fresh store.
+    let edited_beta = LearningSourceDto {
+        excerpt: "Zephyrmill replaces everything completely.".into(),
+        ..beta.clone()
+    };
+    let rebuilt = expanded.reopen(&[edited_beta]).await?;
+    assert!(rebuilt.retrieve("ASCIIIdentifiers", 5).await?.is_empty());
+    assert!(rebuilt.retrieve("Braidwind", 5).await?.is_empty());
+    assert_eq!(rebuilt.retrieve("Zephyrmill", 5).await?.len(), 1);
+    let rebuilt_store = match &rebuilt.index {
+        Index::Memory(cell) => Arc::clone(cell.get().expect("new store initialized")),
+        Index::Course { .. } => unreachable!(),
+    };
+    assert!(!Arc::ptr_eq(&initial_store, &rebuilt_store));
+    // Prior expanded collection's sources remain intact.
+    assert_eq!(expanded.retrieve("ASCIIIdentifiers", 5).await?.len(), 1);
+    Ok(())
+}

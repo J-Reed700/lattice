@@ -91,15 +91,13 @@ impl EvidenceBank {
                         if quote.is_empty() {
                             continue;
                         }
+                        let cited = crate::dto::Cited::new(Some(&source.full_text), quote);
                         let citation = LearningPracticeCitationDto {
                             source_id: source.source_id.clone(),
                             version_id: source.version.id.clone(),
                             quote: quote.into(),
                             number: (bank.choices.len() + 1) as u32,
-                            support: lattice_core::application::contracts::replies::SupportDto::verify_quote(
-                                Some(&source.full_text),
-                                quote,
-                            ),
+                            support: cited.support,
                         };
                         validate_citations(std::slice::from_ref(&citation), sources)?;
                         if bank

@@ -25,8 +25,8 @@ use lattice_core::domain::learning::claim_review::{
     Ledger, UnitKind, UnverifiedReason,
 };
 use lattice_core::shared::edits::{
-    ContentEditOutcome, ContentEditPreview, ContentEditRequest, ContentRef, EditOp, EditOrigin,
-    EditSource,
+    ContentEditOutcome, ContentEditPreview, ContentEditRequest, ContentRef, EditActionName, EditOp,
+    EditOrigin, EditSource,
 };
 use lattice_core::shared::error::Result;
 use serde_json::{json, Value};
@@ -408,7 +408,7 @@ async fn a_claim_removal_is_one_edit_of_the_section() -> Result<()> {
     assert_eq!(
         origin,
         EditOrigin::Action {
-            name: "claim.remove".into()
+            name: EditActionName::ClaimRemove
         }
     );
     Ok(())

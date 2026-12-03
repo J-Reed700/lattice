@@ -13,8 +13,6 @@ use std::path::PathBuf;
 const REGULAR: &str = "F1";
 const BOLD: &str = "F2";
 
-const NO_SIZE_LIMIT: Option<u64> = None;
-
 #[tokio::test]
 async fn timed_out_pdf_keeps_its_worker_slot_until_parser_returns() {
     let workers = Arc::new(Semaphore::new(1));
@@ -267,7 +265,7 @@ async fn type_sizes_become_markdown_headings_for_the_chunker() {
     operations.extend(body_paragraphs(660.0));
     let path = write_pdf(dir.path(), "report.pdf", vec![TestPage::text(operations)]);
 
-    let extracted = extract_pdf(&path, NO_SIZE_LIMIT, None, &ExtractionWorkers::new())
+    let extracted = extract_pdf(&path, None, &ExtractionWorkers::new())
         .await
         .unwrap();
 
@@ -298,7 +296,7 @@ async fn a_bold_line_at_body_size_is_a_heading_too() {
     operations.extend(body_paragraphs(660.0));
     let path = write_pdf(dir.path(), "bold.pdf", vec![TestPage::text(operations)]);
 
-    let extracted = extract_pdf(&path, NO_SIZE_LIMIT, None, &ExtractionWorkers::new())
+    let extracted = extract_pdf(&path, None, &ExtractionWorkers::new())
         .await
         .unwrap();
 
@@ -327,7 +325,7 @@ async fn aligned_columns_become_a_markdown_table() {
     }
     let path = write_pdf(dir.path(), "table.pdf", vec![TestPage::text(operations)]);
 
-    let extracted = extract_pdf(&path, NO_SIZE_LIMIT, None, &ExtractionWorkers::new())
+    let extracted = extract_pdf(&path, None, &ExtractionWorkers::new())
         .await
         .unwrap();
 
@@ -361,7 +359,7 @@ async fn a_scanned_page_is_reported_instead_of_failing_the_document() {
         ],
     );
 
-    let extracted = extract_pdf(&path, NO_SIZE_LIMIT, None, &ExtractionWorkers::new())
+    let extracted = extract_pdf(&path, None, &ExtractionWorkers::new())
         .await
         .unwrap();
 
@@ -380,12 +378,12 @@ async fn a_fully_scanned_pdf_still_asks_for_ocr() {
         vec![TestPage::scan(), TestPage::scan()],
     );
 
-    let without_provider = extract_pdf(&path, NO_SIZE_LIMIT, None, &ExtractionWorkers::new())
+    let without_provider = extract_pdf(&path, None, &ExtractionWorkers::new())
         .await
         .unwrap_err()
         .to_string();
     let noop: Arc<dyn OcrPort> = Arc::new(lattice_core::application::ports::NoopOcr);
-    let with_noop = extract_pdf(&path, NO_SIZE_LIMIT, Some(&noop), &ExtractionWorkers::new())
+    let with_noop = extract_pdf(&path, Some(&noop), &ExtractionWorkers::new())
         .await
         .unwrap_err()
         .to_string();
@@ -408,7 +406,7 @@ async fn recognized_text_lands_inside_its_own_page_range() {
     );
     let ocr: Arc<dyn OcrPort> = Arc::new(StubOcr);
 
-    let extracted = extract_pdf(&path, NO_SIZE_LIMIT, Some(&ocr), &ExtractionWorkers::new())
+    let extracted = extract_pdf(&path, Some(&ocr), &ExtractionWorkers::new())
         .await
         .unwrap();
 
@@ -439,10 +437,10 @@ async fn only_the_pages_ocr_read_are_marked_as_ocr_text() {
     );
     let ocr: Arc<dyn OcrPort> = Arc::new(StubOcr);
 
-    let read = extract_pdf(&path, NO_SIZE_LIMIT, Some(&ocr), &ExtractionWorkers::new())
+    let read = extract_pdf(&path, Some(&ocr), &ExtractionWorkers::new())
         .await
         .unwrap();
-    let unread = extract_pdf(&path, NO_SIZE_LIMIT, None, &ExtractionWorkers::new())
+    let unread = extract_pdf(&path, None, &ExtractionWorkers::new())
         .await
         .unwrap();
 
@@ -499,7 +497,7 @@ async fn unavailable_ocr_is_asked_once_and_named_in_the_error() {
     });
     let port: Arc<dyn OcrPort> = ocr.clone();
 
-    let error = extract_pdf(&path, NO_SIZE_LIMIT, Some(&port), &ExtractionWorkers::new())
+    let error = extract_pdf(&path, Some(&port), &ExtractionWorkers::new())
         .await
         .unwrap_err()
         .to_string();
@@ -515,7 +513,7 @@ async fn a_scan_without_an_ocr_model_points_at_the_download() {
     let path = write_pdf(dir.path(), "scan.pdf", vec![TestPage::scan()]);
     let noop: Arc<dyn OcrPort> = Arc::new(lattice_core::application::ports::NoopOcr);
 
-    let error = extract_pdf(&path, NO_SIZE_LIMIT, Some(&noop), &ExtractionWorkers::new())
+    let error = extract_pdf(&path, Some(&noop), &ExtractionWorkers::new())
         .await
         .unwrap_err()
         .to_string();
@@ -547,7 +545,7 @@ async fn a_failed_page_does_not_stop_the_next_one() {
     });
     let port: Arc<dyn OcrPort> = ocr.clone();
 
-    let extracted = extract_pdf(&path, NO_SIZE_LIMIT, Some(&port), &ExtractionWorkers::new())
+    let extracted = extract_pdf(&path, Some(&port), &ExtractionWorkers::new())
         .await
         .unwrap();
 
@@ -576,7 +574,7 @@ async fn a_text_pdf_never_asks_for_ocr() {
     let ocr = ScriptedOcr::new(|_| Ok("should not be asked".into()));
     let port: Arc<dyn OcrPort> = ocr.clone();
 
-    let extracted = extract_pdf(&path, NO_SIZE_LIMIT, Some(&port), &ExtractionWorkers::new())
+    let extracted = extract_pdf(&path, Some(&port), &ExtractionWorkers::new())
         .await
         .unwrap();
 
@@ -674,7 +672,7 @@ fn recognized_text_is_appended_to_whatever_the_page_did_have() {
 async fn real_pdf_keeps_its_structure_and_page_ranges() {
     let path = PathBuf::from(std::env::var("LATTICE_LAYOUT_PDF").unwrap());
 
-    let extracted = extract_pdf(&path, None, None, &ExtractionWorkers::new())
+    let extracted = extract_pdf(&path, None, &ExtractionWorkers::new())
         .await
         .unwrap();
 
@@ -734,7 +732,7 @@ async fn compressed_pdf_page_cannot_exceed_decoded_stream_budget() {
     document.compress();
     document.save(&path).unwrap();
     assert!(std::fs::metadata(&path).unwrap().len() < 100_000);
-    assert!(extract_pdf(&path, None, None, &ExtractionWorkers::new())
+    assert!(extract_pdf(&path, None, &ExtractionWorkers::new())
         .await
         .is_err());
 }

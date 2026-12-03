@@ -2,18 +2,18 @@
 
 use serde_json::Value;
 
-use super::super::kind::Change;
 use super::super::notices::markdown_notices;
 use super::super::ops::apply_ops;
 use super::super::registry::EditRegistry;
-use super::super::revision::revision_of;
-use super::super::rules::form_problems;
-use super::super::store::{self, NewEditRow};
+use super::super::store;
 use super::super::types::{
-    ContentEditOutcome, ContentEditRequest, EditOp, EditOrigin, Editability, FieldNotice,
-    FieldSpec, TextFormat, Uncommitted,
+    ContentEditOutcome, ContentEditRequest, EditOp, EditOrigin, FieldNotice, FieldSpec, TextFormat,
+    Uncommitted,
 };
-use super::{now_ms, push_unique, request_digest, require_kind, CONFLICT_MESSAGE, MISSING_ENTITY};
+use super::{
+    check_idempotency, load_editable, push_unique, write_step, StepContext, StepState, WriteStep,
+    CONFLICT_MESSAGE,
+};
 use crate::shared::error::{AppError, Result};
 use crate::shared::persistence::WriteTx;
 
@@ -117,31 +117,19 @@ pub(in crate::shared::edits) async fn apply_in(
     request: &ContentEditRequest,
     context: Option<&Value>,
 ) -> Result<Uncommitted> {
-    let request_sha256 = request_digest(request)?;
-    if let Some(existing) = store::find_edit_by_id(&mut tx.reading(), &request.edit_id).await? {
-        if existing.request_sha256 == request_sha256 {
-            if let Some(outcome) = existing.outcome {
-                return Ok(Uncommitted {
-                    outcome,
-                    follow_ups: Vec::new(),
-                });
-            }
-        }
-        return Err(AppError::InvalidInput(
-            "This edit id was already used for another request.".into(),
-        ));
+    let (request_sha256, replay) = check_idempotency(
+        &mut tx.reading(),
+        &request.edit_id,
+        request,
+        "This edit id was already used for another request.",
+    )
+    .await?;
+    if let Some(uncommitted) = replay {
+        return Ok(uncommitted);
     }
 
-    let kind = require_kind(registry, &request.content.kind)?;
-    let loaded = kind
-        .load(&mut tx.reading(), &request.content.key)
-        .await?
-        .ok_or_else(|| AppError::NotFound(MISSING_ENTITY.into()))?;
-    if let Editability::NotNow { reason } = loaded.editability {
-        return Err(AppError::InvalidState(reason));
-    }
-
-    let before_revision = revision_of(&loaded.document);
+    let (kind, loaded, before_revision) =
+        load_editable(&mut tx.reading(), registry, &request.content, true).await?;
     if before_revision != request.expected_revision {
         return Err(AppError::Conflict(CONFLICT_MESSAGE.into()));
     }
@@ -163,101 +151,49 @@ pub(in crate::shared::edits) async fn apply_in(
         });
     }
 
-    let mut problems = form_problems(&loaded.form, &after);
-    problems.extend(
-        kind.check(
-            &mut tx.reading(),
-            &request.content.key,
-            &loaded.document,
-            &after,
-        )
-        .await?,
-    );
-    if let Some(first) = problems.into_iter().next() {
-        return Err(AppError::InvalidInput(first.message));
-    }
-
-    let after_revision = revision_of(&after);
+    let next_seq = store::next_seq(&mut tx.reading(), &request.content).await?;
     let origin = EditOrigin::from(request.source.clone());
-    let at = now_ms();
-    let change = Change {
-        edit_id: &request.edit_id,
-        content: &request.content,
-        scope: &loaded.scope,
-        origin: &origin,
-        target: request.target.as_ref(),
-        context,
-        ops: &request.ops,
-        before: &loaded.document,
-        after: &after,
-        reverted_receipt: None,
-        at,
-    };
-
-    kind.store(tx, &change).await?;
-    let reloaded = kind
-        .load(&mut tx.reading(), &request.content.key)
-        .await?
-        .ok_or_else(|| AppError::InvalidState("Content disappeared while saving.".into()))?;
-    if reloaded.document != after {
-        return Err(AppError::InvalidState(
-            "The stored content does not match the saved edit.".into(),
-        ));
-    }
-
-    let seq = store::next_seq(&mut tx.reading(), &request.content).await?;
-    let new_row = NewEditRow {
-        id: &request.edit_id,
-        content: &request.content,
-        scope_feature: &loaded.scope.feature,
-        scope_container: &loaded.scope.container,
-        seq,
-        origin: &origin,
-        target: request.target.as_ref(),
-        ops: &request.ops,
-        inverse: &inverse,
-        before_revision: &before_revision,
-        after_revision: &after_revision,
-        reverts_edit_id: None,
-        request_sha256: &request_sha256,
+    let mut state = StepState::new(loaded.document.clone(), before_revision, next_seq, &kind);
+    let ctx = StepContext {
+        registry,
+        kind: &kind,
         app_version,
-        created_at: at,
+        content: &request.content,
+        loaded: &loaded,
     };
-    store::insert_edit(tx, &new_row).await?;
-
-    let mut affected = Vec::new();
-    for &name in kind.affects() {
-        push_unique(&mut affected, name.to_owned());
-    }
-    let mut consequences = Vec::new();
-    let mut follow_ups = Vec::new();
-    for reactor in registry.reactors_for(&request.content.kind) {
-        let reaction = reactor.apply(tx, &change).await?;
-        if let Some(receipt) = reaction.receipt.as_ref() {
-            store::insert_receipt(tx, &request.edit_id, reactor.name(), receipt).await?;
-        }
-        for name in reaction.affected {
-            push_unique(&mut affected, name);
-        }
-        consequences.extend(reaction.consequences);
-        if let Some(follow_up) = reaction.follow_up {
-            follow_ups.push((reactor.name().to_owned(), follow_up));
-        }
-    }
+    write_step(
+        tx,
+        &ctx,
+        &mut state,
+        WriteStep {
+            new_edit_id: &request.edit_id,
+            origin: &origin,
+            target: request.target.as_ref(),
+            context,
+            ops: &request.ops,
+            inverse: &inverse,
+            after,
+            reverts_edit_id: None,
+            request_sha256: &request_sha256,
+            reverted_receipts: None,
+            saving: true,
+        },
+    )
+    .await?;
 
     let outcome = ContentEditOutcome {
         edit_id: request.edit_id.clone(),
         changed: true,
         content: request.content.clone(),
         scope: loaded.scope,
-        revision: after_revision,
-        affected,
-        consequences,
+        revision: state.rev,
+        affected: state.affected,
+        consequences: state.consequences,
         reverted: Vec::new(),
     };
     store::set_outcome(tx, &request.edit_id, &outcome).await?;
     Ok(Uncommitted {
         outcome,
-        follow_ups,
+        follow_ups: state.follow_ups,
     })
 }

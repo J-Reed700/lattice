@@ -9,10 +9,11 @@ use lattice_core::domain::learning::claim_review::{
 use lattice_core::shared::edits::{EditOrigin, NewestEdit};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::WriteTx;
+use serde::{Deserialize, Serialize};
 
 use super::actions::{in_section_body, ONLY_SECTION};
-use super::edit_reactor::ClaimsReceipt;
-use super::published_edit::{placed, update_report, Recorded, CHANGED};
+use super::edit_reactor::{ClaimsReceipt, ReceiptStep};
+use super::published_edit::{overlapping_live, update_report, Recorded, TargetMatch, CHANGED};
 use super::put_back::siblings;
 use super::repository::append_in;
 use crate::content_verification::{insert_sentence, WrittenBack};
@@ -20,7 +21,24 @@ use crate::content_verification::{insert_sentence, WrittenBack};
 const PUT_BACK_REASON: &str = "You put this sentence back; it was not checked against the sources.";
 const RESTORED_REASON: &str = "You restored the original sentence; it was not checked again.";
 
+/// Which restore flow produced a [`RestorePlan`].
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub(super) enum RestoreKind {
+    PutBack,
+    RestoreOriginal,
+}
+
+impl RestoreKind {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::PutBack => PUT_BACK_REASON,
+            Self::RestoreOriginal => RESTORED_REASON,
+        }
+    }
+}
+
 /// Planned put-back or restore-original change on a section's body.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct RestorePlan {
     pub unit: usize,
     pub old_body: String,
@@ -30,7 +48,7 @@ pub(super) struct RestorePlan {
     pub siblings: Vec<ClaimId>,
     pub sentence: String,
     pub statement: String,
-    pub reason: &'static str,
+    pub kind: RestoreKind,
     pub event: ClaimEvent,
     pub claim_id: ClaimId,
 }
@@ -79,45 +97,49 @@ pub(super) fn action_unit(entry: &ClaimLedgerEntry) -> usize {
         .unwrap_or_else(|| entry.location().unit_index)
 }
 
-/// Parses `receipt` on `newest` into `ClaimsReceipt`.
-pub(super) fn claims_receipt(newest: &NewestEdit) -> Option<ClaimsReceipt> {
-    serde_json::from_value(newest.receipt.as_ref()?.clone()).ok()
+/// Parses `receipt` on `newest` into `ClaimsReceipt`, propagating parse errors.
+pub(super) fn claims_receipt(newest: &NewestEdit) -> Result<Option<ClaimsReceipt>> {
+    let Some(raw) = newest.receipt.as_ref() else {
+        return Ok(None);
+    };
+    Ok(Some(serde_json::from_value(raw.clone())?))
 }
 
 /// Whether `newest` is an unbroken `Action` edit whose receipt acted on
 /// `(claim_id, ordinal)`.
-pub(super) fn receipt_holds(newest: &NewestEdit, claim_id: &str, ordinal: u32) -> bool {
-    newest.unbroken
-        && matches!(newest.origin, EditOrigin::Action { .. })
-        && claims_receipt(newest).is_some_and(|receipt| {
-            !receipt.revert
-                && receipt
-                    .acted
-                    .iter()
-                    .any(|(id, ord)| id == claim_id && *ord == ordinal)
-        })
+pub(super) fn receipt_holds(newest: &NewestEdit, claim_id: &ClaimId, ordinal: u32) -> Result<bool> {
+    if !newest.unbroken || !matches!(newest.origin, EditOrigin::Action { .. }) {
+        return Ok(false);
+    }
+    Ok(claims_receipt(newest)?.is_some_and(|receipt| {
+        receipt.step != ReceiptStep::Reverted
+            && receipt
+                .recorded
+                .acted
+                .iter()
+                .any(|(id, ord)| id == claim_id && *ord == ordinal)
+    }))
 }
 
 /// Whether the claim's undo target is one a published lesson undoes: a text
 /// action whose unit's `newest` unbroken `Action` edit matches it, or an
 /// attached source that came after a put-back.
-pub(super) fn undoable_in_published(entry: &ClaimLedgerEntry, newest: Option<&NewestEdit>) -> bool {
+pub(super) fn undoable_in_published(
+    entry: &ClaimLedgerEntry,
+    newest: Option<&NewestEdit>,
+) -> Result<bool> {
     let Some((ordinal, event)) = last_user_event(entry) else {
-        return false;
+        return Ok(false);
     };
     if ended_by_section_edit(entry) {
-        return false;
+        return Ok(false);
     }
     match event {
-        ClaimEvent::UserAction {
-            action:
-                UserAction::Edit { .. }
-                | UserAction::Remove
-                | UserAction::PutBack { .. }
-                | UserAction::RestoreOriginal { .. },
-            ..
-        } => newest.is_some_and(|edit| receipt_holds(edit, &entry.claim_id().0, ordinal)),
-        ClaimEvent::EvidenceAttached { .. } => entry
+        ClaimEvent::UserAction { action, .. } if action.writes_section_text() => match newest {
+            Some(edit) => receipt_holds(edit, entry.claim_id(), ordinal),
+            None => Ok(false),
+        },
+        ClaimEvent::EvidenceAttached { .. } => Ok(entry
             .events()
             .iter()
             .rev()
@@ -131,8 +153,8 @@ pub(super) fn undoable_in_published(entry: &ClaimLedgerEntry, newest: Option<&Ne
                         ..
                     }
                 )
-            }),
-        _ => false,
+            })),
+        _ => Ok(false),
     }
 }
 
@@ -165,7 +187,7 @@ pub(super) fn plan(
                 siblings: sibling_ids,
                 sentence: sentence.clone(),
                 statement: target.statement().to_owned(),
-                reason: PUT_BACK_REASON,
+                kind: RestoreKind::PutBack,
                 event: event.clone(),
                 claim_id: target.claim_id().clone(),
             })
@@ -182,18 +204,13 @@ pub(super) fn plan(
                 span_of(body, rewrite).ok_or_else(|| AppError::InvalidInput(CHANGED.into()))?;
             let mut new_body = body.to_owned();
             new_body.replace_range(range.0..range.1, original);
-            let replaced = claims
-                .iter()
-                .filter(|entry| {
-                    entry.claim_id() != target.claim_id()
-                        && in_section_body(entry)
-                        && entry.location().unit_index == unit
-                        && !entry.state().is_gone()
-                        && placed(entry, body)
-                            .is_some_and(|(start, end)| start < range.1 && range.0 < end)
-                })
-                .map(|entry| entry.claim_id().clone())
-                .collect();
+            let replaced = overlapping_live(
+                claims,
+                TargetMatch::Exclude(target.claim_id()),
+                unit,
+                range,
+                body,
+            );
             Ok(RestorePlan {
                 unit,
                 old_body: body.to_owned(),
@@ -203,7 +220,7 @@ pub(super) fn plan(
                 siblings: Vec::new(),
                 sentence: original.clone(),
                 statement: target.statement().to_owned(),
-                reason: RESTORED_REASON,
+                kind: RestoreKind::RestoreOriginal,
                 event: event.clone(),
                 claim_id: target.claim_id().clone(),
             })
@@ -256,7 +273,7 @@ pub(super) async fn record_in(
             claim: &restore.claim_id,
             sentence: &restore.sentence,
             statement: &restore.statement,
-            reason: restore.reason,
+            reason: restore.kind.reason(),
             at: user.at,
         })
     })
@@ -272,6 +289,7 @@ mod tests {
     use super::*;
     use crate::edits::keys;
     use lattice_core::domain::learning::claim_review::{ClaimLocation, UnitKind};
+    use lattice_core::shared::edits::EditActionName;
 
     const SENTENCE: &str = "The reader keeps every field name exactly as written.";
     const BODY: &str = "The reader keeps every field name exactly as written. Another follows.";
@@ -302,16 +320,17 @@ mod tests {
             content: keys::section_ref("l1", 0),
             edit_id: "e1".into(),
             origin: EditOrigin::Action {
-                name: "claim.remove".into(),
+                name: EditActionName::ClaimRemove,
             },
             unbroken,
             revision: "rev".into(),
             receipt: Some(
                 serde_json::to_value(ClaimsReceipt {
-                    acted: vec![(entry.claim_id().0.clone(), ordinal)],
-                    created: Vec::new(),
-                    step: "taken_out".into(),
-                    revert: false,
+                    recorded: Recorded {
+                        acted: vec![(entry.claim_id().clone(), ordinal)],
+                        created: Vec::new(),
+                    },
+                    step: ReceiptStep::TakenOut,
                 })
                 .unwrap(),
             ),
@@ -329,18 +348,26 @@ mod tests {
         .unwrap();
         append(&mut entry, Actor::User, remove());
         let removed = entry.undo_target().unwrap();
-        assert!(!undoable_in_published(&entry, None));
-        assert!(undoable_in_published(
-            &entry,
-            Some(&newest_for(&entry, removed, true))
-        ));
-        assert!(!undoable_in_published(
-            &entry,
-            Some(&newest_for(&entry, removed, false))
-        ));
-        assert!(!undoable_in_published(
-            &entry,
-            Some(&newest_for(&entry, removed + 1, true))
-        ));
+        assert!(!undoable_in_published(&entry, None).unwrap());
+        assert!(undoable_in_published(&entry, Some(&newest_for(&entry, removed, true))).unwrap());
+        assert!(!undoable_in_published(&entry, Some(&newest_for(&entry, removed, false))).unwrap());
+        assert!(
+            !undoable_in_published(&entry, Some(&newest_for(&entry, removed + 1, true))).unwrap()
+        );
+    }
+
+    #[test]
+    fn malformed_receipt_errors_instead_of_falling_back() {
+        let mut entry = ClaimLedgerEntry::extracted(
+            ClaimId("a".into()),
+            provenance(Actor::Machine),
+            ClaimLocation::locate(0, UnitKind::Block, "body", SENTENCE, BODY),
+            SENTENCE.into(),
+        )
+        .unwrap();
+        append(&mut entry, Actor::User, remove());
+        let mut malformed = newest_for(&entry, entry.undo_target().unwrap(), true);
+        malformed.receipt = Some(serde_json::json!({ "step": "not_a_step" }));
+        assert!(undoable_in_published(&entry, Some(&malformed)).is_err());
     }
 }

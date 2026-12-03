@@ -22,9 +22,9 @@ export const spacesQueryOptions = (api: ApiClient = VaultAPI) =>
   });
 
 /** Every space, archived ones included, in the backend's order. */
-export function useSpacesQuery() {
+export function useSpacesQuery(enabled = true) {
   const api = useApi();
-  return useQuery(spacesQueryOptions(api));
+  return useQuery({ ...spacesQueryOptions(api), enabled });
 }
 
 type CreateSpaceRequest = Parameters<typeof VaultAPI.createConversationSpace>[0];

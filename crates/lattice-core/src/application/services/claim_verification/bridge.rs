@@ -74,6 +74,15 @@ impl Vocabulary for PartKind {
     ];
 }
 
+impl PartKind {
+    fn word(self) -> &'static str {
+        Self::WORDS
+            .iter()
+            .find_map(|&(word, kind)| (kind == self).then_some(word))
+            .unwrap_or_default()
+    }
+}
+
 /// One sentence of a shown passage: the passage by its place among those
 /// shown, and the byte span of the sentence in that passage's text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,12 +261,13 @@ impl ReadParts {
 
 /// The kind's word and what its sentences do, for a kind that must name sentences.
 fn pointing(kind: PartKind) -> Option<(&'static str, &'static str)> {
-    match kind {
-        PartKind::Stated => Some(("stated", "says it")),
-        PartKind::Follows => Some(("follows", "it follows from")),
-        PartKind::Contradicted => Some(("contradicted", "contradicts it")),
-        PartKind::Common | PartKind::Own | PartKind::SpecificMissing => None,
-    }
+    let reason = match kind {
+        PartKind::Stated => "says it",
+        PartKind::Follows => "it follows from",
+        PartKind::Contradicted => "contradicts it",
+        PartKind::Common | PartKind::Own | PartKind::SpecificMissing => return None,
+    };
+    Some((kind.word(), reason))
 }
 
 /// `text` with `marks` written before the bytes they name, each followed by a space.

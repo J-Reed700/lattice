@@ -1,11 +1,12 @@
 //! Read queries and projection mapping for learning generation jobs.
 
-use super::super::generation_recovery::{ENDED_BY_UPDATE, LESSON_PREPARATION};
+use super::super::generation_recovery::{ENDED_BY_UPDATE, LESSON_PREPARATION, PREPARATION_RESET};
 use super::super::{JobScope, LearningCurriculumRepository};
 use super::PREPARABLE_LESSON;
 use crate::course_plan::COURSE_PLAN;
 use crate::curriculum::{
     self, LearningGenerationJob, LearningGenerationJobKind, LearningGenerationJobStatus,
+    LearningJobEndReason,
 };
 use crate::planning::preparation_request::PreparationRequest;
 use crate::quiz_bank_jobs::{QUIZ_BANK, QUIZ_GRADING};
@@ -177,7 +178,11 @@ pub(in super::super) fn learning_job(
         COURSE_PLAN => LearningGenerationJobKind::CoursePlan,
         _ => return Err(AppError::Database("Invalid generation job kind".into())),
     };
-    let ended_by_update = job.error_code.as_deref() == Some(ENDED_BY_UPDATE);
+    let ended_by = match job.error_code.as_deref() {
+        Some(ENDED_BY_UPDATE) => Some(LearningJobEndReason::Update),
+        Some(PREPARATION_RESET) => Some(LearningJobEndReason::Reset),
+        _ => None,
+    };
     let lesson_ids = if kind == LearningGenerationJobKind::LessonPreparation {
         PreparationRequest::parse(&job.requested.to_string())?.lesson_ids
     } else {
@@ -216,7 +221,7 @@ pub(in super::super) fn learning_job(
         error_code: job
             .cause_code
             .and_then(|code| serde_json::from_value(serde_json::Value::String(code)).ok()),
-        ended_by_update,
+        ended_by,
         lesson_ids,
         held_lesson_ids,
         rank: job.rank,

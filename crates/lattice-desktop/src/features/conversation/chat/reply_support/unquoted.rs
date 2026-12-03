@@ -2,12 +2,10 @@
 
 use std::ops::Range;
 
-use lattice_core::shared::text::code_spans;
-use lattice_core::shared::text::same_text;
 use lattice_core::shared::text::segmentation::CodeFence;
+use lattice_core::shared::text::{code_spans, item_marker_end, quotation_spans, same_text};
 
 use super::super::reply_text::{Placed, ReplyText};
-use super::super::verification::quotes;
 use super::sentences::SentenceSpan;
 
 pub(super) fn find_unquoted_in_sentence(
@@ -59,8 +57,8 @@ pub(super) fn find_unquoted_in_sentence(
     for span in code_spans(line) {
         excluded.push(span);
     }
-    for (q_start, q_end) in quotes::quoted_ranges(line) {
-        excluded.push(q_start..q_end);
+    for span in quotation_spans(line) {
+        excluded.push(span);
     }
     for formula in formulas {
         if formula.end > line_start && formula.start < line_end {
@@ -218,33 +216,19 @@ fn is_word_bounded(text: &str, start: usize, end: usize) -> bool {
 
 fn trim_markdown_prose_prefix(text: &str, mut range: Range<usize>) -> Range<usize> {
     let slice = text.get(range.clone()).unwrap_or_default();
-    let mut lead = 0usize;
-    for (idx, ch) in slice.char_indices() {
-        if ch.is_whitespace() || matches!(ch, '*' | '_' | '`' | '>' | '(') {
-            lead = idx + ch.len_utf8();
+    let after_quote = slice.trim_start_matches(|ch: char| ch.is_whitespace() || ch == '>');
+    let quote_prefix = slice.len() - after_quote.len();
+    let list_skip = item_marker_end(after_quote).unwrap_or(0);
+    let after_list = after_quote.get(list_skip..).unwrap_or_default();
+    let mut emphasis_lead = 0usize;
+    for (idx, ch) in after_list.char_indices() {
+        if ch.is_whitespace() || matches!(ch, '*' | '_' | '`' | '(') {
+            emphasis_lead = idx + ch.len_utf8();
         } else {
             break;
         }
     }
-    let rest = slice.get(lead..).unwrap_or_default();
-    let list_skip = if ["- ", "* ", "+ "]
-        .iter()
-        .any(|bullet| rest.starts_with(bullet))
-    {
-        2
-    } else {
-        let digits = rest.chars().take_while(char::is_ascii_digit).count();
-        if digits > 0
-            && rest
-                .get(digits..)
-                .is_some_and(|after| after.starts_with(". ") || after.starts_with(") "))
-        {
-            digits + 2
-        } else {
-            0
-        }
-    };
-    range.start += lead + list_skip;
+    range.start += quote_prefix + list_skip + emphasis_lead;
 
     let inner = text.get(range.clone()).unwrap_or_default();
     let mut trail = inner.len();

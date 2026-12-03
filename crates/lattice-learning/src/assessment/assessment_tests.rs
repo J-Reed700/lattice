@@ -821,6 +821,19 @@ async fn a_lesson_quiz_grades_keyed_answers_at_once_and_waits_for_written_ones()
     let asked = fill_bank(&database, &program_id, &scope).await?;
     let repo = LearningAssessmentRepository::new(database.clone());
     let overview = repo.overview(&program_id).await?;
+    let steady = repo.overview(&program_id).await?;
+    assert_eq!(
+        serde_json::to_value(&steady.exam).unwrap(),
+        serde_json::to_value(&overview.exam).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(&steady.modules).unwrap(),
+        serde_json::to_value(&overview.modules).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(&steady.outcomes).unwrap(),
+        serde_json::to_value(&overview.outcomes).unwrap()
+    );
     let status = &overview.modules[0].lessons[0].quiz;
     assert_eq!(status.bank_status, LearningQuizBankStatus::Ready);
     assert_eq!(status.verdict, LearningQuizVerdict::NotTaken);
@@ -2072,7 +2085,7 @@ fn a_lesson_question_that_cannot_be_asked_is_stored_dropped_in_its_place() {
 #[tokio::test]
 async fn form_in_populates_item_source_citations_and_hydrates_criterion_rationale_support(
 ) -> Result<()> {
-    use lattice_core::application::contracts::replies::RelationDto;
+    use lattice_core::application::contracts::replies::{Relation, SupportDto};
 
     let pool = crate::tests::pool().await?;
     let database = Database::new(pool.clone());
@@ -2203,7 +2216,7 @@ async fn form_in_populates_item_source_citations_and_hydrates_criterion_rational
     assert_eq!(target_item.source_citations[0].version_id, version_id);
     assert_eq!(
         target_item.source_citations[0].support.relation,
-        RelationDto::Quotes
+        Relation::Quotes
     );
     let span = target_item.source_citations[0].support.anchors[0]
         .span
@@ -2215,7 +2228,7 @@ async fn form_in_populates_item_source_citations_and_hydrates_criterion_rational
     assert_eq!(target_item.source_citations[1].number, 2);
     assert_eq!(
         target_item.source_citations[1].support.relation,
-        RelationDto::Cites
+        Relation::Cites
     );
 
     let mut answer = engine::LearningAssessmentResponse::empty(item_id.clone());
@@ -2270,9 +2283,9 @@ async fn form_in_populates_item_source_citations_and_hydrates_criterion_rational
                     your_words: vec![],
                     full_credit_includes: String::new(),
                     source_quote: Some(quote.into()),
-                    source_version_id: Some(version_id),
+                    source_version_id: Some(version_id.clone()),
                     source_number: None,
-                    source_support: None,
+                    source_support: Some(SupportDto::verify_quote(Some(&full_text), quote)),
                 }],
                 grader_model: "test-model".into(),
                 rubric_version: "r1".into(),
@@ -2297,11 +2310,32 @@ async fn form_in_populates_item_source_citations_and_hydrates_criterion_rational
         .source_support
         .as_ref()
         .expect("hydrated rationale support");
-    assert_eq!(crit_support.relation, RelationDto::Quotes);
+    assert_eq!(crit_support.relation, Relation::Quotes);
     assert_eq!(
         crit_support.anchors[0].span.map(|s| (s.start, s.end)),
         Some((prefix.len(), prefix.len() + quote.len()))
     );
+
+    // Deleting the source version must downgrade persisted `Quotes` to `Cites` on reload.
+    sqlx::query("DELETE FROM learning_source_versions WHERE id=?")
+        .bind(&version_id)
+        .execute(&pool)
+        .await?;
+    let after_delete = repo.get_form(&form_id).await?;
+    let deleted_result = after_delete
+        .submission
+        .unwrap()
+        .item_results
+        .into_iter()
+        .find(|r| r.item_id == item_id)
+        .unwrap();
+    let deleted_crit = &deleted_result.rationale.unwrap().criteria[0];
+    let deleted_support = deleted_crit
+        .source_support
+        .as_ref()
+        .expect("recomputed rationale support after version removal");
+    assert_eq!(deleted_support.relation, Relation::Cites);
+    assert_eq!(deleted_support.anchors[0].span, None);
     Ok(())
 }
 
@@ -2385,5 +2419,54 @@ async fn an_edited_question_leaves_drawn_quizzes_and_their_grades_as_they_were()
     let second_alpha = answer_and_submit(&repo, &second, second.position("Alpha")).await?;
     assert_eq!(second_alpha.correct, Some(false), "{}", second_alpha.detail);
     assert_eq!(second_alpha.score, 0.0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn steady_state_overview_does_not_take_a_write_lock() -> Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("overview.db");
+    lattice_core::shared::testing::sqlite::write_migrated(&path).await?;
+    let options =
+        crate::test_support::file_options(path).busy_timeout(std::time::Duration::from_secs(5));
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(3)
+        .connect_with(options)
+        .await
+        .unwrap();
+    let database = Database::new(pool);
+    let program = crate::tests::fixture();
+    let programs = LearningRepository::new(database.clone());
+    programs.create(&program).await?;
+    programs
+        .accept(&AcceptLearningProgramRequestDto {
+            program_id: program.summary.id.clone(),
+            expected_revision: 0,
+            title: program.summary.title.clone(),
+        })
+        .await?;
+    let program_id = program.summary.id.clone();
+    let lesson_id = program.modules[0].lessons[0].id.clone();
+    programs
+        .prepare(
+            &program_id,
+            &lesson_id,
+            1,
+            &crate::tests::prepared(&lesson_id),
+        )
+        .await?;
+    let repo = LearningAssessmentRepository::new(database.clone());
+    let first = repo.overview(&program_id).await?;
+
+    // Hold a real write lock on another connection: steady-state polling uses
+    // only a read transaction and returns the exact same overview without blocking.
+    let write_lock = database.begin_write().await?;
+    let steady = repo.overview(&program_id).await?;
+    write_lock.rollback().await?;
+
+    assert_eq!(
+        serde_json::to_value(&steady).unwrap(),
+        serde_json::to_value(&first).unwrap()
+    );
     Ok(())
 }

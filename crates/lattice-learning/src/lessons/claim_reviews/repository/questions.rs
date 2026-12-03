@@ -1,6 +1,8 @@
 //! A lesson's and course bank's questions in `learning_assessment_candidates`.
 
+use super::blocks::parse_review_state;
 use crate::assessment_repository::CandidateReviewStatus;
+use lattice_core::domain::learning::claim_review::LessonReviewState;
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::WriteTx;
 use sqlx::{Row, SqliteConnection};
@@ -9,7 +11,7 @@ use sqlx::{Row, SqliteConnection};
 pub(crate) struct QuestionHome {
     pub program_id: String,
     pub lesson_id: Option<String>,
-    pub review_state: Option<String>,
+    pub review_state: Option<LessonReviewState>,
     pub review_status: CandidateReviewStatus,
     pub has_reports: bool,
 }
@@ -32,7 +34,7 @@ pub(crate) async fn question_home(
         Ok(QuestionHome {
             program_id: row.get("program_id"),
             lesson_id: row.get("lesson_id"),
-            review_state: row.get("review_state"),
+            review_state: parse_review_state(row.get("review_state"))?,
             review_status: CandidateReviewStatus::parse(&row.get::<String, _>("review_status"))?,
             has_reports: row.get::<i64, _>("has_reports") != 0,
         })

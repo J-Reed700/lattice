@@ -18,7 +18,7 @@ import type { StudyCardDto } from '@/lib/bindings';
 function card(id: string, topic = 'Topic', extra: Partial<StudyCardDto> = {}): StudyCardDto {
   return {
     id, format: 'question_answer', deckId: 'deck', question: `Question ${id}`, answer: 'Answer', options: [], correctIndex: 0,
-    explanation: '', topic, source: { chunkId: 'c', documentId: 'd', fileName: 'f', filePath: '/f', excerpt: 'e' },
+    explanation: '', topic, source: { chunkId: 'c', documentId: 'd', fileName: 'f', filePath: '/f', excerpt: 'e', citationId: 1, support: { relation: 'quotes', anchors: [] } },
     citations: [], dueAt: 0, intervalDays: 0, reviewCount: 0, lapses: 0, ...extra,
   };
 }
@@ -78,6 +78,7 @@ describe('retrieval session', () => {
   it('times interview answers but not short facts', () => {
     expect(answerSeconds(card('1'))).toBe(0);
     expect(answerSeconds(card('1', 'Behavioral', { answer: '- Situation\n- Action\n- Result' }))).toBe(120);
+    expect(answerSeconds(card('1', 'Design or plan', { answer: '- Requirements\n- Trade-offs' }))).toBe(300);
     expect(answerSeconds(card('1', 'System design', { answer: '- Requirements\n- Data model' }))).toBe(300);
   });
 

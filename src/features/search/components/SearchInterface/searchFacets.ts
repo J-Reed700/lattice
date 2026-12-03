@@ -1,46 +1,23 @@
+import {
+  formatLibraryDisplayPath,
+  isInternalLatticePath,
+  isWebArchivePath,
+  normalizeSlashPath,
+  stripInternalLatticePrefix,
+} from '@/shared/sources/libraryPaths';
 import type { SearchResult } from '@/types';
 
-const INTERNAL_LATTICE_PREFIX = /(?:^|[\\/])\.lattice[\\/]files[\\/][^\\/]+[\\/]/i;
-
 const CODE_EXTENSIONS = new Set([
-  'ts',
-  'tsx',
+  'json',
   'js',
   'jsx',
-  'mjs',
-  'cjs',
-  'rs',
+  'ts',
+  'tsx',
   'py',
+  'rs',
   'go',
   'java',
-  'kt',
-  'swift',
-  'c',
-  'cpp',
-  'cc',
-  'h',
-  'hpp',
-  'cs',
-  'rb',
-  'php',
-  'css',
-  'scss',
-  'html',
-  'xml',
-  'json',
-  'toml',
-  'yaml',
-  'yml',
-  'sql',
-  'sh',
-  'bash',
-  'zsh',
 ]);
-
-const MARKDOWN_EXTENSIONS = new Set(['md', 'mdx', 'markdown']);
-const TEXT_EXTENSIONS = new Set(['txt', 'rtf', 'org', 'rst']);
-const DOC_EXTENSIONS = new Set(['doc', 'docx', 'odt', 'pages', 'epub']);
-const DATA_EXTENSIONS = new Set(['csv', 'tsv', 'xlsx', 'xls', 'parquet']);
 
 export interface SearchFacetOption {
   value: string;
@@ -53,8 +30,8 @@ export interface SearchFacets {
 }
 
 /**
- * Strip internal `.lattice/files/<id>/` storage prefixes so UI never leaks raw
- * vault implementation paths.
+ * Strip internal `.lattice/files/<id>/` and `.lattice/web-archive/<domain>/`
+ * prefixes so UI never leaks raw vault implementation paths.
  */
 export function cleanSearchPath(path: string | undefined): string | null {
   if (!path) return null;
@@ -63,32 +40,16 @@ export function cleanSearchPath(path: string | undefined): string | null {
   if (/^https?:\/\//i.test(trimmed)) {
     return trimmed;
   }
-  const stripped = trimmed.replace(INTERNAL_LATTICE_PREFIX, '');
+  const stripped = stripInternalLatticePrefix(trimmed);
   return stripped || trimmed;
 }
 
 /**
  * Human-readable location breadcrumb for a search result:
- * "Papers › Halvorsen" or "example.org".
+ * "Papers › Halvorsen", "Imported", "Web archive · example.org", or "example.org".
  */
 export function describeSearchLocation(path: string | undefined): string | null {
-  if (!path) return null;
-  const trimmed = path.trim();
-  if (!trimmed) return null;
-  if (/^https?:\/\//i.test(trimmed)) {
-    try {
-      return new URL(trimmed).hostname.replace(/^www\./, '');
-    } catch {
-      return trimmed;
-    }
-  }
-  const hadInternalPrefix = INTERNAL_LATTICE_PREFIX.test(trimmed);
-  const cleaned = trimmed.replace(INTERNAL_LATTICE_PREFIX, '');
-  const parts = cleaned.split(/[\\/]/).filter(Boolean);
-  if (parts.length <= 1) {
-    return hadInternalPrefix ? 'Library' : null;
-  }
-  return parts.slice(Math.max(0, parts.length - 3), -1).join(' › ');
+  return formatLibraryDisplayPath(path);
 }
 
 function getExtension(value: string | undefined): string | null {
@@ -98,50 +59,83 @@ function getExtension(value: string | undefined): string | null {
   return match ? match[1].toLowerCase() : null;
 }
 
-export function inferSearchResultType(result: SearchResult): string {
-  const path = result.path || (result.metadata.path as string | undefined) || '';
-  if (/^https?:\/\//i.test(path)) {
-    return 'Web';
+/**
+ * Mirrors backend `type_bucket(web, file_type)` in
+ * `crates/lattice-desktop/src/features/stats/type_bucket.rs`.
+ */
+function typeBucketFromFileType(web: boolean, fileType: string): string {
+  if (web) return 'Web';
+  const normalized = fileType.trim().toLowerCase();
+  switch (normalized) {
+    case 'pdf':
+      return 'PDF';
+    case 'md':
+    case 'markdown':
+      return 'Markdown';
+    case 'txt':
+    case 'rtf':
+      return 'Text';
+    case 'doc':
+    case 'docx':
+      return 'Word';
+    case 'xls':
+    case 'xlsx':
+    case 'csv':
+      return 'Spreadsheet';
+    case 'html':
+    case 'htm':
+      return 'HTML';
+    case '':
+      return 'Other';
+    default:
+      if (CODE_EXTENSIONS.has(normalized)) return 'Code';
+      return normalized.toUpperCase();
   }
+}
 
-  const metaType = typeof result.metadata.fileType === 'string'
-    ? result.metadata.fileType.trim().toLowerCase()
-    : '';
+export function inferSearchResultType(result: SearchResult): string {
+  const explicitBucket =
+    typeof result.metadata.typeBucket === 'string' && result.metadata.typeBucket.trim()
+      ? result.metadata.typeBucket.trim()
+      : typeof result.metadata.type_bucket === 'string' && result.metadata.type_bucket.trim()
+        ? result.metadata.type_bucket.trim()
+        : null;
+  if (explicitBucket) return explicitBucket;
+
+  const path = result.path || (result.metadata.path as string | undefined) || '';
+  const isWeb =
+    /^https?:\/\//i.test(path) ||
+    isWebArchivePath(path) ||
+    result.metadata.web === true;
+  if (isWeb) return 'Web';
+
+  const metaTypeRaw =
+    typeof result.metadata.file_type === 'string'
+      ? result.metadata.file_type
+      : typeof result.metadata.fileType === 'string'
+        ? result.metadata.fileType
+        : '';
 
   const ext =
     getExtension(path) ||
     getExtension(typeof result.metadata.filename === 'string' ? result.metadata.filename : undefined) ||
     getExtension(result.title);
 
-  if (ext === 'pdf' || metaType === 'pdf') return 'PDF';
-  if ((ext && MARKDOWN_EXTENSIONS.has(ext)) || metaType === 'markdown' || metaType === 'md') {
-    return 'Markdown';
-  }
-  if ((ext && CODE_EXTENSIONS.has(ext)) || metaType === 'code') return 'Code';
-  if ((ext && TEXT_EXTENSIONS.has(ext)) || metaType === 'text' || metaType === 'txt') return 'Text';
-  if ((ext && DATA_EXTENSIONS.has(ext)) || metaType === 'csv' || metaType === 'data') return 'Data';
-  if ((ext && DOC_EXTENSIONS.has(ext)) || metaType === 'document') return 'Document';
-
-  return 'Document';
+  return typeBucketFromFileType(false, ext || metaTypeRaw);
 }
 
 export function inferSearchResultSource(result: SearchResult): string | null {
   const path = result.path || (result.metadata.path as string | undefined);
   if (!path) return null;
   if (/^https?:\/\//i.test(path)) {
-    try {
-      return new URL(path).hostname.replace(/^www\./, '');
-    } catch {
-      return 'Web';
-    }
+    return formatLibraryDisplayPath(path) ?? 'Web';
   }
-  const hadInternalPrefix = INTERNAL_LATTICE_PREFIX.test(path);
-  const cleaned = path.replace(INTERNAL_LATTICE_PREFIX, '');
-  const parts = cleaned.split(/[\\/]/).filter(Boolean);
-  if (parts.length <= 1) {
-    return hadInternalPrefix ? 'Library' : null;
+  if (isInternalLatticePath(path)) {
+    return formatLibraryDisplayPath(path);
   }
-  return parts[parts.length - 2] ?? null;
+  const segments = normalizeSlashPath(path.trim()).split('/').filter(Boolean);
+  if (segments.length <= 1) return null;
+  return segments[segments.length - 2] ?? null;
 }
 
 function toSortedOptions(counts: Map<string, number>): SearchFacetOption[] {
@@ -166,7 +160,7 @@ export function extractSearchFacets(results: SearchResult[]): SearchFacets {
 
   return {
     types: toSortedOptions(typeCounts),
-    sources: toSortedOptions(sourceCounts).slice(0, 6),
+    sources: toSortedOptions(sourceCounts),
   };
 }
 

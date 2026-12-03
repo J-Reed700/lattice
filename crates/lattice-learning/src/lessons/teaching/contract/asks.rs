@@ -35,7 +35,7 @@ impl Planned {
     pub(super) fn of(item: &Item) -> Self {
         Self {
             id: Internal::of(item.id.clone()),
-            kind: Told(item.kind.to_owned()),
+            kind: Told(item.kind.as_str().to_owned()),
             text: Told(item.text.clone()),
         }
     }

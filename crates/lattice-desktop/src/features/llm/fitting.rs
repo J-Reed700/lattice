@@ -17,7 +17,7 @@ use lattice_core::application::ports::llm_port::{
     tokens_for_chars, window_refusal, CompletionInput, CompletionRequest, RequestSize,
     SamplingOverride, ThinkingMode, TEMPLATE_TOKENS_FOR_ANSWER, TEMPLATE_TOKENS_PER_MESSAGE,
 };
-use lattice_core::shared::error::Result;
+use lattice_core::shared::error::{AppError, Result};
 
 use super::backend::ModelBackend;
 
@@ -84,11 +84,147 @@ impl ResponseBudget {
             max_tool_calls: (tokens / MIN_TOKENS_PER_TOOL_CALL).max(1),
         }
     }
+
+    pub(crate) fn stream(self, backend: &'static str) -> StreamBudget {
+        StreamBudget::new(backend, self)
+    }
+
+    pub(crate) fn over_whole_bytes(self, backend: &str) -> AppError {
+        AppError::AnswerOverBudget(format!(
+            "{backend} response exceeds output budget size limit"
+        ))
+    }
+
+    pub(crate) fn check_tool_calls(self, count: usize, backend: &str) -> Result<()> {
+        if count > self.max_tool_calls {
+            return Err(AppError::AnswerOverBudget(format!(
+                "{backend} tool call count exceeds output budget"
+            )));
+        }
+        Ok(())
+    }
 }
 
 impl Default for ResponseBudget {
     fn default() -> Self {
         Self::for_tokens(DEFAULT_RESPONSE_BUDGET_TOKENS)
+    }
+}
+
+/// Stateful guard enforcing [`ResponseBudget`] across streamed byte counting,
+/// line splitting with the event cap, token-event counting, and tool-call
+/// counting for all three backends.
+#[derive(Debug, Default)]
+pub(crate) struct StreamBudget {
+    backend: &'static str,
+    budget: ResponseBudget,
+    buffer: Vec<u8>,
+    received_bytes: usize,
+    token_events: usize,
+}
+
+impl StreamBudget {
+    pub(crate) fn new(backend: &'static str, budget: ResponseBudget) -> Self {
+        Self {
+            backend,
+            budget,
+            buffer: Vec::new(),
+            received_bytes: 0,
+            token_events: 0,
+        }
+    }
+
+    pub(crate) fn budget(&self) -> ResponseBudget {
+        self.budget
+    }
+
+    pub(crate) fn push_bytes(&mut self, bytes: &[u8]) -> Result<()> {
+        self.received_bytes = self.received_bytes.saturating_add(bytes.len());
+        if self.received_bytes > self.budget.max_stream_bytes {
+            return Err(AppError::AnswerOverBudget(format!(
+                "{} response exceeds output budget size limit",
+                self.backend
+            )));
+        }
+        self.buffer.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    /// Drains the next newline-terminated line if complete, failing if the line
+    /// exceeds `max_event_bytes`.
+    pub(crate) fn next_line(&mut self) -> Result<Option<Vec<u8>>> {
+        let Some(end) = self.buffer.iter().position(|b| *b == b'\n') else {
+            return Ok(None);
+        };
+        if end + 1 > self.budget.max_event_bytes {
+            return Err(self.event_over_budget());
+        }
+        Ok(Some(self.buffer.drain(..=end).collect()))
+    }
+
+    /// Checks that any buffered incomplete line (plus optional accumulated SSE
+    /// `extra_bytes`) stays within `max_event_bytes`.
+    pub(crate) fn check_pending_event(&self, extra_bytes: usize) -> Result<()> {
+        self.check_event_bytes(self.buffer.len().saturating_add(extra_bytes))
+    }
+
+    /// Checks that an accumulated event payload length stays within `max_event_bytes`.
+    pub(crate) fn check_event_bytes(&self, len: usize) -> Result<()> {
+        if len > self.budget.max_event_bytes {
+            return Err(self.event_over_budget());
+        }
+        Ok(())
+    }
+
+    /// Drains any remaining unterminated bytes at stream end after verifying
+    /// they fit within `max_event_bytes`.
+    pub(crate) fn take_remainder(&mut self) -> Result<Vec<u8>> {
+        self.check_pending_event(0)?;
+        Ok(std::mem::take(&mut self.buffer))
+    }
+
+    pub(crate) fn has_buffered(&self) -> bool {
+        !self.buffer.is_empty()
+    }
+
+    /// Records one token-bearing event and checks `max_token_events`.
+    pub(crate) fn record_token_event(&mut self) -> Result<()> {
+        self.token_events = self.token_events.saturating_add(1);
+        self.check_token_events(self.token_events)
+    }
+
+    /// Checks an externally tracked token-event count against `max_token_events`.
+    pub(crate) fn check_token_events(&self, count: usize) -> Result<()> {
+        if count > self.budget.max_token_events {
+            return Err(AppError::AnswerOverBudget(format!(
+                "{} stream token event count exceeds output budget",
+                self.backend
+            )));
+        }
+        Ok(())
+    }
+
+    /// Checks the accumulated tool-call count against `max_tool_calls`.
+    pub(crate) fn check_tool_calls(&self, count: usize) -> Result<()> {
+        self.budget.check_tool_calls(count, self.backend)
+    }
+
+    /// Checks content block count against `max_token_events + 2`.
+    pub(crate) fn check_block_count(&self, count: usize) -> Result<()> {
+        if count > self.budget.max_token_events.saturating_add(2) {
+            return Err(AppError::AnswerOverBudget(format!(
+                "{} content block count exceeds output budget",
+                self.backend
+            )));
+        }
+        Ok(())
+    }
+
+    fn event_over_budget(&self) -> AppError {
+        AppError::AnswerOverBudget(format!(
+            "{} event exceeds output budget size limit",
+            self.backend
+        ))
     }
 }
 

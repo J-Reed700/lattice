@@ -278,7 +278,7 @@ mod tests {
             progress_total: 1,
             progress_message: String::new(),
             activity: serde_json::to_value(activity).ok(),
-            staged_result: None,
+            staged_result: lattice_core::shared::runtime::jobs::StagedResult::None,
             result_ref: None,
             error_code: None,
             cause_code: None,

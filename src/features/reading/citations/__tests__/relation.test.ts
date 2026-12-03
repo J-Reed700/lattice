@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import type { RelationDto } from '@/lib/bindings';
+import type { Relation } from '@/lib/bindings';
 
 import { citationAccessibleName, relationLabel, RELATION_LABELS } from '../relation';
 
-const LABELS: Record<RelationDto, string> = {
+const LABELS: Record<Relation, string> = {
   quotes: 'Quoted from',
   restates: 'Paraphrased from',
   summarizes: 'Summarized from',
@@ -17,8 +17,8 @@ const LABELS: Record<RelationDto, string> = {
 
 describe('relation words', () => {
   it.each(Object.entries(LABELS))('labels %s as "%s"', (relation, label) => {
-    expect(relationLabel(relation as RelationDto)).toBe(label);
-    expect(RELATION_LABELS[relation as RelationDto]).toBe(label);
+    expect(relationLabel(relation as Relation)).toBe(label);
+    expect(RELATION_LABELS[relation as Relation]).toBe(label);
   });
 
   it('names a citation by its number, how it is used and the source title', () => {

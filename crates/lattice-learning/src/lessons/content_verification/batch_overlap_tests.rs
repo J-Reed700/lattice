@@ -224,8 +224,8 @@ async fn each_unit_is_asked_about_on_its_own() -> Result<()> {
     let content = sections(5);
     let inventory = inventory_of(5);
 
-    let audited = coverage::audit(&model, &content, &inventory, None).await?;
-    let alone = coverage::audit(&Model::new(), &content, &inventory, None).await?;
+    let audited = coverage::audit(&model, &content, &inventory).await?;
+    let alone = coverage::audit(&Model::new(), &content, &inventory).await?;
 
     assert!(model.most.load(Ordering::SeqCst) >= 2);
     assert_eq!(inner.audited(), vec![0, 1, 2, 3, 4]);
@@ -254,7 +254,7 @@ impl LLMPort for Represented {
         let replies = fixture_prompts(request)
             .into_iter()
             .map(|_| {
-                json!({"missingAssertions":[],"reason":"Every assertion is represented."})
+                json!({"missingAssertions":[],"analysis":"Every assertion is represented."})
                     .to_string()
             })
             .collect();
@@ -291,7 +291,7 @@ async fn fidelity_checks_every_passage_of_a_section_at_once() -> Result<()> {
         "judged": (0..passages).map(|i| format!("p-{i}")).collect::<Vec<_>>(),
     });
 
-    coverage::live_mapping_fixture(&model, &fixture).await?;
+    coverage::live_fidelity_fixture(&model, &fixture).await?;
 
     assert_eq!(model.most(), passages);
     Ok(())

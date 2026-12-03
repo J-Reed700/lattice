@@ -98,7 +98,11 @@ async fn a_failed_lookup_says_so_and_is_asked_again() {
     let failure = report_from(CloudProvider::Anthropic, &server.uri(), "model", "secret")
         .await
         .unwrap_err();
-    assert!(matches!(failure, AppError::Network(_)), "{failure:?}");
+    assert!(
+        matches!(failure, AppError::ServiceNotAvailable(_)),
+        "{failure:?}"
+    );
+    assert!(lattice_core::shared::error::ErrorClass::of(&failure).is_temporary());
     assert!(!failure.to_string().contains("secret"));
 }
 

@@ -138,15 +138,9 @@ pub enum ClaimEvent {
         cut: CutPlace,
     },
     /// What the user's removal took out of a published section: the exact
-    /// text (the sentence with the whitespace beside it) and the shortest
-    /// texts that occur once in what was left and end (`follows`) or start
-    /// (`precedes`) where it was taken from, `None` at the start or the end
-    /// of the section, so an undo can write it back only where they still
-    /// meet.
+    /// text removed from the section body.
     TextRemoved {
         text: String,
-        follows: Option<String>,
-        precedes: Option<String>,
     },
     /// The user's edit of the claim's whole section ended it with the user
     /// event that follows: editing the section again takes that back, an

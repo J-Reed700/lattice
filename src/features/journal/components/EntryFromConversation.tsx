@@ -13,16 +13,13 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useApi } from '@/contexts/ApiContext';
 import { fetchConversationSpaceId } from '@/features/journal/api/queries';
-import { InsightMessage, parseInsightSources } from '@/features/journal/components/InsightMessage';
+import { InsightMessage } from '@/features/journal/components/InsightMessage';
 import type { JournalEntrySummary } from '@/features/journal/hooks/useJournalEntries';
 import {
   collectEntrySources,
   getSourceOpenUrl,
-  parseMessageSources,
-  type JournalMessageSource,
   type JournalSourceSummary,
 } from '@/features/journal/hooks/useJournalSources';
-import { attachAnchoredOccurrences } from '@/features/reading/citations';
 import { CitationVisibilityToggle } from '@/features/reading/components/CitationVisibilityToggle';
 import { FilePreviewModal } from '@/features/reading/components/FilePreviewModal';
 import {
@@ -81,17 +78,17 @@ export function EntryFromConversation({
     () => messages.filter((m) => m.role === 'assistant'),
     [messages],
   );
-  const richMessageSources = useMemo(
-    () =>
-      assistantMessages.flatMap((m) =>
-        attachAnchoredOccurrences(parseInsightSources(m.metadata), m.reply),
-      ),
-    [assistantMessages],
-  );
   const entrySources = useMemo(() => collectEntrySources(messages), [messages]);
-  const readerTargets = useMemo(
-    () => entrySources.map((s) => fromJournalSource(s, conversationId, richMessageSources)),
-    [entrySources, conversationId, richMessageSources],
+  const readerTargets = useMemo<ResolvedReaderTarget[]>(
+    () =>
+      entrySources.map((source) => ({
+        source: {
+          ...source,
+          conversationId: source.conversationId ?? conversationId,
+        },
+        locator: locatorFromSource(source, source.chunkId),
+      })),
+    [entrySources, conversationId],
   );
   const [previewTarget, setPreviewTarget] = useState<{
     target: ResolvedReaderTarget;
@@ -100,21 +97,11 @@ export function EntryFromConversation({
     ownerKey?: string;
   } | null>(null);
 
-  const openSource = (
-    source: JournalMessageSource | JournalSourceSummary | SourceWithMetadata,
+  const openTarget = (
+    target: ResolvedReaderTarget,
     occurrence: number | null = null,
     ownerKey?: string,
   ) => {
-    const isRichSource = 'chunkId' in source && 'fileSizeBytes' in source;
-    const target: ResolvedReaderTarget = isRichSource
-      ? {
-          source: {
-            ...source,
-            conversationId: source.conversationId ?? conversationId,
-          },
-          locator: locatorFromSource(source, source.chunkId, occurrence),
-        }
-      : fromJournalSource(source, conversationId, richMessageSources);
     const idx = readerTargets.findIndex(
       (r) =>
         (r.source.documentId && r.source.documentId === target.source.documentId) ||
@@ -126,6 +113,28 @@ export function EntryFromConversation({
       occurrence,
       ownerKey,
     });
+  };
+
+  const openSource = (
+    source: SourceWithMetadata,
+    occurrence: number | null = null,
+    ownerKey?: string,
+  ) => {
+    openTarget(
+      {
+        source: {
+          ...source,
+          conversationId: source.conversationId ?? conversationId,
+        },
+        locator: locatorFromSource(source, source.chunkId, occurrence),
+      },
+      occurrence,
+      ownerKey,
+    );
+  };
+
+  const openCrossEntrySource = (summary: JournalSourceSummary) => {
+    openTarget(fromJournalSource(summary, conversationId));
   };
 
   const startNewChatFromEntrySources = async () => {
@@ -147,7 +156,7 @@ export function EntryFromConversation({
       const webSources = sources
         .map((source) => ({ source, url: getSourceOpenUrl(source) }))
         .filter(
-          (item): item is { source: JournalMessageSource; url: string } => Boolean(item.url),
+          (item): item is { source: SourceWithMetadata; url: string } => Boolean(item.url),
         );
       const linkedResults = await Promise.all(
         webSources.map(({ source, url }) =>
@@ -404,11 +413,14 @@ export function EntryFromConversation({
                     ) : (
                       <ul className="mt-3 space-y-2">
                         {crossEntrySources.map((source) => (
-                          <li key={source.key}>
+                          <li
+                            key={source.key}
+                            className="group flex items-start gap-1 rounded-sm px-2 py-1.5 transition-colors duration-fast hover:bg-[hsl(var(--surface))]"
+                          >
                             <button
                               type="button"
-                              onClick={() => void openSource(source)}
-                              className="group flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors duration-fast hover:bg-[hsl(var(--surface))]"
+                              onClick={() => openCrossEntrySource(source)}
+                              className="flex min-w-0 flex-1 items-start gap-2 text-left text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               <FileText
                                 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[hsl(var(--text-tertiary))] group-hover:text-[hsl(var(--text-primary))] transition-colors duration-fast"
@@ -423,19 +435,16 @@ export function EntryFromConversation({
                                   {source.conversationIds.length === 1 ? 'y' : 'ies'}
                                 </span>
                               </span>
-                              {source.conversationIds.length > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onJumpToEntry(source.conversationIds[0]);
-                                  }}
-                                  className="shrink-0 rounded-sm px-2 py-0.5 text-xs text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--surface-raised))] hover:text-[hsl(var(--text-primary))] transition-colors duration-fast"
-                                >
-                                  Open entry
-                                </button>
-                              )}
                             </button>
+                            {source.conversationIds.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => onJumpToEntry(source.conversationIds[0])}
+                                className="shrink-0 rounded-sm px-2 py-0.5 text-xs text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--surface-raised))] hover:text-[hsl(var(--text-primary))] transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                              >
+                                Open entry
+                              </button>
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -467,5 +476,3 @@ export function EntryFromConversation({
     </>
   );
 }
-
-export { parseMessageSources };

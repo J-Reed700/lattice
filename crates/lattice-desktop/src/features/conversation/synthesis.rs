@@ -16,7 +16,7 @@ use lattice_core::shared::hash::sha256_hex;
 use lattice_core::shared::persistence::Page;
 use lattice_core::shared::runtime::jobs::{
     JobContext, JobDto, JobHandler, JobKindConfig, JobOutcome, JobRecord, JobRuntime, JobStatus,
-    NewJob, RecoveryPolicy,
+    NewJob, RecoveryPolicy, StagedResult,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -598,7 +598,7 @@ pub async fn get_journal_synthesis_result_impl(
 ) -> Result<SynthesizeJournalEntriesResponseDto> {
     let job = synthesis_job(jobs, job_id).await?;
     match (job.status, job.staged_result) {
-        (JobStatus::Completed, Some(result)) => decode(result),
+        (JobStatus::Completed, StagedResult::Some(result)) => decode(result),
         _ => Err(AppError::InvalidState(
             "This synthesis has not finished.".into(),
         )),

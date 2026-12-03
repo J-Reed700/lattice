@@ -14,11 +14,13 @@ use lattice_core::application::services::evidence_retrieval::{
     extract_normalized_tokens, passage_windows,
 };
 use lattice_core::shared::markdown_math::{formulas_as_words, inline_math_spans, map_prose};
+use lattice_core::shared::text::segmentation::CodeFence;
 use lattice_core::shared::text::{
-    capitalised_words, has_digit, normalize_whitespace, padded_lowercase, MONTH_MARKERS,
-    NEGATION_MARKERS,
+    capitalised_words, has_digit, is_heading, item_marker_end, normalize_whitespace,
+    padded_lowercase, MONTH_MARKERS, NEGATION_MARKERS,
 };
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 const MIN_CLAIM_CHARS: usize = 24;
 pub(super) const MIN_CLAIM_TOKENS: usize = 5;
@@ -395,7 +397,7 @@ fn sentences_with_citations(response: &str) -> Vec<(String, Vec<u32>)> {
     let mut out = Vec::new();
     let mut introduced: Vec<u32> = Vec::new();
     for line in response.split('\n') {
-        let in_list = is_list_item(line) || line.starts_with(char::is_whitespace);
+        let in_list = item_marker_end(line).is_some() || line.starts_with(char::is_whitespace);
         if !in_list && !line.trim().is_empty() {
             introduced.clear();
         }
@@ -434,25 +436,6 @@ fn sentences_with_citations(response: &str) -> Vec<(String, Vec<u32>)> {
         }
     }
     out
-}
-
-fn is_heading(line: &str) -> bool {
-    let line = line.trim_start();
-    let hashes = line.chars().take_while(|ch| *ch == '#').count();
-    (1..=6).contains(&hashes) && line.get(hashes..).is_some_and(|rest| rest.starts_with(' '))
-}
-
-fn is_list_item(line: &str) -> bool {
-    let line = line.trim_start();
-    let digits = line.chars().take_while(char::is_ascii_digit).count();
-    let numbered = digits > 0
-        && line
-            .get(digits..)
-            .is_some_and(|rest| rest.starts_with(". ") || rest.starts_with(") "));
-    numbered
-        || ["- ", "* ", "+ "]
-            .iter()
-            .any(|bullet| line.starts_with(bullet))
 }
 
 /// Drops markdown emphasis so it cannot be read as sentence structure: a
@@ -498,36 +481,65 @@ fn strip_prose_emphasis(text: &str) -> String {
     out
 }
 
-pub(super) fn split_sentences(text: &str) -> Vec<String> {
-    let mut sentences = Vec::new();
-    let mut current = String::new();
-    let formulas = inline_math_spans(text);
+/// Splits `text` into sentence byte ranges `(range, ended_by_newline)`,
+/// respecting code fences, inline math formulas, and `protected` spans (such
+/// as placed reference tokens).
+pub(in crate::features::conversation::chat) fn split_sentence_spans_in(
+    text: &str,
+    fences: &[CodeFence],
+    formulas: &[Range<usize>],
+    protected: &[Range<usize>],
+) -> Vec<(Range<usize>, bool)> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut cursor = 0usize;
 
-    let mut chars = text.char_indices().peekable();
-    while let Some((at, ch)) = chars.next() {
-        // A formula is part of its sentence: its stops (`$n!$`) end nothing.
-        if let Some(formula) = formulas.iter().find(|formula| formula.start == at) {
-            current.push_str(text.get(formula.clone()).unwrap_or_default());
-            while chars.next_if(|(next, _)| *next < formula.end).is_some() {}
+    while cursor < text.len() {
+        if let Some(span) = protected.iter().find(|span| span.start == cursor) {
+            cursor = span.end.max(cursor + 1);
             continue;
         }
-        current.push(ch);
-        let pauses = chars.peek().is_none_or(|(_, next)| !next.is_alphanumeric());
-        if ch == '\n' || (matches!(ch, '.' | '!' | '?') && pauses) {
-            let candidate = current.trim();
-            if !candidate.is_empty() {
-                sentences.push(candidate.to_string());
-            }
-            current.clear();
+        if let Some(formula) = formulas.iter().find(|formula| formula.start == cursor) {
+            cursor = formula.end.max(cursor + 1);
+            continue;
         }
+        let Some(ch) = text.get(cursor..).and_then(|rest| rest.chars().next()) else {
+            break;
+        };
+        let next_pos = cursor + ch.len_utf8();
+        let inside_fence = fences.iter().any(|fence| {
+            let whole = fence.whole();
+            cursor >= whole.start && cursor < whole.end
+        });
+        let next_char = text.get(next_pos..).and_then(|rest| rest.chars().next());
+        let ends_line = ch == '\n';
+        let ends_stop = !inside_fence
+            && matches!(ch, '.' | '!' | '?')
+            && !next_char.is_some_and(|next| next.is_alphanumeric() || next == '.');
+
+        if ends_line || ends_stop {
+            let span_end = if ends_line { cursor } else { next_pos };
+            out.push((start..span_end, ends_line));
+            start = next_pos;
+        }
+        cursor = next_pos;
     }
 
-    let trailing = current.trim();
-    if !trailing.is_empty() {
-        sentences.push(trailing.to_string());
+    if start < text.len() {
+        out.push((start..text.len(), false));
     }
+    out
+}
 
-    sentences
+pub(super) fn split_sentences(text: &str) -> Vec<String> {
+    let formulas = inline_math_spans(text);
+    split_sentence_spans_in(text, &[], &formulas, &[])
+        .into_iter()
+        .filter_map(|(range, _)| {
+            let trimmed = text.get(range)?.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        })
+        .collect()
 }
 
 fn is_claim_candidate(sentence: &str) -> bool {

@@ -86,10 +86,10 @@ fn verified_explicit_quote_produces_quotes_relation_without_double_wrapping() {
         .collect();
     assert_eq!(refs.len(), 1);
     let support = refs[0].support.as_ref().unwrap();
-    assert_eq!(support.relation, RelationDto::Quotes);
+    assert_eq!(support.relation, Relation::Quotes);
     assert_eq!(
         support.anchors,
-        vec![AnchorDto {
+        vec![QuoteDto {
             exact: "page Marisol Quenby and quote TCK-1836".to_string(),
             span: None,
         }]
@@ -137,8 +137,8 @@ fn unquoted_exact_source_words_wrap_as_quoted_and_mark_quotes_with_snapshot_span
                     lines: None,
                     name: None,
                     support: Some(SupportDto {
-                        relation: RelationDto::Quotes,
-                        anchors: vec![AnchorDto {
+                        relation: Relation::Quotes,
+                        anchors: vec![QuoteDto {
                             exact: "page Marisol Quenby and quote TCK-1836".to_string(),
                             span: Some(ByteSpanDto {
                                 start: expected_start,
@@ -178,7 +178,7 @@ fn supported_paraphrase_becomes_backs_with_optional_chunk_span() {
         other => panic!("expected reference, got {other:?}"),
     };
     let support_chunk = ref_chunk.support.as_ref().unwrap();
-    assert_eq!(support_chunk.relation, RelationDto::Backs);
+    assert_eq!(support_chunk.relation, Relation::Backs);
     assert_eq!(support_chunk.anchors.len(), 1);
     assert_eq!(
         support_chunk.anchors[0].exact,
@@ -198,12 +198,12 @@ fn supported_paraphrase_becomes_backs_with_optional_chunk_span() {
         other => panic!("expected reference, got {other:?}"),
     };
     let support_web = ref_web.support.as_ref().unwrap();
-    assert_eq!(support_web.relation, RelationDto::Backs);
+    assert_eq!(support_web.relation, Relation::Backs);
     assert!(support_web.anchors[0].span.is_some());
 }
 
 #[test]
-fn verbatim_method_promotes_supported_claim_to_quotes() {
+fn quote_method_promotes_supported_claim_to_quotes() {
     let sources = [chunk_source(RUNBOOK, 1)];
     let r = reply(
         "The rule states never raise a second ticket while the first is open [s1].",
@@ -214,7 +214,7 @@ fn verbatim_method_promotes_supported_claim_to_quotes() {
             "sentence": "The rule states never raise a second ticket while the first is open.",
             "citationIds": [1],
             "verdict": "supported",
-            "method": "verbatim",
+            "method": "quote",
             "evidenceQuote": "Never raise a second ticket for the same incident while the first one is open.",
         }]
     });
@@ -228,7 +228,7 @@ fn verbatim_method_promotes_supported_claim_to_quotes() {
         })
         .unwrap();
     let support = reference.support.as_ref().unwrap();
-    assert_eq!(support.relation, RelationDto::Quotes);
+    assert_eq!(support.relation, Relation::Quotes);
     assert_eq!(support.anchors.len(), 1);
 }
 
@@ -267,19 +267,10 @@ fn unverified_unsupported_contradicted_and_multi_occurrence_claims_are_classifie
         })
         .collect();
     assert_eq!(refs.len(), 3);
-    assert_eq!(
-        refs[0].support.as_ref().unwrap().relation,
-        RelationDto::Quotes
-    );
-    assert_eq!(
-        refs[1].support.as_ref().unwrap().relation,
-        RelationDto::Cites
-    );
+    assert_eq!(refs[0].support.as_ref().unwrap().relation, Relation::Quotes);
+    assert_eq!(refs[1].support.as_ref().unwrap().relation, Relation::Cites);
     assert!(refs[1].support.as_ref().unwrap().anchors.is_empty());
-    assert_eq!(
-        refs[2].support.as_ref().unwrap().relation,
-        RelationDto::Cites
-    );
+    assert_eq!(refs[2].support.as_ref().unwrap().relation, Relation::Cites);
     assert!(refs[2].support.as_ref().unwrap().anchors.is_empty());
 
     // Pre-verification reply without verification metadata defaults all source chips to Cites.
@@ -295,7 +286,7 @@ fn unverified_unsupported_contradicted_and_multi_occurrence_claims_are_classifie
         .collect();
     assert_eq!(
         pending_relations,
-        vec![RelationDto::Cites, RelationDto::Cites, RelationDto::Cites]
+        vec![Relation::Cites, Relation::Cites, Relation::Cites]
     );
 }
 
@@ -351,7 +342,7 @@ fn explorer_file_references_keep_empty_support_while_source_chips_carry_support(
     assert_eq!(source_refs.len(), 1);
     assert_eq!(
         source_refs[0].support.as_ref().unwrap().relation,
-        RelationDto::Quotes
+        Relation::Quotes
     );
 }
 
@@ -391,10 +382,55 @@ fn consecutive_chips_with_judge_verdict_both_quote_and_deduplicate_quoted_piece(
     assert_eq!(refs.len(), 2);
     for reference in refs {
         let support = reference.support.as_ref().unwrap();
-        assert_eq!(support.relation, RelationDto::Quotes);
+        assert_eq!(support.relation, Relation::Quotes);
         assert_eq!(
             support.anchors[0].exact,
             "Hold the mitigation for 20 seconds"
         );
     }
+}
+
+#[test]
+fn ellipsis_sentence_and_inch_mark_do_not_misalign_verdict_or_widen_quote_context() {
+    let sources = [
+        chunk_source("Hold the mitigation for 20 seconds.", 1),
+        chunk_source(RUNBOOK, 2),
+    ];
+    let r = reply(
+        "Hold the mitigation for 20 seconds [s1]. Version 2... requires \"page Marisol Quenby and quote TCK-1836\" with a 5\" pipe [s2].",
+        &sources,
+    );
+    let verification = json!({
+        "claimVerdicts": [
+            {
+                "sentence": "Hold the mitigation for 20 seconds.",
+                "citationIds": [1],
+                "verdict": "supported",
+                "method": "judge",
+                "evidenceQuote": "Hold the mitigation for 20 seconds."
+            },
+            {
+                "sentence": "Version 2... requires \"page Marisol Quenby and quote TCK-1836\" with a 5\" pipe.",
+                "citationIds": [2],
+                "verdict": "supported",
+                "method": "judge",
+                "evidenceQuote": "page Marisol Quenby and quote TCK-1836"
+            }
+        ]
+    });
+
+    let out = pieces(&r, &sources, Some(&verification));
+    let refs: Vec<_> = out
+        .iter()
+        .filter_map(|p| match p {
+            ReplyPieceDto::Reference { reference } => Some(reference),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(refs.len(), 2);
+    assert_eq!(refs[1].support.as_ref().unwrap().relation, Relation::Quotes);
+    assert_eq!(
+        refs[1].support.as_ref().unwrap().anchors[0].exact,
+        "page Marisol Quenby and quote TCK-1836"
+    );
 }

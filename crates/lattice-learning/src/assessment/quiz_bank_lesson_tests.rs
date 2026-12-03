@@ -7,6 +7,7 @@ use crate::{
         insert_bank_items_in, BankItem, CandidateReviewStatus, LearningAssessmentRepository,
     },
     dto::*,
+    edits::content_edits,
     generation_jobs::overlap_tests::{quiz_jobs, run_lesson_job, Published, Recorder, BODY_MARK},
     quiz_bank_jobs::{lesson_stage_report, LessonBank, QuizBankWorker, LESSON_BANK_CHECKPOINT},
 };
@@ -35,6 +36,7 @@ fn worker(db: &Database, model: Arc<Recorder>) -> QuizBankWorker {
             let llm = llm.clone();
             Box::pin(async move { Ok(crate::generation_jobs::pinned_for_test(llm)) })
         }),
+        edits: content_edits(db).unwrap(),
     }
 }
 
@@ -234,6 +236,7 @@ async fn a_failed_quiz_job_leaves_the_lesson_published_and_a_prepare_can_still_w
         load_llm: Arc::new(|| {
             Box::pin(async { Err(AppError::InvalidInput("the model is gone".into())) })
         }),
+        edits: content_edits(&db)?,
     };
     assert!(failing.run(&context).await.is_err());
     JobStore::new(db.clone())
@@ -372,6 +375,7 @@ async fn a_lesson_quiz_job_keeps_what_its_checks_left_out() -> Result<()> {
             let llm = llm.clone();
             Box::pin(async move { Ok(crate::generation_jobs::pinned_for_test(llm)) })
         }),
+        edits: content_edits(&db)?,
     };
     let outcome = quiz_worker.run(&context).await?;
 
@@ -662,6 +666,7 @@ async fn a_lesson_edited_while_its_bank_stage_runs_is_read_again() -> Result<()>
             let llm = llm.clone();
             Box::pin(async move { Ok(pinned_for_test(llm)) })
         }),
+        edits: content_edits(&db)?,
     };
 
     let context = claimed(&db, &job_id).await?;

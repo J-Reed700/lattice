@@ -1465,3 +1465,42 @@ async fn a_cancelled_waiting_ranked_request_leaves_with_an_error() {
     );
     assert_eq!(scheduler.queued(), 0);
 }
+
+#[tokio::test]
+async fn unsupported_tokenize_endpoint_probes_once_and_falls_back_to_estimates() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/tokenize"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let model = GatedModel::new();
+    model.gate.add_permits(4);
+    let llm = scheduled(model.clone())
+        .with_tokenizer(ServerTokenizer::new(reqwest::Client::new(), &server.uri()));
+    assert!(llm.counts_tokens_exactly());
+
+    // First exact count triggers one 404, marks /tokenize unsupported, and returns an estimate.
+    let estimated = llm.count_tokens_exact("hello world").await.unwrap();
+    assert_eq!(estimated, llm.count_tokens("hello world"));
+    assert!(!llm.counts_tokens_exactly());
+
+    // Subsequent count_tokens_exact and large complete() calls never hit /tokenize again
+    // and keep counted_exactly = false on fitting.
+    let _ = llm.count_tokens_exact("another probe").await.unwrap();
+    let long = "word ".repeat(4_800);
+    let mut capped = request(&long, None);
+    *legacy::says(&mut capped).max_output_tokens = Some(1_000);
+    llm.complete(&capped).await.unwrap();
+    llm.complete(&capped).await.unwrap();
+
+    let seen = model.seen.lock();
+    assert_eq!(seen.len(), 2);
+    assert!(!seen[0].size.counted_exactly);
+    assert!(!seen[1].size.counted_exactly);
+}

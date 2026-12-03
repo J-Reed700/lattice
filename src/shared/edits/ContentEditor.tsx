@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -7,93 +7,34 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { isConflict, newId } from '@/lib/api';
 import { getErrorMessage } from '@/lib/errorUtils';
-import { clearDraft, useDraft } from '@/shared/drafts/drafts';
 import { toast } from '@/stores/toastStore';
 
-import { refreshAffected } from './affected';
 import {
   applyContentEdit,
   contentEditKeys,
+  invalidateAfterEdit,
   openContentEdit,
-  previewContentEdit,
   revertContentEdit,
 } from './api';
 import { ConflictView } from './ConflictView';
 import {
   diffDocument,
-  draftOf,
-  readPointer,
   rebased,
-  structuredCloneJson,
-  writePointer,
   type DraftMember,
   type DraftState,
 } from './diffDocument';
 import { EditHistory } from './EditHistory';
 import { closeEditor, openEditor, useEditorStore, type EditorRequest } from './editorStore';
 import { FieldControl, hasInvalidNumberField } from './fields/FieldControl';
-import { rangeOf } from './offsets';
-import { selectorForLines } from './sourceAim';
+import { useAim } from './useAim';
+import { usePreview } from './usePreview';
+import { useStoredDraft } from './useStoredDraft';
 
 import type {
   ContentEditOutcome,
-  ContentEditPreview,
   ContentEditRequest,
   EditableContent,
-  JsonValue,
-  TextSelector,
 } from './types';
-
-const PREVIEW_DELAY_MS = 400;
-
-type SessionState = {
-  opened: EditableContent;
-  draft: DraftState;
-  editId: string | null;
-  conflict: boolean;
-};
-
-type StoredDraftPayload = {
-  revision: string;
-  draft: DraftState;
-  editId: string | null;
-};
-
-function parseStoredDraft(raw: string): StoredDraftPayload | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<StoredDraftPayload>;
-    if (
-      parsed
-      && typeof parsed.revision === 'string'
-      && parsed.draft
-      && typeof parsed.draft === 'object'
-    ) {
-      return {
-        revision: parsed.revision,
-        draft: parsed.draft,
-        editId: typeof parsed.editId === 'string' ? parsed.editId : null,
-      };
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-function focusFirstAvailableControl(container: HTMLFormElement | null): void {
-  const first = container?.querySelector<HTMLElement>(
-    'input:not([disabled]), textarea:not([disabled]), select:not([disabled])',
-  );
-  if (!first) return;
-  first.focus();
-  if (
-    first instanceof HTMLTextAreaElement
-    || (first instanceof HTMLInputElement && ['text', 'search', 'url', 'tel', 'password'].includes(first.type))
-  ) {
-    first.setSelectionRange(0, 0);
-  }
-}
 
 interface ContentEditorDialogProps {
   request: EditorRequest;
@@ -103,21 +44,12 @@ interface ContentEditorDialogProps {
 function ContentEditorDialog({ request, onScheduleReturnFocus }: ContentEditorDialogProps) {
   const queryClient = useQueryClient();
   const { content } = request.address;
-  const draftKey = `edit:${content.kind}:${content.key}`;
-  const [storedDraftRaw, setStoredDraftRaw] = useDraft(draftKey);
-  const [session, setSession] = useState<SessionState | null>(null);
-  const [preview, setPreview] = useState<ContentEditPreview | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [lastFailedRequest, setLastFailedRequest] = useState<ContentEditRequest | null>(null);
 
   const formRef = useRef<HTMLFormElement>(null);
   const controlRefs = useRef<Map<string, HTMLElement>>(new Map());
-  const aimAppliedRef = useRef(false);
-  const appliedFragmentRef = useRef<TextSelector | null>(null);
-  const initialPreviewSentRef = useRef(false);
-  const lastOpsSigRef = useRef<string>('[]');
-  const previewSeqRef = useRef(0);
 
   const registerControl = useCallback((path: string, element: HTMLElement | null) => {
     if (element) controlRefs.current.set(path, element);
@@ -131,88 +63,27 @@ function ContentEditorDialog({ request, onScheduleReturnFocus }: ContentEditorDi
     gcTime: 0,
   });
 
-  useEffect(() => {
-    if (session !== null || !openQuery.data) return;
-    const opened = openQuery.data;
-    const initialValues = request.options.initialValues;
+  const {
+    session,
+    setSession,
+    updateDraft: applyDraftUpdate,
+    persistSessionDraft,
+    clearStoredDraft,
+    resetToOpened,
+  } = useStoredDraft({
+    content,
+    openedData: openQuery.data,
+    initialValues: request.options.initialValues,
+  });
 
-    if (initialValues && Object.keys(initialValues).length > 0) {
-      const baseDoc = structuredCloneJson(opened.document);
-      const docObj = baseDoc !== null && typeof baseDoc === 'object' && !Array.isArray(baseDoc)
-        ? (baseDoc as Record<string, JsonValue>)
-        : {};
-      for (const [path, value] of Object.entries(initialValues)) {
-        writePointer(docObj, path, value);
-      }
-      const nextDraft = draftOf(opened.form, docObj);
-      const ops = diffDocument(opened.form, opened.document, nextDraft);
-      const nextEditId = ops.length > 0 ? newId() : null;
-      if (nextEditId) {
-        setStoredDraftRaw(JSON.stringify({ revision: opened.revision, draft: nextDraft, editId: nextEditId }));
-      }
-      setSession({ opened, draft: nextDraft, editId: nextEditId, conflict: false });
-      return;
-    }
-
-    const stored = parseStoredDraft(storedDraftRaw);
-    if (stored) {
-      if (stored.revision === opened.revision) {
-        setSession({ opened, draft: stored.draft, editId: stored.editId, conflict: false });
-      } else {
-        setSession({ opened, draft: stored.draft, editId: stored.editId, conflict: true });
-      }
-      return;
-    }
-
-    if (storedDraftRaw) clearDraft(draftKey);
-    setSession({
-      opened,
-      draft: draftOf(opened.form, opened.document),
-      editId: null,
-      conflict: false,
-    });
-  }, [draftKey, openQuery.data, request.options.initialValues, session, setStoredDraftRaw, storedDraftRaw]);
-
-  useLayoutEffect(() => {
-    if (!session || session.conflict || aimAppliedRef.current) return;
-    aimAppliedRef.current = true;
-
-    const targetPath = request.address.path;
-    const textField = targetPath
-      ? session.opened.form.find((field) => field.type === 'text' && field.path === targetPath)
-      : undefined;
-    const openedValue = targetPath ? readPointer(session.opened.document, targetPath) : undefined;
-
-    let selector: TextSelector | null = null;
-    if (request.options.aim && textField && typeof openedValue === 'string') {
-      selector = selectorForLines(openedValue, request.options.aim);
-    } else if (request.address.fragment) {
-      selector = request.address.fragment;
-    }
-
-    let applied: TextSelector | null = null;
-    const targetControl = targetPath ? controlRefs.current.get(targetPath) : undefined;
-    if (
-      selector
-      && textField
-      && typeof openedValue === 'string'
-      && !openedValue.includes('\r')
-      && (targetControl instanceof HTMLTextAreaElement || targetControl instanceof HTMLInputElement)
-    ) {
-      const range = rangeOf(openedValue, selector);
-      if (range) {
-        targetControl.focus();
-        targetControl.setSelectionRange(range[0], range[1]);
-        targetControl.scrollIntoView?.({ block: 'center' });
-        applied = selector;
-      }
-    }
-
-    appliedFragmentRef.current = applied;
-    if (!applied) {
-      focusFirstAvailableControl(formRef.current);
-    }
-  }, [request.address.fragment, request.address.path, request.options.aim, session]);
+  const appliedFragmentRef = useAim({
+    session,
+    targetPath: request.address.path,
+    fragment: request.address.fragment,
+    aim: request.options.aim,
+    formRef,
+    controlRefs,
+  });
 
   const ops = useMemo(
     () => (session ? diffDocument(session.opened.form, session.opened.document, session.draft) : []),
@@ -231,56 +102,24 @@ function ContentEditorDialog({ request, onScheduleReturnFocus }: ContentEditorDi
         ? { content, path: request.address.path, fragment: appliedFragmentRef.current }
         : null,
     }),
-    [content, request.address.path, request.options.editSource],
+    [appliedFragmentRef, content, request.address.path, request.options.editSource],
   );
 
-  const runPreview = useCallback(
-    async (opened: EditableContent, nextOps: typeof ops, editId: string) => {
-      const seq = previewSeqRef.current + 1;
-      previewSeqRef.current = seq;
-      try {
-        const result = await previewContentEdit(buildEditRequest(opened, nextOps, editId));
-        if (seq !== previewSeqRef.current) return;
-        if (!result.current) {
-          const latest = await openContentEdit(content);
-          if (seq !== previewSeqRef.current) return;
-          setSession((prev) => (prev ? { ...prev, opened: latest, conflict: true } : prev));
-          return;
-        }
-        setPreview(result);
-      } catch {
-        // Preview failures should not block editing or overwrite active form feedback.
-      }
+  const handlePreviewConflict = useCallback(
+    (latest: EditableContent) => {
+      setSession((prev) => (prev ? { ...prev, opened: latest, conflict: true } : prev));
     },
-    [buildEditRequest, content],
+    [setSession],
   );
 
-  useEffect(() => {
-    if (!session || session.conflict) return;
-    if (!initialPreviewSentRef.current) {
-      initialPreviewSentRef.current = true;
-      lastOpsSigRef.current = '[]';
-      void runPreview(session.opened, [], session.editId ?? newId());
-      if (opsSignature === '[]') return;
-    }
-
-    if (opsSignature === lastOpsSigRef.current) return;
-    const timer = setTimeout(() => {
-      lastOpsSigRef.current = opsSignature;
-      void runPreview(session.opened, ops, session.editId ?? newId());
-    }, PREVIEW_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [ops, opsSignature, runPreview, session]);
-
-  const invalidateEdits = useCallback(
-    async (outcome: ContentEditOutcome) => {
-      await refreshAffected(outcome.affected, outcome.scope, queryClient);
-      void queryClient.invalidateQueries({ queryKey: contentEditKeys.open(outcome.content) });
-      void queryClient.invalidateQueries({ queryKey: contentEditKeys.history(outcome.content) });
-      void queryClient.invalidateQueries({ queryKey: ['content-edits'] });
-    },
-    [queryClient],
-  );
+  const preview = usePreview({
+    content,
+    session,
+    ops,
+    opsSignature,
+    buildEditRequest,
+    onConflict: handlePreviewConflict,
+  });
 
   const handleUndoOutcome = useCallback(
     async (outcome: ContentEditOutcome) => {
@@ -291,21 +130,21 @@ function ContentEditorDialog({ request, onScheduleReturnFocus }: ContentEditorDi
           expectedRevision: outcome.revision,
           andLater: false,
         });
-        await invalidateEdits(reverted);
+        await invalidateAfterEdit(reverted, queryClient);
         toast.success('Undone.');
       } catch (error) {
         toast.error(getErrorMessage(error));
       }
     },
-    [invalidateEdits],
+    [queryClient],
   );
 
   const finishSave = useCallback(
     async (outcome: ContentEditOutcome) => {
-      clearDraft(draftKey);
+      clearStoredDraft();
       onScheduleReturnFocus(request.options.returnFocusTo ?? null);
       closeEditor();
-      await invalidateEdits(outcome);
+      await invalidateAfterEdit(outcome, queryClient);
       toast.success('Saved.', {
         action: {
           label: 'Undo',
@@ -315,7 +154,7 @@ function ContentEditorDialog({ request, onScheduleReturnFocus }: ContentEditorDi
         },
       });
     },
-    [draftKey, handleUndoOutcome, invalidateEdits, onScheduleReturnFocus, request.options.returnFocusTo],
+    [clearStoredDraft, handleUndoOutcome, onScheduleReturnFocus, queryClient, request.options.returnFocusTo],
   );
 
   const sendApplyRequest = async (editRequest: ContentEditRequest) => {
@@ -345,32 +184,21 @@ function ContentEditorDialog({ request, onScheduleReturnFocus }: ContentEditorDi
   const updateDraft = (updater: (draft: DraftState) => DraftState) => {
     setSaveError(null);
     setLastFailedRequest(null);
-    setSession((prev) => {
-      if (!prev) return prev;
-      const nextDraft = updater(prev.draft);
-      const nextOps = diffDocument(prev.opened.form, prev.opened.document, nextDraft);
-      const nextEditId = nextOps.length > 0 ? (prev.editId ?? newId()) : prev.editId;
-      setStoredDraftRaw(
-        JSON.stringify({ revision: prev.opened.revision, draft: nextDraft, editId: nextEditId }),
-      );
-      return { ...prev, draft: nextDraft, editId: nextEditId };
-    });
+    applyDraftUpdate(updater);
   };
 
   const handleCancel = () => {
     if (!session || ops.length === 0) {
-      clearDraft(draftKey);
+      clearStoredDraft();
     } else {
-      setStoredDraftRaw(
-        JSON.stringify({ revision: session.opened.revision, draft: session.draft, editId: session.editId }),
-      );
+      persistSessionDraft(session);
     }
     onScheduleReturnFocus(request.options.returnFocusTo ?? null);
     closeEditor();
   };
 
   const handleDiscard = () => {
-    clearDraft(draftKey);
+    clearStoredDraft();
     onScheduleReturnFocus(request.options.returnFocusTo ?? null);
     closeEditor();
   };
@@ -381,8 +209,7 @@ function ContentEditorDialog({ request, onScheduleReturnFocus }: ContentEditorDi
     if (!session.editId) {
       setSession((prev) => (prev ? { ...prev, editId: activeEditId } : prev));
     }
-    const editRequest = buildEditRequest(session.opened, ops, activeEditId);
-    void sendApplyRequest(editRequest);
+    void sendApplyRequest(buildEditRequest(session.opened, ops, activeEditId));
   };
 
   const handleSaveOver = () => {
@@ -453,15 +280,9 @@ function ContentEditorDialog({ request, onScheduleReturnFocus }: ContentEditorDi
                   error={saveError}
                   onSaveOver={handleSaveOver}
                   onDiscard={() => {
-                    clearDraft(draftKey);
                     setSaveError(null);
                     setLastFailedRequest(null);
-                    setSession({
-                      opened: session.opened,
-                      draft: draftOf(session.opened.form, session.opened.document),
-                      editId: null,
-                      conflict: false,
-                    });
+                    resetToOpened();
                   }}
                 />
               ) : (

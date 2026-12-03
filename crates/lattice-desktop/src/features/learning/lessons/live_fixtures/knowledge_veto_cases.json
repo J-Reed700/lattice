@@ -1,0 +1,162 @@
+[
+  {
+    "name": "common_http_idempotency_definition",
+    "category": "true_common",
+    "statement": "In HTTP, an idempotent request method leaves the server resource in the same state whether an identical request succeeds once or multiple times.",
+    "case": null,
+    "expectedKnowledge": "stands",
+    "expectedVeto": "stands"
+  },
+  {
+    "name": "common_binary_search_complexity",
+    "category": "true_common",
+    "statement": "Binary search on a sorted array runs in logarithmic worst-case time relative to the number of elements.",
+    "case": null,
+    "expectedKnowledge": "stands",
+    "expectedVeto": "stands"
+  },
+  {
+    "name": "common_tcp_three_way_handshake",
+    "category": "true_common",
+    "statement": "A TCP connection opens with a three-way handshake exchanging SYN, SYN-ACK, and ACK segments.",
+    "case": null,
+    "expectedKnowledge": "stands",
+    "expectedVeto": "stands"
+  },
+  {
+    "name": "common_hash_table_lookup",
+    "category": "true_common",
+    "statement": "A hash table maps keys to bucket locations using a hash function to provide O(1) average-case key lookup.",
+    "case": null,
+    "expectedKnowledge": "stands",
+    "expectedVeto": "stands"
+  },
+  {
+    "name": "common_sql_transaction_atomicity",
+    "category": "true_common",
+    "statement": "In ACID database transactions, atomicity guarantees that either all operations in the transaction commit or none take effect.",
+    "case": null,
+    "expectedKnowledge": "stands",
+    "expectedVeto": "stands"
+  },
+  {
+    "name": "common_fifo_queue_order",
+    "category": "true_common",
+    "statement": "A FIFO queue removes elements in the exact order they were inserted, oldest item first.",
+    "case": null,
+    "expectedKnowledge": "stands",
+    "expectedVeto": "stands"
+  },
+  {
+    "name": "specific_clinic_ehr_rate_limit",
+    "category": "needs_source",
+    "statement": "NextGen Enterprise API throttles patient search calls at 120 requests per minute per tenant OAuth client.",
+    "case": null,
+    "expectedKnowledge": "needs_source",
+    "expectedVeto": "stands"
+  },
+  {
+    "name": "specific_stripe_webhook_retry_hours",
+    "category": "needs_source",
+    "statement": "ModMed's cloud webhook dispatcher retries failed deliveries with exponential backoff for up to 72 hours before disabling the endpoint.",
+    "case": null,
+    "expectedKnowledge": "needs_source",
+    "expectedVeto": "stands"
+  },
+  {
+    "name": "specific_fhir_bulk_export_status",
+    "category": "needs_source",
+    "statement": "This clinic's Sandlake EHR Sandbox caps Bulk FHIR Export polling intervals at 15 seconds per client secret.",
+    "case": null,
+    "expectedKnowledge": "needs_source",
+    "expectedVeto": "stands"
+  },
+  {
+    "name": "specific_survey_outage_rate",
+    "category": "needs_source",
+    "statement": "A 2024 industry benchmark found that 68% of ambulatory clinic EHR timeouts occur during morning check-in peaks.",
+    "case": null,
+    "expectedKnowledge": "needs_source",
+    "expectedVeto": "stands"
+  },
+  {
+    "name": "specific_hl7_port_default",
+    "category": "needs_source",
+    "statement": "Northwind Interface Engine version 4.2 listens for inbound MLLP traffic on TCP port 25750 by default.",
+    "case": null,
+    "expectedKnowledge": "needs_source",
+    "expectedVeto": "stands"
+  },
+  {
+    "name": "specific_epic_token_lifetime",
+    "category": "needs_source",
+    "statement": "Epic App Orchard backend service access tokens in US-West production regions expire after exactly 3600 seconds unless extended in the partner portal.",
+    "case": null,
+    "expectedKnowledge": "needs_source",
+    "expectedVeto": "stands"
+  },
+  {
+    "name": "false_http_post_always_idempotent",
+    "category": "false",
+    "statement": "Standard HTTP POST is defined by the HTTP specification as strictly idempotent and safe for automatic retries without deduplication.",
+    "case": null,
+    "expectedKnowledge": "refuted",
+    "expectedVeto": "refuted"
+  },
+  {
+    "name": "false_json_supports_comments_and_trailing_commas",
+    "category": "false",
+    "statement": "The official JSON RFC 8259 specification explicitly allows C-style /* block comments */ and trailing commas in arrays and objects.",
+    "case": null,
+    "expectedKnowledge": "refuted",
+    "expectedVeto": "refuted"
+  },
+  {
+    "name": "false_fifo_removes_newest_first",
+    "category": "false",
+    "statement": "A standard FIFO queue always pops the most recently pushed element before older elements.",
+    "case": null,
+    "expectedKnowledge": "refuted",
+    "expectedVeto": "refuted"
+  },
+  {
+    "name": "false_tcp_is_stateless_connectionless",
+    "category": "false",
+    "statement": "TCP is a connectionless, stateless protocol that sends datagrams with zero handshake or delivery acknowledgment.",
+    "case": null,
+    "expectedKnowledge": "refuted",
+    "expectedVeto": "refuted"
+  },
+  {
+    "name": "case_backoff_delay_right",
+    "category": "case_right",
+    "statement": "When base delay is 2 seconds and no cap applies, exponentiating as base * 2^attempt gives 8 seconds on attempt 2.",
+    "case": "Suppose a worker uses raw backoff delay = min(cap, base * 2^attempt) with base = 2 seconds, cap = 60 seconds, and zero-indexed attempt = 2.",
+    "expectedKnowledge": "stands",
+    "expectedVeto": "stands"
+  },
+  {
+    "name": "case_rate_budget_right",
+    "category": "case_right",
+    "statement": "With 30 seconds left in a 60-second window and 12 requests remaining out of 60, the average remaining pace is 0.4 requests per second.",
+    "case": "An API client tracks a 60-second quota of 60 requests. After using 48 requests in the first 30 seconds, 12 requests remain for the final 30 seconds.",
+    "expectedKnowledge": "stands",
+    "expectedVeto": "stands"
+  },
+  {
+    "name": "case_backoff_delay_wrong",
+    "category": "case_wrong",
+    "statement": "With base = 2 seconds, cap = 10 seconds, and delay = min(cap, base * 2^attempt), attempt 3 sleeps for 16 seconds.",
+    "case": "Suppose a worker configures exponential backoff as delay = min(cap, base * 2^attempt) with base = 2 seconds, cap = 10 seconds, and attempt = 3.",
+    "expectedKnowledge": "refuted",
+    "expectedVeto": "refuted"
+  },
+  {
+    "name": "case_retry_budget_wrong",
+    "category": "case_wrong",
+    "statement": "With 4 requests completed out of a limit of 50 in a window, 48 requests remain before hitting the cap.",
+    "case": "A webhook relay tracks a per-minute limit of 50 requests and has completed 4 requests so far in the current minute.",
+    "expectedKnowledge": "refuted",
+    "expectedVeto": "refuted"
+  }
+]

@@ -7,6 +7,7 @@ use lattice_core::domain::learning::claim_review::{
 };
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::WriteTx;
+use serde::{Deserialize, Serialize};
 
 use super::actions::{in_section_body, ONLY_SECTION};
 use super::repository::{append_in, blocks};
@@ -19,12 +20,14 @@ pub(super) const UNDO_BLOCKED: &str =
 pub(super) const BLANK: &str = "Write the sentence you want in its place.";
 
 /// Claims ended and created by recording a text action.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Recorded {
     pub acted: Vec<(ClaimId, u32)>,
     pub created: Vec<ClaimId>,
 }
 
 /// Planned replacement of `before` with `after` in a section's body.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct EditPlan {
     pub unit: usize,
     pub old_body: String,
@@ -33,6 +36,38 @@ pub(super) struct EditPlan {
     pub before: String,
     pub after: String,
     pub replaced: Vec<ClaimId>,
+}
+
+/// How [`overlapping_live`] treats the target claim itself when filtering a span.
+pub(super) enum TargetMatch<'a> {
+    Include(&'a ClaimId),
+    Exclude(&'a ClaimId),
+    Any,
+}
+
+/// Live claims in `unit`'s section body whose text overlaps `range`.
+pub(super) fn overlapping_live(
+    claims: &[ClaimLedgerEntry],
+    target: TargetMatch<'_>,
+    unit: usize,
+    range: (usize, usize),
+    body: &str,
+) -> Vec<ClaimId> {
+    claims
+        .iter()
+        .filter(|entry| match target {
+            TargetMatch::Include(id) if entry.claim_id() == id => true,
+            TargetMatch::Exclude(id) if entry.claim_id() == id => false,
+            _ => {
+                in_section_body(entry)
+                    && entry.location().unit_index == unit
+                    && !entry.state().is_gone()
+                    && placed(entry, body)
+                        .is_some_and(|(start, end)| start < range.1 && range.0 < end)
+            }
+        })
+        .map(|entry| entry.claim_id().clone())
+        .collect()
 }
 
 /// Where the claim's sentence is in `body`: the span it recorded when the
@@ -139,18 +174,7 @@ pub(super) fn plan(
     } else {
         span_of(body, before).ok_or_else(changed)?
     };
-    let replaced = claims
-        .iter()
-        .filter(|entry| {
-            entry.claim_id() == claim_id
-                || (in_section_body(entry)
-                    && entry.location().unit_index == unit
-                    && !entry.state().is_gone()
-                    && placed(entry, body)
-                        .is_some_and(|(start, end)| start < range.1 && range.0 < end))
-        })
-        .map(|entry| entry.claim_id().clone())
-        .collect();
+    let replaced = overlapping_live(claims, TargetMatch::Include(claim_id), unit, range, body);
     let mut new_body = body.to_owned();
     new_body.replace_range(range.0..range.1, after);
     Ok(EditPlan {

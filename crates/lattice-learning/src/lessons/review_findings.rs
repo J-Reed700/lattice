@@ -238,6 +238,8 @@ pub enum Rule {
     KeyLongest,
     /// A question's prompt contains its answer.
     AnswerInPrompt,
+    /// A question's feedback names a choice by letter, number, or position.
+    ChoiceByPosition,
     /// A question's rationales do not match its choices.
     RationaleCount,
     /// A wrong choice has no reason.
@@ -266,10 +268,6 @@ pub enum Rule {
     CopiedWording,
     /// A sentence states unverified company internals as fact instead of scenario framing.
     CompanyFraming,
-    /// Retired: no check produces it any more (the lexical consistency checks
-    /// encoded one subject's conventions). The variant stays so findings stored
-    /// under the `spec-consistency` name still deserialize.
-    SpecConsistency,
 }
 
 /// How a finding can be corrected.
@@ -295,13 +293,13 @@ impl Rule {
             | Self::PromptRepeated
             | Self::KeyLongest
             | Self::AnswerInPrompt
+            | Self::ChoiceByPosition
             | Self::Uncited
             | Self::CitationLabel
             | Self::SourceNumber
             | Self::SentenceRepeated
             | Self::CopiedWording
-            | Self::CompanyFraming
-            | Self::SpecConsistency => Remedy::Edits,
+            | Self::CompanyFraming => Remedy::Edits,
             Self::Unreadable
             | Self::Schema
             | Self::BlockBody

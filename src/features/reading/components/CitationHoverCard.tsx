@@ -1,8 +1,7 @@
 import { createPortal } from 'react-dom';
 
-import { anchoredCardDetails, CitationCard } from '@/features/reading/citations';
+import { CitationCard, citationCardProps } from '@/features/reading/citations';
 import type { SourceWithMetadata } from '@/types/conversation';
-import { sanitizeFileName } from '@/utils/sanitize';
 
 export interface CitationHover {
   number: number;
@@ -31,7 +30,6 @@ const GAP = 8;
 export function CitationHoverCard({ hover, source, location, provenanceLabel }: CitationHoverCardProps) {
   if (!hover || !source) return null;
 
-  const passage = (source.excerpt || source.content || '').trim();
   const left = Math.min(
     Math.max(12, hover.rect.left + hover.rect.width / 2 - CARD_WIDTH / 2),
     window.innerWidth - CARD_WIDTH - 12,
@@ -43,7 +41,7 @@ export function CitationHoverCard({ hover, source, location, provenanceLabel }: 
     : { left, top: hover.rect.bottom + GAP, width: CARD_WIDTH };
   const meta = [provenanceLabel, location].filter(Boolean).join(' · ');
 
-  const { relation, excerpts, trail } = anchoredCardDetails(source, hover.occurrence);
+  const { title, passage, relation, excerpts, trail } = citationCardProps(source, hover.occurrence);
 
   return createPortal(
     <div
@@ -53,7 +51,7 @@ export function CitationHoverCard({ hover, source, location, provenanceLabel }: 
     >
       <CitationCard
         number={hover.number}
-        title={sanitizeFileName(source.fileName)}
+        title={title}
         relation={relation}
         excerpts={excerpts}
         passage={passage}

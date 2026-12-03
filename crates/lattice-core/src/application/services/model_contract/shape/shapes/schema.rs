@@ -214,10 +214,7 @@ fn field_schema(field: &Field, showing: &Showing<'_>, pointers: Held) -> Value {
             among,
             some,
         } => {
-            let shown = match among {
-                Among::Shown => showing.written(prefix),
-                Among::Own => showing.written_under(prefix),
-            };
+            let shown = shown_written(prefix, *among, showing);
             let items = point_schema(prefix, *among, &[], showing, pointers);
             if shown.is_empty() && !*some && pointers == Held::Counts {
                 json!({ "type": "array", "items": items, "maxItems": 0 })

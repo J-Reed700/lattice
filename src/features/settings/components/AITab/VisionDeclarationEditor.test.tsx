@@ -60,8 +60,8 @@ describe('VisionDeclarationEditor', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Advanced' }));
     expect(screen.getByRole('radio', { name: 'Grid' })).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByLabelText('Token side (px)')).toHaveValue(28);
-    expect(screen.getByLabelText('Max pixels')).toHaveValue(1280 * 28 * 28);
+    expect(screen.getByLabelText('Token side (px)')).toHaveValue('28');
+    expect(screen.getByLabelText('Max pixels')).toHaveValue(String(1280 * 28 * 28));
   });
 
   it('turning vision off keeps the geometry for when it comes back on', async () => {
@@ -76,8 +76,7 @@ describe('VisionDeclarationEditor', () => {
     render(<Harness initial={{ enabled: true, geometry: presetGeometry('gemma_siglip') }} onChange={onChange} />);
     await chooseRadixOption(choice(), 'Custom');
     const tokens = screen.getByLabelText('Tokens');
-    await userEvent.clear(tokens);
-    await userEvent.type(tokens, '280');
+    fireEvent.change(tokens, { target: { value: '280' } });
     fireEvent.blur(tokens);
     expect(onChange).toHaveBeenLastCalledWith({ enabled: true, geometry: { kind: 'fixed', side: 896, tokens: 280 } });
     expect(choice()).toHaveTextContent('Custom');
@@ -90,7 +89,7 @@ describe('VisionDeclarationEditor', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Advanced' }));
     await userEvent.click(screen.getByRole('radio', { name: 'Tiles' }));
     expect(onChange).toHaveBeenLastCalledWith({ enabled: true, geometry: presetGeometry('open_ai') });
-    expect(screen.getByLabelText('Max tiles')).toHaveValue(16);
+    expect(screen.getByLabelText('Max tiles')).toHaveValue('16');
   });
 
   it('refuses a geometry the settings check would reject, without saving it', async () => {

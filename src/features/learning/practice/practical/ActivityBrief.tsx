@@ -118,7 +118,7 @@ export function ActivityBrief({
             <>
               <div className="mt-3">
                 <div className="text-xs font-semibold uppercase tracking-[.14em] text-text-muted">
-                  Company engineering &amp; culture research
+                  Company &amp; role research
                 </div>
                 <div className="mt-2 text-sm leading-6 text-text-secondary">
                   <TiptapViewer content={activeActivity.interviewPlan.companySummary} images={[]} />

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use crate::features::indexing::dto::IndexFileResponseDto;
 use crate::infrastructure::persistence::repositories::{document, embedding};
 use crate::infrastructure::services::memory_admission::{
-    check_indexing_admission, format_bytes, MemoryProbe, SysinfoMemoryProbe,
+    check_indexing_admission, MemoryOperation, MemoryProbe, SysinfoMemoryProbe,
 };
 use crate::infrastructure::services::metadata_extraction::MetadataExtractor;
 use lattice_core::application::factories::FileMetadataFactory;
@@ -158,20 +158,12 @@ impl ReindexDocumentUseCase {
         // 2. Check available-memory admission, then read current file content
         let file_path = document.file_path().to_path_buf();
         let source_metadata = self.file_storage.metadata(&file_path).await?;
-        let admission = check_indexing_admission(
+        check_indexing_admission(
             &file_path,
             source_metadata.size,
             self.memory_probe.available_memory_bytes(),
-        );
-        if !admission.admitted {
-            return Err(AppError::ServiceNotAvailable(format!(
-                "Insufficient available memory to reindex {} (file is {}, estimated indexing footprint is {}, available memory headroom is {})",
-                file_path.display(),
-                format_bytes(source_metadata.size),
-                format_bytes(admission.estimated_bytes),
-                format_bytes(admission.headroom_bytes.unwrap_or(0)),
-            )));
-        }
+        )
+        .into_result(MemoryOperation::Reindex, &file_path, source_metadata.size)?;
         let (content, pages, ocr_pages) = self.extract(&file_path).await?;
         // The import path refuses a file with no text; a reindex must too, or
         // it replaces every chunk and vector with nothing and still marks the
