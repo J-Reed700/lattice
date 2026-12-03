@@ -537,6 +537,7 @@ describe('The course progress line', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+    window.sessionStorage.clear();
     api.review.mockResolvedValue({ ok: true, data: null });
   });
 
@@ -629,6 +630,29 @@ describe('The course progress line', () => {
     const failedTitle = screen.getByRole('button', { name: 'The heart as a pump' });
     const failedCard = within(failedTitle.closest('article') as HTMLElement);
     expect(failedCard.getByText('Preparation failed')).toBeVisible();
+  });
+
+  it('minimizes the preparation banner into the toolbar strip and dismisses failed notices independently', async () => {
+    const user = userEvent.setup();
+    showCourse(course(), [
+      lessonJob('lesson-1', { status: 'failed', error: 'Config error 1', finishedAt: Date.now() - 5_000, activity: { lessonTitle: 'The heart as a pump' } as unknown as LearningGenerationJob['activity'] }),
+      lessonJob('lesson-4', { status: 'failed', error: 'Config error 2', finishedAt: Date.now() - 4_000, activity: { lessonTitle: 'Airway defenses' } as unknown as LearningGenerationJob['activity'] }),
+      lessonJob('lesson-2', { status: 'running', createdAt: Date.now(), activity: { phase: 'evidence', lessonTitle: 'Blood vessels', recentSteps: [], modelRunning: true } as unknown as LearningGenerationJob['activity'] }),
+    ]);
+
+    const prepRegion = await screen.findByRole('region', { name: 'Lesson preparation' });
+    expect(within(prepRegion).getByText(/2 lessons failed preparation/)).toBeVisible();
+
+    await user.click(within(prepRegion).getByRole('button', { name: 'Dismiss failed preparation notices' }));
+    expect(screen.queryByText(/lessons failed preparation/)).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Lesson preparation' })).toHaveTextContent('Preparing Blood vessels');
+
+    await user.click(screen.getByRole('button', { name: 'Minimize lesson preparation' }));
+    expect(screen.queryByRole('region', { name: 'Lesson preparation' })).not.toBeInTheDocument();
+
+    const showBtn = screen.getByRole('button', { name: 'Show lesson preparation' });
+    await user.click(showBtn);
+    expect(screen.getByRole('region', { name: 'Lesson preparation' })).toHaveTextContent('Preparing Blood vessels');
   });
 
   it('suppresses failed lesson preparation jobs once the lesson is ready or superseded by a newer job', async () => {
