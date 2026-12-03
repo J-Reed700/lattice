@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, ChevronDown, PanelRightClose, PanelRightOpen, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronDown, PanelRightClose, PanelRightOpen, SlidersHorizontal, X } from 'lucide-react';
 
 import { PlainError } from '@/components/PlainError';
 import { Button } from '@/components/ui/button';
@@ -27,9 +27,9 @@ import { LessonCard } from '@/features/learning/lessons/LessonCard';
 import { LessonPreparationControlCenter } from '@/features/learning/lessons/LessonPreparationControlCenter';
 import { LessonPreparationLine } from '@/features/learning/lessons/LessonPreparationLine';
 import { LessonPreparationStatus } from '@/features/learning/lessons/LessonPreparationProgress';
-import { buildPreparationControlModel } from '@/features/learning/lessons/preparationControlModel';
-import { coursePreparationLine, paceLine, preparationPaceMinutes } from '@/features/learning/lessons/preparationQueue';
+import { paceLine } from '@/features/learning/lessons/preparationQueue';
 import { currentPreparationJobs, heldLessonIds } from '@/features/learning/lessons/review/claimReviewPresentation';
+import { usePreparationBannerState } from '@/features/learning/lessons/usePreparationBannerState';
 import { NotebookPanel } from '@/features/learning/memory/MemoryPanels';
 import { useLearningMemory } from '@/features/learning/memory/useLearningMemory';
 import { findOutlineCitation } from '@/features/learning/model/evidencePresentation';
@@ -54,7 +54,7 @@ import { CitationVisibilityToggle } from '@/features/reading/components/Citation
 import { useReaderClosesWithOwner } from '@/features/reading/hooks/useReaderClosesWithOwner';
 import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
 import { useEffectiveTheme } from '@/hooks/useApplyTheme';
-import type { LearningGenerationJob, LearningLessonDto, LearningModuleDto, LearningOutlineCitationDto, LearningProgramDto } from '@/lib/bindings';
+import type { LearningLessonDto, LearningModuleDto, LearningOutlineCitationDto, LearningProgramDto } from '@/lib/bindings';
 import { flushPendingSaves } from '@/lib/pendingSaves';
 import type { StudyDestination, StudyTab } from '@/lib/studyActivity';
 import { EditModeToggle } from '@/shared/edits/EditModeToggle';
@@ -90,6 +90,7 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
     onReaderContextChange?.(`${tab}:${tab === 'tutor' ? (tutorChatId ?? '') : ''}`);
   }, [onReaderContextChange, tab, tutorChatId]);
   const [preparationExpanded, setPreparationExpanded] = useState(false);
+  const [dismissedInlineError, setDismissedInlineError] = useState<Error | null>(null);
   const [controlCenterOpen, setControlCenterOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [reviewingTopics, setReviewingTopics] = useState(false);
@@ -183,40 +184,21 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
   const allLessons = program.modules.flatMap((m) => m.lessons.map((lesson) => ({ module: m, lesson })));
   const preparationPlan = useLearningPlan(activeProgram ? program.summary.id : '', preparePending);
   const planJobs = useMemo(() => preparationPlan.data?.jobs ?? [], [preparationPlan.data?.jobs]);
-  const preparationModel = useMemo(
-    () => buildPreparationControlModel(program, planJobs),
-    [program, planJobs],
-  );
-  const activePrimaryJob =
-    preparationModel.queue.find((job) => job.status === 'running') ?? preparationModel.queue[0];
-  const stoppedRowJob = useMemo(() => {
-    const candidates = preparationModel.rows
-      .filter((row) => row.job && (row.status === 'needs_review' || row.status === 'paused' || row.status === 'failed'))
-      .map((row) => row.job!);
-    candidates.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
-    return candidates[0];
-  }, [preparationModel.rows]);
-  const completedFallbackJob = useMemo(() => {
-    if (activePrimaryJob || stoppedRowJob) return undefined;
-    const completed = currentPreparationJobs(planJobs)
-      .filter((job) => !job.endedBy && job.status === 'completed')
-      .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
-    return completed[0];
-  }, [activePrimaryJob, stoppedRowJob, planJobs]);
-  const preparationJob = activePrimaryJob ?? stoppedRowJob ?? completedFallbackJob;
-  const queuedMore = preparationModel.queue.filter((job) => job.id !== preparationJob?.id).length;
-  const failedPreparationJobs = useMemo(() => {
-    const seen = new Set<string>();
-    const jobs: LearningGenerationJob[] = [];
-    for (const row of preparationModel.rows) {
-      if (row.status !== 'failed' || !row.job || row.job.id === preparationJob?.id || seen.has(row.job.id)) {
-        continue;
-      }
-      seen.add(row.job.id);
-      jobs.push(row.job);
-    }
-    return jobs;
-  }, [preparationModel.rows, preparationJob?.id]);
+  const {
+    preparationModel,
+    preparationJob,
+    queuedMore,
+    failedPreparationJobs,
+    hasPreparationBanner,
+    preparationMinimized,
+    setPreparationMinimized,
+    dismissedJobIds,
+    dismissPreparationJobs,
+    preparationAttentionCount,
+    courseLine,
+    paceMinutes,
+  } = usePreparationBannerState(program, planJobs, preparePending, activeProgram);
+  const activeInlineError = prepareError ?? completeError;
   // A course step that would prepare a lesson only opens it while the course's references index.
   // While the workspace is open, the course's index embeds first.
   useCourseIndexOpen(program.summary.id);
@@ -224,18 +206,10 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
   const memoryQuery = useLearningMemory(program.summary.id, activeProgram);
   const theme = useEffectiveTheme();
   const currentModule = program.modules.find((m) => m.id === moduleId) ?? program.modules[0];
-  const preparationAttentionCount = activeProgram
-    ? preparationModel.counts.active
-      + preparationModel.counts.paused
-      + preparationModel.counts.failed
-      + preparationModel.counts.needs_review
-    : 0;
   const currentModuleGroup = preparationModel.modules.find((group) => group.module.id === currentModule?.id);
   const unqueuedInModule = (currentModuleGroup?.rows ?? [])
     .filter((row) => !row.lesson.completed && (row.status === 'not_started' || row.status === 'paused' || row.status === 'failed'))
     .map((row) => row.lesson);
-  const courseLine = coursePreparationLine(preparationModel.counts);
-  const paceMinutes = preparationPaceMinutes(planJobs);
   const currentLesson = lessonId ? (currentModule?.lessons.find((l) => l.id === lessonId) ?? currentModule?.lessons[0]) : undefined;
   const lessonOpened = useRef(onLessonOpened);
   lessonOpened.current = onLessonOpened;
@@ -622,8 +596,22 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
                       </span>
                     )}
                   </Button>
+                  {preparationMinimized && hasPreparationBanner && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Show lesson preparation"
+                      title="Show preparation banner"
+                      onClick={() => setPreparationMinimized(false)}
+                      className="h-7 gap-1 px-2 text-xs text-text-secondary hover:text-text-primary"
+                    >
+                      <span>Show status</span>
+                      <ChevronDown size={12} aria-hidden="true" />
+                    </Button>
+                  )}
                   {onPrepareModule && currentModule && unqueuedInModule.length > 0 && (
-                    <Button type="button" variant="outline" size="sm" disabled={preparePending || Boolean(waitsForIndex)} onClick={() => onPrepareModule(currentModule)} className="h-7 px-2.5 text-xs">
+                    <Button type="button" variant="outline" size="sm" disabled={preparePending || Boolean(waitsForIndex)} onClick={() => { setPreparationMinimized(false); onPrepareModule(currentModule); }} className="h-7 px-2.5 text-xs">
                       Prepare all lessons
                     </Button>
                   )}
@@ -659,11 +647,11 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
         {activeProgram && tab === 'starting_point' && <div className="mt-4"><StartingPointPanel programId={program.summary.id} onStudy={(lessonId) => goToStep({ kind: 'lesson', title: '', reason: '', lessonId })} onChallenge={(lessonId) => goToStep({ kind: 'assessment', title: '', reason: '', lessonId })} /></div>}
         <CourseIndexNotice programId={program.summary.id} />
         {/* The full panel belongs to Lessons; elsewhere one line keeps the tab's own content in view. */}
-        {activeProgram && (tab === 'lessons'
-          ? <LessonPreparationStatus job={preparationJob} queuedMore={queuedMore} failedJobs={failedPreparationJobs} pending={preparePending} programId={program.summary.id} revision={program.summary.revision} error={prepareError?.message} expanded={preparationExpanded} onExpandedChange={setPreparationExpanded} lessonTitles={lessonTitles} onReview={openReview} onManageQueue={() => setControlCenterOpen(true)} />
-          : <LessonPreparationLine job={preparationJob} queuedMore={queuedMore} failedCount={failedPreparationJobs.length} pending={preparePending} programId={program.summary.id} error={prepareError?.message} onView={() => selectTab('lessons')} onManageQueue={() => setControlCenterOpen(true)} />)}
+        {activeProgram && !preparationMinimized && (tab === 'lessons'
+          ? <LessonPreparationStatus job={preparationJob} queuedMore={queuedMore} failedJobs={failedPreparationJobs} pending={preparePending} programId={program.summary.id} revision={program.summary.revision} error={prepareError?.message} expanded={preparationExpanded} onExpandedChange={setPreparationExpanded} lessonTitles={lessonTitles} onReview={openReview} onManageQueue={() => setControlCenterOpen(true)} dismissedJobIds={dismissedJobIds} onDismissJobs={dismissPreparationJobs} onMinimize={() => setPreparationMinimized(true)} />
+          : <LessonPreparationLine job={preparationJob} queuedMore={queuedMore} failedCount={failedPreparationJobs.length} pending={preparePending} programId={program.summary.id} error={prepareError?.message} onView={() => selectTab('lessons')} onManageQueue={() => setControlCenterOpen(true)} onMinimize={() => setPreparationMinimized(true)} />)}
         {activeProgram && preparationPlan.isError && preparePending && <p role="alert" className="my-3 text-sm text-danger-fg">Progress could not be loaded. <button type="button" className="underline" onClick={() => void preparationPlan.refetch()}>Retry progress</button></p>}
-        {tab === 'lessons' && <div className="studio-lessons">{activeProgram && hasUnpreparedLessons && <CoursePlanStatus programId={program.summary.id} />}{!currentModule?.lessons.length ? <p className="rounded-lg bg-surface p-6 text-sm text-text-muted">This module has no lessons in its outline.</p> : currentModule.lessons.map((lesson, index) => <LessonCard key={lesson.id} lesson={lesson} number={`${program.modules.indexOf(currentModule) + 1}.${index + 1}`} moduleId={currentModule.id} outlineEvidence={visibleOutlineEvidence} onOpenOutlineCitation={openOutlineCitation} program={program} selected={lesson.id === lessonId} isCurrent={lesson.id === program.summary.currentLessonId || (lesson.id === resume?.lesson.id && !program.summary.currentLessonId)} pending={completePending || (lesson.preparation === 'outline' && preparePending)} onPrepare={() => onPrepare(lesson)} onComplete={() => onComplete(lesson)} onSelect={() => afterNotebookSave(() => setLessonId(lesson.id))} onPractice={() => void afterNotebookSave(() => { setLessonId(lesson.id); setTab('workbench'); practiceView.openHome(); })} onReview={openReview} contextVisible={contextVisible} onSources={() => selectTab('sources')} topics={activeProgram ? <LessonTopics entry={topicsOf(lesson.id)} /> : undefined}
+        {tab === 'lessons' && <div className="studio-lessons">{activeProgram && hasUnpreparedLessons && <CoursePlanStatus programId={program.summary.id} />}{!currentModule?.lessons.length ? <p className="rounded-lg bg-surface p-6 text-sm text-text-muted">This module has no lessons in its outline.</p> : currentModule.lessons.map((lesson, index) => <LessonCard key={lesson.id} lesson={lesson} number={`${program.modules.indexOf(currentModule) + 1}.${index + 1}`} moduleId={currentModule.id} outlineEvidence={visibleOutlineEvidence} onOpenOutlineCitation={openOutlineCitation} program={program} selected={lesson.id === lessonId} isCurrent={lesson.id === program.summary.currentLessonId || (lesson.id === resume?.lesson.id && !program.summary.currentLessonId)} pending={completePending || (lesson.preparation === 'outline' && preparePending)} onPrepare={() => { setPreparationMinimized(false); onPrepare(lesson); }} onComplete={() => onComplete(lesson)} onSelect={() => afterNotebookSave(() => setLessonId(lesson.id))} onPractice={() => void afterNotebookSave(() => { setLessonId(lesson.id); setTab('workbench'); practiceView.openHome(); })} onReview={openReview} contextVisible={contextVisible} onSources={() => selectTab('sources')} topics={activeProgram ? <LessonTopics entry={topicsOf(lesson.id)} /> : undefined}
           notebook={activeProgram && lesson.id === lessonId ? <NotebookPanel compact enabled program={program} lessonId={lesson.id} memory={memoryQuery.data} memoryLoading={memoryQuery.isLoading} memoryError={memoryQuery.error?.message} onRetryMemory={() => void memoryQuery.refetch()} drafts={notebookDrafts} setDraft={(key, draft) => setNotebookDrafts((current) => ({ ...current, [key]: draft }))} onOpenNotebook={() => selectTab('notebook')} /> : undefined}
           quizCallout={activeProgram && lesson.preparation === 'ready' ? <LessonQuizCallout program={program} lesson={lesson} onOpenForm={openQuiz} onViewResult={openQuiz} /> : null} />)}</div>}
         {activeProgram && tab === 'lessons' && <nav aria-label="Module milestones" className="studio-milestones flex flex-wrap items-center gap-1 text-sm"><span className="px-3 text-text-secondary"><span className="mr-1.5 text-xs font-semibold tabular-nums text-accent">01</span>Learn · {currentModule?.lessons.filter((item) => item.completed).length ?? 0} of {currentModule?.lessons.length ?? 0} complete</span><button type="button" onClick={() => selectTab('workbench')} className="min-h-10 rounded-full px-3 text-left text-text-secondary hover:bg-bg hover:text-text-primary disabled:opacity-50"><span className="mr-1.5 text-xs font-semibold tabular-nums text-accent">02</span>Apply →</button>{currentModule && <ModuleTestCallout program={program} module={currentModule} onOpenForm={openQuiz} onShowTest={() => showModuleTest(currentModule.id)} />}<button type="button" disabled={!currentModule?.lessons.some((item) => item.preparation === 'ready')} onClick={() => void afterNotebookSave(() => {
@@ -741,7 +729,20 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
             onRetryMemory={() => void memoryQuery.refetch()}
           />
         )}
-        {(prepareError || completeError) && tab === 'lessons' && <PlainError error={prepareError ?? completeError} />}
+        {activeInlineError && activeInlineError !== dismissedInlineError && tab === 'lessons' && (
+          <div className="mt-3 flex items-start justify-between gap-2 rounded-xl border border-danger-muted bg-danger-muted/30 px-3.5 py-2.5">
+            <PlainError error={activeInlineError} className="min-w-0 flex-1" />
+            <button
+              type="button"
+              onClick={() => setDismissedInlineError(activeInlineError)}
+              aria-label="Dismiss error"
+              title="Dismiss"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-surface hover:text-text-primary"
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+        )}
       </section></main>
 
       <details className="studio-course-provenance border border-border px-4"><summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-text-secondary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent">Progress, source materials & authorship</summary><div className="grid gap-3 pb-4 md:grid-cols-2 xl:grid-cols-3"><section className="rounded-xl border border-border bg-bg p-4"><div className="text-sm font-medium text-text-muted">Outcome evidence</div><h3 className="mt-1 font-serif text-lg text-text-primary">Where you are</h3><p className="mt-1 text-sm leading-5 text-text-muted">Different signals answer different questions.</p><div className="mt-3 space-y-3">{[{ label: 'Encountered', value: `${readyCount} of ${allLessons.length}`, detail: 'Lessons prepared' }, { label: 'Checked', value: quizzes.data ? `${quizzes.data.quizzesPassed} of ${quizzes.data.quizzesTotal}` : '—', detail: 'Lesson quizzes passed' }, { label: 'Demonstrated', value: quizzes.data ? `${testsPassed} of ${quizzes.data.modules.length}` : '—', detail: 'Module tests passed' }, { label: 'Due for recheck', value: !activeProgram ? 'After acceptance' : memoryQuery.isError ? 'Unavailable' : memoryQuery.data ? `${memoryQuery.data.dueCount} due` : 'Loading', detail: !activeProgram ? 'Review scheduling starts with accepted work' : memoryQuery.isError ? 'Could not load the review schedule' : 'FSRS 6 review schedule' }].map((row) => <div key={row.label} className="border-t border-border pt-2 first:border-0 first:pt-0"><div className="flex items-baseline justify-between gap-2"><span className="text-sm font-medium text-text-secondary">{row.label}</span><span className="text-sm font-semibold tabular-nums text-text-primary">{row.value}</span></div><div className="mt-0.5 text-sm text-text-muted">{row.detail}</div></div>)}</div><p className="mt-3 rounded-lg bg-surface px-3 py-2 text-sm leading-5 text-text-secondary">A quiz result is evidence from one attempt; it does not establish mastery or job readiness.</p></section>

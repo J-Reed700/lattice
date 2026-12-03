@@ -62,24 +62,22 @@ export function CourseIndexNotice({ programId }: { programId: string }) {
   const words = describeCourseIndex(status);
   if (!status || !words) return null;
   if (status.state !== 'indexing') {
-    if (status.state === 'noEmbeddingModel' && dismissedForProgram === programId) return null;
+    if (dismissedForProgram === programId) return null;
     return (
       <div role="status" className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface-sunken/70 px-3 py-1.5 text-xs leading-5 text-text-secondary">
         <p className="min-w-0 flex-1">
           {words}
           {status.state === 'noEmbeddingModel' && <> · <Link to={EMBEDDING_SETTINGS} className="font-medium text-accent underline underline-offset-2">Open model settings</Link></>}
         </p>
-        {status.state === 'noEmbeddingModel' && (
-          <button
-            type="button"
-            aria-label="Dismiss search notice"
-            title="Dismiss"
-            onClick={() => setDismissedForProgram(programId)}
-            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-text-muted transition-colors hover:bg-surface hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <X size={13} aria-hidden="true" />
-          </button>
-        )}
+        <button
+          type="button"
+          aria-label="Dismiss search notice"
+          title="Dismiss"
+          onClick={() => setDismissedForProgram(programId)}
+          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-text-muted transition-colors hover:bg-surface hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <X size={13} aria-hidden="true" />
+        </button>
       </div>
     );
   }

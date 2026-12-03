@@ -310,14 +310,42 @@ describe('Durable lesson preparation progress', () => {
     reopened.unmount(); reopened.client.clear();
   });
 
-  it('keeps failed jobs distinct from a user pause and offers Retry', async () => {
+  it('keeps failed jobs distinct from a user pause, offers Retry, and allows dismissing', async () => {
+    const user = userEvent.setup();
     api.plan.mockResolvedValue({ ok: true, data: { jobs: [{ ...job, status: 'failed', error: 'The draft needs another review.' }] } });
     const { client, unmount } = show();
     expect(await screen.findByRole('alert')).toHaveTextContent('The draft needs another review.');
     expect(screen.getByRole('status')).toHaveTextContent('Lesson preparation failed');
     expect(screen.getByRole('button', { name: 'Retry lesson preparation' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Resume lesson preparation' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Dismiss failed preparation' }));
+    expect(screen.queryByRole('region', { name: 'Lesson preparation' })).not.toBeInTheDocument();
     unmount(); client.clear();
+  });
+
+  it('collapses multiple failed jobs into a single summary line with expand and batch dismiss', async () => {
+    const user = userEvent.setup();
+    const failedJobs: LearningGenerationJob[] = [
+      { ...job, id: 'fail-1', status: 'failed', error: 'Configuration error.', activity: { ...job.activity!, lessonTitle: 'SMART on FHIR' } },
+      { ...job, id: 'fail-2', status: 'failed', error: 'Configuration error.', activity: { ...job.activity!, lessonTitle: 'Vendor Ecosystems' } },
+      { ...job, id: 'fail-3', status: 'failed', error: 'Configuration error.', activity: { ...job.activity!, lessonTitle: 'Client Registration' } },
+    ];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <LessonPreparationStatus job={job} failedJobs={failedJobs} pending={false} programId="program-1" revision={44} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText(/3 lessons failed preparation/)).toBeVisible();
+    expect(screen.queryByText('Lesson preparation failed · Vendor Ecosystems')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show 3 failed' }));
+    expect(screen.getByText('Lesson preparation failed · Vendor Ecosystems')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Dismiss failed preparation notices' }));
+    expect(screen.queryByText(/lessons failed preparation/)).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Preparing your lesson');
+    view.unmount(); client.clear();
   });
 
   it('shows a pause failure without pretending the job stopped', async () => {
