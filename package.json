@@ -156,8 +156,8 @@
     "@types/react": "^19.2.5",
     "@types/react-dom": "^19.2.3",
     "@types/react-syntax-highlighter": "^15.5.13",
-    "@typescript-eslint/eslint-plugin": "^8.48.1",
-    "@typescript-eslint/parser": "^8.48.1",
+    "@typescript-eslint/eslint-plugin": "^8.74.0",
+    "@typescript-eslint/parser": "^8.74.0",
     "@vitejs/plugin-react": "^6.0.5",
     "@vitest/coverage-v8": "^4.1.12",
     "@vitest/ui": "^4.1.12",
@@ -174,7 +174,7 @@
     "typescript": "^5.9.3",
     "vite": "^8.3.4",
     "vitest": "^4.1.12",
-    "webdriverio": "9.31.9"
+    "webdriverio": "10.2.0"
   },
   "overrides": {
     "@excalidraw/excalidraw": {
