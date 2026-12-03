@@ -318,14 +318,21 @@
   flex-wrap: wrap;
   gap: 6px 10px;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 0%;
 }
 .studio-header-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 6px 8px;
   min-width: 0;
+  flex: 0 0 auto;
+}
+@media (min-width: 960px) {
+  .studio-header-identity,
+  .studio-header-meta {
+    flex-wrap: nowrap;
+  }
 }
 .studio-course-back {
   display: inline-flex;
