@@ -3,9 +3,9 @@ import { useCallback, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
+import { learningSourcesKey } from '@/features/learning/api/learningQueryKeys';
 import { formatSourceForReader } from '@/features/learning/sources/sourceReaderFormat';
 import {
-  learningSourcesKey,
   learningSourceVersionQuery,
   useLearningSourceWorkspace,
 } from '@/features/learning/sources/useLearningSources';

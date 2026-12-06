@@ -1,5 +1,7 @@
 //! The concerns a lesson's reviewer reports, and the section kinds each applies to.
 use crate::dto::LearningBlockKind;
+use crate::lessons::generation::depth_layers;
+use crate::review_findings::Shortcoming;
 use lattice_core::application::services::model_contract::shape::Vocabulary;
 use serde::{Deserialize, Serialize};
 
@@ -8,6 +10,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub(crate) enum LessonConcern {
     WorkedExample,
+    ExplanationDepth,
     Exercise,
     AnswerGivenAway,
     CheckAnswer,
@@ -19,8 +22,9 @@ pub(crate) enum LessonConcern {
 
 impl LessonConcern {
     /// Every concern, in the order the reviewer is told them.
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::WorkedExample,
+        Self::ExplanationDepth,
         Self::Exercise,
         Self::AnswerGivenAway,
         Self::CheckAnswer,
@@ -43,6 +47,7 @@ impl LessonConcern {
     pub(crate) fn id(self) -> &'static str {
         match self {
             Self::WorkedExample => "worked_example",
+            Self::ExplanationDepth => "explanation_depth",
             Self::Exercise => "exercise",
             Self::AnswerGivenAway => "answer_given_away",
             Self::CheckAnswer => "check_answer",
@@ -53,12 +58,28 @@ impl LessonConcern {
         }
     }
 
+    /// What correcting a defect of this concern asks of the lesson.
+    pub(crate) fn shortcoming(self) -> Shortcoming {
+        match self {
+            Self::ExplanationDepth => Shortcoming::Gap,
+            Self::WorkedExample
+            | Self::Exercise
+            | Self::AnswerGivenAway
+            | Self::CheckAnswer
+            | Self::NearMiss
+            | Self::Promise
+            | Self::LaterLesson
+            | Self::Workload => Shortcoming::Flaw,
+        }
+    }
+
     /// Whether a section of `kind` can fail this concern.
     pub(crate) fn applies_to(self, kind: &LearningBlockKind) -> bool {
         use LearningBlockKind as Kind;
         match self {
             Self::WorkedExample => matches!(kind, Kind::WorkedExample),
-            Self::Exercise => matches!(kind, Kind::GuidedPractice | Kind::IndependentPractice),
+            Self::ExplanationDepth => kind.takes_teaching(),
+            Self::Exercise => kind.sets_practice(),
             Self::AnswerGivenAway => matches!(kind, Kind::Check | Kind::GuidedPractice),
             Self::CheckAnswer => matches!(kind, Kind::Check),
             Self::NearMiss => matches!(kind, Kind::Contrast),
@@ -81,6 +102,11 @@ impl LessonConcern {
     pub(crate) fn asks(self) -> &'static str {
         match self {
             Self::WorkedExample => "A worked example does not follow from its stated premises to its stated result: work it through yourself, inspecting its stated conditions, quantities, units, procedure, any code's imports and calls, step naming (never naming a step after a different mechanism than the one the example performs) and step cross-references.",
+            Self::ExplanationDepth => concat!(
+                "An explanation or worked example stays on the surface: it does not build its idea in ",
+                depth_layers!(),
+                ", or it skips a reasoning step a motivated learner would have to ask a tutor to fill in. Judge depth against courseDepth, estimatedMinutes and priorKnowledge; do not flag a section that already builds its idea that way."
+            ),
             Self::Exercise => "An exercise cannot be done as written, or its rubric does not evaluate the work it asks for: solve it yourself.",
             Self::AnswerGivenAway => "A check gives its answer away above its 'Check your thinking' line, which reveals the answer below it by design, or guided practice leaks its answer.",
             Self::CheckAnswer => "A check's answer, or its reasoning below its 'Check your thinking' line, is wrong.",
@@ -111,6 +137,7 @@ pub(super) struct CheckConcern(pub(super) LessonConcern);
 impl Vocabulary for CheckConcern {
     const WORDS: &'static [(&'static str, Self)] = &[
         ("worked_example", Self(LessonConcern::WorkedExample)),
+        ("explanation_depth", Self(LessonConcern::ExplanationDepth)),
         ("exercise", Self(LessonConcern::Exercise)),
         ("answer_given_away", Self(LessonConcern::AnswerGivenAway)),
         ("check_answer", Self(LessonConcern::CheckAnswer)),

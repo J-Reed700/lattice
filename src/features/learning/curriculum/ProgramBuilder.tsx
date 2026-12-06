@@ -9,19 +9,28 @@ import { Textarea } from '@/components/ui/textarea';
 import { OutlineGenerationProgress } from '@/features/learning/curriculum/OutlineGenerationProgress';
 import { programBuilderDraftKeys } from '@/features/learning/curriculum/programBuilderDraft';
 import { LearningDocumentPicker, type LearningDocumentSelection } from '@/features/learning/sources/LearningDocumentPicker';
-import type { GenerateLearningProgramRequestDto, LearningCourseDepth, LearningOutlineProgressDto } from '@/lib/bindings';
+import { COURSE_DEPTHS, type GenerateLearningProgramRequestDto, type LearningCourseDepth, type LearningOutlineProgressDto } from '@/lib/bindings';
 import { useDraft } from '@/shared/drafts/drafts';
 
 
-const depths: { id: LearningCourseDepth; title: string; modules: string; lessons: string; description: string }[] = [
-  { id: 'focused', title: 'Focused course', modules: '2–3 modules', lessons: '4–9 lessons', description: 'Build one specific skill and put it into practice.' },
-  { id: 'course', title: 'Complete course', modules: '4–6 modules', lessons: '12–30 lessons', description: 'A full progression from foundations to a final project.' },
-  { id: 'deep_dive', title: 'Deep dive', modules: '6–10 modules', lessons: '24–60 lessons', description: 'Explore the subject in depth, with advanced applications and synthesis.' },
-];
+// How each depth is named and described; how many modules and lessons it has is the backend's, in COURSE_DEPTHS.
+const depthCopy: Record<LearningCourseDepth, { title: string; description: string }> = {
+  focused: { title: 'Focused course', description: 'Build one specific skill and put it into practice.' },
+  course: { title: 'Complete course', description: 'A full progression from foundations to a final project.' },
+  deep_dive: { title: 'Deep dive', description: 'Explore the subject in depth, with advanced applications and synthesis.' },
+};
+
+const countRange = ({ min, max }: { min: number; max: number }, unit: string) => `${min}–${max} ${unit}`;
+
+const depths = COURSE_DEPTHS.map(({ depth, modules, lessons }) => ({
+  id: depth,
+  ...depthCopy[depth],
+  modules: countRange(modules, 'modules'),
+  lessons: countRange(lessons, 'lessons'),
+}));
 
 function parseCourseDepth(value: string): LearningCourseDepth {
-  if (value === 'focused' || value === 'course' || value === 'deep_dive') return value;
-  return 'course';
+  return COURSE_DEPTHS.find(({ depth }) => depth === value)?.depth ?? 'course';
 }
 
 function parseSessionMinutes(value: string): number {

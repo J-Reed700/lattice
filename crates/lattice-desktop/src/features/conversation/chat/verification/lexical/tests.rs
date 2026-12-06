@@ -566,7 +566,7 @@ fn reply_with_files(text: &str, sources: &[SourceDto], files: &[&str]) -> ReplyT
         source.chunk_id = format!("passage-{index}");
         source.citation_id = None;
     }
-    name_sources(&names, &mut named);
+    name_sources(&names, &mut named).unwrap();
     let file_names = FileNames::new(Arc::clone(&names));
     for file in files {
         file_names.name(file).unwrap();

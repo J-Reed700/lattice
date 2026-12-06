@@ -75,8 +75,8 @@ function show(program: LearningProgramDto) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   lastClient = client;
   render(<QueryClientProvider client={client}>
-    <ProgramWorkspace program={program} onBack={vi.fn()} onOpenProgram={vi.fn()} onAccept={vi.fn()} acceptPending={false}
-      onPrepare={vi.fn()} preparePending={false} onPrepareModule={vi.fn()} onComplete={vi.fn()} completePending={false} />
+    <ProgramWorkspace program={program} onBack={vi.fn()} onOpenProgram={vi.fn()} acceptance={{ onAccept: vi.fn(), pending: false }}
+      preparation={{ onPrepare: vi.fn(), onPrepareModule: vi.fn(), pending: false }} completion={{ onComplete: vi.fn(), pending: false }} />
   </QueryClientProvider>);
 }
 
@@ -117,13 +117,13 @@ describe('planned topics on the course page', () => {
     await waitFor(() => expect(api.planCourse).toHaveBeenCalledWith({ programId: 'program-1' }));
   });
 
-  it('watches the plan with a handful of observers however many lessons the outline lists', async () => {
+  it('watches the plan through one observer however many lessons a draft outline lists', async () => {
     const base = course('draft');
     const many = ['lesson-1', 'lesson-2', 'lesson-3', 'lesson-4', 'lesson-5', 'lesson-6'].map((id) => lessonOf(id, `Lesson ${id}`, 'outline'));
     api.coursePlan.mockResolvedValue(ok(planView(many.map((lesson) => entry(lesson.id, { topics: topics(lesson.id, { ideas: [`Ideas of ${lesson.id}`] }) })))));
     show({ ...base, modules: [{ ...base.modules[0], lessons: many }] });
     expect(await screen.findByText('Ideas of lesson-6')).toBeVisible();
-    expect(lastClient.getQueryCache().find({ queryKey: learningCoursePlanKey('program-1') })?.getObserversCount()).toBeLessThanOrEqual(2);
+    expect(lastClient.getQueryCache().find({ queryKey: learningCoursePlanKey('program-1') })?.getObserversCount()).toBe(1);
   });
 
   it('opens the Review topics screen from the course header once the topics are planned', async () => {

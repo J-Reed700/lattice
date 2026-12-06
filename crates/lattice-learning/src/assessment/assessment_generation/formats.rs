@@ -82,35 +82,6 @@ impl Vocabulary for Truth {
     const WORDS: &'static [(&'static str, Self)] = &[("true", Self::True), ("false", Self::False)];
 }
 
-/// The kind of performance a rubric criterion looks for.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Dimension {
-    Recall,
-    Explanation,
-    Application,
-    Transfer,
-}
-
-impl Vocabulary for Dimension {
-    const WORDS: &'static [(&'static str, Self)] = &[
-        ("recall", Self::Recall),
-        ("explanation", Self::Explanation),
-        ("application", Self::Application),
-        ("transfer", Self::Transfer),
-    ];
-}
-
-impl Dimension {
-    fn evidence(self) -> LearningPracticeEvidenceDimension {
-        match self {
-            Self::Recall => LearningPracticeEvidenceDimension::Recall,
-            Self::Explanation => LearningPracticeEvidenceDimension::Explanation,
-            Self::Application => LearningPracticeEvidenceDimension::Application,
-            Self::Transfer => LearningPracticeEvidenceDimension::Transfer,
-        }
-    }
-}
-
 /// One option of a choice question: its words, whether it is right, and its own rationale.
 pub(crate) struct Choice {
     text: String,
@@ -192,7 +163,7 @@ impl Authored for Pair {
 pub(crate) struct Criterion {
     title: String,
     description: String,
-    dimension: Dimension,
+    dimension: LearningPracticeEvidenceDimension,
 }
 
 impl Authored for Criterion {
@@ -200,7 +171,7 @@ impl Authored for Criterion {
         Form::new()
             .text("title")
             .text("description")
-            .word::<Dimension>("dimension")
+            .word::<LearningPracticeEvidenceDimension>("dimension")
     }
 
     fn read(fields: &mut Fields<'_, '_>) -> Option<Self> {
@@ -426,7 +397,7 @@ impl Body for RubricBody {
             .map(|criterion| crate::teaching::GeneratedCriterion {
                 title: criterion.title,
                 description: criterion.description,
-                dimension: criterion.dimension.evidence(),
+                dimension: criterion.dimension,
             })
             .collect();
         Some(())

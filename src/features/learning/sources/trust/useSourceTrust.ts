@@ -6,7 +6,7 @@ import {
   LEARNING_SOURCE_TRUST_CALIBRATION_KEY,
   LEARNING_SOURCE_TRUST_OVERRIDES_KEY,
   LEARNING_CLAIM_REVIEW_ROOT,
-  LEARNING_SOURCE_TRUST_PREFIX,
+  LEARNING_SOURCE_TRUST_ROOT,
   learningSourceTrustKey,
 } from '@/features/learning/api/learningQueryKeys';
 import type {
@@ -37,7 +37,7 @@ function unwrap<T>(result: ApiResult<T>): T {
  */
 async function afterTrustChange(client: QueryClient) {
   await Promise.all([
-    client.invalidateQueries({ queryKey: LEARNING_SOURCE_TRUST_PREFIX }),
+    client.invalidateQueries({ queryKey: LEARNING_SOURCE_TRUST_ROOT }),
     client.invalidateQueries({ queryKey: LEARNING_SOURCE_TRUST_OVERRIDES_KEY }),
     client.invalidateQueries({ queryKey: LEARNING_CLAIM_REVIEW_ROOT }),
   ]);
@@ -47,7 +47,7 @@ async function afterTrustChange(client: QueryClient) {
 export function useSourceTrust(request: GetLearningSourceTrustRequestDto | null) {
   const api = useApi();
   return useQuery<LearningSourceTrustViewDto>({
-    queryKey: request ? learningSourceTrustKey(request) : [...LEARNING_SOURCE_TRUST_PREFIX, 'idle'],
+    queryKey: request ? learningSourceTrustKey(request) : [...LEARNING_SOURCE_TRUST_ROOT, 'idle'],
     queryFn: async () => unwrap(await api.getLearningSourceTrust(request!)),
     enabled: Boolean(request?.programId),
     staleTime: 5_000,
@@ -82,7 +82,7 @@ export function useReassessSourceTrust() {
   return useMutation<LearningSourceTrustViewDto, Error, ReassessLearningSourceTrustRequestDto>({
     retry: false,
     mutationFn: async (request) => unwrap(await api.reassessLearningSourceTrust(request)),
-    onSuccess: () => client.invalidateQueries({ queryKey: LEARNING_SOURCE_TRUST_PREFIX }),
+    onSuccess: () => client.invalidateQueries({ queryKey: LEARNING_SOURCE_TRUST_ROOT }),
   });
 }
 
@@ -93,7 +93,7 @@ export function useReprofileClaim() {
   return useMutation<LearningClaimProfileDto, Error, ReprofileLearningClaimRequestDto>({
     retry: false,
     mutationFn: async (request) => unwrap(await api.reprofileLearningClaim(request)),
-    onSuccess: () => client.invalidateQueries({ queryKey: LEARNING_SOURCE_TRUST_PREFIX }),
+    onSuccess: () => client.invalidateQueries({ queryKey: LEARNING_SOURCE_TRUST_ROOT }),
   });
 }
 

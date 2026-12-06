@@ -10,7 +10,7 @@ describe('analyzeFeynmanExplanation', () => {
     objective: 'Understand how chloroplasts transform solar radiation into glucose',
     estimatedMinutes: 20,
     preparation: 'ready',
-    completed: false,
+    deepenable: [], deepDives: [], completed: false,
     blocks: [
       {
         kind: 'explanation',
@@ -81,7 +81,7 @@ describe('analyzeFeynmanExplanation', () => {
 describe('lessonPoints', () => {
   const block = (kind: Wire.LearningLessonDto['blocks'][number]['kind'], title: string, body: string) => ({ kind, title, body, sourceIds: [] });
   const lesson = {
-    id: 'l', title: 'Caching', objective: 'Choose an eviction policy', estimatedMinutes: 20, preparation: 'ready', completed: false,
+    id: 'l', title: 'Caching', objective: 'Choose an eviction policy', estimatedMinutes: 20, preparation: 'ready', deepenable: [], deepDives: [], completed: false,
     blocks: [
       block('explanation', 'What eviction is', '- Space is bounded\n- Something must leave when it fills'),
       block('worked_example', 'An LRU cache, step by step', 'Insert A, B, C; touch A; insert D: B leaves.'),

@@ -119,14 +119,15 @@ async fn an_unreadable_stored_choice_is_an_error_naming_the_chat_never_the_defau
 
 #[tokio::test]
 async fn forks_tangents_and_continuations_keep_the_chats_choice() {
-    let (_, repo, id) = thread().await;
+    let (pool, repo, id) = thread().await;
+    let branches = branching(&pool);
     repo.set_model_choice(&id, &chosen()).await.unwrap();
 
-    let (fork, _) = repo
+    let (fork, _) = branches
         .fork(&id, Some("m2"), "conv-fork", "Thread · branch")
         .await
         .unwrap();
-    let tangent = repo
+    let tangent = branches
         .create_tangent(CreateTangentRequestDto {
             conversation_id: id.clone(),
             message_id: "m2".into(),
@@ -134,7 +135,8 @@ async fn forks_tangents_and_continuations_keep_the_chats_choice() {
         })
         .await
         .unwrap();
-    repo.create_continuation(&id, "conv-next", "Thread · continued", "Summary", "{}")
+    branches
+        .create_continuation(&id, "conv-next", "Thread · continued", "Summary", "{}")
         .await
         .unwrap();
 

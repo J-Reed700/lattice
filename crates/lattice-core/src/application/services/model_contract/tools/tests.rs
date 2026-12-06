@@ -42,7 +42,7 @@ impl Kind for Colour {
     }
 }
 
-const NAMES: [&str; 9] = [
+const NAMES: [&str; 10] = [
     "query",
     "mode",
     "shape",
@@ -51,6 +51,7 @@ const NAMES: [&str; 9] = [
     "note",
     "second_mode",
     "other_shape",
+    "shapes",
     "extra",
 ];
 
@@ -64,6 +65,7 @@ fn parameters() -> Parameters {
         .optional_text("note", "An extra note.")
         .optional_choice::<Mode>("second_mode", "Another way.")
         .optional_handle::<Shape>("other_shape", "Another shape.")
+        .handles::<Shape>("shapes", "Shapes to compare.")
 }
 
 fn scope() -> Scope {
@@ -112,7 +114,7 @@ fn schema_lists_properties_in_the_order_added() {
     let schema = parameters().schema();
     let properties = schema.as_json()["properties"].as_object().unwrap();
     let names: Vec<&str> = properties.keys().map(String::as_str).collect();
-    assert_eq!(names, NAMES[..8]);
+    assert_eq!(names, NAMES[..9]);
 }
 
 #[test]
@@ -141,14 +143,13 @@ fn text_reads_a_string_and_trims_it() {
 }
 
 #[test]
-fn text_that_is_empty_missing_null_or_not_a_string_is_an_error() {
+fn text_that_is_empty_missing_or_null_is_an_error_asking_for_it() {
     let parameters = parameters();
     let scope = scope();
     for arguments in [
         json!({"query": "   "}),
         json!({}),
         json!({"query": null}),
-        json!({"query": 4}),
         json!([1, 2]),
         json!("query"),
     ] {
@@ -162,19 +163,56 @@ fn text_that_is_empty_missing_null_or_not_a_string_is_an_error() {
 }
 
 #[test]
+fn text_that_is_not_a_string_is_an_error_naming_the_parameter_and_the_value() {
+    let parameters = parameters();
+    let scope = scope();
+    for value in [json!(4), json!(true), json!(["a"]), json!({"q": 1})] {
+        let arguments = json!({"query": value.clone()});
+        let error = parameters
+            .read(&arguments, &scope)
+            .text("query")
+            .unwrap_err();
+        assert!(error.0.contains("`query`"), "{value}: {error:?}");
+        assert!(error.0.contains(&value.to_string()), "{value}: {error:?}");
+        assert!(!error.0.starts_with("Give"), "{value}: {error:?}");
+    }
+}
+
+#[test]
 fn optional_text_is_none_when_empty_or_absent() {
     let parameters = parameters();
     let scope = scope();
     let given = json!({"note": " a note "});
     assert_eq!(
         parameters.read(&given, &scope).optional_text("note"),
-        Some("a note".to_owned())
+        Ok(Some("a note".to_owned()))
     );
-    for arguments in [json!({"note": ""}), json!({}), json!({"note": false})] {
+    for arguments in [
+        json!({"note": ""}),
+        json!({"note": "  "}),
+        json!({}),
+        json!({"note": null}),
+    ] {
         assert_eq!(
             parameters.read(&arguments, &scope).optional_text("note"),
-            None
+            Ok(None),
+            "{arguments}"
         );
+    }
+}
+
+#[test]
+fn optional_text_that_is_not_a_string_is_an_error_not_an_omission() {
+    let parameters = parameters();
+    let scope = scope();
+    for value in [json!(42), json!(false), json!(["a note"])] {
+        let arguments = json!({"note": value.clone()});
+        let error = parameters
+            .read(&arguments, &scope)
+            .optional_text("note")
+            .unwrap_err();
+        assert!(error.0.contains("`note`"), "{value}: {error:?}");
+        assert!(error.0.contains(&value.to_string()), "{value}: {error:?}");
     }
 }
 
@@ -317,6 +355,184 @@ fn an_optional_handle_is_none_when_absent_and_an_error_when_unknown() {
         .is_err());
 }
 
+/// What a handle parameter is given that no name can be.
+fn not_names() -> [Value; 4] {
+    [
+        json!(3),
+        json!(true),
+        json!(["s3"]),
+        json!({"handle": "s3"}),
+    ]
+}
+
+/// Asserts that `error` names the parameter and the value written, and is not the missing-parameter error.
+fn assert_names_what_was_written(error: &ArgumentError, parameter: &str, value: &Value) {
+    assert!(
+        error.0.contains(&format!("`{parameter}`")),
+        "{value}: {error:?}"
+    );
+    assert!(error.0.contains(&value.to_string()), "{value}: {error:?}");
+    assert!(!error.0.starts_with("Give"), "{value}: {error:?}");
+}
+
+#[test]
+fn a_required_handle_given_as_anything_but_a_string_is_an_error_and_not_a_missing_one() {
+    let parameters = parameters();
+    let scope = scope();
+    for value in not_names() {
+        let arguments = json!({"shape": value.clone()});
+        let error = parameters
+            .read(&arguments, &scope)
+            .handle::<Shape>("shape")
+            .unwrap_err();
+        assert_names_what_was_written(&error, "shape", &value);
+    }
+}
+
+#[test]
+fn an_optional_handle_given_as_anything_but_a_string_is_an_error_and_not_an_omission() {
+    let parameters = parameters();
+    let scope = scope();
+    for value in not_names() {
+        let arguments = json!({"other_shape": value.clone()});
+        let error = parameters
+            .read(&arguments, &scope)
+            .optional_handle::<Shape>("other_shape")
+            .unwrap_err();
+        assert_names_what_was_written(&error, "other_shape", &value);
+    }
+}
+
+#[test]
+fn a_blank_handle_is_an_omission() {
+    let parameters = parameters();
+    let scope = scope();
+    for blank in [json!(null), json!(""), json!("  ")] {
+        let arguments = json!({"shape": blank.clone(), "other_shape": blank.clone()});
+        let read = parameters.read(&arguments, &scope);
+        assert!(
+            matches!(read.optional_handle::<Shape>("other_shape"), Ok(None)),
+            "{blank}"
+        );
+        let error = read.handle::<Shape>("shape").unwrap_err();
+        assert!(error.0.starts_with("Give `shape`:"), "{blank}: {error:?}");
+    }
+}
+
+#[test]
+fn a_list_of_handles_is_an_optional_array_of_strings_in_the_schema() {
+    let schema = Parameters::new()
+        .handles::<Shape>("shapes", "The shapes to compare, shown earlier.")
+        .schema();
+    assert_eq!(
+        schema.as_json(),
+        &json!({
+            "type": "object",
+            "properties": {
+                "shapes": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "The shapes to compare, shown earlier."
+                },
+            },
+            "required": [],
+            "additionalProperties": false,
+        })
+    );
+}
+
+#[test]
+fn a_list_of_handles_resolves_each_item_in_the_order_written() {
+    let parameters = parameters();
+    let scope = scope();
+    let arguments = json!({"shapes": ["[s3]", "s1", " [ s3 ] "]});
+    let picked = parameters
+        .read(&arguments, &scope)
+        .handles::<Shape>("shapes")
+        .unwrap();
+    let references: Vec<&str> = picked.iter().map(|p| p.reference.as_str()).collect();
+    assert_eq!(references, ["triangle", "circle", "triangle"]);
+}
+
+#[test]
+fn an_absent_or_empty_list_of_handles_names_nothing() {
+    let parameters = parameters();
+    let scope = scope();
+    for arguments in [json!({}), json!({"shapes": null}), json!({"shapes": []})] {
+        let picked = parameters
+            .read(&arguments, &scope)
+            .handles::<Shape>("shapes")
+            .unwrap();
+        assert!(picked.is_empty(), "{arguments}");
+    }
+}
+
+#[test]
+fn a_list_of_handles_with_an_item_that_is_not_a_string_is_an_error_naming_the_parameter() {
+    let parameters = parameters();
+    let scope = scope();
+    for item in [json!(3), json!(true), json!(["s1"]), json!(null)] {
+        let arguments = json!({"shapes": ["s1", item.clone()]});
+        let error = parameters
+            .read(&arguments, &scope)
+            .handles::<Shape>("shapes")
+            .unwrap_err();
+        assert!(error.0.contains("`shapes`"), "{item}: {error:?}");
+        assert!(error.0.contains(&item.to_string()), "{item}: {error:?}");
+    }
+}
+
+#[test]
+fn a_list_of_handles_with_a_name_nothing_was_shown_under_is_an_error_naming_the_parameter() {
+    let parameters = parameters();
+    let scope = scope();
+    for item in ["[s9]", "s0", "c1", "circle", ""] {
+        let arguments = json!({"shapes": ["s1", item]});
+        let error = parameters
+            .read(&arguments, &scope)
+            .handles::<Shape>("shapes")
+            .unwrap_err();
+        assert!(error.0.contains("`shapes`"), "{item}: {error:?}");
+        assert!(
+            error.0.contains("names nothing shown in this conversation"),
+            "{item}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_list_of_handles_that_is_not_a_list_is_an_error_naming_the_parameter() {
+    let parameters = parameters();
+    let scope = scope();
+    for value in [json!("s1"), json!(3), json!({"s1": true})] {
+        let arguments = json!({"shapes": value.clone()});
+        let error = parameters
+            .read(&arguments, &scope)
+            .handles::<Shape>("shapes")
+            .unwrap_err();
+        assert!(error.0.contains("`shapes`"), "{value}: {error:?}");
+        assert!(error.0.contains(&value.to_string()), "{value}: {error:?}");
+    }
+}
+
+#[test]
+fn a_list_of_handles_the_tool_does_not_declare_as_that_kind_is_an_error() {
+    let parameters = parameters();
+    let scope = scope();
+    let arguments = json!({"shapes": ["s1"], "other": ["c1"]});
+    let read = parameters.read(&arguments, &scope);
+    for error in [
+        read.handles::<Colour>("shapes").unwrap_err(),
+        read.handles::<Shape>("other").unwrap_err(),
+        read.handles::<Shape>("shape").unwrap_err(),
+    ] {
+        assert!(
+            error.0.contains("is not one of this tool's parameters"),
+            "{error:?}"
+        );
+    }
+}
+
 #[test]
 fn quantity_reads_integers_floats_and_strings() {
     let parameters = parameters();
@@ -334,7 +550,7 @@ fn quantity_reads_integers_floats_and_strings() {
             parameters
                 .read(&arguments, &scope)
                 .quantity("count", 3, 1, 10),
-            expected,
+            Ok(expected),
             "{value}"
         );
     }
@@ -358,7 +574,7 @@ fn quantity_clamps_into_its_range() {
             parameters
                 .read(&arguments, &scope)
                 .quantity("count", 3, 2, 10),
-            expected,
+            Ok(expected),
             "{value}"
         );
     }
@@ -380,7 +596,7 @@ fn quantity_defaults_when_not_a_whole_number() {
             parameters
                 .read(&arguments, &scope)
                 .quantity("count", 3, 1, 10),
-            3
+            Ok(3)
         );
     }
 }
@@ -391,8 +607,8 @@ fn a_default_outside_the_range_is_clamped_too() {
     let scope = scope();
     let arguments = json!({});
     let read = parameters.read(&arguments, &scope);
-    assert_eq!(read.quantity("count", 50, 1, 10), 10);
-    assert_eq!(read.quantity("count", 0, 4, 10), 4);
+    assert_eq!(read.quantity("count", 50, 1, 10), Ok(10));
+    assert_eq!(read.quantity("count", 0, 4, 10), Ok(4));
 }
 
 #[test]
@@ -404,7 +620,7 @@ fn a_reversed_range_does_not_panic() {
         parameters
             .read(&arguments, &scope)
             .quantity("count", 3, 10, 2),
-        7
+        Ok(7)
     );
 }
 
@@ -424,48 +640,86 @@ fn flag_is_true_only_for_true_and_the_string_true() {
         let arguments = json!({"strict": value});
         assert_eq!(
             parameters.read(&arguments, &scope).flag("strict"),
-            expected,
+            Ok(expected),
             "{value}"
         );
     }
     let absent = json!({});
-    assert!(!parameters.read(&absent, &scope).flag("strict"));
+    assert_eq!(parameters.read(&absent, &scope).flag("strict"), Ok(false));
+}
+
+/// What each reader says for a name the tool does not declare, whether the
+/// model wrote it or not.
+fn refusals_of_an_undeclared(read: &Arguments<'_>) -> Vec<(&'static str, ArgumentError)> {
+    vec![
+        ("text", read.text("extra").unwrap_err()),
+        ("optional_text", read.optional_text("extra").unwrap_err()),
+        ("choice", read.choice::<Mode>("extra").unwrap_err()),
+        (
+            "optional_choice",
+            read.optional_choice::<Mode>("extra").unwrap_err(),
+        ),
+        ("handle", read.handle::<Shape>("extra").unwrap_err()),
+        (
+            "optional_handle",
+            read.optional_handle::<Shape>("extra").unwrap_err(),
+        ),
+        ("handles", read.handles::<Shape>("extra").unwrap_err()),
+        ("quantity", read.quantity("extra", 3, 1, 10).unwrap_err()),
+        ("flag", read.flag("extra").unwrap_err()),
+    ]
 }
 
 #[test]
-fn undeclared_parameters_read_as_absent() {
+fn a_name_the_tool_does_not_declare_is_an_error_for_every_reader() {
     let parameters = parameters();
     let scope = scope();
-    let arguments = json!({"extra": "x", "other": 4, "flag": true});
-    let read = parameters.read(&arguments, &scope);
-    assert!(read
-        .text("extra")
-        .unwrap_err()
-        .0
-        .contains("not one of this tool's parameters"));
-    assert_eq!(read.optional_text("extra"), None);
-    assert!(read.choice::<Mode>("extra").is_err());
-    assert_eq!(read.optional_choice::<Mode>("extra"), Ok(None));
-    assert!(read.handle::<Shape>("extra").is_err());
-    assert!(matches!(read.optional_handle::<Shape>("extra"), Ok(None)));
-    assert_eq!(read.quantity("other", 3, 1, 10), 3);
-    assert!(!read.flag("flag"));
+    for arguments in [json!({"extra": "x"}), json!({})] {
+        let read = parameters.read(&arguments, &scope);
+        for (reader, error) in refusals_of_an_undeclared(&read) {
+            assert_eq!(
+                error,
+                undeclared("extra"),
+                "{reader} on {arguments}: {error:?}"
+            );
+        }
+    }
 }
 
 #[test]
-fn a_parameter_read_as_another_kind_reads_as_absent() {
+fn a_parameter_read_as_another_kind_is_an_error_for_every_reader() {
     let parameters = parameters();
     let scope = scope();
     let arguments =
         json!({"query": "x", "count": 4, "strict": true, "shape": "s1", "mode": "quick"});
     let read = parameters.read(&arguments, &scope);
-    assert!(read.text("count").is_err());
-    assert_eq!(read.optional_text("shape"), None);
-    assert!(read.choice::<Mode>("query").is_err());
-    assert!(read.handle::<Shape>("query").is_err());
-    assert!(read.handle::<Colour>("shape").is_err());
-    assert_eq!(read.quantity("query", 3, 1, 10), 3);
-    assert!(!read.flag("count"));
+    let refused = [
+        ("text", read.text("count").unwrap_err()),
+        ("optional_text", read.optional_text("shape").unwrap_err()),
+        ("choice", read.choice::<Mode>("query").unwrap_err()),
+        (
+            "optional_choice",
+            read.optional_choice::<Mode>("query").unwrap_err(),
+        ),
+        ("handle", read.handle::<Shape>("query").unwrap_err()),
+        (
+            "another handle",
+            read.handle::<Colour>("shape").unwrap_err(),
+        ),
+        (
+            "optional_handle",
+            read.optional_handle::<Colour>("shape").unwrap_err(),
+        ),
+        ("handles", read.handles::<Shape>("shape").unwrap_err()),
+        ("quantity", read.quantity("query", 3, 1, 10).unwrap_err()),
+        ("flag", read.flag("count").unwrap_err()),
+    ];
+    for (reader, error) in refused {
+        assert!(
+            error.0.contains("is not one of this tool's parameters"),
+            "{reader}: {error:?}"
+        );
+    }
 }
 
 fn arbitrary_json() -> impl Strategy<Value = Value> {
@@ -499,7 +753,7 @@ fn arbitrary_json() -> impl Strategy<Value = Value> {
 
 fn arguments_object() -> impl Strategy<Value = Value> {
     let names = prop::sample::select(NAMES.to_vec());
-    prop::collection::btree_map(names, arbitrary_json(), 0..9).prop_map(|map| {
+    prop::collection::btree_map(names, arbitrary_json(), 0..10).prop_map(|map| {
         Value::Object(
             map.into_iter()
                 .map(|(name, value)| (name.to_owned(), value))
@@ -517,11 +771,13 @@ fn read_everything(arguments: &Value) {
         let _ = read.optional_text(name);
         let _ = read.choice::<Mode>(name);
         let _ = read.optional_choice::<Mode>(name);
+        let _ = read.handles::<Shape>(name);
         let _ = read.handle::<Shape>(name);
         let _ = read.handle::<Colour>(name);
         let _ = read.optional_handle::<Shape>(name);
-        let count = read.quantity(name, 3, 2, 10);
-        assert!((2..=10).contains(&count));
+        if let Ok(count) = read.quantity(name, 3, 2, 10) {
+            assert!((2..=10).contains(&count));
+        }
         let _ = read.flag(name);
     }
 }

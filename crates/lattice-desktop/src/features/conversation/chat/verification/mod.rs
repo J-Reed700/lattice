@@ -517,7 +517,7 @@ pub(super) mod test_support {
             source.chunk_id = format!("passage-{index}");
             source.citation_id = None;
         }
-        name_sources(&names, &mut named);
+        name_sources(&names, &mut named).unwrap();
         ReplyText::read(&names, markers(None), text)
     }
 

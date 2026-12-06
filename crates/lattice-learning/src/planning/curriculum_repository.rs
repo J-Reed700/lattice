@@ -22,6 +22,7 @@ use lattice_core::shared::persistence::{Database, WriteTx};
 #[cfg(test)]
 use lattice_core::shared::runtime::jobs::JobStore;
 use sqlx::Row;
+use std::collections::HashMap;
 
 #[path = "generation_recovery.rs"]
 mod generation_recovery;
@@ -35,11 +36,13 @@ mod preparation;
 mod prioritize;
 mod programs;
 mod reset;
+mod started_work;
 pub use jobs::CancelPreflight;
 pub(crate) use prioritize::lesson_rank_in;
 pub use programs::ProgramVerifierAudit;
 
 use diagnostics::decode_diagnostic_row;
+use started_work::StartedWork;
 
 #[cfg(test)]
 #[path = "generation_context_tests.rs"]
@@ -143,6 +146,7 @@ impl LearningCurriculumRepository {
             .await?
             .ok_or_else(|| AppError::NotFound("Learning program not found".into()))?;
         let current: Option<String> = p.get("current_lesson_id");
+        let started = StartedWork::of(conn, program_id).await?;
         let mut modules = Vec::new();
         let module_rows =
             sqlx::query("SELECT * FROM learning_modules WHERE program_id=? ORDER BY ordinal")
@@ -170,8 +174,7 @@ impl LearningCurriculumRepository {
             for l in sqlx::query("SELECT * FROM learning_lessons WHERE program_id=? AND module_id=? ORDER BY ordinal")
                 .bind(program_id).bind(&module_id).fetch_all(&mut **conn).await? {
                 let lesson_id: String = l.get("id");
-                let assessment_started =
-                    lesson_activity_started(conn, program_id, &module_id, &lesson_id).await?;
+                let assessment_started = started.covers(&module_id, &lesson_id);
                 let completed = l.get::<i64, _>("completed") != 0;
                 let preparation: String = l.get("preparation");
                 lessons.push(LearningCurriculumLesson {
@@ -292,42 +295,58 @@ impl LearningCurriculumRepository {
         Ok(())
     }
 
-    async fn accepted_tx(
-        &self,
-        tx: &mut sqlx::SqliteConnection,
-        program_id: &str,
-    ) -> Result<(String, LearningCurriculumRevision)> {
-        let row = sqlx::query("SELECT id,snapshot_json FROM learning_curriculum_revisions WHERE program_id=? AND status='accepted'")
-            .bind(program_id).fetch_optional(&mut *tx).await?
+    /// The program's accepted revision as it stands now: its stored snapshot
+    /// brought up to the learner's progress, with what its row keeps beside it.
+    async fn accepted_on(conn: &mut sqlx::SqliteConnection, program_id: &str) -> Result<Accepted> {
+        let row = sqlx::query("SELECT id,snapshot_json,required_lesson_count,resume_lesson_id FROM learning_curriculum_revisions WHERE program_id=? AND status='accepted'")
+            .bind(program_id).fetch_optional(&mut *conn).await?
             .ok_or_else(|| AppError::NotFound("Accepted curriculum not found".into()))?;
-        let mut snapshot: LearningCurriculumRevision = decode(row.get("snapshot_json"))?;
+        let mut revision: LearningCurriculumRevision = decode(row.get("snapshot_json"))?;
+        Self::bring_up_to_progress(conn, program_id, &mut revision).await?;
+        Ok(Accepted {
+            id: row.get("id"),
+            revision,
+            required_lesson_count: row.get::<i64, _>("required_lesson_count") as usize,
+            resume_lesson_id: row.get("resume_lesson_id"),
+        })
+    }
+
+    /// Brings an accepted snapshot's lessons up to what the learner has done
+    /// since it was published: lessons completed, and lessons whose practice or
+    /// assessment began. The program's lessons and started work are each read
+    /// once, however many lessons the snapshot has.
+    async fn bring_up_to_progress(
+        conn: &mut sqlx::SqliteConnection,
+        program_id: &str,
+        snapshot: &mut LearningCurriculumRevision,
+    ) -> Result<()> {
+        let rows: HashMap<String, (bool, String)> = sqlx::query_as::<_, (String, i64, String)>(
+            "SELECT id, completed, module_id FROM learning_lessons WHERE program_id=?",
+        )
+        .bind(program_id)
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .map(|(id, completed, module_id)| (id, (completed != 0, module_id)))
+        .collect();
+        let started = StartedWork::of(&mut *conn, program_id).await?;
         for lesson in snapshot
             .modules
             .iter_mut()
             .flat_map(|m| m.lessons.iter_mut())
         {
-            let row =
-                sqlx::query("SELECT completed FROM learning_lessons WHERE id=? AND program_id=?")
-                    .bind(&lesson.id)
-                    .bind(program_id)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-            if let Some(row) = row {
-                if row.get::<i64, _>("completed") != 0 {
-                    lesson.state = LearningCurriculumLessonState::Completed;
-                }
+            let (completed, module_id) = rows.get(&lesson.id).ok_or_else(|| {
+                AppError::Database(format!(
+                    "Accepted curriculum lesson {} has no lesson row",
+                    lesson.id
+                ))
+            })?;
+            if *completed {
+                lesson.state = LearningCurriculumLessonState::Completed;
             }
-            let module_id: String = sqlx::query_scalar(
-                "SELECT module_id FROM learning_lessons WHERE id=? AND program_id=?",
-            )
-            .bind(&lesson.id)
-            .bind(program_id)
-            .fetch_one(&mut *tx)
-            .await?;
-            lesson.assessment_started |=
-                lesson_activity_started(&mut *tx, program_id, &module_id, &lesson.id).await?;
+            lesson.assessment_started |= started.covers(module_id, &lesson.id);
         }
-        Ok((row.get("id"), snapshot))
+        Ok(())
     }
 
     pub async fn plan(&self, program_id: &str) -> Result<LearningPlanDto> {
@@ -354,12 +373,11 @@ impl LearningCurriculumRepository {
                 .bind(program_id)
                 .fetch_one(&mut *conn)
                 .await?;
-        let accepted_row = sqlx::query("SELECT snapshot_json,required_lesson_count,resume_lesson_id FROM learning_curriculum_revisions WHERE program_id=? AND status='accepted'")
-            .bind(program_id).fetch_one(&mut *conn).await?;
-        let accepted: LearningCurriculumRevision = decode(accepted_row.get("snapshot_json"))?;
+        let accepted = Self::accepted_on(&mut *conn, program_id).await?;
+        let protected_lesson_ids = curriculum::protected_lesson_ids(&accepted.revision);
         let draft_row = sqlx::query("SELECT snapshot_json,required_lesson_count,resume_lesson_id,id FROM learning_curriculum_revisions WHERE program_id=? AND status='draft' ORDER BY created_at DESC LIMIT 1")
             .bind(program_id).fetch_optional(&mut *conn).await?;
-        let (draft, changes, before, after, resume) = if let Some(row) = draft_row {
+        let (draft, changes, after, resume) = if let Some(row) = draft_row {
             let revision: LearningCurriculumRevision = decode(row.get("snapshot_json"))?;
             let change_rows = sqlx::query("SELECT operation,lesson_id,before_json,after_json,explanation FROM learning_curriculum_changes WHERE revision_id=? ORDER BY ordinal")
                 .bind(row.get::<String,_>("id")).fetch_all(&mut *conn).await?;
@@ -403,7 +421,6 @@ impl LearningCurriculumRepository {
             (
                 Some(revision),
                 changes,
-                accepted_row.get::<i64, _>("required_lesson_count") as usize,
                 row.get::<i64, _>("required_lesson_count") as usize,
                 row.get("resume_lesson_id"),
             )
@@ -411,9 +428,8 @@ impl LearningCurriculumRepository {
             (
                 None,
                 vec![],
-                accepted_row.get::<i64, _>("required_lesson_count") as usize,
-                accepted_row.get::<i64, _>("required_lesson_count") as usize,
-                accepted_row.get("resume_lesson_id"),
+                accepted.required_lesson_count,
+                accepted.resume_lesson_id,
             )
         };
         let jobs = Self::jobs_on(&mut *conn, program_id).await?;
@@ -423,10 +439,11 @@ impl LearningCurriculumRepository {
         Ok(LearningPlanDto {
             program_id: program_id.into(),
             program_revision,
-            accepted_revision: Some(accepted),
+            accepted_revision: Some(accepted.revision),
             draft_revision: draft,
+            protected_lesson_ids,
             preview_changes: changes,
-            required_lesson_count_before: before,
+            required_lesson_count_before: accepted.required_lesson_count,
             required_lesson_count_after: after,
             resume_lesson_id: resume,
             jobs,
@@ -465,7 +482,11 @@ impl LearningCurriculumRepository {
                 "Program changed; reload and retry.".into(),
             ));
         }
-        let (accepted_id, base) = self.accepted_tx(&mut tx, &request.program_id).await?;
+        let Accepted {
+            id: accepted_id,
+            revision: base,
+            ..
+        } = Self::accepted_on(&mut tx, &request.program_id).await?;
         let mut result = curriculum::apply_curriculum_revision(
             &base,
             None,
@@ -690,6 +711,18 @@ fn state_name(state: LearningCurriculumLessonState) -> &'static str {
     }
 }
 
+/// A program's accepted revision as it stands now, and what its row keeps
+/// beside it.
+struct Accepted {
+    /// The id of the row the revision is stored in.
+    id: String,
+    /// The stored snapshot brought up to the learner's progress since it was
+    /// published, so its lessons say what the protection rule reads.
+    revision: LearningCurriculumRevision,
+    required_lesson_count: usize,
+    resume_lesson_id: Option<String>,
+}
+
 /// Learning's facts about a lesson job, kept beside the runtime's row.
 #[derive(Clone)]
 struct JobScope {
@@ -698,34 +731,9 @@ struct JobScope {
     content_revision: Option<i64>,
 }
 
-async fn lesson_activity_started(
-    conn: &mut sqlx::SqliteConnection,
-    program_id: &str,
-    module_id: &str,
-    lesson_id: &str,
-) -> Result<bool> {
-    let practice: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM learning_practice_sessions WHERE program_id=? AND lesson_id=?",
-    )
-    .bind(program_id)
-    .bind(lesson_id)
-    .fetch_one(&mut *conn)
-    .await?;
-    let forms: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM learning_assessment_form_item_outcomes fio \
-         JOIN learning_assessment_forms f ON f.id=fio.form_id \
-         JOIN learning_outcome_definitions o ON o.id=fio.outcome_id \
-         WHERE f.program_id=? AND (o.lesson_id=? OR (o.lesson_id IS NULL AND o.module_id=?))",
-    )
-    .bind(program_id)
-    .bind(lesson_id)
-    .bind(module_id)
-    .fetch_one(&mut *conn)
-    .await?;
-    Ok(practice > 0 || forms > 0)
-}
-
 #[cfg(test)]
 mod corrections_tests;
+#[cfg(test)]
+mod plan_tests;
 #[cfg(test)]
 mod tests;

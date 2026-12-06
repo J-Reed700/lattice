@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 
 import { BookOpen, ExternalLink, GitBranch } from 'lucide-react';
 
-import { useLearningTangents } from '@/features/learning/tangents/useLearningTangents';
+import { useAllTangents } from '@/features/learning/tangents/useLearningTangents';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type { LearningTangentDto } from '@/lib/bindings';
 import type { StudyDestination } from '@/lib/studyActivity';
@@ -16,7 +16,7 @@ export function CourseTangentsSection({ onOpenDestination }: CourseTangentsSecti
   const navigate = useAppNavigate();
   const setSelectedSpace = useOptionalConversationsStore((state) => state.setSelectedSpace);
   const selectConversation = useOptionalConversationsStore((state) => state.selectConversation);
-  const tangentsQuery = useLearningTangents();
+  const tangentsQuery = useAllTangents();
   const tangents = useMemo(() => tangentsQuery.data ?? [], [tangentsQuery.data]);
 
   const courseGroups = useMemo(() => {

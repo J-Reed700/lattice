@@ -105,6 +105,7 @@ pub(crate) use rounds::Rounds;
 mod section_checkpoints;
 mod sections;
 mod unverified_policy;
+pub(crate) mod verified_text;
 pub(crate) use unverified_policy::{UnverifiedClaim, UnverifiedPolicy};
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

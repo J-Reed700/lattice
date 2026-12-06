@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 use super::*;
 use crate::lessons::teaching::standing::Standing;
-use crate::review_findings::{FindingSite, Held, ReviewFinding};
+use crate::review_findings::{FindingSite, Held, ReviewFinding, Shortcoming};
 use crate::teaching_review::{Judged, Reported};
 
 fn lesson(count: usize) -> Value {
@@ -23,6 +23,7 @@ fn recheck(before: &Value, after: &Value) -> Round {
         passage: None,
         passage_id: None,
         continues: None,
+        shortcoming: Shortcoming::Flaw,
     };
     let judged = Judged {
         verdicts: Vec::new(),

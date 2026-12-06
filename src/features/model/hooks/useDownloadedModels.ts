@@ -4,10 +4,12 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/r
 import { type UnlistenFn } from '@tauri-apps/api/event';
 
 import { useApi } from '@/contexts/ApiContext';
+import { LEARNING_COURSE_INDEX_ROOT } from '@/features/learning/api/learningQueryKeys';
 import { DOWNLOADS_QUERY_KEY } from '@/features/model/hooks/useDownloads';
 import { LOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useLoadedModels';
 import { SETTINGS_QUERY_KEY } from '@/features/settings/hooks/useSettingsQuery';
 import { VaultAPI, type ApiClient } from '@/lib/api';
+import { ACTIVE_MODELS_QUERY_KEY } from '@/lib/queryClient';
 import { toast } from '@/stores/toastStore';
 import type { ApiResult } from '@/types';
 import type { DownloadedModel } from '@/types/downloadedModels';
@@ -15,8 +17,6 @@ import { TauriEventNames, EventSchemas, listenValidated } from '@/types/events';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
 export const DOWNLOADED_MODELS_QUERY_KEY = ['downloaded-models'] as const;
-const ACTIVE_MODELS_ROOT_KEY = ['active-models'] as const;
-const COURSE_INDEX_ROOT_KEY = ['learning', 'course-index'] as const;
 
 async function loadDownloadedModels(api: ApiClient = VaultAPI): Promise<DownloadedModel[]> {
   const result = await api.getDownloadedModels();
@@ -60,14 +60,14 @@ export const useDownloadedModels = (options: { refetchOnMount?: 'always' } = {})
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: DOWNLOADED_MODELS_QUERY_KEY }),
       queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY }),
-      queryClient.invalidateQueries({ queryKey: ACTIVE_MODELS_ROOT_KEY }),
+      queryClient.invalidateQueries({ queryKey: ACTIVE_MODELS_QUERY_KEY }),
     ]);
   }, [queryClient]);
 
   const invalidateModelsAndCourseIndex = useCallback(async () => {
     await Promise.all([
       invalidateModels(),
-      queryClient.invalidateQueries({ queryKey: COURSE_INDEX_ROOT_KEY }),
+      queryClient.invalidateQueries({ queryKey: LEARNING_COURSE_INDEX_ROOT }),
     ]);
   }, [invalidateModels, queryClient]);
 

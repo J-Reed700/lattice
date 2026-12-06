@@ -11,41 +11,30 @@ import type {
   LearningLessonDto,
   LearningProgramDto,
 } from '@/lib/bindings';
+import { lesson as lessonFixture, program as programFixture, programSummary } from '@/tests/learningStudioFixtures';
 
 function makeLesson(
   id: string,
   title: string,
   preparation: 'outline' | 'ready' = 'outline',
 ): LearningLessonDto {
-  return {
-    id,
-    title,
-    objective: `Learn ${title}`,
-    estimatedMinutes: 20,
-    preparation,
-    blocks: [],
-    completed: false,
-  } as unknown as LearningLessonDto;
+  return { ...lessonFixture(id, title, preparation === 'ready'), objective: `Learn ${title}`, blocks: [] };
 }
 
 function makeProgram(modules: Array<{ id: string; title: string; lessons: LearningLessonDto[] }>): LearningProgramDto {
   return {
-    summary: {
-      id: 'program-1',
+    ...programFixture('active'),
+    summary: programSummary('active', {
       title: 'Systems Engineering',
       goal: 'Master systems',
-      status: 'active',
       revision: 12,
       moduleCount: modules.length,
       lessonCount: modules.reduce((sum, mod) => sum + mod.lessons.length, 0),
-      completedLessons: 0,
       currentLessonId: modules[0]?.lessons[0]?.id ?? null,
       createdAt: 1,
-    },
+    }),
     priorKnowledge: '',
-    minutesPerSession: 30,
     modelName: 'test-model',
-    outlineReview: null,
     sources: [],
     modules: modules.map((mod) => ({
       ...mod,

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ExternalLink, GitBranch, Trash2, X } from 'lucide-react';
@@ -8,7 +8,7 @@ import { ChatPanel } from '@/features/chat/components/ChatPanel';
 import { TangentConversation } from '@/features/chat/components/tangents/TangentConversation';
 import { TangentExpandButton } from '@/features/chat/components/tangents/TangentDock';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
-import { learningTangentsKey } from '@/features/learning/api/learningQueryKeys';
+import { invalidateLearningTangents } from '@/features/learning/api/learningInvalidation';
 import { CitationVisibilityToggle } from '@/features/reading/components/CitationVisibilityToggle';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type { LearningTangentDto } from '@/lib/bindings';
@@ -48,10 +48,6 @@ export function CourseTangentChat({
   const queryClient = useQueryClient();
   const [mutating, setMutating] = useState(false);
 
-  const refreshTangents = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: learningTangentsKey(tangent.programId) });
-  }, [queryClient, tangent.programId]);
-
   const handleOpenInChat = async () => {
     try {
       setSelectedSpace(tangent.spaceId);
@@ -71,15 +67,7 @@ export function CourseTangentChat({
     try {
       const deleted = await deleteConversation(id);
       if (!deleted) throw new Error(conversationUiStore.getState().error ?? 'Please try again.');
-      void queryClient.invalidateQueries({
-        queryKey: learningTangentsKey(tangent.programId),
-      });
-      void queryClient.invalidateQueries({
-        queryKey: learningTangentsKey(null),
-      });
-      void queryClient.invalidateQueries({
-        queryKey: learningTangentsKey(),
-      });
+      void invalidateLearningTangents(queryClient, tangent.programId);
       toast.success('Tangent deleted');
       onBackToList();
     } catch (error) {
@@ -164,11 +152,7 @@ export function CourseTangentChat({
         </div>
       </div>
 
-      <TangentConversation
-        conversationId={id}
-        inheritedCount={Math.max(1, tangent.contextMessageCount)}
-        onTurnEnd={refreshTangents}
-      >
+      <TangentConversation conversationId={id} inheritedCount={Math.max(1, tangent.contextMessageCount)}>
         <ChatPanel embedded autoFocus starters={STARTER_PROMPTS} startersNote={STARTERS_NOTE} />
       </TangentConversation>
     </div>

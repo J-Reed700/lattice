@@ -1,3 +1,4 @@
+use super::branching_port::BranchRepository;
 use super::ConversationRepository;
 use crate::features::conversation::tangent_dto::{ConversationTangentDto, CreateTangentRequestDto};
 use lattice_core::shared::error::{AppError, Result};
@@ -36,7 +37,7 @@ impl From<ConversationTangentRow> for ConversationTangentDto {
     }
 }
 
-impl ConversationRepository {
+impl BranchRepository {
     pub async fn create_tangent(
         &self,
         request: CreateTangentRequestDto,
@@ -63,7 +64,7 @@ impl ConversationRepository {
             Some(selected_text),
         )
         .await?;
-        let mut read = self.db.begin_read().await?;
+        let mut read = self.repository.db.begin_read().await?;
         let tangent = sqlx::query_as::<_, ConversationTangentRow>(sqlx::AssertSqlSafe(format!(
             "SELECT {TANGENT_COLUMNS} FROM conversations WHERE id = ?"
         )))
@@ -75,7 +76,9 @@ impl ConversationRepository {
         read.commit().await?;
         Ok(tangent)
     }
+}
 
+impl ConversationRepository {
     pub async fn list_tangents(&self, parent_id: &str) -> Result<Vec<ConversationTangentDto>> {
         let mut read = self.db.begin_read().await?;
         let tangents = sqlx::query_as::<_, ConversationTangentRow>(sqlx::AssertSqlSafe(format!(

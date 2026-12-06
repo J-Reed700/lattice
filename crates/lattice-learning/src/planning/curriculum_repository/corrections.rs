@@ -1,5 +1,5 @@
 //! In-place corrections to lesson and module titles, objectives, summaries, and time estimates.
-use super::{lesson_activity_started, LearningCurriculumRepository};
+use super::{LearningCurriculumRepository, StartedWork};
 use crate::{
     curriculum::{self, LearningCurriculumRevision},
     dto::LearningProgramStatus,
@@ -44,8 +44,9 @@ pub(crate) async fn lesson_row(
     let program_id: String = row.get("program_id");
     let module_id: String = row.get("module_id");
     let completed = row.get::<i64, _>("completed") != 0;
-    let activity_started =
-        lesson_activity_started(&mut *connection, &program_id, &module_id, lesson_id).await?;
+    let activity_started = StartedWork::of(&mut *connection, &program_id)
+        .await?
+        .covers(&module_id, lesson_id);
     let estimated_minutes =
         u32::try_from(row.get::<i64, _>("estimated_minutes").max(1)).unwrap_or(u32::MAX);
     Ok(Some(LessonRow {

@@ -1,23 +1,13 @@
-//! What the tutor reads and binds in the database.
+//! What the tutor reads in the database, and the tutor chats it writes.
 
-use super::binding::CourseBinding;
+use super::binding::{CourseBinding, CourseRole};
 use super::cards::DueCard;
 use futures::stream::BoxStream;
 use futures::{StreamExt, TryStreamExt};
+use lattice_core::domain::conversation::Conversation;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::{Database, WriteTx};
 use sqlx::{Row, SqliteConnection};
-
-pub(super) async fn program_status(
-    conn: &mut SqliteConnection,
-    program_id: &str,
-) -> Result<Option<String>> {
-    sqlx::query_scalar("SELECT status FROM learning_programs WHERE id=?")
-        .bind(program_id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(AppError::from)
-}
 
 pub(super) async fn lesson_in_program(
     conn: &mut SqliteConnection,
@@ -33,23 +23,83 @@ pub(super) async fn lesson_in_program(
     Ok(owned.is_some())
 }
 
-/// Binds a conversation to a course; `false` when there is no such chat or it
-/// is a folder's thread.
-pub(super) async fn bind_course(
+/// Writes a new conversation as a tutor chat of a course, and of one of its
+/// lessons when it has one. Needs the caller's write transaction, the one that
+/// checked the course and the lesson. Learning writes the row itself, as a
+/// course's tangent does (`crate::repository::tangents`); the columns and their
+/// values are those the conversation feature writes for a new chat, taken from
+/// the conversation as the domain makes it. A tutor chat has no system prompt:
+/// its course turn supplies the instructions.
+pub(super) async fn insert_tutor_chat(
     tx: &mut WriteTx,
-    conversation_id: &str,
+    chat: &Conversation,
     program_id: &str,
     lesson_id: Option<&str>,
-) -> Result<bool> {
-    let bound = sqlx::query(
-        "UPDATE conversations SET program_id=?, lesson_id=? WHERE id=? AND explorer_root IS NULL",
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO conversations \
+             (id, title, created_at, updated_at, message_count, total_tokens, \
+              program_id, lesson_id) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
+    .bind(chat.id.as_str())
+    .bind(&chat.title)
+    .bind(chat.created_at.to_rfc3339())
+    .bind(chat.updated_at.to_rfc3339())
+    .bind(chat.message_count)
+    .bind(chat.total_tokens)
     .bind(program_id)
     .bind(lesson_id)
-    .bind(conversation_id)
     .execute(&mut **tx)
     .await?;
-    Ok(bound.rows_affected() > 0)
+    Ok(())
+}
+
+/// The stored facts a conversation's course is derived from: whether it is a
+/// side chat, and the course and lesson its tangent registration or its own
+/// columns name.
+#[derive(sqlx::FromRow)]
+struct CourseRow {
+    is_tangent: bool,
+    program_id: Option<String>,
+    lesson_id: Option<String>,
+}
+
+/// The course a conversation is bound to and its role there, as the stored
+/// facts give them. The one place that decides which of the two a conversation
+/// is: a course's tangent is bound by its `learning_tangents` row alone, and
+/// that row wins over the conversation's own `program_id` and `lesson_id`. A
+/// side thread branched from a message of a tutor chat keeps the chat's
+/// `program_id` and `lesson_id` and is a tangent too, as it is listed with the
+/// chat it was branched from and not in the course's Tutor tab. Any other
+/// conversation is a tutor chat when it has a `program_id`.
+pub(super) async fn course_on(
+    conn: &mut SqliteConnection,
+    conversation_id: &str,
+) -> Result<Option<CourseBinding>> {
+    let row = sqlx::query_as::<_, CourseRow>(
+        "SELECT (lt.conversation_id IS NOT NULL OR c.tangent_parent_id IS NOT NULL) AS is_tangent, \
+                COALESCE(lt.program_id, c.program_id) AS program_id, \
+                COALESCE(lt.lesson_id, c.lesson_id) AS lesson_id \
+         FROM conversations c \
+         LEFT JOIN learning_tangents lt ON lt.conversation_id = c.id \
+         WHERE c.id=?",
+    )
+    .bind(conversation_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.and_then(|row| {
+        let role = if row.is_tangent {
+            CourseRole::Tangent
+        } else {
+            CourseRole::Tutor
+        };
+        row.program_id.map(|program_id| CourseBinding {
+            program_id,
+            lesson_id: row.lesson_id,
+            role,
+        })
+    }))
 }
 
 pub(super) async fn conversation_course(
@@ -57,18 +107,9 @@ pub(super) async fn conversation_course(
     conversation_id: &str,
 ) -> Result<Option<CourseBinding>> {
     let mut read = database.begin_read().await?;
-    let row = sqlx::query("SELECT program_id, lesson_id FROM conversations WHERE id=?")
-        .bind(conversation_id)
-        .fetch_optional(&mut *read)
-        .await?;
+    let binding = course_on(&mut read, conversation_id).await?;
     read.commit().await?;
-    Ok(row.and_then(|row| {
-        let program_id: Option<String> = row.get("program_id");
-        program_id.map(|program_id| CourseBinding {
-            program_id,
-            lesson_id: row.get("lesson_id"),
-        })
-    }))
+    Ok(binding)
 }
 
 /// The completed tutor replies of a chat, newest first.

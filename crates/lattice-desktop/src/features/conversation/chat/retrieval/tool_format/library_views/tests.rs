@@ -1,11 +1,16 @@
 use super::*;
-use lattice_core::application::services::tool_handles::ToolHandles;
+use lattice_core::application::services::model_contract::kept::TurnNames;
+use lattice_core::application::services::model_contract::test_support::ClashingWith;
+use lattice_core::application::services::tool_handles::{Document, ToolHandles};
 use serde_json::json;
+use std::sync::Arc;
 
 fn rendered(tool: &str, data: Value) -> (String, ToolHandles) {
-    let handles = ToolHandles::new();
+    let handles = ToolHandles::unstored();
     let arguments = json!({});
-    let text = render(tool, &data, &CallView::new(tool, &arguments, &handles)).unwrap();
+    let text = render(tool, &data, &CallView::new(tool, &arguments, &handles))
+        .unwrap()
+        .unwrap();
     (text, handles)
 }
 
@@ -44,7 +49,7 @@ fn a_listing_names_each_document_and_shows_no_id_or_path() {
 
 #[test]
 fn a_listing_with_more_names_the_point_to_read_on_from() {
-    let handles = ToolHandles::new();
+    let handles = ToolHandles::unstored();
     let arguments = json!({"filter_mode": "recent"});
     let data = json!({
         "documents": [listed("doc-a", "tides.txt")],
@@ -55,6 +60,7 @@ fn a_listing_with_more_names_the_point_to_read_on_from() {
         &data,
         &CallView::new("list_documents", &arguments, &handles),
     )
+    .unwrap()
     .unwrap();
     assert!(
         text.contains("To read on, call read_more with [m1]."),
@@ -88,4 +94,25 @@ fn an_attachment_is_named_for_get_document_and_shows_no_id() {
         "{text}"
     );
     assert!(!text.contains("doc-att"), "{text}");
+}
+
+#[test]
+fn a_listing_fails_when_a_document_cannot_be_named() {
+    let names = Arc::new(TurnNames::unstored());
+    names.name(ClashingWith::<Document>::new()).unwrap();
+    let handles = ToolHandles::in_turn(names, &[]);
+    let arguments = json!({});
+    let data = json!({
+        "documents": [listed("doc-a", "tides.txt")],
+        "total": 1, "limit": 50, "offset": 0, "has_more": false
+    });
+
+    let error = render(
+        "list_documents",
+        &data,
+        &CallView::new("list_documents", &arguments, &handles),
+    )
+    .unwrap_err();
+
+    assert!(error.to_string().contains("handle prefix 'd'"), "{error}");
 }

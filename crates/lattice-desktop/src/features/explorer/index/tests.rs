@@ -1341,8 +1341,9 @@ mod model {
         assert!(turn.has_folder_index());
         let block = turn
             .context_block(4_000, true, Some("where is the retry backoff scheduled?"))
-            .await;
-        let closed_book = turn.context_block(4_000, false, None).await;
+            .await
+            .unwrap();
+        let closed_book = turn.context_block(4_000, false, None).await.unwrap();
         assert!(!closed_book.contains("Passages from the folder"));
         assert!(block.len() <= 4_000, "{}", block.len());
         assert!(block.contains("Passages from the folder"), "{block}");
@@ -1380,7 +1381,10 @@ mod model {
         assert!(search.is_none(), "nothing indexed, nothing to search");
         let turn =
             ExplorerTurn::with_index(Scope::open(&text(&root)).unwrap(), None, search, names());
-        let block = turn.context_block(4_000, true, Some("anything")).await;
+        let block = turn
+            .context_block(4_000, true, Some("anything"))
+            .await
+            .unwrap();
         assert!(!block.contains("Passages from the folder"), "{block}");
         assert!(!block.contains("search_folder"));
         let mut tool_list = Vec::new();

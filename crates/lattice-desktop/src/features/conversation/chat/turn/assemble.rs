@@ -109,7 +109,7 @@ pub(super) fn render_prompt(
     retrieved: Retrieved,
     emit: &ChatEventSink,
     metrics: &mut ConversationFlowTimingMetrics,
-) -> RenderedPrompt {
+) -> Result<RenderedPrompt> {
     let prompt_build_start = Instant::now();
     let CarriedMaterial {
         attachments,
@@ -252,7 +252,7 @@ pub(super) fn render_prompt(
     // list (including the follow-up swap above), then build the prompt from
     // those same numbers. Assigning earlier would let the follow-up path
     // renumber behind the prompt's back.
-    name_sources(&turn.names, &mut retrieval.sources);
+    name_sources(&turn.names, &mut retrieval.sources)?;
     let citations_of = |chunks: &HashSet<String>| -> Vec<u32> {
         retrieval
             .sources
@@ -326,7 +326,7 @@ pub(super) fn render_prompt(
     let enhanced_message = message.render(message.items());
     metrics.prompt_build_ms = elapsed_ms(prompt_build_start);
 
-    RenderedPrompt {
+    Ok(RenderedPrompt {
         enhanced_message,
         message: Some(message),
         sources: retrieval.sources,
@@ -338,7 +338,7 @@ pub(super) fn render_prompt(
         attachment_names,
         attachment_ids,
         pictures,
-    }
+    })
 }
 
 /// Emitted before generation so the UI can show its reading before its

@@ -564,9 +564,12 @@ fn the_change_request_shows_what_the_model_is_told_and_nothing_internal() {
     let input = ChangeInput {
         goal: marks.told("Run the harbour office.".to_owned()),
         prior_knowledge: marks.told("Some time on the water.".to_owned()),
+        course_depth: marks.internal(Some(LearningCourseDepth::DeepDive)),
         request: marks.told("Move the tide terms to the next lesson".to_owned()),
         modules: vec![outline::Module {
             title: marks.told("The harbour basics".to_owned()),
+            summary: marks.told("Tides and mooring fundamentals.".to_owned()),
+            outcomes: vec![marks.told("Read tide tables".to_owned())],
             milestone: None,
             lessons: vec![
                 marks.internal(first.id.clone()),
@@ -581,6 +584,27 @@ fn the_change_request_shows_what_the_model_is_told_and_nothing_internal() {
         ],
     };
     holds::<edit::ChangeEntries>(&input, &marks);
+}
+
+#[test]
+fn the_change_request_sends_the_depth_in_words_and_never_its_serialized_name() {
+    use crate::planning::course_depth::tests::{assert_told_as_guidance, every_depth};
+    for depth in every_depth() {
+        let input = ChangeInput {
+            goal: Told("Run the harbour office.".to_owned()),
+            prior_knowledge: Told("Some time on the water.".to_owned()),
+            course_depth: Internal::of(depth),
+            request: Told("Move the tide terms to the next lesson".to_owned()),
+            modules: vec![],
+            lessons: vec![],
+            others: vec![],
+            plan: vec![],
+        };
+        let mut scope = Scope::for_question();
+        let says = edit::ChangeEntries::says(&input, &mut scope.request()).unwrap();
+        let task: serde_json::Value = serde_json::from_str(&says.task).unwrap();
+        assert_told_as_guidance(&task["courseDepth"], depth);
+    }
 }
 
 fn said_in(request: &lattice_core::application::ports::llm_port::CompletionRequest) -> String {

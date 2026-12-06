@@ -5,6 +5,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { LEARNING_PORTABILITY_ROOT } from '@/features/learning/api/learningQueryKeys';
 import { ExportAllCourses } from '@/features/learning/portability/ExportAllCourses';
 import { resetPortabilityRunStore } from '@/features/learning/portability/portabilityRunStore';
 import { deferred } from '@/tests/deferred';
@@ -57,7 +58,7 @@ describe('Exporting every course', () => {
     expect(failed).toHaveTextContent('Statistics is still being prepared.');
     await user.click(screen.getByRole('button', { name: 'Reveal Field biology in folder' }));
     expect(mocks.showInFolder).toHaveBeenCalledWith('/Volumes/USB/Lattice courses/Field biology.lattice-learning');
-    expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ['learning-portability'] }));
+    expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({ queryKey: LEARNING_PORTABILITY_ROOT }));
   });
 
   it('treats a closed folder dialog as a quiet no-op', async () => {

@@ -41,7 +41,9 @@ impl LearningPracticeRepository {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::NotFound("Lesson not found in this program".into()))?;
-        if lesson.get::<String, _>("preparation") != "ready" {
+        if LearningPreparation::parse(&lesson.get::<String, _>("preparation"))?
+            != LearningPreparation::Ready
+        {
             return Err(invalid(
                 "Prepare this lesson before starting a practice attempt.",
             ));

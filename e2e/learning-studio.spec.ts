@@ -354,7 +354,7 @@ test("Studio text viewers survive repeated lesson and quiz navigation", async ({
 test("Learning Studio guided attempt saves, hints, submits and revises in the lesson", async ({ page }) => {
   await installLearningStudioBackend(page);
   await openProgram(page);
-  const guided = page.getByRole("region", { name: "Program workspace content" }).getByLabel("Guided attempt", { exact: true });
+  const guided = page.getByRole("tabpanel", { name: "Lessons" }).getByLabel("Guided attempt", { exact: true });
   await guided.getByRole("button", { name: "Start guided attempt" }).click();
   const answer = guided.getByRole("textbox", { name: "Your working" });
   await answer.fill("I would compare the same measure over an equal observation period, then note the sample limits.");
@@ -2433,7 +2433,8 @@ async function runExtendedStudioJourney(page: Page, width: number, height: numbe
   await lessonDialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(lessonDialog).toHaveCount(0);
   await expect(plan.getByText("Accepted revision 2", { exact: true })).toBeVisible();
-  await plan.getByRole("button", { name: "Challenge prereq", exact: true }).first().click();
+  await plan.getByRole("button", { name: /^Plan actions for / }).first().click();
+  await page.getByRole("button", { name: "Challenge prereq", exact: true }).click();
   await plan.getByRole("button", { name: "Preview changes", exact: true }).click();
   await expect(plan.getByRole("heading", { name: "Review before accepting" })).toBeVisible();
   await expect(plan.getByText("Challenge the prerequisite for Compare field measurements.", { exact: true })).toBeVisible();

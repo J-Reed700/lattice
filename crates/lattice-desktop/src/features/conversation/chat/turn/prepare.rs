@@ -213,7 +213,7 @@ pub(super) async fn prepare_turn(
             tool_preferences.and_then(|preferences| preferences.explorer_focus.as_ref()),
             Arc::clone(&names),
         )
-        .await;
+        .await?;
 
     let conv_service = container.conversation_service();
 
@@ -403,7 +403,7 @@ pub(super) async fn resume_turn(
             preferences.and_then(|preferences| preferences.explorer_focus.as_ref()),
             Arc::clone(&names),
         )
-        .await;
+        .await?;
     let settings = container.settings().await.unwrap_or_default();
     let prompt_settings = normalize_prompt_settings(settings.llm.prompts.clone());
     let highlight_terms = extract_highlight_terms(

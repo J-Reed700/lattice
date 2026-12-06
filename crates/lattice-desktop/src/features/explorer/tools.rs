@@ -18,6 +18,7 @@ use lattice_core::application::contracts::tools::explorer::{
 };
 use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult};
 use lattice_core::application::ports::ToolDefinition;
+use lattice_core::application::services::tool_handles::{Resume, SourceResult};
 use lattice_core::shared::{AppError, Result};
 use serde_json::Value;
 
@@ -177,14 +178,9 @@ pub async fn execute(
     })
     .await;
     Ok(match outcome {
-        Ok(Ok(Reply {
-            text,
-            read_on: None,
-        })) => FunctionResult::success(Value::String(text)),
-        Ok(Ok(Reply {
-            text,
-            read_on: Some(read_on),
-        })) => FunctionResult::success(serde_json::json!({"text": text, "read_on": read_on})),
+        Ok(Ok(Reply { text, read_on })) => {
+            FunctionResult::success(SourceResult::text(text, read_on).into_data()?)
+        }
         Ok(Err(error)) => FunctionResult::error("explorer_error", describe(&error)),
         Err(error) => {
             FunctionResult::error("explorer_error", format!("The folder tool failed: {error}"))
@@ -217,7 +213,7 @@ pub fn run(
 /// A call's text, and the call that carries on from where it stopped.
 struct Reply {
     text: String,
-    read_on: Option<Value>,
+    read_on: Option<Resume>,
 }
 
 impl From<String> for Reply {
@@ -257,7 +253,10 @@ fn reply(
                 if let (Some(end), Some(object)) = (end_line, next.as_object_mut()) {
                     object.insert("end_line".into(), serde_json::json!(end));
                 }
-                serde_json::json!({"tool": TOOL_READ_FILE, "arguments": next})
+                Resume {
+                    tool: TOOL_READ_FILE.to_owned(),
+                    arguments: next,
+                }
             });
             Ok(Reply { text, read_on })
         }

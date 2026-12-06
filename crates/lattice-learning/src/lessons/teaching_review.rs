@@ -1,10 +1,11 @@
 //! Bind review findings to app-owned passages, not model-transcribed quotations.
 use crate::dto::LearningBlockKind;
+use crate::lessons::generation::depth_layers;
 use crate::lessons::structured_call::{Asking, CallKind, ReasonFirst};
 use crate::lessons::trace::{self, Stage};
 use crate::lessons::writer_excerpts::WriterExcerpts;
 use crate::reference_collection::item_tokens;
-use crate::review_findings::{FindingId, FindingSite, ReviewFinding};
+use crate::review_findings::{FindingId, FindingSite, ReviewFinding, Shortcoming};
 use lattice_core::{
     application::ports::LLMPort,
     application::services::model_contract::{
@@ -30,15 +31,19 @@ pub(crate) use contract::{
 #[cfg(test)]
 pub(super) use contract::{ANSWER_FORM_HEAD, CONCERN_FORM_HEAD};
 
-pub(super) const POLICY: Protocol = protocol!("section-review", 8);
+pub(super) const POLICY: Protocol = protocol!("section-review", 11);
 
 /// The saved answers of the section review, by what it was given.
-const FINDINGS_KEYS: Protocol = protocol!("teaching-review-findings", 8);
+const FINDINGS_KEYS: Protocol = protocol!("teaching-review-findings", 11);
 
 /// What the reviewer works through in prose before its findings are written
 /// to the response schema, where each section's verdict would otherwise be
 /// chosen as it is written.
-const REVIEW_DRAFT_BRIEF: &str = "Inspect the candidate part by part: for a lesson, every section whose inReview is true and every question; for an outline, every module. Solve each exercise and question yourself and check each worked example against its stated premises and result. Record only actual material defects (with their passage id or part, concern, and why) — skip parts that pass cleanly instead of writing confirmations for them. If no material defects exist, state that clearly.";
+const REVIEW_DRAFT_BRIEF: &str = concat!(
+    "Inspect the candidate part by part: for a lesson, every section whose inReview is true and every question; for an outline, every module. Solve each exercise and question yourself, check each worked example against its stated premises and result, and check that each explanation and worked example builds its idea in ",
+    depth_layers!(),
+    ", rather than only summarizing it. Record only actual material defects (with their passage id or part, concern, and why) — skip parts that pass cleanly instead of writing confirmations for them. If no material defects exist, state that clearly."
+);
 
 /// The sentence the prose step is given when open findings are asked about.
 const OPEN_FINDINGS_BRIEF: &str = " For each entry of openFindings, read the part it names as the candidate now has it, whether or not that part is in review. Find the words of that part that still show the defect, or, for something left out, the words it should follow. When no words of the part show it any more, the finding is resolved. An open finding's id is never used for a different defect: report that as a new issue.";
@@ -90,12 +95,22 @@ pub struct Reported {
     /// The open finding the reviewer says this defect is.
     #[serde(default)]
     pub continues: Option<FindingId>,
+    /// What correcting the defect asks of the lesson: a gap when every concern
+    /// it names asks for missing teaching. It decides a new finding's
+    /// shortcoming only: a defect that continues an open reviewer finding is
+    /// raised as that finding was.
+    pub shortcoming: Shortcoming,
 }
 
 impl Reported {
     pub fn finding(self, number: u32) -> ReviewFinding {
-        let mut finding =
-            ReviewFinding::reviewer(number, self.site, self.note).with_summary(self.summary);
+        let shortcoming = self
+            .continues
+            .as_ref()
+            .and_then(FindingId::reviewer)
+            .map_or(self.shortcoming, |(continued, _)| continued);
+        let mut finding = ReviewFinding::reviewer_of(number, shortcoming, self.site, self.note)
+            .with_summary(self.summary);
         finding.passage = self.passage;
         finding
     }
@@ -215,9 +230,9 @@ fn section_kind(candidate: &Value, index: usize) -> Option<LearningBlockKind> {
         .and_then(LearningBlockKind::parse)
 }
 
-/// Whether a lesson's defect in section `index` names a concern its kind
-/// takes; what it names beyond that, or does not name, is traced.
-fn names_a_concern_taken(named: &[LessonConcern], index: usize, candidate: &Value) -> bool {
+/// The concerns a lesson's defect in section `index` names that its kind
+/// takes, each once; what it names beyond that, or does not name, is traced.
+fn concerns_taken(named: &[LessonConcern], index: usize, candidate: &Value) -> Vec<LessonConcern> {
     let site = FindingSite::Section(index).label();
     let kind = section_kind(candidate, index);
     let takes: Vec<LessonConcern> = LessonConcern::ALL
@@ -241,10 +256,10 @@ fn names_a_concern_taken(named: &[LessonConcern], index: usize, candidate: &Valu
             LessonConcern::list(takes.iter().copied())
         ));
     }
-    let mut kept = 0;
+    let mut kept = Vec::new();
     for concern in once {
         if takes.contains(&concern) {
-            kept += 1;
+            kept.push(concern);
         } else {
             messages.push(format!(
                 "{site} is {what}, which takes only {}; {} does not apply to it.",
@@ -261,7 +276,19 @@ fn names_a_concern_taken(named: &[LessonConcern], index: usize, candidate: &Valu
             None,
         );
     }
-    kept > 0
+    kept
+}
+
+/// What correcting a defect that names `concerns` asks of the lesson: a gap only
+/// when every concern is one, so a defect that also names a flaw is corrected
+/// as a flaw.
+fn shortcoming_of(concerns: &[LessonConcern]) -> Shortcoming {
+    let gap = !concerns.is_empty() && concerns.iter().all(|concern| concern.shortcoming().adds());
+    if gap {
+        Shortcoming::Gap
+    } else {
+        Shortcoming::Flaw
+    }
 }
 
 /// What the answer's entries make of the review: the defects they report and
@@ -303,6 +330,7 @@ fn judged(
                     passage: None,
                     passage_id: None,
                     continues: continues.map(|picked| picked.reference),
+                    shortcoming: Shortcoming::Flaw,
                 }
             }
             Entry::Defect {
@@ -328,11 +356,15 @@ fn judged(
                     );
                     continue;
                 }
-                if remit == Remit::Lesson
-                    && !names_a_concern_taken(&concerns, placed.section, candidate)
-                {
-                    continue;
-                }
+                let taken = if remit == Remit::Lesson {
+                    let taken = concerns_taken(&concerns, placed.section, candidate);
+                    if taken.is_empty() {
+                        continue;
+                    }
+                    taken
+                } else {
+                    concerns
+                };
                 Reported {
                     site: Some(site),
                     note: format!("{}: {}", site.note_label(), finding),
@@ -343,6 +375,7 @@ fn judged(
                         .map(|(_, text)| text.clone()),
                     passage_id: Some(placed.id.clone()),
                     continues: continues.map(|picked| picked.reference),
+                    shortcoming: shortcoming_of(&taken),
                 }
             }
         };
@@ -540,6 +573,8 @@ mod concerns;
 #[cfg(test)]
 mod passage_tests;
 mod passages;
+#[cfg(test)]
+mod reported_tests;
 
 #[cfg(test)]
 pub(crate) mod scripted;

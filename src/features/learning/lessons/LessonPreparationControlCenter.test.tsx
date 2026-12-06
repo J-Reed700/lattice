@@ -17,6 +17,7 @@ import type {
   LearningModuleDto,
   LearningProgramDto,
 } from '@/lib/bindings';
+import { lesson as lessonFixture, program as programFixture, programSummary } from '@/tests/learningStudioFixtures';
 
 const api = vi.hoisted(() => ({
   prepareLessons: vi.fn(),
@@ -42,15 +43,7 @@ function makeLesson(
   title: string,
   preparation: 'outline' | 'ready' = 'outline',
 ): LearningLessonDto {
-  return {
-    id,
-    title,
-    objective: `Understand ${title}`,
-    estimatedMinutes: 20,
-    preparation,
-    blocks: [],
-    completed: false,
-  } as unknown as LearningLessonDto;
+  return { ...lessonFixture(id, title, preparation === 'ready'), objective: `Understand ${title}`, blocks: [] };
 }
 
 function makeActivity(overrides: Partial<LearningGenerationActivity> = {}): LearningGenerationActivity {
@@ -104,22 +97,18 @@ function makeJob(overrides: Partial<LearningGenerationJob> = {}): LearningGenera
 }
 
 const program: LearningProgramDto = {
-  summary: {
-    id: 'program-1',
+  ...programFixture('active'),
+  summary: programSummary('active', {
     title: 'Distributed Systems',
     goal: 'Build reliable services',
-    status: 'active',
     revision: 15,
     moduleCount: 2,
     lessonCount: 7,
-    completedLessons: 0,
     currentLessonId: 'l-ready',
     createdAt: 1,
-  },
+  }),
   priorKnowledge: '',
-  minutesPerSession: 30,
   modelName: 'test-model',
-  outlineReview: null,
   sources: [],
   modules: [
     {

@@ -5,6 +5,7 @@ use crate::features::conversation::chat::fetch_memory::{self, Recall};
 use crate::features::conversation::chat::turn_record::TurnStepKind;
 use lattice_core::application::ports::ToolDefinition;
 use lattice_core::application::services::tool_handles::CallView;
+use lattice_core::shared::error::Result;
 use lattice_core::shared::http::host_of;
 use std::collections::HashSet;
 
@@ -88,10 +89,16 @@ pub(super) fn tool_argument_summary(arguments: &serde_json::Value) -> String {
 
 /// What the model is told when it asks for a page this turn already read. It
 /// says where the text is, since "already fetched" alone makes models ask again.
-pub(super) fn recalled_page_notice(url: &str, recall: &Recall, call: &CallView<'_>) -> String {
-    let read_on =
-        |at: usize| call.read_on_line(&call.read_on(&[("offset", serde_json::json!(at))]));
-    match recall {
+pub(super) fn recalled_page_notice(
+    url: &str,
+    recall: &Recall,
+    call: &CallView<'_>,
+) -> Result<String> {
+    let read_on = |at: usize| {
+        call.read_on(&[("offset", serde_json::json!(at))])
+            .map(|name| call.read_on_line(&name))
+    };
+    Ok(match recall {
         Recall::AlreadyWhole { word_count } => format!(
             "Not fetched again: {url} was already read in full this turn ({word_count} words) and its complete text is in your context above. There is nothing more on that page. Answer from it, or choose a different source.",
         ),
@@ -110,7 +117,7 @@ pub(super) fn recalled_page_notice(url: &str, recall: &Recall, call: &CallView<'
             unread: Some(unread),
         } => format!(
             "Part of {url} from character {shown_chars} to the end of the page. The part starting at character {unread} has not been given to you yet: {}\n\n{text}",
-            read_on(*unread)
+            read_on(*unread)?
         ),
         Recall::Remainder {
             text,
@@ -119,22 +126,20 @@ pub(super) fn recalled_page_notice(url: &str, recall: &Recall, call: &CallView<'
             ..
         } => format!(
             "Continuation of {url}: characters {shown_chars} to {next}, as much as this result has room for. The page goes on: {}\n\n{text}",
-            read_on(*next)
+            read_on(*next)?
         ),
         Recall::PastTheEnd {
             offset,
             chars,
             unread,
         } => {
-            let unread = unread.map_or_else(
-                || " Every part of it has been given to you.".to_string(),
-                |unread| {
-                    format!(
-                        " The part starting at character {unread} has not been given to you yet: {}",
-                        read_on(unread)
-                    )
-                },
-            );
+            let unread = match unread {
+                Some(unread) => format!(
+                    " The part starting at character {unread} has not been given to you yet: {}",
+                    read_on(*unread)?
+                ),
+                None => " Every part of it has been given to you.".to_string(),
+            };
             format!(
                 "Nothing at character {offset} of {url}: the page is {chars} characters long, so offsets run from 0 to {}.{unread}",
                 chars.saturating_sub(1)
@@ -143,9 +148,9 @@ pub(super) fn recalled_page_notice(url: &str, recall: &Recall, call: &CallView<'
         // Never answered from memory: the call runs and reads the archive.
         Recall::Reread { offset } => format!(
             "Read {url} again from character {offset}: {}",
-            read_on(*offset)
+            read_on(*offset)?
         ),
-    }
+    })
 }
 
 /// What to show while one tool call runs. Names the host for a fetch so progress
@@ -186,18 +191,44 @@ pub(super) fn tool_activity_label(tool: &str, arguments: &serde_json::Value) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_core::application::services::tool_handles::ToolHandles;
+    use lattice_core::application::services::model_contract::kept::TurnNames;
+    use lattice_core::application::services::model_contract::test_support::ClashingWith;
+    use lattice_core::application::services::tool_handles::{More, ToolHandles};
+    use std::sync::Arc;
+
+    #[test]
+    fn a_notice_fails_when_the_point_to_read_on_from_cannot_be_named() {
+        let names = Arc::new(TurnNames::unstored());
+        names.name(ClashingWith::<More>::new()).unwrap();
+        let handles = ToolHandles::in_turn(names, &[]);
+        let arguments = serde_json::json!({});
+
+        let error = recalled_page_notice(
+            "https://example.test/book",
+            &Recall::Remainder {
+                text: "chapter two".to_string(),
+                shown_chars: 12_000,
+                next: Some(24_000),
+                unread: Some(24_000),
+            },
+            &page_call(&handles, &arguments),
+        )
+        .unwrap_err();
+
+        assert!(error.to_string().contains("handle prefix 'm'"), "{error}");
+    }
 
     /// "Already fetched" alone invites the model to think the text was lost.
     #[test]
     fn a_page_already_read_in_full_is_pointed_back_to_the_context() {
-        let handles = ToolHandles::new();
+        let handles = ToolHandles::unstored();
         let arguments = serde_json::json!({});
         let notice = recalled_page_notice(
             "https://example.test/recap",
             &Recall::AlreadyWhole { word_count: 3521 },
             &page_call(&handles, &arguments),
-        );
+        )
+        .unwrap();
         assert!(notice.contains("https://example.test/recap"), "{notice}");
         assert!(notice.contains("3521 words"), "{notice}");
         assert!(notice.contains("in your context above"), "{notice}");
@@ -209,7 +240,7 @@ mod tests {
 
     #[test]
     fn a_part_of_a_long_page_says_where_the_next_part_starts() {
-        let handles = ToolHandles::new();
+        let handles = ToolHandles::unstored();
         let arguments = serde_json::json!({"url": "https://example.test/book"});
         let notice = recalled_page_notice(
             "https://example.test/book",
@@ -220,7 +251,8 @@ mod tests {
                 unread: Some(24_000),
             },
             &page_call(&handles, &arguments),
-        );
+        )
+        .unwrap();
         assert!(notice.contains("call read_more with [m1]"), "{notice}");
         assert!(!notice.contains("offset"), "{notice}");
         assert!(notice.ends_with("chapter two"), "{notice}");
@@ -233,7 +265,7 @@ mod tests {
 
     #[test]
     fn the_rest_of_a_clipped_page_says_where_the_first_part_is() {
-        let handles = ToolHandles::new();
+        let handles = ToolHandles::unstored();
         let arguments = serde_json::json!({});
         let notice = recalled_page_notice(
             "https://example.test/recap",
@@ -244,7 +276,8 @@ mod tests {
                 unread: None,
             },
             &page_call(&handles, &arguments),
-        );
+        )
+        .unwrap();
         assert!(notice.contains("from character 12000"), "{notice}");
         assert!(notice.contains("whole page"), "{notice}");
         assert!(
@@ -257,7 +290,7 @@ mod tests {
     /// says where that stretch starts, instead of calling the page whole.
     #[test]
     fn a_last_part_with_a_gap_before_it_names_the_gap() {
-        let handles = ToolHandles::new();
+        let handles = ToolHandles::unstored();
         let arguments = serde_json::json!({"url": "https://example.test/recap"});
         let notice = recalled_page_notice(
             "https://example.test/recap",
@@ -268,7 +301,8 @@ mod tests {
                 unread: Some(8_000),
             },
             &page_call(&handles, &arguments),
-        );
+        )
+        .unwrap();
         let resumed = handles
             .read_call("read_more", &serde_json::json!({"handle": "m1"}))
             .unwrap();

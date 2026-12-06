@@ -1,158 +1,16 @@
 //! Guards quiz-bank authoring and quiz draws against lesson claims that are
 //! unverified (`no_source`, `unsupported`, `contradicted`, or still unsettled).
 use super::bank::{lesson_questions_in, CandidateReviewStatus, LessonQuestionScope};
-use crate::content_verification::{LessonVerificationReport, UnverifiedClaim, UnverifiedPolicy};
+use crate::content_verification::verified_text::quotes_alike;
+use crate::content_verification::UnverifiedPolicy;
 use crate::lessons::claim_reviews::repository::load_in;
-use crate::persistence::decode;
+use crate::repository::verified_text::policy_in;
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::WriteTx;
-use lattice_core::shared::text::same_text::{self, overlaps};
-use lattice_core::shared::text::segmentation::{code_fences, sentences};
-use lattice_core::shared::text::{contains_word, WordCase};
+use lattice_core::shared::text::same_text;
+use lattice_core::shared::text::segmentation::sentences;
 use sqlx::{Row, SqliteConnection};
 use std::collections::{HashMap, HashSet};
-
-fn strip_unverified_sentences(body: &str, claims: &[UnverifiedClaim]) -> String {
-    let fences = code_fences(body);
-    if (claims.is_empty() && fences.is_empty()) || body.trim().is_empty() {
-        return body.to_owned();
-    }
-    let sentence_spans = sentences(body);
-    if sentence_spans.is_empty() {
-        if !fences.is_empty() {
-            return String::new();
-        }
-        let covered = claims
-            .iter()
-            .any(|c| c.span.is_some() || quote_matches_sentence(body, &c.quote));
-        return if covered {
-            String::new()
-        } else {
-            body.to_owned()
-        };
-    }
-
-    let mut out = String::new();
-    let mut prev_end: Option<usize> = None;
-    let mut skipped_since_kept = false;
-    for (start, end) in sentence_spans {
-        let Some(text) = body.get(start..end) else {
-            continue;
-        };
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let in_fence = fences
-            .iter()
-            .any(|fence| overlaps((start, end), (fence.whole().start, fence.whole().end)));
-        let blocked = in_fence
-            || claims.iter().any(|claim| {
-                let span = claim
-                    .span
-                    .and_then(|s| valid_claim_span(body, s, &claim.quote));
-                span.is_some_and(|s| overlaps((start, end), s))
-                    || quote_matches_sentence(trimmed, &claim.quote)
-            });
-        if blocked {
-            skipped_since_kept = true;
-            continue;
-        }
-        if let Some(last_end) = prev_end {
-            let fence_between = fences
-                .iter()
-                .any(|fence| overlaps((last_end, start), (fence.whole().start, fence.whole().end)));
-            if skipped_since_kept || fence_between {
-                out.push_str("\n\n\n");
-            } else if let Some(between) = body.get(last_end..start) {
-                out.push_str(between);
-            } else {
-                out.push(' ');
-            }
-        }
-        out.push_str(text);
-        prev_end = Some(end);
-        skipped_since_kept = false;
-    }
-    out
-}
-
-async fn policy_for_lesson_in(
-    connection: &mut SqliteConnection,
-    lesson_id: &str,
-) -> Result<Option<UnverifiedPolicy>> {
-    let ledger = Box::pin(load_in(connection, lesson_id)).await?;
-    if !ledger.claims.is_empty() {
-        return Ok(Some(UnverifiedPolicy::from_ledger(&ledger)));
-    }
-    let report_json: Option<String> = sqlx::query_scalar(
-        "SELECT report_json FROM learning_lesson_verifications WHERE lesson_id=? ORDER BY checked_at DESC LIMIT 1",
-    )
-    .bind(lesson_id)
-    .fetch_optional(&mut *connection)
-    .await?;
-    report_json
-        .as_deref()
-        .map(decode::<LessonVerificationReport>)
-        .transpose()?
-        .map(|report| UnverifiedPolicy::from_report(&report))
-        .map_or(Ok(None), |policy| Ok(Some(policy)))
-}
-
-fn filter_blocks_with_policy(policy: &UnverifiedPolicy, blocks: &[(usize, String)]) -> Vec<String> {
-    let by_block = policy.unverified_block_claims(blocks.len());
-    let counts = policy.block_claim_counts(blocks.len());
-    let filtered: Vec<String> = blocks
-        .iter()
-        .map(|(ordinal, body)| match by_block.get(ordinal) {
-            Some(_)
-                if counts
-                    .get(ordinal)
-                    .copied()
-                    .unwrap_or_default()
-                    .is_ungrounded_dominated() =>
-            {
-                String::new()
-            }
-            Some(claims) => strip_unverified_sentences(body, claims),
-            None => strip_unverified_sentences(body, &[]),
-        })
-        .collect();
-    if filtered.iter().any(|body| !body.trim().is_empty()) {
-        return filtered;
-    }
-    blocks
-        .iter()
-        .map(|(ordinal, body)| match by_block.get(ordinal) {
-            Some(claims) => strip_unverified_sentences(body, claims),
-            None => strip_unverified_sentences(body, &[]),
-        })
-        .collect()
-}
-
-/// Filters `learning_blocks` bodies for `lesson_id`, removing every sentence
-/// whose verification claim is `no_source`/unverified or unsettled.
-pub(super) async fn verified_block_bodies_in(
-    connection: &mut SqliteConnection,
-    lesson_id: &str,
-    blocks: &[(usize, String)],
-) -> Result<Vec<String>> {
-    Box::pin(verified_block_bodies_inner(connection, lesson_id, blocks)).await
-}
-
-async fn verified_block_bodies_inner(
-    connection: &mut SqliteConnection,
-    lesson_id: &str,
-    blocks: &[(usize, String)],
-) -> Result<Vec<String>> {
-    if let Some(policy) = policy_for_lesson_in(connection, lesson_id).await? {
-        return Ok(filter_blocks_with_policy(&policy, blocks));
-    }
-    Ok(blocks
-        .iter()
-        .map(|(_, body)| strip_unverified_sentences(body, &[]))
-        .collect())
-}
 
 /// Candidate IDs in `program_id` that depend on unverified/`no_source` claims:
 /// - lesson seed questions whose unit (`blocks.len() + question_ordinal`) holds
@@ -191,9 +49,7 @@ async fn unverified_candidates_inner(
 
     for lesson_id in lesson_ids {
         let block_count = block_counts.get(&lesson_id).copied().unwrap_or(0);
-        let Some(policy) = policy_for_lesson_in(connection, &lesson_id).await? else {
-            continue;
-        };
+        let policy = policy_in(connection, &lesson_id).await?;
         for index in policy.unverified_question_indices(block_count) {
             unverified_questions.insert((lesson_id.clone(), index));
         }
@@ -272,40 +128,10 @@ async fn unverified_candidates_inner(
     Ok(held_back)
 }
 
-fn valid_claim_span(body: &str, span: (usize, usize), quote: &str) -> Option<(usize, usize)> {
-    let (cs, ce) = span;
-    if cs >= ce || ce > body.len() || !body.is_char_boundary(cs) || !body.is_char_boundary(ce) {
-        return None;
-    }
-    let slice = body.get(cs..ce)?;
-    quote_matches_sentence(slice, quote).then_some(span)
-}
-
-fn quote_matches_folded(text: &str, quote: &str, allow_short_word: bool) -> bool {
-    let text = text.trim();
-    let quote = quote.trim();
-    if text.is_empty() || quote.is_empty() {
-        return false;
-    }
-    let folded_text = same_text::fold(text);
-    let folded_quote = same_text::fold(quote);
-    if folded_text.is_empty() || folded_quote.is_empty() {
-        return false;
-    }
-    folded_text == folded_quote
-        || (quote.chars().count() >= same_text::MIN_QUOTE_CHARS
-            && same_text::find(text, quote).is_some())
-        || (text.chars().count() >= same_text::MIN_QUOTE_CHARS
-            && same_text::find(quote, text).is_some())
-        || (allow_short_word && contains_word(&folded_text, &folded_quote, WordCase::Sensitive))
-}
-
-fn quote_matches_sentence(text: &str, quote: &str) -> bool {
-    quote_matches_folded(text, quote, true)
-}
-
+/// Whether a bank item quoting `source_quote` rests on the unverified quote
+/// `unverified_quote`.
 fn quote_taints_bank_item(source_quote: &str, unverified_quote: &str) -> bool {
-    quote_matches_folded(source_quote, unverified_quote, false)
+    quotes_alike(source_quote, unverified_quote)
 }
 
 /// Syncs `review_status` (`disputed` <-> `agreed`) on a lesson's own seeded

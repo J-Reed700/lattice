@@ -1,24 +1,23 @@
 //! Program outlines: drafting one from the goal and its references, and
 //! decoding a drafted outline into modules and lessons.
 
-use super::{
-    invalid, optional_citation, parse_json, validate_outline_request, validate_text,
-    OUTLINE_OUTPUT_RESERVE,
-};
+use super::{invalid, optional_citation, parse_json, validate_outline_request, validate_text};
 use crate::dto::{
     GenerateLearningProgramRequestDto, LearningCourseDepth, LearningLessonDto, LearningModuleDto,
     LearningPreparation, LearningSourceDto,
 };
 use crate::lessons::structured_call::{Asking, CallKind, ReasonFirst};
 use crate::model_call;
+use crate::planning::course_depth::DepthPolicy;
 use lattice_core::application::ports::LLMPort;
-use lattice_core::application::services::model_contract::ask::{self, ask, Answered, Settled};
+use lattice_core::application::services::model_contract::ask::{self, ask, Settled};
 use lattice_core::application::services::model_contract::shown::Scope;
 use lattice_core::shared::error::{AppError, ErrorClass, Result};
 use lattice_core::shared::text::same_text::fold;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
+use std::ops::RangeInclusive;
 
 mod describe;
 #[cfg(test)]
@@ -91,14 +90,8 @@ pub(crate) async fn draft_outline<T>(
     subtopics: &[String],
     progress: &crate::outline_progress::OutlineProgress,
     accept: impl Fn(&str) -> Result<T> + Send + Sync,
-) -> Result<(T, serde_json::Value, usize)> {
+) -> Result<T> {
     validate_outline_request(request)?;
-    let (_, max_modules, _, max_lessons) = LearningCourseDepth::bounds(request.course_depth);
-    let output_tokens = if request.course_depth.is_some() {
-        max_modules * max_lessons * 240 + 1600
-    } else {
-        OUTLINE_OUTPUT_RESERVE
-    };
     let references = crate::reference_collection::ReferenceCollection::lexical(sources)?;
     let queries: Vec<String> = if subtopics.is_empty() {
         vec![request.goal.clone()]
@@ -107,16 +100,9 @@ pub(crate) async fn draft_outline<T>(
     };
     let supplied = crate::outline_evidence::select(llm, &references, &queries).await?;
     let catalog = references.catalog(llm);
-    let input = describe::Describe::of(
-        llm,
-        request,
-        !sources.is_empty(),
-        &supplied,
-        &catalog,
-        output_tokens,
-    );
+    let input = describe::Describe::of(llm, request, !sources.is_empty(), &supplied, &catalog);
     progress.stage(crate::outline_progress::OutlineStage::Drafting);
-    let call = model_call::answer_options();
+    let call = model_call::authoring_options();
     let settled = ask::<OutlineDescription>(
         llm,
         &Asking {
@@ -132,7 +118,7 @@ pub(crate) async fn draft_outline<T>(
         &call,
     )
     .await
-    .map_err(|error| description_too_long(llm, error))?;
+    .map_err(|error| description_too_long(llm, request.course_depth, error))?;
     let outline = match settled {
         Settled::Answered(outline) => outline,
         Settled::Unanswered(why) => return Err(ask::failed(&why)),
@@ -142,28 +128,18 @@ pub(crate) async fn draft_outline<T>(
     for (module, builds) in modules.iter_mut().zip(prerequisites) {
         module.prerequisite_indices = builds;
     }
-    let accepted = accept(&json!({"modules": modules}).to_string())?;
-    let context = shown_context(llm, &input, &call)?;
-    Ok((accepted, context, output_tokens))
+    accept(&json!({"modules": modules}).to_string())
 }
 
-/// The task of the outline request as the model saw it, with the reference material that fit.
-fn shown_context(
+/// A window refusal on a model whose window meets the minimum of an outline
+/// of `depth` is the learner's text being too long, not the window being too
+/// small.
+fn description_too_long(
     llm: &dyn LLMPort,
-    input: &describe::Describe,
-    call: &lattice_core::application::services::grounded_generation::CallOptions,
-) -> Result<serde_json::Value> {
-    let room = ask::room::<OutlineDescription>(llm, &input.within_room(0), call)?;
-    let held = input.within_room(room);
-    let mut scope = Scope::for_question();
-    let says = OutlineDescription::says(&held, &mut scope.request())?;
-    serde_json::from_str(&says.task).map_err(|error| AppError::InternalError(error.to_string()))
-}
-
-/// A window refusal on a model whose window meets the outline's own minimum
-/// is the learner's text being too long, not the window being too small.
-fn description_too_long(llm: &dyn LLMPort, error: AppError) -> AppError {
-    let window_needed = crate::model_requirements::outline()
+    depth: Option<LearningCourseDepth>,
+    error: AppError,
+) -> AppError {
+    let window_needed = crate::model_requirements::outline(depth)
         .min_context_tokens
         .unwrap_or(0);
     if llm.max_context_tokens() < window_needed {
@@ -211,22 +187,54 @@ impl Titles {
     }
 }
 
-/// The rules one module of an outline keeps, whoever wrote it, with the lesson count it is asked to have.
+/// The rules one module of an outline keeps, whoever wrote it, and the lesson
+/// count its course's depth asks of it.
 pub(crate) fn module_rules(
     number: usize,
     module: &GeneratedModule,
-    depth: Option<LearningCourseDepth>,
+    policy: &DepthPolicy,
     titles: &mut Titles,
 ) -> Result<()> {
-    let (_, _, min_lessons, max_lessons) = LearningCourseDepth::bounds(depth);
-    module_checks(number, module, Some(min_lessons..=max_lessons), titles)
+    module_checks(number, module, titles)?;
+    lesson_count(number, module, &policy.lessons_per_module())
 }
 
-/// The rules of [`module_rules`], holding the module to a lesson count only when `lessons` is given.
-pub(super) fn module_checks(
+/// Refuses an outline of `count` modules when its course asks for a count
+/// within `asked`.
+fn module_count(asked: &RangeInclusive<usize>, count: usize) -> Result<()> {
+    if asked.contains(&count) {
+        return Ok(());
+    }
+    Err(invalid(format!(
+        "The outline needs {} to {} modules; this answer has {count}.",
+        asked.start(),
+        asked.end()
+    )))
+}
+
+/// Refuses module `number` when it has a count of lessons outside `asked`.
+fn lesson_count(
     number: usize,
     module: &GeneratedModule,
-    lessons: Option<std::ops::RangeInclusive<usize>>,
+    asked: &RangeInclusive<usize>,
+) -> Result<()> {
+    if asked.contains(&module.lessons.len()) {
+        return Ok(());
+    }
+    Err(invalid(format!(
+        "Module {number} needs {} to {} lessons; it has {}.",
+        asked.start(),
+        asked.end(),
+        module.lessons.len()
+    )))
+}
+
+/// The rules one module of an outline keeps however many lessons it has, so
+/// long as it has one: its project, prerequisites, titles, outcomes, a lesson,
+/// and each lesson's text.
+pub(crate) fn module_checks(
+    number: usize,
+    module: &GeneratedModule,
     titles: &mut Titles,
 ) -> Result<()> {
     let module_index = number.saturating_sub(1);
@@ -257,15 +265,10 @@ pub(super) fn module_checks(
             "Module {number} needs at least one outcome."
         )));
     }
-    if let Some(range) = lessons {
-        if !range.contains(&module.lessons.len()) {
-            return Err(invalid(format!(
-                "Module {number} needs {} to {} lessons; it has {}.",
-                range.start(),
-                range.end(),
-                module.lessons.len()
-            )));
-        }
+    if module.lessons.is_empty() {
+        return Err(invalid(format!(
+            "Module {number} needs at least one lesson."
+        )));
     }
     titles.module(number, &module.title)?;
     for (outcome_index, outcome) in module.outcomes.iter().enumerate() {
@@ -304,14 +307,11 @@ pub(crate) fn decode_outline(
     request: &GenerateLearningProgramRequestDto,
     sources: &[LearningSourceDto],
 ) -> Result<Vec<LearningModuleDto>> {
-    let (min_modules, max_modules, _, _) = LearningCourseDepth::bounds(request.course_depth);
     let generated = read_outline(raw)?;
-    if !(min_modules..=max_modules).contains(&generated.modules.len()) {
-        return Err(invalid(format!(
-            "The outline needs {min_modules} to {max_modules} modules; this answer has {}.",
-            generated.modules.len()
-        )));
-    }
+    module_count(
+        &DepthPolicy::of(request.course_depth).modules(),
+        generated.modules.len(),
+    )?;
     let mut titles = Titles::default();
     let mut modules = Vec::with_capacity(generated.modules.len());
     let module_ids: Vec<_> = generated
@@ -321,7 +321,7 @@ pub(crate) fn decode_outline(
         .collect();
     for (module_index, module) in generated.modules.into_iter().enumerate() {
         let number = module_index + 1;
-        module_checks(number, &module, None, &mut titles)?;
+        module_checks(number, &module, &mut titles)?;
         optional_citation(sources, module.summary.source_index, &module.summary.quote)?;
         let mut outcomes = Vec::with_capacity(module.outcomes.len());
         for outcome in module.outcomes {
@@ -338,6 +338,8 @@ pub(crate) fn decode_outline(
                 estimated_minutes: lesson.estimated_minutes,
                 preparation: LearningPreparation::Outline,
                 blocks: Vec::new(),
+                deepenable: Vec::new(),
+                deep_dives: Vec::new(),
                 completed: false,
             });
         }

@@ -217,7 +217,7 @@ These probe one stage with the real model. Each takes `LATTICE_LLAMACPP_SETTINGS
 | `live_source_passage_judgments` | `LATTICE_CLAIM_CASES`, `LATTICE_CLAIM_POLICY`, `LATTICE_CLAIM_PROGRAM`, `LATTICE_LESSON_DATABASE` | Strict judge on captured evidence cases |
 | `live_reference_selection` | `LATTICE_REFERENCE_CASES` (optional) | `select_references` on committed controls |
 | `live_teaching_review_evidence_scope` | `LATTICE_TEACHING_REVIEW_CALL` | Teaching review on a recorded call |
-| `live_review_findings_require_evidence` | `LATTICE_REVIEW_DRAFT`, `LATTICE_TEACHING_REVIEW_CALL`, `LATTICE_LESSON_DATABASE`, `LATTICE_REVIEW_PROGRAM` | Review findings are bound to evidence |
+| `live_review_findings_require_evidence` | `LATTICE_REVIEW_DRAFT`, `LATTICE_REVIEW_AUTHORING` (the lesson's kept authoring context, as JSON), `LATTICE_TEACHING_REVIEW_CALL`, `LATTICE_LESSON_DATABASE`, `LATTICE_REVIEW_PROGRAM` | Review findings are bound to evidence |
 | `live_enqueue_saved_lesson_for_native_resume` | `LATTICE_LESSON_DATABASE`, `LATTICE_LESSON_JOB` | Enqueues a retry for the app's own worker to resume |
 | `live_retry_saved_lesson_through_publication` | `LATTICE_LESSON_DATABASE`, `LATTICE_LESSON_JOB`, `LATTICE_LESSON_RECOVER_ORPHAN`, `LATTICE_REMOVE_RESEARCH_SOURCES` | Retries a failed job in a given database through publication |
 | `claim_pairs::live_claim_pairs_eval` | see [below](#the-shipped-judge-live_claim_pairs_eval) | Scores the shipped judge on labelled pairs |

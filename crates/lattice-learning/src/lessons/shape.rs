@@ -13,7 +13,8 @@
 //! since the previous check, but the last of two or more checks). The phase
 //! is the caller's to name; nothing infers it from the lesson.
 use crate::dto::{LearningBlockKind, LessonQuestionKind};
-use crate::review_findings::{join_plain, FindingKind, FindingSite, ReviewFinding, Rule};
+use crate::review_findings::{FindingKind, FindingSite, ReviewFinding, Rule};
+use lattice_core::shared::text::join_plain;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;

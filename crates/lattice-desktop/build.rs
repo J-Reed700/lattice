@@ -54,6 +54,25 @@ fn reserve_main_thread_stack() {
     }
 }
 
+/// `tauri-build` writes one `.toml` per `InlinedPlugin` command into
+/// `$OUT_DIR/plugins/<name>/` and globs that directory without pruning the
+/// files of removed commands, so `gen/schemas/*` would go on granting a command
+/// that no longer exists. Clearing it before each build keeps them exact.
+fn clear_plugin_manifests() -> bool {
+    let Some(out_dir) = env::var_os("OUT_DIR") else {
+        println!("cargo::error=OUT_DIR is unset; build scripts run under Cargo");
+        return false;
+    };
+    match std::fs::remove_dir_all(PathBuf::from(out_dir).join("plugins")) {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => {
+            println!("cargo::error=could not clear tauri-build's plugin manifests: {error}");
+            false
+        }
+    }
+}
+
 fn main() {
     // An instrumented binary must never use the shipping identity or its data.
     // Keep the WebDriver endpoint opt-in and confined to test-only bundles.
@@ -82,6 +101,11 @@ fn main() {
     if !guard_llama_sidecar() {
         // The guard logged `cargo::error`s; Cargo fails the build once this
         // script exits, so skip tauri-build and keep the output to the fix.
+        return;
+    }
+
+    if !clear_plugin_manifests() {
+        // Logged as a `cargo::error`, which fails the build.
         return;
     }
 
@@ -652,7 +676,7 @@ fn main() {
                     "create_interview_study_deck",
                     "create_learning_tangent",
                     "list_learning_tangents",
-                    "set_conversation_course",
+                    "create_tutor_chat",
                     "start_course_drill",
                     "submit_code_review",
                     "code_review_result",
@@ -682,6 +706,8 @@ fn main() {
                     "reveal_practice_solution",
                     "get_practice_fit",
                     "check_practice_fit",
+                    "deepen_learning_section",
+                    "critique_lesson_response",
                 ]),
             )
             .plugin(

@@ -355,6 +355,7 @@ mod tests {
             },
             prior_knowledge: "None".into(),
             minutes_per_session: 30,
+            course_depth: None,
             model_name: "test".into(),
             modules: vec![LearningModuleDto {
                 id: "module".into(),
@@ -368,6 +369,8 @@ mod tests {
                     estimated_minutes: 30,
                     preparation: LearningPreparation::Outline,
                     blocks: vec![],
+                    deepenable: vec![],
+                    deep_dives: vec![],
                     completed: false,
                 }],
                 prerequisite_module_ids: vec![],

@@ -11,7 +11,6 @@ use lattice_core::application::services::model_contract::tools::{
 use lattice_core::shared::error::{AppError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tracing::warn;
 
 /// A lesson of the course the outline lists.
 pub(super) struct Lesson(pub String);
@@ -72,18 +71,44 @@ impl Kind for Choice {
     }
 }
 
+/// Where a section is: its lesson and the section's place in it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct SectionAt {
+    pub lesson: String,
+    pub index: u32,
+}
+
+/// A section of a lesson. Its prefix is not `s`: a chat's names also hold the
+/// library tools' sources under that one.
+pub(super) struct Section(pub SectionAt);
+
+impl Kind for Section {
+    const PREFIX: &'static str = "e";
+    const DRAWN: Drawn = Drawn::Name;
+    type Ref = SectionAt;
+
+    fn reference(&self) -> SectionAt {
+        self.0.clone()
+    }
+}
+
 impl CourseTurn {
     /// The bracketed name `thing` is shown under, given the first time it is shown.
     pub(super) fn name<K: Kind>(&self, thing: K) -> Result<String> {
-        let things = [thing];
-        self.names.with(|scope| {
-            let shown = scope.request().show(&things)?;
-            shown
-                .handles()
-                .first()
-                .map(|handle| handle.bracketed())
-                .ok_or_else(|| AppError::InternalError("A thing was shown under no name.".into()))
-        })
+        Ok(self.names.name(thing)?.bracketed())
+    }
+
+    /// The bracketed name section `index` of `lesson` is shown under.
+    pub(super) fn section_name(&self, lesson: &str, index: u32) -> Result<String> {
+        self.name(Section(SectionAt {
+            lesson: lesson.to_string(),
+            index,
+        }))
+    }
+
+    /// A section's title with the bracketed name it is shown under.
+    pub(super) fn named_section(&self, lesson: &str, index: u32, title: &str) -> Result<String> {
+        Ok(format!("{title} {}", self.section_name(lesson, index)?))
     }
 
     /// The arguments of one call read against the chat's names; a name that
@@ -99,10 +124,10 @@ impl CourseTurn {
             .map_err(|error| AppError::InvalidInput(error.0))
     }
 
-    /// Keeps the names given since they were last kept.
-    pub(super) async fn keep_names(&self) {
-        if let Err(error) = self.names.save().await {
-            warn!(%error, "The tutor chat's names could not be kept");
-        }
+    /// Keeps the names given since they were last kept. Fails when they
+    /// cannot be kept: a name the model was shown must mean the same thing in
+    /// a later turn.
+    pub(super) async fn keep_names(&self) -> Result<()> {
+        self.names.save().await
     }
 }

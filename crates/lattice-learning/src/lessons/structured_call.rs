@@ -382,8 +382,10 @@ fn build_draft_plan<'a>(
         json!({"model":llm.model_name(),"system":draft_request.instructions(),"prompt":prompt})
             .to_string(),
     ));
-    // Route both Step 1 and Step 2 to the same slot via this call's own prefix key.
-    draft_request.call.cache_key = Some(key.clone());
+    // Route both Step 1 and Step 2 to the same slot. Inside a lesson job the
+    // key is the course's, so every reason-first call of the job returns to
+    // the slot that holds the course's sources.
+    draft_request.call.cache_key = lesson_progress::cache_key().or_else(|| Some(key.clone()));
     Some(DraftPlan {
         subject,
         paragraph,
@@ -440,7 +442,7 @@ async fn run_draft<'a>(
     let tokens = llm.count_tokens(&draft);
     let mut answer_step =
         request.answer_step(&plan.paragraph, &answer_step_task(), &plan.prompt, &draft);
-    answer_step.call.cache_key = Some(plan.key.clone());
+    answer_step.call.cache_key = plan.request.call.cache_key.clone();
     if !model_call::fits(llm, &answer_step).await {
         // The draft was capped in the model's own tokens, but it can still
         // measure over beside the task, by the backend's count or, where it

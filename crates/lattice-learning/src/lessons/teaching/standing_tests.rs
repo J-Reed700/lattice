@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 use super::standing::{Round, Standing};
-use crate::review_findings::{site_sha256, FindingSite, Held, ReviewFinding};
+use crate::review_findings::{site_sha256, FindingSite, Held, ReviewFinding, Shortcoming};
 use crate::teaching_review::{Judged, Reported, Verdict};
 use serde_json::{json, Value};
 
@@ -20,6 +20,7 @@ pub(super) fn report(site: Option<FindingSite>, note: &str, passage: Option<&str
         passage: passage.map(str::to_owned),
         passage_id: None,
         continues: None,
+        shortcoming: Shortcoming::Flaw,
     }
 }
 

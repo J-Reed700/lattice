@@ -9,8 +9,21 @@ use super::{
 };
 use lattice_core::shared::error::{AppError, Result};
 
-fn immutable(lesson: &LearningCurriculumLesson) -> bool {
+/// Whether the plan can no longer change a lesson: it is completed, or its
+/// assessment has started. The one statement of that rule.
+fn protected(lesson: &LearningCurriculumLesson) -> bool {
     lesson.state == LearningCurriculumLessonState::Completed || lesson.assessment_started
+}
+
+/// The lessons of a revision the plan can no longer change, in plan order.
+pub fn protected_lesson_ids(revision: &LearningCurriculumRevision) -> Vec<String> {
+    revision
+        .modules
+        .iter()
+        .flat_map(|module| &module.lessons)
+        .filter(|lesson| protected(lesson))
+        .map(|lesson| lesson.id.clone())
+        .collect()
 }
 
 pub(crate) fn required_count(modules: &[LearningCurriculumModule]) -> usize {
@@ -178,7 +191,7 @@ pub fn apply_curriculum_revision(
             } => {
                 let (from_module, lesson_index) = lesson_location(&modules, &lesson_id)
                     .ok_or_else(|| AppError::NotFound("Lesson was not found.".into()))?;
-                if immutable(lesson_at(&modules, (from_module, lesson_index))?) {
+                if protected(lesson_at(&modules, (from_module, lesson_index))?) {
                     return Err(AppError::InvalidState(
                         "Completed lessons and lessons with a started assessment cannot move."
                             .into(),
@@ -220,7 +233,7 @@ pub fn apply_curriculum_revision(
                     .ok_or_else(|| AppError::NotFound("Lesson was not found.".into()))?;
                 let module_id = module_id_at(&modules, module_index)?;
                 let lesson = lesson_at_mut(&mut modules, (module_index, lesson_index))?;
-                if immutable(lesson) {
+                if protected(lesson) {
                     return Err(AppError::InvalidState(
                         "Completed lessons and lessons with a started assessment cannot be skipped."
                             .into(),
@@ -255,7 +268,7 @@ pub fn apply_curriculum_revision(
                 }
                 let (module_index, lesson_index) = lesson_location(&modules, &lesson_id)
                     .ok_or_else(|| AppError::NotFound("Lesson was not found.".into()))?;
-                if immutable(lesson_at(&modules, (module_index, lesson_index))?) {
+                if protected(lesson_at(&modules, (module_index, lesson_index))?) {
                     return Err(AppError::InvalidState(
                         "Completed lessons and lessons with a started assessment cannot be replaced."
                             .into(),
@@ -289,7 +302,7 @@ pub fn apply_curriculum_revision(
                     .ok_or_else(|| AppError::NotFound("Lesson was not found.".into()))?;
                 let module_id = module_id_at(&modules, module_index)?;
                 let lesson = lesson_at_mut(&mut modules, (module_index, lesson_index))?;
-                if immutable(lesson) {
+                if protected(lesson) {
                     return Err(AppError::InvalidState(
                         "Completed lessons and lessons with a started assessment cannot be challenged."
                             .into(),
@@ -315,7 +328,7 @@ pub fn apply_curriculum_revision(
     // protected lesson in the accepted sequence.
     for (base_module_index, base_module) in base.modules.iter().enumerate() {
         for (base_lesson_index, base_lesson) in base_module.lessons.iter().enumerate() {
-            if !immutable(base_lesson) {
+            if !protected(base_lesson) {
                 continue;
             }
             let Some((module_index, lesson_index)) = lesson_location(&modules, &base_lesson.id)

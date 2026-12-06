@@ -139,7 +139,7 @@ describe('quiz result', () => {
     api.cancel
       .mockResolvedValueOnce({ ok: false, error: 'Program changed; reload and retry.', details: { code: 'CONFLICT' } })
       .mockResolvedValueOnce(ok({ id: 'job-1', status: 'cancelled' }));
-    api.plan.mockResolvedValueOnce(ok({ programId: 'program-1', programRevision: 7, acceptedRevision: null, draftRevision: null, previewChanges: [], requiredLessonCountBefore: 0, requiredLessonCountAfter: 0, resumeLessonId: null, jobs: [], latestDiagnostic: null }));
+    api.plan.mockResolvedValueOnce(ok({ programId: 'program-1', programRevision: 7, acceptedRevision: null, draftRevision: null, protectedLessonIds: [], previewChanges: [], requiredLessonCountBefore: 0, requiredLessonCountAfter: 0, resumeLessonId: null, jobs: [], latestDiagnostic: null }));
 
     const view1 = show(pendingForm);
     await user.click(screen.getByRole('button', { name: /Stop/ }));

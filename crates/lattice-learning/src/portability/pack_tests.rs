@@ -14,6 +14,7 @@ use crate::{
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::Database;
 
+mod deep_dives;
 mod destinations;
 mod evidence_entries;
 mod export_all;

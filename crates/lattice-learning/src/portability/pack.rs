@@ -20,10 +20,10 @@ pub const LEARNING_PACK_FORMAT: &str = "lattice.learning-pack";
 // v4 stores learner evidence one table per entry and canvases one per entry,
 // and records the database schema that wrote it; v5 adds the lesson claim
 // reviews, one table per entry; v6 carries the quiz bank in every pack, one
-// table per entry, and drops quick-check attempts and keys. Only this version
-// imports:
+// table per entry, and drops quick-check attempts and keys; v7 carries the
+// course's deep dives, an entry of their own. Only this version imports:
 // both computers run the same build, which `schema_version` proves.
-pub const LEARNING_PACK_VERSION: u32 = 6;
+pub const LEARNING_PACK_VERSION: u32 = 7;
 const MAX_ENTRIES: usize = 4_096;
 const MIB: usize = 1024 * 1024;
 const MAX_ENTRY_BYTES: usize = 32 * MIB;

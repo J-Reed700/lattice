@@ -13,6 +13,7 @@ import type { LearningLessonDto, LearningLessonEvidenceDto, LearningProgramDto }
 import type { EditableProps } from '@/shared/edits/Editable';
 import { useEditMode } from '@/shared/edits/editMode';
 import { closeEditor, useEditorStore } from '@/shared/edits/editorStore';
+import { block, lesson as lessonFixture, program as programFixture, programSummary } from '@/tests/learningStudioFixtures';
 
 const capture = vi.hoisted(() => ({ fn: null as null | ((props: EditableProps) => void) }));
 vi.mock('@/shared/edits/Editable', async (importOriginal) => {
@@ -42,25 +43,19 @@ vi.mock('@/features/learning/tangents/StudyTangentSelection', () => ({
 vi.mock('@/features/reading/components/viewers/MarkdownViewer', () => ({ MarkdownViewer: ({ content }: { content: string }) => <div>{content}</div> }));
 
 const blocks = [
-  { kind: 'explanation', title: 'Boiling', body: 'Water boils when its vapour pressure meets the air pressure.', sourceIds: [] },
-  { kind: 'recap', title: 'Key takeaways', body: '- Pressure sets the boiling point.', sourceIds: [] },
-] as LearningLessonDto['blocks'];
-const ready: LearningLessonDto = { id: 'lesson-1', title: 'Phase changes', objective: 'Explain boiling.', estimatedMinutes: 20, preparation: 'ready', blocks, completed: false };
+  block('explanation', 'Boiling', 'Water boils when its vapour pressure meets the air pressure.'),
+  block('recap', 'Key takeaways', '- Pressure sets the boiling point.'),
+];
+const ready: LearningLessonDto = { ...lessonFixture('lesson-1', 'Phase changes', true), objective: 'Explain boiling.', blocks };
 const draft: LearningLessonDto = { ...ready, preparation: 'outline' };
 const checkQuestion = 'Why does water boil faster on a mountain?';
 const checkReveal = 'Air pressure is lower, so vapour pressure matches it sooner.';
 const checkBody = `${checkQuestion}\n\n### Check your thinking\n\n${checkReveal}`;
 const checkLesson: LearningLessonDto = {
   ...ready,
-  blocks: [{
-    kind: 'check',
-    title: 'Boiling point',
-    body: checkBody,
-    check: { question: checkQuestion, reveal: checkReveal },
-    sourceIds: [],
-  }] as LearningLessonDto['blocks'],
+  blocks: [{ ...block('check', 'Boiling point', checkBody), check: { question: checkQuestion, reveal: checkReveal } }],
 };
-const program = { summary: { id: 'program-1', revision: 44, status: 'active' }, sources: [], modules: [] } as unknown as LearningProgramDto;
+const program: LearningProgramDto = { ...programFixture('active'), summary: programSummary('active', { revision: 44 }), sources: [], modules: [] };
 
 function show(lesson: LearningLessonDto, current: boolean) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -102,10 +97,10 @@ describe('Lesson card edit mode', () => {
     const recallFirst: LearningLessonDto = {
       ...ready,
       blocks: [
-        { kind: 'explanation', title: 'Boiling', body: 'Water boils when its vapour pressure meets the air pressure.', sourceIds: [] },
-        { kind: 'reflection', title: 'From memory', body: 'Explain boiling in your own words.', sourceIds: [] },
-        { kind: 'recap', title: 'Key takeaways', body: '- Pressure sets the boiling point.', sourceIds: [] },
-      ] as LearningLessonDto['blocks'],
+        block('explanation', 'Boiling', 'Water boils when its vapour pressure meets the air pressure.'),
+        block('reflection', 'From memory', 'Explain boiling in your own words.'),
+        block('recap', 'Key takeaways', '- Pressure sets the boiling point.'),
+      ],
     };
     show(recallFirst, true);
     expect(screen.getByRole('button', { name: 'Edit lesson: Phase changes' })).toBeVisible();

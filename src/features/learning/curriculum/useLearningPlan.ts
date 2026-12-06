@@ -4,9 +4,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import {
-  LEARNING_CLAIM_REVIEW_ROOT,
   LEARNING_PROGRAMS_KEY,
   LEARNING_QUIZ_FORM_ROOT,
+  learningClaimReviewPrefix,
   learningPlanKey,
   learningProgramKey,
   learningQuizFormKey,
@@ -160,7 +160,7 @@ export const useCancelLearningGenerationJob = () => {
         if (request.formId) formIds.add(request.formId);
 
         const cachedForms = client.getQueriesData<LearningAssessmentFormDto>({
-          queryKey: [LEARNING_QUIZ_FORM_ROOT],
+          queryKey: LEARNING_QUIZ_FORM_ROOT,
         });
         for (const [queryKey, form] of cachedForms) {
           if (form?.programId !== request.programId) continue;
@@ -180,7 +180,7 @@ export const useCancelLearningGenerationJob = () => {
           invalidations.push(client.invalidateQueries({ queryKey: learningQuizFormKey(formId) }));
         }
         if (formIds.size === 0) {
-          invalidations.push(client.invalidateQueries({ queryKey: [LEARNING_QUIZ_FORM_ROOT] }));
+          invalidations.push(client.invalidateQueries({ queryKey: LEARNING_QUIZ_FORM_ROOT }));
         }
       }
 
@@ -215,7 +215,7 @@ export const useResetLearningLessonPreparation = () => {
         client.invalidateQueries({ queryKey: learningPlanKey(request.programId) }),
         client.invalidateQueries({ queryKey: learningProgramKey(request.programId) }),
         client.invalidateQueries({ queryKey: LEARNING_PROGRAMS_KEY }),
-        client.invalidateQueries({ queryKey: LEARNING_CLAIM_REVIEW_ROOT }),
+        client.invalidateQueries({ queryKey: learningClaimReviewPrefix(request.programId) }),
       ]);
     },
   });

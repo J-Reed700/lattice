@@ -45,41 +45,39 @@ describe("a lesson's planned topics", () => {
 describe('the course plan status', () => {
   beforeEach(() => vi.resetAllMocks());
 
-  it('says the topics are being planned', async () => {
-    api.get.mockResolvedValue(ok(emptyPlan('planning')));
-    show(<CoursePlanStatus programId="program-1" />);
-    expect(await screen.findByText('Planning topics…')).toBeVisible();
+  it('says the topics are being planned', () => {
+    show(<CoursePlanStatus programId="program-1" plan={emptyPlan('planning')} />);
+    expect(screen.getByText('Planning topics…')).toBeVisible();
   });
 
   it('says why planning failed and plans again on Try again', async () => {
     const user = userEvent.setup();
-    api.get.mockResolvedValue(ok(emptyPlan('failed', 'The model stopped.')));
     api.plan.mockResolvedValue(ok(emptyPlan('planning')));
-    show(<CoursePlanStatus programId="program-1" />);
-    expect(await screen.findByText("Couldn't plan topics: The model stopped.")).toBeVisible();
+    show(<CoursePlanStatus programId="program-1" plan={emptyPlan('failed', 'The model stopped.')} />);
+    expect(screen.getByText("Couldn't plan topics: The model stopped.")).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(api.plan).toHaveBeenCalledWith({ programId: 'program-1' }));
   });
 
-  it('ends the sentence with no colon when the failure has no message', async () => {
-    api.get.mockResolvedValue(ok(emptyPlan('failed')));
-    show(<CoursePlanStatus programId="program-1" />);
-    expect(await screen.findByText("Couldn't plan topics.")).toBeVisible();
+  it('ends the sentence with no colon when the failure has no message', () => {
+    show(<CoursePlanStatus programId="program-1" plan={emptyPlan('failed')} />);
+    expect(screen.getByText("Couldn't plan topics.")).toBeVisible();
   });
 
   it('offers to plan topics when there is no plan, and plans on click', async () => {
     const user = userEvent.setup();
-    api.get.mockResolvedValue(ok(emptyPlan('none')));
     api.plan.mockResolvedValue(ok(emptyPlan('planning')));
-    show(<CoursePlanStatus programId="program-1" />);
-    await user.click(await screen.findByRole('button', { name: 'Plan topics' }));
+    show(<CoursePlanStatus programId="program-1" plan={emptyPlan('none')} />);
+    await user.click(screen.getByRole('button', { name: 'Plan topics' }));
     await waitFor(() => expect(api.plan).toHaveBeenCalledWith({ programId: 'program-1' }));
   });
 
-  it('says nothing once the topics are planned', async () => {
-    api.get.mockResolvedValue(ok(planView([entry('lesson-1')])));
-    const { container } = show(<CoursePlanStatus programId="program-1" />);
-    await waitFor(() => expect(api.get).toHaveBeenCalled());
-    expect(container).toBeEmptyDOMElement();
+  it('says nothing once the topics are planned, or while the plan loads', () => {
+    const planned = show(<CoursePlanStatus programId="program-1" plan={planView([entry('lesson-1')])} />);
+    expect(planned.container).toBeEmptyDOMElement();
+    planned.unmount();
+    const loading = show(<CoursePlanStatus programId="program-1" plan={undefined} />);
+    expect(loading.container).toBeEmptyDOMElement();
+    expect(api.get).not.toHaveBeenCalled();
   });
 });

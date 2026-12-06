@@ -20,6 +20,8 @@ pub fn fixture() -> LearningProgramDto {
                 estimated_minutes: 20,
                 preparation: LearningPreparation::Outline,
                 blocks: vec![],
+                deepenable: vec![],
+                deep_dives: vec![],
                 completed: false,
             });
         }
@@ -50,6 +52,7 @@ pub fn fixture() -> LearningProgramDto {
         },
         prior_knowledge: "Some familiarity".into(),
         minutes_per_session: 30,
+        course_depth: None,
         model_name: "fixture-model".into(),
         modules,
         sources: vec![LearningSourceDto {

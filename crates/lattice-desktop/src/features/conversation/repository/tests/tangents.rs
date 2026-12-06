@@ -19,8 +19,12 @@ async fn tangent_captures_context_without_changing_parent_or_entering_lists() {
     let parent = seed_thread(&pool).await;
     let db = Database::new(pool.clone());
     let repo = ConversationRepository::new(db.clone());
+    let branches = branching(&pool);
     let before = repo.find_by_id(&parent).await.unwrap().unwrap();
-    let tangent = repo.create_tangent(request(&parent, "m2")).await.unwrap();
+    let tangent = branches
+        .create_tangent(request(&parent, "m2"))
+        .await
+        .unwrap();
     assert_eq!(tangent.parent_conversation_id, parent);
     assert_eq!(tangent.context_message_count, 2);
     let messages = repo.get_messages(&tangent.conversation_id).await.unwrap();
@@ -63,8 +67,15 @@ async fn tangent_promotion_keeps_transcript_and_survives_parent_deletion() {
     let parent = seed_thread(&pool).await;
     let db = Database::new(pool.clone());
     let repo = ConversationRepository::new(db.clone());
-    let promoted = repo.create_tangent(request(&parent, "m2")).await.unwrap();
-    let child = repo.create_tangent(request(&parent, "m4")).await.unwrap();
+    let branches = branching(&pool);
+    let promoted = branches
+        .create_tangent(request(&parent, "m2"))
+        .await
+        .unwrap();
+    let child = branches
+        .create_tangent(request(&parent, "m4"))
+        .await
+        .unwrap();
     seed_message(
         &pool,
         &promoted.conversation_id,
@@ -106,7 +117,11 @@ async fn tangent_anchor_deletion_retains_quote_and_nested_tangents_share_parent(
     let parent = seed_thread(&pool).await;
     let db = Database::new(pool.clone());
     let repo = ConversationRepository::new(db.clone());
-    let tangent = repo.create_tangent(request(&parent, "m2")).await.unwrap();
+    let branches = branching(&pool);
+    let tangent = branches
+        .create_tangent(request(&parent, "m2"))
+        .await
+        .unwrap();
     seed_message(
         &pool,
         &tangent.conversation_id,
@@ -117,7 +132,7 @@ async fn tangent_anchor_deletion_retains_quote_and_nested_tangents_share_parent(
         "2026-10-06T01:00:00Z",
     )
     .await;
-    let nested = repo
+    let nested = branches
         .create_tangent(request(&tangent.conversation_id, "followup"))
         .await
         .unwrap();
@@ -144,10 +159,11 @@ async fn a_tangent_can_start_from_a_passage_of_any_length() {
     let parent = seed_thread(&pool).await;
     let db = Database::new(pool.clone());
     let repo = ConversationRepository::new(db.clone());
+    let branches = branching(&pool);
     let passage = "A long passage of the reply, quoted whole. ".repeat(300);
     let passage = passage.trim().to_string();
 
-    let tangent = repo
+    let tangent = branches
         .create_tangent(CreateTangentRequestDto {
             selected_text: passage.clone(),
             ..request(&parent, "m2")
@@ -167,6 +183,7 @@ async fn invalid_tangent_requests_cannot_create_orphan_conversations() {
     let parent = seed_thread(&pool).await;
     let db = Database::new(pool.clone());
     let repo = ConversationRepository::new(db.clone());
+    let branches = branching(&pool);
     let other = repo.create_conversation("Other", None).await.unwrap();
     let cases = [
         request(&parent, "unknown"),
@@ -178,7 +195,7 @@ async fn invalid_tangent_requests_cannot_create_orphan_conversations() {
         },
     ];
     for case in cases {
-        assert!(repo.create_tangent(case).await.is_err());
+        assert!(branches.create_tangent(case).await.is_err());
     }
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM conversations")
@@ -188,7 +205,10 @@ async fn invalid_tangent_requests_cannot_create_orphan_conversations() {
         2
     );
     sqlx::query("CREATE TRIGGER reject_tangent_copy BEFORE INSERT ON conversation_messages BEGIN SELECT RAISE(ABORT, 'copy failed'); END").execute(&pool).await.unwrap();
-    assert!(repo.create_tangent(request(&parent, "m2")).await.is_err());
+    assert!(branches
+        .create_tangent(request(&parent, "m2"))
+        .await
+        .is_err());
     assert!(repo.list_tangents(&parent).await.unwrap().is_empty());
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM conversations")
@@ -240,18 +260,26 @@ async fn a_tutor_chat_s_branches_stay_on_its_course() {
     let parent = seed_tutor_chat(&pool).await;
     let db = Database::new(pool.clone());
     let repo = ConversationRepository::new(db.clone());
+    let branches = branching(&pool);
     let bound = (Some("course".to_string()), Some("lesson".to_string()));
     assert_eq!(projected_binding(&repo, &parent).await, bound);
 
-    repo.fork(&parent, None, "branch", "Branch").await.unwrap();
+    branches
+        .fork(&parent, None, "branch", "Branch")
+        .await
+        .unwrap();
     assert_eq!(projected_binding(&repo, "branch").await, bound);
 
-    repo.create_continuation(&parent, "next", "Next", "Summary", "{}")
+    branches
+        .create_continuation(&parent, "next", "Next", "Summary", "{}")
         .await
         .unwrap();
     assert_eq!(projected_binding(&repo, "next").await, bound);
 
-    let tangent = repo.create_tangent(request(&parent, "m2")).await.unwrap();
+    let tangent = branches
+        .create_tangent(request(&parent, "m2"))
+        .await
+        .unwrap();
     assert_eq!(
         projected_binding(&repo, &tangent.conversation_id).await,
         bound
@@ -310,10 +338,14 @@ async fn explorer_tangent_preserves_folder_prompt_and_sources() {
     seed_documents(&pool, &["source"]).await;
     let db = Database::new(pool.clone());
     let repo = ConversationRepository::new(db.clone());
+    let branches = branching(&pool);
     repo.add_document_reference(&parent, "source", None, Some(0.9))
         .await
         .unwrap();
-    let tangent = repo.create_tangent(request(&parent, "m2")).await.unwrap();
+    let tangent = branches
+        .create_tangent(request(&parent, "m2"))
+        .await
+        .unwrap();
     let detail = repo
         .find_by_id(&tangent.conversation_id)
         .await

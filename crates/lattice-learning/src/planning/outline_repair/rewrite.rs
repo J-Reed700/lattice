@@ -5,6 +5,8 @@
 //! its findings open. A bad answer never stops the repair of the other modules.
 use crate::lessons::structured_call::Asking;
 use crate::outline_linking;
+use crate::outline_review::FINDINGS_ANSWER_TOKENS;
+use crate::planning::course_depth::DepthPolicy;
 use crate::reference_collection::ReferenceCollection;
 use crate::{
     dto::*, generation, outline_draft::*, outline_progress::OutlineProgress,
@@ -242,12 +244,14 @@ impl Answered for OutlineModuleRewrite {
                 Value::Object(shown)
             })
             .collect();
+        let policy = DepthPolicy::of(*input.depth.value());
         let task = json!({
             "goal": input.goal,
             "priorKnowledge": input.prior_knowledge,
             "minutesPerSession": input.minutes_per_session,
+            "courseDepth": policy.guidance(),
             "moduleNumber": index + 1,
-            "mostLessons": input.most_lessons,
+            "mostLessons": policy.lessons_per_module().end(),
             "module": {
                 "title": at(&module.title),
                 "summary": at(&module.summary),
@@ -267,7 +271,7 @@ impl Answered for OutlineModuleRewrite {
         })
         .to_string();
         let mut says = Says::new(REPAIR_SYSTEM, task);
-        says.output_tokens = 6000;
+        says.output_tokens = FINDINGS_ANSWER_TOKENS;
         Ok(says)
     }
 

@@ -2,7 +2,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { create } from 'zustand';
 
 import { refreshLearningProgramAfterImport } from '@/features/learning/api/learningInvalidation';
-import { LEARNING_PORTABILITY_PREFIX, learningPortabilityKey } from '@/features/learning/api/learningQueryKeys';
+import { LEARNING_PORTABILITY_ROOT, learningPortabilityKey } from '@/features/learning/api/learningQueryKeys';
 import { DEFAULT_CONFLICT_POLICY } from '@/features/learning/portability/conflictPolicies';
 import { MOVE_EXPORT_DEFAULTS, packOptionsRequest, type PackExportOptionsValue } from '@/features/learning/portability/PackExportOptions';
 import { failureMessage, nextRetryEntry, type RetryEntry } from '@/features/learning/portability/requestRetry';
@@ -240,7 +240,7 @@ export const usePortabilityRunStore = create<PortabilityRunStore>((set, get) => 
       try {
         const response = unwrap(await api.exportAllLearningPacks(entry.request));
         if (response.outcome === 'exported') {
-          await client.invalidateQueries({ queryKey: LEARNING_PORTABILITY_PREFIX });
+          await client.invalidateQueries({ queryKey: LEARNING_PORTABILITY_ROOT });
           patchExportAll({
             pending: false,
             retryEntry: null,

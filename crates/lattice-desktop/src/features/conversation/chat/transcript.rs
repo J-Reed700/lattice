@@ -111,16 +111,17 @@ async fn replies_of(
     let names = runtime.kept_names().open(conversation_id).await?;
     let source = runtime
         .turn_source(conversation_id, None, Arc::clone(&names))
-        .await;
+        .await?;
     let mut replies = HashMap::new();
     for message in messages
         .iter()
         .filter(|message| matches!(message.role, MessageRole::Assistant))
     {
         let (metadata, sources) = parse_metadata_and_sources(message.metadata.as_deref());
-        let reply = ReplyText::stored(&message.content, &metadata).unwrap_or_else(|| {
-            ReplyText::legacy(&names, source.as_ref(), &message.content, &sources)
-        });
+        let reply = match ReplyText::stored(&message.content, &metadata) {
+            Some(reply) => reply,
+            None => ReplyText::legacy(&names, source.as_ref(), &message.content, &sources)?,
+        };
         replies.insert(
             message.id.clone(),
             reply_support::pieces(&reply, &sources, metadata.get("verification")),
@@ -144,4 +145,35 @@ pub async fn shown_messages(
         .iter()
         .map(|message| MessageDto::of(message, replies.remove(&message.id)))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::conversation::chat::ports::ChatStorage;
+    use crate::features::conversation::chat::test_runtime::FakeRuntime;
+
+    /// A conversation whose course or folder binding cannot be read fails to
+    /// show, rather than showing its answers as a plain chat's.
+    #[tokio::test]
+    async fn a_transcript_whose_binding_cannot_be_read_is_not_shown_as_a_plain_chat() {
+        let runtime = FakeRuntime {
+            unreadable_binding: Some("the binding is unreadable"),
+            ..FakeRuntime::default()
+        };
+        let conversations = runtime.conversation_service();
+        let id = conversations
+            .create_conversation("Thread".to_owned(), None)
+            .await
+            .unwrap()
+            .id
+            .to_string();
+
+        let shown = shown_messages(&runtime, &conversations, &id).await;
+
+        assert!(
+            matches!(&shown, Err(AppError::Database(message)) if message == "the binding is unreadable"),
+            "{shown:?}"
+        );
+    }
 }

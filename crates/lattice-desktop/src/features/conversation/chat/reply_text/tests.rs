@@ -1,5 +1,6 @@
 use super::*;
 use crate::features::conversation::chat::retrieval::source_names::name_sources;
+use lattice_core::application::services::model_contract::test_support::ClashingWith;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -34,7 +35,7 @@ fn source(document: &str, old_number: Option<u32>) -> SourceDto {
 fn names_with_one_source() -> TurnNames {
     let names = TurnNames::unstored();
     let mut earlier = vec![source("doc-earlier", None)];
-    name_sources(&names, &mut earlier);
+    name_sources(&names, &mut earlier).unwrap();
     names
 }
 
@@ -43,7 +44,7 @@ fn named(names: &TurnNames, documents: &[&str]) -> Vec<SourceDto> {
         .iter()
         .map(|document| source(document, None))
         .collect();
-    name_sources(names, &mut sources);
+    name_sources(names, &mut sources).unwrap();
     sources
 }
 
@@ -55,7 +56,8 @@ fn an_old_marker_becomes_a_reference_to_its_own_source() {
         source("doc-b", Some(2)),
         source("doc-c", Some(3)),
     ];
-    let reply = ReplyText::legacy(&names, None, "Start [2] and [1, 3]. Not [9].", &sources);
+    let reply =
+        ReplyText::legacy(&names, None, "Start [2] and [1, 3]. Not [9].", &sources).unwrap();
     assert_eq!(reply.text, "Start [s3] and [s2][s4]. Not [9].");
     assert_eq!(reply.cited(), vec![3, 2, 4]);
     assert_eq!(reply.references.len(), 3);
@@ -66,7 +68,7 @@ fn an_old_marker_in_code_or_a_link_or_a_formula_is_left_alone() {
     let names = names_with_one_source();
     let sources = vec![source("doc-a", Some(1))];
     let content = "Use `v[1]` here, see [1](https://example.com), $a[1]$.\n```\nv[1]\n```\n";
-    let reply = ReplyText::legacy(&names, None, content, &sources);
+    let reply = ReplyText::legacy(&names, None, content, &sources).unwrap();
     assert_eq!(reply.text, content);
     assert!(reply.references.is_empty());
 }
@@ -75,7 +77,7 @@ fn an_old_marker_in_code_or_a_link_or_a_formula_is_left_alone() {
 fn an_old_number_two_sources_share_names_nothing() {
     let names = names_with_one_source();
     let sources = vec![source("doc-a", Some(1)), source("doc-b", Some(1))];
-    let reply = ReplyText::legacy(&names, None, "Both [1].", &sources);
+    let reply = ReplyText::legacy(&names, None, "Both [1].", &sources).unwrap();
     assert_eq!(reply.text, "Both [1].");
     assert!(reply.references.is_empty());
 }
@@ -172,7 +174,8 @@ fn an_explorer_turn_reads_an_old_backtick_line_reference_as_a_file_reference() {
         Some(&source),
         "See `src/a.rs:3-5` and `cargo build`.",
         &[],
-    );
+    )
+    .unwrap();
     assert_eq!(reply.text, "See [f1:3-5] and `cargo build`.");
     assert_eq!(reply.references.len(), 1);
     let wire = wire(&reply.references[0].reference);
@@ -180,7 +183,7 @@ fn an_explorer_turn_reads_an_old_backtick_line_reference_as_a_file_reference() {
     assert_eq!(wire.name.as_deref(), Some("src/a.rs"));
     assert_eq!(wire.lines, Some(LinesDto { first: 3, last: 5 }));
 
-    let plain = ReplyText::legacy(&names, None, "See `src/a.rs:3-5`.", &[]);
+    let plain = ReplyText::legacy(&names, None, "See `src/a.rs:3-5`.", &[]).unwrap();
     assert_eq!(plain.text, "See `src/a.rs:3-5`.");
 }
 
@@ -188,10 +191,21 @@ fn an_explorer_turn_reads_an_old_backtick_line_reference_as_a_file_reference() {
 fn a_reply_of_a_turn_without_a_folder_keeps_a_file_marker_as_text() {
     let names = Arc::new(TurnNames::unstored());
     let (_dir, source) = folder_source(Arc::clone(&names));
-    ReplyText::legacy(&names, Some(&source), "`src/a.rs:1`", &[]);
+    ReplyText::legacy(&names, Some(&source), "`src/a.rs:1`", &[]).unwrap();
     let reply = ReplyText::read(&names, markers(None), "See [f1:2].");
     assert_eq!(reply.text, "See [f1:2].");
     assert!(reply.references.is_empty());
     let with_folder = ReplyText::read(&names, markers(Some(&source)), "See [f1:2].");
     assert_eq!(with_folder.references.len(), 1);
+}
+
+#[test]
+fn an_old_reply_whose_sources_cannot_be_named_is_an_error_and_not_read_without_them() {
+    let names = TurnNames::unstored();
+    names.name(ClashingWith::<Source>::new()).unwrap();
+    let sources = vec![source("doc-a", Some(1))];
+
+    let error = ReplyText::legacy(&names, None, "See [1].", &sources).unwrap_err();
+
+    assert!(error.to_string().contains("handle prefix 's'"), "{error}");
 }

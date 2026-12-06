@@ -7,9 +7,10 @@ import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 
+import { learningSourcesKey } from '@/features/learning/api/learningQueryKeys';
 import { resetSourceRecheckStore } from '@/features/learning/sources/sourceRecheckStore';
 import { SOURCE_PAGE_SIZE_KEY, SourcesPanel } from '@/features/learning/sources/SourcesPanel';
-import { learningSourcesKey, useAddLearningWebSource } from '@/features/learning/sources/useLearningSources';
+import { useAddLearningWebSource } from '@/features/learning/sources/useLearningSources';
 import { learningProgramKey, LEARNING_PROGRAMS_KEY } from '@/features/learning/workspace/useLearningStudio';
 import { ReaderPane } from '@/features/reading/components/ReaderPane';
 import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';

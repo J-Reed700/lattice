@@ -360,6 +360,10 @@ async fn completed_and_assessed_lessons_are_protected_by_current_outcome_joins()
     sqlx::query("INSERT INTO learning_assessment_form_item_outcomes(form_id,item_ordinal,outcome_id) VALUES(?,0,?)")
         .bind(&form_id).bind(&outcome_id).execute(&pool).await?;
 
+    let plan = repo.plan(&program.summary.id).await?;
+    assert!(plan.protected_lesson_ids.contains(&completed_lesson));
+    assert!(plan.protected_lesson_ids.contains(&assessed_lesson));
+
     let rejected_completed = repo
         .preview(&PreviewLearningCurriculumRevisionRequestDto {
             operation_id: op_id(),
@@ -384,6 +388,70 @@ async fn completed_and_assessed_lessons_are_protected_by_current_outcome_joins()
         })
         .await;
     assert!(rejected_assessed.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_plan_reports_a_lesson_completed_since_the_snapshot_as_protected_and_preview_agrees(
+) -> Result<()> {
+    let pool = pool().await?;
+    let database = Database::new(pool.clone());
+    let program = active_program(&database).await?;
+    let repo = LearningCurriculumRepository::new(database.clone());
+    let accepted = repo
+        .plan(&program.summary.id)
+        .await?
+        .accepted_revision
+        .expect("accepted snapshot");
+    let completed_lesson = accepted.modules[1].lessons[0].id.clone();
+    let open_lesson = accepted.modules[1].lessons[1].id.clone();
+    sqlx::query("UPDATE learning_lessons SET completed=1 WHERE id=?")
+        .bind(&completed_lesson)
+        .execute(&pool)
+        .await?;
+
+    let plan = repo.plan(&program.summary.id).await?;
+    assert_eq!(
+        plan.protected_lesson_ids,
+        std::slice::from_ref(&completed_lesson)
+    );
+    let skip = |lesson_id: String| PreviewLearningCurriculumRevisionRequestDto {
+        operation_id: op_id(),
+        program_id: program.summary.id.clone(),
+        expected_revision: program.summary.revision,
+        reason: "Shorten the course".into(),
+        operations: vec![LearningCurriculumOperation::SkipLesson { lesson_id }],
+    };
+    assert!(repo.preview(&skip(completed_lesson)).await.is_err());
+    assert!(repo
+        .preview(&skip(open_lesson))
+        .await?
+        .draft_revision
+        .is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_snapshot_lesson_with_no_row_is_a_broken_invariant_not_a_skip() -> Result<()> {
+    let pool = pool().await?;
+    let database = Database::new(pool);
+    let program = active_program(&database).await?;
+    let repo = LearningCurriculumRepository::new(database.clone());
+    let mut snapshot = repo
+        .plan(&program.summary.id)
+        .await?
+        .accepted_revision
+        .expect("accepted snapshot");
+    snapshot.modules[0].lessons[0].id = uuid::Uuid::new_v4().to_string();
+
+    let mut read = database.begin_read().await?;
+    let brought = LearningCurriculumRepository::bring_up_to_progress(
+        &mut read,
+        &program.summary.id,
+        &mut snapshot,
+    )
+    .await;
+    assert!(brought.is_err());
     Ok(())
 }
 
@@ -581,12 +649,16 @@ async fn job_restart_recovery_retry_and_publication_are_durable_and_atomic() -> 
     assert!(jobs(&database).claim(&job.id).await?.is_some());
     let draft_body = "{\"blocks\":[{\"body\":\"Unpublished lesson draft\"}]}";
     crate::lesson_drafts::run(&database, &curriculum, &job.id, &target, async {
-        crate::lesson_drafts::authoring(crate::lesson_drafts::AuthoringContext {
-            scope_hash: "same-lesson-request".into(),
-            prompt: "Original authoring prompt and citation order".into(),
-            sources: program.sources.clone(),
-            reference_hashes: crate::teaching::versions(&program.sources),
-        });
+        crate::lesson_drafts::keep_authoring(
+            "same-lesson-request",
+            &crate::lesson_drafts::AuthoringContext {
+                input_hash: "matching-inputs".into(),
+                prompt: "Original authoring prompt and citation order".into(),
+                sources: program.sources.clone(),
+                reference_hashes: crate::teaching::versions(&program.sources),
+            },
+        )
+        .await?;
         assert!(crate::lesson_drafts::resume("matching-inputs".into())
             .await?
             .is_none());
@@ -697,11 +769,10 @@ async fn job_restart_recovery_retry_and_publication_are_durable_and_atomic() -> 
         additional.id = uuid::Uuid::new_v4().to_string();
         additional.excerpt = "Additional research never grants publication approval.".into();
         augmented.push(additional);
-        let (input_hash, authoring) =
-            crate::lesson_drafts::reusable_authoring("same-lesson-request", &augmented)
-                .await?
-                .expect("additional research retains the authoring context");
-        assert_eq!(input_hash, "matching-inputs");
+        let authoring = crate::lesson_drafts::reusable_authoring("same-lesson-request", &augmented)
+            .await?
+            .expect("additional research retains the authoring context");
+        assert_eq!(authoring.input_hash, "matching-inputs");
         assert_eq!(
             authoring.prompt,
             "Original authoring prompt and citation order"
@@ -726,7 +797,6 @@ async fn job_restart_recovery_retry_and_publication_are_durable_and_atomic() -> 
                 .await?
                 .is_none()
         );
-        crate::lesson_drafts::authoring(authoring);
         assert_eq!(
             crate::lesson_drafts::resume("matching-inputs".into())
                 .await?
@@ -782,7 +852,6 @@ async fn job_restart_recovery_retry_and_publication_are_durable_and_atomic() -> 
                 input_hash: "matching-inputs".into(),
                 candidate: "should not overwrite an interrupted job".into(),
                 teaching_receipt: None,
-                authoring: None,
                 claim_inventory: None,
                 pending_repair: None,
                 teaching_passes: None,
@@ -923,6 +992,74 @@ async fn job_restart_recovery_retry_and_publication_are_durable_and_atomic() -> 
         LearningCurriculumLessonState::Ready
     );
     Ok(())
+}
+
+/// A job interrupted after research but before its first draft is saved resumes
+/// from the kept authoring context alone.
+#[tokio::test]
+async fn a_kept_authoring_context_resumes_a_lesson_that_never_saved_a_draft() -> Result<()> {
+    let pool = pool().await?;
+    let database = Database::new(pool);
+    let program = active_program(&database).await?;
+    let curriculum = LearningCurriculumRepository::new(database.clone());
+    let target = curriculum
+        .plan(&program.summary.id)
+        .await?
+        .accepted_revision
+        .expect("accepted")
+        .modules[0]
+        .lessons[0]
+        .id
+        .clone();
+    let job = curriculum
+        .start_job(&StartLearningGenerationJobRequestDto {
+            operation_id: op_id(),
+            program_id: program.summary.id.clone(),
+            expected_revision: program.summary.revision,
+            kind: LearningGenerationJobKind::LessonPreparation,
+            request_json: serde_json::json!({"lessonIds":[target]}).to_string(),
+            progress_total: 1,
+        })
+        .await?;
+    assert!(jobs(&database).claim(&job.id).await?.is_some());
+    crate::lesson_drafts::run(&database, &curriculum, &job.id, &target, async {
+        crate::lesson_drafts::keep_authoring(
+            "lesson-request",
+            &crate::lesson_drafts::AuthoringContext {
+                input_hash: "hash-of-the-research".into(),
+                prompt: "Prompt written after research".into(),
+                sources: program.sources.clone(),
+                reference_hashes: crate::teaching::versions(&program.sources),
+            },
+        )
+        .await
+    })
+    .await?;
+    assert!(curriculum.lesson_draft(&job.id, &target).await?.is_none());
+
+    crate::lesson_drafts::run(&database, &curriculum, &job.id, &target, async {
+        let kept = crate::lesson_drafts::reusable_authoring("lesson-request", &program.sources)
+            .await?
+            .expect("the kept context is found without a saved draft");
+        assert_eq!(kept.input_hash, "hash-of-the-research");
+        assert_eq!(kept.prompt, "Prompt written after research");
+
+        let mut changed = program.sources.clone();
+        changed[0].excerpt.push_str(" Changed original reference.");
+        assert!(
+            crate::lesson_drafts::reusable_authoring("lesson-request", &changed)
+                .await?
+                .is_none()
+        );
+        assert!(crate::lesson_drafts::reusable_authoring(
+            "another-lesson-request",
+            &program.sources
+        )
+        .await?
+        .is_none());
+        Ok(())
+    })
+    .await
 }
 
 async fn shared_file_pool(directory: &std::path::Path) -> Result<SqlitePool> {

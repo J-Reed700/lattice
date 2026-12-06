@@ -18,6 +18,16 @@ pub use delete::{delete_conversation, delete_conversation_impl};
 pub use rename::{rename_conversation, rename_conversation_impl};
 pub use space::create_conversation_space_impl;
 
+/// `title` as a conversation's title is saved, whether it names a new
+/// conversation or renames one, or why it cannot be one.
+pub fn conversation_title(container: &Container, title: &str) -> Result<String> {
+    container
+        .security_context()
+        .input_validator()
+        .validate_search_query(title)
+        .map_err(|e| AppError::Other(format!("Invalid title: {}", e)))
+}
+
 /// Creates a conversation with a title and an optional system prompt.
 ///
 /// # Errors
@@ -29,14 +39,7 @@ pub async fn create_conversation_impl(
     title: String,
     system_prompt: Option<String>,
 ) -> Result<Conversation> {
-    // 1. Input validation
-    let sanitized_title = container
-        .security_context()
-        .input_validator()
-        .validate_search_query(&title)
-        .map_err(|e| AppError::Other(format!("Invalid title: {}", e)))?;
-
-    // 2. Delegate to service
+    let sanitized_title = conversation_title(container, &title)?;
     let service = container.conversation_service();
     let conversation = service
         .create_conversation(sanitized_title, system_prompt)

@@ -15,8 +15,8 @@ pub use jobs::{
     advance_generation_job, cancel_generation_job, fail_generation_job, finish_generation_job,
     recover_interrupted_jobs, start_generation_job, validate_generation_job,
 };
-pub use revision::apply_curriculum_revision;
 pub(crate) use revision::required_count;
+pub use revision::{apply_curriculum_revision, protected_lesson_ids};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

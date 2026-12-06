@@ -1,9 +1,14 @@
 use super::*;
-use lattice_core::application::services::tool_handles::ToolHandles;
+use lattice_core::application::services::model_contract::kept::TurnNames;
+use lattice_core::application::services::model_contract::test_support::ClashingWith;
+use lattice_core::application::services::tool_handles::{Message, ToolHandles};
 use serde_json::json;
+use std::sync::Arc;
 
 fn rendered(tool: &str, arguments: Value, data: Value, handles: &ToolHandles) -> String {
-    render(tool, &data, &CallView::new(tool, &arguments, handles)).unwrap()
+    render(tool, &data, &CallView::new(tool, &arguments, handles))
+        .unwrap()
+        .unwrap()
 }
 
 fn search_data() -> Value {
@@ -26,7 +31,7 @@ fn search_data() -> Value {
 
 #[test]
 fn a_history_search_names_each_message_and_shows_no_id_or_sequence() {
-    let handles = ToolHandles::new();
+    let handles = ToolHandles::unstored();
     let text = rendered(
         TOOL_SEARCH_CONVERSATION_HISTORY,
         json!({"query": "kiln"}),
@@ -49,7 +54,7 @@ fn a_history_search_names_each_message_and_shows_no_id_or_sequence() {
 
 #[test]
 fn a_history_search_with_more_matches_resumes_at_the_next_one() {
-    let handles = ToolHandles::new();
+    let handles = ToolHandles::unstored();
     let text = rendered(
         TOOL_SEARCH_CONVERSATION_HISTORY,
         json!({"query": "kiln"}),
@@ -69,7 +74,7 @@ fn a_history_search_with_more_matches_resumes_at_the_next_one() {
 
 #[test]
 fn a_cut_history_read_resumes_the_same_read() {
-    let handles = ToolHandles::new();
+    let handles = ToolHandles::unstored();
     let data = json!({
         "conversation_scope": "current",
         "messages": [{"message_id": "msg-cc", "sequence": 3, "role": "user",
@@ -102,7 +107,7 @@ fn a_cut_history_read_resumes_the_same_read() {
 
 #[test]
 fn saved_knowledge_shows_the_item_and_its_evidence_without_any_id() {
-    let handles = ToolHandles::new().in_conversation("conv-1");
+    let handles = ToolHandles::unstored().in_conversation("conv-1");
     let item = |conversation: &str| {
         json!({
             "id": "item-9", "conversationId": conversation,
@@ -141,4 +146,21 @@ fn saved_knowledge_shows_the_item_and_its_evidence_without_any_id() {
         "{other}"
     );
     assert!(!other.contains("[h"), "{other}");
+}
+
+#[test]
+fn a_history_search_fails_when_a_message_cannot_be_named() {
+    let names = Arc::new(TurnNames::unstored());
+    names.name(ClashingWith::<Message>::new()).unwrap();
+    let handles = ToolHandles::in_turn(names, &[]);
+    let arguments = json!({"query": "kiln"});
+
+    let error = render(
+        TOOL_SEARCH_CONVERSATION_HISTORY,
+        &search_data(),
+        &CallView::new(TOOL_SEARCH_CONVERSATION_HISTORY, &arguments, &handles),
+    )
+    .unwrap_err();
+
+    assert!(error.to_string().contains("handle prefix 'h'"), "{error}");
 }

@@ -99,7 +99,7 @@ const source = { id: 'source-1', title: 'Field guide', url: 'https://example.org
 function lesson(id: string, title: string, ready = false): LearningLessonDto {
   return {
     id, title, objective: ready ? `Explain ${title.toLowerCase()}` : '', estimatedMinutes: 20,
-    preparation: ready ? 'ready' : 'outline', completed: false,
+    preparation: ready ? 'ready' : 'outline', deepenable: [], deepDives: [], completed: false,
     blocks: ready ? [
       { kind: 'explanation', title: 'The idea', body: 'A source-backed explanation.', sourceIds: ['source-1'] },
       { kind: 'worked_example', title: 'Worked through', body: 'A short worked example.', sourceIds: ['source-1'] },
@@ -633,7 +633,7 @@ describe('Learning Studio program workflow', () => {
     await user.click(more);
     await user.click(screen.getByRole('menuitem', { name: 'Plan' }));
     expect(more).toHaveAttribute('aria-current', 'page');
-    await waitFor(() => expect(screen.getByRole('region', { name: 'Program workspace content' })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('tabpanel', { name: 'Plan' })).toHaveFocus());
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
@@ -789,7 +789,7 @@ describe('Learning Studio program workflow', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Canvas' }));
     expect(await screen.findByTestId('canvas-panel')).toBeVisible();
     expect(more).toHaveAttribute('aria-current', 'page');
-    await waitFor(() => expect(screen.getByRole('region', { name: 'Program workspace content' })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('tabpanel', { name: 'Canvas' })).toHaveFocus());
 
     await user.click(more);
     mocks.flush.mockResolvedValueOnce(false);
@@ -797,7 +797,7 @@ describe('Learning Studio program workflow', () => {
     expect(screen.getByTestId('canvas-panel')).toBeVisible();
     expect(screen.queryByTestId('plan-panel')).not.toBeInTheDocument();
     expect(more).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('menu')).toBeVisible();
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
   it('opens an activity’s lesson and section only after pending edits are saved', async () => {

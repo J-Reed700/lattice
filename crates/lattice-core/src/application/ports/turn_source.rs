@@ -75,19 +75,21 @@ pub trait TurnSourcePort: Send + Sync + std::fmt::Debug {
 
     /// The prompt block, at most about `max_chars` long, with what the source
     /// finds for `question` (`None` on a closed-book turn, which searches
-    /// nothing).
+    /// nothing). Fails when the block cannot be written, or the names it
+    /// gives cannot be kept: the turn fails rather than running without it.
     async fn context_block(
         &self,
         max_chars: usize,
         tools_offered: bool,
         question: Option<&str>,
-    ) -> String;
+    ) -> Result<String>;
 
     /// What the source found for `question` to number with the library's
     /// passages, best first, at most about `max_chars` long. A source that
-    /// cites by its own means, as a folder cites lines, has none.
-    async fn passages(&self, _question: &str, _max_chars: usize) -> Vec<SourcePassage> {
-        Vec::new()
+    /// cites by its own means, as a folder cites lines, has none. Fails when
+    /// the names it gives cannot be kept.
+    async fn passages(&self, _question: &str, _max_chars: usize) -> Result<Vec<SourcePassage>> {
+        Ok(Vec::new())
     }
 
     /// What a reply of this source's turn may point at, beyond `markers`.
@@ -96,8 +98,8 @@ pub trait TurnSourcePort: Send + Sync + std::fmt::Debug {
     }
 
     /// A reply saved before references, with what it pointed at in this source written as names.
-    fn old_references(&self, reply: String) -> String {
-        reply
+    fn old_references(&self, reply: String) -> Result<String> {
+        Ok(reply)
     }
 
     /// Runs one of the source's tool calls, its result cut to `max_chars`.

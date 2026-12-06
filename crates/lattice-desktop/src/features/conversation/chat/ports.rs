@@ -186,13 +186,14 @@ pub trait ChatStorage: Send + Sync {
     fn chat_starter_cache(&self) -> Arc<dyn ChatStarterCache>;
     /// What the conversation reads beside the chat: an Explorer thread's
     /// folder, with the open file the request names checked against it, or a
-    /// tutor chat's course; `None` for every other conversation.
+    /// course chat's course; `None` for every other conversation. A binding
+    /// that cannot be read is an error, not a plain chat.
     async fn turn_source(
         &self,
         conversation_id: &str,
         focus: Option<&ExplorerFocusDto>,
         names: Arc<TurnNames>,
-    ) -> Option<TurnSource>;
+    ) -> Result<Option<TurnSource>>;
     /// What a conversation has shown its model, under the names it gave each thing.
     fn kept_names(&self) -> Arc<KeptNames>;
 }

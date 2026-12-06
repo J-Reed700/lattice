@@ -449,25 +449,60 @@ export function createVaultAPIMock() {
     createLearningTangent: vi
       .fn()
       .mockImplementation(async (request) => ({
-        conversationId: 'mock-tangent-conv-id',
-        programId: request.programId,
-        programTitle: 'Mock Program',
-        spaceId: 'mock-space-id',
-        moduleId: request.moduleId,
-        moduleTitle: 'Mock Module',
-        lessonId: request.lessonId,
-        lessonTitle: 'Mock Lesson',
-        sectionIndex: request.sectionIndex ?? null,
-        sectionTitle: request.sectionTitle ?? null,
-        selectedText: request.selectedText,
-        title: request.sectionTitle ?? 'Mock Tangent',
-        createdAt: Date.now(),
-        updatedAt: new Date().toISOString(),
-        messageCount: 1,
-        contextMessageCount: 1,
+        ok: true,
+        data: {
+          conversationId: 'mock-tangent-conv-id',
+          programId: request.programId,
+          programTitle: 'Mock Program',
+          spaceId: 'mock-space-id',
+          moduleId: request.moduleId,
+          moduleTitle: 'Mock Module',
+          lessonId: request.lessonId,
+          lessonTitle: 'Mock Lesson',
+          sectionIndex: request.sectionIndex ?? null,
+          sectionTitle: request.sectionTitle ?? null,
+          selectedText: request.selectedText,
+          title: request.sectionTitle ?? 'Mock Tangent',
+          createdAt: Date.now(),
+          updatedAt: new Date().toISOString(),
+          messageCount: 1,
+          contextMessageCount: 1,
+        },
       })),
-    listLearningTangents: vi.fn().mockResolvedValue([]),
-    setConversationCourse: vi.fn().mockResolvedValue(undefined),
+    listLearningTangents: vi.fn().mockResolvedValue({ ok: true, data: [] }),
+    createTutorChat: vi
+      .fn()
+      .mockImplementation(async (request) => ({
+        ok: true,
+        data: {
+          id: 'mock-tutor-chat-id',
+          title: request.title,
+          programId: request.programId,
+          lessonId: request.lessonId,
+          updatedAt: new Date().toISOString(),
+        },
+      })),
+    deepenLearningSection: vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        lessonId: 'mock-lesson',
+        sectionIndex: 0,
+        deepDive: {
+          content: '### Why the tides lag the Moon\n\nThe ocean takes hours to respond, and the shape of each basin delays the crest further.',
+          sourceIds: [],
+        },
+      },
+    }),
+    critiqueLessonResponse: vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        verdict: 'solid',
+        summary: 'Sound reasoning that follows the lesson.',
+        strengths: ['Identifies the key causal link'],
+        gaps: [],
+        followUpQuestion: null,
+      },
+    }),
 
     __reset: vi.fn(() => {
       Object.values(api).forEach((value) => {

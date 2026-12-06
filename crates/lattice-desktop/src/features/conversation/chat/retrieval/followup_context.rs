@@ -413,7 +413,7 @@ mod followup_label_tests {
     #[test]
     fn a_followup_behind_an_attachment_is_labelled_two() {
         let mut sources = vec![source("attached"), source("earlier")];
-        name_sources(&TurnNames::unstored(), &mut sources);
+        name_sources(&TurnNames::unstored(), &mut sources).unwrap();
         let document = FollowupDocument {
             document_id: "earlier".to_string(),
             file_name: "earlier.md".to_string(),

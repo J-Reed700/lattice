@@ -80,17 +80,18 @@ pub async fn generate_learning_program(
             let deps = source_deps(&container);
             let sources = crate::features::learning::sources::acquire(&deps, &request).await?;
             progress.stage(crate::features::learning::outline_progress::OutlineStage::LoadingModel);
+            let requirements = model_requirements::outline(request.course_depth);
             // A temporary model outage is waited out, call by call; see
             // `patient_model`. A refusal, such as no Learning model or too
             // small a window, is not an outage and fails once.
             let pin = patiently(progress.as_ref(), Backoff::default(), |_| {
-                container.learning_llm(model_requirements::outline())
+                container.learning_llm(requirements.clone())
             })
             .await?;
             progress.model(pin.llm.model_name());
             model_requirements::ensure_window(
                 pin.llm.as_ref(),
-                &model_requirements::outline(),
+                &requirements,
                 "Drafting this course outline",
             )?;
             let llm = PatientModel::new(pin.llm.as_ref(), progress.as_ref());
@@ -151,14 +152,15 @@ pub async fn repair_learning_outline(
     match progress
         .run(async {
             progress.stage(crate::features::learning::outline_progress::OutlineStage::LoadingModel);
+            let requirements = model_requirements::outline_repair();
             let pin = patiently(progress.as_ref(), Backoff::default(), |_| {
-                container.learning_llm(model_requirements::outline())
+                container.learning_llm(requirements.clone())
             })
             .await?;
             progress.model(pin.llm.model_name());
             model_requirements::ensure_window(
                 pin.llm.as_ref(),
-                &model_requirements::outline(),
+                &requirements,
                 "Repairing this course outline",
             )?;
             let llm = PatientModel::new(pin.llm.as_ref(), progress.as_ref());
