@@ -28,7 +28,7 @@ import {
   tutorChatsKey,
 } from '@/features/learning/api/learningQueryKeys';
 import { refreshRecallReaders, registerLearningAffected } from '@/features/learning/edits/affected';
-import { COURSE_TURN_EFFECTS, type CourseTurnEffect } from '@/lib/bindings';
+import type { CourseTurnEffect } from '@/lib/bindings';
 import { refreshAffected } from '@/shared/edits/affected';
 
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
@@ -108,6 +108,7 @@ const COURSE_TURN_VIEWS: Record<CourseTurnEffect, (programId: string) => readonl
 /** Reads again every view a course turn's tools can change, which the backend
  * lists as `COURSE_TURN_EFFECTS`. */
 export async function invalidateCourseTurnEffects(client: QueryClient, programId: string) {
+  const { COURSE_TURN_EFFECTS } = await import('@/lib/bindings');
   await Promise.all(
     COURSE_TURN_EFFECTS
       .flatMap((effect) => COURSE_TURN_VIEWS[effect](programId))

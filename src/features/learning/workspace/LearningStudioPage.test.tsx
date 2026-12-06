@@ -597,7 +597,7 @@ describe('Learning Studio program workflow', () => {
     expect(screen.getByRole('radio', { name: /First principle/ })).toBeVisible();
   });
 
-  it('keeps a practical session mounted when switching workspace groups and exposes More as a keyboard menu', async () => {
+  it('keeps a practical session mounted when switching workspace groups', async () => {
     const user = userEvent.setup();
     const active = program('active', true);
     mocks.list.mockResolvedValue(ok([summary(active)]));
@@ -623,6 +623,16 @@ describe('Learning Studio program workflow', () => {
     await user.click(within(mainNav).getByRole('tab', { name: 'Practice' }));
     await openLab(user);
     expect(screen.getByRole('textbox', { name: 'Lab scratchpad' })).toHaveValue('keep this work');
+  });
+
+  it('exposes More as a keyboard menu and focuses the chosen panel', async () => {
+    const user = userEvent.setup();
+    const active = program('active', true);
+    mocks.list.mockResolvedValue(ok([summary(active)]));
+    mocks.get.mockResolvedValue(ok(active));
+    mocks.plan.mockResolvedValue(ok({ programId: 'program-1', blocks: [] }));
+    show();
+    await user.click(await screen.findByRole('button', { name: /A thoughtful course/ }));
 
     const more = screen.getByRole('button', { name: 'More' });
     await user.click(more);

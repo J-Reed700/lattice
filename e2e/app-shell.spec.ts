@@ -1971,7 +1971,7 @@ test('Learning Studio integrates with the app shell and opens its Quizzes tab', 
     };
     const lesson = (id: string, title: string) => ({
       id, title, objective: `Explain ${title.toLowerCase()} and apply it to a production decision.`, estimatedMinutes: 30,
-      preparation: 'ready', completed: false,
+      preparation: 'ready', completed: false, deepenable: [], deepDives: [],
       blocks: [
         { kind: 'explanation', title: 'Build the mental model', body: 'Start from the observable failure, then identify which state transition must remain stable when a request is delivered more than once.', sourceIds: [source.id] },
         { kind: 'worked_example', title: 'Trace a duplicate request', body: 'Follow one request through a timeout, retry, and replay. The stable identifier lets the service return the stored result without repeating the effect.', sourceIds: [source.id] },

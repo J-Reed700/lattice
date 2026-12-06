@@ -2434,7 +2434,7 @@ async function runExtendedStudioJourney(page: Page, width: number, height: numbe
   await expect(lessonDialog).toHaveCount(0);
   await expect(plan.getByText("Accepted revision 2", { exact: true })).toBeVisible();
   await plan.getByRole("button", { name: /^Plan actions for / }).first().click();
-  await page.getByRole("button", { name: "Challenge prereq", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Challenge prereq", exact: true }).click();
   await plan.getByRole("button", { name: "Preview changes", exact: true }).click();
   await expect(plan.getByRole("heading", { name: "Review before accepting" })).toBeVisible();
   await expect(plan.getByText("Challenge the prerequisite for Compare field measurements.", { exact: true })).toBeVisible();

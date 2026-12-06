@@ -279,6 +279,8 @@ export async function installLearningStudioBackend(page: Page) {
       estimatedMinutes: 25,
       preparation: "ready",
       completed: false,
+      deepenable: [],
+      deepDives: [],
       blocks: [
         {
           kind: "explanation",

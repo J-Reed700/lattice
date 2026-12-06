@@ -29,12 +29,10 @@ const spokenWords = 'The quick brown fox jumps over the lazy dog.';
 const scratchHome = path.join(output, 'lattice-home');
 
 async function invoke(command, args = {}) {
-  const response = await browser.execute(async (command, args) => {
-    try {
-      return { ok: true, value: await window.__TAURI__.core.invoke(command, args) };
-    } catch (error) {
-      return { ok: false, failure: error };
-    }
+  const response = await browser.executeAsync((command, args, done) => {
+    window.__TAURI__.core.invoke(command, args)
+      .then(value => done({ ok: true, value }))
+      .catch(error => done({ ok: false, failure: error }));
   }, command, args);
   assert.equal(response.ok, true, `${command}: ${JSON.stringify(response.failure)}`);
   return response.value;
@@ -152,16 +150,12 @@ async function launch(env = {}) {
   await browser.setTimeout({ script: 30_000, implicit: 0 });
   await browser.waitUntil(async () => browser.execute(() => Boolean(window.__TAURI__?.core)), { timeout: 30_000 });
   assert.equal(await invoke('plugin:app|identifier'), manifest.identifier);
-  const titled = await browser.execute(async () => {
-    try {
-      const candidate = window.__TAURI__.window.getCurrentWindow();
-      await candidate.setTitle('Lattice Compatibility Test — isolated test library');
-      await candidate.show();
-      await candidate.setFocus();
-      return true;
-    } catch (error) {
-      return String(error);
-    }
+  const titled = await browser.executeAsync(done => {
+    const candidate = window.__TAURI__.window.getCurrentWindow();
+    candidate.setTitle('Lattice Compatibility Test — isolated test library')
+      .then(() => candidate.show())
+      .then(() => candidate.setFocus())
+      .then(() => done(true)).catch(error => done(String(error)));
   });
   assert.equal(titled, true, 'The isolated test window must identify itself and receive focus');
   await browser.waitUntil(async () => browser.execute(() => document.visibilityState === 'visible'), {
@@ -322,7 +316,7 @@ test('packaged desktop: onboarding, registered learning reads, file access, jour
     await step('language catalog is registered and Python resolves inside the installed app', async () => {
       const catalog = await invoke('plugin:learning|get_learning_runtime_catalog');
       assert.deepEqual(catalog.map(runtime => runtime.id), ['csharp', 'rust', 'node', 'python']);
-      const resourceDir = await browser.execute(async () => window.__TAURI__.path.resourceDir());
+      const resourceDir = await browser.executeAsync(done => window.__TAURI__.path.resourceDir().then(done));
       const pythonRuntime = path.join(resourceDir, 'resources', 'learning-python');
       assert.equal(path.resolve(pythonRuntime), path.resolve(manifest.pythonRuntime));
       const python = JSON.parse(await readFile(path.join(pythonRuntime, 'runtime-manifest.json'), 'utf8'));
@@ -330,7 +324,7 @@ test('packaged desktop: onboarding, registered learning reads, file access, jour
       results.checks.push('learning-runtime-bundle');
     });
     await step('real file reads support spaces and Unicode; missing files reject cleanly', async () => {
-      const dataDir = await browser.execute(async () => window.__TAURI__.path.appDataDir());
+      const dataDir = await browser.executeAsync(done => window.__TAURI__.path.appDataDir().then(done));
       assert.ok(dataDir.includes(manifest.identifier), 'Fixture must live in this isolated test library');
       const fixture = path.join(dataDir, 'sample notes café.md');
       await writeFile(fixture, await readFile(manifest.fixture));
@@ -342,7 +336,7 @@ test('packaged desktop: onboarding, registered learning reads, file access, jour
       results.checks.push('native-file-access');
     });
     await step('Explorer reads real files and rejects paths outside its selected folder', async () => {
-      const dataDir = await browser.execute(async () => window.__TAURI__.path.appDataDir());
+      const dataDir = await browser.executeAsync(done => window.__TAURI__.path.appDataDir().then(done));
       assert.ok(dataDir.includes(manifest.identifier));
       const root = path.join(dataDir, 'Explorer café');
       await mkdir(root, { recursive: true });
@@ -577,7 +571,7 @@ test('packaged desktop: the mic says what is missing, then hears a recording thr
     voice.error = String(error);
     voice.appExitCode = app?.exitCode ?? null;
     if (browser) {
-      voice.page = await browser.execute(async () => {
+      voice.page = await browser.executeAsync(async done => {
         const settle = (promise, ms = 10_000) => Promise.race([
           promise, new Promise((_, reject) => setTimeout(() => reject(new Error(`no answer in ${ms}ms`)), ms)),
         ]);
@@ -596,7 +590,7 @@ test('packaged desktop: the mic says what is missing, then hears a recording thr
           report.audioContextResumed = context.state;
           await settle(context.close());
         } catch (e) { report.audioContext = `${report.audioContext ?? ''} ${e.name}: ${e.message}`.trim(); }
-        return report;
+        done(report);
       }).catch(e => ({ probeFailed: String(e) }));
       await browser.saveScreenshot(path.join(reports, 'voice-failure.png')).catch(() => {});
     }
