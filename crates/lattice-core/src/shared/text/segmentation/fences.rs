@@ -1,4 +1,4 @@
-//! Fenced code blocks of a Markdown text: the one recognizer.
+//! Fenced code blocks of a whole Markdown text.
 
 use std::ops::Range;
 

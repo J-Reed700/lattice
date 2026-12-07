@@ -1,20 +1,29 @@
-//! A review finding and where it is. Across review passes a finding is
-//! identified by what raised it and what it is about (`FindingId`), never by
-//! its wording, which the reviewer rewrites every pass. Rows stored before
-//! finding ids are identified by kind and place (`FindingKey`).
-use lattice_core::domain::learning::claim_review::text_sha256;
-use lattice_core::shared::text::plain_text;
+//! A review finding: what raised it (`origin`), the part it is at (`site`),
+//! the deterministic rule it reports (`rule`), the candidate's text at that
+//! part (`candidate`), and what the review loop keeps of findings between
+//! passes. Across review passes a finding is identified by what raised it and
+//! what it is about (`FindingId`), never by its wording, which the reviewer
+//! rewrites every pass. Rows stored before finding ids are identified by kind
+//! and place (`FindingKey`).
 use lattice_core::shared::text::same_text;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::BTreeSet;
 
 mod candidate;
+mod origin;
+mod rule;
+mod site;
+
 #[cfg(test)]
 pub(crate) use candidate::part_quote;
 pub(crate) use candidate::{
     leaves, new_sentences, part_at, sentences_in, sentences_of, site_sha256, unit,
 };
+pub(crate) use origin::subject_of;
+pub use origin::{FindingId, Origin, OriginKind, PlanCheck, Shortcoming};
+pub use rule::{Remedy, Rule};
+pub(crate) use site::index_segment;
+pub use site::FindingSite;
 
 /// What raised a finding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -51,378 +60,6 @@ impl FindingKind {
         .into_iter()
         .find(|kind| kind.as_str() == value)
     }
-}
-
-/// The part of the material a finding is about: the application's own
-/// zero-based `section-N` and question indices.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "unit", content = "index")]
-pub enum FindingSite {
-    Lesson,
-    Section(usize),
-    Question(usize),
-}
-
-impl FindingSite {
-    /// The site of flat unit index `unit` in a lesson of `sections` sections: sections first, then questions.
-    pub fn of_unit(unit: usize, sections: usize) -> Self {
-        match unit.checked_sub(sections) {
-            None => Self::Section(unit),
-            Some(question) => Self::Question(question),
-        }
-    }
-
-    /// [`Self::of_unit`] with the length of `candidate`'s `blocks` array (0 when it has none).
-    pub fn in_candidate(candidate: &Value, unit: usize) -> Self {
-        let sections = candidate
-            .get("blocks")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
-        Self::of_unit(unit, sections)
-    }
-
-    /// The flat unit index of this site; none for the whole lesson.
-    pub fn unit(self, sections: usize) -> Option<usize> {
-        match self {
-            Self::Lesson => None,
-            Self::Section(index) => Some(index),
-            Self::Question(index) => sections.checked_add(index),
-        }
-    }
-
-    /// The site a JSON pointer into the candidate is in:
-    /// `/blocks/3/title` is section 3, `/questions` the whole lesson.
-    pub fn of_pointer(pointer: &str) -> Self {
-        let mut parts = pointer.trim_start_matches('/').split('/');
-        match (parts.next(), parts.next().and_then(index_segment)) {
-            (Some("blocks"), Some(index)) => Self::Section(index),
-            (Some("questions"), Some(index)) => Self::Question(index),
-            _ => Self::Lesson,
-        }
-    }
-
-    /// The site a candidate part names: an evidence ID (`blocks-3`,
-    /// `questions-1`) or a quotation check's path (`blocks[3]`).
-    pub fn of_part(id: &str) -> Option<Self> {
-        let (field, index) = id
-            .strip_suffix(']')
-            .and_then(|id| id.split_once('['))
-            .or_else(|| id.rsplit_once('-'))?;
-        let index = index_segment(index)?;
-        match field {
-            "blocks" => Some(Self::Section(index)),
-            "questions" => Some(Self::Question(index)),
-            _ => None,
-        }
-    }
-
-    /// ("blocks", 3) or ("questions", 1); none for the whole lesson.
-    pub fn array(self) -> Option<(&'static str, usize)> {
-        match self {
-            Self::Lesson => None,
-            Self::Section(index) => Some(("blocks", index)),
-            Self::Question(index) => Some(("questions", index)),
-        }
-    }
-
-    /// The pointer of the block or question this site is, or none for the
-    /// whole lesson.
-    pub fn pointer(self) -> Option<String> {
-        self.array().map(|(list, index)| format!("/{list}/{index}"))
-    }
-
-    /// The pointer of `field` of this site's block or question.
-    pub fn field_pointer(self, field: &str) -> Option<String> {
-        self.pointer().map(|pointer| format!("{pointer}/{field}"))
-    }
-
-    /// `blocks-3`: how an evidence ID names this site.
-    pub fn part_id(self) -> Option<String> {
-        self.array().map(|(list, index)| format!("{list}-{index}"))
-    }
-
-    /// `blocks[3]`: how a quotation check's path names this site.
-    pub fn path(self) -> Option<String> {
-        self.array().map(|(list, index)| format!("{list}[{index}]"))
-    }
-
-    /// `lesson`, `section-3` or `question-1`: how a site is written in an id.
-    pub fn id_text(self) -> String {
-        match self {
-            Self::Lesson => "lesson".to_owned(),
-            Self::Section(index) => format!("section-{index}"),
-            Self::Question(index) => format!("question-{index}"),
-        }
-    }
-
-    /// "The whole lesson", "Section 4" or "Question 2".
-    pub fn label(self) -> String {
-        match self {
-            Self::Lesson => "The whole lesson".to_owned(),
-            Self::Section(index) => format!("Section {}", index + 1),
-            Self::Question(index) => format!("Question {}", index + 1),
-        }
-    }
-
-    /// "the lesson", "section 4" or "question 2".
-    pub fn plain(self) -> String {
-        match self {
-            Self::Lesson => "the lesson".to_owned(),
-            Self::Section(index) => format!("section {}", index + 1),
-            Self::Question(index) => format!("question {}", index + 1),
-        }
-    }
-
-    /// "Section 4 (candidate blocks-3)", or [`Self::label`] for the whole lesson.
-    pub fn note_label(self) -> String {
-        self.part_id().map_or_else(
-            || self.label(),
-            |id| format!("{} (candidate {id})", self.label()),
-        )
-    }
-
-    /// "Section 2 · Defining Tool Schemas" (the title as plain text, trimmed);
-    /// [`Self::label`] for a blank title and for other sites.
-    pub fn titled(self, title: &str) -> String {
-        let title = plain_text(title);
-        let title = title.trim();
-        match self {
-            Self::Section(_) if !title.is_empty() => format!("{} \u{b7} {title}", self.label()),
-            _ => self.label(),
-        }
-    }
-}
-
-/// An RFC 6901 array index: "0", or a nonzero digit followed by digits.
-pub(crate) fn index_segment(segment: &str) -> Option<usize> {
-    let digits = |rest: &str| rest.bytes().all(|byte| byte.is_ascii_digit());
-    let canonical = segment == "0"
-        || segment
-            .strip_prefix(|c: char| ('1'..='9').contains(&c))
-            .is_some_and(digits);
-    canonical.then(|| segment.parse().ok()).flatten()
-}
-
-/// A deterministic rule a lesson can break; one variant for each place that
-/// checks one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Rule {
-    /// The material could not be read as a whole.
-    Unreadable,
-    /// A schema violation.
-    Schema,
-    /// A teaching block has no body.
-    BlockBody,
-    /// A practice block lacks its rubric criteria.
-    PracticeRubric,
-    /// A quotation matches no saved reference.
-    Quotation,
-    /// A section has no title.
-    TitleMissing,
-    /// Two sections share a title.
-    TitleRepeated,
-    /// A check does not hold its answer back.
-    CheckHoldback,
-    /// A section opens a code fence it never closes.
-    FenceUnclosed,
-    /// A question has no prompt.
-    PromptMissing,
-    /// Two questions ask the same thing.
-    PromptRepeated,
-    /// A question has no answer explanation.
-    ExplanationMissing,
-    /// A question lacks [`CHOICES_PER_QUESTION`](crate::assessment::assessment_engine::checks::CHOICES_PER_QUESTION) distinct answer choices.
-    Choices,
-    /// A question's right choice is much longer than the others.
-    KeyLongest,
-    /// A question's prompt contains its answer.
-    AnswerInPrompt,
-    /// A question's feedback names a choice by letter, number, or position.
-    ChoiceByPosition,
-    /// A question's rationales do not match its choices.
-    RationaleCount,
-    /// A wrong choice has no reason.
-    RationaleMissing,
-    /// A specific sentence cites no source.
-    Uncited,
-    /// A citation is written into the lesson's text.
-    CitationLabel,
-    /// A sentence names a source by its number.
-    SourceNumber,
-    /// A sentence the lesson already said.
-    SentenceRepeated,
-    /// A check on an idea no example has shown.
-    UnshownCheck,
-    /// A recap before the reflection.
-    RecapFirst,
-    /// The mix of section kinds.
-    SectionMix,
-    /// The count of questions of each kind.
-    QuestionCount,
-    /// The lesson has no explanation section.
-    NoExplanation,
-    /// A kind of question is missing.
-    QuestionKinds,
-    /// A sentence copies the source's wording.
-    CopiedWording,
-    /// A sentence states unverified company internals as fact instead of scenario framing.
-    CompanyFraming,
-}
-
-/// How a finding can be corrected.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Remedy {
-    /// Edits to existing text of its part, or citations appended or taken back.
-    Edits,
-    /// The material written again whole.
-    Whole,
-}
-
-impl Rule {
-    /// `Edits` when a fix always exists that replaces text in the finding's
-    /// own part, changes an existing number or boolean, or appends or takes
-    /// back a citation; `Whole` when a fix may need a missing or empty field,
-    /// a part added or removed, a reordering, or material that cannot be read.
-    pub fn remedy(self) -> Remedy {
-        match self {
-            Self::Quotation
-            | Self::TitleRepeated
-            | Self::CheckHoldback
-            | Self::FenceUnclosed
-            | Self::PromptRepeated
-            | Self::KeyLongest
-            | Self::AnswerInPrompt
-            | Self::ChoiceByPosition
-            | Self::Uncited
-            | Self::CitationLabel
-            | Self::SourceNumber
-            | Self::SentenceRepeated
-            | Self::CopiedWording
-            | Self::CompanyFraming => Remedy::Edits,
-            Self::Unreadable
-            | Self::Schema
-            | Self::BlockBody
-            | Self::PracticeRubric
-            | Self::TitleMissing
-            | Self::PromptMissing
-            | Self::ExplanationMissing
-            | Self::Choices
-            | Self::RationaleCount
-            | Self::RationaleMissing
-            | Self::UnshownCheck
-            | Self::RecapFirst
-            | Self::SectionMix
-            | Self::QuestionCount
-            | Self::NoExplanation
-            | Self::QuestionKinds => Remedy::Whole,
-        }
-    }
-}
-
-/// What the check of a lesson against its course plan found.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PlanCheck {
-    Planned,
-    Used,
-    Contradiction,
-    Unseen,
-}
-
-impl PlanCheck {
-    const ALL: [Self; 4] = [Self::Planned, Self::Used, Self::Contradiction, Self::Unseen];
-
-    /// Whether the check finds something the lesson lacks.
-    pub fn lacks(self) -> bool {
-        matches!(self, Self::Used | Self::Planned)
-    }
-}
-
-/// What raised a finding, and what it is about.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "by")]
-pub enum Origin {
-    /// `subject` is the digest of the one sentence or citation the rule is
-    /// about; none for a rule about the whole part.
-    Rule { rule: Rule, subject: Option<String> },
-    /// The check against the course plan.
-    Plan { check: PlanCheck, subject: String },
-    /// An independent solution disagreed with the question's key.
-    AnswerKey,
-    /// The teaching reviewer; `number` is the finding's own among the
-    /// reviewer's findings on one lesson.
-    Reviewer { number: u32 },
-}
-
-/// A finding's identity across passes and reviews.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct FindingId(String);
-
-impl Origin {
-    /// What raised a finding and which of its checks, without place or
-    /// subject: the first part of its id.
-    pub fn kind(&self) -> String {
-        match self {
-            Self::Rule { rule, .. } => format!("rule/{}", serde_name(rule)),
-            Self::Plan { check, .. } => format!("plan/{}", serde_name(check)),
-            Self::AnswerKey => "key".to_owned(),
-            Self::Reviewer { .. } => "reviewer".to_owned(),
-        }
-    }
-}
-
-impl FindingId {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// A stored id read back.
-    pub(crate) fn stored(id: String) -> Self {
-        Self(id)
-    }
-
-    /// The number of a reviewer's finding's id.
-    pub(crate) fn reviewer_number(&self) -> Option<u32> {
-        self.0.strip_prefix("reviewer/")?.parse().ok()
-    }
-
-    /// The plan check of a plan finding's id.
-    fn plan_check(&self) -> Option<PlanCheck> {
-        PlanCheck::ALL.into_iter().find(|check| {
-            let kind = Origin::Plan {
-                check: *check,
-                subject: String::new(),
-            }
-            .kind();
-            self.0
-                .strip_prefix(&kind)
-                .is_some_and(|rest| rest.starts_with('/'))
-        })
-    }
-
-    /// Whether taking the part at `site` out of the lesson settles the finding: it is about that part's own text, not the whole lesson or something the lesson lacks.
-    pub(crate) fn ends_with_its_part(&self, site: FindingSite) -> bool {
-        site != FindingSite::Lesson && !self.plan_check().is_some_and(PlanCheck::lacks)
-    }
-}
-
-/// The name `value` has when serialized as a plain string.
-fn serde_name<T: Serialize>(value: &T) -> String {
-    serde_json::to_value(value)
-        .ok()
-        .and_then(|name| name.as_str().map(str::to_owned))
-        .unwrap_or_default()
-}
-
-/// The digest a sentence-level subject is named by: unique among one
-/// lesson's sentences, and short enough for a model to copy.
-pub(crate) fn subject_of(text: &str) -> String {
-    text_sha256(&same_text::fold(text))
-        .chars()
-        .take(16)
-        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -523,11 +160,24 @@ impl ReviewFinding {
         )
     }
 
-    /// The reviewer's finding `number`. `site` is none until the evidence
-    /// check places it.
+    /// The reviewer's finding `number`, a flaw. `site` is none until the
+    /// evidence check places it.
     pub fn reviewer(number: u32, site: Option<FindingSite>, note: impl Into<String>) -> Self {
+        Self::reviewer_of(number, Shortcoming::Flaw, site, note)
+    }
+
+    /// The reviewer's finding `number` of `shortcoming`.
+    pub fn reviewer_of(
+        number: u32,
+        shortcoming: Shortcoming,
+        site: Option<FindingSite>,
+        note: impl Into<String>,
+    ) -> Self {
         Self::raised(
-            Origin::Reviewer { number },
+            Origin::Reviewer {
+                number,
+                shortcoming,
+            },
             FindingKind::Teaching,
             site,
             note,
@@ -602,28 +252,13 @@ impl ReviewFinding {
 
     /// Whether the lesson lacks teaching, which its correction adds without changing any existing sentence.
     pub fn adds(&self) -> bool {
-        matches!(self.origin, Origin::Plan { check, .. } if check.lacks())
+        self.origin.adds()
     }
 
     /// This finding's identity: the same across passes while the same defect
     /// is raised, whatever its note says.
     pub fn id(&self) -> FindingId {
-        let site = self.site.unwrap_or(FindingSite::Lesson).id_text();
-        let kind = self.origin.kind();
-        FindingId(match &self.origin {
-            Origin::Rule { subject: None, .. } => format!("{kind}/{site}"),
-            Origin::Rule {
-                subject: Some(subject),
-                ..
-            } => format!("{kind}/{site}/{subject}"),
-            Origin::Plan {
-                check: PlanCheck::Planned,
-                subject,
-            } => format!("{kind}/{subject}"),
-            Origin::Plan { subject, .. } => format!("{kind}/{site}/{subject}"),
-            Origin::AnswerKey => format!("{kind}/{site}"),
-            Origin::Reviewer { number } => format!("{kind}/{number}"),
-        })
+        FindingId::of(&self.origin, self.site.unwrap_or(FindingSite::Lesson))
     }
 
     /// The identity of rows stored before finding ids.
@@ -635,16 +270,8 @@ impl ReviewFinding {
     }
 }
 
-/// `items` as a plain list: "a", "a and b", "a, b and c".
-pub(crate) fn join_plain(items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [only] => only.clone(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
-    }
-}
-
-/// A finding's identity across passes and reviews.
+/// The identity rows stored before finding ids have: a finding's kind and
+/// place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct FindingKey {
     pub kind: FindingKind,

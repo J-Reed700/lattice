@@ -123,8 +123,11 @@ fn the_references_a_reply_is_saved_with_are_the_ones_its_last_round_streamed() {
 
 fn names_with_picture(request_id: &str) -> Arc<TurnNames> {
     let names = Arc::new(TurnNames::unstored());
-    let handles = ToolHandles::in_turn(Arc::clone(&names)).in_request(request_id);
-    assert_eq!(handles.picture("![A kiln](img-1)").as_deref(), Some("[i1]"));
+    let handles = ToolHandles::in_turn(Arc::clone(&names), &[]).in_request(request_id);
+    assert_eq!(
+        handles.picture("![A kiln](img-1)").unwrap().as_deref(),
+        Some("[i1]")
+    );
     names
 }
 

@@ -1,7 +1,10 @@
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import type { ComponentProps } from 'react';
+
+import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { useFocusTimer } from '../focusTimer';
 import { RetentionFrameworksModal, RETENTION_FRAMEWORKS } from '../RetentionFrameworksModal';
 import { StudyHabitsBar } from '../StudyHabitsBar';
 import { CHECKLIST_ITEMS, HABIT_CHECKLIST_STORAGE_KEY } from '../types';
@@ -9,157 +12,192 @@ import { useHabitChecklist } from '../useHabitChecklist';
 
 import type { FrameworkAction } from '../types';
 
-describe('StudyHabitsBar and Pomodoro Focus Timer', () => {
+const TIMER_BUTTON = { name: 'Focus timer and study habits' };
+
+/** The countdown the toolbar button shows, which is what is in view while the popover is shut. */
+const toolbarReadout = () => within(screen.getByRole('button', TIMER_BUTTON)).getByText(/^\d\d:\d\d$/);
+
+async function openTimer(props: ComponentProps<typeof StudyHabitsBar> = {}) {
+  const user = userEvent.setup();
+  render(<StudyHabitsBar {...props} />);
+  await user.click(screen.getByRole('button', TIMER_BUTTON));
+  return user;
+}
+
+/** Runs one full 30-minute block, then starts the next from the same preset. */
+function studyThroughBlocks(blocks: number) {
+  for (let block = 0; block < blocks; block += 1) {
+    fireEvent.click(screen.getByRole('button', { name: 'Start focus timer' }));
+    act(() => {
+      vi.advanceTimersByTime(30 * 60 * 1000);
+    });
+  }
+}
+
+describe('StudyHabitsBar and its focus timer', () => {
   beforeEach(() => {
     window.localStorage.clear();
     vi.clearAllMocks();
   });
 
   afterEach(() => {
+    // The timer outlives the toolbar, so each test starts it afresh, while the
+    // fake clock still holds the interval that is to stop.
+    useFocusTimer.setState(useFocusTimer.getInitialState(), true);
     vi.useRealTimers();
     window.localStorage.clear();
   });
 
-  it('renders with 30-min preset selected by default and shows correct initial readout', () => {
-    render(<StudyHabitsBar />);
+  it('reads 30:00 on the toolbar, and the popover offers the presets, Start and Reset', async () => {
+    await openTimer();
 
-    expect(screen.getByText('30:00')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '30 min' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '45 min' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '25 min' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '5 min Break' })).toBeInTheDocument();
+    expect(toolbarReadout()).toHaveTextContent('30:00');
+    for (const name of ['30 min', '45 min', '25 min', '5 min']) {
+      expect(screen.getByRole('button', { name })).toBeInTheDocument();
+    }
     expect(screen.getByRole('button', { name: 'Start focus timer' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reset timer' })).toBeInTheDocument();
   });
 
-  it('switches between presets (45 min, 25 min, 5 min Break, 30 min)', () => {
-    render(<StudyHabitsBar />);
+  it('shows the length of the chosen preset on the toolbar', async () => {
+    const user = await openTimer();
 
-    fireEvent.click(screen.getByRole('button', { name: '45 min' }));
-    expect(screen.getByText('45:00')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '25 min' }));
-    expect(screen.getByText('25:00')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '5 min Break' }));
-    expect(screen.getByText('05:00')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '30 min' }));
-    expect(screen.getByText('30:00')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '45 min' }));
+    expect(toolbarReadout()).toHaveTextContent('45:00');
+    await user.click(screen.getByRole('button', { name: '25 min' }));
+    expect(toolbarReadout()).toHaveTextContent('25:00');
+    await user.click(screen.getByRole('button', { name: '5 min' }));
+    expect(toolbarReadout()).toHaveTextContent('05:00');
+    await user.click(screen.getByRole('button', { name: '30 min' }));
+    expect(toolbarReadout()).toHaveTextContent('30:00');
   });
 
-  it('starts, ticks down, pauses, and resets the Pomodoro timer', () => {
+  it('counts down while running, holds while paused and starts over on reset', async () => {
+    await openTimer();
     vi.useFakeTimers();
-    render(<StudyHabitsBar />);
 
-    const startButton = screen.getByRole('button', { name: 'Start focus timer' });
-    fireEvent.click(startButton);
-
-    // Readout decrements
+    fireEvent.click(screen.getByRole('button', { name: 'Start focus timer' }));
     act(() => {
       vi.advanceTimersByTime(1000);
     });
-    expect(screen.getByText('29:59')).toBeInTheDocument();
-
+    expect(toolbarReadout()).toHaveTextContent('29:59');
     act(() => {
-      vi.advanceTimersByTime(59000);
+      vi.advanceTimersByTime(59_000);
     });
-    expect(screen.getByText('29:00')).toBeInTheDocument();
+    expect(toolbarReadout()).toHaveTextContent('29:00');
 
-    // Pause timer
-    const pauseButton = screen.getByRole('button', { name: 'Pause focus timer' });
-    fireEvent.click(pauseButton);
-
+    fireEvent.click(screen.getByRole('button', { name: 'Pause focus timer' }));
     act(() => {
       vi.advanceTimersByTime(5000);
     });
-    // Remains paused
-    expect(screen.getByText('29:00')).toBeInTheDocument();
+    expect(toolbarReadout()).toHaveTextContent('29:00');
 
-    // Reset timer
-    const resetButton = screen.getByRole('button', { name: 'Reset timer' });
-    fireEvent.click(resetButton);
-    expect(screen.getByText('30:00')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset timer' }));
+    expect(toolbarReadout()).toHaveTextContent('30:00');
   });
 
-  it('stops at 00:00 when countdown completes', () => {
+  it('stops at 00:00, and the next start begins the preset again', async () => {
+    const user = await openTimer();
+    await user.click(screen.getByRole('button', { name: '5 min' }));
     vi.useFakeTimers();
-    render(<StudyHabitsBar />);
-
-    fireEvent.click(screen.getByRole('button', { name: '5 min Break' }));
-    expect(screen.getByText('05:00')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Start focus timer' }));
-
     act(() => {
-      vi.advanceTimersByTime(300 * 1000);
+      vi.advanceTimersByTime(5 * 60 * 1000);
     });
+    expect(toolbarReadout()).toHaveTextContent('00:00');
 
-    expect(screen.getByText('00:00')).toBeInTheDocument();
-    // After finishing, clicking start resets back to active preset duration
-    const restartButton = screen.getByRole('button', { name: 'Start focus timer' });
-    expect(restartButton).toBeInTheDocument();
-    fireEvent.click(restartButton);
-    expect(screen.getByText('05:00')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Start focus timer' }));
+    expect(toolbarReadout()).toHaveTextContent('05:00');
   });
 
-  it('suggests a break after 90 continuous study minutes', () => {
+  it('keeps counting while the toolbar is away, and shows the same time when it comes back', async () => {
+    const user = userEvent.setup();
+    const toolbar = render(<StudyHabitsBar />);
+    await user.click(screen.getByRole('button', TIMER_BUTTON));
     vi.useFakeTimers();
-    render(<StudyHabitsBar />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Start focus timer' }));
-
-    // Advance 91 minutes of active study
     act(() => {
-      vi.advanceTimersByTime(91 * 60 * 1000);
+      vi.advanceTimersByTime(10_000);
+    });
+    toolbar.unmount();
+    act(() => {
+      vi.advanceTimersByTime(5_000);
     });
 
-    expect(screen.getByRole('alert')).toBeInTheDocument();
-    expect(
-      screen.getByText(/Time for a break:/i)
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/You have been studying for 91 minutes without one/i)
-    ).toBeInTheDocument();
+    render(<StudyHabitsBar />);
+    expect(toolbarReadout()).toHaveTextContent('29:45');
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(toolbarReadout()).toHaveTextContent('29:44');
+  });
 
-    // Clicking "Take 5-min Break" resets continuous study and switches to 5-min break
-    fireEvent.click(screen.getByRole('button', { name: /Take 5-min Break/i }));
-    expect(screen.getByText('05:00')).toBeInTheDocument();
+  it('shows the time that has passed on the clock when the system held its timers back', async () => {
+    await openTimer();
+    vi.useFakeTimers();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start focus timer' }));
+    act(() => {
+      // A minute goes by without a tick; the next one lands a second later.
+      vi.setSystemTime(Date.now() + 60_000);
+      vi.advanceTimersByTime(1000);
+    });
+    expect(toolbarReadout()).toHaveTextContent('28:59');
+  });
+
+  it('does not read the seconds out, and says once that the timer finished', async () => {
+    const user = await openTimer();
+    await user.click(screen.getByRole('button', { name: '5 min' }));
+    expect(screen.getByRole('dialog').querySelector('[aria-live]')).toBeNull();
+    vi.useFakeTimers();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start focus timer' }));
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(4 * 60_000);
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('Focus timer finished');
+  });
+
+  it('suggests a break after 90 minutes of study without one, and taking it starts a 5-minute break', async () => {
+    await openTimer();
+    vi.useFakeTimers();
+
+    studyThroughBlocks(2);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    studyThroughBlocks(1);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Time for a break (90m continuous)');
+    fireEvent.click(screen.getByRole('button', { name: '5-min Break' }));
+    expect(toolbarReadout()).toHaveTextContent('05:00');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('allows dismissing the anti-cramming alert', () => {
+  it('lets the learner dismiss the break suggestion', async () => {
+    await openTimer();
     vi.useFakeTimers();
-    render(<StudyHabitsBar />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start focus timer' }));
-
-    act(() => {
-      vi.advanceTimersByTime(91 * 60 * 1000);
-    });
-
+    studyThroughBlocks(3);
     expect(screen.getByRole('alert')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('toggles focus guard single-tasking banner', () => {
-    render(<StudyHabitsBar />);
+  it('shows the single-tasking reminder only while the focus guard is on', async () => {
+    const user = await openTimer();
+    const reminder = /Single-tasking active: one tab, no notifications/;
+    expect(screen.queryByText(reminder)).not.toBeInTheDocument();
 
-    const toggle = screen.getByTitle('Toggle focus guard: avoid multitasking & cramming');
-    expect(
-      screen.queryByText(/Single-tasking active: one tab, no phone or notifications/i)
-    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Focus guard' }));
+    expect(screen.getByText(reminder)).toBeInTheDocument();
 
-    fireEvent.click(toggle);
-    expect(
-      screen.getByText(/Single-tasking active: one tab, no phone or notifications/i)
-    ).toBeInTheDocument();
-
-    fireEvent.click(toggle);
-    expect(
-      screen.queryByText(/Single-tasking active: one tab, no phone or notifications/i)
-    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Focus guard' }));
+    expect(screen.queryByText(reminder)).not.toBeInTheDocument();
   });
 });
 
@@ -214,18 +252,16 @@ describe('RetentionFrameworksModal and Core Retention Strategies', () => {
     expect(recall).toHaveAttribute('rel', 'noreferrer');
   });
 
-  it('triggers onSelectFramework and onNavigate for every technique’s action', async () => {
+  it('selects the technique and closes for every technique’s action', async () => {
     const user = userEvent.setup();
     for (const framework of RETENTION_FRAMEWORKS) {
       const handleSelect = vi.fn();
-      const handleNavigate = vi.fn();
       const handleOpenChange = vi.fn();
       const { unmount } = render(
-        <RetentionFrameworksModal open onOpenChange={handleOpenChange} onSelectFramework={handleSelect} onNavigate={handleNavigate} />
+        <RetentionFrameworksModal open onOpenChange={handleOpenChange} onSelectFramework={handleSelect} />
       );
       await user.click(screen.getByRole('button', { name: framework.actionLabel }));
       expect(handleSelect).toHaveBeenCalledWith(framework.id satisfies FrameworkAction);
-      expect(handleNavigate).toHaveBeenCalledWith(framework.id);
       expect(handleOpenChange).toHaveBeenCalledWith(false);
       unmount();
     }
@@ -274,14 +310,13 @@ describe('Study habits checklist', () => {
     expect(window.localStorage.getItem(HABIT_CHECKLIST_STORAGE_KEY)).toBeNull();
   });
 
-  it('opens the habits tab directly from the Study habits pill in StudyHabitsBar', async () => {
-    const user = userEvent.setup();
-    render(<StudyHabitsBar />);
-    await user.click(screen.getByTitle('Open the study habits checklist'));
+  it('opens the habits tab directly from the Habits button in the timer popover', async () => {
+    const user = await openTimer();
+    await user.click(screen.getByRole('button', { name: /^Habits/ }));
     expect(screen.getByText('Today’s study habits')).toBeInTheDocument();
   });
 
-  it('renders completed habit indicators on the Study habits pill when items are checked', () => {
+  it('counts the habits already checked on the Habits button', async () => {
     window.localStorage.setItem(
       HABIT_CHECKLIST_STORAGE_KEY,
       JSON.stringify({
@@ -291,11 +326,9 @@ describe('Study habits checklist', () => {
       })
     );
 
-    render(<StudyHabitsBar />);
+    await openTimer();
 
-    expect(screen.getByLabelText('Sleep completed')).toBeInTheDocument();
-    expect(screen.getByLabelText('Aerobic movement completed')).toBeInTheDocument();
-    expect(screen.getByLabelText('Focused block completed')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Habits/ })).toHaveTextContent('3/6');
   });
 
   it('allows switching between tabs in RetentionFrameworksModal', async () => {
@@ -309,15 +342,15 @@ describe('Study habits checklist', () => {
     expect(screen.getByText('Retrieval practice')).toBeInTheDocument();
   });
 
-  it('forwards onNavigate when a technique is chosen via the StudyHabitsBar guide', async () => {
+  it('hands the chosen technique to the owner when it is picked in the StudyHabitsBar guide', async () => {
     const user = userEvent.setup();
-    const handleNavigate = vi.fn();
-    render(<StudyHabitsBar onNavigate={handleNavigate} />);
+    const handleSelect = vi.fn();
+    render(<StudyHabitsBar onSelectFramework={handleSelect} />);
 
     await user.click(screen.getByRole('button', { name: 'How to learn so it lasts' }));
     await user.click(screen.getByRole('button', { name: 'Open free recall' }));
 
-    expect(handleNavigate).toHaveBeenCalledWith('recall-dump');
+    expect(handleSelect).toHaveBeenCalledWith('recall-dump');
   });
 });
 

@@ -42,13 +42,22 @@ use plan::{parse_plan, plan_schema, EvidencePlan, PlannedTopic};
 /// Changes when the plan, the coverage question or their answers change.
 /// Distinct from content verification's `lesson-evidence` policy: these
 /// keys hold the lesson's topic plan and coverage judgements, not claims.
-pub(super) const POLICY: Protocol = protocol!("lesson-topic-evidence", 1);
+pub(super) const POLICY: Protocol = protocol!("lesson-topic-evidence", 3);
 
 /// One topic of a lesson's evidence plan, with the searches that find it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Topic {
     pub topic: String,
     pub queries: Vec<String>,
+}
+
+/// One topic of a lesson and the sources whose packed passages were judged to
+/// cover it, by their place in the list the writer is given.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Covered {
+    pub(super) topic: String,
+    pub(super) covering_source_indexes: Vec<usize>,
 }
 
 /// The passages retrieved for a lesson's topics and which cover each topic.

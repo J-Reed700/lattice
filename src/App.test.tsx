@@ -12,6 +12,7 @@ vi.mock('./hooks/useAppInitialization', () => ({ useAppInitialization: () => sta
 vi.mock('./hooks/useNativeShutdown', () => ({ useNativeShutdown: () => startup.shutdown }));
 vi.mock('./hooks/useApplyTheme', () => ({ useApplyTheme: () => {} }));
 vi.mock('./features/model/hooks/useDownloadedModels', () => ({ useDownloadedModelsListener: () => {} }));
+vi.mock('./features/learning/api/useCourseTurnEndListener', () => ({ useCourseTurnEndListener: () => {} }));
 vi.mock('./features/model/hooks/useDownloads', () => ({ useDownloadsListener: () => {} }));
 vi.mock('./features/model/hooks/useModelWarmupListener', () => ({ useModelWarmupListener: () => {} }));
 vi.mock('./features/vault/hooks/useVaultFocusRescan', () => ({ useVaultFocusRescan: () => {} }));

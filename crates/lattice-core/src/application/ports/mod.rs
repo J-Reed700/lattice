@@ -14,6 +14,7 @@ pub mod claim_review;
 pub mod content_addressed_storage_port;
 pub mod content_extraction_port;
 pub mod conversation_context;
+pub mod conversation_copies;
 pub mod conversation_history_port;
 pub mod conversation_memory;
 pub mod conversation_names;
@@ -83,6 +84,7 @@ pub use content_addressed_storage_port::{
     ContentAddressedStoragePort, ImportedBlob, RetainReason,
 };
 pub use content_extraction_port::{ContentExtractionPort, ExtractedContentData};
+pub use conversation_copies::ConversationCopies;
 pub use conversation_history_port::ConversationHistoryPort;
 pub use conversation_memory::{
     CommittedMemorySnapshot, ConversationMemoryPort, ConversationMemoryReadPort,

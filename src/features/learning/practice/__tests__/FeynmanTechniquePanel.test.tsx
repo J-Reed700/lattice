@@ -25,7 +25,7 @@ describe('FeynmanTechniquePanel UI', () => {
     objective: 'Explain the base case and inductive step',
     estimatedMinutes: 25,
     preparation: 'ready',
-    completed: false,
+    deepenable: [], deepDives: [], completed: false,
     blocks: [
       {
         kind: 'explanation',
@@ -59,6 +59,7 @@ describe('FeynmanTechniquePanel UI', () => {
     },
     priorKnowledge: '',
     minutesPerSession: 30,
+    courseDepth: null,
     modelName: 'default',
     modules: [mockModule],
     sources: [],

@@ -9,6 +9,7 @@
 //! - TypeScript wrappers and DTOs for the registered plugin commands, each
 //!   invoking its plugin route (`plugin:<plugin>|<command>`)
 //! - Auto-exported DTOs from command signatures
+//! - The registered constants, in name order
 //! - A deterministic generated header
 //!
 //! and `src/shared/ipc/routes.generated.ts`, the plugin that owns each command,
@@ -26,12 +27,44 @@ use std::path::{Path, PathBuf};
 fn normalize_generated_bindings(generated: &str) -> Result<String, String> {
     let generated =
         settings::normalize_settings_output(generated).map_err(|error| error.to_string())?;
+    let generated = constants_in_name_order(&generated)?;
     let normalized = generated
         .lines()
         .map(str::trim_end)
         .collect::<Vec<_>>()
         .join("\n");
     Ok(format!("{normalized}\n"))
+}
+
+/// The bindings with their constants in name order. tauri-specta keeps
+/// constants in a `HashMap`, so each run would otherwise write them in an
+/// order of its own, and `--check` would find the committed file stale.
+fn constants_in_name_order(generated: &str) -> Result<String, String> {
+    const START: &str = "/** user-defined constants **/";
+    const END: &str = "/** user-defined types **/";
+    let (before, rest) = generated
+        .split_once(START)
+        .ok_or("The bindings have no constants block.")?;
+    let (block, after) = rest
+        .split_once(END)
+        .ok_or("The bindings' constants block has no end.")?;
+    let mut constants: Vec<&str> = block
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    if let Some(line) = constants
+        .iter()
+        .find(|line| !line.starts_with("export const "))
+    {
+        return Err(format!(
+            "A constant of the bindings is not one line: {line}"
+        ));
+    }
+    constants.sort_unstable();
+    Ok(format!(
+        "{before}{START}\n\n{}\n\n{END}{after}",
+        constants.join("\n")
+    ))
 }
 
 /// Where `generated` and `committed` first differ, as a 1-based line number
@@ -239,7 +272,7 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             lattice::features::learning::plugin::create_interview_study_deck,
             lattice::features::learning::plugin::create_learning_tangent,
             lattice::features::learning::plugin::list_learning_tangents,
-            lattice::features::learning::plugin::set_conversation_course,
+            lattice::interfaces::commands::tutor_chat::create_tutor_chat,
             lattice::features::learning::plugin::start_course_drill,
             lattice::features::learning::plugin::submit_code_review,
             lattice::features::learning::plugin::code_review_result,
@@ -265,6 +298,8 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             lattice::features::learning::plugin::reveal_practice_solution,
             lattice::features::learning::plugin::finish_practice_session,
             lattice::features::learning::plugin::practice_due,
+            lattice::features::learning::plugin::deepen_learning_section,
+            lattice::features::learning::plugin::critique_lesson_response,
             // Model management plugin
             lattice::features::model_management::plugin::commands::download_model,
             lattice::features::model_management::plugin::commands::check_first_run_status,
@@ -578,6 +613,10 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             lattice::features::speech::plugin::synthesize_speech,
         ])
         .constant("FILE_TYPES", lattice_core::domain::value_objects::FileFormat::all().to_vec())
+        .constant("MAX_LEARNER_RESPONSE_CHARS", lattice_learning::critique::MAX_LEARNER_RESPONSE_CHARS)
+        .constant("MAX_DEEP_DIVE_FOCUS_CHARS", lattice_learning::deepen::MAX_DEEP_DIVE_FOCUS_CHARS)
+        .constant("COURSE_DEPTHS", lattice_learning::planning::course_depth::course_depth_sizes())
+        .constant("COURSE_TURN_EFFECTS", lattice_learning::tutor::course_turn_effects())
         .typ::<lattice::features::conversation::chat::ChatResponse>()
         .typ::<lattice::features::conversation::chat::ChatStreamEventDto>()
         .typ::<lattice::features::conversation::chat::RetrievalTraceDto>()
@@ -588,6 +627,8 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         // reaches no signature on its own and has to be named here.
         .typ::<lattice::features::conversation::chat::TurnRecordDto>()
         .typ::<lattice::features::conversation::chat::ToolPreferences>()
+        // What the constant `COURSE_TURN_EFFECTS` lists: no command signature reaches it.
+        .typ::<lattice_learning::tutor::CourseTurnEffect>()
         // What `PracticeSessionDto.work` and `PracticeDebriefDto.work` hold for the program kind: the session's
         // wire carries them as JSON, so no command signature reaches them.
         .typ::<lattice_learning::practice::kinds::program::dto::ProgramWorkDto>()
@@ -714,6 +755,37 @@ mod tests {
             first_difference(generated, committed),
             Some((2, "export type B = number".to_string(), String::new()))
         );
+    }
+
+    #[test]
+    fn constants_come_out_in_name_order_whatever_order_they_were_written_in() -> Result<(), String>
+    {
+        let written = "/** user-defined constants **/\n\nexport const ZEBRA = 3 as const;\nexport const ALPHA = 1 as const;\n\n/** user-defined types **/\n";
+        assert_eq!(
+            super::constants_in_name_order(written)?,
+            "/** user-defined constants **/\n\nexport const ALPHA = 1 as const;\nexport const ZEBRA = 3 as const;\n\n/** user-defined types **/\n"
+        );
+        Ok(())
+    }
+
+    /// tauri-specta writes its constants in an order of its own each run; the
+    /// bindings list them by name, so two runs write the same file.
+    #[test]
+    fn generated_constants_are_listed_by_name() -> Result<(), String> {
+        let bindings = tauri_specta::Builder::<tauri::Wry>::new()
+            .constant("ZEBRA", 3)
+            .constant("ALPHA", 1)
+            .constant("MIDDLE", 2)
+            .export_str(super::Typescript::default().bigint(super::BigIntExportBehavior::Number))
+            .map_err(|error| format!("Error generating bindings: {error}"))?;
+        let normalized = super::normalize_generated_bindings(&bindings)?;
+        let at = |name: &str| {
+            normalized
+                .find(&format!("export const {name} = "))
+                .ok_or_else(|| format!("{name} is not exported: {normalized}"))
+        };
+        assert!(at("ALPHA")? < at("MIDDLE")? && at("MIDDLE")? < at("ZEBRA")?);
+        Ok(())
     }
 
     #[test]

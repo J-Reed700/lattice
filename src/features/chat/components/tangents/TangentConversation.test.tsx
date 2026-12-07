@@ -132,6 +132,13 @@ describe('TangentConversation', () => {
       expect(h.scope!.optimisticMessages).toBe(h.base.optimisticMessages);
     });
 
+    it('passes on everything else the controller holds, including what it has no code for', async () => {
+      h.base.futureAction = vi.fn();
+      renderTangent();
+      await ready();
+      expect(h.scope!.futureAction).toBe(h.base.futureAction);
+    });
+
     it('carries the bookmarks and the answers’ evidence of this conversation', async () => {
       h.fetchBookmarks.mockResolvedValue([{ id: 'b1', conversationId: 't1', messageId: 'm4' }]);
       renderTangent();
@@ -251,6 +258,26 @@ describe('TangentConversation', () => {
       h.base = { ...h.base, inFlightGenerations: new Map() };
       view.rerender(tangent());
       expect(h.base.onTurnEnd).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('when it is pointed at another conversation', () => {
+    const other = () => <TangentConversation conversationId="t2" inheritedCount={2} onTurnEnd={h.base.onTurnEnd}><Probe /></TangentConversation>;
+
+    it('says nothing for the turn the first was writing, and follows the turns of the new one', async () => {
+      h.base.inFlightGenerations = new Map([['t1', 'r1']]);
+      const view = renderTangent();
+      await ready();
+
+      view.rerender(other());
+      await ready();
+      expect(h.base.onTurnEnd).not.toHaveBeenCalled();
+
+      h.base = { ...h.base, inFlightGenerations: new Map([['t2', 'r2']]) };
+      view.rerender(other());
+      h.base = { ...h.base, inFlightGenerations: new Map() };
+      view.rerender(other());
+      await waitFor(() => expect(h.base.onTurnEnd).toHaveBeenCalledTimes(1));
     });
   });
 

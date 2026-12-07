@@ -1,38 +1,24 @@
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { invalidateLearningSourceDependents, refreshLearningProgramAfterImport } from '@/features/learning/api/learningInvalidation';
-import { LEARNING_PORTABILITY_PREFIX, learningPortabilityKey, learningRecallKey } from '@/features/learning/api/learningQueryKeys';
+import { invalidateLearningSourceDependents, invalidateRecallReaders } from '@/features/learning/api/learningInvalidation';
+import { learningPortabilityKey, learningRecallKey, learningSemanticSourcesKey, learningSourcesKey } from '@/features/learning/api/learningQueryKeys';
 import { CONFLICT_KINDS } from '@/features/learning/portability/conflictPolicies';
-import { promptChooseCourseFile, usePortabilityRunStore } from '@/features/learning/portability/portabilityRunStore';
 import type {
-  ApplyLearningPackImportRequestDto,
-  CancelLearningPackImportPreviewRequestDto,
   CreateLearningSourceSelectorRequestDto,
   DecideLearningRecallDuplicateRequestDto,
   DeleteLearningSourceRequestDto,
-  ExportAllLearningPacksRequestDto,
-  ExportLearningPackRequestDto,
   LearningPortabilityWorkspaceDto,
   LearningRecallWorkspaceDto,
-  LearningSourceSelectorDto,
   LearningSourceSemanticSearchResultDto,
   LearningSourceWorkspaceDto,
-  PreviewLearningPackImportRequestDto,
   ReimportLearningSourceRequestDto,
   ReviewLearningRecallCardRequestDto,
-  SaveLearningPackAsResultDto,
   SaveLearningRecallCardRequestDto,
   SearchLearningSourcesSemanticallyRequestDto,
 } from '@/lib/bindings';
-import { flushPendingSaves } from '@/lib/pendingSaves';
+import type { ApiResult } from '@/types';
 import { unwrapApiResult as unwrap } from '@/types/api/result';
-
-export { LEARNING_PORTABILITY_PREFIX, learningPortabilityKey } from '@/features/learning/api/learningQueryKeys';
-export { learningRecallKey } from '@/features/learning/api/learningQueryKeys';
-export { promptChooseCourseFile };
-export const semanticSourcesKey = (request: SearchLearningSourcesSemanticallyRequestDto | null) =>
-  ['learning-semantic-sources', request?.programId, request?.query, request?.limit] as const;
 
 export function useLearningPortability(programId: string) {
   const api = useApi();
@@ -54,127 +40,80 @@ export function useLearningRecallV2(programId: string) {
   });
 }
 
-function usePortabilityMutation<TRequest, TResult>(
-  mutation: (request: TRequest) => Promise<{ ok: true; data: TResult } | { ok: false; error: string }>,
-  programId: string,
-) {
+/**
+ * A change to one of the course's sources, which answers with the course's
+ * source library. The library is cached as it came back, and what reads the
+ * sources is read again: the portability workspace holds the library too.
+ */
+function useSourceChange<TRequest>(programId: string, change: (request: TRequest) => Promise<ApiResult<LearningSourceWorkspaceDto>>) {
   const client = useQueryClient();
   return useMutation({
     retry: false,
-    mutationFn: async (request: TRequest) => unwrap(await mutation(request)),
-    onSuccess: async (data) => {
-      if (data && typeof data === 'object' && 'programId' in data && typeof data.programId === 'string') {
-        if ('sources' in data) {
-          client.setQueryData(['learning-sources', data.programId], data);
-          await invalidateLearningSourceDependents(client, data.programId);
-        }
-        if ('exports' in data) client.setQueryData(learningPortabilityKey(data.programId), data);
-        if ('cards' in data) {
-          client.setQueryData(learningRecallKey(data.programId), data);
-          await Promise.all([
-            client.invalidateQueries({ queryKey: ['study'] }),
-            client.invalidateQueries({ queryKey: ['learning-practice-due'] }),
-          ]);
-        }
-      }
-      await client.invalidateQueries({ queryKey: learningPortabilityKey(programId) });
+    mutationFn: async (request: TRequest) => unwrap(await change(request)),
+    onSuccess: async (library) => {
+      client.setQueryData(learningSourcesKey(programId), library);
+      await Promise.all([
+        invalidateLearningSourceDependents(client, programId),
+        client.invalidateQueries({ queryKey: learningPortabilityKey(programId) }),
+      ]);
     },
   });
 }
 
-export const useExportLearningPack = (programId: string) => {
-  const api = useApi();
-  return usePortabilityMutation<ExportLearningPackRequestDto, LearningPortabilityWorkspaceDto>(api.exportLearningPack, programId);
-};
-export const useSaveLearningPackAs = (programId: string) => {
-  const api = useApi();
-  return usePortabilityMutation<ExportLearningPackRequestDto, SaveLearningPackAsResultDto>(api.saveLearningPackAs, programId);
-};
-
-/** Import with no course open: preview, apply and cancel are not keyed by a program. */
-export function useImportCourse() {
-  const api = useApi();
-  const client = useQueryClient();
-  const remember = (data: LearningPortabilityWorkspaceDto) => { client.setQueryData(learningPortabilityKey(data.programId), data); };
-  const preview = useMutation({
-    retry: false,
-    mutationFn: async (request: PreviewLearningPackImportRequestDto) => unwrap(await api.previewLearningPackImport(request)),
-    onSuccess: remember,
-  });
-  const cancel = useMutation({
-    retry: false,
-    mutationFn: async (request: CancelLearningPackImportPreviewRequestDto) => unwrap(await api.cancelLearningPackImportPreview(request)),
-    onSuccess: remember,
-  });
-  const apply = useMutation({
-    retry: false,
-    mutationFn: async (request: ApplyLearningPackImportRequestDto) => {
-      if (!await flushPendingSaves()) {
-        throw new Error('Your work could not be saved before importing. Resolve the save error and retry the import.');
-      }
-      return unwrap(await api.applyLearningPackImport(request));
-    },
-    // The response's programId is the imported course. The refresh also
-    // invalidates LEARNING_PROGRAMS_KEY and that course's detail query.
-    onSuccess: async (data) => {
-      remember(data);
-      await refreshLearningProgramAfterImport(client, data.programId);
-    },
-  });
-  return { preview, apply, cancel };
-}
-
-const EXPORT_ALL_MUTATION_KEY = ['learning-export-all'] as const;
-
-export function useExportAllLearningPacks() {
-  const api = useApi();
+/**
+ * A change to one of the course's recall cards, which answers with the
+ * course's Recall workspace: that answer is the workspace now. A recall card
+ * is a card of the course's study deck, so the deck and every other view that
+ * reads it are read again.
+ */
+function useRecallChange<TRequest>(programId: string, change: (request: TRequest) => Promise<ApiResult<LearningRecallWorkspaceDto>>) {
   const client = useQueryClient();
   return useMutation({
-    mutationKey: EXPORT_ALL_MUTATION_KEY,
     retry: false,
-    mutationFn: async (request: ExportAllLearningPacksRequestDto) => unwrap(await api.exportAllLearningPacks(request)),
-    // Every exported course gains a row in its own export history.
-    onSuccess: async (result) => {
-      if (result.outcome === 'exported') await client.invalidateQueries({ queryKey: LEARNING_PORTABILITY_PREFIX });
+    mutationFn: async (request: TRequest) => unwrap(await change(request)),
+    onSuccess: async (recall) => {
+      client.setQueryData(learningRecallKey(programId), recall);
+      await invalidateRecallReaders(client);
     },
   });
 }
 
-/** True while an export of every course runs, wherever it was started; its results arrive only at the end. */
-export function useExportAllPending() {
-  const storePending = usePortabilityRunStore((state) => state.exportAll.pending);
-  const mutating = useIsMutating({ mutationKey: EXPORT_ALL_MUTATION_KEY }) > 0;
-  return storePending || mutating;
-}
 export const useDeleteLearningSourceV2 = (programId: string) => {
   const api = useApi();
-  return usePortabilityMutation<DeleteLearningSourceRequestDto, LearningSourceWorkspaceDto>(api.deleteLearningSource, programId);
+  return useSourceChange<DeleteLearningSourceRequestDto>(programId, api.deleteLearningSource);
 };
 export const useReimportLearningSource = (programId: string) => {
   const api = useApi();
-  return usePortabilityMutation<ReimportLearningSourceRequestDto, LearningSourceWorkspaceDto>(api.reimportLearningSource, programId);
+  return useSourceChange<ReimportLearningSourceRequestDto>(programId, api.reimportLearningSource);
 };
-export const useCreateLearningSourceSelector = (programId: string) => {
+/**
+ * Saves a quote of a source version; the request names its course. No view
+ * lists the quotes, so nothing is read again.
+ */
+export const useCreateLearningSourceSelector = () => {
   const api = useApi();
-  return usePortabilityMutation<CreateLearningSourceSelectorRequestDto, LearningSourceSelectorDto>(api.createLearningSourceSelector, programId);
+  return useMutation({
+    retry: false,
+    mutationFn: async (request: CreateLearningSourceSelectorRequestDto) => unwrap(await api.createLearningSourceSelector(request)),
+  });
 };
 export const useSaveLearningRecallCard = (programId: string) => {
   const api = useApi();
-  return usePortabilityMutation<SaveLearningRecallCardRequestDto, LearningRecallWorkspaceDto>(api.saveLearningRecallCard, programId);
+  return useRecallChange<SaveLearningRecallCardRequestDto>(programId, api.saveLearningRecallCard);
 };
 export const useDecideLearningRecallDuplicate = (programId: string) => {
   const api = useApi();
-  return usePortabilityMutation<DecideLearningRecallDuplicateRequestDto, LearningRecallWorkspaceDto>(api.decideLearningRecallDuplicate, programId);
+  return useRecallChange<DecideLearningRecallDuplicateRequestDto>(programId, api.decideLearningRecallDuplicate);
 };
 export const useReviewLearningRecallCard = (programId: string) => {
   const api = useApi();
-  return usePortabilityMutation<ReviewLearningRecallCardRequestDto, LearningRecallWorkspaceDto>(api.reviewLearningRecallCard, programId);
+  return useRecallChange<ReviewLearningRecallCardRequestDto>(programId, api.reviewLearningRecallCard);
 };
 
 export function useSearchLearningSourcesSemantically(request: SearchLearningSourcesSemanticallyRequestDto | null) {
   const api = useApi();
   return useQuery<LearningSourceSemanticSearchResultDto[]>({
-    queryKey: semanticSourcesKey(request),
+    queryKey: learningSemanticSourcesKey(request),
     queryFn: async () => unwrap(await api.searchLearningSourcesSemantically(request!)),
     enabled: Boolean(request?.programId && request.query.trim()), retry: false, staleTime: 5_000,
   });

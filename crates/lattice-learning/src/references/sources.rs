@@ -10,9 +10,13 @@ use lattice_core::shared::persistence::Database;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-// Keep this in sync with the repository's 2,400-character document excerpt
-// and generation's source snapshot limit.
-const MAX_EXCERPT_CHARS: usize = 2400;
+/// The most characters a source's excerpt holds, wherever a source is saved.
+pub(crate) const MAX_EXCERPT_CHARS: usize = 2_400;
+
+/// A source's excerpt: the opening of its text, as long as an excerpt may be.
+pub(crate) fn excerpt_of(text: &str) -> String {
+    text.chars().take(MAX_EXCERPT_CHARS).collect()
+}
 
 /// Everything source acquisition needs, bound as one small named bundle.
 ///
@@ -81,7 +85,7 @@ pub fn preview(
             .resolved_url
             .clone()
             .or_else(|| captured.requested_url.clone()),
-        excerpt: text.chars().take(MAX_EXCERPT_CHARS).collect(),
+        excerpt: excerpt_of(&text),
         acquired_at: chrono::Utc::now().timestamp_millis(),
     }
 }

@@ -179,11 +179,17 @@ fn search(id: &str, query: &str) -> CompletionResponse {
     calls(&[(id, "web_search", json!({ "query": query }))])
 }
 
+/// A tool offered with the parameters these tests' calls write: a call keeps
+/// only what its tool's schema lists.
 fn tool(name: &str) -> ToolDefinition {
     ToolDefinition {
         name: name.into(),
         description: format!("The {name} tool."),
-        parameters: json!({"type": "object", "properties": {}}),
+        parameters: json!({"type": "object", "properties": {
+            "query": {"type": "string"},
+            "url": {"type": "string"},
+            "chunk": {"type": "string"},
+        }}),
     }
 }
 
@@ -372,7 +378,8 @@ fn number_as_labelled(
                 })
         })
         .collect();
-    crate::features::conversation::chat::retrieval::source_names::name_sources(names, &mut ordered);
+    crate::features::conversation::chat::retrieval::source_names::name_sources(names, &mut ordered)
+        .unwrap();
 }
 
 /// Time enough that no test here meets the deadline unless it means to.
@@ -517,7 +524,7 @@ impl lattice_core::application::ports::turn_source::TurnSourcePort for Course {
         unreachable!("not asked")
     }
     fn owns_tool(&self, tool: &str) -> bool {
-        matches!(tool, "search_course" | "save_note")
+        matches!(tool, "search_course" | "save_note" | "list_course")
     }
     fn reads_only(&self, tool: &str) -> bool {
         tool == "search_course"
@@ -526,8 +533,8 @@ impl lattice_core::application::ports::turn_source::TurnSourcePort for Course {
         tool.into()
     }
     fn add_tools(&self, _tools: &mut Vec<ToolDefinition>) {}
-    async fn context_block(&self, _: usize, _: bool, _: Option<&str>) -> String {
-        String::new()
+    async fn context_block(&self, _: usize, _: bool, _: Option<&str>) -> Result<String> {
+        Ok(String::new())
     }
     async fn execute_tool(&self, call: FunctionCall, _max_chars: usize) -> Result<FunctionResult> {
         Ok(FunctionResult::success(match call.name.as_str() {
@@ -538,6 +545,8 @@ impl lattice_core::application::ports::turn_source::TurnSourcePort for Course {
                 ],
                 "note": null,
             }),
+            // Neither text nor passages: no source result.
+            "list_course" => json!({ "lessons": ["Fusion", "Ranking"] }),
             _ => json!("Saved."),
         }))
     }
@@ -616,6 +625,51 @@ async fn a_source_s_passages_take_the_turn_s_numbers() {
     );
     assert!(second.contains("[s4] Ranking"), "{second}");
     assert!(last_text(&requests[3]).contains("Saved."));
+}
+
+/// A turn source's tool returns text or passages, decoded once for the
+/// sources it adds and the text the model reads. Data that is neither fails
+/// the turn rather than reaching the model as JSON.
+#[tokio::test]
+async fn a_source_result_that_is_neither_text_nor_passages_fails_the_turn() {
+    let model = Model::new([
+        calls(&[("first", "list_course", json!({}))]),
+        CompletionResponse::from_text("Fusion and ranking."),
+    ]);
+    let turn = Turn {
+        message: "What does the course hold?",
+        sources: Vec::new(),
+        time_budget: TURN_TIME,
+        source: Some(Arc::new(Course)),
+    };
+
+    let run = run_turn(
+        FakeRuntime::default(),
+        &model,
+        &[tool("list_course")],
+        ROOMY,
+        5,
+        "course-neither",
+        turn,
+    )
+    .await;
+
+    let error = run.outcome.unwrap_err();
+    assert!(
+        error.to_string().contains("neither text nor passages"),
+        "{error}"
+    );
+    assert_eq!(model.requests().len(), 1);
+    let step = run
+        .steps
+        .iter()
+        .find(|step| step.kind == TurnStepKind::Tool)
+        .expect("the tool's step was recorded");
+    assert_eq!(
+        step.state,
+        TurnStepState::Failed,
+        "the tool's step ends with the turn's failure, not as done"
+    );
 }
 
 #[tokio::test]

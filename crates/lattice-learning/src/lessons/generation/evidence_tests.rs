@@ -1,6 +1,7 @@
 use super::*;
 use crate::content_verification::research::{self, tests as research_tests};
 use crate::lessons::course_generation_tests::ScriptedModel;
+use crate::lessons::course_plan::CoursePlan;
 use crate::lessons::structured_call::is_draft_request;
 use crate::reference_collection::PASSAGE_CHARS;
 use crate::repository::LearningRepository;
@@ -124,7 +125,14 @@ async fn a_plan_cut_off_falls_back_to_one_topic_and_coverage_to_none() -> Result
     let program = crate::tests::fixture();
     let lesson = &program.modules[0].lessons[0];
     let references = ReferenceCollection::lexical(&program.sources)?;
-    let topics = plan(&CutOff, &program, lesson, &references).await?;
+    let topics = plan(
+        &CutOff,
+        &program,
+        lesson,
+        &CoursePlan::blank(&program),
+        &references,
+    )
+    .await?;
     assert_eq!(topics.len(), 1);
     assert_eq!(topics[0].topic, lesson.title);
     let store = vec![passage("s1", 0, "Aggregate roots enforce invariants.")];
@@ -140,7 +148,14 @@ async fn an_unusable_plan_falls_back_to_one_topic_from_the_lesson() -> Result<()
     let references = ReferenceCollection::lexical(&program.sources)?;
     let llm = scripted(vec!["Here are some topics: aggregates, CQRS.".into()]);
 
-    let topics = plan(&llm, &program, lesson, &references).await?;
+    let topics = plan(
+        &llm,
+        &program,
+        lesson,
+        &CoursePlan::blank(&program),
+        &references,
+    )
+    .await?;
 
     assert_eq!(
         topics,
@@ -315,6 +330,38 @@ async fn an_uncovered_topic_triggers_one_research_round_before_writing() -> Resu
 }
 
 #[tokio::test]
+async fn the_evidence_plan_request_sends_the_depth_in_words_and_never_its_serialized_name(
+) -> Result<()> {
+    use crate::planning::course_depth::tests::{assert_told_as_guidance, every_depth};
+    for depth in every_depth() {
+        let mut program = crate::tests::fixture();
+        program.course_depth = depth;
+        let lesson = &program.modules[0].lessons[0];
+        let references = ReferenceCollection::lexical(&program.sources)?;
+        let model = Scripted::new().on_request::<EvidencePlan>(|_, _| {
+            reply(
+                json!({"topics":[{"topic":"Aggregates","queries":["aggregate root invariants"]}]})
+                    .to_string(),
+            )
+        });
+
+        plan(
+            &model,
+            &program,
+            lesson,
+            &CoursePlan::blank(&program),
+            &references,
+        )
+        .await?;
+
+        let sent = model.sent();
+        let tasks = sent[0].tasks();
+        assert_told_as_guidance(&tasks[0]["courseDepth"], depth);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn prompt_snapshot_evidence_plan() -> Result<()> {
     let mut program = crate::tests::fixture();
     crate::lessons::course_generation_tests::fixed_ids(&mut program);
@@ -327,7 +374,14 @@ async fn prompt_snapshot_evidence_plan() -> Result<()> {
     .to_string()]);
     let llm = crate::lessons::course_generation_tests::RequestLog::new(&inner);
 
-    plan(&llm, &program, lesson, &references).await?;
+    plan(
+        &llm,
+        &program,
+        lesson,
+        &CoursePlan::blank(&program),
+        &references,
+    )
+    .await?;
 
     llm.assert_snapshot::<EvidencePlan>();
     Ok(())
@@ -409,12 +463,16 @@ fn the_pack_goes_round_robin_across_topics_within_the_room_without_cutting_passa
     );
     // Whole passages, in document order, with no excerpt cap.
     assert_eq!(packed[0].excerpt, format!("{}\n\n{}", texts[0], texts[2]));
+    let covered = |topic: &str, indexes: &[usize]| Covered {
+        topic: topic.into(),
+        covering_source_indexes: indexes.to_vec(),
+    };
     assert_eq!(
         map,
         vec![
-            json!({"topic":"First","coveringSourceIndexes":[0]}),
-            json!({"topic":"Second","coveringSourceIndexes":[1]}),
-            json!({"topic":"Third","coveringSourceIndexes":[]}),
+            covered("First", &[0]),
+            covered("Second", &[1]),
+            covered("Third", &[]),
         ]
     );
     // A larger room packs every passage once.
@@ -455,7 +513,7 @@ fn the_lesson_pack_charges_one_separator_token_per_item() {
 
 #[test]
 fn topic_evidence_plans_are_keyed_by_a_versioned_protocol() {
-    assert_eq!(POLICY.to_string(), "lesson-topic-evidence-v1");
+    assert_eq!(POLICY.to_string(), "lesson-topic-evidence-v3");
 }
 
 #[test]
@@ -571,34 +629,193 @@ async fn an_unjudged_topic_is_not_researched_on_a_guess() -> Result<()> {
     Ok(())
 }
 
+/// A page of glaze links: every line sends the reader elsewhere.
+const GLAZE_LINKS: &str = "# Glaze firing resources
+* Check out our [glaze firing chart](https://pottery.example.com/chart)
+* Review our [glaze firing recipes](https://pottery.example.com/recipes)
+* Dive right into [glaze firing schedules](https://pottery.example.com/schedules)
+* See our [glaze firing defects gallery](https://pottery.example.com/defects)";
+
+/// A passage that teaches glaze firing.
+const GLAZE_FIRING: &str = "Glaze firing takes stoneware to about 1220 degrees Celsius, and the kiln cools slowly so the glaze does not craze.";
+
 #[tokio::test]
-async fn link_directory_stubs_do_not_pass_pre_draft_coverage() -> Result<()> {
-    let stub = [
-        "# Developer Resources",
-        "* Check out a [summary of APIs](https://docs.example.com/summary)",
-        "* Review our [OAuth2 tutorial](https://docs.example.com/oauth2)",
-        "* Dive right into [Authentication](https://docs.example.com/auth)",
-        "* See our [Sandbox docs](https://docs.example.com/sandbox)",
-    ]
-    .join("\n");
-    let substantive = "Client authentication requires a signed JWT assertion bounded in lifetime as defined in [RFC 7523](https://datatracker.ietf.org/doc/html/rfc7523).";
-    let sources = vec![source("a", &stub), source("b", substantive)];
+async fn a_page_of_links_is_never_gathered_as_evidence() -> Result<()> {
+    let sources = vec![source("links", GLAZE_LINKS), source("firing", GLAZE_FIRING)];
     let references = ReferenceCollection::lexical(&sources)?;
-    let store = vec![passage("a", 0, &stub), passage("b", 0, substantive)];
-    let topics = vec![
-        topic("Vendor onboarding settings"),
-        topic("Signed JWT client assertions"),
-    ];
-    let lists = vec![vec![0], vec![1]];
     let answer = json!({"entries": [{"of": "t1", "covering": ["p1"]}]});
     let llm = scripted(vec![answer.to_string()]);
 
-    let covered = judge(&llm, &topics, &store, &lists, &references).await?;
+    let gathered = gather(&llm, &references, &[topic("Glaze firing")], 50_000).await?;
 
-    assert_eq!(covered, vec![Some(Vec::new()), Some(vec![1])]);
+    let texts: Vec<&str> = gathered.passages.iter().map(|p| p.text.as_str()).collect();
+    assert_eq!(texts, vec![GLAZE_FIRING]);
+    assert_eq!(gathered.covering, vec![vec![0]]);
     let prompts = llm.prompts.lock().unwrap();
     assert_eq!(prompts.len(), 1);
-    assert!(!prompts[0].contains("Vendor onboarding settings"));
-    assert!(prompts[0].contains("Signed JWT client assertions"));
+    assert!(
+        !prompts[0].contains("pottery.example.com"),
+        "{}",
+        prompts[0]
+    );
     Ok(())
+}
+
+#[tokio::test]
+async fn references_that_are_only_pages_of_links_gather_nothing() -> Result<()> {
+    let references = ReferenceCollection::lexical(&[source("links", GLAZE_LINKS)])?;
+    let llm = scripted(Vec::new());
+
+    let gathered = gather(&llm, &references, &[topic("Glaze firing")], 50_000).await?;
+
+    assert!(gathered.is_empty());
+    assert!(llm.prompts.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[test]
+fn assemble_merges_nearby_passages_and_prepends_enclosing_heading() {
+    let doc = concat!(
+        "# MVCC Internals\n\n",
+        "Intro paragraph before the detailed section.\n\n",
+        "## Snapshot Visibility\n\n",
+        "First chunk explains transaction ID assignment and snapshot boundaries.",
+        " Bridging explanation sentence linking the two chunks together.",
+        "Second chunk explains why readers never block writers under MVCC.",
+        " Followed by many unrelated paragraphs far away from the snapshot section.",
+    );
+    let intro_padding =
+        " Additional background detail about unrelated storage internals.".repeat(12);
+    let distant_text = "Vacuum reclaims dead tuples once no active snapshot can see them.";
+    let full_doc = format!("{doc}\n\n{intro_padding}\n\n## Garbage Collection\n\n{distant_text}");
+
+    let first_str = "First chunk explains transaction ID assignment and snapshot boundaries.";
+    let second_str = "Second chunk explains why readers never block writers under MVCC.";
+    let first_start = full_doc.find(first_str).unwrap();
+    let second_start = full_doc.find(second_str).unwrap();
+    let distant_start = full_doc.find(distant_text).unwrap();
+
+    let sources = vec![source("mvcc", &full_doc)];
+    let references = ReferenceCollection::lexical(&sources).unwrap();
+    let store = vec![
+        passage("mvcc", first_start, first_str),
+        passage("mvcc", second_start, second_str),
+        passage("mvcc", distant_start, distant_text),
+    ];
+    let gathered = Gathered {
+        expanded: None,
+        passages: store,
+        candidates: vec![vec![0, 1, 2]],
+        covering: vec![vec![0, 1, 2]],
+    };
+    let topics = vec![topic("MVCC")];
+    let (packed, _) = assemble(&gathered, &topics, &references, &[0, 1, 2]);
+    assert_eq!(packed.len(), 1);
+    let excerpt = &packed[0].excerpt;
+    // Nearby first & second chunks merged contiguously including the bridging sentence and heading.
+    assert!(
+        excerpt.contains("## Snapshot Visibility\n\nFirst chunk explains transaction ID assignment and snapshot boundaries. Bridging explanation sentence linking the two chunks together.Second chunk explains why readers never block writers under MVCC."),
+        "{excerpt}"
+    );
+    // Distant chunk stays separated and retains its own enclosing heading.
+    assert!(
+        excerpt.contains("## Garbage Collection\n\nVacuum reclaims dead tuples once no active snapshot can see them."),
+        "{excerpt}"
+    );
+    assert!(!excerpt.contains("Additional background detail"));
+}
+
+/// The one excerpt `assemble` sends for `doc` when the passages named by
+/// their text are packed, in the order given.
+fn assembled_excerpt(doc: &str, texts: &[&str]) -> String {
+    let sources = vec![source("doc", doc)];
+    let references = ReferenceCollection::lexical(&sources).unwrap();
+    let store: Vec<ReferencePassage> = texts
+        .iter()
+        .map(|text| passage("doc", doc.find(text).unwrap(), text))
+        .collect();
+    let indexes: Vec<usize> = (0..store.len()).collect();
+    let gathered = Gathered {
+        expanded: None,
+        passages: store,
+        candidates: vec![indexes.clone()],
+        covering: vec![indexes.clone()],
+    };
+    let (packed, _) = assemble(&gathered, &[topic("Topic")], &references, &indexes);
+    assert_eq!(packed.len(), 1);
+    packed[0].excerpt.clone()
+}
+
+#[test]
+fn assembled_recipe_passages_keep_their_headings() {
+    let padding = " Notes on storing flour and choosing a mixing bowl.".repeat(12);
+    let doc = format!(
+        "# Country loaf\n\n## Kneading\n\nKnead the dough for ten minutes until it is smooth. \
+         Rest it covered while the gluten relaxes. Shape it into a tight round.\n\n{padding}\n\n\
+         ## Baking\n\nBake the loaf in a preheated oven until the crust is deep brown."
+    );
+    let excerpt = assembled_excerpt(
+        &doc,
+        &[
+            "Knead the dough for ten minutes until it is smooth.",
+            "Shape it into a tight round.",
+            "Bake the loaf in a preheated oven until the crust is deep brown.",
+        ],
+    );
+    assert!(
+        excerpt.contains(
+            "## Kneading\n\nKnead the dough for ten minutes until it is smooth. Rest it covered \
+             while the gluten relaxes. Shape it into a tight round."
+        ),
+        "{excerpt}"
+    );
+    assert!(
+        excerpt.contains(
+            "## Baking\n\nBake the loaf in a preheated oven until the crust is deep brown."
+        ),
+        "{excerpt}"
+    );
+    assert!(!excerpt.contains("storing flour"), "{excerpt}");
+}
+
+#[test]
+fn a_hash_line_inside_a_code_fence_is_not_a_heading() {
+    let padding = " The ward keeps its charts in the nurses' station.".repeat(12);
+    let doc = format!(
+        "## Recording observations\n\n```\n# hourly chart\npulse 72, temperature 37.1\n```\n\n\
+         {padding}\n\nRecord the respiratory rate over a full minute."
+    );
+    let excerpt = assembled_excerpt(&doc, &["Record the respiratory rate over a full minute."]);
+    assert_eq!(
+        excerpt,
+        "## Recording observations\n\nRecord the respiratory rate over a full minute."
+    );
+}
+
+#[test]
+fn a_span_that_opens_with_a_heading_is_not_led_by_the_one_above() {
+    let padding = " Background on the treaty's signatories.".repeat(12);
+    let doc = format!(
+        "# The Congress of Vienna\n\n{padding}\n\n## The balance of power\n\n\
+         The settlement restored a balance among the great powers."
+    );
+    let excerpt = assembled_excerpt(
+        &doc,
+        &["## The balance of power\n\nThe settlement restored a balance among the great powers."],
+    );
+    assert_eq!(
+        excerpt,
+        "## The balance of power\n\nThe settlement restored a balance among the great powers."
+    );
+}
+
+#[test]
+fn the_evidence_instructions_describe_depth_without_a_subject() {
+    for prompt in [
+        coverage::COVERAGE_SYSTEM,
+        coverage::COVERAGE_BRIEF,
+        plan::PLAN_SYSTEM,
+    ] {
+        crate::tests::assert_subject_neutral(prompt);
+    }
 }

@@ -1,6 +1,7 @@
 use super::*;
 use lattice_core::application::services::model_contract::reply::{split, Markers, Piece, Place};
 use lattice_core::application::services::model_contract::shown::Scope as Shown;
+use lattice_core::application::services::model_contract::test_support::ClashingWith;
 
 fn folder() -> (tempfile::TempDir, Scope) {
     let dir = tempfile::tempdir().unwrap();
@@ -111,7 +112,7 @@ fn an_old_line_reference_in_code_becomes_the_name_with_lines() {
     let names = names();
     let old = "See `src/a.rs:3-5` and `src/a.rs:7`, also `kiln/b.txt:2–4`.";
     assert_eq!(
-        rewrite_old_references(old, &names),
+        rewrite_old_references(old, &names).unwrap(),
         "See [f1:3-5] and [f1:7], also [f2:2-4]."
     );
 }
@@ -126,6 +127,53 @@ src/a.rs:3
 ```
 Plain src/a.rs:3 and `Option:2` and `src/a.rs:5-`.
 ";
-    assert_eq!(rewrite_old_references(text, &names), text);
+    assert_eq!(rewrite_old_references(text, &names).unwrap(), text);
     assert!(names.held().is_empty());
+}
+
+/// A fence of four backticks holds a line of three, which closes nothing:
+/// all of it is code, left as written.
+#[test]
+fn a_longer_fence_holds_a_shorter_one_and_all_of_it_is_left() {
+    let names = names();
+    let text = "````markdown
+```
+`kiln/tides.txt:2`
+```
+`kiln/tides.txt:3`
+````
+";
+    assert_eq!(rewrite_old_references(text, &names).unwrap(), text);
+    assert!(names.held().is_empty());
+}
+
+/// A span opened by two backticks closes at the next two, as Markdown reads it.
+#[test]
+fn a_reference_in_a_span_of_two_backticks_becomes_the_name_with_lines() {
+    let names = names();
+    assert_eq!(
+        rewrite_old_references("See ``kiln/tides.txt:2-3`` here.", &names).unwrap(),
+        "See [f1:2-3] here."
+    );
+}
+
+#[test]
+fn a_path_that_cannot_be_named_fails_the_rewrite_and_is_not_left_as_code() {
+    let turn_names = Arc::new(TurnNames::unstored());
+    turn_names.name(ClashingWith::<FolderFile>::new()).unwrap();
+    let names = FileNames::new(turn_names);
+
+    let error = rewrite_old_references("See `src/a.rs:3-5` here.", &names).unwrap_err();
+
+    assert!(error.to_string().contains("handle prefix 'f'"), "{error}");
+}
+
+#[test]
+fn a_reply_with_no_old_reference_is_rewritten_even_when_nothing_can_be_named() {
+    let turn_names = Arc::new(TurnNames::unstored());
+    turn_names.name(ClashingWith::<FolderFile>::new()).unwrap();
+    let names = FileNames::new(turn_names);
+
+    let text = "Run `cargo build` and read src/a.rs:3.";
+    assert_eq!(rewrite_old_references(text, &names).unwrap(), text);
 }

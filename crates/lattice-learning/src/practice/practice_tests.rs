@@ -250,7 +250,7 @@ async fn submitted_result_is_an_immutable_artifact_snapshot() -> Result<()> {
         .iter()
         .map(|c| LearningPracticeCriterionResultDto {
             criterion_id: c.id.clone(),
-            dimension: c.dimension.clone(),
+            dimension: c.dimension,
             score: None,
             max_points: c.max_points,
             observation: "Insufficient evidence for a reliable score.".into(),
@@ -261,7 +261,7 @@ async fn submitted_result_is_an_immutable_artifact_snapshot() -> Result<()> {
         .rubric
         .iter()
         .map(|c| LearningPracticeEvidenceEventDto {
-            dimension: c.dimension.clone(),
+            dimension: c.dimension,
             observed: false,
             observation: "Insufficient evidence.".into(),
             evidence_quote: None,

@@ -1,12 +1,17 @@
 import type { ReactNode } from 'react';
 
-import { render } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider } from '@/contexts/ApiContext';
+import { learningCourseIndexStatusKey } from '@/features/learning/api/learningQueryKeys';
+import { DOWNLOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useDownloadedModels';
 import type { ApiClient } from '@/lib/api';
+import type { CourseIndexStatusDto } from '@/lib/bindings';
+import type { DownloadedModel } from '@/types/downloadedModels';
 
-import { useCourseIndexOpen } from '../useCourseIndexStatus';
+import { useCourseIndexOpen, useCourseIndexStatus, useCourseIndexStatusEvents } from '../useCourseIndexStatus';
 
 function deferred<T = void>() {
   let resolve!: (value: T) => void;
@@ -97,5 +102,51 @@ describe('useCourseIndexOpen', () => {
 
     unmount();
     expect(courseIndexClose).toHaveBeenLastCalledWith('course-b');
+  });
+});
+
+describe('useCourseIndexStatus', () => {
+  /** A lesson row that says whether its preparation waits for the index. */
+  function LessonRow() {
+    useCourseIndexStatus('glazing');
+    return null;
+  }
+
+  /** The open course: its notice listens once, and every lesson row reads the status. */
+  function GlazingCourse() {
+    useCourseIndexStatusEvents('glazing');
+    return (
+      <>
+        <LessonRow />
+        <LessonRow />
+        <LessonRow />
+      </>
+    );
+  }
+
+  it('reads the course’s status once when an embedding model becomes active, however many lessons show it', async () => {
+    const status = (value: CourseIndexStatusDto) => ({ ok: true as const, data: value });
+    const courseIndexStatus = vi.fn(async () => status({ state: 'noEmbeddingModel' }));
+    const getDownloadedModels = vi.fn(async () => ({ ok: true as const, data: [] as DownloadedModel[] }));
+    const api = { courseIndexStatus, getDownloadedModels } as unknown as ApiClient;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <ApiProvider client={api}>
+        <QueryClientProvider client={client}>
+          <GlazingCourse />
+        </QueryClientProvider>
+      </ApiProvider>,
+    );
+    await waitFor(() => expect(client.getQueryData(learningCourseIndexStatusKey('glazing'))).toEqual({ state: 'noEmbeddingModel' }));
+    await waitFor(() => expect(client.getQueryData(DOWNLOADED_MODELS_QUERY_KEY)).toEqual([]));
+    expect(courseIndexStatus).toHaveBeenCalledTimes(1);
+
+    courseIndexStatus.mockImplementation(async () => status({ state: 'ready', mode: 'hybrid' }));
+    act(() => {
+      client.setQueryData(DOWNLOADED_MODELS_QUERY_KEY, [{ id: 'kiln-embedder', is_active_for_embedding: true } as DownloadedModel]);
+    });
+
+    await waitFor(() => expect(client.getQueryData(learningCourseIndexStatusKey('glazing'))).toEqual({ state: 'ready', mode: 'hybrid' }));
+    expect(courseIndexStatus).toHaveBeenCalledTimes(2);
   });
 });

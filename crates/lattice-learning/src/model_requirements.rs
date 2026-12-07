@@ -5,7 +5,10 @@
 //! can refuse before loading; [`ensure_window`] checks the loaded model before
 //! any research or model call is spent.
 
-use crate::generation::{recall_output_tokens, LESSON_OUTPUT_RESERVE, OUTLINE_OUTPUT_RESERVE};
+use crate::dto::LearningCourseDepth;
+use crate::generation::{recall_output_tokens, LESSON_OUTPUT_RESERVE};
+use crate::outline_review::FINDINGS_ANSWER_TOKENS;
+use crate::planning::course_depth::DepthPolicy;
 use crate::recall::deck_output_tokens;
 use lattice_core::application::ports::llm_port::ModelRequirements;
 use lattice_core::application::ports::LLMPort;
@@ -29,9 +32,17 @@ pub fn lesson_preparation() -> ModelRequirements {
     reserving(LESSON_OUTPUT_RESERVE)
 }
 
-/// Drafting or repairing a course outline.
-pub fn outline() -> ModelRequirements {
-    reserving(OUTLINE_OUTPUT_RESERVE)
+/// Drafting the outline of a course of `depth`: the outline is the answer, and
+/// its size follows the course's depth.
+pub fn outline(depth: Option<LearningCourseDepth>) -> ModelRequirements {
+    reserving(DepthPolicy::of(depth).outline_output_tokens())
+}
+
+/// Repairing a saved outline: the answers a repair asks for in one piece are
+/// a review's and a module rewrite's, each at least `FINDINGS_ANSWER_TOKENS`,
+/// and none writes the outline whole, so the course's depth does not set it.
+pub fn outline_repair() -> ModelRequirements {
+    reserving(FINDINGS_ANSWER_TOKENS)
 }
 
 /// A study deck of `card_count` cards, written in one answer.
@@ -74,6 +85,17 @@ pub fn course_plan() -> ModelRequirements {
 /// Drill building: each call sizes its answer to fit.
 pub fn drills() -> ModelRequirements {
     ModelRequirements::default()
+}
+
+/// On-demand deep dive for a lesson section: packs sources to fit beside its
+/// fixed answer reservation.
+pub fn section_deep_dive() -> ModelRequirements {
+    reserving(crate::lessons::deepen::DEEPEN_OUTPUT_TOKENS)
+}
+
+/// Short reasoning check for a lesson check or recall response.
+pub fn lesson_critique() -> ModelRequirements {
+    reserving(crate::lessons::critique::CRITIQUE_OUTPUT_TOKENS)
 }
 
 /// Refuses a loaded Learning model whose window is below what `work` needs,

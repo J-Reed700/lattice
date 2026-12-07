@@ -5,6 +5,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { PlanPanel } from '@/features/learning/curriculum/PlanPanel';
 import { closeEditor, useEditorStore } from '@/shared/edits/editorStore';
 
@@ -31,11 +32,11 @@ const fail = (error: string) => ({ ok: false as const, error });
 const lesson = { id: 'lesson-1', title: 'Build a source-backed explanation', objective: 'Connect an observation to a conclusion.', estimatedMinutes: 25, state: 'outline', assessmentStarted: false, replacementLessonId: null };
 const module = { id: 'module-1', title: 'Reading evidence', purpose: 'Practice reasoning from observations.', prerequisiteModuleIds: [], outcomeIds: ['outcome-1'], lessons: [lesson] };
 const acceptedRevision = { id: 'revision-1', programId: 'program-1', revisionNumber: 4, parentRevisionId: null, reason: 'Initial plan.', modules: [module], createdAt: 1_790_000_000_000 };
-const plan = (overrides: Record<string, unknown> = {}) => ({ programId: 'program-1', programRevision: 9, acceptedRevision, draftRevision: null, previewChanges: [], requiredLessonCountBefore: 1, requiredLessonCountAfter: 1, resumeLessonId: lesson.id, jobs: [{ id: 'job-1', programId: 'program-1', kind: 'lesson_preparation', payloadSha256: 'sha', baseRevisionNumber: 4, status: 'running', progressCompleted: 2, progressTotal: 5, progressMessage: 'Preparing a lesson', resultId: null, error: null, createdAt: 1_790_000_000_000, startedAt: null, finishedAt: null }], latestDiagnostic: null, ...overrides });
+const plan = (overrides: Record<string, unknown> = {}) => ({ programId: 'program-1', programRevision: 9, acceptedRevision, draftRevision: null, protectedLessonIds: [], previewChanges: [], requiredLessonCountBefore: 1, requiredLessonCountAfter: 1, resumeLessonId: lesson.id, jobs: [{ id: 'job-1', programId: 'program-1', kind: 'lesson_preparation', payloadSha256: 'sha', baseRevisionNumber: 4, status: 'running', progressCompleted: 2, progressTotal: 5, progressMessage: 'Preparing a lesson', resultId: null, error: null, createdAt: 1_790_000_000_000, startedAt: null, finishedAt: null }], latestDiagnostic: null, ...overrides });
 const diagnostic = { id: 'diagnostic-1', programId: 'program-1', status: 'active', prompts: [{ id: 'prompt-1', prompt: 'What does the passage show, and what remains uncertain?', outcomeId: 'outcome-1', sourceVersionIds: ['version-1'] }], responses: [], sourceCoverageGaps: [], createdAt: 1_790_000_000_000, submittedAt: null };
 function renderPlan() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } });
-  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}><TooltipProvider>{children}</TooltipProvider></QueryClientProvider>;
   return render(<PlanPanel programId="program-1" />, { wrapper });
 }
 
@@ -50,7 +51,12 @@ describe('Learning Studio Plan editor', () => {
     vi.resetAllMocks();
     closeEditor();
     mocks.getPlan.mockResolvedValue(ok(plan()));
-    mocks.preview.mockImplementation(async () => ok(plan({ draftRevision: { ...acceptedRevision, id: 'revision-2', revisionNumber: 5, parentRevisionId: acceptedRevision.id, reason: 'Clarify transfer practice.', modules: [{ ...module, lessons: [...module.lessons, { ...lesson, id: 'lesson-2', title: 'Compare a second case' }] }] }, previewChanges: [{ kind: 'added', lessonId: 'lesson-2', fromModuleId: null, toModuleId: module.id, description: 'Add “Compare a second case” after the current lesson.' }], requiredLessonCountBefore: 1, requiredLessonCountAfter: 2 })));
+    // The backend keeps the draft it previews, so the plan it reports afterwards holds it.
+    mocks.preview.mockImplementation(async () => {
+      const drafted = plan({ draftRevision: { ...acceptedRevision, id: 'revision-2', revisionNumber: 5, parentRevisionId: acceptedRevision.id, reason: 'Clarify transfer practice.', modules: [{ ...module, lessons: [...module.lessons, { ...lesson, id: 'lesson-2', title: 'Compare a second case' }] }] }, previewChanges: [{ kind: 'added', lessonId: 'lesson-2', fromModuleId: null, toModuleId: module.id, description: 'Add “Compare a second case” after the current lesson.' }], requiredLessonCountBefore: 1, requiredLessonCountAfter: 2 });
+      mocks.getPlan.mockResolvedValue(ok(drafted));
+      return ok(drafted);
+    });
     mocks.accept.mockResolvedValue(ok(plan({ acceptedRevision: { ...acceptedRevision, revisionNumber: 5 }, draftRevision: null, requiredLessonCountBefore: 2, requiredLessonCountAfter: 2 })));
     mocks.discard.mockResolvedValue(ok(plan()));
     mocks.startDiagnostic.mockResolvedValue(ok(diagnostic));
@@ -156,6 +162,43 @@ describe('Learning Studio Plan editor', () => {
     await waitFor(() => expect(mocks.accept).toHaveBeenCalledWith(expect.objectContaining({ revisionId: 'revision-2', expectedRevision: 9 })));
   });
 
+  it('offers to accept or discard a draft the plan already holds, with no new preview', async () => {
+    mocks.getPlan.mockResolvedValue(ok(plan({
+      draftRevision: { ...acceptedRevision, id: 'revision-3', revisionNumber: 5, parentRevisionId: acceptedRevision.id },
+      previewChanges: [{ kind: 'moved', lessonId: lesson.id, fromModuleId: module.id, toModuleId: module.id, description: 'Move the lesson earlier.' }],
+      requiredLessonCountAfter: 2,
+    })));
+    const user = userEvent.setup();
+    renderPlan();
+
+    expect(await screen.findByRole('heading', { name: 'Review before accepting' })).toBeVisible();
+    expect(screen.getByText('Move the lesson earlier.')).toBeVisible();
+    expect(mocks.preview).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Accept revision' }));
+    await waitFor(() => expect(mocks.accept).toHaveBeenCalledWith(expect.objectContaining({ revisionId: 'revision-3', expectedRevision: 9 })));
+  });
+
+  it('stops offering a draft once it has been discarded', async () => {
+    mocks.discard.mockImplementation(async () => {
+      mocks.getPlan.mockResolvedValue(ok(plan()));
+      return ok(plan());
+    });
+    const user = userEvent.setup();
+    renderPlan();
+    await user.click(await screen.findByRole('button', { name: /Add lesson/ }));
+    await user.type(screen.getByLabelText('Title'), 'Compare a second case');
+    await user.type(screen.getByLabelText('Objective'), 'Test whether the pattern transfers.');
+    await user.click(screen.getByRole('button', { name: 'Add to preview' }));
+    await user.click(screen.getByRole('button', { name: 'Preview changes' }));
+    expect(await screen.findByRole('heading', { name: 'Review before accepting' })).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Discard draft' }));
+    await waitFor(() => expect(mocks.discard).toHaveBeenCalledWith(expect.objectContaining({ revisionId: 'revision-2' })));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Review before accepting' })).not.toBeInTheDocument());
+    expect(screen.getByText('No pending revision')).toBeVisible();
+  });
+
   it('collects diagnostic responses and submits coverage-only results without a mastery score', async () => {
     let currentPlan = plan();
     mocks.getPlan.mockImplementation(async () => ok(currentPlan));
@@ -192,6 +235,7 @@ describe('Learning Studio Plan editor', () => {
     const editable = { ...lesson, id: 'lesson-editable', title: 'Editable lesson' };
     mocks.getPlan.mockResolvedValue(ok(plan({
       acceptedRevision: { ...acceptedRevision, modules: [{ ...module, lessons: [completed, assessed, editable] }] },
+      protectedLessonIds: [completed.id, assessed.id],
       resumeLessonId: editable.id,
     })));
     mocks.preview.mockResolvedValue(ok(plan({
@@ -210,17 +254,22 @@ describe('Learning Studio Plan editor', () => {
     const assessedArticle = screen.getByText('Assessment started lesson').closest('article');
     expect(completedArticle).not.toBeNull();
     expect(assessedArticle).not.toBeNull();
-    for (const article of [completedArticle, assessedArticle] as HTMLElement[]) {
-      expect(within(article).getByRole('button', { name: 'Edit' })).toBeEnabled();
-      expect(within(article).getByRole('button', { name: /Move/ })).toBeDisabled();
-      expect(within(article).getByRole('button', { name: 'Skip' })).toBeDisabled();
-      expect(within(article).getByRole('button', { name: 'Replace' })).toBeDisabled();
+    for (const [article, title] of [[completedArticle, 'Completed lesson'], [assessedArticle, 'Assessment started lesson']] as const) {
+      expect(within(article as HTMLElement).getByRole('button', { name: 'Edit' })).toBeEnabled();
+      await user.click(within(article as HTMLElement).getByRole('button', { name: `Plan actions for ${title}` }));
+      const menu = screen.getByRole('menu', { name: `Plan actions for ${title}` });
+      expect(within(menu).getByRole('menuitem', { name: /Move/ })).toBeDisabled();
+      expect(within(menu).getByRole('menuitem', { name: 'Skip' })).toBeDisabled();
+      expect(within(menu).getByRole('menuitem', { name: 'Replace' })).toBeDisabled();
+      expect(within(menu).getByRole('menuitem', { name: 'Challenge prereq' })).toBeEnabled();
+      await user.keyboard('{Escape}');
     }
-    expect(within(assessedArticle as HTMLElement).getByRole('button', { name: 'Challenge prereq' })).toBeEnabled();
 
     const editableArticle = screen.getByText('Editable lesson').closest('article') as HTMLElement;
-    await user.click(within(editableArticle).getByRole('button', { name: 'Skip' }));
-    await user.click(within(assessedArticle as HTMLElement).getByRole('button', { name: 'Challenge prereq' }));
+    await user.click(within(editableArticle).getByRole('button', { name: 'Plan actions for Editable lesson' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Skip' }));
+    await user.click(within(assessedArticle as HTMLElement).getByRole('button', { name: 'Plan actions for Assessment started lesson' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Challenge prereq' }));
     await user.click(screen.getByRole('button', { name: 'Preview changes' }));
 
     await waitFor(() => expect(mocks.preview).toHaveBeenCalledWith(expect.objectContaining({
@@ -232,6 +281,81 @@ describe('Learning Studio Plan editor', () => {
     })));
     expect(await screen.findByText('Skip Editable lesson.')).toBeVisible();
     expect(screen.getByText('Challenge the prerequisite for Assessment started lesson.')).toBeVisible();
+  });
+
+  it('follows the plan\'s protected lessons, not the lesson\'s own state', async () => {
+    // The backend decides which lessons the plan cannot change; the menu reads that answer.
+    const listedOutline = { ...lesson, id: 'lesson-listed', title: 'Listed outline' };
+    const unlistedCompleted = { ...lesson, id: 'lesson-unlisted', title: 'Unlisted completed', state: 'completed' };
+    const unlistedAssessed = { ...lesson, id: 'lesson-unlisted-assessed', title: 'Unlisted assessed', assessmentStarted: true };
+    mocks.getPlan.mockResolvedValue(ok(plan({
+      acceptedRevision: { ...acceptedRevision, modules: [{ ...module, lessons: [listedOutline, unlistedCompleted, unlistedAssessed] }] },
+      protectedLessonIds: [listedOutline.id],
+    })));
+    const user = userEvent.setup();
+    renderPlan();
+    await screen.findByText('Listed outline');
+
+    // The marker is the plan's answer too: shown for the listed lesson, absent for the others.
+    const marked = (title: string) => within(screen.getByText(title).closest('article') as HTMLElement).queryByText('Protected');
+    expect(marked('Listed outline')).toBeVisible();
+    expect(marked('Unlisted completed')).not.toBeInTheDocument();
+    expect(marked('Unlisted assessed')).not.toBeInTheDocument();
+
+    for (const [title, enabled] of [['Listed outline', false], ['Unlisted completed', true], ['Unlisted assessed', true]] as const) {
+      const article = screen.getByText(title).closest('article') as HTMLElement;
+      await user.click(within(article).getByRole('button', { name: `Plan actions for ${title}` }));
+      const menu = screen.getByRole('menu', { name: `Plan actions for ${title}` });
+      for (const name of [/Move/, 'Skip', 'Replace']) {
+        const item = within(menu).getByRole('menuitem', { name });
+        if (enabled) expect(item).toBeEnabled(); else expect(item).toBeDisabled();
+      }
+      await user.keyboard('{Escape}');
+    }
+  });
+
+  it('opens a lesson\'s plan menu from the keyboard, walks it with the arrow keys, and gives focus back on Escape', async () => {
+    const user = userEvent.setup();
+    renderPlan();
+    const trigger = await screen.findByRole('button', { name: `Plan actions for ${lesson.title}` });
+
+    trigger.focus();
+    await user.keyboard('{Enter}');
+    const menu = screen.getByRole('menu', { name: `Plan actions for ${lesson.title}` });
+    const items = within(menu).getAllByRole('menuitem');
+    expect(items.map((item) => item.textContent)).toEqual(['Move', 'Skip', 'Replace', 'Challenge prereq']);
+    expect(items[0]).toHaveFocus();
+
+    await user.keyboard('{ArrowDown}');
+    expect(items[1]).toHaveFocus();
+    await user.keyboard('{End}');
+    expect(items[3]).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(items[0]).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(items[3]).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('skips a protected lesson\'s disabled items when walking the menu, and chooses with Enter', async () => {
+    const protectedLesson = { ...lesson, state: 'completed' };
+    mocks.getPlan.mockResolvedValue(ok(plan({ acceptedRevision: { ...acceptedRevision, modules: [{ ...module, lessons: [protectedLesson] }] }, protectedLessonIds: [protectedLesson.id] })));
+    const user = userEvent.setup();
+    renderPlan();
+    const trigger = await screen.findByRole('button', { name: `Plan actions for ${lesson.title}` });
+
+    trigger.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('menuitem', { name: 'Challenge prereq' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: 'Challenge prereq' })).toHaveFocus();
+
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Proposed operations' }).parentElement?.parentElement).toHaveTextContent(/Challenge prerequisite.*Build a source-backed explanation/);
   });
 
   it('opens the shared editor for any lesson row from Edit without adding a proposed operation', async () => {
@@ -269,7 +393,8 @@ describe('Learning Studio Plan editor', () => {
     await screen.findByText(lesson.title);
     const lessonArticle = screen.getByText(lesson.title).closest('article') as HTMLElement;
 
-    await user.click(within(lessonArticle).getByRole('button', { name: `Move ${lesson.title}` }));
+    await user.click(within(lessonArticle).getByRole('button', { name: `Plan actions for ${lesson.title}` }));
+    await user.click(screen.getByRole('menuitem', { name: `Move ${lesson.title}` }));
     await user.click(screen.getByRole('combobox', { name: 'Module' }));
     await user.click(await screen.findByRole('option', { name: 'Transfer practice' }));
     await user.click(screen.getByRole('button', { name: 'Add to preview' }));
@@ -283,6 +408,20 @@ describe('Learning Studio Plan editor', () => {
         { kind: 'move_lesson', lesson_id: lesson.id, target_module_id: 'module-2', after_lesson_id: null },
       ],
     })));
+  });
+
+  it('gives focus back to the lesson\'s actions button when the editor its menu opened is dismissed', async () => {
+    const user = userEvent.setup();
+    renderPlan();
+    const actions = await screen.findByRole('button', { name: `Plan actions for ${lesson.title}` });
+
+    await user.click(actions);
+    await user.click(screen.getByRole('menuitem', { name: `Move ${lesson.title}` }));
+    expect(screen.getByRole('dialog', { name: 'Move lesson' })).toBeVisible();
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(actions).toHaveFocus());
   });
 
   it('closes the lesson editor on Escape or Cancel and restores focus to its opener', async () => {

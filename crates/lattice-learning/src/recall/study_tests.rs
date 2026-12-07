@@ -1294,6 +1294,82 @@ async fn deck_passages_twice_as_dense_as_estimated_are_fewer_but_sent() {
     assert_eq!(llm.refusals.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
+/// What only a passage of the reaction notes holds.
+const PASSAGE_MARK: &str = "reaches equilibrium when ΔG° falls to zero";
+
+/// A backend that counts exactly a prompt holding a passage of the reaction
+/// notes at ten times the estimate, and every other prompt as the estimate.
+struct Dense {
+    requests: std::sync::Mutex<Vec<CompletionRequest>>,
+}
+
+fn dense() -> Dense {
+    Dense {
+        requests: std::sync::Mutex::new(Vec::new()),
+    }
+}
+
+#[async_trait::async_trait]
+impl lattice_core::application::ports::LLMPort for Dense {
+    async fn complete(
+        &self,
+        request: &CompletionRequest,
+    ) -> lattice_core::shared::error::Result<CompletionResponse> {
+        if let Ok(mut requests) = self.requests.lock() {
+            requests.push(request.clone());
+        }
+        Ok(CompletionResponse::from_text("{\"items\":[]}"))
+    }
+    fn model_name(&self) -> &str {
+        "dense"
+    }
+    fn max_context_tokens(&self) -> usize {
+        NOTATION_WINDOW
+    }
+    fn count_tokens(&self, text: &str) -> usize {
+        text.chars().count() / 4
+    }
+    async fn count_tokens_exact(&self, text: &str) -> lattice_core::shared::error::Result<usize> {
+        let estimate = self.count_tokens(text);
+        Ok(if text.contains(PASSAGE_MARK) {
+            estimate * 10
+        } else {
+            estimate
+        })
+    }
+    fn counts_tokens_exactly(&self) -> bool {
+        true
+    }
+    async fn is_ready(&self) -> lattice_core::shared::error::Result<bool> {
+        Ok(true)
+    }
+    fn enforces(
+        &self,
+        _schema: &lattice_core::application::services::model_contract::shape::Schema,
+    ) -> bool {
+        false
+    }
+}
+
+#[tokio::test]
+async fn a_deck_whose_one_passage_fits_by_the_estimate_and_not_by_the_count_is_refused_unsent() {
+    let sources = vec![reaction_source(0, 11)];
+    let llm = dense();
+    let error = super::study_generation::generate(
+        &llm,
+        &reaction_deck(String::new()),
+        &sources,
+        "deck",
+        10,
+    )
+    .await
+    .err()
+    .map(|error| error.to_string())
+    .unwrap_or_default();
+    assert!(error.contains("Try fewer cards"), "{error}");
+    assert!(llm.requests.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_deck_whose_questions_leave_no_room_for_a_passage_is_refused_unsent() {
     let sources: Vec<_> = (0..4).map(|i| reaction_source(i, 11)).collect();

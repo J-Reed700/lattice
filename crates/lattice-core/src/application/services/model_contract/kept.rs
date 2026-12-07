@@ -3,7 +3,7 @@
 
 #[cfg(any(test, feature = "test-support"))]
 use super::shown::Record;
-use super::shown::Scope;
+use super::shown::{Handle, Kind, Scope};
 use crate::application::ports::conversation_names::ConversationNames;
 #[cfg(any(test, feature = "test-support"))]
 use crate::shared::error::AppError;
@@ -106,6 +106,21 @@ impl TurnNames {
     /// Runs `f` on the scope, under its lock.
     pub fn with<R>(&self, f: impl FnOnce(&mut Scope) -> R) -> R {
         f(&mut self.state().scope)
+    }
+
+    /// The names `things` are shown under, in the order given: each thing's
+    /// own, minted the first time it is shown and kept with the turn's names.
+    pub fn name_all<K: Kind>(&self, things: &[K]) -> Result<Vec<Handle<K>>> {
+        self.with(|scope| {
+            let mut showing = scope.request();
+            things.iter().map(|thing| showing.show_one(thing)).collect()
+        })
+    }
+
+    /// The name `thing` is shown under, minted the first time it is shown and
+    /// kept with the turn's names.
+    pub fn name<K: Kind>(&self, thing: K) -> Result<Handle<K>> {
+        self.with(|scope| scope.request().show_one(&thing))
     }
 
     /// Keeps the names minted since the last save.

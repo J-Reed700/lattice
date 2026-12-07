@@ -1,13 +1,15 @@
 import { useState } from 'react';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 
+import { learningMemoryKey } from '@/features/learning/api/learningQueryKeys';
 import { NotebookPanel, RecallPanel } from '@/features/learning/memory/MemoryPanels';
+import { useNotebookDrafts } from '@/features/learning/memory/notebookDrafts';
 import { resetRecallGenerationStore } from '@/features/learning/memory/recallGenerationStore';
 import * as useLearningMemoryHooks from '@/features/learning/memory/useLearningMemory';
 import type { LearningMemoryDto, LearningProgramDto, StudyCardDto, WorkspaceNoteDto } from '@/lib/bindings';
@@ -28,10 +30,10 @@ vi.mock('@/components/TiptapEditor', () => ({
 
 const source = { id: 'source-1', title: 'Field guide', url: 'https://example.org/guide', excerpt: 'A source excerpt supporting recall.', acquiredAt: 1_790_000_000_000 };
 const extraSource = { id: 'source-2', title: 'Unrelated notes', url: 'https://example.org/other', excerpt: 'A different passage.', acquiredAt: 1_790_000_000_000 };
-const lesson = { id: 'lesson-1', title: 'The central idea', objective: 'Explain the central idea', estimatedMinutes: 20, preparation: 'ready' as const, completed: false, blocks: [{ kind: 'explanation' as const, title: 'The idea', body: 'A useful explanation.', sourceIds: ['source-1'] }] };
+const lesson = { id: 'lesson-1', title: 'The central idea', objective: 'Explain the central idea', estimatedMinutes: 20, preparation: 'ready' as const, deepenable: [], deepDives: [], completed: false, blocks: [{ kind: 'explanation' as const, title: 'The idea', body: 'A useful explanation.', sourceIds: ['source-1'] }] };
 const program: LearningProgramDto = {
   summary: { id: 'program-1', title: 'Reasoning well', goal: 'Learn to reason well.', status: 'active', revision: 1, moduleCount: 1, lessonCount: 1, completedLessons: 0, currentLessonId: lesson.id, createdAt: 1_790_000_000_000 },
-  priorKnowledge: '', minutesPerSession: 30, modelName: 'Model', modules: [{ id: 'module-1', title: 'Foundations', summary: 'Start here.', outcomes: ['Explain it'], lessons: [lesson] }], sources: [source],
+  priorKnowledge: '', minutesPerSession: 30, courseDepth: null, modelName: 'Model', modules: [{ id: 'module-1', title: 'Foundations', summary: 'Start here.', outcomes: ['Explain it'], lessons: [lesson] }], sources: [source],
 };
 const note: WorkspaceNoteDto = { revision: 0, id: 'note-1', title: 'The central idea', journalId: 'journal-1', content: '', linkedDocumentIds: [], linkedConversationIds: [], highlights: [], stickyNotes: [], conversationSnapshots: [], sources: [], citations: [], createdAt: '2026-09-30T12:00:00Z', updatedAt: '2026-09-30T12:00:00Z' };
 const secondLesson = { ...lesson, id: 'lesson-2', title: 'A second idea', objective: 'Explain another idea' };
@@ -46,17 +48,17 @@ function memory(overrides: Partial<LearningMemoryDto> = {}): LearningMemoryDto {
 
 function NotebookHarness({ enabled = true, lessonId = lesson.id, margin = false }: { enabled?: boolean; lessonId?: string; margin?: boolean }) {
   const query = useLearningMemoryHooks.useLearningMemory(program.summary.id);
-  const [drafts, setDrafts] = useState<Record<string, { title: string; content: string }>>({});
+  const drafts = useNotebookDrafts();
   const [compact, setCompact] = useState(margin);
-  return <NotebookPanel compact={compact} onOpenNotebook={() => setCompact(false)} enabled={enabled} program={program} lessonId={lessonId} memory={query.data} memoryLoading={query.isLoading} memoryError={query.error?.message} onRetryMemory={() => void query.refetch()} drafts={drafts} setDraft={(key, draft) => setDrafts((current) => ({ ...current, [key]: draft }))} />;
+  return <NotebookPanel compact={compact} onOpenNotebook={() => setCompact(false)} enabled={enabled} program={program} lessonId={lessonId} memory={query.data} memoryLoading={query.isLoading} memoryError={query.error?.message} onRetryMemory={() => void query.refetch()} drafts={drafts} />;
 }
 
 function NotebookLessonSwitchHarness() {
   const query = useLearningMemoryHooks.useLearningMemory(program.summary.id);
   const [activeLessonId, setActiveLessonId] = useState(lesson.id);
-  const [drafts, setDrafts] = useState<Record<string, { title: string; content: string }>>({});
+  const drafts = useNotebookDrafts();
   const twoLessonProgram = { ...program, modules: [{ ...program.modules[0], lessons: [lesson, secondLesson] }] };
-  return <><button type="button" onClick={() => setActiveLessonId((id) => id === lesson.id ? secondLesson.id : lesson.id)}>Change lesson</button><NotebookPanel enabled program={twoLessonProgram} lessonId={activeLessonId} memory={query.data} memoryLoading={query.isLoading} memoryError={query.error?.message} onRetryMemory={() => void query.refetch()} drafts={drafts} setDraft={(key, draft) => setDrafts((current) => ({ ...current, [key]: draft }))} /></>;
+  return <><button type="button" onClick={() => setActiveLessonId((id) => id === lesson.id ? secondLesson.id : lesson.id)}>Change lesson</button><NotebookPanel enabled program={twoLessonProgram} lessonId={activeLessonId} memory={query.data} memoryLoading={query.isLoading} memoryError={query.error?.message} onRetryMemory={() => void query.refetch()} drafts={drafts} /></>;
 }
 
 function RecallHarness() {
@@ -177,6 +179,85 @@ describe('Learning Studio notebook and recall', () => {
     await user.click(screen.getByRole('button', { name: 'Change lesson' }));
     expect(screen.getByLabelText('Your notes')).toHaveValue('Keep this thought when I browse away.');
     await waitFor(() => expect(api.updateWorkspaceNote).toHaveBeenCalledWith(expect.objectContaining({ id: note.id, content: 'Keep this thought when I browse away.' })), { timeout: 3000 });
+  });
+
+  it('shows what a course chat added to a saved note instead of saving the learner’s earlier text over it', async () => {
+    const user = userEvent.setup();
+    api.getLearningMemory.mockResolvedValue(ok(memory({ lessonNotes: [{ lessonId: lesson.id, note }] })));
+    const { client } = mount(<NotebookHarness />);
+    const editor = await screen.findByLabelText('Your notes');
+    await user.type(editor, 'Glaze runs thin on a hot kiln.');
+    await waitFor(() => expect(api.updateWorkspaceNote).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByText('Saved to Journal')).toBeVisible());
+    // A tutor turn appends to the saved note on the server.
+    const appended = { ...note, revision: 2, content: 'Glaze runs thin on a hot kiln.\n\nCone 6 matures near 1220 °C.' };
+    api.getLearningMemory.mockResolvedValue(ok(memory({ lessonNotes: [{ lessonId: lesson.id, note: appended }] })));
+    await act(async () => { await client.invalidateQueries({ queryKey: learningMemoryKey(program.summary.id) }); });
+    await waitFor(() => expect(editor).toHaveValue(appended.content));
+    // Past the autosave pause, nothing is written back over the appended note.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1_000)); });
+    expect(api.updateWorkspaceNote).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Saved to Journal')).toBeVisible();
+  });
+
+  it('asks before an unsaved edit replaces a note that changed after the edit began', async () => {
+    const user = userEvent.setup();
+    api.getLearningMemory.mockResolvedValue(ok(memory({ lessonNotes: [{ lessonId: lesson.id, note }] })));
+    api.updateWorkspaceNote.mockResolvedValueOnce(fail('Journal write failed')).mockImplementation(async (updated: WorkspaceNoteDto) => ok({ ...updated, revision: updated.revision + 1 }));
+    const { client } = mount(<NotebookHarness />);
+    const editor = await screen.findByLabelText('Your notes');
+    await user.type(editor, 'Bathe the wound before dressing it.');
+    await waitFor(() => expect(api.updateWorkspaceNote).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(api.updateWorkspaceNote.mock.calls[0][0]).toMatchObject({ revision: 0, content: 'Bathe the wound before dressing it.' });
+    // The saved note changes before the learner's edit could be saved.
+    const changed = { ...note, revision: 1, content: 'Check the dressing every shift.' };
+    api.getLearningMemory.mockResolvedValue(ok(memory({ lessonNotes: [{ lessonId: lesson.id, note: changed }] })));
+    await act(async () => { await client.invalidateQueries({ queryKey: learningMemoryKey(program.summary.id) }); });
+    expect(await screen.findByRole('button', { name: 'Keep my version' })).toBeVisible();
+    expect(editor).toHaveValue('Bathe the wound before dressing it.');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1_000)); });
+    expect(api.updateWorkspaceNote).toHaveBeenCalledTimes(1);
+    // Keeping it saves the learner's words over the revision they have now seen.
+    await user.click(screen.getByRole('button', { name: 'Keep my version' }));
+    await waitFor(() => expect(api.updateWorkspaceNote).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    expect(api.updateWorkspaceNote.mock.calls[1][0]).toMatchObject({ revision: 1, content: 'Bathe the wound before dressing it.' });
+  });
+
+  it('takes the saved note when the learner drops an edit the note moved on from', async () => {
+    const user = userEvent.setup();
+    api.getLearningMemory.mockResolvedValue(ok(memory({ lessonNotes: [{ lessonId: lesson.id, note }] })));
+    api.updateWorkspaceNote.mockResolvedValueOnce(fail('Journal write failed'));
+    const { client } = mount(<NotebookHarness margin />);
+    const editor = await screen.findByLabelText('Lesson margin notes');
+    await user.type(editor, 'Spring tides follow the full moon.');
+    await waitFor(() => expect(api.updateWorkspaceNote).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    const changed = { ...note, revision: 1, content: 'Neap tides fall between.' };
+    api.getLearningMemory.mockResolvedValue(ok(memory({ lessonNotes: [{ lessonId: lesson.id, note: changed }] })));
+    await act(async () => { await client.invalidateQueries({ queryKey: learningMemoryKey(program.summary.id) }); });
+    await user.click(await screen.findByRole('button', { name: 'Use the saved note' }));
+    expect(editor).toHaveValue('Neap tides fall between.');
+    expect(screen.queryByRole('button', { name: 'Keep my version' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry save' })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Saved to Journal');
+    expect(api.updateWorkspaceNote).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears a save error and hides Retry save when switching to another lesson', async () => {
+    const user = userEvent.setup();
+    api.getLearningMemory.mockResolvedValue(ok(memory({ lessonNotes: [{ lessonId: lesson.id, note }, { lessonId: secondLesson.id, note: secondNote }] })));
+    api.updateWorkspaceNote.mockResolvedValueOnce(fail('Journal write failed'));
+    mount(<NotebookLessonSwitchHarness />);
+    const editor = await screen.findByLabelText('Your notes');
+    await user.type(editor, 'Unsaved note that fails.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Journal write failed');
+    expect(screen.getByRole('button', { name: 'Retry save' })).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Change lesson' }));
+    expect(screen.getByLabelText('Notebook page title')).toHaveValue(secondLesson.title);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry save' })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Saved to Journal');
   });
 
   it('keeps the notebook title, editor and Journal action keyboard accessible', async () => {

@@ -1,7 +1,7 @@
 import { Button } from '@/components/ui/button';
 import { TopicLists } from '@/features/learning/curriculum/coursePlan/TopicLists';
-import { useCoursePlan, usePlanCourse } from '@/features/learning/curriculum/coursePlan/useCoursePlan';
-import type { CoursePlanEntryDto } from '@/lib/bindings';
+import { usePlanCourse } from '@/features/learning/curriculum/coursePlan/useCoursePlan';
+import type { CoursePlanEntryDto, CoursePlanViewDto } from '@/lib/bindings';
 
 export const IDEAS_SEPARATOR = ' · ';
 
@@ -22,8 +22,28 @@ export function LessonTopics({ entry }: { entry: CoursePlanEntryDto | undefined 
   );
 }
 
-export function CoursePlanStatus({ programId, className = '' }: { programId: string; className?: string }) {
-  const plan = useCoursePlan(programId).data;
+export function CoursePlanStatus({
+  programId,
+  plan,
+  className = '',
+}: {
+  programId: string;
+  /** The course plan, read by the course page that shows this; undefined while it loads. */
+  plan: CoursePlanViewDto | undefined;
+  className?: string;
+}) {
+  return <CoursePlanStatusView programId={programId} plan={plan} className={className} />;
+}
+
+function CoursePlanStatusView({
+  programId,
+  plan,
+  className,
+}: {
+  programId: string;
+  plan: CoursePlanViewDto | undefined;
+  className: string;
+}) {
   const planCourse = usePlanCourse();
   const planNow = () => planCourse.mutate({ programId });
   if (plan?.state === 'planned') return null;

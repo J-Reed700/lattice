@@ -1,7 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { learningPracticeWorkspaceKey } from '@/features/learning/api/learningQueryKeys';
+import {
+  LEARNING_PRACTICE_SESSION_ROOT,
+  learningPracticeDueKey,
+  learningPracticeFitKey,
+  learningPracticeSessionKey,
+  learningPracticeWorkspaceKey,
+} from '@/features/learning/api/learningQueryKeys';
 import { unwrap } from '@/lib/api';
 import type VaultAPI from '@/lib/api';
 import type {
@@ -16,10 +22,6 @@ import type {
   StartLearningPracticeSessionRequestDto,
   SubmitLearningPracticeAttemptRequestDto,
 } from '@/lib/bindings';
-
-export { learningPracticeWorkspaceKey } from '@/features/learning/api/learningQueryKeys';
-export const learningPracticeSessionKey = (sessionId: string | null) => ['learning-practice-session', sessionId] as const;
-
 
 export function useLearningPracticeWorkspace(programId: string) {
   const api = useApi();
@@ -52,7 +54,11 @@ function usePracticeMutation<TRequest>(mutate: (request: TRequest) => ReturnType
       client.setQueryData(learningPracticeWorkspaceKey(workspace.programId), workspace);
       // Session mutation responses are workspace summaries; the session detail
       // query remains the authority for artifact, tutor, and result content.
-      await client.invalidateQueries({ queryKey: ['learning-practice-session'] });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: LEARNING_PRACTICE_SESSION_ROOT }),
+        client.invalidateQueries({ queryKey: learningPracticeDueKey(workspace.programId) }),
+        client.invalidateQueries({ queryKey: learningPracticeFitKey(workspace.programId) }),
+      ]);
     },
   });
 }

@@ -405,22 +405,40 @@ async fn a_lesson_with_no_reference_material_asks_for_it_in_plain_words() {
     assert!(!error.contains("MVP"), "{error}");
 }
 
-fn writer_prompt(program: &LearningProgramDto, lesson: &LearningLessonDto) -> Value {
+/// The prompt `lesson` of `program` is written from, before any evidence.
+fn writer_lesson_prompt(program: &LearningProgramDto, lesson: &LearningLessonDto) -> LessonPrompt {
     use crate::lessons::course_generation_tests::outline;
     let references = ReferenceCollection::lexical(&[]).unwrap();
-    let prompt = lesson_prompt(
+    LessonPrompt::of(
         &outline(1, 1),
         program,
         lesson,
         &CoursePlan::blank(program),
         &references,
-        Vec::new(),
-        Vec::new(),
-        true,
         crate::lessons::shape::policy(),
     )
-    .unwrap();
-    serde_json::from_str(&prompt).unwrap()
+}
+
+/// The prompt `lesson` of `program` is written from, as it is saved.
+fn writer_prompt(program: &LearningProgramDto, lesson: &LearningLessonDto) -> Value {
+    serde_json::from_str(&writer_lesson_prompt(program, lesson).stored().unwrap()).unwrap()
+}
+
+#[test]
+fn the_writer_is_told_the_courses_depth_in_words() {
+    use crate::planning::course_depth::tests::{assert_told_as_guidance, every_depth};
+    for depth in every_depth() {
+        let mut program = crate::tests::fixture();
+        program.course_depth = depth;
+        let lesson = program.modules[0].lessons[0].clone();
+        let prompt = writer_prompt(&program, &lesson);
+        assert_told_as_guidance(&prompt["courseDepth"], depth);
+
+        let lengths = crate::lessons::shape::policy().lengths();
+        let input = answer::Input::of(&writer_lesson_prompt(&program, &lesson), &[], lengths);
+        let task: Value = serde_json::from_str(&answer::request(&input).unwrap().task).unwrap();
+        assert_told_as_guidance(&task["courseDepth"], depth);
+    }
 }
 
 #[test]
@@ -517,6 +535,16 @@ fn the_writer_is_told_a_section_never_says_the_same_thing_twice() {
     );
 }
 
+#[test]
+fn the_requirements_scale_depth_to_the_courses_description_and_name_no_depth() {
+    for answering in [Answering::Stored { grounded: true }, Answering::Writer] {
+        let text = requirements(answering).to_string();
+        assert!(text.contains("courseDepth"), "{text}");
+        let name = crate::dto::LearningCourseDepth::DeepDive.as_str();
+        assert!(!text.contains(name), "{name} is named in {text}");
+    }
+}
+
 fn writer_requirements() -> String {
     let program = crate::tests::fixture();
     let lesson = program.modules[0].lessons[0].clone();
@@ -533,12 +561,12 @@ fn writer_requirements() -> String {
 fn the_writer_writes_a_cases_own_values_plainly_and_is_not_asked_for_hypotheticals() {
     for text in [
         writer_requirements(),
-        lesson_system_with(writer_grounding()),
+        lesson_system_with(&writer_grounding()),
     ] {
         assert!(!text.contains("explicit hypotheticals"), "{text}");
         assert!(!text.contains("Suppose…"), "{text}");
         assert!(
-            text.contains("own names, paths and values are made up for its case"),
+            text.contains("own names, values and details are made up for its case"),
             "{text}"
         );
         assert!(text.contains("write them plainly"), "{text}");
@@ -818,25 +846,36 @@ async fn prompt_snapshot_lesson_writer() -> Result<()> {
     )
     .await?;
 
-    // Two-step authoring calls stamp a per-call cache_key (distinct from the
-    // course id) so Step 1 and Step 2 share a slot without colliding across
-    // concurrent calls.
-    let mut sent = llm.sent_for::<LessonWriter>();
-    for request in &mut sent {
-        assert!(
-            request
-                .cache_key
-                .as_deref()
-                .is_some_and(|key| !key.is_empty()),
-            "expected a non-empty per-call cache_key"
+    // Inside a job every reason-first call carries the course's cache key, so
+    // each stage's Step 1 and Step 2 return to the slot that holds the course.
+    for (id, mut sent) in [
+        (
+            LessonTeachingWriter::ID.as_str(),
+            llm.sent_for::<LessonTeachingWriter>(),
+        ),
+        (
+            LessonClosingWriter::ID.as_str(),
+            llm.sent_for::<LessonClosingWriter>(),
+        ),
+        (
+            LessonQuestionsWriter::ID.as_str(),
+            llm.sent_for::<LessonQuestionsWriter>(),
+        ),
+    ] {
+        for request in &mut sent {
+            assert_eq!(
+                request.cache_key.as_deref(),
+                Some(program.summary.id.as_str()),
+                "{id} requests carry the course's cache key"
+            );
+            request.cache_key = Some("course-0".into());
+        }
+        lattice_core::application::services::model_contract::test_support::snapshot::assert_requests(
+            env!("CARGO_MANIFEST_DIR"),
+            id,
+            &sent,
         );
-        request.cache_key = Some("course-0".into());
     }
-    lattice_core::application::services::model_contract::test_support::snapshot::assert_requests(
-        env!("CARGO_MANIFEST_DIR"),
-        LessonWriter::ID.as_str(),
-        &sent,
-    );
     Ok(())
 }
 
@@ -1265,12 +1304,40 @@ fn a_practice_section_with_one_criterion_keeps_it() {
 #[test]
 fn lesson_drafts_are_keyed_by_versioned_protocols() {
     assert_eq!(
-        json!({"policy": AUTHORING_POLICY})["policy"],
-        json!("lesson-authoring-v1")
-    );
-    assert_eq!(
         json!({"policy": DRAFT_POLICY})["policy"],
-        json!("lesson-draft-v2")
+        json!("lesson-draft-v5")
+    );
+}
+
+#[test]
+fn a_draft_written_under_another_policy_is_never_reused_or_resumed() {
+    use crate::lessons::course_generation_tests::outline;
+    let program = crate::tests::fixture();
+    let lesson = program.modules[0].lessons[0].clone();
+    let llm = outline(1, 1);
+    let prompt = writer_lesson_prompt(&program, &lesson);
+    let lengths = shape::policy().lengths();
+    let scope = || AuthoringScope::of(&llm, &prompt, lengths, program.summary.revision).unwrap();
+    let current = scope();
+    let earlier = AuthoringScope {
+        policy: lattice_core::protocol!("lesson-draft", 4),
+        ..scope()
+    };
+
+    // The saved authoring context is found by the scope's hash, and the draft
+    // and its stages' checkpoints by the input hash.
+    assert_ne!(current.hash().unwrap(), earlier.hash().unwrap());
+    let stored = prompt.stored().unwrap();
+    let schema = shape::policy()
+        .schema(shape::Phase::Draft, program.sources.len())
+        .into_value();
+    assert_ne!(
+        current
+            .input_hash(&stored, &schema, &program.sources)
+            .unwrap(),
+        earlier
+            .input_hash(&stored, &schema, &program.sources)
+            .unwrap()
     );
 }
 
@@ -1328,14 +1395,14 @@ fn a_rendered_lesson_meets_the_writers_schema() {
 #[test]
 fn lesson_writer_prompts_forbid_inventing_company_internals_and_quiz_meta_talk() {
     let reqs = writer_requirements();
-    let system = lesson_system_with(writer_grounding());
+    let system = lesson_system_with(&writer_grounding());
     assert!(
         reqs.contains("real external company or organisation"),
         "{reqs}"
     );
     assert!(reqs.contains("meta-talk"), "{reqs}");
     assert!(
-        system.contains("neutral scenario entities rather than a real company"),
+        system.contains("neutral scenario entities rather than to a real organization"),
         "{system}"
     );
 }
@@ -1351,4 +1418,16 @@ fn evidence_ceiling_scales_with_topic_count_between_floor_and_cap() {
     assert_eq!(evidence_ceiling(8), MAX_EVIDENCE_CEILING);
     assert_eq!(evidence_ceiling(20), MAX_EVIDENCE_CEILING);
     assert_eq!(evidence_ceiling(usize::MAX), MAX_EVIDENCE_CEILING);
+}
+
+#[test]
+fn the_lesson_prompts_describe_depth_without_a_subject() {
+    for answering in [
+        Answering::Stored { grounded: true },
+        Answering::Stored { grounded: false },
+        Answering::Writer,
+    ] {
+        crate::tests::assert_subject_neutral(&requirements(answering).to_string());
+    }
+    crate::tests::assert_subject_neutral(&lesson_system_with(&writer_grounding()));
 }

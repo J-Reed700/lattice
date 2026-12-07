@@ -5,7 +5,6 @@
 //! its lines and shown as numbered lines, so the model can point at exactly what it read.
 
 use super::dto::FolderIndexState;
-use super::manager::group_digits;
 use super::search::{FolderHit, FolderSearch};
 use crate::features::explorer::file_refs::FileNames;
 use crate::features::explorer::tools::{number_line, number_width};
@@ -14,6 +13,7 @@ use lattice_core::application::contracts::tools::explorer::{
     index_arg_str as arg_str, TOOL_SEARCH_FOLDER,
 };
 use lattice_core::application::ports::ToolDefinition;
+use lattice_core::shared::text::group_digits;
 use lattice_core::shared::{AppError, Result};
 use serde_json::Value;
 
@@ -65,7 +65,7 @@ pub fn progress_note(search: &FolderSearch) -> Option<String> {
         format!(
             "[The folder index is still being built ({}% of {} passages so far), so a passage may be missing.]",
             status.percent(),
-            group_digits(status.passages_total as usize)
+            group_digits(status.passages_total.into())
         )
     })
 }

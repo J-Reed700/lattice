@@ -509,16 +509,25 @@ async fn insert_failed_question(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::conversation::repository::ConversationRepository;
+    use crate::features::conversation::repository::{BranchRepository, ConversationRepository};
+    use lattice_core::application::ports::conversation_copies::NothingKept;
     use lattice_core::shared::persistence::Database;
 
-    async fn thread() -> (ConversationRepository, String) {
+    async fn thread() -> (BranchRepository, String) {
         let pool = lattice_core::shared::testing::sqlite::migrated_in_memory()
             .await
             .unwrap();
-        let repo = ConversationRepository::new(Database::new(pool));
-        let id = repo.create("Thread", None).await.unwrap().id.to_string();
-        (repo, id)
+        let db = Database::new(pool);
+        let id = ConversationRepository::new(db.clone())
+            .create("Thread", None)
+            .await
+            .unwrap()
+            .id
+            .to_string();
+        (
+            BranchRepository::new(db, std::sync::Arc::new(NothingKept)),
+            id,
+        )
     }
 
     #[tokio::test]

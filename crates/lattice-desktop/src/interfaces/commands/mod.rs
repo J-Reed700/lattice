@@ -3,6 +3,7 @@ pub mod cloud_models;
 pub mod document_list;
 pub mod indexing;
 pub mod model_setup;
+pub mod tutor_chat;
 
 #[cfg(test)]
 mod command_tests;

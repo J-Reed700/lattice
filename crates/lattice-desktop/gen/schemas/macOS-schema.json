@@ -5079,10 +5079,28 @@
           "markdownDescription": "Enables the create_learning_tangent command without any pre-configured scope."
         },
         {
+          "description": "Enables the create_tutor_chat command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:allow-create-tutor-chat",
+          "markdownDescription": "Enables the create_tutor_chat command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the critique_lesson_response command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:allow-critique-lesson-response",
+          "markdownDescription": "Enables the critique_lesson_response command without any pre-configured scope."
+        },
+        {
           "description": "Enables the decide_learning_recall_duplicate command without any pre-configured scope.",
           "type": "string",
           "const": "learning:allow-decide-learning-recall-duplicate",
           "markdownDescription": "Enables the decide_learning_recall_duplicate command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the deepen_learning_section command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:allow-deepen-learning-section",
+          "markdownDescription": "Enables the deepen_learning_section command without any pre-configured scope."
         },
         {
           "description": "Enables the delete_learning_program command without any pre-configured scope.",
@@ -5739,12 +5757,6 @@
           "markdownDescription": "Enables the send_practice_turn command without any pre-configured scope."
         },
         {
-          "description": "Enables the set_conversation_course command without any pre-configured scope.",
-          "type": "string",
-          "const": "learning:allow-set-conversation-course",
-          "markdownDescription": "Enables the set_conversation_course command without any pre-configured scope."
-        },
-        {
           "description": "Enables the set_learning_program_verifier_audit command without any pre-configured scope.",
           "type": "string",
           "const": "learning:allow-set-learning-program-verifier-audit",
@@ -6123,10 +6135,28 @@
           "markdownDescription": "Denies the create_learning_tangent command without any pre-configured scope."
         },
         {
+          "description": "Denies the create_tutor_chat command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:deny-create-tutor-chat",
+          "markdownDescription": "Denies the create_tutor_chat command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the critique_lesson_response command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:deny-critique-lesson-response",
+          "markdownDescription": "Denies the critique_lesson_response command without any pre-configured scope."
+        },
+        {
           "description": "Denies the decide_learning_recall_duplicate command without any pre-configured scope.",
           "type": "string",
           "const": "learning:deny-decide-learning-recall-duplicate",
           "markdownDescription": "Denies the decide_learning_recall_duplicate command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the deepen_learning_section command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:deny-deepen-learning-section",
+          "markdownDescription": "Denies the deepen_learning_section command without any pre-configured scope."
         },
         {
           "description": "Denies the delete_learning_program command without any pre-configured scope.",
@@ -6781,12 +6811,6 @@
           "type": "string",
           "const": "learning:deny-send-practice-turn",
           "markdownDescription": "Denies the send_practice_turn command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the set_conversation_course command without any pre-configured scope.",
-          "type": "string",
-          "const": "learning:deny-set-conversation-course",
-          "markdownDescription": "Denies the set_conversation_course command without any pre-configured scope."
         },
         {
           "description": "Denies the set_learning_program_verifier_audit command without any pre-configured scope.",

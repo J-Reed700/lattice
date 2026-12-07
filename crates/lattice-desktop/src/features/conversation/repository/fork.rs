@@ -1,19 +1,26 @@
 //! Branching a conversation into a sibling thread.
 
+use super::branching_port::BranchRepository;
 use super::ConversationRepository;
 use chrono::Utc;
 use lattice_core::domain::conversation::memory::compute_digest;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::WriteTx;
 
-impl ConversationRepository {
+/// What a continuation holds when it opens: the summary standing in for the
+/// thread it carries on from.
+const SUMMARY_MESSAGES: u32 = 1;
+
+impl BranchRepository {
     /// Creates a sibling conversation in the same space and copies messages up to
     /// and including `up_to_message_id` (all when `None`) with fresh ids and a
     /// fresh sequence run, plus `conversation_documents` and
     /// `conversation_web_sources`. Summaries, memory vectors and the memory ledger
     /// are not copied: their message ids would let the parent's later corrections
-    /// leak into the branch. An `up_to_message_id` not in the conversation copies
-    /// zero messages. Returns `(new conversation id, copied message count)`.
+    /// leak into the branch. What other features keep for the conversation is
+    /// copied by the `ConversationCopies` this is built with, in the same
+    /// transaction. An `up_to_message_id` not in the conversation copies zero
+    /// messages. Returns `(new conversation id, copied message count)`.
     pub async fn fork(
         &self,
         conversation_id: &str,
@@ -36,6 +43,7 @@ impl ConversationRepository {
         tangent_selection: Option<&str>,
     ) -> Result<(String, u32)> {
         let mut tx = self
+            .repository
             .db
             .begin_write()
             .await
@@ -82,7 +90,8 @@ impl ConversationRepository {
         // turn that is not there.
         let anchor = match up_to_message_id {
             Some(anchor_id) => {
-                Self::load_message_position(&mut tx, conversation_id, anchor_id).await?
+                ConversationRepository::load_message_position(&mut tx, conversation_id, anchor_id)
+                    .await?
             }
             None => None,
         };
@@ -196,7 +205,7 @@ impl ConversationRepository {
         // numbers, which is what keeps the two transcripts independent.
         for row in &rows {
             let message_id = uuid::Uuid::new_v4().to_string();
-            let sequence = Self::allocate_sequence(&mut tx, new_id).await?;
+            let sequence = ConversationRepository::allocate_sequence(&mut tx, new_id).await?;
             sqlx::query(
                 r#"
                 INSERT INTO conversation_messages
@@ -222,8 +231,8 @@ impl ConversationRepository {
             total_tokens += row.tokens;
         }
 
-        Self::copy_sources(&mut tx, conversation_id, new_id).await?;
-        Self::copy_names(&mut tx, conversation_id, new_id).await?;
+        self.carry_over(&mut tx, conversation_id, new_id, copied)
+            .await?;
 
         sqlx::query(
             r#"
@@ -254,7 +263,8 @@ impl ConversationRepository {
     ///
     /// Unlike [`Self::fork`] no lineage is recorded: this is not a branch of
     /// the old thread but a fresh one that remembers it, and the message's
-    /// `metadata` names where it came from.
+    /// `metadata` names where it came from. What other features keep for the
+    /// old thread is copied as for a fork.
     pub async fn create_continuation(
         &self,
         conversation_id: &str,
@@ -264,6 +274,7 @@ impl ConversationRepository {
         metadata: &str,
     ) -> Result<()> {
         let mut tx = self
+            .repository
             .db
             .begin_write()
             .await
@@ -299,7 +310,7 @@ impl ConversationRepository {
         // No model produced this turn in this thread, so there is no tokenizer
         // count to record; the shared estimate is close enough for totals.
         let tokens = token_estimate(summary);
-        let sequence = Self::allocate_sequence(&mut tx, new_id).await?;
+        let sequence = ConversationRepository::allocate_sequence(&mut tx, new_id).await?;
         sqlx::query(
             r#"
             INSERT INTO conversation_messages
@@ -320,10 +331,11 @@ impl ConversationRepository {
         .await
         .map_err(|e| AppError::Database(format!("Failed to write the summary: {}", e)))?;
 
-        Self::copy_sources(&mut tx, conversation_id, new_id).await?;
-        Self::copy_names(&mut tx, conversation_id, new_id).await?;
+        self.carry_over(&mut tx, conversation_id, new_id, SUMMARY_MESSAGES)
+            .await?;
 
-        sqlx::query("UPDATE conversations SET message_count = 1, total_tokens = ? WHERE id = ?")
+        sqlx::query("UPDATE conversations SET message_count = ?, total_tokens = ? WHERE id = ?")
+            .bind(i64::from(SUMMARY_MESSAGES))
             .bind(tokens)
             .bind(new_id)
             .execute(&mut *tx)
@@ -336,6 +348,27 @@ impl ConversationRepository {
         Ok(())
     }
 
+    /// Gives a copy what its source holds besides its messages: the linked
+    /// documents and web sources, the names, and the state other features keep
+    /// for it. `inherited_messages` is how many messages the copy opens with.
+    /// Runs in the transaction that writes the copy, so it all commits or fails
+    /// with it.
+    async fn carry_over(
+        &self,
+        tx: &mut WriteTx,
+        source_id: &str,
+        copy_id: &str,
+        inherited_messages: u32,
+    ) -> Result<()> {
+        ConversationRepository::copy_sources(tx, source_id, copy_id).await?;
+        ConversationRepository::copy_names(tx, source_id, copy_id).await?;
+        self.copies
+            .keep(tx, source_id, copy_id, inherited_messages)
+            .await
+    }
+}
+
+impl ConversationRepository {
     /// Copy a conversation's linked documents and web sources to another, so
     /// a thread that carries on from it can still open what it drew on.
     pub(super) async fn copy_sources(

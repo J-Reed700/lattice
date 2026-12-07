@@ -850,7 +850,7 @@ async fn live_passage_coverage_preserves_complete_assertions() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires live settings, saved draft, review call, database and artifact directory"]
+#[ignore = "requires live settings, saved draft and authoring context, review call, database and artifact directory"]
 async fn live_review_findings_require_evidence() -> Result<()> {
     use crate::features::learning::{reference_collection::ReferenceCollection, review_evidence};
     let config = crate::tests::live_llama_cpp::settings()?;
@@ -872,7 +872,10 @@ async fn live_review_findings_require_evidence() -> Result<()> {
                 ReviewFinding::reviewer(u32::try_from(index).unwrap(), None, issue)
             })
             .collect();
-    let authoring = serde_json::from_str(&draft.authoring.unwrap().prompt)?;
+    let kept: crate::features::learning::lesson_drafts::AuthoringContext = serde_json::from_slice(
+        &std::fs::read(std::env::var("LATTICE_REVIEW_AUTHORING").unwrap())?,
+    )?;
+    let authoring = serde_json::from_str(&kept.prompt)?;
     let candidate = serde_json::from_str(&draft.candidate)?;
     let connection = small::open_app_database(
         std::path::Path::new(&std::env::var("LATTICE_LESSON_DATABASE").unwrap()),

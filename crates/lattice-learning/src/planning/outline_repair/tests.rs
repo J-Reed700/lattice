@@ -80,6 +80,8 @@ fn bindings_and_open_findings_follow_the_lessons_to_their_new_positions() {
         estimated_minutes: 30,
         preparation: LearningPreparation::Outline,
         blocks: vec![],
+        deepenable: vec![],
+        deep_dives: vec![],
         completed: false,
     };
     let module = LearningModuleDto {

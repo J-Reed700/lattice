@@ -225,6 +225,10 @@ macro_rules! contract {
                 says(input, showing)
             }
 
+            fn prose(statement: &String) -> Vec<&str> {
+                vec![statement]
+            }
+
             fn accept(_input: &Input, statement: &String) -> std::result::Result<(), Refusal> {
                 refuse(statement)
             }
@@ -2380,12 +2384,15 @@ mod fitting {
 
     use super::*;
     use crate::application::services::model_contract::packed::Packed;
+    use crate::application::services::model_contract::shape::Value;
     use crate::application::services::model_contract::shown::Told;
     use crate::application::services::model_contract::test_support::samples::{
-        Finding, FitEachInput, FitInput, SampleFit, SampleFitEach, SamplePick, Tool,
+        Finding, FitEachInput, FitInput, Page, SampleFit, SampleFitEach, SampleFitEachLeast,
+        SampleFitLeast, SamplePick, Tool,
     };
     use crate::application::services::model_contract::test_support::taint::Marks;
     use crate::application::services::model_contract::test_support::ScriptedModel;
+    use crate::shared::text::group_digits;
 
     const WINDOW: usize = 16_384;
     const QUESTION: &str = "When is slack water at the harbour mouth?";
@@ -2409,6 +2416,10 @@ mod fitting {
                 let text = reply.clone();
                 Box::pin(async move { Ok(CompletionResponse::from_text(text)) })
             });
+            Self::around(inner, window, exact_percent)
+        }
+
+        fn around(inner: ScriptedModel, window: usize, exact_percent: Option<usize>) -> Self {
             Self {
                 inner,
                 window,
@@ -2480,6 +2491,15 @@ mod fitting {
             .iter()
             .enumerate()
             .map(|(at, tokens)| (page_text(model, at + 1, *tokens), *tokens))
+            .collect()
+    }
+
+    /// Small pages that are costed at `costs`, whatever their text.
+    fn costed_pages(model: &Fitting, costs: &[usize]) -> Vec<(String, usize)> {
+        pages_of(model, &vec![10; costs.len()])
+            .into_iter()
+            .zip(costs)
+            .map(|((text, _), cost)| (text, *cost))
             .collect()
     }
 
@@ -2561,18 +2581,270 @@ mod fitting {
     async fn no_room_asks_without_material() {
         let model = Fitting::new::<SampleFit>(WINDOW, None, CITES_NONE);
         let space = space_of(&model);
-        let pages = pages_of(&model, &[10, 10, 10]);
-        let costs = [space + 1, 10, 10];
-        let costed: Vec<(String, usize)> = pages
-            .into_iter()
-            .zip(costs)
-            .map(|((text, _), cost)| (text, cost))
-            .collect();
+        let costed = costed_pages(&model, &[space + 1, 10, 10]);
         let settled = ask_pages(&model, &FitInput::of(QUESTION, &costed)).await;
         let prompts = model.prompts();
         assert_eq!(prompts.len(), 1);
         assert!(handles_in(&prompts[0], 3).is_empty());
         assert!(cited(settled).is_empty());
+    }
+
+    async fn ask_least(model: &Fitting, input: &FitInput) -> Result<Settled<Finding>> {
+        let mut scope = Scope::for_question();
+        ask::<SampleFitLeast>(model, &Plain, &mut scope, input, &CallOptions::default()).await
+    }
+
+    #[tokio::test]
+    async fn a_least_room_the_request_does_not_leave_fails_and_sends_nothing() {
+        let model = Fitting::new::<SampleFitLeast>(WINDOW, None, CITES_NONE);
+        let space = space_of(&model);
+        let costed = costed_pages(&model, &[space + 1, 10, 10]);
+        let error = ask_least(&model, &FitInput::of(QUESTION, &costed))
+            .await
+            .unwrap_err();
+        let AppError::WindowTooSmall(message) = error else {
+            panic!("expected the window to be too small, got {error:?}");
+        };
+        // Counts are grouped as the app shows them everywhere: 16,384.
+        for fact in [
+            model.model_name().to_owned(),
+            group_digits(WINDOW as u64),
+            group_digits(space as u64),
+            group_digits((space + 1) as u64),
+        ] {
+            assert!(message.contains(&fact), "{fact} is not in {message}");
+        }
+        assert!(model.prompts().is_empty());
+    }
+
+    /// [`SampleFitLeast`], whose material cuts to none once there is room for
+    /// any: the fitting finds nothing to send but the request without it.
+    struct SampleFitBare;
+
+    impl Contract for SampleFitBare {
+        const ID: ContractId = ContractId::new("sample-fit-bare");
+        type Input = FitInput;
+    }
+
+    impl Answered for SampleFitBare {
+        type Answer = Value<Finding>;
+        const ALONE: Alone = Alone::Pending;
+
+        fn says(input: &FitInput, showing: &mut Showing<'_>) -> Result<Says> {
+            SampleFitLeast::says(input, showing)
+        }
+
+        fn within(input: &FitInput, room: usize) -> Option<FitInput> {
+            SampleFitLeast::within(input, room).filter(|_| room == 0)
+        }
+
+        fn least_room(llm: &dyn LLMPort, input: &FitInput) -> usize {
+            SampleFitLeast::least_room(llm, input)
+        }
+    }
+
+    /// Every way the fitting ends without material holds the request to its
+    /// least room: one that finds nothing to cut sends nothing either.
+    #[tokio::test]
+    async fn a_request_left_without_material_still_needs_its_least_room() {
+        let model = Fitting::new::<SampleFitBare>(WINDOW, None, CITES_NONE);
+        let costed = costed_pages(&model, &[10, 10]);
+        let input = FitInput::of(QUESTION, &costed);
+        let mut scope = Scope::for_question();
+        let error =
+            ask::<SampleFitBare>(&model, &Plain, &mut scope, &input, &CallOptions::default())
+                .await
+                .unwrap_err();
+        assert!(matches!(error, AppError::WindowTooSmall(_)), "{error:?}");
+        assert!(model.prompts().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_request_whose_skeleton_does_not_fit_fails_when_a_least_room_is_declared() {
+        let model = Fitting::new::<SampleFitLeast>(40, None, CITES_NONE);
+        let costed = costed_pages(&model, &[1, 1]);
+        let error = ask_least(&model, &FitInput::of(QUESTION, &costed))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, AppError::WindowTooSmall(_)), "{error:?}");
+        assert!(model.prompts().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_least_room_decides_at_the_boundary_for_the_fitting_and_for_the_early_decision() {
+        let space = space_of(&Fitting::new::<SampleFitLeast>(WINDOW, None, CITES_P1));
+        for (least, leaves) in [(space - 1, true), (space, true), (space + 1, false)] {
+            let model = Fitting::new::<SampleFitLeast>(WINDOW, None, CITES_P1);
+            let costed = costed_pages(&model, &[least, 10]);
+            let input = FitInput::of(QUESTION, &costed);
+            let early =
+                leaves_least_room::<SampleFitLeast>(&model, &input, &CallOptions::default());
+            assert_eq!(early.unwrap(), leaves, "{least} against {space}");
+            let asked = ask_least(&model, &input).await;
+            assert_eq!(asked.is_ok(), leaves, "{least} against {space}");
+            assert_eq!(model.prompts().len(), usize::from(leaves));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_backend_that_counts_more_than_the_estimate_fails_a_request_shrunk_below_its_least_room(
+    ) {
+        let model = Fitting::new::<SampleFitLeast>(WINDOW, Some(150), CITES_P1);
+        let space = space_of(&model);
+        let pages = pages_of(&model, &[space * 9 / 10]);
+        let input = FitInput::of(QUESTION, &pages);
+        assert!(
+            leaves_least_room::<SampleFitLeast>(&model, &input, &CallOptions::default()).unwrap(),
+            "the estimate leaves the room"
+        );
+        let error = ask_least(&model, &input).await.unwrap_err();
+        assert!(matches!(error, AppError::WindowTooSmall(_)), "{error:?}");
+        assert!(model.exact_calls() > 0, "the shrink came of a measure");
+        assert!(model.prompts().is_empty());
+    }
+
+    /// Pages to note new findings from, and the findings noted so far.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    struct NoteInput {
+        pages: Packed<Page>,
+        noted: Vec<String>,
+    }
+
+    /// New findings from the pages, written as [`Names`] reads them, and not
+    /// worth asking without the first page. A request for the rest lists the
+    /// findings noted so far, so it grows with them. Finding none leaves the
+    /// ask open rather than failing it, so a first request refused for want of
+    /// room is told apart from an answer that found nothing.
+    struct SampleNotes;
+
+    impl Contract for SampleNotes {
+        const ID: ContractId = ContractId::new("sample-notes");
+        type Input = NoteInput;
+    }
+
+    impl Answered for SampleNotes {
+        type Answer = Names;
+        const ALONE: Alone = Alone::Pending;
+
+        fn says(input: &NoteInput, showing: &mut Showing<'_>) -> Result<Says> {
+            let held: Vec<Page> = input.pages.iter().cloned().collect();
+            let pages = showing
+                .show(&held)?
+                .iter()
+                .map(|(handle, page)| format!("{} {}", handle.bracketed(), page.text.0))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Ok(Says::new(
+                "You note what the tide tables of a harbour say.",
+                format!(
+                    "Note each new finding on a line of its own, after a plus sign.\n\nNoted so far:\n{}\n\n{pages}",
+                    input.noted.join("\n")
+                ),
+            ))
+        }
+
+        fn within(input: &NoteInput, room: usize) -> Option<NoteInput> {
+            Some(NoteInput {
+                pages: input.pages.within(room),
+                noted: input.noted.clone(),
+            })
+        }
+
+        fn least_room(_llm: &dyn LLMPort, input: &NoteInput) -> usize {
+            input.pages.least()
+        }
+    }
+
+    /// A request for the rest that the findings noted so far leave short of
+    /// its least room is not sent: the ask ends with what stands, the rest
+    /// unanswered for want of room, rather than failing and losing it.
+    #[tokio::test]
+    async fn a_request_for_the_rest_short_of_its_least_room_ends_with_what_stands() {
+        let finding = format!(
+            "Slack water comes at noon{}.",
+            " and again near midnight".repeat(20)
+        );
+        let reply = format!("+ {finding}\n");
+        let script = Script::new(&[(reply.as_str(), LENGTH)]);
+        let call = CallOptions::default();
+        let bare = |noted: &[String]| NoteInput {
+            pages: Packed::default(),
+            noted: noted.to_vec(),
+        };
+        let first_room = room::<SampleNotes>(&script, &bare(&[]), &call).unwrap();
+        let rest_room =
+            room::<SampleNotes>(&script, &bare(std::slice::from_ref(&finding)), &call).unwrap();
+        assert!(rest_room < first_room, "{rest_room} against {first_room}");
+        // The first page takes all the room the first request leaves.
+        let page = Page {
+            number: 1,
+            text: Told("Page 1 of the tide table: slack water at noon.".to_owned()),
+        };
+        let asked = NoteInput {
+            pages: Packed::new(vec![page], |_| first_room),
+            noted: Vec::new(),
+        };
+        let mut scope = Scope::for_question();
+        let found = ask_new::<SampleNotes>(
+            &script,
+            &Plain,
+            &mut scope,
+            asked.clone(),
+            |standing: &[String]| {
+                Some(NoteInput {
+                    noted: standing.to_vec(),
+                    ..asked.clone()
+                })
+            },
+            &call,
+        )
+        .await
+        .unwrap();
+        assert_eq!(found.items, [finding]);
+        assert_eq!(found.rest, Some(Why::NoRoom));
+        assert_eq!(script.sent(), 1, "the request for the rest is not sent");
+        assert!(script.prompt(0).contains("[p1] Page 1 of the tide table"));
+    }
+
+    /// The first request of an ask for new things, with nothing standing,
+    /// fails as [`ask`] does and sends nothing.
+    #[tokio::test]
+    async fn a_first_request_for_new_things_short_of_its_least_room_fails_and_sends_nothing() {
+        let script = Script::new(&[]);
+        let call = CallOptions::default();
+        let bare = NoteInput {
+            pages: Packed::default(),
+            noted: Vec::new(),
+        };
+        let space = room::<SampleNotes>(&script, &bare, &call).unwrap();
+        let page = Page {
+            number: 1,
+            text: Told("Page 1 of the tide table: slack water at noon.".to_owned()),
+        };
+        let asked = NoteInput {
+            pages: Packed::new(vec![page], |_| space + 1),
+            noted: Vec::new(),
+        };
+        let mut scope = Scope::for_question();
+        let error = ask_new::<SampleNotes>(
+            &script,
+            &Plain,
+            &mut scope,
+            asked,
+            |_: &[String]| None,
+            &call,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(error, AppError::WindowTooSmall(_)), "{error:?}");
+        assert_eq!(script.sent(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_contract_that_packs_nothing_always_leaves_its_least_room() {
+        let model = Fitting::new::<SamplePick>(WINDOW, None, r#"{"pick":"t1"}"#);
+        let input = SamplePick::fixture(&mut Marks::new());
+        assert!(leaves_least_room::<SamplePick>(&model, &input, &CallOptions::default()).unwrap());
     }
 
     #[tokio::test]
@@ -2639,6 +2911,105 @@ mod fitting {
         assert_eq!(whys, ["dry", "damp"]);
     }
 
+    #[tokio::test]
+    async fn a_batch_whose_least_room_does_not_fit_is_split_before_any_send() {
+        let judging = ScriptedModel::new().on_request::<SampleFitEachLeast>(|sent, _| {
+            let prompt = sent.prompt();
+            let entries: Vec<String> = [("t1", "dry"), ("t2", "damp")]
+                .iter()
+                .filter(|(handle, _)| prompt.contains(&format!("[{handle}] ")))
+                .map(|(handle, why)| format!(r#"{{"of":"{handle}","mood":"calm","why":"{why}"}}"#))
+                .collect();
+            let reply = format!(r#"{{"entries":[{}]}}"#, entries.join(","));
+            Box::pin(async move { Ok(CompletionResponse::from_text(reply)) })
+        });
+        let model = Fitting::around(judging, WINDOW, None);
+        let tools: Vec<Tool> = ["brass compass", "rope coil"]
+            .iter()
+            .enumerate()
+            .map(|(at, name)| Tool {
+                key: format!("tool-{at}"),
+                name: Told((*name).to_owned()),
+                slots: Vec::new(),
+            })
+            .collect();
+        let skeleton = FitEachInput {
+            tools: tools.clone(),
+            pages: Packed::default(),
+        };
+        let space = room::<SampleFitEachLeast>(&model, &skeleton, &CallOptions::default()).unwrap();
+        // One copy of the first page is required for each tool: two do not fit, one does.
+        let pages = FitInput::of(QUESTION, &costed_pages(&model, &[space * 3 / 4])).pages;
+        let mut scope = Scope::for_question();
+        let settled = ask_each::<SampleFitEachLeast>(
+            &model,
+            &Plain,
+            &mut scope,
+            &tools,
+            |open: &[&Tool], _: &[Entry<SampleFitEachLeast>]| FitEachInput {
+                tools: open.iter().map(|tool| (*tool).clone()).collect(),
+                pages: pages.clone(),
+            },
+            &CallOptions::default(),
+        )
+        .await
+        .unwrap();
+        let prompts = model.prompts();
+        assert_eq!(prompts.len(), 2, "one request for each tool, none for both");
+        assert!(prompts[0].contains("brass compass") && !prompts[0].contains("rope coil"));
+        assert!(prompts[1].contains("rope coil") && !prompts[1].contains("brass compass"));
+        let whys: Vec<String> = settled
+            .into_iter()
+            .map(|one| match one {
+                Settled::Answered(verdict) => verdict.why,
+                Settled::Unanswered(why) => panic!("unanswered: {why:?}"),
+            })
+            .collect();
+        assert_eq!(whys, ["dry", "damp"]);
+    }
+
+    #[tokio::test]
+    async fn an_item_whose_least_room_does_not_fit_alone_fails_the_ask() {
+        let model = Fitting::around(
+            ScriptedModel::new().on_request::<SampleFitEachLeast>(|_, _| {
+                Box::pin(async {
+                    Ok(CompletionResponse::from_text(
+                        r#"{"entries":[]}"#.to_owned(),
+                    ))
+                })
+            }),
+            WINDOW,
+            None,
+        );
+        let tools = vec![Tool {
+            key: "tool-0".to_owned(),
+            name: Told("brass compass".to_owned()),
+            slots: Vec::new(),
+        }];
+        let skeleton = FitEachInput {
+            tools: tools.clone(),
+            pages: Packed::default(),
+        };
+        let space = room::<SampleFitEachLeast>(&model, &skeleton, &CallOptions::default()).unwrap();
+        let pages = FitInput::of(QUESTION, &costed_pages(&model, &[space + 1])).pages;
+        let mut scope = Scope::for_question();
+        let error = ask_each::<SampleFitEachLeast>(
+            &model,
+            &Plain,
+            &mut scope,
+            &tools,
+            |open: &[&Tool], _: &[Entry<SampleFitEachLeast>]| FitEachInput {
+                tools: open.iter().map(|tool| (*tool).clone()).collect(),
+                pages: pages.clone(),
+            },
+            &CallOptions::default(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(error, AppError::WindowTooSmall(_)), "{error:?}");
+        assert!(model.prompts().is_empty());
+    }
+
     #[test]
     fn room_is_what_the_skeleton_leaves() {
         let call = CallOptions::default();
@@ -2652,6 +3023,147 @@ mod fitting {
         assert!(smaller > 0, "{smaller}");
         assert!(normal > smaller, "{normal} {smaller}");
         assert_eq!(room_in(40), 0);
+    }
+}
+
+mod ruling {
+    use super::*;
+
+    /// [`One`], which declares no text for a person.
+    struct OneQuiet;
+
+    impl Contract for OneQuiet {
+        const ID: ContractId = ContractId::new("test-one-quiet");
+        type Input = Input;
+    }
+
+    impl Answered for OneQuiet {
+        type Answer = Word;
+        const ALONE: Alone = Alone::Pending;
+
+        fn says(input: &Input, showing: &mut Showing<'_>) -> Result<Says> {
+            says(input, showing)
+        }
+
+        fn accept(_input: &Input, statement: &String) -> std::result::Result<(), Refusal> {
+            refuse(statement)
+        }
+    }
+
+    fn shown_two() -> Input {
+        Input::of(&[1, 2])
+    }
+
+    fn refused_for(settled: Settled<String>) -> String {
+        match settled {
+            Settled::Unanswered(Why::Refused(reason)) => reason,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn text_for_a_person_that_writes_a_shown_name_is_refused_and_corrected_once() {
+        let script = Script::new(&[("see [t1] for it", STOP), ("it holds", STOP)]);
+        let settled = run_one(&script, &shown_two()).await.unwrap();
+        assert_eq!(settled, Settled::Answered("it holds".to_owned()));
+        assert_eq!(script.sent(), 2);
+    }
+
+    #[tokio::test]
+    async fn the_refusal_names_the_group_that_was_written() {
+        let script = Script::new(&[("see [t1, t2]", STOP), ("see [t1, t2]", STOP)]);
+        let reason = refused_for(run_one(&script, &shown_two()).await.unwrap());
+        assert!(reason.contains("[t1, t2]"), "{reason}");
+        assert_eq!(script.sent(), 2);
+    }
+
+    #[tokio::test]
+    async fn text_that_only_looks_like_a_name_or_is_in_code_is_accepted() {
+        for text in [
+            "The range [Q1, Q3] spans it.",
+            "Nothing was shown as [t9].",
+            "Index it with `a[t1]` here.",
+        ] {
+            let script = Script::new(&[(text, STOP)]);
+            let settled = run_one(&script, &shown_two()).await.unwrap();
+            assert_eq!(settled, Settled::Answered(text.to_owned()), "{text}");
+            assert_eq!(script.sent(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_contract_that_declares_no_text_for_a_person_is_not_refused_for_a_name() {
+        let script = Script::new(&[("see [t1]", STOP)]);
+        let mut scope = Scope::for_question();
+        let settled = ask::<OneQuiet>(
+            &script,
+            &Plain,
+            &mut scope,
+            &shown_two(),
+            &CallOptions::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(settled, Settled::Answered("see [t1]".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn the_names_that_count_are_the_ones_this_request_showed_not_a_count_of_things() {
+        let mut scope = Scope::for_question();
+        let ask_about = |tiles: &[u32], replies: &[(&str, &'static str)]| {
+            let script = Script::new(replies);
+            let input = Input::of(tiles);
+            (script, input)
+        };
+        let (script, input) = ask_about(&[7, 8], &[("first", STOP)]);
+        ask::<One>(&script, &Plain, &mut scope, &input, &CallOptions::default())
+            .await
+            .unwrap();
+
+        // Tiles 9 and 10 are named t3 and t4: a scope never reuses a name.
+        let (script, input) = ask_about(&[9, 10], &[("see [t3]", STOP), ("see [t3]", STOP)]);
+        let settled = ask::<One>(&script, &Plain, &mut scope, &input, &CallOptions::default())
+            .await
+            .unwrap();
+        assert!(refused_for(settled).contains("[t3]"));
+
+        // t1 was shown to the first request of the scope, not to this one.
+        let (script, input) = ask_about(&[9, 10], &[("see [t1]", STOP)]);
+        let settled = ask::<One>(&script, &Plain, &mut scope, &input, &CallOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(settled, Settled::Answered("see [t1]".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn a_new_item_that_writes_a_shown_name_is_left_out_and_the_others_stand() {
+        let script = Script::new(&[("+ see [t1]\n+ fine", STOP)]);
+        let mut scope = Scope::for_question();
+        let found = ask_new::<New>(
+            &script,
+            &Plain,
+            &mut scope,
+            shown_two(),
+            |_: &[String]| None,
+            &CallOptions::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(found.items, ["fine"]);
+        assert_eq!(found.left_out, 1);
+    }
+
+    #[tokio::test]
+    async fn an_entry_that_writes_a_shown_name_is_refused_in_the_batch_and_again_when_asked_alone()
+    {
+        let script = Script::new(&[("t1=see [t2]\nt2=ok", STOP), ("t1=see [t1]", STOP)]);
+        let settled = run_each(&script, &tiles(2), &no_calls(), 0, false)
+            .await
+            .unwrap();
+        let [first, second] = <[Settled<String>; 2]>::try_from(settled).unwrap();
+        assert_eq!(second, Settled::Answered("ok".to_owned()));
+        assert!(refused_for(first).contains("[t1]"));
+        assert_eq!(script.sent(), 2);
     }
 }
 

@@ -78,7 +78,7 @@ impl Drafted {
         crate::quiz_bank_jobs::lesson_question_item(
             &LessonQuestion {
                 id: id.clone(),
-                kind: self.kind.clone(),
+                kind: self.kind,
                 prompt: self.prompt.clone(),
                 options: self.options.clone(),
                 source_ids: vec![],

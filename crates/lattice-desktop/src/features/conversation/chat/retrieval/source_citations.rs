@@ -672,7 +672,7 @@ mod web_context_label_tests {
         let urls = ["https://a.test/one", "https://b.test/two"];
         let mut sources = vec![kb_source("c1"), kb_source("c2")];
         sources.extend(build_web_source_citations(&urls.map(web_result), &[], 200));
-        name_sources(&TurnNames::unstored(), &mut sources);
+        name_sources(&TurnNames::unstored(), &mut sources).unwrap();
 
         let rendered = render_web_context(&urls.map(item), &sources).unwrap_or_default();
 
@@ -732,7 +732,7 @@ mod web_context_label_tests {
     #[test]
     fn a_result_without_a_source_is_left_out() {
         let mut sources = build_web_source_citations(&[web_result("https://a.test")], &[], 200);
-        name_sources(&TurnNames::unstored(), &mut sources);
+        name_sources(&TurnNames::unstored(), &mut sources).unwrap();
 
         let rendered = render_web_context(
             &[
@@ -754,7 +754,7 @@ mod web_context_label_tests {
     #[test]
     fn the_item_carrying_the_page_text_wins_over_an_earlier_snippet() {
         let mut sources = build_web_source_citations(&[web_result("https://a.test")], &[], 200);
-        name_sources(&TurnNames::unstored(), &mut sources);
+        name_sources(&TurnNames::unstored(), &mut sources).unwrap();
         let page = WebContextItem {
             detail: "URL: https://a.test\nPage text: the whole fetched article.".to_string(),
             ..item("https://a.test")

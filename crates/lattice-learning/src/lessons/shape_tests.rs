@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 use super::*;
 use crate::generation::CHECK_REVEAL;
+use crate::review_findings::Origin;
 use serde_json::json;
 
 fn block(kind: &str, title: &str) -> Value {
@@ -312,6 +313,25 @@ fn what_the_floor_keeps_is_the_first_explanation_a_third_of_the_sections_and_the
     let kind = policy().floor(&lesson, &units([15, 16])).unwrap();
     assert!(kind.contains("its last test question"), "{kind}");
     assert!(policy().floor(&lesson, &units([15])).is_none());
+}
+
+#[test]
+fn a_lesson_with_no_explanation_is_the_kept_rules_to_judge_and_the_floor_leaves_it_alone() {
+    let mut bare = lesson();
+    bare["blocks"] = json!([
+        block("worked_example", "One"),
+        block("check", "Apply"),
+        block("recap", "Recap")
+    ]);
+    assert_eq!(policy().floor(&bare, &units([])), None);
+    let raised: Vec<Rule> = found(&bare, Phase::Kept)
+        .into_iter()
+        .filter_map(|finding| match finding.origin {
+            Origin::Rule { rule, .. } => Some(rule),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(raised, [Rule::NoExplanation]);
 }
 
 #[test]

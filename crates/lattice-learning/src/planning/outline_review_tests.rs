@@ -409,3 +409,33 @@ async fn prompt_snapshot_outline_review() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn the_outline_review_request_sends_the_depth_in_words_and_never_its_serialized_name(
+) -> Result<()> {
+    use crate::outline_review_scope::ReviewScope;
+    use crate::planning::course_depth::tests::{assert_told_as_guidance, every_depth};
+    use lattice_core::application::services::model_contract::ContractId;
+    for depth in every_depth() {
+        let mut asked = request(LearningCourseDepth::Course);
+        asked.course_depth = depth;
+        let mut draft = crate::outline_draft::OutlineDraft::new(asked, candidate(), &[]);
+        let llm = model(vec![clean()]);
+        let capture = Capture::named(&llm, ContractId::new("outline-review"));
+        let scope = ReviewScope::new(&draft, &capture);
+
+        crate::outline_review::review(
+            &capture,
+            &mut draft,
+            &[],
+            &OutlineProgress::default(),
+            scope,
+        )
+        .await?;
+
+        let prompts = llm.prompts.lock().unwrap();
+        let task = fixture_task(&prompts[0]).unwrap();
+        assert_told_as_guidance(&task["courseDepth"], depth);
+    }
+    Ok(())
+}

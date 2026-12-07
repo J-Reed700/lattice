@@ -6,8 +6,8 @@ use super::super::shape::{PerItem, Settled, Shape, Why};
 use super::super::shown::{Kind, Picked, Scope};
 use super::super::{tagged, ContractCall};
 use super::diagnostics::{ask_alone, trace};
-use super::fitting::{fits, fitted, render};
-use super::{handle_of, written, Answered, Refusal, Statement, Transport};
+use super::fitting::{fits, fitted, render, Fit};
+use super::{handle_of, ruling, written, Answered, Refusal, Statement, Transport};
 use crate::application::ports::llm_port::{Finish, LLMPort};
 use crate::application::services::grounded_generation::CallOptions;
 use crate::shared::error::{smaller_parts_may_succeed, Result};
@@ -57,8 +57,12 @@ where
             continue;
         }
         let input = match fitted::<C>(llm, scope, &input, call).await? {
-            Some(cut) => cut,
-            None => input,
+            Fit::Unpacked => input,
+            Fit::Cut(cut) => cut,
+            Fit::Short(_) => {
+                halve(&mut queue, &batch);
+                continue;
+            }
         };
         let contract = ContractCall::of::<C>(&input)?;
         let tagging = tagged(llm, &contract);
@@ -102,7 +106,7 @@ where
                         continue;
                     }
                     if let Settled::Answered(statement) = settled {
-                        match C::accept_for(&input, &picked, &statement) {
+                        match ruling::rule_for::<C>(&input, &showing, &picked, &statement) {
                             Ok(()) => accepted.push((index, (picked, statement))),
                             Err(Refusal(why)) => {
                                 trace::<C>(&picked.handle.written(), "refused");
@@ -119,10 +123,7 @@ where
             }
         }
         if split {
-            if let Some((first, second)) = batch.split_at_checked(batch.len() / 2) {
-                queue.push_front(second.to_vec());
-                queue.push_front(first.to_vec());
-            }
+            halve(&mut queue, &batch);
             continue;
         }
         let settled_here = accepted.len().saturating_add(refused.len());
@@ -171,6 +172,14 @@ where
         .into_iter()
         .map(|slot| slot.unwrap_or(Settled::Unanswered(Why::Missing)))
         .collect())
+}
+
+/// `batch` as its two halves, which are asked next, the first before the second.
+fn halve(queue: &mut VecDeque<Vec<usize>>, batch: &[usize]) {
+    if let Some((first, second)) = batch.split_at_checked(batch.len() / 2) {
+        queue.push_front(second.to_vec());
+        queue.push_front(first.to_vec());
+    }
 }
 
 /// Files what `settled` says of the item at `index` of an `ask_each`.

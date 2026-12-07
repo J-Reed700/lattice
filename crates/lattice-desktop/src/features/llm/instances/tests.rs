@@ -1046,8 +1046,6 @@ fn refusals_say_what_is_wrong_with_the_numbers_and_the_fix() {
         "Your Learning model, ornith-1.5-9b, is not downloaded any more. Choose one in \
          Settings → Downloaded."
     );
-    assert_eq!(refusal::tokens(1_048_576), "1,048,576");
-    assert_eq!(refusal::tokens(999), "999");
 }
 
 #[test]

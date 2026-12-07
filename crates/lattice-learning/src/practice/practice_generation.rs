@@ -695,7 +695,7 @@ pub async fn grade(
             };
             LearningPracticeCriterionResultDto {
                 criterion_id: c.id.clone(),
-                dimension: c.dimension.clone(),
+                dimension: c.dimension,
                 score,
                 max_points: c.max_points,
                 observation,

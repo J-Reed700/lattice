@@ -769,3 +769,8 @@ async fn prompt_snapshot_classify_statements() -> Result<()> {
     model.assert_snapshot::<SortStatements>();
     Ok(())
 }
+
+#[test]
+fn the_class_instructions_describe_reasoning_without_a_subject() {
+    crate::tests::assert_subject_neutral(SYSTEM);
+}

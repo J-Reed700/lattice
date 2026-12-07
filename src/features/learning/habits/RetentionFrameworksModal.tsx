@@ -111,7 +111,6 @@ function Citations({ citations }: { citations: readonly Citation[] }) {
 export interface RetentionFrameworksModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onNavigate?: (action: FrameworkAction) => void;
   onSelectFramework?: (action: FrameworkAction) => void;
   initialTab?: 'frameworks' | 'habits';
 }
@@ -119,7 +118,6 @@ export interface RetentionFrameworksModalProps {
 export function RetentionFrameworksModal({
   open,
   onOpenChange,
-  onNavigate,
   onSelectFramework,
   initialTab = 'frameworks',
 }: RetentionFrameworksModalProps) {
@@ -134,7 +132,6 @@ export function RetentionFrameworksModal({
 
   const handleAction = (action: FrameworkAction) => {
     onSelectFramework?.(action);
-    onNavigate?.(action);
     onOpenChange(false);
   };
 

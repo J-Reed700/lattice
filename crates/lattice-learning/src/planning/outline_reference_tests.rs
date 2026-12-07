@@ -11,6 +11,7 @@ use crate::{
     outline_linking,
     outline_progress::{OutlineProgress, OutlineRunRegistry, OutlineStage},
     outline_references::{self, PlannedSubtopic, ReferencePlan},
+    planning::course_depth::DepthPolicy,
     repository::LearningRepository,
     service,
 };
@@ -485,9 +486,15 @@ async fn gather_runs_one_selection_per_subtopic_and_dedupes_by_url_and_content()
     // subtopic 2 sees one (c). Both selections approve everything.
     let llm = model(vec![select_all(3), select_all(1)]);
     let existing = vec![original_source()];
-    let found =
-        outline_references::gather(&llm, &web, &plan, &existing, &OutlineProgress::default())
-            .await?;
+    let found = outline_references::gather(
+        &llm,
+        &web,
+        &plan,
+        &existing,
+        &OutlineProgress::default(),
+        Some(LearningCourseDepth::Focused),
+    )
+    .await?;
     assert_eq!(
         web.queries.lock().unwrap().as_slice(),
         [
@@ -550,8 +557,15 @@ async fn a_subtopic_planned_only_as_papers_is_also_searched_on_the_web_and_in_an
         }],
     };
     let llm = model(vec![select_all(1)]);
-    let found =
-        outline_references::gather(&llm, &web, &plan, &[], &OutlineProgress::default()).await?;
+    let found = outline_references::gather(
+        &llm,
+        &web,
+        &plan,
+        &[],
+        &OutlineProgress::default(),
+        Some(LearningCourseDepth::Focused),
+    )
+    .await?;
     assert_eq!(
         web.queries.lock().unwrap().as_slice(),
         ["q1", "q2", "q1", "Random assignment"],
@@ -586,8 +600,15 @@ async fn a_subtopic_whose_needs_already_include_web_and_encyclopedia_is_searched
         }],
     };
     let llm = model(vec![select_all(1)]);
-    let found =
-        outline_references::gather(&llm, &web, &plan, &[], &OutlineProgress::default()).await?;
+    let found = outline_references::gather(
+        &llm,
+        &web,
+        &plan,
+        &[],
+        &OutlineProgress::default(),
+        Some(LearningCourseDepth::Focused),
+    )
+    .await?;
     assert_eq!(web.queries.lock().unwrap().as_slice(), ["q1", "q2", "q3"]);
     assert_eq!(
         web.kinds.lock().unwrap().as_slice(),
@@ -656,8 +677,15 @@ async fn a_subtopic_whose_first_round_reads_nothing_is_saved_by_a_later_round() 
     .serve("q1", "community", 1, std::slice::from_ref(&good));
     let plan = one_subtopic("Random assignment", "q1");
     let llm = model(vec![select_all(2), select_all(1)]);
-    let found =
-        outline_references::gather(&llm, &web, &plan, &[], &OutlineProgress::default()).await?;
+    let found = outline_references::gather(
+        &llm,
+        &web,
+        &plan,
+        &[],
+        &OutlineProgress::default(),
+        Some(LearningCourseDepth::Focused),
+    )
+    .await?;
     assert_eq!(found.references.len(), 1);
     assert_eq!(found.references[0].origin, good);
     assert_eq!(found.references[0].captured.text, ADDITIONAL.repeat(3));
@@ -686,8 +714,15 @@ async fn a_subtopic_whose_first_selection_picks_nothing_is_selected_again_in_a_l
         .serve("q1", "community", 1, std::slice::from_ref(&good));
     let plan = one_subtopic("Random assignment", "q1");
     let llm = model(vec![reject_all(), select_all(1)]);
-    let found =
-        outline_references::gather(&llm, &web, &plan, &[], &OutlineProgress::default()).await?;
+    let found = outline_references::gather(
+        &llm,
+        &web,
+        &plan,
+        &[],
+        &OutlineProgress::default(),
+        Some(LearningCourseDepth::Focused),
+    )
+    .await?;
     assert_eq!(found.references.len(), 1);
     assert_eq!(found.references[0].origin, good);
     assert_eq!(llm.prompts.lock().unwrap().len(), 2);
@@ -703,8 +738,15 @@ async fn a_subtopic_saved_in_its_first_round_sends_no_further_searches() -> Resu
         .serve("q1", "community", 1, &url_list("late", 3));
     let plan = one_subtopic("Random assignment", "q1");
     let llm = model(vec![select_all(1)]);
-    let found =
-        outline_references::gather(&llm, &web, &plan, &[], &OutlineProgress::default()).await?;
+    let found = outline_references::gather(
+        &llm,
+        &web,
+        &plan,
+        &[],
+        &OutlineProgress::default(),
+        Some(LearningCourseDepth::Focused),
+    )
+    .await?;
     assert_eq!(found.references.len(), 1);
     assert_eq!(
         web.searches(),
@@ -731,8 +773,15 @@ async fn a_subtopic_that_never_reads_a_page_asks_the_four_rounds_and_stops() -> 
         .serve("Random assignment", "encyclopedia", 1, &encyclopedia_hits);
     let plan = one_subtopic("Random assignment", "q1");
     let llm = model(vec![select_all(1)]);
-    let found =
-        outline_references::gather(&llm, &web, &plan, &[], &OutlineProgress::default()).await?;
+    let found = outline_references::gather(
+        &llm,
+        &web,
+        &plan,
+        &[],
+        &OutlineProgress::default(),
+        Some(LearningCourseDepth::Focused),
+    )
+    .await?;
     assert!(found.references.is_empty());
     assert_eq!(
         web.searches(),
@@ -784,6 +833,7 @@ async fn a_later_round_shows_the_selector_only_results_it_has_not_shown_before()
         &plan,
         &[saved_already],
         &OutlineProgress::default(),
+        Some(LearningCourseDepth::Focused),
     )
     .await?;
     let prompts = llm.prompts.lock().unwrap().clone();
@@ -817,8 +867,15 @@ async fn only_a_subtopic_with_nothing_saved_gets_later_rounds() -> Result<()> {
         ],
     };
     let llm = model(vec![select_all(1)]);
-    let found =
-        outline_references::gather(&llm, &web, &plan, &[], &OutlineProgress::default()).await?;
+    let found = outline_references::gather(
+        &llm,
+        &web,
+        &plan,
+        &[],
+        &OutlineProgress::default(),
+        Some(LearningCourseDepth::Focused),
+    )
+    .await?;
     assert_eq!(found.references.len(), 1);
     assert_eq!(found.references[0].origin, good);
     let searches = web.searches();
@@ -979,8 +1036,8 @@ async fn zero_gathered_pages_is_a_references_finding_that_repair_resolves_by_gat
     // Repair reuses the saved plan: no new planning call, one selection. The
     // modules were already reviewed and references are not part of that
     // receipt, so the finding is gone without another review call.
-    let online = ResearchWeb::new(&[ADDITIONAL]);
-    let llm = model(vec![select_all(1)]);
+    let online = ResearchWeb::new(&[ADDITIONAL, SECOND]);
+    let llm = model(vec![select_all(2), no_links()]);
     let repaired = repair_saved(
         &repo,
         &drafts,
@@ -996,8 +1053,8 @@ async fn zero_gathered_pages_is_a_references_finding_that_repair_resolves_by_gat
     let review = repaired.outline_review.as_ref().unwrap();
     assert_eq!(review.status, LearningOutlineReviewStatus::Passed);
     assert!(review.issues.is_empty());
-    assert_eq!(review.references_gathered, 1);
-    assert_eq!(repaired.sources.len(), 1);
+    assert_eq!(review.references_gathered, 2);
+    assert_eq!(repaired.sources.len(), 2);
     assert_eq!(
         online.queries.lock().unwrap().as_slice(),
         [
@@ -1006,7 +1063,7 @@ async fn zero_gathered_pages_is_a_references_finding_that_repair_resolves_by_gat
             "Random assignment"
         ]
     );
-    assert_eq!(llm.prompts.lock().unwrap().len(), 1);
+    assert_eq!(calls(&llm).len(), 1);
     service::accept(
         &repo,
         &drafts,
@@ -1391,7 +1448,7 @@ impl lattice_core::application::ports::LLMPort for Enforcing<'_> {
 async fn the_reference_plan_schema_holds_the_subtopics_to_the_modules_the_depth_asks() -> Result<()>
 {
     let request = request(LearningCourseDepth::Focused);
-    let (_, max_modules, _, _) = LearningCourseDepth::bounds(request.course_depth);
+    let max_modules = *DepthPolicy::of(request.course_depth).modules().end();
     let llm = model(vec![plan_output(&[(
         "Randomized comparison",
         &["randomized controlled trial design documentation"],
@@ -1602,5 +1659,42 @@ async fn prompt_snapshot_outline_reference_plan() -> Result<()> {
         "outline-reference-plan",
         &capture.requests(),
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn gather_for_depth_scales_reference_pages_by_course_depth() -> Result<()> {
+    let p1 = "https://example.org/p1".to_owned();
+    let p2 = "https://example.org/p2".to_owned();
+    let p3 = "https://example.org/p3".to_owned();
+    let web = ResearchWeb::with_pages(vec![
+        readable(&p1),
+        Page {
+            url: p2.clone(),
+            text: SECOND.repeat(3),
+            truncated: false,
+        },
+        Page {
+            url: p3.clone(),
+            text: "Third independent deep reference source covering failure modes and edge cases. "
+                .repeat(3),
+            truncated: false,
+        },
+    ])
+    .serve("q1", "paper", 1, &[p1.clone(), p2.clone()])
+    .serve("q1", "community", 1, std::slice::from_ref(&p3));
+
+    let plan = one_subtopic("Random assignment", "q1");
+    let llm = model(vec![select_all(2), select_all(1)]);
+    let found = outline_references::gather(
+        &llm,
+        &web,
+        &plan,
+        &[],
+        &OutlineProgress::default(),
+        Some(LearningCourseDepth::DeepDive),
+    )
+    .await?;
+    assert_eq!(found.references.len(), 3);
     Ok(())
 }

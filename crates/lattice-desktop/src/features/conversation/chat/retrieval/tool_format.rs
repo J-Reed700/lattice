@@ -7,6 +7,7 @@ use lattice_core::application::contracts::tools::{
 };
 use lattice_core::application::contracts::web::{FetchUrlContentOutput, WebSearchOutput};
 use lattice_core::application::ports::turn_source::SourcePassages;
+use lattice_core::shared::error::Result;
 use lattice_core::shared::text::safe_truncate;
 use std::collections::HashMap;
 
@@ -14,8 +15,8 @@ use super::rendered::{Passage, Rendered};
 use super::source_citations::library_chunk_id;
 use super::source_names::marker;
 use crate::features::conversation::chat::history_tools::view as history_view;
-use lattice_core::application::services::tool_handles::{CallView, Resume};
-use serde_json::json;
+use lattice_core::application::services::tool_handles::{CallView, SourceBody, SourceResult};
+use serde_json::{json, Value};
 
 mod library_views;
 
@@ -35,63 +36,30 @@ const MIN_RESULT_CHARS: usize = 2 * OMISSION_NOTE_CHARS;
 /// would read as the passages the turn already holds. `call` names what the
 /// result shows and where it stopped, so the model never reads an id or an offset.
 /// Besides the text, it gives where in it each labelled source's own text is.
+/// Fails when a thing the result shows cannot be named.
 pub(super) fn format_tool_result(
     tool_name: &str,
     result: &FunctionResult,
     settings: &ToolOutputSettingsDto,
     allowance: usize,
     page_offset: usize,
-    source_text: bool,
     citations: &HashMap<String, u32>,
     call: &CallView<'_>,
-) -> Rendered {
+) -> Result<Rendered> {
     let allowance = allowance.max(MIN_RESULT_CHARS);
     if !result.success {
-        return format!(
+        return Ok(format!(
             "Error: {}",
             result.error_message.as_deref().unwrap_or("Unknown error")
         )
-        .into();
+        .into());
     }
 
     let data = match result.data.clone() {
         Some(value) => value,
-        None => return "No data returned.".to_string().into(),
+        None => return Ok("No data returned.".to_string().into()),
     };
 
-    // A turn source's tools already fit their text to this call's allowance,
-    // cut at a line and saying where to read on. Through the JSON fallback
-    // below the numbered lines would arrive as one escaped string.
-    if source_text {
-        if let Some(text) = data.as_str() {
-            return safe_truncate(text, allowance).into();
-        }
-        if let Some(text) = data.get("text").and_then(serde_json::Value::as_str) {
-            let resume = data
-                .get("read_on")
-                .and_then(|next| serde_json::from_value::<Resume>(next.clone()).ok());
-            let Some(name) = resume.and_then(|resume| call.handles().more(resume)) else {
-                return safe_truncate(text, allowance).into();
-            };
-            let line = call.read_on_line(&name);
-            let room = allowance.saturating_sub(line.chars().count() + 1);
-            return format!("{}\n{line}", safe_truncate(text, room)).into();
-        }
-        if let Ok(mut output) = serde_json::from_value::<SourcePassages>(data.clone()) {
-            let read_on = data
-                .get("read_on")
-                .and_then(|next| serde_json::from_value::<Resume>(next.clone()).ok())
-                .and_then(|resume| call.handles().more(resume))
-                .map(|name| call.read_on_line(&name));
-            if let Some(line) = read_on {
-                output.note = Some(match output.note {
-                    Some(note) => format!("{note} {line}"),
-                    None => line,
-                });
-            }
-            return render_source_passages(&output, allowance, citations);
-        }
-    }
     let templates = &settings.templates;
 
     match tool_name {
@@ -112,10 +80,7 @@ pub(super) fn format_tool_result(
                     ""
                 };
                 let shown_end = doc.offset + doc.content.chars().count();
-                let name = call
-                    .handles()
-                    .document(&doc.document_id)
-                    .unwrap_or_default();
+                let name = call.handles().document(&doc.document_id)?;
                 let read_on_from = |at: usize| {
                     call.read_on(&[("offset", json!(at)), ("max_content_length", json!(null))])
                 };
@@ -128,7 +93,7 @@ pub(super) fn format_tool_result(
                     if let Some(next_offset) = doc.next_offset {
                         pagination_line.push_str(&format!(
                             "\n{}",
-                            call.read_on_line(&read_on_from(next_offset))
+                            call.read_on_line(&read_on_from(next_offset)?)
                         ));
                     }
                 }
@@ -145,7 +110,7 @@ pub(super) fn format_tool_result(
                 };
                 let rendered = render(&doc.content);
                 if rendered.chars().count() <= allowance {
-                    return rendered.into();
+                    return Ok(rendered.into());
                 }
                 // A part larger than this call's room: the model asked for more
                 // than the window holds. Show what fits and say where the rest
@@ -158,9 +123,9 @@ pub(super) fn format_tool_result(
                 rendered.push_str(&format!(
                     "\n[Only characters {} to {next} of this part fit this result. {}]",
                     doc.offset,
-                    call.read_on_line(&read_on_from(next))
+                    call.read_on_line(&read_on_from(next)?)
                 ));
-                return keep_note(&rendered, allowance).into();
+                return Ok(keep_note(&rendered, allowance).into());
             }
         }
         "semantic_search" => {
@@ -171,19 +136,16 @@ pub(super) fn format_tool_result(
                     .map(|hit| {
                         let number = citations.get(&library_chunk_id(hit));
                         let label = number.map_or_else(|| "-".to_owned(), |number| marker(*number));
-                        let name = call
-                            .handles()
-                            .document(&hit.document_id)
-                            .unwrap_or_default();
-                        Block::new(
+                        let name = call.handles().document(&hit.document_id)?;
+                        Ok(Block::new(
                             format!("{label} {} {name} (score: {:.3})", hit.filename, hit.score),
                             format!("Excerpt: {}", hit.snippet.trim()),
                             number.is_some(),
-                        )
+                        ))
                     })
-                    .collect();
+                    .collect::<Result<_>>()?;
                 if blocks.is_empty() {
-                    return "Search returned no results.".to_string().into();
+                    return Ok("Search returned no results.".to_string().into());
                 }
                 let template = |results: Rendered, shown: usize| -> Rendered {
                     let filled = templates
@@ -204,12 +166,13 @@ pub(super) fn format_tool_result(
                     .count();
                 // Results past this page are a call away, and the result says
                 // which: without an offset, the 51st hit could never be read.
-                let more = output.next_offset.map_or_else(String::new, |next| {
-                    format!(
+                let more = match output.next_offset {
+                    Some(next) => format!(
                         "\n[More results may follow. {}]",
-                        call.read_on_line(&call.read_on(&[("offset", json!(next))]))
-                    )
-                });
+                        call.read_on_line(&call.read_on(&[("offset", json!(next))])?)
+                    ),
+                    None => String::new(),
+                };
                 let (results, shown) = fit_labelled(
                     &blocks,
                     allowance.saturating_sub(framing + more.chars().count()),
@@ -217,13 +180,13 @@ pub(super) fn format_tool_result(
                 );
                 let mut rendered = template(results, shown);
                 rendered.append(more.into());
-                return keep_labelled_note(rendered, allowance);
+                return Ok(keep_labelled_note(rendered, allowance));
             }
         }
         "wiki_search" => {
             if let Ok(output) = serde_json::from_value::<WikiSearchOutput>(data.clone()) {
                 if output.results.is_empty() {
-                    return "Wikipedia search returned no results.".to_string().into();
+                    return Ok("Wikipedia search returned no results.".to_string().into());
                 }
                 let blocks: Vec<String> = output
                     .results
@@ -244,7 +207,7 @@ pub(super) fn format_tool_result(
                     allowance,
                     "Search again more narrowly to see them.",
                 );
-                return keep_note(&text, allowance).into();
+                return Ok(keep_note(&text, allowance).into());
             }
         }
         "wiki_summary" => {
@@ -253,12 +216,12 @@ pub(super) fn format_tool_result(
                     "{} ({})\nLanguage: {}\nSummary: {}",
                     output.title, output.url, output.language, output.extract
                 );
-                return fit_text(&rendered, allowance).into();
+                return Ok(fit_text(&rendered, allowance).into());
             }
         }
         "fetch_url_content" => {
             if let Ok(page) = serde_json::from_value::<FetchUrlContentOutput>(data.clone()) {
-                return render_fetched_page(&page, allowance, page_offset, call).into();
+                return Ok(render_fetched_page(&page, allowance, page_offset, call)?.into());
             }
         }
         "web_search" => {
@@ -282,13 +245,13 @@ pub(super) fn format_tool_result(
                         )
                     })
                     .collect();
-                let more = more_results_note(&output, call);
+                let more = more_results_note(&output, call)?;
                 let (text, _) = fit_blocks(
                     &blocks,
                     allowance.saturating_sub(heading.chars().count() + 2 + more.chars().count()),
                     "Search again more narrowly to see them.",
                 );
-                return keep_note(&format!("{heading}\n\n{text}{more}"), allowance).into();
+                return Ok(keep_note(&format!("{heading}\n\n{text}{more}"), allowance).into());
             }
         }
         "find_image" => {
@@ -297,7 +260,7 @@ pub(super) fn format_tool_result(
                     .images
                     .iter()
                     .map(|image| {
-                        let name = call.handles().picture(&image.markdown).unwrap_or_default();
+                        let name = call.handles().picture(&image.markdown)?;
                         let dimensions = format!("{}×{}", image.width, image.height);
                         let details = [
                             image.caption.as_str(),
@@ -310,9 +273,12 @@ pub(super) fn format_tool_result(
                         .copied()
                         .collect::<Vec<_>>()
                         .join(" · ");
-                        format!("{name} {details}").trim().to_owned()
+                        Ok(match name {
+                            Some(name) => format!("{name} {details}"),
+                            None => details,
+                        })
                     })
-                    .collect();
+                    .collect::<Result<_>>()?;
                 if let Some(note) = output.note.as_deref().filter(|note| !note.is_empty()) {
                     lines.push(note.to_owned());
                 }
@@ -321,16 +287,14 @@ pub(super) fn format_tool_result(
                 } else {
                     lines.join("\n")
                 };
-                return text.into();
+                return Ok(text.into());
             }
         }
         _ => {}
     }
 
-    if let Some(text) = history_view::render(tool_name, &data, call)
-        .or_else(|| library_views::render(tool_name, &data, call))
-    {
-        return fit_text(&text, allowance).into();
+    if let Some(text) = viewed(tool_name, &data, call)? {
+        return Ok(fit_text(&text, allowance).into());
     }
 
     if let Ok(output) = serde_json::from_value::<CustomQueryToolOutput>(data.clone()) {
@@ -340,30 +304,74 @@ pub(super) fn format_tool_result(
             output.request_url,
             serde_json::to_string(&output.data).unwrap_or_else(|_| "{}".to_string())
         );
-        return fit_text(&rendered, allowance).into();
+        return Ok(fit_text(&rendered, allowance).into());
     }
 
     let fallback = serde_json::to_string(&data).unwrap_or_else(|_| "null".to_string());
     let rendered = templates.default_template.replace("{json}", &fallback);
     let more = match (tool_name, serde_json::from_value::<WebSearchOutput>(data)) {
-        ("find_sources", Ok(output)) => more_results_note(&output, call),
+        ("find_sources", Ok(output)) => more_results_note(&output, call)?,
         _ => String::new(),
     };
     let body = fit_text(&rendered, allowance.saturating_sub(more.chars().count()));
-    format!("{body}{more}").into()
+    Ok(format!("{body}{more}").into())
+}
+
+/// A turn source's result as the model reads it, in at most `allowance`
+/// characters: its text as it is, or its passages each under the turn's
+/// number for it, with the line that says how to read on when the result
+/// stopped short of the end. A turn source's tools already fit their text to
+/// the call's allowance and say where to read on, so the text is never JSON.
+/// Fails when the call to read on cannot be named.
+pub(in crate::features::conversation::chat) fn render_source_result(
+    read: &SourceResult,
+    allowance: usize,
+    citations: &HashMap<String, u32>,
+    call: &CallView<'_>,
+) -> Result<Rendered> {
+    let allowance = allowance.max(MIN_RESULT_CHARS);
+    let SourceResult { body, read_on } = read.clone();
+    let line = read_on
+        .map(|resume| call.handles().more(resume))
+        .transpose()?
+        .map(|name| call.read_on_line(&name));
+    Ok(match (body, line) {
+        (SourceBody::Text(text), None) => safe_truncate(&text, allowance).into(),
+        (SourceBody::Text(text), Some(line)) => {
+            let room = allowance.saturating_sub(line.chars().count() + 1);
+            format!("{}\n{line}", safe_truncate(&text, room)).into()
+        }
+        (SourceBody::Passages(mut output), line) => {
+            if let Some(line) = line {
+                output.note = Some(match output.note {
+                    Some(note) => format!("{note} {line}"),
+                    None => line,
+                });
+            }
+            render_source_passages(&output, allowance, citations)
+        }
+    })
+}
+
+/// The text of a tool result that a view of its own renders, when one does.
+fn viewed(tool_name: &str, data: &Value, call: &CallView<'_>) -> Result<Option<String>> {
+    match history_view::render(tool_name, data, call)? {
+        Some(text) => Ok(Some(text)),
+        None => library_views::render(tool_name, data, call),
+    }
 }
 
 /// The line that names how to read the next page of a web search's results,
 /// when there is one.
-fn more_results_note(output: &WebSearchOutput, call: &CallView<'_>) -> String {
+fn more_results_note(output: &WebSearchOutput, call: &CallView<'_>) -> Result<String> {
     if !output.has_more {
-        return String::new();
+        return Ok(String::new());
     }
-    let next = call.read_on(&[("page", json!(output.page + 1))]);
-    format!(
+    let next = call.read_on(&[("page", json!(output.page + 1))])?;
+    Ok(format!(
         "\n[More results are available. {}]",
         call.read_on_line(&next)
-    )
+    ))
 }
 
 /// A turn source's passages, each under the turn's number for it as a library
@@ -566,7 +574,7 @@ fn render_fetched_page(
     max_chars: usize,
     offset: usize,
     call: &CallView<'_>,
-) -> String {
+) -> Result<String> {
     let content = page.content.trim();
     let room = fetched_page_text_room(max_chars);
     let total = content.chars().count();
@@ -577,7 +585,7 @@ fn render_fetched_page(
         format!(
             "{} words, {total} characters; the model's context has no room left for this page's text — characters {start} to {total} are unread. {}",
             page.word_count,
-            call.read_on_line(&call.read_on(&[("offset", json!(start))]))
+            call.read_on_line(&call.read_on(&[("offset", json!(start))])?)
         )
     } else if start == 0 && end >= total {
         format!(
@@ -593,22 +601,25 @@ fn render_fetched_page(
         format!(
             "{} words, {total} characters; the first {end} characters are shown, as much as this result has room for. {}",
             page.word_count,
-            call.read_on_line(&call.read_on(&[("offset", json!(end))]))
+            call.read_on_line(&call.read_on(&[("offset", json!(end))])?)
         )
     } else {
         format!(
             "{} words, {total} characters; characters {start} to {end} are shown, as much as this result has room for. {}",
             page.word_count,
-            call.read_on_line(&call.read_on(&[("offset", json!(end))]))
+            call.read_on_line(&call.read_on(&[("offset", json!(end))])?)
         )
     };
-    format!(
+    Ok(format!(
         "{}\nURL: {}\n({extent})\n\n{}",
         page.title.as_deref().unwrap_or("Untitled page"),
         page.url,
         shown
-    )
+    ))
 }
+
+#[cfg(test)]
+mod course_read_on_tests;
 
 #[cfg(test)]
 mod fetched_page_tests;

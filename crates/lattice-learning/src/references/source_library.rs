@@ -20,6 +20,8 @@ mod admission;
 mod admission_tests;
 pub use admission::{RefusedSource, ShortSource};
 mod capture;
+mod citations;
+pub(crate) use citations::kept_by;
 mod lifecycle;
 #[cfg(test)]
 mod lifecycle_tests;
@@ -30,7 +32,6 @@ pub(crate) use repository::reads::{version_sources_on, version_texts_on, workspa
 mod user_evidence;
 pub use user_evidence::{ChosenVersion, SavedSource};
 
-const MAX_EXCERPT_CHARS: usize = 2_400;
 /// The extraction a pasted text is recorded with: the text as written.
 pub const PASTED_TEXT_EXTRACTION: &str = "pasted_text_v1";
 const LEGACY_EXTRACTION: &str = "legacy_bounded_extraction_v1";
@@ -47,9 +48,6 @@ fn normalized(text: &str) -> String {
     lattice_core::shared::text::strip_scraped_chrome(&lines)
         .trim()
         .to_owned()
-}
-fn excerpt(text: &str) -> String {
-    text.chars().take(MAX_EXCERPT_CHARS).collect()
 }
 fn words(text: &str) -> usize {
     text.split_whitespace().count()

@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 
 import { useApi } from '@/contexts/ApiContext';
-import { learningPracticalWorkspaceKey as workspaceKey } from "@/features/learning/api/learningQueryKeys";
+import { LEARNING_RUNTIME_CATALOG_KEY, learningPracticalWorkspaceKey as workspaceKey } from "@/features/learning/api/learningQueryKeys";
 import { newId, unwrap } from '@/lib/api';
 import type {
   LearningContainerEngine,
@@ -22,7 +22,6 @@ import type {
 } from "@/lib/bindings";
 import { getErrorMessage } from '@/lib/errorUtils';
 
-const catalogKey = ["learning-runtime-catalog"] as const;
 const presetOrder = ["csharp", "rust", "node", "python"] as const;
 const presetActionNames: Record<(typeof presetOrder)[number], string> = {
   csharp: "C#",
@@ -47,6 +46,10 @@ type SetupRequest = {
   engine: LearningContainerEngine;
 };
 
+/** One environment on one engine: the identity a retry of its setup keeps. */
+const setupKey = (request: Pick<SetupRequest, "programId" | "preset" | "engine">) =>
+  `${request.programId}:${request.preset}:${request.engine}`;
+
 export function RuntimeSetupPanel({
   programId,
   workspace,
@@ -68,6 +71,8 @@ export function RuntimeSetupPanel({
   );
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   const previousExpanded = useRef(expanded);
+  const latestProgramId = useRef(programId);
+  latestProgramId.current = programId;
   const capabilities = workspace.runtimeCapabilities;
   const builtinRuntimes = workspace.builtinRuntimes ?? [];
   const readyBuiltinCount = builtinRuntimes.filter(
@@ -95,7 +100,7 @@ export function RuntimeSetupPanel({
   }, [expanded]);
 
   const catalog = useQuery({
-    queryKey: catalogKey,
+    queryKey: LEARNING_RUNTIME_CATALOG_KEY,
     queryFn: async () => unwrap(await api.getLearningRuntimeCatalog()),
     staleTime: 5 * 60_000,
     retry: false,
@@ -105,22 +110,32 @@ export function RuntimeSetupPanel({
     retry: false,
     mutationFn: async (request: SetupRequest) =>
       unwrap(await api.prepareLearningRuntimePreset(request)),
-    onSuccess: async (nextWorkspace) => {
-      setSetupError(null);
-      client.setQueryData(workspaceKey(programId), nextWorkspace);
-      onWorkspace?.(nextWorkspace);
-      await client.invalidateQueries({ queryKey: workspaceKey(programId) });
+    onSuccess: async (nextWorkspace, request) => {
+      // Done: setting this environment up again is a new request.
+      requestIds.current.delete(setupKey(request));
+      if (request.programId === latestProgramId.current) {
+        setSetupError(null);
+        onWorkspace?.(nextWorkspace);
+      }
+      client.setQueryData(workspaceKey(request.programId), nextWorkspace);
+      await client.invalidateQueries({ queryKey: workspaceKey(request.programId) });
     },
-    onError: (error) => setSetupError(getErrorMessage(error)),
+    onError: (error, request) => {
+      if (request.programId === latestProgramId.current) {
+        setSetupError(getErrorMessage(error));
+      }
+    },
   });
 
   const refreshAvailability = useMutation({
     retry: false,
-    mutationFn: async () =>
-      unwrap(await api.getLearningPracticalWorkspace(programId)),
-    onSuccess: (nextWorkspace) => {
-      client.setQueryData(workspaceKey(programId), nextWorkspace);
-      onWorkspace?.(nextWorkspace);
+    mutationFn: async (request: { programId: string }) =>
+      unwrap(await api.getLearningPracticalWorkspace(request.programId)),
+    onSuccess: (nextWorkspace, request) => {
+      client.setQueryData(workspaceKey(request.programId), nextWorkspace);
+      if (request.programId === latestProgramId.current) {
+        onWorkspace?.(nextWorkspace);
+      }
     },
   });
 
@@ -143,25 +158,16 @@ export function RuntimeSetupPanel({
     (capability) => capability.engine === "podman",
   );
 
-  const setupPreset = async (preset: LearningRuntimePresetDto) => {
-    const key = `${programId}:${preset.id}:${selectedEngine}`;
+  const setupPreset = (preset: LearningRuntimePresetDto) => {
+    const key = setupKey({ programId, preset: preset.id, engine: selectedEngine });
     let ids = requestIds.current.get(key);
     if (!ids) {
       ids = { operationId: newId(), profileId: newId() };
       requestIds.current.set(key, ids);
     }
     setSetupError(null);
-    try {
-      await prepare.mutateAsync({
-        ...ids,
-        programId,
-        preset: preset.id,
-        engine: selectedEngine,
-      });
-      requestIds.current.delete(key);
-    } catch {
-      // Keep both identifiers so retrying the same setup is idempotent.
-    }
+    // A failed setup keeps both identifiers, so retrying it is idempotent.
+    prepare.mutate({ ...ids, programId, preset: preset.id, engine: selectedEngine });
   };
 
   return (
@@ -254,7 +260,7 @@ export function RuntimeSetupPanel({
               <button
                 type="button"
                 disabled={refreshAvailability.isPending}
-                onClick={() => refreshAvailability.mutate()}
+                onClick={() => refreshAvailability.mutate({ programId })}
                 className="ml-auto inline-flex items-center gap-1 rounded-full border border-border px-2 py-1 text-xs font-medium normal-case tracking-normal text-text-secondary disabled:opacity-50"
               >
                 <RefreshCw
@@ -451,7 +457,7 @@ export function RuntimeSetupPanel({
                           disabled={
                             !availableEngines.length || prepare.isPending
                           }
-                          onClick={() => void setupPreset(preset)}
+                          onClick={() => setupPreset(preset)}
                           className="mt-3 inline-flex w-fit items-center gap-1.5 rounded-full bg-accent px-3 py-2 text-xs font-semibold text-accent-fg disabled:opacity-45"
                         >
                           {busy && (
@@ -476,8 +482,7 @@ export function RuntimeSetupPanel({
                 type="button"
                 onClick={() => {
                   const request = prepare.variables;
-                  if (request)
-                    void prepare.mutateAsync(request).catch(() => undefined);
+                  if (request) prepare.mutate(request);
                 }}
                 className="ml-1 font-semibold underline"
               >

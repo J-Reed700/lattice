@@ -76,6 +76,8 @@ pub use runtime::python_runtime;
 pub use runtime::runtime_catalog;
 
 pub use lessons::content_verification;
+pub use lessons::critique;
+pub use lessons::deepen;
 pub use lessons::generation_jobs;
 pub use lessons::lesson_drafts;
 use lessons::lesson_progress;

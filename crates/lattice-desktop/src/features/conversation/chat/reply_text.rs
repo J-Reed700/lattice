@@ -14,6 +14,7 @@ use lattice_core::application::services::model_contract::reply::{
 use lattice_core::application::services::model_contract::shown::{Drawn, Kind};
 use lattice_core::application::services::tool_handles::{FolderFile, Source};
 use lattice_core::shared::citation_markers::old_markers;
+use lattice_core::shared::error::Result;
 use lattice_core::shared::stored_references::{cut, stored_places};
 use serde_json::{json, Value};
 
@@ -74,9 +75,9 @@ impl ReplyText {
         source: Option<&TurnSource>,
         content: &str,
         sources: &[SourceDto],
-    ) -> Self {
+    ) -> Result<Self> {
         let mut named = sources.to_vec();
-        name_sources(names, &mut named);
+        name_sources(names, &mut named)?;
         let numbers: Vec<(u32, u32)> = sources
             .iter()
             .zip(&named)
@@ -92,10 +93,10 @@ impl ReplyText {
         };
         let rewritten = rewrite_old_markers(content, &new_number);
         let rewritten = match source {
-            Some(source) => source.old_references(rewritten),
+            Some(source) => source.old_references(rewritten)?,
             None => rewritten,
         };
-        Self::read(names, markers(source), &rewritten)
+        Ok(Self::read(names, markers(source), &rewritten))
     }
 
     /// The numbers of the sources it cites, in order, repeats kept.

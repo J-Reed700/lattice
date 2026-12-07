@@ -13,6 +13,11 @@ function unwrap<T>(result: { ok: true; data: T } | ApiFailure): T {
   return result.data;
 }
 
+/** The planned topics of a lesson, once the course has a plan. */
+export function plannedTopicsOf(plan: CoursePlanViewDto | undefined, lessonId: string) {
+  return plan?.state === 'planned' ? plan.entries.find((candidate) => candidate.topics.lessonId === lessonId) : undefined;
+}
+
 export function useCoursePlan(programId: string) {
   const api = useApi();
   return useQuery<CoursePlanViewDto>({

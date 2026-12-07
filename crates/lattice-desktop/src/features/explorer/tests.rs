@@ -407,12 +407,53 @@ mod model_tools {
     use lattice_core::application::contracts::explorer::{ExplorerFocusDto, ExplorerLineRangeDto};
     use lattice_core::application::contracts::tools::explorer as explorer_tools;
     use lattice_core::application::contracts::tools::FunctionCall;
-    use lattice_core::application::services::model_contract::kept::TurnNames;
+    use lattice_core::application::ports::conversation_names::ConversationNames;
+    use lattice_core::application::services::model_contract::kept::{KeptNames, TurnNames};
+    use lattice_core::application::services::model_contract::shown::Record;
     use serde_json::json;
     use std::sync::Arc;
 
     fn names() -> FileNames {
         FileNames::new(Arc::new(TurnNames::unstored()))
+    }
+
+    /// A conversation's names that hold nothing yet and refuse to keep more.
+    struct Refusing;
+
+    #[async_trait::async_trait]
+    impl ConversationNames for Refusing {
+        async fn names(&self, _: &str) -> lattice_core::shared::Result<Vec<Record>> {
+            Ok(Vec::new())
+        }
+
+        async fn keep(&self, _: &str, _: usize, _: &[Record]) -> lattice_core::shared::Result<()> {
+            Err(AppError::InternalError(
+                "the names were not kept".to_owned(),
+            ))
+        }
+    }
+
+    /// The block names the open file; a name that cannot be kept fails the
+    /// turn rather than leaving a reply that points at a name no later turn
+    /// can read back.
+    #[tokio::test]
+    async fn a_block_whose_names_cannot_be_kept_fails_the_turn() {
+        let (_dir, scope) = fixture();
+        numbered_file(&scope, "src/long.txt", 5);
+        let focus = ExplorerFocusDto {
+            open_path: Some("src/long.txt".to_owned()),
+            selection: None,
+        };
+        let names = KeptNames::new(Arc::new(Refusing))
+            .open("conversation")
+            .await
+            .unwrap();
+        let turn = prompt::ExplorerTurn::with_index(scope, Some(focus), None, names);
+        let error = turn.context_block(20_000, true, None).await.unwrap_err();
+        assert!(
+            error.to_string().contains("the names were not kept"),
+            "{error}"
+        );
     }
 
     fn numbered_file(scope: &Scope, relative: &str, lines: u32) {

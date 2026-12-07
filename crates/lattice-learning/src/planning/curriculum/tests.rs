@@ -86,6 +86,54 @@ fn accepted_revision_reports_denominator_change_and_preserves_cursor() -> Result
     Ok(())
 }
 
+fn assessed(seed: u128) -> LearningCurriculumLesson {
+    LearningCurriculumLesson {
+        assessment_started: true,
+        ..lesson(seed, LearningCurriculumLessonState::Outline)
+    }
+}
+
+#[test]
+fn a_lesson_is_protected_once_completed_or_its_assessment_started() {
+    let mut value = revision();
+    value.modules[0].lessons = vec![
+        lesson(10, LearningCurriculumLessonState::Completed),
+        assessed(11),
+        lesson(12, LearningCurriculumLessonState::Ready),
+        lesson(13, LearningCurriculumLessonState::Outline),
+        lesson(14, LearningCurriculumLessonState::Skipped),
+    ];
+    assert_eq!(protected_lesson_ids(&value), [id(10), id(11)]);
+}
+
+#[test]
+fn a_lesson_whose_assessment_started_cannot_be_changed_either() {
+    let mut base = revision();
+    base.modules[0].lessons.push(assessed(14));
+    for operation in [
+        LearningCurriculumOperation::SkipLesson { lesson_id: id(14) },
+        LearningCurriculumOperation::ChallengePrerequisite { lesson_id: id(14) },
+        LearningCurriculumOperation::MoveLesson {
+            lesson_id: id(14),
+            target_module_id: id(4),
+            after_lesson_id: None,
+        },
+        LearningCurriculumOperation::ReplaceLesson {
+            lesson_id: id(14),
+            replacement: lesson(15, LearningCurriculumLessonState::Outline),
+        },
+    ] {
+        let request = LearningCurriculumRevisionRequest {
+            revision_id: id(20),
+            expected_revision_number: 3,
+            reason: "Change assessed work".into(),
+            created_at: 20,
+            operations: vec![operation],
+        };
+        assert!(apply_curriculum_revision(&base, Some(&id(11)), request).is_err());
+    }
+}
+
 fn job(status: LearningGenerationJobStatus) -> LearningGenerationJob {
     LearningGenerationJob {
         id: id(30),

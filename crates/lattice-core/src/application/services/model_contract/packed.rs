@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 
 /// Things in the order of their worth, each with the tokens showing it takes.
 /// A contract's input holds its material this way and cuts it to a room in
-/// [`Answered::within`](super::ask::Answered::within); the driver finds the room.
+/// [`Answered::within`](super::ask::Answered::within); the driver finds the
+/// room, and the contract says in [`Answered::least_room`](super::ask::Answered::least_room)
+/// how little of it is worth asking with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Packed<T> {
     items: Vec<(T, usize)>,
@@ -48,6 +50,12 @@ impl<T> Packed<T> {
             .cloned()
             .collect();
         Self { items }
+    }
+
+    /// The tokens the first item takes when shown, the least material worth
+    /// asking with; zero when there is none.
+    pub fn least(&self) -> usize {
+        self.cost_of(0)
     }
 
     /// Which owners are shown, and with which places of this material. `needs[i]` are the places (positions
@@ -149,6 +157,16 @@ mod tests {
         let opening = packed.within(5);
         assert_eq!(held(&opening), [0]);
         assert_eq!(opening.len(), 1);
+    }
+
+    #[test]
+    fn the_least_is_what_the_first_item_takes() {
+        assert_eq!(costed(&[3, 9, 1]).least(), 3);
+        assert_eq!(costed(&[0, 4]).least(), 0);
+        assert_eq!(Packed::<usize>::default().least(), 0);
+        let packed = costed(&[3, 4, 5]);
+        assert_eq!(held(&packed.within(packed.least())), [0]);
+        assert!(packed.within(packed.least() - 1).is_empty());
     }
 
     #[test]

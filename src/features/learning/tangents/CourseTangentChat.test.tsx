@@ -5,12 +5,14 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { ApiProvider } from '@/contexts/ApiContext';
 import { fetchConversationDetail, fetchMessages } from '@/features/chat/api/conversationQueryData';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
-import { learningTangentsKey } from '@/features/learning/api/learningQueryKeys';
+import { LEARNING_ALL_TANGENTS_KEY, learningCourseTangentsKey } from '@/features/learning/api/learningQueryKeys';
 import type { LearningTangentDto } from '@/lib/bindings';
 import { ConversationSnapshotProvider } from '@/shared/conversations/conversationsStore';
 import { toast } from '@/stores/toastStore';
+import { createTestApi } from '@/tests/apiClient';
 
 import { CourseTangentChat } from './CourseTangentChat';
 
@@ -64,12 +66,16 @@ const seed = message('seed', 'user', 'Context about the Senate');
 
 let client: QueryClient;
 
+const backend = createTestApi({});
+
 const Wrapper = ({ children }: { children: ReactNode }) => (
-  <QueryClientProvider client={client}>
-    <TooltipProvider>
-      <ConversationSnapshotProvider value={mocks.store as never}>{children}</ConversationSnapshotProvider>
-    </TooltipProvider>
-  </QueryClientProvider>
+  <ApiProvider client={backend}>
+    <QueryClientProvider client={client}>
+      <TooltipProvider>
+        <ConversationSnapshotProvider value={mocks.store as never}>{children}</ConversationSnapshotProvider>
+      </TooltipProvider>
+    </QueryClientProvider>
+  </ApiProvider>
 );
 
 function renderChat(props: Partial<ComponentProps<typeof CourseTangentChat>> = {}) {
@@ -78,7 +84,7 @@ function renderChat(props: Partial<ComponentProps<typeof CourseTangentChat>> = {
   const handlers = { onBackToList: vi.fn(), onClose: vi.fn(), ...props };
   const chat = <CourseTangentChat tangent={tangent} currentModuleId="module-2" currentLessonId="lesson-5" {...handlers} />;
   const view = render(chat, { wrapper: Wrapper });
-  return { ...view, ...handlers, invalidate, rerenderChat: () => view.rerender(chat) };
+  return { ...view, ...handlers, invalidate };
 }
 
 const sharedChat = () => screen.findByRole('region', { name: 'Shared chat' });
@@ -169,16 +175,6 @@ describe('CourseTangentChat', () => {
     expect(mocks.store.sendMessage).not.toHaveBeenCalled();
   });
 
-  it('refreshes the course’s tangents when a turn ends', async () => {
-    mocks.store = { ...mocks.store, inFlightGenerations: new Map([['tangent-1', 'r1']]) };
-    const { invalidate, rerenderChat } = renderChat();
-    await sharedChat();
-    invalidate.mockClear();
-    mocks.store = { ...mocks.store, inFlightGenerations: new Map() };
-    rerenderChat();
-    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: learningTangentsKey('course-1') }));
-  });
-
   it('opens the tangent in full Chat in its own space', async () => {
     renderChat();
     fireEvent.click(screen.getByRole('button', { name: 'Open in Chat' }));
@@ -208,7 +204,8 @@ describe('CourseTangentChat', () => {
     await waitFor(() => expect(onBackToList).toHaveBeenCalled());
     expect(mocks.store.deleteConversation).toHaveBeenCalledWith('tangent-1');
     expect(toast.success).toHaveBeenCalledWith('Tangent deleted');
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: learningTangentsKey(null) });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: learningCourseTangentsKey('course-1') });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: LEARNING_ALL_TANGENTS_KEY });
   });
 
   it('says why a tangent could not be deleted', async () => {

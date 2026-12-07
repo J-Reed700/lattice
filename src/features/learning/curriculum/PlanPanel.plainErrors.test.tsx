@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { PlanPanel } from '@/features/learning/curriculum/PlanPanel';
 import { expectPlainError, findAlertWith, NO_LEARNING_MODEL_TEXT } from '@/tests/plainErrors';
 
@@ -32,13 +33,13 @@ const failedJob = (kind: string, error: string, errorCode?: string) => ({
   createdAt: 1_790_000_000_000, startedAt: 1_790_000_000_000, finishedAt: 1_790_000_060_000,
 });
 const plan = (jobs: unknown[]) => ({
-  programId: 'program-1', programRevision: 9, acceptedRevision, draftRevision: null, previewChanges: [],
+  programId: 'program-1', programRevision: 9, acceptedRevision, draftRevision: null, protectedLessonIds: [], previewChanges: [],
   requiredLessonCountBefore: 1, requiredLessonCountAfter: 1, resumeLessonId: lesson.id, jobs, latestDiagnostic: null,
 });
 
 function renderPlan() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } });
-  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}><TooltipProvider>{children}</TooltipProvider></QueryClientProvider>;
   return render(<PlanPanel programId="program-1" />, { wrapper });
 }
 

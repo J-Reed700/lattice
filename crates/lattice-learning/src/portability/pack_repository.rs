@@ -5,6 +5,7 @@
 mod bank_entries;
 mod canvas_entries;
 mod conflicts;
+mod deep_dive_entries;
 mod entries;
 mod evidence_entries;
 mod evidence_tables;

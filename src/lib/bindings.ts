@@ -1474,12 +1474,13 @@ async listLearningTangents(request: ListLearningTangentsRequestDto) : Promise<Re
 }
 },
 /**
- * Makes a conversation a tutor chat of a course, on one of its lessons when it
- * was opened from one.
+ * Makes a tutor chat of a course, on one of its lessons when it is opened from
+ * one, and returns it as every conversation list shows it. The title is held
+ * to the rule a new conversation's title is. A refused chat is never made.
  */
-async setConversationCourse(request: SetConversationCourseRequestDto) : Promise<Result<null, ApiError>> {
+async createTutorChat(request: CreateTutorChatRequestDto) : Promise<Result<ConversationDto, ApiError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("plugin:learning|set_conversation_course", { request }) };
+    return { status: "ok", data: await TAURI_INVOKE("plugin:learning|create_tutor_chat", { request }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1709,6 +1710,22 @@ async finishPracticeSession(request: FinishPracticeSessionRequestDto) : Promise<
 async practiceDue(request: PracticeDueRequestDto) : Promise<Result<PracticeDueDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:learning|practice_due", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deepenLearningSection(request: DeepenLearningSectionRequestDto) : Promise<Result<DeepenLearningSectionResultDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:learning|deepen_learning_section", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async critiqueLessonResponse(request: CritiqueLessonResponseRequestDto) : Promise<Result<LessonResponseCritiqueDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:learning|critique_lesson_response", { request }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -4533,7 +4550,11 @@ async synthesizeSpeech(text: string, voice: string, speed: number) : Promise<Res
 
 /** user-defined constants **/
 
+export const COURSE_DEPTHS = [{"depth":"focused","modules":{"min":2,"max":3},"lessons":{"min":4,"max":9}},{"depth":"course","modules":{"min":4,"max":6},"lessons":{"min":12,"max":30}},{"depth":"deep_dive","modules":{"min":6,"max":10},"lessons":{"min":24,"max":60}}] as const;
+export const COURSE_TURN_EFFECTS = ["notebook","recall_cards","practice_due"] as const;
 export const FILE_TYPES = [{"extension":"txt","mimeType":"text/plain","category":"document","route":"plain_text"},{"extension":"md","mimeType":"text/markdown","category":"document","route":"plain_text"},{"extension":"markdown","mimeType":"text/markdown","category":"document","route":"plain_text"},{"extension":"pdf","mimeType":"application/pdf","category":"document","route":"pdf"},{"extension":"docx","mimeType":"application/vnd.openxmlformats-officedocument.wordprocessingml.document","category":"document","route":"docx"},{"extension":"doc","mimeType":"application/msword","category":"document","route":null},{"extension":"rtf","mimeType":"application/rtf","category":"document","route":"rtf"},{"extension":"odt","mimeType":"application/vnd.oasis.opendocument.text","category":"document","route":"odt"},{"extension":"xlsx","mimeType":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","category":"document","route":"xlsx"},{"extension":"xls","mimeType":"application/vnd.ms-excel","category":"document","route":null},{"extension":"pptx","mimeType":"application/vnd.openxmlformats-officedocument.presentationml.presentation","category":"document","route":"pptx"},{"extension":"ppt","mimeType":"application/vnd.ms-powerpoint","category":"document","route":null},{"extension":"rs","mimeType":"text/x-rust","category":"code","route":"code"},{"extension":"toml","mimeType":"text/x-toml","category":"code","route":"code"},{"extension":"js","mimeType":"text/javascript","category":"code","route":"code"},{"extension":"mjs","mimeType":"text/javascript","category":"code","route":"code"},{"extension":"cjs","mimeType":"text/javascript","category":"code","route":"code"},{"extension":"ts","mimeType":"text/typescript","category":"code","route":"code"},{"extension":"tsx","mimeType":"text/typescript-jsx","category":"code","route":"code"},{"extension":"jsx","mimeType":"text/javascript-jsx","category":"code","route":"code"},{"extension":"html","mimeType":"text/html","category":"document","route":"html"},{"extension":"htm","mimeType":"text/html","category":"document","route":"html"},{"extension":"css","mimeType":"text/css","category":"code","route":"code"},{"extension":"scss","mimeType":"text/x-scss","category":"code","route":"code"},{"extension":"sass","mimeType":"text/x-scss","category":"code","route":"code"},{"extension":"less","mimeType":"text/x-less","category":"code","route":"code"},{"extension":"py","mimeType":"text/x-python","category":"code","route":"code"},{"extension":"pyw","mimeType":"text/x-python","category":"code","route":"code"},{"extension":"pyi","mimeType":"text/x-python","category":"code","route":"code"},{"extension":"c","mimeType":"text/x-c","category":"code","route":"code"},{"extension":"h","mimeType":"text/x-c-header","category":"code","route":"code"},{"extension":"cpp","mimeType":"text/x-c++","category":"code","route":"code"},{"extension":"cxx","mimeType":"text/x-c++","category":"code","route":"code"},{"extension":"cc","mimeType":"text/x-c++","category":"code","route":"code"},{"extension":"hpp","mimeType":"text/x-c++-header","category":"code","route":"code"},{"extension":"hxx","mimeType":"text/x-c++-header","category":"code","route":"code"},{"extension":"hh","mimeType":"text/x-c++-header","category":"code","route":"code"},{"extension":"go","mimeType":"text/x-go","category":"code","route":"code"},{"extension":"java","mimeType":"text/x-java","category":"code","route":"code"},{"extension":"kt","mimeType":"text/x-kotlin","category":"code","route":"code"},{"extension":"kts","mimeType":"text/x-kotlin","category":"code","route":"code"},{"extension":"scala","mimeType":"text/x-scala","category":"code","route":"code"},{"extension":"clj","mimeType":"text/x-clojure","category":"code","route":"code"},{"extension":"cljs","mimeType":"text/x-clojure","category":"code","route":"code"},{"extension":"cljc","mimeType":"text/x-clojure","category":"code","route":"code"},{"extension":"rb","mimeType":"text/x-ruby","category":"code","route":"code"},{"extension":"rake","mimeType":"text/x-ruby","category":"code","route":"code"},{"extension":"php","mimeType":"text/x-php","category":"code","route":"code"},{"extension":"swift","mimeType":"text/x-swift","category":"code","route":"code"},{"extension":"r","mimeType":"text/x-r","category":"code","route":"code"},{"extension":"m","mimeType":"text/x-matlab","category":"code","route":"code"},{"extension":"mm","mimeType":"text/x-objective-c","category":"code","route":null},{"extension":"pl","mimeType":"text/x-perl","category":"code","route":null},{"extension":"pm","mimeType":"text/x-perl","category":"code","route":null},{"extension":"lua","mimeType":"text/x-lua","category":"code","route":null},{"extension":"hs","mimeType":"text/x-haskell","category":"code","route":null},{"extension":"lhs","mimeType":"text/x-haskell","category":"code","route":null},{"extension":"cs","mimeType":"text/x-csharp","category":"code","route":null},{"extension":"vb","mimeType":"text/x-vb","category":"code","route":null},{"extension":"fs","mimeType":"text/x-fsharp","category":"code","route":null},{"extension":"ex","mimeType":"text/x-elixir","category":"code","route":"code"},{"extension":"exs","mimeType":"text/x-elixir","category":"code","route":"code"},{"extension":"erl","mimeType":"text/x-erlang","category":"code","route":"code"},{"extension":"hrl","mimeType":"text/x-erlang","category":"code","route":"code"},{"extension":"sh","mimeType":"text/x-shellscript","category":"code","route":"code"},{"extension":"bash","mimeType":"text/x-bash","category":"code","route":"code"},{"extension":"zsh","mimeType":"text/x-zsh","category":"code","route":"code"},{"extension":"fish","mimeType":"text/x-fish","category":"code","route":"code"},{"extension":"ps1","mimeType":"text/x-powershell","category":"code","route":"code"},{"extension":"psm1","mimeType":"text/x-powershell","category":"code","route":"code"},{"extension":"bat","mimeType":"text/x-batch","category":"code","route":"code"},{"extension":"cmd","mimeType":"text/x-batch","category":"code","route":"code"},{"extension":"json","mimeType":"application/json","category":"code","route":"code"},{"extension":"xml","mimeType":"application/xml","category":"code","route":"code"},{"extension":"yaml","mimeType":"text/x-yaml","category":"code","route":"code"},{"extension":"yml","mimeType":"text/x-yaml","category":"code","route":"code"},{"extension":"ini","mimeType":"text/x-ini","category":"code","route":"code"},{"extension":"conf","mimeType":"text/plain","category":"code","route":"plain_text"},{"extension":"config","mimeType":"text/plain","category":"code","route":"plain_text"},{"extension":"sql","mimeType":"text/x-sql","category":"code","route":"code"},{"extension":"graphql","mimeType":"application/graphql","category":"code","route":"code"},{"extension":"gql","mimeType":"application/graphql","category":"code","route":"code"},{"extension":"csv","mimeType":"text/csv","category":"data","route":"csv"},{"extension":"tsv","mimeType":"text/tab-separated-values","category":"data","route":"csv"},{"extension":"parquet","mimeType":"application/octet-stream","category":"data","route":null},{"extension":"arrow","mimeType":"application/octet-stream","category":"data","route":null},{"extension":"jpg","mimeType":"image/jpeg","category":"image","route":null},{"extension":"jpeg","mimeType":"image/jpeg","category":"image","route":null},{"extension":"png","mimeType":"image/png","category":"image","route":null},{"extension":"gif","mimeType":"image/gif","category":"image","route":null},{"extension":"bmp","mimeType":"image/bmp","category":"image","route":null},{"extension":"svg","mimeType":"image/svg+xml","category":"image","route":null},{"extension":"webp","mimeType":"image/webp","category":"image","route":null},{"extension":"ico","mimeType":"image/x-icon","category":"image","route":null},{"extension":"tiff","mimeType":"image/tiff","category":"image","route":null},{"extension":"tif","mimeType":"image/tiff","category":"image","route":null},{"extension":"heic","mimeType":"image/heic","category":"image","route":null},{"extension":"heif","mimeType":"image/heif","category":"image","route":null},{"extension":"mp4","mimeType":"video/mp4","category":"video","route":null},{"extension":"mov","mimeType":"video/quicktime","category":"video","route":null},{"extension":"avi","mimeType":"video/x-msvideo","category":"video","route":null},{"extension":"mkv","mimeType":"video/x-matroska","category":"video","route":null},{"extension":"webm","mimeType":"video/webm","category":"video","route":null},{"extension":"flv","mimeType":"video/x-flv","category":"video","route":null},{"extension":"wmv","mimeType":"video/x-ms-wmv","category":"video","route":null},{"extension":"m4v","mimeType":"video/x-m4v","category":"video","route":null},{"extension":"mp3","mimeType":"audio/mpeg","category":"audio","route":"audio"},{"extension":"wav","mimeType":"audio/wav","category":"audio","route":"audio"},{"extension":"ogg","mimeType":"audio/ogg","category":"audio","route":"audio"},{"extension":"flac","mimeType":"audio/flac","category":"audio","route":"audio"},{"extension":"aac","mimeType":"audio/aac","category":"audio","route":"audio"},{"extension":"m4a","mimeType":"audio/mp4","category":"audio","route":"audio"},{"extension":"wma","mimeType":"audio/x-ms-wma","category":"audio","route":"audio"},{"extension":"zip","mimeType":"application/zip","category":"archive","route":null},{"extension":"tar","mimeType":"application/x-tar","category":"archive","route":null},{"extension":"gz","mimeType":"application/gzip","category":"archive","route":null},{"extension":"tgz","mimeType":"application/gzip","category":"archive","route":null},{"extension":"bz2","mimeType":"application/x-bzip2","category":"archive","route":null},{"extension":"7z","mimeType":"application/x-7z-compressed","category":"archive","route":null},{"extension":"rar","mimeType":"application/vnd.rar","category":"archive","route":null},{"extension":"xz","mimeType":"application/x-xz","category":"archive","route":null},{"extension":"exe","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"dll","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"dylib","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"so","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"bin","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"msi","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"app","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"apk","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"deb","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"rpm","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"pkg","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"dmg","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"iso","mimeType":"application/octet-stream","category":"binary","route":null}] as const;
+export const MAX_DEEP_DIVE_FOCUS_CHARS = 500 as const;
+export const MAX_LEARNER_RESPONSE_CHARS = 12000 as const;
 
 /** user-defined types **/
 
@@ -6446,6 +6467,23 @@ export type CoursePlanEntryDto = { topics: PlannedLesson; entryRevision: number;
 export type CoursePlanEntryRefDto = { lessonId: string; expectedEntryRevision: number }
 export type CoursePlanStateDto = "none" | "planning" | "planned" | "failed"
 export type CoursePlanViewDto = { programId: string; outlineRevision: number; state: CoursePlanStateDto; error: string | null; entries: CoursePlanEntryDto[] }
+/**
+ * A view of the course that a tutor turn can change.
+ */
+export type CourseTurnEffect =
+/**
+ * The course's Notebook: a lesson's note takes the learner's summary.
+ */
+"notebook" |
+/**
+ * The course's recall cards, and the study decks they are kept in: a card
+ * is added, or reviewed.
+ */
+"recall_cards" |
+/**
+ * What is due for practice now: a card is due at once, or is rescheduled.
+ */
+"practice_due"
 export type CreateBackupRequestDto = { backupPath: string | null }
 export type CreateBackupResultDto = { backupPath: string; size: number; createdAt: string }
 export type CreateConversationJournalRequestDto = { name: string; description: string | null; icon: string | null; accentColor: string | null; spacePrompt: string | null; toolPreferencesJson: string | null }
@@ -6486,11 +6524,21 @@ export type CreateLearningSourceSelectorRequestDto = { operationId: string; sele
 export type CreateLearningTangentRequestDto = { programId: string; moduleId: string; lessonId: string; sectionIndex?: number | null; sectionTitle?: string | null; selectedText: string }
 export type CreatePassageReferenceRequestDto = { documentId: string; chunkId: string | null; filePath: string; fileName: string; locator: string | null; text: string; title: string | null; note: string | null }
 export type CreateTangentRequestDto = { conversationId: string; messageId: string; selectedText: string }
+/**
+ * A tutor chat to make: the course it teaches from, the lesson it is opened
+ * from when it is, and its title.
+ */
+export type CreateTutorChatRequestDto = { programId: string;
+/**
+ * The lesson the chat is opened from, when it is.
+ */
+lessonId: string | null; title: string }
 export type CreateWorkspaceNoteRequestDto = { title: string | null;
 /**
  * The journal this page belongs to. Omitted for an unfiled page.
  */
 journalId: string | null }
+export type CritiqueLessonResponseRequestDto = { programId: string; lessonId: string; response: LessonResponseDto }
 export type CustomCollectionDto = { id: string; name: string; kind: CustomCollectionKind; parentId: string | null; documentIds: string[]; createdAt: string; updatedAt: string }
 export type CustomCollectionKind = "manual" | "snapshot"
 /**
@@ -6555,6 +6603,8 @@ export type DecidedBy =
  * The source passage of an explanation, checked against what the learner wrote.
  */
 "source"
+export type DeepenLearningSectionRequestDto = { programId: string; lessonId: string; sectionIndex: number; focus: string | null }
+export type DeepenLearningSectionResultDto = { lessonId: string; sectionIndex: number; deepDive: LearningDeepDiveDto }
 /**
  * Response from deleting a batch job.
  */
@@ -7603,7 +7653,7 @@ export type GenerateLearningCardDraftsRequestDto = { programId: string; lessonId
 export type GenerateLearningPracticalActivityRequestDto = { operationId: string; activityId: string; programId: string; lessonId: string; expectedProgramRevision: number; kind: LearningPracticalActivityKind; learnerBrief: string; practiceMode: LearningPracticeMode; allowedAids: string[]; runtimeProfileId: string | null; builtinRuntime?: LearningBuiltinRuntime | null; interviewTarget?: LearningInterviewTargetDto | null }
 export type GenerateLearningProgramRequestDto = { goal: string; priorKnowledge: string; minutesPerSession: number; documentIds: string[]; sourceUrls: string[];
 /**
- * Omitted by older clients; their existing 2–6 module contract remains valid.
+ * Omitted by older clients; see [`LearningCourseDepth`] for what that means.
  */
 courseDepth?: LearningCourseDepth | null }
 export type GenerateStudyDeckRequestDto = { title: string; documentIds: string[]; focus: string; studyGoal?: string; count: number }
@@ -8534,6 +8584,14 @@ export type LearningClaimTrustDto = {
  */
 profile: LearningClaimProfileDto | null; supports: LearningSourceTrustEntryDto[]; bar: LearningKindBarDto | null }
 export type LearningContainerEngine = "docker" | "podman"
+/**
+ * How far a course goes into its subject: a focused course stays on the
+ * learner's goal, a course builds from the core ideas into practice, and a
+ * deep dive goes into what the ideas rest on. A course without a depth is one
+ * saved before courses kept their depth, or requested by a client that omits
+ * it. `DepthPolicy` is the one place that says what a depth, or no depth,
+ * implies for planning and teaching a course.
+ */
 export type LearningCourseDepth = "focused" | "course" | "deep_dive"
 /**
  * One rubric criterion's checked reason.
@@ -8575,6 +8633,11 @@ export type LearningCurriculumModule = { id: string; title: string; purpose: str
 export type LearningCurriculumOperation = { kind: "add_lesson"; module_id: string; after_lesson_id: string | null; lesson: LearningCurriculumLesson } | { kind: "move_lesson"; lesson_id: string; target_module_id: string; after_lesson_id: string | null } | { kind: "skip_lesson"; lesson_id: string } | { kind: "replace_lesson"; lesson_id: string; replacement: LearningCurriculumLesson } | { kind: "challenge_prerequisite"; lesson_id: string }
 export type LearningCurriculumRevision = { id: string; programId: string; revisionNumber: number; parentRevisionId: string | null; reason: string; modules: LearningCurriculumModule[]; createdAt: number }
 export type LearningCurriculumRevisionActionRequestDto = { operationId: string; programId: string; revisionId: string; expectedRevision: number }
+/**
+ * A learner-requested deep dive into one lesson section, with
+ * the ids of the course sources it cites.
+ */
+export type LearningDeepDiveDto = { content: string; sourceIds: string[] }
 export type LearningDiagnosticAttemptDto = { id: string; programId: string; status: LearningDiagnosticStatus; revision?: number; prompts: LearningDiagnosticPromptDto[]; responses: LearningDiagnosticResponseDto[]; sourceCoverageGaps: LearningDiagnosticCoverageGapDto[]; interpretation: string; findings?: LearningDiagnosticFindingDto[]; createdAt: number; submittedAt: number | null }
 export type LearningDiagnosticCoverageGapDto = { outcomeId: string; outcomeTitle: string; sourceVersionIds: string[] }
 export type LearningDiagnosticFindingDto = { promptId: string; outcomeId: string; signal: LearningDiagnosticSignal; feedback: string; evidenceQuote: string | null }
@@ -8772,7 +8835,16 @@ disputes: number;
  */
 publishable: boolean; audit: LearningLessonAuditDto | null }
 export type LearningLessonAuditState = "running" | "completed" | "stopped"
-export type LearningLessonDto = { id: string; title: string; objective: string; estimatedMinutes: number; preparation: LearningPreparation; blocks: LearningBlockDto[]; completed: boolean }
+export type LearningLessonDto = { id: string; title: string; objective: string; estimatedMinutes: number; preparation: LearningPreparation; blocks: LearningBlockDto[];
+/**
+ * The sections that can take a deep dive now. The backend decides which;
+ * a reader of the lesson does not repeat the rule.
+ */
+deepenable: number[];
+/**
+ * The deep dives saved for the lesson's sections that are still as they were written from.
+ */
+deepDives: LearningSectionDeepDiveDto[]; completed: boolean }
 export type LearningLessonEvidenceDto = { policy: string; checkedAt: number; checkerModel: string; retrievalMode: string; embeddingModel: string | null; contentSha256: string; claimCount: number;
 /**
  * Of `claim_count`, the claims the user confirmed without a supporting
@@ -9013,7 +9085,12 @@ export type LearningPlanDto = { programId: string;
 /**
  * Concurrency token for program mutations; independent of curriculum revision numbers.
  */
-programRevision: number; acceptedRevision: LearningCurriculumRevision | null; draftRevision: LearningCurriculumRevision | null; previewChanges: LearningCurriculumChange[]; requiredLessonCountBefore: number; requiredLessonCountAfter: number; resumeLessonId: string | null; jobs: LearningGenerationJob[]; latestDiagnostic: LearningDiagnosticAttemptDto | null }
+programRevision: number; acceptedRevision: LearningCurriculumRevision | null; draftRevision: LearningCurriculumRevision | null;
+/**
+ * The lessons of the accepted revision the plan can no longer change: the
+ * learner has completed them, or begun their practice or assessment.
+ */
+protectedLessonIds: string[]; previewChanges: LearningCurriculumChange[]; requiredLessonCountBefore: number; requiredLessonCountAfter: number; resumeLessonId: string | null; jobs: LearningGenerationJob[]; latestDiagnostic: LearningDiagnosticAttemptDto | null }
 export type LearningPortabilityWorkspaceDto = { programId: string; exports: LearningPackExportDto[]; importPreviews: LearningPackImportPreviewDto[]; imports: LearningPackImportResultDto[]; sourceWorkspace: LearningSourceWorkspaceDto; exportNotice: LearningPackExportNoticeDto }
 export type LearningPracticalActivityDto = { id: string; programId: string; lessonId: string; predecessorId: string | null; kind: LearningPracticalActivityKind; title: string; brief: string; status: LearningPracticalActivityStatus; practiceMode: LearningPracticeMode; allowedAids: string[]; outcomeIds: string[]; sourceVersionIds: string[]; rubric: LearningRubricCriterion[]; runtimeKind: LearningPracticalRuntimeKind; builtinRuntime?: LearningBuiltinRuntime | null; runtimeProfileId: string | null; runtimeEngine: LearningContainerEngine | null; runtimeImageId: string | null; runtimeCommand: string[] | null; runtimeLimits: LearningLabLimits | null; runtimeAvailable: boolean; runtimeUnavailableReason: string | null; generatorModel: string; files: LearningPracticalFileDto[]; interviewPlan?: LearningInterviewPlanDto | null; revision: number; createdAt: number; updatedAt: number }
 export type LearningPracticalActivityKind = "code_lab" | "exercise" | "debugging" | "code_review" | "incident" | "system_design" | "project" | "interview" | "conversation" | "writing_revision" | "custom"
@@ -9053,7 +9130,11 @@ export type LearningPracticeTaskKind = "independent" | "guided"
 export type LearningPracticeTutorTurnDto = { id: string; prompt: string; response: string; requestKind: LearningTutorRequestKind; hintLevel: LearningPracticeHintLevel | null; citations: LearningPracticeCitationDto[]; proposalIds: string[]; modelName: string; createdAt: number }
 export type LearningPracticeWorkspaceDto = { programId: string; sessions: LearningPracticeSessionSummaryDto[] }
 export type LearningPreparation = "outline" | "ready"
-export type LearningProgramDto = { outlineReview?: LearningOutlineReviewDto | null; summary: LearningProgramSummaryDto; priorKnowledge: string; minutesPerSession: number; modelName: string; modules: LearningModuleDto[]; sources: LearningSourceDto[] }
+export type LearningProgramDto = { outlineReview?: LearningOutlineReviewDto | null; summary: LearningProgramSummaryDto; priorKnowledge: string; minutesPerSession: number;
+/**
+ * See [`LearningCourseDepth`] for what a course without a depth means.
+ */
+courseDepth: LearningCourseDepth | null; modelName: string; modules: LearningModuleDto[]; sources: LearningSourceDto[] }
 export type LearningProgramStatus = "draft" | "active"
 export type LearningProgramSummaryDto = { id: string; title: string; goal: string; status: LearningProgramStatus; revision: number; moduleCount: number; lessonCount: number; completedLessons: number; currentLessonId: string | null; createdAt: number }
 export type LearningProjectMilestoneDto = { title: string; brief: string; deliverables: string[]; successCriteria: string[] }
@@ -9157,6 +9238,10 @@ command: string[]; limits: LearningLabLimits;
 entrypointContract: string }
 export type LearningRuntimePresetId = "csharp" | "rust" | "node" | "python"
 export type LearningRuntimeProfileDto = { id: string; name: string; engine: LearningContainerEngine; imageId: string; command: string[]; limits: LearningLabLimits; enabled: boolean; revision: number; createdAt: number; updatedAt: number }
+/**
+ * A deep dive saved for one section of a lesson.
+ */
+export type LearningSectionDeepDiveDto = { sectionIndex: number; deepDive: LearningDeepDiveDto }
 /**
  * One lesson block's body as the frontend draws it: text between citation
  * chips.
@@ -9559,6 +9644,20 @@ sections: ReviewSectionDto[];
  * publishes with these waiting for the user.
  */
 teachingFindings: TeachingFindingDto[] }
+export type LessonCritiqueVerdict = "solid" | "partial" | "misconception"
+export type LessonResponseCritiqueDto = { verdict: LessonCritiqueVerdict; summary: string; strengths: string[]; gaps: string[]; followUpQuestion: string | null }
+/**
+ * What a learner wrote, and which part of the lesson it answers.
+ */
+export type LessonResponseDto =
+/**
+ * The learner's answer to the check at `section_index`.
+ */
+{ kind: "check"; sectionIndex: number; learnerResponse: string } |
+/**
+ * The learner's explanation of the lesson from memory.
+ */
+{ kind: "from_memory"; learnerResponse: string }
 export type LessonReviewStateDto = "verifying" | "needs_review" | "stopped" | "ready"
 /**
  * A line range a reference names inside what it points at.
@@ -11220,11 +11319,6 @@ export type SetArchivePassphraseRequestDto = {
  * `None` removes the passphrase slot; the recovery code always remains.
  */
 passphrase?: string | null }
-export type SetConversationCourseRequestDto = { conversationId: string; programId: string;
-/**
- * The lesson the chat was opened from, when it was.
- */
-lessonId: string | null }
 export type SetConversationStateRequestDto = { conversationId: string; value: boolean }
 /**
  * Pins or unpins an entry in one journal; the conversation's own pin in the
@@ -12845,8 +12939,11 @@ export type CommandArgs = {
 	create_learning_tangent: { request: CreateLearningTangentRequestDto };
 	create_mention: { name: string; mentionType: string; metadata?: string | null };
 	create_passage_reference: { request: CreatePassageReferenceRequestDto };
+	create_tutor_chat: { request: CreateTutorChatRequestDto };
 	create_workspace_note: { request: CreateWorkspaceNoteRequestDto };
+	critique_lesson_response: { request: CritiqueLessonResponseRequestDto };
 	decide_learning_recall_duplicate: { request: DecideLearningRecallDuplicateRequestDto };
+	deepen_learning_section: { request: DeepenLearningSectionRequestDto };
 	delete_batch_job: { jobId: string };
 	delete_conversation: { request: DeleteConversationRequestDto };
 	delete_conversation_message: { request: DeleteConversationMessageRequestDto };
@@ -13179,7 +13276,6 @@ export type CommandArgs = {
 	set_cloud_api_key: { provider: string; key: string };
 	set_conversation_archived: { request: SetConversationStateRequestDto };
 	set_conversation_bookmarked: { request: SetConversationStateRequestDto };
-	set_conversation_course: { request: SetConversationCourseRequestDto };
 	set_conversation_explorer_root: { conversationId: string; root?: string | null };
 	set_conversation_model_choice: { conversationId: string; choice: ChatModelChoice };
 	set_conversation_pinned: { request: SetConversationStateRequestDto };
@@ -13325,8 +13421,11 @@ export type CommandResults = {
 	create_learning_tangent: LearningTangentDto;
 	create_mention: MentionDto;
 	create_passage_reference: PassageReferenceDto;
+	create_tutor_chat: ConversationDto;
 	create_workspace_note: WorkspaceNoteDto;
+	critique_lesson_response: LessonResponseCritiqueDto;
 	decide_learning_recall_duplicate: LearningRecallWorkspaceDto;
+	deepen_learning_section: DeepenLearningSectionResultDto;
 	delete_batch_job: DeleteBatchJobResponseDto;
 	delete_conversation: DeleteConversationResponseDto;
 	delete_conversation_message: RenameConversationResponseDto;
@@ -13659,7 +13758,6 @@ export type CommandResults = {
 	set_cloud_api_key: null;
 	set_conversation_archived: RenameConversationResponseDto;
 	set_conversation_bookmarked: RenameConversationResponseDto;
-	set_conversation_course: null;
 	set_conversation_explorer_root: null;
 	set_conversation_model_choice: ConversationDto;
 	set_conversation_pinned: RenameConversationResponseDto;

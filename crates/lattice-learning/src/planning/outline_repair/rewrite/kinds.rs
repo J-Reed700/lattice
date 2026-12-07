@@ -320,7 +320,6 @@ pub(super) struct Asked {
     pub minutes_per_session: Told<i64>,
     pub index: Internal<usize>,
     pub depth: Internal<Option<LearningCourseDepth>>,
-    pub most_lessons: Told<usize>,
     pub module: Module,
     pub sequence: Vec<Entry>,
     pub findings: Vec<Finding>,
@@ -365,7 +364,6 @@ impl Asked {
             minutes_per_session: Told(request.minutes_per_session),
             index: Internal::of(index),
             depth: Internal::of(request.course_depth),
-            most_lessons: Told(LearningCourseDepth::bounds(request.course_depth).3),
             module,
             sequence: modules
                 .iter()

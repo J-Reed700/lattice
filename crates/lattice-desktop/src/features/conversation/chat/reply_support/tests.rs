@@ -303,7 +303,7 @@ fn explorer_file_references_keep_empty_support_while_source_chips_carry_support(
     let sources = [chunk_source(RUNBOOK, 1)];
     let names = Arc::new(TurnNames::unstored());
     let mut named = sources.clone();
-    name_sources(&names, &mut named);
+    name_sources(&names, &mut named).unwrap();
     let file_names = FileNames::new(Arc::clone(&names));
     file_names.name("src/main.rs").unwrap();
     let reply_markers = markers(None).of_lines::<FolderFile>(Place::Inline);

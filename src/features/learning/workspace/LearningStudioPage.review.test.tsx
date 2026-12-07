@@ -47,7 +47,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({ ...(await importOriginal<typeo
 
 const PAGE_WAIT = { timeout: 5000 };
 const STATEMENT = 'Water boils at 100 °C on Everest.';
-const lesson = { id: 'lesson-1', title: 'Start with the idea', objective: 'Explain boiling', estimatedMinutes: 20, preparation: 'ready', completed: false,
+const lesson = { id: 'lesson-1', title: 'Start with the idea', objective: 'Explain boiling', estimatedMinutes: 20, preparation: 'ready', deepenable: [], deepDives: [], completed: false,
   blocks: [{ kind: 'explanation', title: 'The idea', body: 'A source-backed explanation.', sourceIds: [] }] } as unknown as LearningLessonDto;
 const modules: LearningModuleDto[] = [{ id: 'module-1', title: 'Foundations', summary: 'A first step.', outcomes: ['Describe it'], lessons: [lesson] }];
 const course = {

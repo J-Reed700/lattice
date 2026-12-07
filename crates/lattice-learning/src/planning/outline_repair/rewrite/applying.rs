@@ -1,6 +1,7 @@
 //! The one place a rewrite is applied to the saved module and checked.
 use super::kinds::{Asked, Citation, Lesson, Module, NewLesson, Place, Revision, Row};
-use crate::generation::{module_rules, GeneratedModule, Titles};
+use crate::generation::{module_checks, module_rules, GeneratedModule, Titles};
+use crate::planning::course_depth::DepthPolicy;
 use lattice_core::application::services::model_contract::ask::Refusal;
 use lattice_core::application::services::model_contract::edit::{
     consistent, Anchor, Change, Edited, Laid,
@@ -345,8 +346,18 @@ pub(super) fn applied(asked: &Asked, revision: &Revision) -> Result<Applied, Ref
         Ok(())
     };
     record(&mut titles, false)?;
-    module_rules(index + 1, &rewritten, *asked.depth.value(), &mut titles)
-        .map_err(|error| Refusal(refusal(&error)))?;
+    // A rewrite that adds no lesson leaves the module with the lessons it was
+    // saved with, which may be more or fewer than the course asks of a module,
+    // so only the module's own rules hold it. A rewrite that adds lessons is
+    // also held to the course's lesson count.
+    let number = index + 1;
+    let checked = if revision.new_lessons.is_empty() {
+        module_checks(number, &rewritten, &mut titles)
+    } else {
+        let policy = DepthPolicy::of(*asked.depth.value());
+        module_rules(number, &rewritten, policy, &mut titles)
+    };
+    checked.map_err(|error| Refusal(refusal(&error)))?;
     record(&mut titles, true)?;
     Ok(Applied {
         module: rewritten,

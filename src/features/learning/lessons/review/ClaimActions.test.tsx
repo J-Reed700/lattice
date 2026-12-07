@@ -132,6 +132,15 @@ describe('ClaimActions', () => {
     expect(onAct).toHaveBeenCalledWith({ action: 'research_with_hint', hint: 'monarch tagging study' }, 'research_with_hint');
   });
 
+  it('sends no second action on Enter in the hint field while one is being saved', async () => {
+    const { onAct } = setup(unsupportedItem(1), 'hint', { busy: true });
+    expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled();
+
+    await userEvent.type(screen.getByLabelText('What to search for'), 'monarch tagging study{Enter}');
+
+    expect(onAct).not.toHaveBeenCalled();
+  });
+
   it('opens the More menu with the actions the claim offers', async () => {
     setup();
     const more = screen.getByRole('button', { name: /More/ });
@@ -142,6 +151,33 @@ describe('ClaimActions', () => {
     expect(within(menu).queryByRole('menuitem', { name: 'Withdraw acceptance' })).not.toBeInTheDocument();
     // The user is never asked to accept a statement as common knowledge.
     expect(within(menu).queryByRole('menuitem', { name: 'General knowledge' })).not.toBeInTheDocument();
+  });
+
+  it('opens the More menu from the keyboard, walks it, chooses with Enter, and returns focus on Escape', async () => {
+    const user = userEvent.setup();
+    const confirmed = claimItem({ ...unsupportedItem(1), state: { state: 'confirmed', at: 3 }, availableActions: ['unconfirm', 'edit', 'research_with_hint'] });
+    const { onAct } = setup(confirmed);
+    const more = screen.getByRole('button', { name: /More/ });
+
+    more.focus();
+    await user.keyboard('{Enter}');
+    const items = within(screen.getByRole('menu', { name: 'More actions' })).getAllByRole('menuitem');
+    expect(items.map((item) => item.textContent)).toEqual(['Search with a hint', 'Withdraw acceptance', 'History (0)']);
+    expect(items[0]).toHaveFocus();
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    expect(items[2]).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(items[0]).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(items[2]).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(more).toHaveFocus();
+
+    await user.keyboard('{Enter}{ArrowDown}{Enter}');
+    expect(onAct).toHaveBeenCalledWith({ action: 'unconfirm' }, 'unconfirm');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
   it('closes the menu again from the More button', async () => {

@@ -47,8 +47,9 @@ pub(super) async fn read(
     .bind(lesson_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let report = raw.map(|raw| serde_json::from_str::<LessonVerificationReport>(&raw)
-        .map_err(|_| AppError::InvalidState("Saved lesson evidence is unavailable: the verification report is invalid or uses an unsupported format.".into())))
+    let report = raw
+        .as_deref()
+        .map(LessonVerificationReport::from_saved)
         .transpose()?;
     let versions = if report.is_some() {
         sqlx::query_as::<_, SavedEvidenceVersion>(

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useConversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { ProgramBuilder } from '@/features/learning/curriculum/ProgramBuilder';
+import { COURSE_DEPTHS } from '@/lib/bindings';
 
 
 const api = vi.hoisted(() => ({ spaces: vi.fn(), documents: vi.fn() }));
@@ -125,5 +126,32 @@ describe('course creation', () => {
     fireEvent.change(box, { target: { value: urls.join('\n') } });
     expect(box).toHaveAttribute('wrap', 'off');
     expect(Number(box.getAttribute('rows'))).toBeGreaterThan(urls.length);
+  });
+});
+
+describe('course depth', () => {
+  const radioFor = (depth: string): HTMLElement => {
+    const radio = screen.getAllByRole('radio').find((item) => item.getAttribute('value') === depth);
+    if (!radio) throw new Error(`No option for the ${depth} depth`);
+    return radio;
+  };
+
+  it('offers each depth the backend sizes, with the module counts it gives', () => {
+    show();
+    expect(screen.getAllByRole('radio')).toHaveLength(COURSE_DEPTHS.length);
+    for (const { depth, modules } of COURSE_DEPTHS) {
+      expect(radioFor(depth).closest('label')).toHaveTextContent(`${modules.min}–${modules.max} modules`);
+    }
+  });
+
+  it('shows the module and lesson counts of the chosen depth beside the plan', async () => {
+    const user = userEvent.setup();
+    show();
+    for (const { depth, modules, lessons } of COURSE_DEPTHS) {
+      await user.click(radioFor(depth));
+      expect(screen.getByText('Your course at a glance').closest('aside')).toHaveTextContent(
+        `${modules.min}–${modules.max} modules · ${lessons.min}–${lessons.max} lessons`,
+      );
+    }
   });
 });

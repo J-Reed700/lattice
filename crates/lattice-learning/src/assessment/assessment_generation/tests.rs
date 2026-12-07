@@ -187,6 +187,120 @@ async fn instructions_the_window_cannot_hold_by_exact_count_name_the_window() {
     assert_eq!(llm.refusals.load(Ordering::SeqCst), 0);
 }
 
+/// What only a passage of the reaction notes holds.
+const PASSAGE_MARK: &str = "reaches equilibrium when ΔG° falls to zero";
+
+/// A backend that counts exactly a prompt holding a passage of the reaction
+/// notes at ten times the estimate, and every other prompt as the estimate.
+struct Dense {
+    requests: Mutex<Vec<Value>>,
+}
+
+#[async_trait::async_trait]
+impl LLMPort for Dense {
+    async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
+        let (_, user) = crate::lessons::structured_call::task_messages(request);
+        if let Ok(mut requests) = self.requests.lock() {
+            requests.push(serde_json::from_str(user)?);
+        }
+        Ok(CompletionResponse::from_text("{\"items\":[]}"))
+    }
+    fn model_name(&self) -> &str {
+        "dense"
+    }
+    fn max_context_tokens(&self) -> usize {
+        WINDOW
+    }
+    fn count_tokens(&self, text: &str) -> usize {
+        text.chars().count() / 4
+    }
+    async fn count_tokens_exact(&self, text: &str) -> Result<usize> {
+        let estimate = self.count_tokens(text);
+        Ok(if text.contains(PASSAGE_MARK) {
+            estimate * 10
+        } else {
+            estimate
+        })
+    }
+    fn counts_tokens_exactly(&self) -> bool {
+        true
+    }
+    async fn is_ready(&self) -> Result<bool> {
+        Ok(true)
+    }
+    fn enforces(
+        &self,
+        _schema: &lattice_core::application::services::model_contract::shape::Schema,
+    ) -> bool {
+        false
+    }
+}
+
+#[tokio::test]
+async fn a_passage_that_fits_by_the_estimate_and_not_by_the_count_is_never_asked_without(
+) -> Result<()> {
+    let need = need("Explain iron oxide reduction.".into(), 1);
+    let documents = documents(&need);
+    let collection = ReferenceCollection::lexical(&documents)?;
+    let batch = Batch {
+        need: &need,
+        companies: &[],
+        count: 1,
+        notes: vec![],
+        repair: None,
+    };
+    let llm = Dense {
+        requests: Mutex::new(Vec::new()),
+    };
+
+    let error = batch.send(&llm, &collection).await.err();
+
+    assert!(
+        matches!(error, Some(AppError::WindowTooSmall(_))),
+        "{error:?}"
+    );
+    assert!(llm
+        .requests
+        .lock()
+        .is_ok_and(|requests| requests.is_empty()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rewrite_whose_passage_fits_by_the_estimate_and_not_by_the_count_is_never_asked_without(
+) -> Result<()> {
+    let need = need("Explain iron oxide reduction.".into(), 1);
+    let documents = documents(&need);
+    let collection = ReferenceCollection::lexical(&documents)?;
+    let batch = Batch {
+        need: &need,
+        companies: &[],
+        count: 1,
+        notes: vec![],
+        repair: Some(Repair {
+            question: "Which condition holds at equilibrium?".into(),
+            options: vec!["It never holds".into()],
+            findings: vec!["The question depends on a value it never gives.".into()],
+            difficulty: 3,
+        }),
+    };
+    let llm = Dense {
+        requests: Mutex::new(Vec::new()),
+    };
+
+    let error = batch.send(&llm, &collection).await.err();
+
+    assert!(
+        matches!(error, Some(AppError::WindowTooSmall(_))),
+        "{error:?}"
+    );
+    assert!(llm
+        .requests
+        .lock()
+        .is_ok_and(|requests| requests.is_empty()));
+    Ok(())
+}
+
 /// Every reply cut off at the output limit.
 struct CutOff;
 

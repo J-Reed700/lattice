@@ -5,9 +5,11 @@
 //! stopped under a handle; a later call passes that handle back. Ids, offsets,
 //! pages and positions never reach the model, so it never has to write one.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::application::contracts::tools::ToolDefinition;
+use crate::application::ports::ToolDefinition as OfferedTool;
 use crate::application::services::model_contract::kept::TurnNames;
 use crate::application::services::model_contract::reply::Reference;
 use crate::application::services::model_contract::shown::{Drawn, Kind};
@@ -16,8 +18,13 @@ use crate::shared::error::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod source_result;
+#[cfg(any(test, feature = "test-support"))]
+mod test_support;
 #[cfg(test)]
 mod tests;
+
+pub use source_result::{SourceBody, SourceResult};
 
 /// The tool that carries on from where a result stopped.
 pub const READ_MORE: &str = "read_more";
@@ -200,25 +207,24 @@ pub struct ToolHandles {
     names: Arc<TurnNames>,
     conversation: Option<String>,
     request: Option<String>,
-}
-
-impl Default for ToolHandles {
-    fn default() -> Self {
-        Self::new()
-    }
+    /// The parameters each tool offered to the model lets it write, from the
+    /// tool's schema: anything else a call carries is the app's to decide.
+    offered: HashMap<String, HashSet<String>>,
 }
 
 impl ToolHandles {
-    pub fn new() -> Self {
-        Self::in_turn(Arc::new(TurnNames::unstored()))
-    }
-
-    /// The handles of a turn whose names are `names`.
-    pub fn in_turn(names: Arc<TurnNames>) -> Self {
+    /// The handles of a turn whose names are `names` and that offers the model
+    /// `tools`: a call keeps only the arguments its tool's schema lists, and a
+    /// call to a tool that was not offered keeps none.
+    pub fn in_turn(names: Arc<TurnNames>, tools: &[OfferedTool]) -> Self {
         Self {
             names,
             conversation: None,
             request: None,
+            offered: tools
+                .iter()
+                .map(|tool| (tool.name.clone(), schema_parameters(&tool.parameters)))
+                .collect(),
         }
     }
 
@@ -239,41 +245,42 @@ impl ToolHandles {
         self.conversation.as_deref() == Some(conversation_id)
     }
 
-    fn name<K: Kind>(&self, thing: K) -> Option<String> {
-        let things = [thing];
-        self.names.with(|scope| {
-            let shown = scope.request().show(&things).ok()?;
-            shown.handles().first().map(|handle| handle.bracketed())
-        })
+    /// The bracketed name `thing` is shown under. A thing the turn cannot name
+    /// is a broken invariant of the turn's names, never a thing shown without one.
+    fn name<K: Kind>(&self, thing: K) -> Result<String> {
+        Ok(self.names.name(thing)?.bracketed())
     }
 
     /// The bracketed name a document is shown under.
-    pub fn document(&self, id: &str) -> Option<String> {
+    pub fn document(&self, id: &str) -> Result<String> {
         self.name(Document(id.to_owned()))
     }
 
     /// The bracketed name a message is shown under.
-    pub fn message(&self, id: &str) -> Option<String> {
+    pub fn message(&self, id: &str) -> Result<String> {
         self.name(Message(id.to_owned()))
     }
 
     /// The bracketed name a picture of this request is shown under; `None` without a request.
-    pub fn picture(&self, markdown: &str) -> Option<String> {
-        let request = self.request.clone()?;
+    pub fn picture(&self, markdown: &str) -> Result<Option<String>> {
+        let Some(request) = self.request.clone() else {
+            return Ok(None);
+        };
         self.name(Picture(PictureRef {
             request,
             markdown: markdown.to_owned(),
         }))
+        .map(Some)
     }
 
     /// The bracketed name of the point a call's result stopped at.
-    pub fn more(&self, resume: Resume) -> Option<String> {
+    pub fn more(&self, resume: Resume) -> Result<String> {
         self.name(More(resume))
     }
 
     /// The call the model's arguments mean. A name the model wrote is resolved
-    /// here; what the app owns (ids, offsets, pages, positions) is set here
-    /// and never taken from the model.
+    /// here; an argument the tool's offered schema does not list (an id, an
+    /// offset, a page, a position) is the app's, and never taken from the model.
     pub fn read_call(
         &self,
         tool: &str,
@@ -283,7 +290,7 @@ impl ToolHandles {
             READ_MORE => self.resume(arguments),
             GET_DOCUMENT => {
                 let id = self.document_named(arguments)?;
-                let mut called = without_app_owned(tool, arguments);
+                let mut called = self.as_offered(tool, arguments);
                 if let Some(object) = called.as_object_mut() {
                     object.remove(DOCUMENT_PARAMETER);
                     object.insert("document_id".to_owned(), Value::String(id));
@@ -295,7 +302,7 @@ impl ToolHandles {
             }
             READ_CONVERSATION_HISTORY => {
                 let id = self.message_named(arguments)?;
-                let mut called = without_app_owned(tool, arguments);
+                let mut called = self.as_offered(tool, arguments);
                 if let Some(object) = called.as_object_mut() {
                     object.remove("message");
                     object.insert("message_ids".to_owned(), Value::from(vec![id]));
@@ -307,9 +314,20 @@ impl ToolHandles {
             }
             _ => Ok(Called {
                 tool: tool.to_owned(),
-                arguments: without_app_owned(tool, arguments),
+                arguments: self.as_offered(tool, arguments),
             }),
         }
+    }
+
+    /// `arguments` without what `tool`'s offered schema does not list. A tool
+    /// that was not offered lets the model write nothing.
+    fn as_offered(&self, tool: &str, arguments: &Value) -> Value {
+        let mut kept = arguments.clone();
+        let offered = self.offered.get(tool);
+        if let Some(object) = kept.as_object_mut() {
+            object.retain(|key, _| offered.is_some_and(|parameters| parameters.contains(key)));
+        }
+        kept
     }
 
     fn resume(&self, arguments: &Value) -> std::result::Result<Called, ArgumentError> {
@@ -351,35 +369,14 @@ impl ToolHandles {
     }
 }
 
-/// What the app decides for a tool call, so that a call never carries it from the model.
-const APP_OWNED: &[(&str, &[&str])] = &[
-    ("semantic_search", &["offset"]),
-    (GET_DOCUMENT, &["offset", "document_id"]),
-    ("list_documents", &["offset"]),
-    ("web_search", &["page", "offset"]),
-    ("fetch_url_content", &["offset"]),
-    ("find_sources", &["page"]),
-    ("follow_links", &["near_text"]),
-    ("read_course_source", &["offset"]),
-    ("search_conversation_history", &["offset"]),
-    (
-        READ_CONVERSATION_HISTORY,
-        &["message_ids", "from_sequence", "to_sequence", "start_byte"],
-    ),
-];
-
-fn without_app_owned(tool: &str, arguments: &Value) -> Value {
-    let mut cleaned = arguments.clone();
-    let owned = APP_OWNED
-        .iter()
-        .find(|(name, _)| *name == tool)
-        .map_or(&[][..], |(_, keys)| *keys);
-    if let Some(object) = cleaned.as_object_mut() {
-        for key in owned {
-            object.remove(*key);
-        }
-    }
-    cleaned
+/// The parameters `schema` lists for the model to write.
+fn schema_parameters(schema: &Value) -> HashSet<String> {
+    schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .map_or_else(HashSet::new, |properties| {
+            properties.keys().cloned().collect()
+        })
 }
 
 /// One call as its result is rendered: the call's own arguments and the turn's names.
@@ -402,20 +399,19 @@ impl<'a> CallView<'a> {
         self.handles
     }
 
-    /// The bracketed name of the call that carries on: this call with `changes` applied.
-    pub fn read_on(&self, changes: &[(&str, Value)]) -> String {
+    /// The bracketed name of the call that carries on: this call with `changes`
+    /// applied. Fails when the point it stops at cannot be named.
+    pub fn read_on(&self, changes: &[(&str, Value)]) -> Result<String> {
         let mut arguments = self.arguments.clone();
         if let Some(object) = arguments.as_object_mut() {
             for (key, value) in changes {
                 object.insert((*key).to_owned(), value.clone());
             }
         }
-        self.handles
-            .more(Resume {
-                tool: self.tool.to_owned(),
-                arguments,
-            })
-            .unwrap_or_default()
+        self.handles.more(Resume {
+            tool: self.tool.to_owned(),
+            arguments,
+        })
     }
 
     /// The line that tells the model how to read on, for a name from [`Self::read_on`].

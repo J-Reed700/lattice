@@ -1,38 +1,14 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useRef, type ReactNode } from 'react';
 
-import { CalendarClock, Eye, RotateCcw } from 'lucide-react';
+import { Eye } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
-import { checkCardContent, checkCardId } from '@/features/learning/lessons/active/checkReveal';
-import { useLessonDraft } from '@/features/learning/lessons/active/useLessonDraft';
-import { useLearningRecallV2, useReviewLearningRecallCard, useSaveLearningRecallCard } from '@/features/learning/portability/useLearningPortability';
+import { checkCardName } from '@/features/learning/lessons/active/checkReveal';
+import { CheckScheduling } from '@/features/learning/lessons/active/CheckScheduling';
+import { useLessonAnswerText } from '@/features/learning/lessons/active/LessonAnswer';
 import { MarkdownViewer } from '@/features/reading/components/viewers/MarkdownViewer';
-import type { LearningCheckDto, StudyRating } from '@/lib/bindings';
+import { MAX_LEARNER_RESPONSE_CHARS, type LearningCheckDto } from '@/lib/bindings';
 import { Editable } from '@/shared/edits/Editable';
-
-/**
- * How close the learner's own answer came decides the card's first review:
- * a miss comes back soonest. "Easy" is not offered on first sight.
- */
-const CLOSENESS: { rating: StudyRating; label: string }[] = [
-  { rating: 'again', label: 'Missed it' },
-  { rating: 'hard', label: 'Partly' },
-  { rating: 'good', label: 'Got it' },
-];
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DAY = 86_400_000;
-
-function newId() { return globalThis.crypto.randomUUID(); }
-
-/** When a scheduled card comes back, in words. */
-export function comesBack(dueAt: number, now = Date.now()): string {
-  const days = Math.round((dueAt - now) / DAY);
-  if (days <= 0) return 'later today';
-  if (days === 1) return 'tomorrow';
-  if (days < 14) return `in ${days} days`;
-  return `on ${new Date(dueAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
-}
 
 /**
  * A check (learning science lessons §3.3): the learner commits to an answer
@@ -40,9 +16,11 @@ export function comesBack(dueAt: number, now = Date.now()): string {
  * a guess, is what makes the explanation stick; the reveal names the
  * misconception behind each plausible wrong answer. Their rating of how
  * close they came schedules the case as a review card, so it comes back
- * later from memory (§3.5).
+ * later from memory (§3.5). The answer, and whether the reasoning is
+ * revealed, belong to the lesson answer the check is shown in; the
+ * scheduling belongs to the card the check names.
  */
-export function LessonCheck({ programId, lessonId, lessonTitle, section, sectionTitle, body, parts, sourceIds, active, questionView }: {
+export function LessonCheck({ programId, lessonId, lessonTitle, section, sectionTitle, body, parts, sourceIds, active, questionView, wrapReveal }: {
   programId: string;
   lessonId: string;
   lessonTitle: string;
@@ -58,58 +36,19 @@ export function LessonCheck({ programId, lessonId, lessonTitle, section, section
   active: boolean;
   /** The case, as the lesson renders prose (with tangent selection). */
   questionView: ReactNode;
+  /** Optional wrapper for the reveal prose (for example tangent selection). */
+  wrapReveal?: (viewer: ReactNode) => ReactNode;
 }) {
   const answerId = useId();
-  const draftKey = `${lessonId}.check.${section}`;
-  const [answer, setAnswer] = useLessonDraft(draftKey);
-  const [revealedFlag, setRevealedFlag] = useLessonDraft(`${draftKey}.revealed`);
-  const revealed = revealedFlag === '1';
-  const [cardId, setCardId] = useState<string>();
-  const recall = useLearningRecallV2(active ? programId : '');
-  const saveCard = useSaveLearningRecallCard(programId);
-  const reviewCard = useReviewLearningRecallCard(programId);
-  const [error, setError] = useState<string>();
-  const ids = useRef<{ operation: string; review: Partial<Record<StudyRating, string>> }>({ operation: newId(), review: {} });
+  const { text: answer, setText: setAnswer, compared: revealed, compare } = useLessonAnswerText();
   const revealRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    let current = true;
-    void checkCardId(lessonId, section, body).then((id) => { if (current) setCardId(id); });
-    return () => { current = false; };
-  }, [lessonId, section, body]);
-
-  const card = recall.data?.cards.find((candidate) => candidate.id === cardId);
-  const scheduled = card && card.scheduler.reviewCount > 0 ? card : undefined;
-  const pending = saveCard.isPending || reviewCard.isPending;
-
   const reveal = () => {
-    setRevealedFlag('1');
+    compare();
     requestAnimationFrame(() => revealRef.current?.focus());
   };
 
-  const rate = async (rating: StudyRating) => {
-    if (!cardId) return;
-    setError(undefined);
-    try {
-      if (!card) {
-        await saveCard.mutateAsync({
-          operationId: ids.current.operation,
-          programId,
-          cardId,
-          expectedContentRevision: null,
-          format: 'question_answer',
-          content: checkCardContent(parts),
-          sourceVersionIds: [...new Set(sourceIds.filter((id) => UUID.test(id)))],
-          changeReason: `From the check in “${lessonTitle}”`,
-        });
-      }
-      const reviewId = ids.current.review[rating] ?? newId();
-      ids.current.review[rating] = reviewId;
-      await reviewCard.mutateAsync({ reviewId, programId, cardId, expectedReviewCount: 0, rating, selectedOption: null });
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Your rating could not be saved.');
-    }
-  };
+  const revealView = <MarkdownViewer content={parts.reveal} sourceLines />;
 
   return (
     <div className="mt-4">
@@ -122,6 +61,7 @@ export function LessonCheck({ programId, lessonId, lessonTitle, section, section
           value={answer}
           onChange={(event) => setAnswer(event.target.value)}
           rows={4}
+          maxLength={MAX_LEARNER_RESPONSE_CHARS}
           placeholder="What happens, and why?"
           className="mt-3 block w-full min-w-0 rounded-md border border-border bg-surface px-3 py-2 text-sm leading-6 text-text-primary"
         />
@@ -146,32 +86,22 @@ export function LessonCheck({ programId, lessonId, lessonTitle, section, section
             sourceStart={body.length - parts.reveal.length}
             label={sectionTitle ? `answer of section ${section + 1}: ${sectionTitle}` : `answer of section ${section + 1}`}
           >
-            <div className="studio-lesson-prose"><MarkdownViewer content={parts.reveal} sourceLines /></div>
-          </Editable>
-          {active && (scheduled ? (
-            <p role="status" className="mt-4 flex items-center gap-2 text-xs text-text-secondary">
-              <CalendarClock size={14} className="text-accent" />
-              In your reviews: this case comes back {comesBack(scheduled.scheduler.dueAt)}.
-            </p>
-          ) : (
-            <div className="mt-5 rounded-lg border border-border bg-surface p-4">
-              <p className="text-sm font-medium text-text-primary">How close was your answer?</p>
-              <p className="mt-1 text-xs leading-5 text-text-secondary">Your answer decides when this case comes back for you to answer from memory: a miss returns soonest.</p>
-              <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="How close was your answer?">
-                {CLOSENESS.map(({ rating, label }) => (
-                  <Button key={rating} variant="outline" type="button" disabled={pending || !cardId || recall.isLoading} onClick={() => void rate(rating)} className="studio-button disabled:opacity-50">
-                    {label}
-                  </Button>
-                ))}
-              </div>
-              {pending && <p role="status" className="mt-2 text-xs text-text-muted">Scheduling…</p>}
-              {error && (
-                <p role="alert" className="mt-2 flex flex-wrap items-center gap-1 text-xs text-danger-fg">
-                  <RotateCcw size={12} /> {error} Choose again to retry; nothing is saved twice.
-                </p>
-              )}
+            <div className="studio-lesson-prose">
+              {wrapReveal ? wrapReveal(revealView) : revealView}
             </div>
-          ))}
+          </Editable>
+          {active && (
+            <CheckScheduling
+              key={checkCardName(lessonId, section, body)}
+              programId={programId}
+              lessonId={lessonId}
+              lessonTitle={lessonTitle}
+              section={section}
+              body={body}
+              parts={parts}
+              sourceIds={sourceIds}
+            />
+          )}
         </div>
       )}
     </div>

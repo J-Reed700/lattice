@@ -2,16 +2,16 @@
 //! its folder, any other chat nothing.
 use super::Container;
 use crate::features::conversation::chat::ports::ChatStorage;
-use crate::features::learning::tutor::{bind_conversation, SetConversationCourseRequestDto};
 use crate::infrastructure::persistence::database::{initialize_database, DatabaseConnection};
 use lattice_core::application::contracts::tools::FunctionCall;
+use lattice_core::shared::persistence::Database;
 use serde_json::json;
 use std::sync::Arc;
 
-#[tokio::test]
-async fn a_turn_gets_the_course_or_folder_its_chat_is_bound_to() -> anyhow::Result<()> {
-    let data = tempfile::tempdir()?;
-    let database = DatabaseConnection::new(data.path().join("app.db")).await?;
+/// A container over a migrated database, holding an accepted course, a plain
+/// chat, a tutor chat of the course and a folder's thread.
+async fn container_with_chats(data: &std::path::Path) -> anyhow::Result<(Container, Database)> {
+    let database = DatabaseConnection::new(data.join("app.db")).await?;
     initialize_database(database.database()).await?;
     let db = database.database().clone();
     let container = Container::new(
@@ -19,7 +19,7 @@ async fn a_turn_gets_the_course_or_folder_its_chat_is_bound_to() -> anyhow::Resu
         None,
         "http://127.0.0.1:1",
         "test-model",
-        data.path().to_path_buf(),
+        data.to_path_buf(),
         Arc::default(),
     )
     .await?;
@@ -30,41 +30,46 @@ async fn a_turn_gets_the_course_or_folder_its_chat_is_bound_to() -> anyhow::Resu
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    let folder = data.path().to_string_lossy().into_owned();
+    let folder = data.to_string_lossy().into_owned();
     let mut tx = db.begin_write().await?;
-    for (id, root) in [("plain", None), ("tutor", None), ("folder", Some(&folder))] {
-        sqlx::query("INSERT INTO conversations (id,title,explorer_root) VALUES (?,?,?)")
-            .bind(id)
-            .bind(id)
-            .bind(root)
-            .execute(&mut *tx)
-            .await?;
+    for (id, root, course) in [
+        ("plain", None, None),
+        ("tutor", None, Some(&program)),
+        ("folder", Some(&folder), None),
+    ] {
+        sqlx::query(
+            "INSERT INTO conversations (id,title,explorer_root,program_id) VALUES (?,?,?,?)",
+        )
+        .bind(id)
+        .bind(id)
+        .bind(root)
+        .bind(course)
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
-    bind_conversation(
-        &db,
-        &SetConversationCourseRequestDto {
-            conversation_id: "tutor".into(),
-            program_id: program,
-            lesson_id: None,
-        },
-    )
-    .await?;
+    Ok((container, db))
+}
+
+#[tokio::test]
+async fn a_turn_gets_the_course_or_folder_its_chat_is_bound_to() -> anyhow::Result<()> {
+    let data = tempfile::tempdir()?;
+    let (container, _) = container_with_chats(data.path()).await?;
 
     assert!(container
         .turn_source("plain", None, names())
-        .await
+        .await?
         .is_none());
 
     let folder = container
         .turn_source("folder", None, names())
-        .await
+        .await?
         .ok_or_else(|| anyhow::anyhow!("a folder's thread reads its folder"))?;
     assert!(!folder.owns_tool("search_course"));
 
     let course = container
         .turn_source("tutor", None, names())
-        .await
+        .await?
         .ok_or_else(|| anyhow::anyhow!("a tutor chat reads its course"))?;
     for tool in [
         "search_course",
@@ -89,6 +94,40 @@ async fn a_turn_gets_the_course_or_folder_its_chat_is_bound_to() -> anyhow::Resu
             .is_some_and(|text| text.contains("Bound course")),
         "it reads the course from the container's database"
     );
+    Ok(())
+}
+
+/// A binding that cannot be read is an error the turn fails with, never a
+/// plain chat's turn.
+#[tokio::test]
+async fn a_course_binding_that_cannot_be_read_is_an_error_not_a_plain_chat() -> anyhow::Result<()> {
+    let data = tempfile::tempdir()?;
+    let (container, db) = container_with_chats(data.path()).await?;
+    let mut tx = db.begin_write().await?;
+    sqlx::query("DROP TABLE learning_tangents")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    let turn = container.turn_source("tutor", None, names()).await;
+
+    assert!(turn.is_err(), "an unreadable course binding gave {turn:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_folder_binding_that_cannot_be_read_is_an_error_not_a_plain_chat() -> anyhow::Result<()> {
+    let data = tempfile::tempdir()?;
+    let (container, db) = container_with_chats(data.path()).await?;
+    let mut tx = db.begin_write().await?;
+    sqlx::query("ALTER TABLE conversations RENAME COLUMN explorer_root TO moved_root")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    let turn = container.turn_source("folder", None, names()).await;
+
+    assert!(turn.is_err(), "an unreadable folder binding gave {turn:?}");
     Ok(())
 }
 

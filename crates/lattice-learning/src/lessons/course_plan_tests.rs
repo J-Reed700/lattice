@@ -110,6 +110,7 @@ fn plan_input(program: &LearningProgramDto) -> PlanInput {
     PlanInput {
         goal: Told(program.summary.goal.clone()),
         prior_knowledge: Told(program.prior_knowledge.clone()),
+        course_depth: Internal::of(program.course_depth),
         modules: outline::modules_of(program),
         lessons: program
             .modules
@@ -119,6 +120,19 @@ fn plan_input(program: &LearningProgramDto) -> PlanInput {
             .collect(),
         others: Vec::new(),
         planned: Vec::new(),
+    }
+}
+
+#[test]
+fn the_course_plan_request_sends_the_depth_in_words_and_never_its_serialized_name() {
+    use crate::planning::course_depth::tests::{assert_told_as_guidance, every_depth};
+    for depth in every_depth() {
+        let mut program = crate::tests::fixture();
+        program.course_depth = depth;
+        let mut scope = Scope::for_question();
+        let says = PlanCourse::says(&plan_input(&program), &mut scope.request()).unwrap();
+        let task: Value = serde_json::from_str(&says.task).unwrap();
+        assert_told_as_guidance(&task["courseDepth"], depth);
     }
 }
 
@@ -161,8 +175,11 @@ fn the_plan_request_shows_what_the_model_is_told_and_nothing_internal() {
     let input = PlanInput {
         goal: marks.told("Run the harbour office.".to_owned()),
         prior_knowledge: marks.told("Some time on the water.".to_owned()),
+        course_depth: marks.internal(Some(LearningCourseDepth::DeepDive)),
         modules: vec![outline::Module {
             title: marks.told("The harbour basics".to_owned()),
+            summary: marks.told("Tides and mooring fundamentals.".to_owned()),
+            outcomes: vec![marks.told("Read tide tables".to_owned())],
             milestone: None,
             lessons: vec![
                 marks.internal(first.id.clone()),

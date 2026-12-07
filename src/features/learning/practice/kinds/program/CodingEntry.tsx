@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef } from 'react';
 
+import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Check, Circle, Loader2 } from 'lucide-react';
 
+import { invalidatePracticeSessions } from '@/features/learning/api/learningInvalidation';
 import type * as Wire from '@/lib/bindings';
 
 import { sameCodingBuildChoice, useCodingBuildStore } from './codingBuildStore';
@@ -27,6 +29,7 @@ export interface CodingEntryProps {
 const STEPS = ['Writing the problem', 'Proving it', 'Saving'] as const;
 
 export function CodingEntry({ programId, choice, onReady, onCancel }: CodingEntryProps) {
+  const queryClient = useQueryClient();
   const handle = useCodingBuildStore((store) => store.handles[programId]);
   const ensureBuild = useCodingBuildStore((store) => store.ensureBuild);
   const startSessionForBuild = useCodingBuildStore((store) => store.startSessionForBuild);
@@ -48,8 +51,11 @@ export function CodingEntry({ programId, choice, onReady, onCancel }: CodingEntr
   }, [ensureBuild, programId]);
 
   const launchSession = useCallback(async () => {
-    await startSessionForBuild(programId);
-  }, [programId, startSessionForBuild]);
+    const sessionId = await startSessionForBuild(programId);
+    if (sessionId) {
+      await invalidatePracticeSessions(queryClient, programId);
+    }
+  }, [programId, queryClient, startSessionForBuild]);
 
   const currentPhase = handle?.phase;
   const phaseKind = currentPhase?.kind;

@@ -10,6 +10,7 @@ import { LessonCard } from '@/features/learning/lessons/LessonCard';
 import { claimItem, review } from '@/features/learning/lessons/review/claimReviewTestData';
 import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
 import type { ClaimReviewItemDto, LearningClaimEvidenceDto, LearningLessonDto, LearningLessonEvidenceDto, LearningProgramDto } from '@/lib/bindings';
+import { block, lesson as lessonFixture, program as programFixture, programSummary } from '@/tests/learningStudioFixtures';
 
 // A lesson that publishes with statements verification could not settle says so on the course page
 // (design-publish-unverified.md, "Wording"). The review and the evidence report are given the same
@@ -25,11 +26,11 @@ vi.mock('@/features/learning/tangents/StudyTangentSelection', () => ({
 
 type Reason = 'unchecked' | 'unsupported' | 'contradicted';
 const blocks = [
-  { kind: 'explanation', title: 'Boiling', body: 'Water boils when its vapour pressure meets the air’s.', sourceIds: [] },
-  { kind: 'recap', title: 'Key takeaways', body: '- Pressure sets the boiling point.', sourceIds: [] },
-] as LearningLessonDto['blocks'];
-const lesson: LearningLessonDto = { id: 'lesson-1', title: 'Phase changes', objective: 'Explain boiling.', estimatedMinutes: 20, preparation: 'ready', blocks, completed: false };
-const program = { summary: { id: 'program-1', revision: 44, status: 'active' }, sources: [], modules: [] } as unknown as LearningProgramDto;
+  block('explanation', 'Boiling', 'Water boils when its vapour pressure meets the air’s.'),
+  block('recap', 'Key takeaways', '- Pressure sets the boiling point.'),
+];
+const lesson: LearningLessonDto = { ...lessonFixture('lesson-1', 'Phase changes', true), objective: 'Explain boiling.', blocks };
+const program: LearningProgramDto = { ...programFixture('active'), summary: programSummary('active', { revision: 44 }), sources: [], modules: [] };
 
 const STATEMENT = 'Water boils at 100 °C on Everest.';
 const unverifiedItem = (index: number, reason: Reason = 'unchecked'): ClaimReviewItemDto => claimItem({

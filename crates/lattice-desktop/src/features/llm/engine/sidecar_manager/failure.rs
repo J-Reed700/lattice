@@ -1,5 +1,6 @@
 use super::*;
 use lattice_core::shared::fs::plainly_spelled;
+use lattice_core::shared::text::group_digits;
 
 /// Why a bundled build cannot run, at the granularity the user can act on: a
 /// missing Vulkan runtime is not fixed by reinstalling.
@@ -280,7 +281,7 @@ pub(super) fn startup_failure(
             message: format!(
                 "{} ran out of memory loading the model at a context window of {} tokens on the {}.{}",
                 binary.label(),
-                super::config::tokens(window),
+                group_digits(window.into()),
                 if gpu_offload { "GPU" } else { "CPU" },
                 render_tail(output)
             ),

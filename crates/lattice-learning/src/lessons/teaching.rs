@@ -5,6 +5,7 @@ use crate::dto::{
 };
 use crate::lessons::shape::LessonShape;
 use crate::review_findings::{FindingKind, FindingSite, Remedy, ReviewFinding, Rule};
+use lattice_core::application::services::model_contract::shape::Vocabulary;
 use lattice_core::shared::hash::sha256_hex;
 use lattice_core::shared::text::same_text::{MIN_QUOTE_CHARS, MIN_QUOTE_WORDS};
 use lattice_core::{
@@ -65,7 +66,7 @@ pub struct GeneratedCriterion {
 }
 
 pub fn rubric_schema() -> Value {
-    json!({"type":"array","items":{"type":"object","additionalProperties":false,"required":["title","description","dimension"],"properties":{"title":{"type":"string","minLength":1},"description":{"type":"string","minLength":1},"dimension":{"enum":["recall","explanation","application","transfer"]}}}})
+    json!({"type":"array","items":{"type":"object","additionalProperties":false,"required":["title","description","dimension"],"properties":{"title":{"type":"string","minLength":1},"description":{"type":"string","minLength":1},"dimension":{"enum":LearningPracticeEvidenceDimension::WORDS.iter().map(|(word, _)| *word).collect::<Vec<_>>()}}}})
 }
 
 pub fn rubric(

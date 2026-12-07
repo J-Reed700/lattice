@@ -351,7 +351,7 @@ pub async fn submit_learning_practice_attempt(
                     .map(|c| {
                         LearningPracticeCriterionResultDto {
                     criterion_id: c.id.clone(),
-                    dimension: c.dimension.clone(),
+                    dimension: c.dimension,
                     score: None,
                     max_points: c.max_points,
                     observation:
@@ -376,7 +376,7 @@ pub async fn submit_learning_practice_attempt(
         .map(|c| {
             let r = criteria.iter().find(|r| r.criterion_id == c.id);
             LearningPracticeEvidenceEventDto {
-                dimension: c.dimension.clone(),
+                dimension: c.dimension,
                 observed: r.and_then(|x| x.score).is_some_and(|score| score > 0),
                 observation: r
                     .map(|x| x.observation.clone())

@@ -6,12 +6,12 @@ import {
 } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { LEARNING_CLAIM_REVIEW_ROOT } from '@/features/learning/api/learningQueryKeys';
+import { LEARNING_CLAIM_REVIEW_ROOT, LEARNING_COURSE_INDEX_ROOT } from '@/features/learning/api/learningQueryKeys';
 import { CLOUD_MODELS_QUERY_KEY } from '@/features/model/hooks/useCloudModels';
 import { REMOTE_AUTH_STATUS_QUERY_KEY } from '@/features/settings/hooks/useRemoteAuthStatus';
 import VaultAPI, { type ApiClient } from '@/lib/api';
 import type { UpdateSettingsRequest } from '@/lib/bindings';
-import { SETTINGS_QUERY_KEY } from '@/lib/queryClient';
+import { ACTIVE_MODELS_QUERY_KEY, SETTINGS_QUERY_KEY } from '@/lib/queryClient';
 import type { AppSettings } from '@/types/api/settings';
 
 export { SETTINGS_QUERY_KEY };
@@ -103,8 +103,8 @@ export function useCloudApiKeyMutation() {
       await queryClient.cancelQueries({ queryKey });
       void queryClient.resetQueries({ queryKey });
       void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
-      void queryClient.invalidateQueries({ queryKey: ['active-models'] });
-      void queryClient.invalidateQueries({ queryKey: ['learning', 'course-index'] });
+      void queryClient.invalidateQueries({ queryKey: ACTIVE_MODELS_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: LEARNING_COURSE_INDEX_ROOT });
     },
   });
   return { setCloudApiKey: save.mutateAsync };

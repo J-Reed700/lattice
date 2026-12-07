@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-import { invalidateLearningSourceDependents } from '@/features/learning/api/learningInvalidation';
+import { invalidateLearningSourcesAdded } from '@/features/learning/api/learningInvalidation';
 import { learningPracticalWorkspaceKey } from '@/features/learning/api/learningQueryKeys';
 import type { ApiClient } from '@/lib/api';
 import { unwrap } from '@/lib/api';
@@ -91,10 +91,7 @@ export const usePracticalGenerationStore = create<PracticalGenerationStore>((set
     } finally {
       // Research can save useful evidence even when a later model call fails.
       if (request.kind === 'interview') {
-        void invalidateLearningSourceDependents(client, request.programId);
-        void client.invalidateQueries({
-          queryKey: ['learning-sources', request.programId],
-        });
+        void invalidateLearningSourcesAdded(client, request.programId);
       }
     }
   },

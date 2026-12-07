@@ -126,6 +126,9 @@ pub(in crate::features::conversation) struct FakeRuntime {
     /// released can be read back.
     pub(in crate::features::conversation) images: Arc<FakeChatImages>,
     pub(in crate::features::conversation) names: Arc<KeptNames>,
+    /// The message `turn_source` fails with, when a test needs a conversation
+    /// whose course or folder binding cannot be read.
+    pub(in crate::features::conversation) unreadable_binding: Option<&'static str>,
 }
 
 impl Default for FakeRuntime {
@@ -154,6 +157,7 @@ impl Default for FakeRuntime {
             records: None,
             images: Arc::default(),
             names: Arc::new(KeptNames::new(Arc::new(MemoryNames::new()))),
+            unreadable_binding: None,
         }
     }
 }
@@ -606,8 +610,11 @@ impl ChatStorage for FakeRuntime {
         _conversation_id: &str,
         _focus: Option<&lattice_core::application::contracts::explorer::ExplorerFocusDto>,
         _names: Arc<TurnNames>,
-    ) -> Option<TurnSource> {
-        None
+    ) -> Result<Option<TurnSource>> {
+        match self.unreadable_binding {
+            Some(message) => Err(AppError::Database(message.to_string())),
+            None => Ok(None),
+        }
     }
     fn kept_names(&self) -> Arc<KeptNames> {
         self.names.clone()

@@ -6,6 +6,7 @@
 //! selector, captured in full, deduplicated by resolved URL and content hash,
 //! and persisted with the program like user-supplied references.
 use crate::lessons::structured_call::Asking;
+use crate::planning::course_depth::DepthPolicy;
 use crate::{
     content_verification::research::{select_references, selection_cost, selection_room},
     dto::*,
@@ -219,7 +220,8 @@ pub(crate) async fn plan(
     existing: &[LearningSourceDto],
     progress: &OutlineProgress,
 ) -> Result<ReferencePlan> {
-    let (min_modules, max_modules, _, _) = LearningCourseDepth::bounds(request.course_depth);
+    let modules = DepthPolicy::of(request.course_depth).modules();
+    let (min_modules, max_modules) = (*modules.start(), *modules.end());
     let catalog = ReferenceCollection::lexical(existing)?.catalog(llm);
     let input = PlanInput {
         goal: Told(request.goal.clone()),
@@ -308,17 +310,29 @@ pub(crate) async fn plan(
     Ok(plan)
 }
 
-/// Search, select, capture and deduplicate the plan's references. Provider and
-/// page failures are logged and skipped; the run never fails because one page
-/// did. Nothing here is persisted: the caller saves the result with the draft.
+/// Search, select, capture and deduplicate the plan's references, with the
+/// per-subtopic page target `depth` sets. Provider and page failures are logged
+/// and skipped; the run never fails because one page did. Nothing here is
+/// persisted: the caller saves the result with the draft.
 pub(crate) async fn gather(
     llm: &dyn LLMPort,
     web: &dyn WebServiceTrait,
     plan: &ReferencePlan,
     existing: &[LearningSourceDto],
     progress: &OutlineProgress,
+    depth: Option<LearningCourseDepth>,
 ) -> Result<Gathered> {
-    gather_for(llm, web, plan, existing, progress, GatherPurpose::Course).await
+    gather_for(
+        llm,
+        web,
+        plan,
+        existing,
+        progress,
+        GatherPurpose::Course {
+            per_subtopic: DepthPolicy::of(depth).references_per_subtopic(),
+        },
+    )
+    .await
 }
 
 /// Why references are being gathered: for the course before drafting, or for
@@ -326,7 +340,9 @@ pub(crate) async fn gather(
 /// the subject given to selection and the evidence gap it selects for.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum GatherPurpose<'a> {
-    Course,
+    Course {
+        per_subtopic: usize,
+    },
     Finding {
         topic: &'a str,
         reason: &'a str,
@@ -344,14 +360,18 @@ pub(crate) async fn gather_for(
     purpose: GatherPurpose<'_>,
 ) -> Result<Gathered> {
     progress.stage(match purpose {
-        GatherPurpose::Course => OutlineStage::GatheringReferences,
+        GatherPurpose::Course { .. } => OutlineStage::GatheringReferences,
         GatherPurpose::Finding { .. } => OutlineStage::Researching,
     });
     let label = |number: usize, total: usize| match purpose {
-        GatherPurpose::Course => format!("Subtopic {number} of {total}"),
+        GatherPurpose::Course { .. } => format!("Subtopic {number} of {total}"),
         GatherPurpose::Finding {
             position, total, ..
         } => format!("Finding {position} of {total}"),
+    };
+    let per_subtopic = match purpose {
+        GatherPurpose::Course { per_subtopic } => per_subtopic,
+        GatherPurpose::Finding { .. } => REFERENCES_PER_FINDING,
     };
     let mut urls: HashSet<String> = existing.iter().filter_map(|s| s.url.clone()).collect();
     let mut hashes: HashSet<String> = existing
@@ -366,7 +386,7 @@ pub(crate) async fn gather_for(
         }
         let number = position + 1;
         let (topic, gaps) = match purpose {
-            GatherPurpose::Course => (
+            GatherPurpose::Course { .. } => (
                 subtopic.title.as_str(),
                 [
                     json!({"claim":subtopic.title,"missingEvidence":"reference material a lesson on this subtopic can cite"}),
@@ -391,10 +411,7 @@ pub(crate) async fn gather_for(
             shown: HashSet::new(),
             hint: String::new(),
         }
-        .research(
-            Rounds::new(&subtopic.needs, &subtopic.title),
-            REFERENCES_PER_SUBTOPIC,
-        )
+        .research(Rounds::new(&subtopic.needs, &subtopic.title), per_subtopic)
         .await?;
     }
     progress.detail(format!(
@@ -405,8 +422,8 @@ pub(crate) async fn gather_for(
     Ok(gathered)
 }
 
-/// A subtopic is researched until one page is saved for its lesson to cite.
-const REFERENCES_PER_SUBTOPIC: usize = 1;
+/// A single factual finding is researched until one page is saved.
+const REFERENCES_PER_FINDING: usize = 1;
 
 /// The steps of researching one subtopic's references. What is saved for the
 /// program, and what the subtopic was shown, carry across its rounds.

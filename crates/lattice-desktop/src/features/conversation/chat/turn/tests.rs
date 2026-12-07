@@ -683,8 +683,8 @@ impl lattice_core::application::ports::turn_source::TurnSourcePort for Folder {
         _max_chars: usize,
         _tools_offered: bool,
         _question: Option<&str>,
-    ) -> String {
-        String::new()
+    ) -> Result<String> {
+        Ok(String::new())
     }
     async fn execute_tool(
         &self,
@@ -751,11 +751,11 @@ impl lattice_core::application::ports::turn_source::TurnSourcePort for Course {
         tool.into()
     }
     fn add_tools(&self, _tools: &mut Vec<lattice_core::application::ports::ToolDefinition>) {}
-    async fn context_block(&self, _: usize, _: bool, _: Option<&str>) -> String {
-        "Course: Search.".into()
+    async fn context_block(&self, _: usize, _: bool, _: Option<&str>) -> Result<String> {
+        Ok("Course: Search.".into())
     }
-    async fn passages(&self, _question: &str, _max_chars: usize) -> Vec<SourcePassage> {
-        vec![passage("chunk-1", "Fusion sums reciprocal ranks.")]
+    async fn passages(&self, _question: &str, _max_chars: usize) -> Result<Vec<SourcePassage>> {
+        Ok(vec![passage("chunk-1", "Fusion sums reciprocal ranks.")])
     }
     async fn execute_tool(
         &self,
@@ -828,6 +828,7 @@ fn rendered_with_flags(
         &sink,
         &mut ConversationFlowTimingMetrics::default(),
     )
+    .unwrap()
 }
 
 /// A course's passages reach the prompt as a library passage does: numbered,
@@ -905,7 +906,8 @@ async fn carried_passages(source: TurnSource, closed_book: bool) -> usize {
         Vec::new(),
         &mut evidence,
     )
-    .await;
+    .await
+    .unwrap();
     carried.source_passages.len()
 }
 

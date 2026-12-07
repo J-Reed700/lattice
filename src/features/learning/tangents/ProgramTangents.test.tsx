@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ApiProvider } from '@/contexts/ApiContext';
 import { learningApi } from '@/features/learning/api/client';
-import { learningTangentsKey } from '@/features/learning/api/learningQueryKeys';
+import { LEARNING_ALL_TANGENTS_KEY, learningCourseTangentsKey } from '@/features/learning/api/learningQueryKeys';
 import { LessonCard } from '@/features/learning/lessons/LessonCard';
 import { CourseTangentsSection } from '@/features/learning/tangents/CourseTangentsSection';
 import {
@@ -122,6 +122,7 @@ const mockProgram: LearningProgramDto = {
   },
   priorKnowledge: 'None',
   minutesPerSession: 30,
+  courseDepth: null,
   modelName: 'test-model',
   outlineReview: null,
   modules: [
@@ -139,7 +140,7 @@ const mockProgram: LearningProgramDto = {
           objective: 'Understand leader election and log replication',
           estimatedMinutes: 20,
           preparation: 'ready',
-          completed: false,
+          deepenable: [], deepDives: [], completed: false,
           blocks: [
             {
               kind: 'explanation',
@@ -232,9 +233,9 @@ describe('ProgramTangents and Study Guide Tangents integration', () => {
         mutations: { retry: false },
       },
     });
-    vi.mocked(learningApi.listLearningTangents).mockResolvedValue([mockTangent]);
-    vi.mocked(learningApi.createLearningTangent).mockResolvedValue(mockTangent);
-    queryClient.setQueryData(learningTangentsKey('test-program'), [mockTangent]);
+    vi.mocked(learningApi.listLearningTangents).mockResolvedValue({ ok: true, data: [mockTangent] });
+    vi.mocked(learningApi.createLearningTangent).mockResolvedValue({ ok: true, data: mockTangent });
+    queryClient.setQueryData(learningCourseTangentsKey('test-program'), [mockTangent]);
   });
 
   it('renders LessonCard inside ProgramTangents showing end-of-section tangent buttons and toolbar trigger', async () => {
@@ -433,10 +434,8 @@ describe('ProgramTangents and Study Guide Tangents integration', () => {
   });
 
   it('rendering CourseTangentsSection groups tangents by course and allows jumping to Study Guide', async () => {
-    vi.mocked(learningApi.listLearningTangents).mockResolvedValue([mockTangent, mockTangent2]);
-    queryClient.setQueryData(learningTangentsKey(undefined), [mockTangent, mockTangent2]);
-    queryClient.setQueryData(learningTangentsKey(null), [mockTangent, mockTangent2]);
-    queryClient.setQueryData(learningTangentsKey(), [mockTangent, mockTangent2]);
+    vi.mocked(learningApi.listLearningTangents).mockResolvedValue({ ok: true, data: [mockTangent, mockTangent2] });
+    queryClient.setQueryData(LEARNING_ALL_TANGENTS_KEY, [mockTangent, mockTangent2]);
 
     const onOpenDestination = vi.fn();
     const Wrapper = createTestWrapper(queryClient);

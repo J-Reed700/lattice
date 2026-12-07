@@ -1,6 +1,6 @@
 //! The course's item bank: what it holds per quiz requirement, what each quiz
 //! still needs written, and storing what was written.
-use super::unverified::{unverified_candidates_in, verified_block_bodies_in};
+use super::unverified::unverified_candidates_in;
 use super::{
     candidate_from_row, candidate_outcomes_in, decode, format_name, json,
     LearningAssessmentRepository, StoredCandidate, CANDIDATE_COLUMNS,
@@ -11,10 +11,12 @@ use crate::assessment_generation::{
     AuthoredItem, AuthoringNeed, BankPass, MaterialPassage, StoredItem,
 };
 use crate::bank_writing::bank_steps;
+use crate::content_verification::verified_text::CodeFences;
 use crate::dto::{LearningQuizScopeDto, LearningQuizScopeKind};
 use crate::lessons::claim_reviews::repository::waiting_questions_in;
 use crate::persistence::now;
 use crate::quiz_blueprints;
+use crate::repository::verified_text::verified_block_bodies_in;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::hash::sha256_hex;
 use lattice_core::shared::persistence::{Database, WriteTx};
@@ -467,8 +469,13 @@ impl LearningAssessmentRepository {
                 (ordinal, row.get("body"))
             })
             .collect();
-        let verified_bodies =
-            verified_block_bodies_in(connection, lesson_id, &ordinals_and_bodies).await?;
+        let verified_bodies = verified_block_bodies_in(
+            connection,
+            lesson_id,
+            &ordinals_and_bodies,
+            CodeFences::Strip,
+        )
+        .await?;
         rows.into_iter()
             .zip(verified_bodies)
             .map(|(row, body)| {

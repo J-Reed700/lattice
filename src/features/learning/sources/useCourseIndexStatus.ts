@@ -4,84 +4,70 @@ import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import { useJobStatus, type JobDto } from '@/features/jobs/api';
-import { DOWNLOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useDownloadedModels';
+import { learningCourseIndexStatusKey } from '@/features/learning/api/learningQueryKeys';
+import { downloadedModelsQueryOptions } from '@/features/model/hooks/useDownloadedModels';
 import VaultAPI, { type ApiClient } from '@/lib/api';
 import type { CourseIndexStatusDto } from '@/lib/bindings';
 import { unwrapApiResult } from '@/types/api/result';
-import type { DownloadedModel } from '@/types/downloadedModels';
 
 import { describeIndexWait } from './courseIndexProgress';
 
 /** The job kind of a course index build; its subject is the course. */
 export const COURSE_INDEX_JOB = 'learning.course_index';
 
-export const courseIndexKeys = {
-  status: (programId: string) => ['learning', 'course-index', programId] as const,
-};
-
 const statusQuery = (programId: string, api: ApiClient = VaultAPI) =>
   queryOptions<CourseIndexStatusDto>({
-    queryKey: courseIndexKeys.status(programId),
+    queryKey: learningCourseIndexStatusKey(programId),
     queryFn: async () => unwrapApiResult(await api.courseIndexStatus(programId)),
   });
 
 /** The course's index status as last read; `null` until it has been. */
 export function useCourseIndexStatus(programId: string | null | undefined): CourseIndexStatusDto | null {
   const api = useApi();
-  const client = useQueryClient();
-  const modelsQuery = useQuery<DownloadedModel[]>({
-    queryKey: DOWNLOADED_MODELS_QUERY_KEY,
-    queryFn: async () => {
-      if (typeof api.getDownloadedModels !== 'function') return [];
-      const result = await api.getDownloadedModels();
-      if (!result.ok) throw new Error(result.error);
-      return result.data;
-    },
-    staleTime: 30_000,
-    retry: false,
-  });
-  const activeEmbeddingId = modelsQuery.isFetched
-    ? ((modelsQuery.data ?? []).find((model) => model.is_active_for_embedding)?.id ?? '')
-    : null;
   const { data } = useQuery({
     ...statusQuery(programId ?? '', api),
     enabled: Boolean(programId),
     staleTime: (query) => (query.state.data?.state === 'noEmbeddingModel' ? 0 : 5 * 60 * 1000),
     refetchOnMount: (query) => (query.state.data?.state === 'noEmbeddingModel' ? 'always' : true),
   });
-  const lastEmbeddingIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (activeEmbeddingId === null) return;
-    if (
-      lastEmbeddingIdRef.current !== null &&
-      lastEmbeddingIdRef.current !== activeEmbeddingId &&
-      programId &&
-      data?.state === 'noEmbeddingModel'
-    ) {
-      void client.invalidateQueries({ queryKey: courseIndexKeys.status(programId), exact: true });
-    }
-    lastEmbeddingIdRef.current = activeEmbeddingId;
-  }, [activeEmbeddingId, client, data?.state, programId]);
   return programId ? data ?? null : null;
 }
 
 /**
- * Reads the course's status again whenever one of its index builds moves:
- * queued, each progress write, finished. Mount once per open course (the
- * notice does); a status needs no timer, since a build that has not started
- * is still indexing.
+ * Reads the course's status again whenever one of its index builds moves
+ * (queued, each progress write, finished), and when an embedding model
+ * becomes active while the course has none. Mount once per open course (the
+ * notice does), so each change reads the status once however many views show
+ * it; a status needs no timer, since a build that has not started is still indexing.
  */
 export function useCourseIndexStatusEvents(programId: string | null | undefined): void {
+  const api = useApi();
   const client = useQueryClient();
   const refresh = useCallback(
     (job: JobDto) => {
       if (job.kind === COURSE_INDEX_JOB && programId && job.subjectId === programId) {
-        void client.invalidateQueries({ queryKey: courseIndexKeys.status(programId), exact: true });
+        void client.invalidateQueries({ queryKey: learningCourseIndexStatusKey(programId), exact: true });
       }
     },
     [client, programId]
   );
   useJobStatus(refresh);
+
+  const models = useQuery(downloadedModelsQueryOptions(api));
+  const activeEmbeddingId = models.isFetched
+    ? ((models.data ?? []).find((model) => model.is_active_for_embedding)?.id ?? '')
+    : null;
+  const seenEmbeddingId = useRef<string | null>(null);
+  useEffect(() => {
+    if (activeEmbeddingId === null) return;
+    const before = seenEmbeddingId.current;
+    seenEmbeddingId.current = activeEmbeddingId;
+    if (before === null || before === activeEmbeddingId || !programId) return;
+    const queryKey = learningCourseIndexStatusKey(programId);
+    if (client.getQueryData<CourseIndexStatusDto>(queryKey)?.state === 'noEmbeddingModel') {
+      void client.invalidateQueries({ queryKey, exact: true });
+    }
+  }, [activeEmbeddingId, client, programId]);
 }
 
 let desiredProgramId: string | null = null;

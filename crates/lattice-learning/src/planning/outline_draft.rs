@@ -373,7 +373,15 @@ async fn gather_for_draft(
             plan
         }
     };
-    let found = crate::outline_references::gather(llm, web, &plan, sources, progress).await?;
+    let found = crate::outline_references::gather(
+        llm,
+        web,
+        &plan,
+        sources,
+        progress,
+        draft.request.course_depth,
+    )
+    .await?;
     let saved = found.sources.len();
     if saved == 0 {
         draft.review.note = format!("Reference gathering ran {} searches but saved no usable pages ({} searches or pages were unavailable).", found.searches, found.unavailable);

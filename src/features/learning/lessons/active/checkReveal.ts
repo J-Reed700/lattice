@@ -26,14 +26,18 @@ function bytesOf(uuid: string): Uint8Array {
   return Uint8Array.from({ length: 16 }, (_, index) => parseInt(hex.slice(index * 2, index * 2 + 2), 16));
 }
 
+/** What names a check's review card: the lesson, the section and its text. */
+export function checkCardName(lessonId: string, section: number, body: string): string {
+  return `${lessonId}\n${section}\n${body}`;
+}
+
 /**
- * The check's review card id: a name-based (version 5) UUID of the lesson,
- * the section and its text. The same check always names the same card, so
- * answering it again finds the card it already made; a rewritten check names
- * a new one.
+ * The check's review card id: a name-based (version 5) UUID of
+ * `checkCardName`. The same check always names the same card, so answering it
+ * again finds the card it already made; a rewritten check names a new one.
  */
 export async function checkCardId(lessonId: string, section: number, body: string): Promise<string> {
-  const name = new TextEncoder().encode(`${lessonId}\n${section}\n${body}`);
+  const name = new TextEncoder().encode(checkCardName(lessonId, section, body));
   const input = new Uint8Array(16 + name.length);
   input.set(bytesOf(CHECK_NAMESPACE));
   input.set(name, 16);

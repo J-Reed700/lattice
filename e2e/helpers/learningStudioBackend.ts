@@ -279,6 +279,8 @@ export async function installLearningStudioBackend(page: Page) {
       estimatedMinutes: 25,
       preparation: "ready",
       completed: false,
+      deepenable: [],
+      deepDives: [],
       blocks: [
         {
           kind: "explanation",
@@ -530,6 +532,7 @@ export async function installLearningStudioBackend(page: Page) {
         programRevision: program.summary.revision,
         acceptedRevision: null,
         draftRevision: null,
+        protectedLessonIds: [] as string[],
         previewChanges: [],
         requiredLessonCountBefore: lesson ? 1 : 0,
         requiredLessonCountAfter: lesson ? 1 : 0,
@@ -1177,7 +1180,6 @@ export async function installLearningStudioBackend(page: Page) {
       list_learning_outline_runs: () => ({ active: [], recentOutcomes: [] }),
       // No journey opens a tangent from a lesson, so every program lists none.
       list_learning_tangents: (): LearningTangentDto[] => [],
-      set_conversation_course: (): null => null,
       get_learning_program: () => structuredClone(program),
       prepare_learning_ahead: (args) => {
         const request = getRequest<{ programId: string; lessonId: string }>(args);

@@ -1,6 +1,9 @@
 use super::*;
 use lattice_core::application::contracts::images::FoundImage;
-use lattice_core::application::services::tool_handles::ToolHandles;
+use lattice_core::application::services::model_contract::kept::TurnNames;
+use lattice_core::application::services::model_contract::test_support::ClashingWith;
+use lattice_core::application::services::tool_handles::{Picture, ToolHandles};
+use std::sync::Arc;
 
 fn found(number: u32, caption: &str, license: Option<&str>) -> FoundImage {
     FoundImage {
@@ -16,7 +19,7 @@ fn found(number: u32, caption: &str, license: Option<&str>) -> FoundImage {
 }
 
 fn render(output: &FindImageOutput) -> String {
-    let handles = ToolHandles::new().in_request("request-1");
+    let handles = ToolHandles::unstored().in_request("request-1");
     let arguments = json!({});
     let result = FunctionResult::success(serde_json::to_value(output).unwrap_or_default());
     format_tool_result(
@@ -25,10 +28,10 @@ fn render(output: &FindImageOutput) -> String {
         &ToolOutputSettingsDto::default(),
         50_000,
         0,
-        false,
         &HashMap::new(),
         &CallView::new("find_image", &arguments, &handles),
     )
+    .unwrap()
     .text
 }
 
@@ -57,4 +60,30 @@ fn a_result_without_pictures_says_why() {
     };
     assert_eq!(render(&noted), "Nothing fit.");
     assert_eq!(render(&FindImageOutput::default()), NO_PICTURE_NOTE);
+}
+
+#[test]
+fn a_result_fails_when_a_picture_cannot_be_named() {
+    let names = Arc::new(TurnNames::unstored());
+    names.name(ClashingWith::<Picture>::new()).unwrap();
+    let handles = ToolHandles::in_turn(names, &[]).in_request("request-1");
+    let arguments = json!({});
+    let output = FindImageOutput {
+        images: vec![found(1, "A kiln", None)],
+        note: None,
+    };
+    let result = FunctionResult::success(serde_json::to_value(&output).unwrap());
+
+    let error = format_tool_result(
+        "find_image",
+        &result,
+        &ToolOutputSettingsDto::default(),
+        50_000,
+        0,
+        &HashMap::new(),
+        &CallView::new("find_image", &arguments, &handles),
+    )
+    .unwrap_err();
+
+    assert!(error.to_string().contains("handle prefix 'i'"), "{error}");
 }

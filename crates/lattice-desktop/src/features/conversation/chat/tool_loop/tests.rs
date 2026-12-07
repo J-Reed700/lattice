@@ -314,8 +314,8 @@ mod pictures {
 
     fn names_with_picture(request_id: &str) -> Arc<TurnNames> {
         let names = Arc::new(TurnNames::unstored());
-        let handles = ToolHandles::in_turn(Arc::clone(&names)).in_request(request_id);
-        assert_eq!(handles.picture(LINE).as_deref(), Some("[i1]"));
+        let handles = ToolHandles::in_turn(Arc::clone(&names), &[]).in_request(request_id);
+        assert_eq!(handles.picture(LINE).unwrap().as_deref(), Some("[i1]"));
         names
     }
 

@@ -8,8 +8,9 @@
 //!
 //! What runs is what the desktop runs: `Container::new` on a fresh database and
 //! settings file, the embedding model activated through the Settings command,
-//! a tutor chat made as the Tutor tab makes it and bound with
-//! `bind_conversation`, and each turn through
+//! a tutor chat made by the `create_tutor_chat` the Tutor tab's command calls
+//! (the eval names each chat itself, so the command's title rule is skipped), and
+//! each turn through
 //! `chat::headless::run_headless_turn`, so `ChatRuntime::turn_source`,
 //! `CourseTurn`, the course's tools and the citation checks are the shipped
 //! code. Each session gets its own copy of the course, indexed with the real
@@ -46,7 +47,7 @@ use async_trait::async_trait;
 use lattice::features::conversation::chat::headless::run_headless_turn;
 use lattice::features::conversation::chat::{ChatEventSink, ChatResponse, ChatStreamEventDto};
 use lattice::features::learning::references::course_index::{CourseIndexes, CourseProgress};
-use lattice::features::learning::tutor::{bind_conversation, SetConversationCourseRequestDto};
+use lattice::features::learning::tutor::{create_tutor_chat, CreateTutorChatRequestDto};
 use lattice::infrastructure::passage_index::EmbedderSource;
 use lattice_core::application::ports::llm_port::RemoteHeader;
 use lattice_core::application::ports::EmbeddingPort;
@@ -374,24 +375,16 @@ async fn run_session(bench: &Bench<'_>, session: &Session) -> Res<(Value, Option
         .courses
         .ensure_current(&seeded.program_id, &CancellationToken::new(), &mut Quiet)
         .await?;
-    let conversation = lattice::features::conversation::commands::create_conversation_impl(
-        bench.container,
-        format!("{} {}", bench.course.title, session.id),
-        None,
-    )
-    .await?
-    .id
-    .to_string();
     let lesson_id = match &session.lesson {
         Some(key) => Some(seeded.lessons.get(key).ok_or("an unknown lesson")?.clone()),
         None => None,
     };
-    bind_conversation(
+    let conversation = create_tutor_chat(
         bench.container.database(),
-        &SetConversationCourseRequestDto {
-            conversation_id: conversation.clone(),
+        &CreateTutorChatRequestDto {
             program_id: seeded.program_id.clone(),
             lesson_id,
+            title: format!("{} {}", bench.course.title, session.id),
         },
     )
     .await?;

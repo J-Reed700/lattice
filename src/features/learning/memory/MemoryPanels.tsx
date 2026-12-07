@@ -13,9 +13,11 @@ import { Textarea } from '@/components/ui/textarea';
 import { useApi } from '@/contexts/ApiContext';
 import { createNoteSaveQueue } from '@/features/journal/api/noteSaveQueue';
 import { WORKSPACE_NOTES_QUERY_KEY } from '@/features/journal/api/queries';
+import { learningMemoryKey } from '@/features/learning/api/learningQueryKeys';
 import { HandwrittenSynthesisTools } from '@/features/learning/memory/HandwrittenSynthesisTools';
+import { editedNote, noteEditState, type NoteText, type NotebookDrafts } from '@/features/learning/memory/notebookDrafts';
 import { recallGenerationKey, useRecallGenerationStore } from '@/features/learning/memory/recallGenerationStore';
-import { learningMemoryKey, useAcceptLearningCardDraft, useDiscardLearningCardDraft, useEnsureLearningLessonNote, useSaveLearningCardDraft, useReviewLearningStudyCard } from '@/features/learning/memory/useLearningMemory';
+import { useAcceptLearningCardDraft, useDiscardLearningCardDraft, useEnsureLearningLessonNote, useSaveLearningCardDraft, useReviewLearningStudyCard } from '@/features/learning/memory/useLearningMemory';
 import { CardText, cardPreview } from '@/features/learning/recall/CardText';
 import { fromNow, MAX_ATTEMPTS, RELEARN_GAP } from '@/features/learning/recall/flashcards/retrieval';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
@@ -36,11 +38,21 @@ function SourceProvenance({ sourceIds, program }: { sourceIds: string[]; program
   return <div className="mt-3 min-w-0 space-y-2 wrap-anywhere">{sources.map((source) => { const href = safeHref(source.url); return <details key={source.id} className="min-w-0 rounded-lg border border-border bg-bg"><summary aria-label={`Toggle source excerpt for ${source.title}`} className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs text-text-secondary"><FileText size={13} className="shrink-0 text-accent" /><span className="min-w-0 flex-1 truncate">{source.title}</span><span className="hidden shrink-0 text-text-muted sm:inline">Source excerpt</span></summary><div className="min-w-0 border-t border-border px-3 py-2.5"><p className="whitespace-pre-wrap text-xs leading-5 text-text-secondary">{source.excerpt}</p><p className="mt-2 text-[10px] text-text-muted">Acquired {new Date(source.acquiredAt).toLocaleString()}{href && <> · <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">Open reference <ExternalLink size={10} /></a></>}</p></div></details>; })}{!sources.length && <p className="text-xs text-text-muted">The source snapshot for this draft is not available.</p>}</div>;
 }
 
-type NoteDraft = { title: string; content: string };
+/** How long the learner pauses before an edit saves. */
+const NOTE_SAVE_PAUSE_MS = 750;
 
-export function NotebookPanel({ enabled, program, lessonId, memory, memoryLoading, memoryError, onRetryMemory, drafts, setDraft, compact = false, onOpenNotebook }: {
+/** The saved note moved on under an unsaved edit: the learner keeps their words or takes the saved note. */
+function NoteConflict({ onKeepMine, onUseSaved }: { onKeepMine: () => void; onUseSaved: () => void }) {
+  return <span role="alert" className="inline-flex flex-wrap items-center gap-2 text-warning-fg">
+    This note changed after you began editing it.
+    <button type="button" onClick={onUseSaved} className="text-accent underline">Use the saved note</button>
+    <button type="button" onClick={onKeepMine} className="text-accent underline">Keep my version</button>
+  </span>;
+}
+
+export function NotebookPanel({ enabled, program, lessonId, memory, memoryLoading, memoryError, onRetryMemory, drafts, compact = false, onOpenNotebook }: {
   program: LearningProgramDto; lessonId?: string; memory: LearningMemoryDto | undefined; memoryLoading: boolean; memoryError?: string;
-  onRetryMemory: () => void; drafts: Record<string, NoteDraft>; setDraft: (key: string, draft: NoteDraft) => void; enabled: boolean;
+  onRetryMemory: () => void; drafts: NotebookDrafts; enabled: boolean;
   compact?: boolean; onOpenNotebook?: () => void;
 }) {
   const api = useApi();
@@ -60,20 +72,28 @@ export function NotebookPanel({ enabled, program, lessonId, memory, memoryLoadin
   const noteItem = memory?.lessonNotes?.find((item) => item.lessonId === lessonId);
   const note = noteItem?.note;
   const key = `${program.summary.id}:${lessonId ?? 'none'}`;
-  const draft = note ? drafts[key] ?? { title: note.title, content: note.content } : undefined;
-  const title = draft?.title ?? '';
-  const content = draft?.content ?? '';
+  const noteState = note ? noteEditState(note, drafts.edits[key]) : undefined;
+  const title = noteState?.text.title ?? '';
+  const content = noteState?.text.content ?? '';
+  const write = (text: NoteText) => { if (note) drafts.write(key, note, text); };
 
   const save = useMutation({
-    mutationFn: (snapshot: WorkspaceNoteDto) => saveQueue.current(snapshot),
-    onSuccess: async (updated) => {
+    mutationFn: ({ snapshot }: { key: string; snapshot: WorkspaceNoteDto }) => saveQueue.current(snapshot),
+    onSuccess: async (updated, { key: savedKey }) => {
       client.setQueryData<LearningMemoryDto>(learningMemoryKey(program.summary.id), (current) => current && ({
         ...current,
         lessonNotes: current.lessonNotes.map((item) => item.note.id === updated.id ? { ...item, note: updated } : item),
       }));
+      drafts.settle(savedKey, updated);
       await client.invalidateQueries({ queryKey: WORKSPACE_NOTES_QUERY_KEY });
     },
   });
+  const saveNote = save.mutate;
+  const resetSave = save.reset;
+
+  useEffect(() => {
+    resetSave();
+  }, [key, resetSave]);
 
   useEffect(() => {
     if (!enabled || (compact && !marginOpen) || !lessonId || program.summary.status !== 'active' || !memory || note || memoryLoading) return;
@@ -82,23 +102,31 @@ export function NotebookPanel({ enabled, program, lessonId, memory, memoryLoadin
     ensure.mutate({ programId: program.summary.id, lessonId });
   }, [enabled, compact, marginOpen, ensure, key, lessonId, memory, memoryLoading, note, program.summary.id, program.summary.status]);
 
-  const dirty = Boolean(note && (title !== note.title || content !== note.content));
+  const unsaved = noteState?.kind === 'unsaved' ? noteState.edit : undefined;
+  const conflict = noteState?.kind === 'conflict';
   const titleMissing = Boolean(note && !title.trim());
   const saveCurrent = () => {
-    if (!note || !dirty || !title.trim()) return;
-    save.mutate({ ...note, title: title.trim(), content });
+    if (!note || !unsaved || !title.trim()) return;
+    saveNote({ key, snapshot: editedNote(note, unsaved) });
   };
+  const conflictActions = note && (
+    <NoteConflict
+      onUseSaved={() => { resetSave(); drafts.drop(key); }}
+      onKeepMine={() => { resetSave(); drafts.rebase(key, note); }}
+    />
+  );
 
   flushAllRef.current = async () => {
     const latestMemory = latest.current.memory;
     if (!latestMemory) return true;
     for (const item of latestMemory.lessonNotes ?? []) {
       const draftKey = `${program.summary.id}:${item.lessonId}`;
-      const candidate = latest.current.drafts[draftKey] ?? { title: item.note.title, content: item.note.content };
-      if (candidate.title === item.note.title && candidate.content === item.note.content) continue;
-      if (!candidate.title.trim()) return false;
+      const state = noteEditState(item.note, latest.current.drafts.edits[draftKey]);
+      if (state.kind === 'saved') continue;
+      // A conflict waits for the learner to choose; saving it would write over the note.
+      if (state.kind === 'conflict' || !state.text.title.trim()) return false;
       try {
-        await save.mutateAsync({ ...item.note, title: candidate.title.trim(), content: candidate.content });
+        await save.mutateAsync({ key: draftKey, snapshot: editedNote(item.note, state.edit) });
       } catch {
         return false;
       }
@@ -109,10 +137,10 @@ export function NotebookPanel({ enabled, program, lessonId, memory, memoryLoadin
   useEffect(() => registerPendingSave(() => flushAllRef.current()), []);
 
   useEffect(() => {
-    if (!dirty || !note || !title.trim()) return;
-    const timer = window.setTimeout(() => save.mutate({ ...note, title: title.trim(), content }), 750);
+    if (!unsaved || !note || !unsaved.text.title.trim()) return;
+    const timer = window.setTimeout(() => saveNote({ key, snapshot: editedNote(note, unsaved) }), NOTE_SAVE_PAUSE_MS);
     return () => window.clearTimeout(timer);
-  }, [dirty, note, title, content, save]);
+  }, [key, note, unsaved, saveNote]);
 
   const retryEnsure = () => {
     if (!lessonId) return;
@@ -125,8 +153,8 @@ export function NotebookPanel({ enabled, program, lessonId, memory, memoryLoadin
     {memoryError && !memory ? <div className="studio-note-empty"><p role="alert">Notes could not load: {memoryError}</p><button type="button" onClick={onRetryMemory}>Retry</button></div>
       : ensure.isError && !note ? <div className="studio-note-empty"><p role="alert">Notes could not open: {ensure.error.message}</p><button type="button" onClick={retryEnsure}>Retry</button></div>
         : note ? <>
-          <textarea aria-label="Lesson margin notes" value={content} onChange={(event) => setDraft(key, { title, content: event.target.value })} placeholder="What stands out? Put the idea in your own words…" />
-          <div className="studio-note-status">{titleMissing ? <span role="alert">Add a page title in Notebook to save these notes.</span> : save.isError ? <><span role="alert">Could not save: {save.error.message}</span><button type="button" onClick={saveCurrent} className="text-accent underline">Retry save</button></> : <SaveStatus state={save.isPending ? 'saving' : dirty ? 'unsaved' : 'saved'} savedLabel="Saved to Journal" unsavedLabel="Unsaved changes · saves after you pause" />}</div>
+          <textarea aria-label="Lesson margin notes" value={content} onChange={(event) => write({ title, content: event.target.value })} placeholder="What stands out? Put the idea in your own words…" />
+          <div className="studio-note-status">{conflict ? conflictActions : titleMissing ? <span role="alert">Add a page title in Notebook to save these notes.</span> : save.isError ? <><span role="alert">Could not save: {save.error.message}</span>{Boolean(unsaved) && <button type="button" onClick={saveCurrent} className="text-accent underline">Retry save</button>}</> : <SaveStatus state={save.isPending ? 'saving' : unsaved ? 'unsaved' : 'saved'} savedLabel="Saved to Journal" unsavedLabel="Unsaved changes · saves after you pause" />}</div>
         </> : memoryLoading || marginOpen ? <p role="status" className="studio-note-empty">Opening your lesson notes…</p>
           : <div className="studio-note-empty"><p>Keep a question, a connection, or an explanation in your own words.</p><button type="button" onClick={() => setMarginOpen(true)}><PencilLine size={13} /> Add a lesson note</button></div>}
   </section>;
@@ -149,7 +177,7 @@ export function NotebookPanel({ enabled, program, lessonId, memory, memoryLoadin
     <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border-subtle px-6 py-5"><div><div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[.16em] text-accent"><BookOpen size={14} /> Lesson notebook</div><h3 className="mt-1 font-sans text-lg font-semibold tracking-[-0.02em] text-text-primary">A place to make the idea your own</h3></div><button type="button" disabled={titleMissing} onClick={() => void openJournal()} className="inline-flex h-8 items-center gap-2 rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-secondary shadow-control hover:border-border-strong hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50">Open full Journal <ExternalLink size={13} /></button></header>
     <div className="px-6 py-6 sm:px-8">
       <label htmlFor={`note-title-${lessonId}`} className="sr-only">Notebook page title</label>
-      <input id={`note-title-${lessonId}`} value={title} onChange={(event) => setDraft(key, { title: event.target.value, content })} className="w-full border-b border-border bg-transparent pb-3 font-serif text-2xl text-text-primary outline-hidden focus:border-accent" />
+      <input id={`note-title-${lessonId}`} value={title} onChange={(event) => write({ title: event.target.value, content })} className="w-full border-b border-border bg-transparent pb-3 font-serif text-2xl text-text-primary outline-hidden focus:border-accent" />
       <div className="mb-2 mt-6 flex flex-wrap items-center justify-between gap-2">
         <label className="block text-xs font-semibold uppercase tracking-[.12em] text-text-muted">Your notes</label>
         <div role="group" aria-label="Notebook input mode" className="flex flex-wrap gap-1 rounded-lg border border-border bg-bg p-1 text-xs">
@@ -190,7 +218,7 @@ export function NotebookPanel({ enabled, program, lessonId, memory, memoryLoadin
       </div>
       <div hidden={noteMode === 'handwritten'}>
         <div className="min-h-[280px] rounded-xl border border-border bg-bg/70 px-4 py-3 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/10">
-          <TiptapEditor value={content} onChange={(markdown) => setDraft(key, { title, content: markdown })} ariaLabel="Your notes" placeholder="What stands out? What do you want to remember, question, or explain in your own words?" className="min-h-[250px] text-sm leading-7 text-text-primary" />
+          <TiptapEditor value={content} onChange={(markdown) => write({ title, content: markdown })} ariaLabel="Your notes" placeholder="What stands out? What do you want to remember, question, or explain in your own words?" className="min-h-[250px] text-sm leading-7 text-text-primary" />
         </div>
       </div>
       <HandwrittenSynthesisTools
@@ -199,9 +227,9 @@ export function NotebookPanel({ enabled, program, lessonId, memory, memoryLoadin
         lessonKey={key}
         sketchpadOpen={noteMode !== 'typed'}
         onSketchpadOpenChange={(open) => setNoteMode((current) => (open ? (current === 'handwritten' ? 'handwritten' : 'split') : 'typed'))}
-        onInsertSynthesis={(snippet) => setDraft(key, { title, content: content ? `${content}\n\n${snippet}` : snippet })}
+        onInsertSynthesis={(snippet) => write({ title, content: content ? `${content}\n\n${snippet}` : snippet })}
       />
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3"><div className="text-xs">{titleMissing ? <span role="alert" className="text-warning-fg">Add a page title before saving or opening Journal.</span> : <SaveStatus state={save.isPending ? 'saving' : save.isError ? 'error' : dirty ? 'unsaved' : 'saved'} error={save.error?.message} savedLabel="Saved to Journal" unsavedLabel="Unsaved changes · saves after you pause" /> }</div>{save.isError && !titleMissing && <button type="button" onClick={saveCurrent} className="inline-flex items-center gap-2 rounded-lg border border-border-default bg-surface px-3 py-1.5 text-xs shadow-control"><RotateCcw size={13} /> Retry save</button>}<p className="ml-auto text-[10px] text-text-muted">Lesson-linked canonical Journal page</p></div>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3"><div className="text-xs">{conflict ? conflictActions : titleMissing ? <span role="alert" className="text-warning-fg">Add a page title before saving or opening Journal.</span> : <SaveStatus state={save.isPending ? 'saving' : save.isError ? 'error' : unsaved ? 'unsaved' : 'saved'} error={save.error?.message} savedLabel="Saved to Journal" unsavedLabel="Unsaved changes · saves after you pause" /> }</div>{save.isError && Boolean(unsaved) && !titleMissing && !conflict && <button type="button" onClick={saveCurrent} className="inline-flex items-center gap-2 rounded-lg border border-border-default bg-surface px-3 py-1.5 text-xs shadow-control"><RotateCcw size={13} /> Retry save</button>}<p className="ml-auto text-[10px] text-text-muted">Lesson-linked canonical Journal page</p></div>
     </div>
   </section>;
 }

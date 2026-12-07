@@ -125,8 +125,8 @@ const job = (overrides: Partial<LearningGenerationJob>): LearningGenerationJob =
 
 function show(course: LearningProgramDto, onReview = vi.fn(), destination?: StudyDestination, client = new QueryClient({ defaultOptions: { queries: { retry: false } } }), onPrepareModule = vi.fn()) {
   render(<QueryClientProvider client={client}>
-    <ProgramWorkspace program={course} destination={destination} onBack={vi.fn()} onOpenProgram={vi.fn()} onAccept={vi.fn()} acceptPending={false}
-      onPrepare={vi.fn()} preparePending={false} onPrepareModule={onPrepareModule} onComplete={vi.fn()} completePending={false}
+    <ProgramWorkspace program={course} destination={destination} onBack={vi.fn()} onOpenProgram={vi.fn()} acceptance={{ onAccept: vi.fn(), pending: false }}
+      preparation={{ onPrepare: vi.fn(), onPrepareModule, pending: false }} completion={{ onComplete: vi.fn(), pending: false }}
       onReview={onReview} />
   </QueryClientProvider>);
   return onReview;
@@ -431,6 +431,66 @@ describe('Course page', () => {
     expect(moduleDetails).toHaveFocus();
   });
 
+  it('opens the More menu from the keyboard, walks it with the arrow keys, and returns focus to More on Escape', async () => {
+    const user = userEvent.setup();
+    show(program('Circulation'));
+    const more = await screen.findByRole('button', { name: 'More' });
+
+    more.focus();
+    await user.keyboard('{Enter}');
+    const items = within(screen.getByRole('menu', { name: 'More workspace tools' })).getAllByRole('menuitem');
+    expect(items.map((item) => item.textContent)).toEqual(['Plan', 'Canvas', 'Import & export']);
+    expect(items[0]).toHaveFocus();
+
+    await user.keyboard('{ArrowDown}');
+    expect(items[1]).toHaveFocus();
+    await user.keyboard('{End}');
+    expect(items[2]).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(items[0]).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(items[2]).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(more).toHaveFocus();
+  });
+
+  it('marks More as the current page while a tool behind it is open, and closes the menu on choosing', async () => {
+    const user = userEvent.setup();
+    show(program('Circulation'));
+    const more = await screen.findByRole('button', { name: 'More' });
+    expect(more).not.toHaveAttribute('aria-current');
+
+    await user.click(more);
+    await user.click(screen.getByRole('menuitem', { name: 'Import & export' }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(more).toHaveAttribute('aria-current', 'page');
+    // The chosen tool takes focus as soon as it is open, with no wait for a frame.
+    expect(screen.getByRole('tabpanel', { name: 'Import & export' })).toHaveFocus();
+
+    await user.click(more);
+    expect(screen.getByRole('menuitem', { name: 'Import & export' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('menuitem', { name: 'Plan' })).not.toHaveAttribute('aria-current');
+  });
+
+  it('has one tabpanel, named by the selected tab, which every tab controls', async () => {
+    const user = userEvent.setup();
+    show(program('Circulation'));
+    const tabs = within(screen.getByRole('tablist', { name: 'Program workspace' }));
+
+    const lessons = await screen.findByRole('tabpanel', { name: 'Lessons' });
+    expect(screen.getAllByRole('tabpanel')).toEqual([lessons]);
+    expect(tabs.getByRole('tab', { name: 'Quizzes' })).toHaveAttribute('aria-controls', lessons.id);
+
+    await user.click(tabs.getByRole('tab', { name: 'Quizzes' }));
+    expect(await screen.findByRole('tabpanel', { name: 'Quizzes' })).toBe(lessons);
+    expect(screen.getAllByRole('tabpanel')).toHaveLength(1);
+
+    await user.click(tabs.getByRole('tab', { name: 'Practice' }));
+    expect(await screen.findByRole('tabpanel', { name: 'Practice' })).toBe(lessons);
+  });
+
   it('allows switching written practice to Feynman technique (Teach a beginner)', async () => {
     const user = userEvent.setup();
     show(program(GOAL));
@@ -521,8 +581,8 @@ describe('The course progress line', () => {
     api.plan.mockResolvedValue({ ok: true, data: { programId: 'program-1', jobs } });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const page = (current: LearningProgramDto) => <QueryClientProvider client={client}>
-      <ProgramWorkspace program={current} onBack={vi.fn()} onOpenProgram={vi.fn()} onAccept={vi.fn()} acceptPending={false}
-        onPrepare={vi.fn()} preparePending={false} onLessonOpened={onLessonOpened} onComplete={vi.fn()} completePending={false} />
+      <ProgramWorkspace program={current} onBack={vi.fn()} onOpenProgram={vi.fn()} acceptance={{ onAccept: vi.fn(), pending: false }}
+        preparation={{ onPrepare: vi.fn(), onLessonOpened, pending: false }} completion={{ onComplete: vi.fn(), pending: false }} />
     </QueryClientProvider>;
     const view = render(page(course));
     return { onLessonOpened, update: (current: LearningProgramDto) => view.rerender(page(current)) };
@@ -704,12 +764,9 @@ describe('The course progress line', () => {
           program={readyCourse}
           onBack={vi.fn()}
           onOpenProgram={vi.fn()}
-          onAccept={vi.fn()}
-          acceptPending={false}
-          onPrepare={vi.fn()}
-          preparePending={false}
-          onComplete={vi.fn()}
-          completePending={false}
+          acceptance={{ onAccept: vi.fn(), pending: false }}
+          preparation={{ onPrepare: vi.fn(), pending: false }}
+          completion={{ onComplete: vi.fn(), pending: false }}
         />
       </QueryClientProvider>,
     );
@@ -725,8 +782,8 @@ describe('The course progress line', () => {
     api.review.mockResolvedValue({ ok: true, data: null });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}>
-      <ProgramWorkspace program={course()} onBack={vi.fn()} onOpenProgram={vi.fn()} onAccept={vi.fn()} acceptPending={false}
-        onPrepare={vi.fn()} preparePending={false} onComplete={vi.fn()} completePending={false} onReaderContextChange={onReaderContextChange} />
+      <ProgramWorkspace program={course()} onBack={vi.fn()} onOpenProgram={vi.fn()} acceptance={{ onAccept: vi.fn(), pending: false }}
+        preparation={{ onPrepare: vi.fn(), pending: false }} completion={{ onComplete: vi.fn(), pending: false }} onReaderContextChange={onReaderContextChange} />
     </QueryClientProvider>);
     expect(onReaderContextChange).toHaveBeenCalledWith('lessons:');
     await user.click(screen.getByRole('tab', { name: 'Sources' }));
@@ -741,8 +798,8 @@ describe('The course progress line', () => {
     api.review.mockResolvedValue({ ok: true, data: null });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}>
-      <ProgramWorkspace program={course()} onBack={vi.fn()} onOpenProgram={onOpenProgram} onAccept={vi.fn()} acceptPending={false}
-        onPrepare={vi.fn()} preparePending={false} onComplete={vi.fn()} completePending={false} />
+      <ProgramWorkspace program={course()} onBack={vi.fn()} onOpenProgram={onOpenProgram} acceptance={{ onAccept: vi.fn(), pending: false }}
+        preparation={{ onPrepare: vi.fn(), pending: false }} completion={{ onComplete: vi.fn(), pending: false }} />
     </QueryClientProvider>);
 
     act(() => {

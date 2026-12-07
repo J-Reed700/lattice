@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, type ApiClient } from '@/contexts/ApiContext';
 import type { WaitingClaimsCheck } from '@/features/learning/api/client';
 import { invalidateLearningSourceDependents } from '@/features/learning/api/learningInvalidation';
+import { learningSourceSearchKey, learningSourceVersionKey, learningSourcesKey } from '@/features/learning/api/learningQueryKeys';
 import type {
   AddLearningDocumentSourceRequestDto,
   AddLearningTextSourceRequestDto,
@@ -18,12 +19,6 @@ import type {
 } from '@/lib/bindings';
 import { unwrapApiResult as unwrap } from '@/types/api/result';
 
-
-export const learningSourcesKey = (programId: string) => ['learning-sources', programId] as const;
-export const learningSourceVersionKey = (request: GetLearningSourceVersionRequestDto | null) =>
-  ['learning-source-version', request?.programId, request?.sourceId, request?.versionId] as const;
-export const learningSourceSearchKey = (request: SearchLearningSourcesRequestDto | null) =>
-  ['learning-source-search', request?.programId, request?.query, request?.limit] as const;
 
 export function useLearningSourceWorkspace(programId: string) {
   const api = useApi();

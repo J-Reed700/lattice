@@ -605,7 +605,7 @@ async fn failed_lesson_review_retries_the_saved_draft_then_verifies_and_publishe
     .await;
     let error = first.expect_err("an unreadable review must fail");
     assert!(error.to_string().contains("could not be read"));
-    assert_eq!(llm.authored.load(Ordering::Relaxed), 1);
+    assert_eq!(llm.authored.load(Ordering::Relaxed), 3);
     JobStore::new(db.clone())
         .fail(&job.id, "generation_failed", &error.to_string())
         .await?;
@@ -642,7 +642,7 @@ async fn failed_lesson_review_retries_the_saved_draft_then_verifies_and_publishe
     .await?;
     assert_eq!(
         llm.authored.load(Ordering::Relaxed),
-        1,
+        3,
         "Retry must not author the lesson again"
     );
     assert!(
@@ -1395,7 +1395,6 @@ async fn depth_is_enforced_and_failed_source_acquisition_cannot_become_a_topic_c
             |raw| generation::decode_outline(raw, &request, &[]),
         )
         .await
-        .map(|(modules, _, _)| modules)
     };
     assert!(drafted(outline(2, 2), LearningCourseDepth::Course)
         .await

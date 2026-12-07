@@ -1,23 +1,11 @@
 import { Channel } from '@tauri-apps/api/core';
 
 import type * as Wire from '@/lib/bindings';
-import type { CommandArgList, CommandName } from '@/shared/ipc/transport';
 import type { ApiResult } from '@/types';
 
 import { generationJobsApi } from './generationJobs';
 import { learningCall } from './learningCall';
 import { lessonReviewApi } from './lessonReview';
-
-async function invokeCommand<C extends CommandName>(
-  command: C,
-  ...args: CommandArgList<C>
-): Promise<Wire.CommandResults[C]> {
-  const result = await learningCall(command, ...args);
-  if (!result.ok) {
-    throw new Error(result.error);
-  }
-  return result.data;
-}
 
 /** Whether a newly added source is checked against the course's waiting claims, and how that check reports. */
 export interface WaitingClaimsCheck {
@@ -736,20 +724,31 @@ export const learningApi = {
 
   createLearningTangent: (
     request: Wire.CreateLearningTangentRequestDto,
-  ): Promise<Wire.LearningTangentDto> =>
-    invokeCommand('create_learning_tangent', { request }),
+  ): Promise<ApiResult<Wire.LearningTangentDto>> =>
+    learningCall('create_learning_tangent', { request }),
 
   listLearningTangents: (
     programId?: string | null,
-  ): Promise<Wire.LearningTangentDto[]> =>
-    invokeCommand('list_learning_tangents', {
+  ): Promise<ApiResult<Wire.LearningTangentDto[]>> =>
+    learningCall('list_learning_tangents', {
       request: { programId: programId ?? null },
     }),
 
-  setConversationCourse: (
-    request: Wire.SetConversationCourseRequestDto,
-  ): Promise<null> =>
-    invokeCommand('set_conversation_course', { request }),
+  /** Makes a tutor chat already bound to its course, and to the lesson it is opened from when it is. */
+  createTutorChat: (
+    request: Wire.CreateTutorChatRequestDto,
+  ): Promise<ApiResult<Wire.ConversationDto>> =>
+    learningCall('create_tutor_chat', { request }),
+
+  deepenLearningSection: (
+    request: Wire.DeepenLearningSectionRequestDto,
+  ): Promise<ApiResult<Wire.DeepenLearningSectionResultDto>> =>
+    learningCall('deepen_learning_section', { request }),
+
+  critiqueLessonResponse: (
+    request: Wire.CritiqueLessonResponseRequestDto,
+  ): Promise<ApiResult<Wire.LessonResponseCritiqueDto>> =>
+    learningCall('critique_lesson_response', { request }),
 };
 
 export type {

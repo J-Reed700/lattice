@@ -5,32 +5,30 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as Wire from '@/lib/bindings';
-import { queryClient } from '@/lib/queryClient';
-import { apiCall } from '@/shared/ipc/transport';
 
-import { usePracticeFit } from './usePracticeData';
-import { sessionApi } from '../session/sessionApi';
+import { usePracticeDue, usePracticeFit, usePracticeProfile } from './usePracticeData';
 
-const api = vi.hoisted(() => ({ getFit: vi.fn(), checkFit: vi.fn() }));
+const api = vi.hoisted(() => ({ getFit: vi.fn(), checkFit: vi.fn(), getProfile: vi.fn(), due: vi.fn() }));
 vi.mock('./practiceHomeApi', () => ({ practiceHomeApi: api }));
-vi.mock('@/shared/ipc/transport', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/shared/ipc/transport')>()),
-  apiCall: vi.fn().mockResolvedValue({ ok: true, data: { sessionId: 's-1' } }),
-}));
 
 const fit = (...fits: Wire.KindFit[]): Wire.PracticeFitDto => ({
   kinds: fits.map((state, at) => ({ kind: `kind-${at}`, fit: state, reason: null })),
 });
 
-function run() {
+function createWrapper() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-  return renderHook(() => usePracticeFit('course-1'), { wrapper });
+  return ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+
+function run(programId = 'course-1') {
+  return renderHook(() => usePracticeFit(programId), { wrapper: createWrapper() });
 }
 
 beforeEach(() => {
   api.getFit.mockReset();
   api.checkFit.mockReset();
+  api.getProfile.mockReset();
+  api.due.mockReset();
 });
 
 describe('usePracticeFit', () => {
@@ -49,18 +47,16 @@ describe('usePracticeFit', () => {
     expect(api.checkFit).not.toHaveBeenCalled();
   });
 
-  it('invalidates practice home queries when sessionApi mutates a coding session', async () => {
-    vi.mocked(apiCall).mockResolvedValue({ ok: true, data: { sessionId: 's-1' } as never });
-    const spy = vi.spyOn(queryClient, 'invalidateQueries');
-    await sessionApi.finish({
-      operationId: 'op-1',
-      programId: 'course-1',
-      sessionId: 's-1',
-      piece: { kind: 'program', files: [] } as unknown as Parameters<typeof sessionApi.finish>[0]['piece'],
-    });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ['learning-exercise-sessions', 'course-1'] });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ['learning-practice-due', 'course-1'] });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ['learning-practice-fit', 'course-1'] });
-    spy.mockRestore();
+  it('does not issue program-scoped queries when programId is empty', () => {
+    const wrapper = createWrapper();
+    renderHook(() => ({
+      fit: usePracticeFit(''),
+      profile: usePracticeProfile(''),
+      due: usePracticeDue(''),
+    }), { wrapper });
+
+    expect(api.getFit).not.toHaveBeenCalled();
+    expect(api.getProfile).not.toHaveBeenCalled();
+    expect(api.due).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 use super::*;
 use serde_json::json;
+use Remedy::{Edits, Whole};
 
 #[test]
 fn sites_come_from_the_application_s_own_indices() {
@@ -73,7 +74,7 @@ fn a_finding_has_its_own_id_and_keeps_it_whatever_its_note_says() {
     );
     assert_eq!(first.id(), reworded.id());
     assert_eq!(first.id().as_str(), "reviewer/1");
-    assert_eq!(first.id().reviewer_number(), Some(1));
+    assert_eq!(first.id().reviewer(), Some((Shortcoming::Flaw, 1)));
     assert_ne!(first.id(), ReviewFinding::reviewer(2, Some(part), "x").id());
     assert_eq!(first.place().id(), "teaching:section-2");
     assert_ne!(
@@ -169,19 +170,6 @@ fn a_sentence_the_lesson_already_had_elsewhere_is_not_new() {
 }
 
 #[test]
-fn a_list_reads_as_plain_words() {
-    let list =
-        |items: &[&str]| join_plain(&items.iter().map(|i| (*i).to_owned()).collect::<Vec<_>>());
-    assert_eq!(list(&[]), "");
-    assert_eq!(list(&["30"]), "30");
-    assert_eq!(list(&["30", "seconds"]), "30 and seconds");
-    assert_eq!(
-        list(&["30", "seconds", "retry once"]),
-        "30, seconds and retry once"
-    );
-}
-
-#[test]
 fn a_part_is_named_by_its_place_in_the_lesson_counted_from_one() {
     assert_eq!(FindingSite::Section(2).plain(), "section 3");
     assert_eq!(FindingSite::Question(1).plain(), "question 2");
@@ -225,42 +213,43 @@ fn a_unit_s_hash_changes_with_its_text_only() {
     );
 }
 
+/// Every rule with the remedy its fix needs.
+const REMEDIES: [(Rule, Remedy); 30] = [
+    (Rule::Unreadable, Whole),
+    (Rule::Schema, Whole),
+    (Rule::BlockBody, Whole),
+    (Rule::PracticeRubric, Whole),
+    (Rule::Quotation, Edits),
+    (Rule::TitleMissing, Whole),
+    (Rule::TitleRepeated, Edits),
+    (Rule::CheckHoldback, Edits),
+    (Rule::FenceUnclosed, Edits),
+    (Rule::PromptMissing, Whole),
+    (Rule::PromptRepeated, Edits),
+    (Rule::ExplanationMissing, Whole),
+    (Rule::Choices, Whole),
+    (Rule::KeyLongest, Edits),
+    (Rule::AnswerInPrompt, Edits),
+    (Rule::ChoiceByPosition, Edits),
+    (Rule::RationaleCount, Whole),
+    (Rule::RationaleMissing, Whole),
+    (Rule::Uncited, Edits),
+    (Rule::CitationLabel, Edits),
+    (Rule::SourceNumber, Edits),
+    (Rule::SentenceRepeated, Edits),
+    (Rule::UnshownCheck, Whole),
+    (Rule::RecapFirst, Whole),
+    (Rule::SectionMix, Whole),
+    (Rule::QuestionCount, Whole),
+    (Rule::NoExplanation, Whole),
+    (Rule::QuestionKinds, Whole),
+    (Rule::CopiedWording, Edits),
+    (Rule::CompanyFraming, Edits),
+];
+
 #[test]
 fn each_rule_has_the_remedy_its_fix_needs() {
-    use Remedy::{Edits, Whole};
-    let table = [
-        (Rule::Unreadable, Whole),
-        (Rule::Schema, Whole),
-        (Rule::BlockBody, Whole),
-        (Rule::PracticeRubric, Whole),
-        (Rule::Quotation, Edits),
-        (Rule::TitleMissing, Whole),
-        (Rule::TitleRepeated, Edits),
-        (Rule::CheckHoldback, Edits),
-        (Rule::FenceUnclosed, Edits),
-        (Rule::PromptMissing, Whole),
-        (Rule::PromptRepeated, Edits),
-        (Rule::ExplanationMissing, Whole),
-        (Rule::Choices, Whole),
-        (Rule::KeyLongest, Edits),
-        (Rule::AnswerInPrompt, Edits),
-        (Rule::ChoiceByPosition, Edits),
-        (Rule::RationaleCount, Whole),
-        (Rule::RationaleMissing, Whole),
-        (Rule::Uncited, Edits),
-        (Rule::CitationLabel, Edits),
-        (Rule::SourceNumber, Edits),
-        (Rule::SentenceRepeated, Edits),
-        (Rule::UnshownCheck, Whole),
-        (Rule::RecapFirst, Whole),
-        (Rule::SectionMix, Whole),
-        (Rule::QuestionCount, Whole),
-        (Rule::NoExplanation, Whole),
-        (Rule::QuestionKinds, Whole),
-        (Rule::CopiedWording, Edits),
-        (Rule::CompanyFraming, Edits),
-    ];
-    for (rule, remedy) in table {
+    for (rule, remedy) in REMEDIES {
         assert_eq!(rule.remedy(), remedy, "{rule:?}");
         let finding = ReviewFinding::rule(rule, FindingKind::Structure, FindingSite::Lesson, "n");
         assert_eq!(finding.remedy(), remedy, "{rule:?}");
@@ -376,4 +365,206 @@ fn a_verdict_quote_is_located_as_the_lesson_bytes() {
         part_quote(&candidate, FindingSite::Question(0), "rule"),
         None
     );
+}
+
+const SHORTCOMINGS: [Shortcoming; 2] = [Shortcoming::Flaw, Shortcoming::Gap];
+
+const PLAN_CHECKS: [PlanCheck; 4] = [
+    PlanCheck::Planned,
+    PlanCheck::Used,
+    PlanCheck::Contradiction,
+    PlanCheck::Unseen,
+];
+
+/// A finding of every origin there is: each rule with and without a subject,
+/// each plan check, the answer key, and the reviewer of each shortcoming.
+fn every_origin() -> Vec<ReviewFinding> {
+    let part = FindingSite::Section(1);
+    let mut findings: Vec<ReviewFinding> = Vec::new();
+    for (rule, _) in REMEDIES {
+        findings.push(ReviewFinding::rule(rule, FindingKind::Structure, part, "x"));
+        findings.push(ReviewFinding::rule_about(
+            rule,
+            FindingKind::Quotation,
+            part,
+            "A sentence.",
+            "x",
+        ));
+    }
+    for check in PLAN_CHECKS {
+        findings.push(ReviewFinding::plan(check, "idea-1", part, "x"));
+    }
+    findings.push(ReviewFinding::answer_key(2, "x"));
+    for shortcoming in SHORTCOMINGS {
+        findings.push(ReviewFinding::reviewer_of(4, shortcoming, Some(part), "x"));
+    }
+    findings
+}
+
+#[test]
+fn every_id_reads_back_to_the_kind_of_the_origin_that_wrote_it() {
+    for finding in every_origin() {
+        let id = finding.id();
+        assert_eq!(id.kind(), Some(finding.origin.kind()), "{}", id.as_str());
+        assert!(
+            id.as_str().starts_with(&finding.origin.kind().to_string()),
+            "{}",
+            id.as_str()
+        );
+    }
+}
+
+#[test]
+fn an_id_adds_teaching_exactly_when_its_finding_does() {
+    let findings = every_origin();
+    for finding in &findings {
+        let id = finding.id();
+        assert_eq!(id.adds(), finding.adds(), "{}", id.as_str());
+        assert_eq!(id.adds(), finding.origin.adds(), "{}", id.as_str());
+        let part = FindingSite::Section(1);
+        assert_eq!(
+            id.ends_with_its_part(part),
+            !finding.adds(),
+            "{}",
+            id.as_str()
+        );
+        assert!(
+            !id.ends_with_its_part(FindingSite::Lesson),
+            "{}",
+            id.as_str()
+        );
+    }
+    assert!(findings.iter().any(ReviewFinding::adds));
+    assert!(findings.iter().any(|finding| !finding.adds()));
+}
+
+#[test]
+fn a_finding_adds_teaching_when_a_reviewer_names_a_gap_or_the_plan_names_what_the_lesson_lacks() {
+    let adding: Vec<OriginKind> = every_origin()
+        .iter()
+        .filter(|finding| finding.adds())
+        .map(|finding| finding.origin.kind())
+        .collect();
+    assert_eq!(
+        adding,
+        [
+            OriginKind::Plan(PlanCheck::Planned),
+            OriginKind::Plan(PlanCheck::Used),
+            OriginKind::Reviewer(Shortcoming::Gap),
+        ]
+    );
+    let section = FindingSite::Section(0);
+    let gap = ReviewFinding::reviewer_of(
+        1,
+        Shortcoming::Gap,
+        Some(section),
+        "Section 1 states the rest time but never says what resting does to the meat.",
+    );
+    let flaw = ReviewFinding::reviewer(1, Some(section), "Section 1 names the wrong resting time.");
+    assert!(gap.adds() && !flaw.adds());
+    assert!(!gap.id().ends_with_its_part(section));
+    assert!(flaw.id().ends_with_its_part(section));
+}
+
+#[test]
+fn a_reviewer_id_names_its_number_and_a_gap_names_itself() {
+    let part = Some(FindingSite::Section(1));
+    for shortcoming in SHORTCOMINGS {
+        let finding = ReviewFinding::reviewer_of(4, shortcoming, part, "x");
+        assert_eq!(finding.id().reviewer(), Some((shortcoming, 4)));
+    }
+    // What main stored for every reviewer finding reads as a flaw.
+    assert_eq!(
+        FindingId::stored("reviewer/4".into()).reviewer(),
+        Some((Shortcoming::Flaw, 4))
+    );
+    assert_eq!(
+        ReviewFinding::reviewer_of(4, Shortcoming::Gap, part, "x")
+            .id()
+            .as_str(),
+        "reviewer/gap/4"
+    );
+    for other in [
+        "reviewer/x",
+        "reviewer/gap",
+        "reviewer/gap/",
+        "reviewer/flaw/4",
+        "reviewer_depth/4",
+        "key/question-1",
+        "rule/schema/lesson",
+    ] {
+        assert_eq!(FindingId::stored(other.into()).reviewer(), None, "{other}");
+    }
+}
+
+#[test]
+fn an_id_that_no_finding_has_is_of_no_kind() {
+    for id in [
+        "",
+        "reviewer_depth/4",
+        "rule/no-such-rule/lesson",
+        "plan/maybe/x",
+    ] {
+        assert_eq!(FindingId::stored(id.into()).kind(), None, "{id:?}");
+    }
+    assert_eq!(
+        FindingId::stored("key/question-1".into()).kind(),
+        Some(OriginKind::AnswerKey)
+    );
+}
+
+#[test]
+fn a_reviewer_finding_stored_without_a_shortcoming_is_a_flaw() {
+    let stored: Origin = serde_json::from_value(json!({"by":"reviewer","number":4})).unwrap();
+    assert_eq!(
+        stored,
+        Origin::Reviewer {
+            number: 4,
+            shortcoming: Shortcoming::Flaw
+        }
+    );
+    for shortcoming in SHORTCOMINGS {
+        let origin = Origin::Reviewer {
+            number: 4,
+            shortcoming,
+        };
+        let written = serde_json::to_value(&origin).unwrap();
+        assert_eq!(serde_json::from_value::<Origin>(written).unwrap(), origin);
+    }
+}
+
+#[test]
+fn a_kind_of_finding_is_kept_as_its_one_text() {
+    for finding in every_origin() {
+        let kind = finding.origin.kind();
+        let written = serde_json::to_value(kind).unwrap();
+        assert_eq!(written, json!(kind.to_string()));
+        assert_eq!(serde_json::from_value::<OriginKind>(written).unwrap(), kind);
+    }
+    for text in [
+        "reviewer/4",
+        "reviewer_depth",
+        "rule",
+        "rule/no-such-rule",
+        "",
+    ] {
+        assert!(
+            serde_json::from_value::<OriginKind>(json!(text)).is_err(),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn only_a_reviewer_finding_is_the_reviewers() {
+    for shortcoming in SHORTCOMINGS {
+        let origin = Origin::Reviewer {
+            number: 3,
+            shortcoming,
+        };
+        assert!(origin.is_reviewer());
+        assert_eq!(origin.reviewer_number(), Some(3));
+    }
+    assert!(!Origin::AnswerKey.is_reviewer());
+    assert_eq!(Origin::AnswerKey.reviewer_number(), None);
 }

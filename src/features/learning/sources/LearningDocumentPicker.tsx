@@ -5,6 +5,7 @@ import { BookOpen, Search, X } from 'lucide-react';
 
 import { useApi } from '@/contexts/ApiContext';
 import { useConversationUiStore } from '@/features/chat/stores/conversationUiStore';
+import { learningSpaceDocumentsKey } from '@/features/learning/api/learningQueryKeys';
 import { useSpacesQuery } from '@/features/spaces/api/queries';
 import { GENERAL_SPACE_ID } from '@/features/spaces/model/spaces';
 
@@ -22,7 +23,7 @@ export function LearningDocumentPicker({ selected, onChange, limit }: {
   const [search, setSearch] = useState('');
   const spaces = useSpacesQuery();
   const documents = useQuery({
-    queryKey: ['learning-space-documents', spaceId, search.trim()],
+    queryKey: learningSpaceDocumentsKey(spaceId, search.trim()),
     queryFn: async () => {
       const result = await api.listSpaceDocuments(spaceId, null, search.trim(), 50);
       if (!result.ok) throw new Error(result.error);

@@ -8,13 +8,11 @@ import { ResizableColumns } from '@/components/ui/ResizableColumns';
 import { useLearningLessonEvidence } from '@/features/learning/api/evidenceQueries';
 import { OutlineCitation } from '@/features/learning/curriculum/OutlineEvidence';
 import { useCancelLearningGenerationJob, useLearningPlan, useRetryLearningGenerationJob } from '@/features/learning/curriculum/useLearningPlan';
-import { LessonCheck } from '@/features/learning/lessons/active/LessonCheck';
-import { LessonFromMemory } from '@/features/learning/lessons/active/LessonFromMemory';
 import { LessonWarmUp } from '@/features/learning/lessons/active/LessonWarmUp';
-import { useLessonDraft } from '@/features/learning/lessons/active/useLessonDraft';
-import { CitedSection } from '@/features/learning/lessons/CitedSection';
+import { useLessonFlag } from '@/features/learning/lessons/active/useLessonDraft';
 import { LessonEvidencePanel, unverifiedCount } from '@/features/learning/lessons/LessonEvidencePanel';
 import { preparingLine } from '@/features/learning/lessons/lessonPreparationActivity';
+import { blockLabels, LessonSection } from '@/features/learning/lessons/LessonSection';
 import { resolveLessonPreparation } from '@/features/learning/lessons/preparationControlModel';
 import { queuedLine } from '@/features/learning/lessons/preparationQueue';
 import { claimsCount, claimsNeedYou, statementsNotVerified, teachingNotesForYou } from '@/features/learning/lessons/review/claimReviewCopy';
@@ -22,28 +20,17 @@ import { isWaitingForYou, reviewHold, type ReviewHold } from '@/features/learnin
 import { AuditLessonNow } from '@/features/learning/lessons/review/LessonAudit';
 import { isTeachingWaiting } from '@/features/learning/lessons/review/TeachingFindings';
 import { useLessonClaimReview } from '@/features/learning/lessons/review/useLessonClaimReview';
-import { UnverifiedStatements, unverifiedStatements } from '@/features/learning/lessons/UnverifiedStatements';
 import { useLessonCitationSources } from '@/features/learning/lessons/useLessonCitationSources';
 import { findOutlineCitation } from '@/features/learning/model/evidencePresentation';
 import { PracticeWorkbenchPanel } from '@/features/learning/practice/PracticeWorkbenchPanel';
-import { SourceLine } from '@/features/learning/sources/SourceLine';
 import { useEvidenceWaitsForIndex } from '@/features/learning/sources/useCourseIndexStatus';
 import { SectionTangentBar, StudyTangentSelection } from '@/features/learning/tangents/StudyTangentSelection';
 import { MarkdownViewer } from '@/features/reading/components/viewers/MarkdownViewer';
 import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
-import { ListenButton } from '@/features/speech/components/ListenButton';
-import type { LearningBlockKind, LearningLessonDto, LearningOutlineCitationDto, LearningOutlineEvidenceDto, LearningProgramDto } from '@/lib/bindings';
+import type { LearningLessonDto, LearningOutlineCitationDto, LearningOutlineEvidenceDto, LearningProgramDto } from '@/lib/bindings';
 import { jobErrorToError } from '@/lib/errorHandling';
 import { Editable } from '@/shared/edits/Editable';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
-
-const LISTEN_CLASS =
-  'inline-flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-text-muted transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
-
-const blockLabels: Record<LearningBlockKind, string> = {
-  explanation: 'The idea', worked_example: 'Worked example', contrast: 'Don’t confuse it with', check: 'Your turn',
-  guided_practice: 'Try it with guidance', independent_practice: 'Your assignment', reflection: 'From memory', recap: 'Key takeaways',
-};
 
 export function LessonCard({ lesson, moduleId, outlineEvidence, onOpenOutlineCitation, program, isCurrent, selected, pending, onPrepare, onComplete, onSelect, onPractice, onReview, quizCallout, topics, number, notebook, contextVisible = true, onSources }: {
   lesson: LearningLessonDto;
@@ -69,23 +56,23 @@ export function LessonCard({ lesson, moduleId, outlineEvidence, onOpenOutlineCit
   /** The lesson's planned topics, shown under the objective until it is prepared. */
   topics?: ReactNode;
 }) {
+  const courseActive = program.summary.status === 'active';
   const [expanded, setExpanded] = useState(isCurrent && lesson.preparation === 'ready');
   // The recap opens once the learner has explained the lesson from memory
   // (learning science lessons §3.4), when a reflection asks them to first.
-  const [comparedFlag, setComparedFlag] = useLessonDraft(`${lesson.id}.compared`);
+  const [compared, markCompared] = useLessonFlag(`${lesson.id}.compared`);
   const reflectionAt = lesson.blocks.findIndex((block) => block.kind === 'reflection');
   const recapAt = lesson.blocks.findIndex((block) => block.kind === 'recap');
   const recallFirst = reflectionAt >= 0 && recapAt > reflectionAt;
-  const compared = comparedFlag === '1';
   const compare = () => {
-    setComparedFlag('1');
+    markCompared();
     requestAnimationFrame(() => document.getElementById(`lesson-${lesson.id}-section-${recapAt}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   };
   const showCitations = useCitationDisplayStore((state) => state.visible);
   // Preparing reads the course's evidence, so it waits while that indexes,
   // and says so beside the button with the time left.
   const waitsForIndex = useEvidenceWaitsForIndex(program.summary.id);
-  const heldByIndex = !pending && program.summary.status === 'active' ? waitsForIndex : undefined;
+  const heldByIndex = !pending && courseActive ? waitsForIndex : undefined;
   const indexWaitId = useId();
   const bodyId = useId();
   const evidenceReport = useLearningLessonEvidence(
@@ -107,7 +94,7 @@ export function LessonCard({ lesson, moduleId, outlineEvidence, onOpenOutlineCit
   // A lesson held for review is named by its job's result; its counts come
   // from the review. A ready lesson may still have teaching notes waiting.
   // A draft course has no plan and no jobs, so it asks for none.
-  const jobs = useLearningPlan(program.summary.status === 'active' ? program.summary.id : '').data?.jobs ?? [];
+  const jobs = useLearningPlan(courseActive ? program.summary.id : '').data?.jobs ?? [];
   const prep = resolveLessonPreparation(lesson, jobs);
   const review = useLessonClaimReview(
     program.summary.id,
@@ -143,6 +130,9 @@ export function LessonCard({ lesson, moduleId, outlineEvidence, onOpenOutlineCit
   const reviewable = Boolean(onReview) && (needsReview || teachingWaiting > 0 || notVerified > 0);
   const openReview = () => onReview?.(program.summary.id, lesson.id);
 
+  const guidedWorkbench = selected && courseActive
+    ? <div id={`guided-${lesson.id}`}><PracticeWorkbenchPanel key={lesson.id} program={program} lesson={lesson} taskKind="guided" embedded onContinue={onPractice} /></div>
+    : null;
   const hasMargin = lesson.preparation === 'ready' && contextVisible;
   const lessonSourceIds = new Set(lesson.blocks.flatMap((block) => block.sourceIds));
   const lessonSources = program.sources.filter((source) => lessonSourceIds.has(source.id));
@@ -210,37 +200,40 @@ export function LessonCard({ lesson, moduleId, outlineEvidence, onOpenOutlineCit
               <div className="flex flex-wrap items-center justify-between gap-4">
               <div><h4 className="font-medium text-text-primary">{queuedThis ? 'Waiting its turn' : failedThis ? 'Preparation stopped' : 'Ready when you are'}</h4><p className="mt-1 text-sm text-text-secondary">{queuedThis ? 'It starts when the lessons ahead of it finish. Pause it from the lesson list.' : 'This prepares this lesson only. The accepted outline stays in place if preparation fails.'}</p></div>
               {!queuedThis && <div className="flex flex-col items-start gap-1.5 sm:items-end">
-                <Button variant="outline" type="button" disabled={pending || preparingThis || program.summary.status !== 'active' || Boolean(waitsForIndex)} aria-describedby={heldByIndex ? indexWaitId : undefined} onClick={onPrepare} className="studio-button studio-button-primary disabled:opacity-50">{program.summary.status !== 'active' ? 'Accept the course to begin' : pending || preparingThis ? 'Preparing…' : failedThis ? 'Retry lesson' : 'Prepare lesson'}</Button>
+                <Button variant="outline" type="button" disabled={pending || preparingThis || !courseActive || Boolean(waitsForIndex)} aria-describedby={heldByIndex ? indexWaitId : undefined} onClick={onPrepare} className="studio-button studio-button-primary disabled:opacity-50">{!courseActive ? 'Accept the course to begin' : pending || preparingThis ? 'Preparing…' : failedThis ? 'Retry lesson' : 'Prepare lesson'}</Button>
                 {heldByIndex && <p id={indexWaitId} className="text-xs tabular-nums text-text-secondary">{heldByIndex}</p>}
               </div>}
               </div>
             </div>
           ) : (
             <>
-              {!lesson.completed && program.summary.status === 'active' && <LessonWarmUp programId={program.summary.id} />}
+              {!lesson.completed && courseActive && <LessonWarmUp programId={program.summary.id} />}
               <div className="studio-lesson-sections">
-                {lesson.blocks.map((block, index) => {
-                  const tangent = (viewer: ReactNode) => <StudyTangentSelection moduleId={moduleId} lessonId={lesson.id} sectionIndex={index} sectionTitle={block.title}>{viewer}</StudyTangentSelection>;
-                  const prose = (content: string) => tangent(<MarkdownViewer content={content} sourceLines />);
-                  const check = block.check ?? null;
-                  const heldRecap = block.kind === 'recap' && recallFirst && !compared;
-                  const sectionContent = { kind: 'learning.section', key: `${lesson.id}/${index}` };
-                  const header = <><h4>{block.title}</h4>{!heldRecap && <div className="-mx-1.5 mt-1"><ListenButton sourceId={`lesson:${lesson.id}:${index}`} markdown={`# ${block.title}\n\n${check ? check.question : block.body}`} subject={`the section “${block.title}”`} className={LISTEN_CLASS} /></div>}</>;
-                  return <section id={`lesson-${lesson.id}-section-${index}`} key={`${lesson.id}-${index}`} className="studio-lesson-section">
-                  <div className="studio-section-label">{blockLabels[block.kind]}</div>
-                  {check ? <>{header}<LessonCheck programId={program.summary.id} lessonId={lesson.id} lessonTitle={lesson.title} section={index} sectionTitle={block.title} body={block.body} parts={check} sourceIds={block.sourceIds} active={program.summary.status === 'active'} questionView={<Editable content={sectionContent} path="/body" source={check.question} sourceStart={0} label={`question of section ${index + 1}: ${block.title}`}>{prose(check.question)}</Editable>} /></>
-                    : heldRecap ? <>{header}<p className="mt-3 text-sm leading-6 text-text-secondary">These open once you have explained the lesson from memory above, so you can see what you recalled and what you missed. <button type="button" onClick={compare} className="underline underline-offset-2 hover:text-text-primary">Show them now</button></p></>
-                    : <Editable content={sectionContent} path="/body" source={block.body} label={`section ${index + 1}: ${block.title}`}>{header}<div className="studio-lesson-prose"><CitedSection lessonId={lesson.id} sectionIndex={index} body={block.body} report={evidenceReport.data} sources={citationSources} showCitations={showCitations} wrap={tangent} /></div></Editable>}
-                  {block.kind === 'reflection' && recallFirst && <LessonFromMemory lessonId={lesson.id} compared={compared} onCompare={compare} />}
-                  <UnverifiedStatements programId={program.summary.id} lessonId={lesson.id} statements={unverifiedStatements(evidenceReport.data, index)} onReview={onReview} />
-                  {showCitations && evidenceReport.isSuccess && !evidenceReport.data && <SourceLine ids={block.sourceIds} sources={program.sources} />}
-                  {block.kind === 'guided_practice' && selected && program.summary.status === 'active' && <div id={`guided-${lesson.id}`}><PracticeWorkbenchPanel key={lesson.id} program={program} lesson={lesson} taskKind="guided" embedded onContinue={onPractice} /></div>}
-                  {block.kind === 'independent_practice' && <Button variant="outline" type="button" onClick={onPractice} className="studio-button studio-button-primary mt-5">Work on this assignment <ArrowRight size={15} /></Button>}
-                  <SectionTangentBar moduleId={moduleId} lessonId={lesson.id} sectionIndex={index} sectionTitle={block.title} sectionText={`${block.title}\n\n${block.body}`} />
-                </section>;
-                })}
+                {lesson.blocks.map((block, index) => (
+                  <LessonSection
+                    key={`${lesson.id}-${index}`}
+                    block={block}
+                    index={index}
+                    lessonId={lesson.id}
+                    lessonTitle={lesson.title}
+                    moduleId={moduleId}
+                    programId={program.summary.id}
+                    sources={program.sources}
+                    courseActive={courseActive}
+                    evidence={evidenceReport.data}
+                    citationSources={citationSources}
+                    deepenable={lesson.deepenable.includes(index)}
+                    deepDive={lesson.deepDives.find((saved) => saved.sectionIndex === index)?.deepDive ?? null}
+                    recall={recallFirst ? { compared, onCompare: compare } : null}
+                    guidedWorkbench={guidedWorkbench}
+                    onPractice={onPractice}
+                    onReview={onReview}
+                  />
+                ))}
               </div>
-              <SectionTangentBar moduleId={moduleId} lessonId={lesson.id} sectionIndex={null} sectionTitle={lesson.title} sectionText={`${lesson.title}\n\n${lesson.objective}`} label="Start a tangent on this lesson" />
+              <div className="mt-4 flex empty:hidden">
+                <SectionTangentBar moduleId={moduleId} lessonId={lesson.id} sectionIndex={null} sectionTitle={lesson.title} sectionText={`${lesson.title}\n\n${lesson.objective}`} label="Start a tangent on this lesson" />
+              </div>
               {quizCallout}
               <div className="studio-lesson-actions"><Button variant="outline" type="button" onClick={onPractice} className="studio-button studio-button-primary">Practice this lesson <ArrowRight size={15} /></Button><div><p>Reading the lesson does not count as completion.</p><Button variant="outline" type="button" disabled={lesson.completed || pending} onClick={onComplete} className="studio-button disabled:opacity-45">{lesson.completed ? <><CheckCircle2 size={15} /> Marked complete</> : pending ? 'Saving…' : <>Mark lesson complete <Check size={15} /></>}</Button></div></div>
             </>

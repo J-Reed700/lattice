@@ -1519,3 +1519,9 @@ async fn internal_contradiction_with_domain_terms_is_established_without_externa
     assert_eq!(checked.established[0].also, Some(FindingSite::Section(0)));
     Ok(())
 }
+
+#[test]
+fn the_evidence_check_describes_depth_as_the_writer_does_and_without_a_subject() {
+    crate::tests::assert_subject_neutral(SYSTEM);
+    assert!(SYSTEM.contains(crate::lessons::generation::depth_layers!()));
+}

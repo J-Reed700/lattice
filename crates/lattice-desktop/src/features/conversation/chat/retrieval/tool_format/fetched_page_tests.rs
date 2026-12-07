@@ -21,7 +21,7 @@ fn page(content: &str) -> FunctionResult {
 }
 
 fn render(result: &FunctionResult, tool: &str, allowance: usize, offset: usize) -> String {
-    let handles = ToolHandles::new();
+    let handles = ToolHandles::unstored();
     let arguments = json!({});
     format_tool_result(
         tool,
@@ -29,10 +29,10 @@ fn render(result: &FunctionResult, tool: &str, allowance: usize, offset: usize) 
         &ToolOutputSettingsDto::default(),
         allowance,
         offset,
-        false,
         &HashMap::new(),
         &CallView::new(tool, &arguments, &handles),
     )
+    .unwrap()
     .text
 }
 
@@ -169,24 +169,31 @@ fn source_result(passages: Vec<SourcePassage>, note: Option<&str>) -> FunctionRe
     )
 }
 
+/// A turn source's result as the model reads it: decoded once, as the tool
+/// loop decodes it, then rendered.
+fn source_rendered(
+    result: &FunctionResult,
+    allowance: usize,
+    citations: &HashMap<String, u32>,
+) -> Rendered {
+    let handles = ToolHandles::unstored();
+    let arguments = json!({});
+    let read = SourceResult::from_data(result.data.as_ref().unwrap()).unwrap();
+    render_source_result(
+        &read,
+        allowance,
+        citations,
+        &CallView::new("search_course", &arguments, &handles),
+    )
+    .unwrap()
+}
+
 fn render_source(
     result: &FunctionResult,
     allowance: usize,
     citations: &HashMap<String, u32>,
 ) -> String {
-    let handles = ToolHandles::new();
-    let arguments = json!({});
-    format_tool_result(
-        "search_course",
-        result,
-        &ToolOutputSettingsDto::default(),
-        allowance,
-        0,
-        true,
-        citations,
-        &CallView::new("search_course", &arguments, &handles),
-    )
-    .text
+    source_rendered(result, allowance, citations).text
 }
 
 /// Each passage reads under the turn's number for it, so the model cites
@@ -263,7 +270,7 @@ fn a_source_s_plain_text_is_left_as_it_is() {
 fn a_library_result_is_shown_under_the_turn_s_number_for_it() {
     let citations = HashMap::from([("chunk-0-0".to_owned(), 41), ("chunk-1-0".to_owned(), 7)]);
 
-    let handles = ToolHandles::new();
+    let handles = ToolHandles::unstored();
     let arguments = json!({"query": "q"});
     let rendered = format_tool_result(
         "semantic_search",
@@ -271,10 +278,10 @@ fn a_library_result_is_shown_under_the_turn_s_number_for_it() {
         &ToolOutputSettingsDto::default(),
         4_000,
         0,
-        false,
         &citations,
         &CallView::new("semantic_search", &arguments, &handles),
     )
+    .unwrap()
     .text;
 
     assert!(rendered.contains("[s41] file-0.pdf"), "{rendered}");
@@ -290,7 +297,7 @@ fn a_full_search_page_names_the_point_of_the_next() {
     if let Some(data) = result.data.as_mut() {
         data["next_offset"] = serde_json::json!(20);
     }
-    let handles = ToolHandles::new();
+    let handles = ToolHandles::unstored();
     let arguments = json!({"query": "q"});
     let rendered = format_tool_result(
         "semantic_search",
@@ -298,10 +305,10 @@ fn a_full_search_page_names_the_point_of_the_next() {
         &ToolOutputSettingsDto::default(),
         4_000,
         0,
-        false,
         &HashMap::new(),
         &CallView::new("semantic_search", &arguments, &handles),
     )
+    .unwrap()
     .text;
     assert!(
         rendered.contains("To read on, call read_more with [m1]."),
@@ -344,7 +351,7 @@ fn a_web_search_with_more_results_names_the_next_page() {
         }))
         .unwrap()
     };
-    let handles = ToolHandles::new();
+    let handles = ToolHandles::unstored();
     let arguments = json!({"query": "tide tables"});
     let rendered = format_tool_result(
         "web_search",
@@ -352,10 +359,10 @@ fn a_web_search_with_more_results_names_the_next_page() {
         &ToolOutputSettingsDto::default(),
         4_000,
         0,
-        false,
         &HashMap::new(),
         &CallView::new("web_search", &arguments, &handles),
     )
+    .unwrap()
     .text;
     assert!(rendered.contains("call read_more with [m1]"), "{rendered}");
     let resumed = handles
@@ -437,7 +444,7 @@ fn an_oversized_document_part_names_the_point_to_read_on_from() {
         "document_id": "doc-7", "content": "§".repeat(5_000),
         "content_truncated": false, "offset": 1_000, "total_chars": 6_000
     }));
-    let handles = ToolHandles::new();
+    let handles = ToolHandles::unstored();
     let arguments = json!({"document_id": "doc-7"});
     let rendered = format_tool_result(
         "get_document",
@@ -445,10 +452,10 @@ fn an_oversized_document_part_names_the_point_to_read_on_from() {
         &ToolOutputSettingsDto::default(),
         2_000,
         0,
-        false,
         &HashMap::new(),
         &CallView::new("get_document", &arguments, &handles),
     )
+    .unwrap()
     .text;
     assert!(rendered.chars().count() <= 2_000);
     let shown = rendered.matches('§').count();
@@ -462,11 +469,10 @@ fn an_oversized_document_part_names_the_point_to_read_on_from() {
 fn render_labelled(
     result: &FunctionResult,
     tool: &str,
-    source_text: bool,
     allowance: usize,
     citations: &HashMap<String, u32>,
 ) -> Rendered {
-    let handles = ToolHandles::new();
+    let handles = ToolHandles::unstored();
     let arguments = json!({"query": "q"});
     format_tool_result(
         tool,
@@ -474,10 +480,10 @@ fn render_labelled(
         &ToolOutputSettingsDto::default(),
         allowance,
         0,
-        source_text,
         citations,
         &CallView::new(tool, &arguments, &handles),
     )
+    .unwrap()
 }
 
 fn line_and_body(rendered: &Rendered, at: usize) -> (&str, &str) {
@@ -494,7 +500,6 @@ fn a_search_result_says_where_each_cited_hit_s_text_is() {
     let rendered = render_labelled(
         &search_output(2, 1, "text"),
         "semantic_search",
-        false,
         4_000,
         &citations,
     );
@@ -521,7 +526,6 @@ fn the_ranges_still_cut_each_hit_after_the_result_is_cut_for_length() {
     let rendered = render_labelled(
         &search_output(10, 2, &"text ".repeat(200)),
         "semantic_search",
-        false,
         4_000,
         &citations,
     );
@@ -541,7 +545,6 @@ fn a_cut_first_hit_keeps_the_range_of_what_is_shown() {
     let rendered = render_labelled(
         &search_output(1, 1, &"word ".repeat(2_000)),
         "semantic_search",
-        false,
         MIN_RESULT_CHARS,
         &citations,
     );
@@ -563,7 +566,7 @@ fn a_source_s_passage_is_one_labelled_text_and_an_unlabelled_one_is_none() {
         ],
         Some("Call read_course_source to read on."),
     );
-    let rendered = render_labelled(&result, "search_course", true, 4_000, &citations);
+    let rendered = source_rendered(&result, 4_000, &citations);
     assert_eq!(rendered.passages.len(), 1);
     assert_eq!(
         line_and_body(&rendered, 0),

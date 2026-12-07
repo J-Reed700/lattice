@@ -5,6 +5,7 @@ import { Copy, GitBranch } from 'lucide-react';
 import { createPortal } from 'react-dom';
 
 import { selectionText } from '@/components/TiptapEditor';
+import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import type { LearningTangentDto } from '@/lib/bindings';
 import { toast } from '@/stores/toastStore';
@@ -318,42 +319,41 @@ export function SectionTangentBar({
 
   return (
     <>
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5 text-xs text-text-muted">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {sectionTangents.length > 0 && (
-            <button
-              type="button"
-              onClick={() => tangentsContext.openTangentsDrawer(lessonId)}
-              className="inline-flex items-center gap-1 rounded-full bg-accent/10 px-2.5 py-1 text-xs font-medium text-accent hover:bg-accent/20 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              <GitBranch className="h-3 w-3 text-accent" aria-hidden="true" />
-              {sectionTangents.length} {sectionTangents.length === 1 ? 'tangent' : 'tangents'}
-            </button>
-          )}
-          {sectionTangents.slice(0, 2).map((t) => (
-            <button
-              key={t.conversationId}
-              type="button"
-              title={t.title}
-              onClick={() => tangentsContext.openTangent(t.conversationId)}
-              className="inline-flex max-w-[180px] items-center truncate rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] text-text-secondary hover:border-accent hover:text-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              {t.title}
-            </button>
-          ))}
-        </div>
-
-        <button
+      <div className="flex flex-wrap items-center gap-1.5">
+        {sectionTangents.length > 0 && (
+          <button
+            type="button"
+            onClick={() => tangentsContext.openTangentsDrawer(lessonId)}
+            className="inline-flex h-6 items-center gap-1 rounded-md bg-accent-muted px-2 text-xs font-medium text-accent transition-colors hover:bg-accent/15 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <GitBranch className="h-3 w-3 text-accent" aria-hidden="true" />
+            {sectionTangents.length} {sectionTangents.length === 1 ? 'tangent' : 'tangents'}
+          </button>
+        )}
+        {sectionTangents.slice(0, 2).map((t) => (
+          <button
+            key={t.conversationId}
+            type="button"
+            title={t.title}
+            onClick={() => tangentsContext.openTangent(t.conversationId)}
+            className="inline-flex h-6 max-w-[168px] items-center truncate rounded-md border border-border-subtle bg-surface px-2 text-[11px] text-text-secondary transition-colors hover:border-border-default hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {t.title}
+          </button>
+        ))}
+        <Button
           ref={buttonRef}
           type="button"
+          variant="ghost"
+          size="sm"
           data-testid={testId}
           disabled={tangentsContext.isCreating}
           onClick={handleStartClick}
-          className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 font-medium text-text-secondary hover:border-accent hover:text-accent disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
+          className="text-text-muted hover:text-accent"
         >
-          <GitBranch className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+          <GitBranch className="text-accent/80" aria-hidden="true" />
           {displayLabel}
-        </button>
+        </Button>
       </div>
 
       <Dialog open={trimPassage !== null} onOpenChange={(open) => { if (!open) setTrimPassage(null); }}>

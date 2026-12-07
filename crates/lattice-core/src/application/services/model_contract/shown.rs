@@ -489,14 +489,19 @@ impl Showing<'_> {
     pub fn show<'a, K: Kind>(&mut self, things: &'a [K]) -> Result<Shown<'a, K>> {
         let mut handles = Vec::with_capacity(things.len());
         for thing in things {
-            let name = self.scope.mint(None, thing)?;
-            let shown = self.top.entry(name.prefix.clone()).or_default();
-            if !shown.contains(&name.ordinal) {
-                shown.push(name.ordinal);
-            }
-            handles.push(Handle::new(name, None));
+            handles.push(self.show_one(thing)?);
         }
         Ok(Shown { things, handles })
+    }
+
+    /// Shows `thing` as pointable: mints a name for it, or takes the one it has.
+    pub(super) fn show_one<K: Kind>(&mut self, thing: &K) -> Result<Handle<K>> {
+        let name = self.scope.mint(None, thing)?;
+        let shown = self.top.entry(name.prefix.clone()).or_default();
+        if !shown.contains(&name.ordinal) {
+            shown.push(name.ordinal);
+        }
+        Ok(Handle::new(name, None))
     }
 
     /// Shows an item's own things, labelled within it: `o2` under question 3
@@ -617,6 +622,26 @@ impl Showing<'_> {
             .map(|ordinal| format!("{prefix}{ordinal}"))
             .collect()
     }
+
+    /// Whether this request shows something under `written`, at the top or within an item.
+    fn shows(&self, written: &str) -> bool {
+        let Some(name) = Name::read(written) else {
+            return false;
+        };
+        let shown = |ordinals: &Vec<u32>| ordinals.contains(&name.ordinal);
+        self.top.get(&name.prefix).is_some_and(shown)
+            || self
+                .under
+                .values()
+                .any(|kinds| kinds.get(&name.prefix).is_some_and(shown))
+    }
+
+    /// The first group of names this request showed that `text` writes in
+    /// square brackets, outside code, as written: `[s3]`, `[s1, s3]`. A person
+    /// reads that text, and a name is for pointing at what was shown.
+    pub(super) fn named_in(&self, text: &str) -> Option<String> {
+        prose::group_in(text, |token| self.shows(token))
+    }
 }
 
 /// One kind's things as a request shows them, in order, each with its handle.
@@ -643,3 +668,7 @@ impl<'a, K: Kind> Shown<'a, K> {
         self.handles.is_empty()
     }
 }
+
+mod prose;
+#[cfg(test)]
+mod tests;

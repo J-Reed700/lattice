@@ -5,7 +5,11 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  LEARNING_MEMORY_ROOT,
+  LEARNING_PRACTICE_DUE_ROOT,
   LEARNING_PROGRAMS_KEY,
+  LEARNING_RECALL_ROOT,
+  STUDY_DECK_ROOT,
   learningClaimReviewPrefix,
   learningCoursePlanKey,
   learningLessonEvidencePrefix,
@@ -36,8 +40,8 @@ const EXPECTED_KEYS: Record<string, readonly (readonly unknown[])[]> = {
   ],
   'learning.claims': [learningClaimReviewPrefix(PROGRAM_ID), learningLessonEvidencePrefix(PROGRAM_ID)],
   'learning.quizzes': [learningQuizOverviewKey(PROGRAM_ID)],
-  'learning.recall': [['learning-recall-v2'], ['learning-memory'], ['learning-practice-due']],
-  'study.decks': [['study']],
+  'learning.recall': [LEARNING_RECALL_ROOT, LEARNING_MEMORY_ROOT, LEARNING_PRACTICE_DUE_ROOT],
+  'study.decks': [STUDY_DECK_ROOT],
 };
 
 describe('Learning affected registrations and action labels', () => {

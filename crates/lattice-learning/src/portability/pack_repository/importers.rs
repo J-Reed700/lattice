@@ -55,8 +55,8 @@ pub(super) async fn insert_program(
         LearningProgramStatus::Draft => "draft",
         LearningProgramStatus::Active => "active",
     };
-    sqlx::query("INSERT INTO learning_programs(id,title,goal,status,revision,prior_knowledge,minutes_per_session,model_name,current_lesson_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
-        .bind(&summary.id).bind(&summary.title).bind(&summary.goal).bind(status).bind(summary.revision).bind(&program.prior_knowledge).bind(program.minutes_per_session).bind(&program.model_name).bind(&summary.current_lesson_id).bind(summary.created_at).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO learning_programs(id,title,goal,status,revision,prior_knowledge,minutes_per_session,course_depth,model_name,current_lesson_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(&summary.id).bind(&summary.title).bind(&summary.goal).bind(status).bind(summary.revision).bind(&program.prior_knowledge).bind(program.minutes_per_session).bind(program.course_depth.map(crate::dto::LearningCourseDepth::as_str)).bind(&program.model_name).bind(&summary.current_lesson_id).bind(summary.created_at).execute(&mut **tx).await?;
     for (mi, module) in program.modules.iter().enumerate() {
         sqlx::query("INSERT INTO learning_modules(id,program_id,ordinal,title,summary,outcomes_json,prerequisite_ids_json,project_json) VALUES(?,?,?,?,?,?,?,?)").bind(&module.id).bind(&summary.id).bind(mi as i64).bind(&module.title).bind(&module.summary).bind(json_string(&module.outcomes)?).bind(json_string(&module.prerequisite_module_ids)?).bind(json_string(&module.project)?).execute(&mut **tx).await?;
         for (li, lesson) in module.lessons.iter().enumerate() {

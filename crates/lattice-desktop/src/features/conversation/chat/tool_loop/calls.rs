@@ -12,7 +12,7 @@ use super::document_evidence::DocumentEvidence;
 use super::document_progress::DocumentProgress;
 use super::images::{self, FIND_IMAGE};
 use super::research_notes::Labels;
-use super::tool_sources::{render_with_citations, result_sources};
+use super::tool_sources::{collect_tool_sources, passage_sources, render_with_citations};
 use super::{
     chars_in_flight, elapsed_ms, scoped_document_tools, tool_result_allowance, RequestedCall,
     ToolLoopTimingMetrics, ToolOutputSettingsDto,
@@ -28,7 +28,7 @@ use crate::features::conversation::chat::ports::{
 use crate::features::conversation::chat::retrieval::source_names::name_sources;
 use crate::features::conversation::chat::retrieval::{
     citation_ids_by_chunk, deduplicate_sources, document_page_room, fetched_page_text_room,
-    format_tool_result, merge_tool_sources, record_tool_document_references,
+    format_tool_result, merge_tool_sources, record_tool_document_references, render_source_result,
 };
 use crate::features::conversation::chat::turn_record::{StepGuard, TurnRecorder, TurnStepKind};
 use crate::features::conversation::chat::{
@@ -40,7 +40,7 @@ use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult};
 use lattice_core::application::ports::llm_port::CompletionInput;
 use lattice_core::application::ports::ToolDefinition;
 use lattice_core::application::services::model_contract::kept::TurnNames;
-use lattice_core::application::services::tool_handles::{CallView, ToolHandles};
+use lattice_core::application::services::tool_handles::{CallView, SourceResult, ToolHandles};
 use lattice_core::shared::error::Result;
 use lattice_core::shared::http::url_identity::identity;
 use std::collections::HashSet;
@@ -236,7 +236,7 @@ impl<'a> ToolCalls<'a> {
         fetched: Vec<String>,
         sources: &[SourceDto],
     ) -> Self {
-        let handles = ToolHandles::in_turn(Arc::clone(scope.names))
+        let handles = ToolHandles::in_turn(Arc::clone(scope.names), scope.tools.unwrap_or(&[]))
             .in_conversation(scope.conv_id)
             .in_request(scope.request_id);
         Self {
@@ -324,7 +324,7 @@ impl<'a> ToolCalls<'a> {
             if self.scope.cancel.is_cancelled() {
                 return Err(cancelled_error());
             }
-            let plan = self.prepare_call(call, input, reserved, calls.len() - index, timings);
+            let plan = self.prepare_call(call, input, reserved, calls.len() - index, timings)?;
             reserved += plan.reserved_chars();
             planned.push(plan);
         }
@@ -338,7 +338,7 @@ impl<'a> ToolCalls<'a> {
         reserved: usize,
         calls_left: usize,
         timings: &mut ToolLoopTimingMetrics,
-    ) -> Planned<'a> {
+    ) -> Result<Planned<'a>> {
         timings.tool_call_count = timings.tool_call_count.saturating_add(1);
         // What is left of the window, shared between the calls this round still has
         // to answer.
@@ -347,9 +347,11 @@ impl<'a> ToolCalls<'a> {
             chars_in_flight(input) + self.scope.tool_schema_chars + reserved,
             calls_left,
         );
-        let answered = |output: String| Planned::Answered {
-            id: call.id.clone(),
-            output,
+        let answered = |output: String| {
+            Ok(Planned::Answered {
+                id: call.id.clone(),
+                output,
+            })
         };
         // A call the model wrote but that cannot be run is answered with why,
         // and the model tries again.
@@ -447,7 +449,7 @@ impl<'a> ToolCalls<'a> {
                     );
                     timings.tool_success_count = timings.tool_success_count.saturating_add(1);
                     let view = CallView::new(tool, call_arguments, &self.handles);
-                    return answered(recalled_page_notice(url, &recall, &view));
+                    return answered(recalled_page_notice(url, &recall, &view)?);
                 }
                 None => {}
             }
@@ -488,14 +490,14 @@ impl<'a> ToolCalls<'a> {
         if let (Some(offset), Some(object)) = (reread_from, arguments.as_object_mut()) {
             object.insert("offset".into(), serde_json::json!(offset));
         }
-        Planned::Run(Pending {
+        Ok(Planned::Run(Pending {
             id: call.id.clone(),
             name: call.name.clone(),
             tool: tool.to_string(),
             arguments,
             allowance,
             step,
-        })
+        }))
     }
 
     /// Run a batch's calls, at most [`MAX_CONCURRENT_CALLS`] at once, with
@@ -598,6 +600,25 @@ impl<'a> ToolCalls<'a> {
         scoped_document_tools::execute(scope.container, scope.conv_id, scope.focus, call).await
     }
 
+    /// What a turn source's tool read, decoded once for the sources it adds
+    /// and the text the model reads. `None` for a call no turn source owns and
+    /// for one that did not succeed; data that is not a source result is an
+    /// error.
+    fn source_read(&self, tool: &str, result: &FunctionResult) -> Result<Option<SourceResult>> {
+        match result.data.as_ref() {
+            Some(data)
+                if result.success
+                    && self
+                        .scope
+                        .source
+                        .is_some_and(|source| source.owns_tool(tool)) =>
+            {
+                SourceResult::from_data(data).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// Record one call's outcome and append its result.
     async fn settle(
         &mut self,
@@ -656,6 +677,16 @@ impl<'a> ToolCalls<'a> {
                 return Ok(());
             }
         };
+        // What a turn source's tool read is decoded before its step is
+        // finished, so data that is not a source result ends the step as
+        // failed as it fails the turn.
+        let read = match self.source_read(tool, &result) {
+            Ok(read) => read,
+            Err(error) => {
+                step.failed(Some(error.to_string()));
+                return Err(error);
+            }
+        };
         if result.success {
             web_steps::finish_tool_step(
                 step,
@@ -670,19 +701,18 @@ impl<'a> ToolCalls<'a> {
             timings.tool_failure_count = timings.tool_failure_count.saturating_add(1);
         }
         let settings = self.scope.tool_output_settings;
-        let source_text = self
-            .scope
-            .source
-            .is_some_and(|source| source.owns_tool(tool));
         let highlights = self.scope.highlight_terms;
-        let tool_sources = result_sources(tool, &result, source_text, highlights, settings);
+        let tool_sources = match &read {
+            Some(read) => passage_sources(read),
+            None => collect_tool_sources(tool, &result, highlights, settings),
+        };
         let mut tool_chunk_ids = HashSet::new();
         if !tool_sources.is_empty() {
             let offered = tool_sources.len();
             let before = sources.len();
             tool_chunk_ids = merge_tool_sources(sources, tool_sources);
             *sources = deduplicate_sources(std::mem::take(sources));
-            name_sources(self.scope.names, sources);
+            name_sources(self.scope.names, sources)?;
             info!(
                 requested_function = name.as_str(),
                 resolved_function = tool,
@@ -715,24 +745,25 @@ impl<'a> ToolCalls<'a> {
         // under its number already, and so does a turn source's.
         let citable: Vec<(u32, &SourceDto)> = sources
             .iter()
-            .filter(|_| tool != FIND_IMAGE && tool != "semantic_search" && !source_text)
+            .filter(|_| tool != FIND_IMAGE && tool != "semantic_search" && read.is_none())
             .filter(|source| tool_chunk_ids.contains(&source.chunk_id))
             .filter_map(|source| source.citation_id.map(|number| (number, source)))
             .collect();
         let citations = citation_ids_by_chunk(sources);
         let call_view = CallView::new(tool, &arguments, &self.handles);
-        let rendered = render_with_citations(&citable, allowance, &self.handles, |room| {
-            format_tool_result(
-                tool,
-                &result,
-                settings,
-                room,
-                page_offset,
-                source_text,
-                &citations,
-                &call_view,
-            )
-        });
+        let rendered =
+            render_with_citations(&citable, allowance, &self.handles, |room| match &read {
+                Some(read) => render_source_result(read, room, &citations, &call_view),
+                None => format_tool_result(
+                    tool,
+                    &result,
+                    settings,
+                    room,
+                    page_offset,
+                    &citations,
+                    &call_view,
+                ),
+            })?;
         let rendered = self
             .document_evidence
             .render(tool, &result, rendered, |excerpt| {

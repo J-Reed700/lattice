@@ -3,9 +3,11 @@
 use super::super::shape::{FieldError, PerItem, Rows, Settled, Why};
 use super::super::shown::{Kind, Picked, Scope};
 use super::super::{tagged, Contract, ContractCall};
-use super::fitting::{fitted, render_validated};
+use super::fitting::{fitted, render_validated, Fit};
 use super::round::{run_round, RoundRequest, Settle};
-use super::{handle_of, written, Alone, Answered, Entry, Refusal, Sent, Statement, Transport};
+use super::{
+    handle_of, ruling, written, Alone, Answered, Entry, Refusal, Sent, Statement, Transport,
+};
 use crate::application::ports::llm_port::LLMPort;
 use crate::application::services::grounded_generation::CallOptions;
 use crate::shared::error::{AppError, Result};
@@ -252,8 +254,9 @@ where
 {
     let (index, item) = at;
     let input = match fitted::<C>(llm, scope, &input, call).await? {
-        Some(cut) => cut,
-        None => input,
+        Fit::Unpacked => input,
+        Fit::Cut(cut) => cut,
+        Fit::Short(short) => return Err(short.refusal(llm)),
     };
     let contract = ContractCall::of::<C>(&input)?;
     let tagging = tagged(llm, &contract);
@@ -280,7 +283,7 @@ where
     };
     let diagnose = |sent: &Sent| <C::Answer as PerItem>::diagnose(&written(sent), &showing);
     let accept = |picked: &Picked<<C::Answer as PerItem>::Item>, statement: &Statement<C>| {
-        C::accept_for(&input, picked, statement)
+        ruling::rule_for::<C>(&input, &showing, picked, statement)
     };
     alone::<C, _, _, _, _>(
         llm,

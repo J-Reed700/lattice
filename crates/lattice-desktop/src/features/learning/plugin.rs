@@ -74,8 +74,6 @@ mod study;
 pub use study::*;
 mod tangents;
 pub use tangents::*;
-mod tutor;
-pub use tutor::*;
 mod audit;
 pub use audit::*;
 mod trust;
@@ -84,6 +82,8 @@ mod code_review;
 pub use code_review::*;
 mod coding;
 pub use coding::*;
+mod lesson_depth;
+pub use lesson_depth::*;
 
 /// The Python bundle shipped in the app's resources, verified once at startup.
 /// A missing or damaged bundle leaves Python labs reporting it unavailable.
@@ -417,7 +417,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             create_interview_study_deck,
             create_learning_tangent,
             list_learning_tangents,
-            set_conversation_course,
+            crate::interfaces::commands::tutor_chat::create_tutor_chat,
             start_course_drill,
             submit_code_review,
             code_review_result,
@@ -444,7 +444,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             set_practice_setting,
             reveal_practice_solution,
             get_practice_fit,
-            check_practice_fit
+            check_practice_fit,
+            deepen_learning_section,
+            critique_lesson_response
         ])
         .build()
 }

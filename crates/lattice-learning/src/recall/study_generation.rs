@@ -413,6 +413,10 @@ impl Answered for StudyDeck {
         })
     }
 
+    fn least_room(_llm: &dyn LLMPort, input: &DeckPassages) -> usize {
+        input.passages.least()
+    }
+
     fn says(input: &DeckPassages, showing: &mut Showing<'_>) -> Result<Says> {
         showing.asks(&STATEMENTS, 1..=input.count.0);
         showing.asks(&DISTRACTORS, DISTRACTORS_PER_CARD..=DISTRACTORS_PER_CARD);
@@ -595,16 +599,8 @@ pub(super) async fn generate(
         written: Vec::new(),
     };
     let call = model_call::answer_options();
-    let room = ask::room::<StudyDeck>(
-        llm,
-        &DeckPassages {
-            passages: Packed::default(),
-            ..asked.clone()
-        },
-        &call,
-    )?;
     // Only questions whose answers leave no room for a single passage are refused.
-    if asked.passages.within(room).is_empty() {
+    if !ask::leaves_least_room::<StudyDeck>(llm, &asked, &call)? {
         return Err(AppError::InvalidInput(TOO_SMALL.into()));
     }
     let found = ask_new::<StudyDeck>(

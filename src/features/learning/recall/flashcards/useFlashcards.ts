@@ -1,18 +1,20 @@
-import { type QueryClient, useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import { fetchLibraryDocuments, LIBRARY_DOCUMENTS_QUERY_KEY } from '@/features/files/hooks/useLibraryDocumentsQuery';
-import { registerLearningAffected } from '@/features/learning/edits/affected';
+import { invalidateRecallChanged } from '@/features/learning/api/learningInvalidation';
+import {
+  STUDY_CONVERSATION_GENERATION_KEY,
+  STUDY_DECKS_KEY,
+  STUDY_DOCUMENT_GENERATION_KEY,
+  STUDY_GENERATION_ROOT,
+  studyDeckKey,
+} from '@/features/learning/api/learningQueryKeys';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type { CreateInterviewStudyDeckRequestDto, GenerateConversationStudyDeckRequestDto, GenerateStudyDeckRequestDto, ReviewStudyCardRequestDto, SetStudyDeckTargetRequestDto } from '@/lib/bindings';
-import { refreshAffected } from '@/shared/edits/affected';
 import { toast } from '@/stores/toastStore';
 import type { ApiResult } from '@/types';
 
-const key = ['study'] as const;
-const generationKey = [...key, 'generate'] as const;
-const documentGenerationKey = [...generationKey, 'documents'] as const;
-const conversationGenerationKey = [...generationKey, 'conversation'] as const;
 type FlashcardGeneration = {
   id: number;
   status: 'pending' | 'error';
@@ -23,19 +25,13 @@ async function data<T>(result: Promise<ApiResult<T>>): Promise<T> {
   if (!response.ok) throw new Error(typeof response.details?.details === 'string' ? response.details.details : response.error);
   return response.data;
 }
-// A program's recall deck is listed here too, so a review or an edit made in
-// Flashcards must also refresh that program's Recall tab and practice due counts.
-function invalidateDecks(client: QueryClient) {
-  registerLearningAffected();
-  return refreshAffected(['study.decks', 'learning.recall'], { feature: 'study', container: '' }, client);
-}
 export function useFlashcardDecks() {
   const api = useApi();
-  return useQuery({ queryKey: [...key, 'decks'], queryFn: () => data(api.listStudyDecks()), refetchInterval: 60_000 });
+  return useQuery({ queryKey: STUDY_DECKS_KEY, queryFn: () => data(api.listStudyDecks()), refetchInterval: 60_000 });
 }
 export function useFlashcardDeck(id: string | null) {
   const api = useApi();
-  return useQuery({ queryKey: [...key, 'deck', id], queryFn: () => data(api.getStudyDeck(id!)), enabled: Boolean(id) });
+  return useQuery({ queryKey: studyDeckKey(id), queryFn: () => data(api.getStudyDeck(id!)), enabled: Boolean(id) });
 }
 export function useFlashcardDocuments() {
   const api = useApi();
@@ -49,10 +45,10 @@ export function useGenerateFlashcardDeck() {
   const api = useApi();
   const client = useQueryClient();
   return useMutation({
-    mutationKey: documentGenerationKey,
+    mutationKey: STUDY_DOCUMENT_GENERATION_KEY,
     gcTime: Infinity,
     mutationFn: (request: GenerateStudyDeckRequestDto) => data(api.generateStudyDeck(request)),
-    onSuccess: (deck) => { client.setQueryData([...key, 'deck', deck.id], deck); void invalidateDecks(client); toast.success(`${deck.title} is ready`, { message: 'Saved in Studio → Flashcards.' }); },
+    onSuccess: (deck) => { client.setQueryData(studyDeckKey(deck.id), deck); void invalidateRecallChanged(client); toast.success(`${deck.title} is ready`, { message: 'Saved in Studio → Flashcards.' }); },
   });
 }
 export function useGenerateConversationFlashcardDeck() {
@@ -60,17 +56,17 @@ export function useGenerateConversationFlashcardDeck() {
   const client = useQueryClient();
   const navigate = useAppNavigate();
   return useMutation({
-    mutationKey: conversationGenerationKey,
+    mutationKey: STUDY_CONVERSATION_GENERATION_KEY,
     gcTime: Infinity,
     mutationFn: (request: GenerateConversationStudyDeckRequestDto) => data(api.generateConversationStudyDeck(request)),
-    onSuccess: (deck) => { client.setQueryData([...key, 'deck', deck.id], deck); void invalidateDecks(client); toast.success(`${deck.title} is ready`, { message: 'Every verified claim and its citations are saved in Studio → Flashcards.', action: { label: 'Open deck', onClick: () => { void navigate(`/studio?deck=${encodeURIComponent(deck.id)}`); } } }); },
+    onSuccess: (deck) => { client.setQueryData(studyDeckKey(deck.id), deck); void invalidateRecallChanged(client); toast.success(`${deck.title} is ready`, { message: 'Every verified claim and its citations are saved in Studio → Flashcards.', action: { label: 'Open deck', onClick: () => { void navigate(`/studio?deck=${encodeURIComponent(deck.id)}`); } } }); },
   });
 }
 // The mutation cache belongs to the app, so navigating away does not lose an
 // in-flight request or its failure. Saved decks remain canonical in the backend.
 export function useFlashcardGenerations() {
   return useMutationState({
-    filters: { mutationKey: generationKey, predicate: mutation => mutation.state.status === 'pending' || mutation.state.status === 'error' },
+    filters: { mutationKey: STUDY_GENERATION_ROOT, predicate: mutation => mutation.state.status === 'pending' || mutation.state.status === 'error' },
     select: (mutation): FlashcardGeneration => {
       const request = mutation.state.variables as GenerateStudyDeckRequestDto | GenerateConversationStudyDeckRequestDto;
       const shared = { id: mutation.mutationId, status: mutation.state.status as 'pending' | 'error', error: mutation.state.error?.message };
@@ -91,19 +87,19 @@ export function useDismissFlashcardGeneration() {
 export function useReviewFlashcard() {
   const api = useApi();
   const client = useQueryClient();
-  return useMutation({ mutationFn: (request: ReviewStudyCardRequestDto) => data(api.reviewStudyCard(request)), onSuccess: () => invalidateDecks(client) });
+  return useMutation({ mutationFn: (request: ReviewStudyCardRequestDto) => data(api.reviewStudyCard(request)), onSuccess: () => invalidateRecallChanged(client) });
 }
 export function useDeleteFlashcardDeck() {
   const api = useApi();
   const client = useQueryClient();
-  return useMutation({ mutationFn: (id: string) => data(api.deleteStudyDeck(id)), onSuccess: () => invalidateDecks(client) });
+  return useMutation({ mutationFn: (id: string) => data(api.deleteStudyDeck(id)), onSuccess: () => invalidateRecallChanged(client) });
 }
 export function useSetFlashcardDeckTarget() {
   const api = useApi();
   const client = useQueryClient();
   return useMutation({
     mutationFn: (request: SetStudyDeckTargetRequestDto) => data(api.setStudyDeckTarget(request)),
-    onSuccess: (deck) => { client.setQueryData([...key, 'deck', deck.id], deck); return invalidateDecks(client); },
+    onSuccess: (deck) => { client.setQueryData(studyDeckKey(deck.id), deck); return invalidateRecallChanged(client); },
   });
 }
 /** Makes a recall deck from an interview activity; the caller decides where it opens. */
@@ -113,8 +109,8 @@ export function useCreateInterviewDeck() {
   return useMutation({
     mutationFn: (request: CreateInterviewStudyDeckRequestDto) => data(api.createInterviewStudyDeck(request)),
     onSuccess: (deck) => {
-      client.setQueryData([...key, 'deck', deck.id], deck);
-      void invalidateDecks(client);
+      client.setQueryData(studyDeckKey(deck.id), deck);
+      void invalidateRecallChanged(client);
     },
   });
 }

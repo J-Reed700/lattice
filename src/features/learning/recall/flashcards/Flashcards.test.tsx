@@ -5,6 +5,7 @@ import { Link, MemoryRouter, Route, Routes, useSearchParams } from 'react-router
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 
+import { LEARNING_MEMORY_ROOT, LEARNING_PRACTICE_DUE_ROOT, LEARNING_RECALL_ROOT, STUDY_DECK_ROOT } from '@/features/learning/api/learningQueryKeys';
 import { registerLearningAffected } from '@/features/learning/edits/affected';
 import { FlashcardDeckView } from '@/features/learning/recall/flashcards/FlashcardDeckView';
 import { FlashcardSession } from '@/features/learning/recall/flashcards/FlashcardSession';
@@ -78,10 +79,10 @@ describe('Flashcards', () => {
     await user.click(screen.getByRole('button', { name: 'Reveal answer: Not sure' }));
     await user.click(screen.getByRole('button', { name: 'Good' }));
     await waitFor(() => expect(refreshSpy).toHaveBeenCalledWith(['study.decks', 'learning.recall'], { feature: 'study', container: '' }, client));
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['study'] });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['learning-memory'] });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['learning-recall-v2'] });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['learning-practice-due'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: STUDY_DECK_ROOT });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: LEARNING_MEMORY_ROOT });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: LEARNING_RECALL_ROOT });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: LEARNING_PRACTICE_DUE_ROOT });
   });
   it('keeps a revealed flashcard in place on save failure and retries the same review', async () => {
     const user = userEvent.setup();

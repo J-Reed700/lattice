@@ -9,9 +9,10 @@ use lattice_core::application::services::model_contract::kept::TurnNames;
 use lattice_core::application::services::model_contract::reply::{self, Lines, Piece, Reference};
 use lattice_core::application::services::model_contract::shown::Kind;
 use lattice_core::application::services::tool_handles::FolderFile;
+use lattice_core::shared::text::segmentation::{code_fences, code_spans, CodeFence, Span};
 use lattice_core::shared::{AppError, Result};
 use once_cell::sync::Lazy;
-use regex::{Captures, Regex};
+use regex::Regex;
 
 use super::fs;
 use super::scope::Scope;
@@ -56,32 +57,21 @@ impl FileNames {
     }
 
     /// Keeps the names given since they were last kept.
-    pub async fn keep(&self) {
-        if let Err(error) = self.0.save().await {
-            tracing::warn!(%error, "The folder chat's names could not be kept");
-        }
+    pub async fn keep(&self) -> Result<()> {
+        self.0.save().await
     }
 
     fn reference(&self, path: &str, lines: Option<Lines>) -> Result<Reference> {
-        let things = [FolderFile(path.to_owned())];
-        self.0.with(|scope| {
-            let shown = scope.request().show(&things)?;
-            let handle = shown
-                .handles()
-                .first()
-                .ok_or_else(|| AppError::InternalError("A file was shown under no name.".into()))?;
-            Ok(Reference {
-                prefix: FolderFile::PREFIX,
-                number: handle.number(),
-                reference: serde_json::Value::String(path.to_owned()),
-                drawn: FolderFile::DRAWN,
-                lines,
-            })
+        let handle = self.0.name(FolderFile(path.to_owned()))?;
+        Ok(Reference {
+            prefix: FolderFile::PREFIX,
+            number: handle.number(),
+            reference: serde_json::Value::String(path.to_owned()),
+            drawn: FolderFile::DRAWN,
+            lines,
         })
     }
 }
-
-static INLINE_CODE: Lazy<Option<Regex>> = Lazy::new(|| Regex::new(r"`([^`\n]+)`").ok());
 
 static OLD_REFERENCE: Lazy<Option<Regex>> =
     Lazy::new(|| Regex::new(r"^([A-Za-z0-9_@.+\-/]+):(\d+)(?:[-–](\d+))?$").ok());
@@ -104,42 +94,41 @@ fn read_old_reference(code: &str) -> Option<(&str, u32, u32)> {
 
 /// `reply` with each inline code span in the old grammar written as the name with
 /// lines of its path; everything else, fenced blocks included, byte for byte.
-pub fn rewrite_old_references(reply: &str, names: &FileNames) -> String {
-    let Some(pattern) = INLINE_CODE.as_ref() else {
-        return reply.to_owned();
-    };
+/// A path that cannot be named fails the rewrite.
+pub fn rewrite_old_references(reply: &str, names: &FileNames) -> Result<String> {
+    let fences: Vec<Span> = code_fences(reply).iter().map(CodeFence::whole).collect();
     let mut out = String::with_capacity(reply.len());
-    let mut fence: Option<char> = None;
+    let mut start = 0;
     for line in reply.split_inclusive('\n') {
-        match (fence, fence_character(line)) {
-            (Some(open), Some(found)) if open == found => {
-                fence = None;
-                out.push_str(line);
-            }
-            (Some(_), _) => out.push_str(line),
-            (None, Some(found)) => {
-                fence = Some(found);
-                out.push_str(line);
-            }
-            (None, None) => out.push_str(&pattern.replace_all(line, |found: &Captures<'_>| {
-                let whole = found.get(0).map_or("", |all| all.as_str());
-                found
-                    .get(1)
-                    .and_then(|code| read_old_reference(code.as_str()))
-                    .and_then(|(path, first, last)| names.name_lines(path, first, last).ok())
-                    .unwrap_or_else(|| whole.to_owned())
-            })),
+        let at = start;
+        start += line.len();
+        if fences.iter().any(|whole| whole.contains(&at)) {
+            out.push_str(line);
+        } else {
+            out.push_str(&rewrite_spans(line, names)?);
         }
     }
-    out
+    Ok(out)
 }
 
-/// The character a line opens or closes a fenced block with, when it does.
-fn fence_character(line: &str) -> Option<char> {
-    let line = line.trim_start();
-    ['`', '~']
-        .into_iter()
-        .find(|fence| line.starts_with(&fence.to_string().repeat(3)))
+/// `line` with each inline code span in the old grammar written as the name
+/// with lines of its path.
+fn rewrite_spans(line: &str, names: &FileNames) -> Result<String> {
+    let mut rewritten = String::with_capacity(line.len());
+    let mut at = 0;
+    for span in code_spans(line) {
+        rewritten.extend(line.get(at..span.start));
+        match line
+            .get(span.clone())
+            .and_then(|code| read_old_reference(code.trim_matches('`')))
+        {
+            Some((path, first, last)) => rewritten.push_str(&names.name_lines(path, first, last)?),
+            None => rewritten.extend(line.get(span.clone())),
+        }
+        at = span.end;
+    }
+    rewritten.extend(line.get(at..));
+    Ok(rewritten)
 }
 
 /// The lines a reference names, read from the folder.

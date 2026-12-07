@@ -187,7 +187,7 @@ fn lesson_selectors_count_from_one() {
 fn lesson(blocks: Value) -> LearningLessonDto {
     serde_json::from_value(json!({
         "id": "lesson-1", "title": "Reading plans", "objective": "Read a plan", "estimatedMinutes": 30,
-        "preparation": "ready", "blocks": blocks, "completed": false,
+        "preparation": "ready", "blocks": blocks, "deepenable": [], "deepDives": [], "completed": false,
     }))
     .unwrap()
 }

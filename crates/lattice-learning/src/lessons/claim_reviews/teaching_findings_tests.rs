@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 use super::*;
-use crate::review_findings::{PlanCheck, ReviewFinding};
+use crate::review_findings::{PlanCheck, ReviewFinding, Shortcoming};
 use serde_json::json;
 use sqlx::SqlitePool;
 
@@ -1430,4 +1430,40 @@ async fn a_lesson_with_no_reviewer_finding_holds_none_and_starts_numbering_afres
     let held = store.held("l1", &lesson()).await.unwrap();
     assert!(held.reviewer.is_empty());
     assert_eq!(held.next_number, 0);
+}
+
+#[tokio::test]
+async fn a_held_gap_finding_reloads_as_a_gap_that_still_adds() {
+    let store = TeachingFindingsRepository::new(Database::new(pool().await));
+    let lesson = json!({"blocks":[
+        {"title":"Hand hygiene","body":"Wash for twenty seconds before each patient contact.","quote":""}
+    ],"questions":[]});
+    let gap = ReviewFinding::reviewer_of(
+        2,
+        Shortcoming::Gap,
+        Some(FindingSite::Section(0)),
+        "Section 1 gives the duration but not why friction and time matter.",
+    );
+    store
+        .record(
+            "l1",
+            "j1",
+            &lesson,
+            &[SetAside {
+                finding: gap.clone(),
+                repairs: 2,
+            }],
+            true,
+        )
+        .await
+        .unwrap();
+    let held = store.held("l1", &lesson).await.unwrap();
+    assert_eq!(held.reviewer.len(), 1);
+    let (reloaded, _) = &held.reviewer[0];
+    assert_eq!(reloaded.origin, gap.origin);
+    assert!(reloaded.adds());
+    assert_eq!(reloaded.id().as_str(), "reviewer/gap/2");
+    assert!(held.ids.contains(&reloaded.id()));
+    assert_eq!(held.next_number, 3);
+    assert!(store.waiting_part_texts("l1").await.unwrap().is_empty());
 }

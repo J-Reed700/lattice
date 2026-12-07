@@ -48,6 +48,14 @@ impl LearningBlockKind {
         matches!(self, Self::WorkedExample | Self::Contrast | Self::Check)
     }
 
+    /// Explanation, WorkedExample, Contrast: sections that explain an idea.
+    pub(crate) fn explains(&self) -> bool {
+        matches!(
+            self,
+            Self::Explanation | Self::WorkedExample | Self::Contrast
+        )
+    }
+
     /// GuidedPractice, IndependentPractice: sections graded by criteria.
     pub(crate) fn sets_practice(&self) -> bool {
         matches!(self, Self::GuidedPractice | Self::IndependentPractice)
@@ -68,5 +76,21 @@ mod tests {
             assert_eq!(LearningBlockKind::parse(kind.as_str()), Some(kind));
         }
         assert_eq!(LearningBlockKind::parse("summary"), None);
+    }
+
+    #[test]
+    fn the_explaining_kinds_are_the_explanation_the_worked_example_and_the_contrast() {
+        let explaining: Vec<_> = LearningBlockKind::ALL
+            .into_iter()
+            .filter(LearningBlockKind::explains)
+            .collect();
+        assert_eq!(
+            explaining,
+            [
+                LearningBlockKind::Explanation,
+                LearningBlockKind::WorkedExample,
+                LearningBlockKind::Contrast
+            ]
+        );
     }
 }

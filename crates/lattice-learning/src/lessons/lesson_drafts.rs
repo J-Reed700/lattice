@@ -26,8 +26,6 @@ pub struct Draft {
     #[serde(default)]
     pub teaching_receipt: Option<String>,
     #[serde(default)]
-    pub authoring: Option<AuthoringContext>,
-    #[serde(default)]
     pub claim_inventory: Option<String>,
     /// Failed checks and evidence for a pending rewrite, never approval.
     #[serde(default)]
@@ -38,21 +36,23 @@ pub struct Draft {
     pub teaching_passes: Option<String>,
 }
 
-/// Keep the author's original citation indices stable when research adds new
-/// references. These inputs can be reused only while every original snapshot
-/// remains active and unchanged; factual approval is never inherited.
+/// What a lesson was written from, kept in a job checkpoint so the author's
+/// original citation indices stay stable when research adds new references,
+/// and so an interruption after research resumes with the same `input_hash`
+/// and reuses the stage checkpoints keyed by it. These inputs can be reused
+/// only while every original snapshot remains active and unchanged; factual
+/// approval is never inherited.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct AuthoringContext {
-    pub scope_hash: String,
+    pub input_hash: String,
     pub prompt: String,
     pub sources: Vec<LearningSourceDto>,
     pub reference_hashes: Vec<(String, String)>,
 }
 
 impl AuthoringContext {
-    fn matches(&self, scope_hash: &str, references: &[LearningSourceDto]) -> bool {
-        self.scope_hash == scope_hash
-            && references_hold(&self.reference_hashes, &versions(references))
+    fn holds(&self, references: &[LearningSourceDto]) -> bool {
+        references_hold(&self.reference_hashes, &versions(references))
     }
 }
 
@@ -64,7 +64,6 @@ struct Context {
     lesson_id: String,
     base_revision: i64,
     input_hash: Arc<Mutex<Option<String>>>,
-    authoring: Arc<Mutex<Option<AuthoringContext>>>,
 }
 tokio::task_local! { static CURRENT: Context; }
 
@@ -155,36 +154,50 @@ pub(crate) async fn run<T>(
                 lesson_id: lesson_id.into(),
                 base_revision,
                 input_hash: Default::default(),
-                authoring: Default::default(),
             },
             future,
         )
         .await
 }
 
+/// The checkpoint holding the authoring context of the lessons written under
+/// one scope.
+fn authoring_key(scope_hash: &str) -> String {
+    format!("authoring:{scope_hash}")
+}
+
+/// Keeps the context a lesson is about to be written from, before any writing
+/// starts.
+pub(crate) async fn keep_authoring(scope_hash: &str, context: &AuthoringContext) -> Result<()> {
+    record_checkpoint(&authoring_key(scope_hash), serde_json::to_value(context)?).await
+}
+
+/// The context kept for this scope, when every reference it was written from
+/// still holds in `references`.
 pub(crate) async fn reusable_authoring(
     scope_hash: &str,
     references: &[LearningSourceDto],
-) -> Result<Option<(String, AuthoringContext)>> {
-    let Ok(context) = CURRENT.try_with(Clone::clone) else {
-        return Ok(None);
-    };
-    Ok(context
-        .repo
-        .lesson_draft(&context.job_id, &context.lesson_id)
+) -> Result<Option<AuthoringContext>> {
+    Ok(saved::<AuthoringContext>(&authoring_key(scope_hash))
         .await?
-        .and_then(|draft| {
-            draft
-                .authoring
-                .filter(|authoring| authoring.matches(scope_hash, references))
-                .map(|authoring| (draft.input_hash, authoring))
-        }))
+        .filter(|context| context.holds(references)))
 }
 
-pub(crate) fn authoring(context: AuthoringContext) {
-    let _ = CURRENT.try_with(|current| {
-        *current.authoring.lock().unwrap_or_else(|e| e.into_inner()) = Some(context);
-    });
+/// What the job saved under `key`, else what `run` writes, saved for an
+/// interrupted job to resume from. Outside a job nothing is saved.
+pub(crate) async fn staged<T>(
+    key: &str,
+    run: impl std::future::Future<Output = Result<T>>,
+) -> Result<T>
+where
+    T: Serialize + DeserializeOwned,
+{
+    if let Some(saved) = saved::<T>(key).await? {
+        return Ok(saved);
+    }
+    let written = run.await?;
+    record_checkpoint(key, serde_json::to_value(&written)?).await?;
+    Ok(written)
 }
 
 pub(crate) async fn resume(input_hash: String) -> Result<Option<String>> {
@@ -246,11 +259,6 @@ async fn save_checkpoint(
         let teaching_passes = passes_override.or(teaching_state);
         let pending_repair =
             repair_override.unwrap_or_else(|| previous.and_then(|draft| draft.pending_repair));
-        let authoring = context
-            .authoring
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
         context
             .repo
             .save_lesson_draft(
@@ -260,7 +268,6 @@ async fn save_checkpoint(
                     input_hash,
                     candidate: candidate.into(),
                     teaching_receipt,
-                    authoring,
                     claim_inventory,
                     pending_repair,
                     teaching_passes,

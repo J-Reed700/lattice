@@ -20,14 +20,14 @@ const ok = <T,>(data: T) => ({ ok: true as const, data });
 const program: LearningProgramDto = {
   summary: { id: 'program', title: 'Evidence', goal: 'Learn', status: 'active', revision: 9,
     moduleCount: 1, lessonCount: 1, completedLessons: 0, currentLessonId: 'lesson', createdAt: 1 },
-  priorKnowledge: '', minutesPerSession: 20, modelName: 'fixture', outlineReview: null,
+  priorKnowledge: '', minutesPerSession: 20, courseDepth: null, modelName: 'fixture', outlineReview: null,
   modules: [{ id: 'module', title: 'Foundations', summary: '', outcomes: [], prerequisiteModuleIds: [], project: null,
     lessons: [{ id: 'lesson', title: 'Before acceptance', objective: 'Learn', estimatedMinutes: 20,
-      preparation: 'outline', blocks: [], completed: false }] }],
+      preparation: 'outline', blocks: [], deepenable: [], deepDives: [], completed: false }] }],
   sources: [],
 };
 const plan: LearningPlanDto = { programId: 'program', programRevision: 9, acceptedRevision: null, draftRevision: null,
-  previewChanges: [], requiredLessonCountBefore: 1, requiredLessonCountAfter: 1, resumeLessonId: 'lesson', jobs: [], latestDiagnostic: null };
+  protectedLessonIds: [], previewChanges: [], requiredLessonCountBefore: 1, requiredLessonCountAfter: 1, resumeLessonId: 'lesson', jobs: [], latestDiagnostic: null };
 
 function setup() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } });

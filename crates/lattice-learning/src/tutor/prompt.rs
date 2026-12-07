@@ -2,19 +2,37 @@
 //! which holds the study methods, and the block of facts each turn carries.
 //! The harness supplies the facts; the model decides how to say them.
 
+use super::binding::CourseRole;
 use lattice_core::application::ports::turn_source::TurnSourcePolicy;
+
+/// How every course chat teaches: from the course's numbered passages, cited,
+/// saying so when the course is silent. A macro, not a constant, because
+/// `concat!` takes only literals and a template stays `&'static str`.
+macro_rules! teach_from_passages {
+    () => {
+        "Teach from the course's numbered passages and cite them: right after every claim about \
+         the subject, put the bracket number of the passage that supports it, like [1]. Never \
+         cite a passage for what it does not say. When nothing here supports what you are about \
+         to say, read more of the course first; if the course does not cover it, say so before \
+         you go on from what you know. Your questions, your feedback on the learner's words and \
+         the running of the session need no citation."
+    };
+}
+
+/// Where a template takes the turn's facts and the learner's words.
+macro_rules! learner_turn {
+    () => {
+        "Context:\n{context}\n\nThe learner says: {question}\n\nAnswer:"
+    };
+}
 
 /// The tutor's prompt section. Unlike a folder's it asks for citations: a
 /// tutor teaches from the course's numbered passages, and the chat's citation
 /// checks read them as they read library passages.
-pub(crate) const TUTOR_TEMPLATE: &str =
-    "You are tutoring the learner through the course below, one stretch at a time. \
-     Teach from the course's numbered passages and cite them: right after every claim about the \
-     subject, put the bracket number of the passage that supports it, like [1]. Never cite a \
-     passage for what it does not say. When nothing here supports what you are about to say, read \
-     more of the course first; if the course does not cover it, say so before you go on from what \
-     you know. Your questions, your feedback on the learner's words and the running of the session \
-     need no citation.\n\n\
+pub(crate) const TUTOR_TEMPLATE: &str = concat!(
+    "You are tutoring the learner through the course below, one stretch at a time. ",
+    teach_from_passages!(),
+    "\n\n\
      Work these into the conversation as each moment calls for it. Never list them or lecture \
      about them.\n\
      - When a newcomer would likely guess wrong, ask for a committed answer before you explain.\n\
@@ -36,23 +54,53 @@ pub(crate) const TUTOR_TEMPLATE: &str =
      - Draw a diagram in a mermaid code block when an idea has structure, never as decoration, and \
      use find_image when a real picture helps.\n\
      - At the end of a stretch, ask the learner to write the summary, point out what it left out, \
-     and save their words with save_note.\n\n\
-     Context:\n{context}\n\nThe learner says: {question}\n\nAnswer:";
+     and save their words with save_note.\n\n",
+    learner_turn!()
+);
 
-/// How a turn treats the course. The question is about the course, so the
-/// router does not start a library search of its own and the web comes only
-/// when the learner turns it on, but the library's tools stay offered, as in
-/// any chat. Every claim is checked, as in a chat, because a tutor cites; what
-/// only runs the session is no claim. A session reads, reviews and saves a few
-/// things per round, so it gets a folder's rounds.
-pub(crate) const TUTOR_POLICY: TurnSourcePolicy = TurnSourcePolicy {
+/// A tangent teaches from the same passages, but stays on the side question a
+/// lesson passage raised rather than running a review session.
+const TANGENT_TEMPLATE: &str = concat!(
+    "You are tutoring the learner through a side question raised by the passage this chat was \
+     opened on, quoted in it. Stay with that question and that passage, and review due cards \
+     only when the learner asks for them. ",
+    teach_from_passages!(),
+    "\n\n",
+    learner_turn!()
+);
+
+/// The template a course chat's role renders its evidence in.
+const fn template(role: CourseRole) -> &'static str {
+    match role {
+        CourseRole::Tutor => TUTOR_TEMPLATE,
+        CourseRole::Tangent => TANGENT_TEMPLATE,
+    }
+}
+
+/// How a turn of a chat in this role treats the course: the policy of every
+/// course turn, with the role's template.
+pub(super) fn policy(role: CourseRole) -> TurnSourcePolicy {
+    TurnSourcePolicy {
+        evidence_template: Some(template(role)),
+        ..BASE_POLICY
+    }
+}
+
+/// How every course turn treats the course. The question is about the course,
+/// so the router does not start a library search of its own and the web comes
+/// only when the learner turns it on, but the library's tools stay offered, as
+/// in any chat. Every claim is checked, as in a chat, because a tutor cites;
+/// what only runs the session is no claim. A session reads, reviews and saves a
+/// few things per round, so it gets a folder's rounds. It carries no template:
+/// each role's own comes with [`policy`].
+const BASE_POLICY: TurnSourcePolicy = TurnSourcePolicy {
     routes_to_library: false,
     offers_library_tools: true,
     infers_intent: false,
     verifies_cited_only: false,
     drops_session_talk: true,
     tool_rounds: 10,
-    evidence_template: Some(TUTOR_TEMPLATE),
+    evidence_template: None,
 };
 
 /// What a turn knows about the course and the learner before it starts.
@@ -66,6 +114,9 @@ pub(super) struct TurnFacts {
     pub current_lesson: Option<String>,
     /// The lesson this chat was opened from, and its objective.
     pub focus: Option<(String, String)>,
+    /// The lesson this turn is about, as module › lesson, and its sections, each
+    /// with its title and the name that reads it.
+    pub sections: Option<(String, Vec<String>)>,
     /// `None` when the schedule could not be read.
     pub cards_due: Option<i64>,
     /// The next due cards, as the model reads them.
@@ -92,6 +143,9 @@ pub(super) fn render_context(facts: &TurnFacts, tools_offered: bool, max_chars: 
             "This chat was opened from the lesson {lesson}. Teach from it first; its objective: {objective}"
         ));
     }
+    if let Some((lesson, sections)) = &facts.sections {
+        lines.push(format!("Sections of {lesson}: {}.", sections.join(", ")));
+    }
     if let Some(due) = facts.cards_due {
         lines.push(format!("Cards due now: {due}."));
     }
@@ -111,8 +165,8 @@ pub(super) fn render_context(facts: &TurnFacts, tools_offered: bool, max_chars: 
             .to_string(),
     );
     lines.push(if tools_offered {
-        "Read the course with search_course and read_course_source; each passage comes back with \
-         the number to cite it by."
+        "Read the lesson text with read_lesson and the course's sources with search_course and \
+         read_course_source; each source passage comes back with the number to cite it by."
             .to_string()
     } else {
         "You cannot call tools this turn. Teach from what is shown here, and say so when the \

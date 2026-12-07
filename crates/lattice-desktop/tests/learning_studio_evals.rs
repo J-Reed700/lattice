@@ -292,6 +292,8 @@ fn practical_fixture() -> (LearningLessonDto, LearningSourceVersionDto) {
             vec!["00000000-0000-4000-8000-000000000202".into()],
             vec![],
         )],
+        deepenable: vec![],
+        deep_dives: vec![],
         completed: false,
     };
     let source = LearningSourceVersionDto {

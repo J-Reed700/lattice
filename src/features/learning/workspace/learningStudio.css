@@ -86,7 +86,7 @@
   border-color: transparent;
   color: hsl(var(--action-fg));
 }
-.learning-studio :is(.studio-button, .studio-program-row, .studio-lesson-toggle, .studio-context-toggle):focus-visible {
+.learning-studio :is(.studio-button, .studio-program-row, .studio-lesson-toggle):focus-visible {
   outline: 2px solid hsl(var(--ring));
   outline-offset: 2px;
 }
@@ -284,21 +284,6 @@
   border-radius: var(--radius-xl);
 }
 
-/* Habits strip on library */
-.studio-habits { margin-top: 10px; }
-.studio-habits > .studio-habits-controls {
-  border-radius: var(--radius-xl);
-  background: hsl(var(--surface));
-  border: 1px solid hsl(var(--border-subtle));
-  box-shadow: var(--shadow-sm);
-  padding: 8px 12px;
-  gap: 8px;
-}
-.studio-habits-controls .studio-timer {
-  background: hsl(var(--surface-sunken));
-  border: 1px solid hsl(var(--border-subtle));
-}
-
 /* Calm 2-tier minimalist ProgramWorkspace header (~84px total) */
 .studio-ws-header {
   position: relative;
@@ -326,12 +311,16 @@
   flex-wrap: wrap;
   gap: 6px 8px;
   min-width: 0;
-  flex: 0 0 auto;
+  max-width: 100%;
+  flex: 0 1 auto;
 }
 @media (min-width: 960px) {
   .studio-header-identity,
   .studio-header-meta {
     flex-wrap: nowrap;
+  }
+  .studio-header-meta {
+    flex: 0 0 auto;
   }
 }
 .studio-course-back {
@@ -855,20 +844,6 @@
 .studio-lesson-actions > div { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .studio-lesson-actions p { max-width: 240px; font-size: 11px; line-height: 1.5; color: hsl(var(--text-tertiary)); }
 
-.studio-context-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 8px;
-  font-size: 12px;
-  color: hsl(var(--text-secondary));
-  border-radius: var(--radius-md);
-}
-.studio-context-toggle:hover {
-  background: hsl(var(--text-primary) / 0.055);
-  color: hsl(var(--text-primary));
-}
 .without-margin .studio-lesson-reading {
   width: 100%;
   max-width: 820px;
@@ -930,7 +905,6 @@
   .studio-lesson.is-expanded > .studio-lesson-header .studio-lesson-status { margin-left: 0; }
   .studio-margin-sticky { grid-template-columns: 1fr; }
   .studio-margin-block + .studio-margin-block { padding-top: 16px; border-top: 1px solid hsl(var(--border-subtle)); }
-  .studio-habits-controls .studio-timer { flex-wrap: wrap; }
 }
 
 .studio-library-skeleton-row { display: flex; align-items: center; gap: 16px; border-bottom: 1px solid hsl(var(--border-subtle)); padding-block: 18px; }

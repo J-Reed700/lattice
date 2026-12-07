@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LessonCard } from '@/features/learning/lessons/LessonCard';
 import { review, teachingFinding, unsupportedItem } from '@/features/learning/lessons/review/claimReviewTestData';
 import type { LearningGenerationJob, LearningLessonDto, LearningProgramDto } from '@/lib/bindings';
+import { block, lesson as lessonFixture, program as programFixture, programSummary } from '@/tests/learningStudioFixtures';
 
 const api = vi.hoisted(() => ({ plan: vi.fn(), review: vi.fn(), index: vi.fn() }));
 vi.mock('@/lib/api', () => ({ default: {
@@ -21,8 +22,8 @@ vi.mock('@/features/learning/tangents/StudyTangentSelection', () => ({
   SectionTangentBar: () => null,
 }));
 
-const lesson: LearningLessonDto = { id: 'lesson-1', title: 'Phase changes', objective: 'Explain boiling.', estimatedMinutes: 20, preparation: 'outline', blocks: [], completed: false };
-const program = { summary: { id: 'program-1', revision: 44, status: 'active' }, sources: [], modules: [] } as unknown as LearningProgramDto;
+const lesson: LearningLessonDto = { ...lessonFixture('lesson-1', 'Phase changes'), objective: 'Explain boiling.' };
+const program: LearningProgramDto = { ...programFixture('active'), summary: programSummary('active', { revision: 44 }), sources: [], modules: [] };
 const held: LearningGenerationJob = {
   id: 'job-1', programId: 'program-1', operationId: 'op', kind: 'lesson_preparation', payloadSha256: 'hash', baseRevisionNumber: 44,
   status: 'completed', progressCompleted: 1, progressTotal: 1, progressMessage: 'Needs your review: 3 statements', activity: null,
@@ -154,9 +155,9 @@ describe('Lesson card review state', () => {
     api.review.mockResolvedValue(noReview);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const blocks = [
-      { kind: 'explanation', title: 'Boiling', body: 'Water boils when its vapour pressure meets the air’s.', sourceIds: [] },
-      { kind: 'recap', title: 'Key takeaways', body: '- Pressure sets the boiling point.', sourceIds: [] },
-    ] as LearningLessonDto['blocks'];
+      block('explanation', 'Boiling', 'Water boils when its vapour pressure meets the air’s.'),
+      block('recap', 'Key takeaways', '- Pressure sets the boiling point.'),
+    ];
     render(<QueryClientProvider client={client}><MemoryRouter>
       <LessonCard lesson={{ ...lesson, preparation: 'ready', blocks }} moduleId="module-1" program={program} isCurrent selected={false} pending={false}
         onPrepare={vi.fn()} onComplete={vi.fn()} onSelect={vi.fn()} onPractice={vi.fn()} />
@@ -170,8 +171,8 @@ describe('Lesson card review state', () => {
     api.review.mockResolvedValue(noReview);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const blocks = [
-      { kind: 'check', title: 'Check', body: 'A sealed jar is carried up a mountain. It bulges.', sourceIds: [], check: { question: 'A sealed jar is carried up a mountain.', reveal: 'It bulges.' } },
-    ] as unknown as LearningLessonDto['blocks'];
+      { ...block('check', 'Check', 'A sealed jar is carried up a mountain. It bulges.'), check: { question: 'A sealed jar is carried up a mountain.', reveal: 'It bulges.' } },
+    ];
     render(<QueryClientProvider client={client}><MemoryRouter>
       <LessonCard lesson={{ ...lesson, preparation: 'ready', blocks }} moduleId="module-1" program={program} isCurrent selected={false} pending={false}
         onPrepare={vi.fn()} onComplete={vi.fn()} onSelect={vi.fn()} onPractice={vi.fn()} />
@@ -199,5 +200,46 @@ describe('Lesson card review state', () => {
     expect(await within(row).findByText('Preparation failed')).toBeVisible();
     expect(within(row).queryByText('Outline')).not.toBeInTheDocument();
     expect(within(row).getByRole('button', { name: 'Retry' })).toBeVisible();
+  });
+
+  it('offers a deep dive on exactly the sections the lesson lists as deepenable', async () => {
+    api.plan.mockResolvedValue({ ok: true, data: { jobs: [] } });
+    api.review.mockResolvedValue(noReview);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const blocks = ['Boiling', 'Freezing', 'Sublimation'].map((title) => block('explanation', title, `${title} explained.`));
+    const deepenable: LearningLessonDto['deepenable'] = [0];
+    const deepDives: LearningLessonDto['deepDives'] = [
+      { sectionIndex: 2, deepDive: { content: 'Dry ice skips the liquid because its triple point lies above atmospheric pressure.', sourceIds: [] } },
+    ];
+    render(<QueryClientProvider client={client}><MemoryRouter>
+      <LessonCard lesson={{ ...lesson, preparation: 'ready', blocks, deepenable, deepDives }} moduleId="module-1" program={program} isCurrent selected={false} pending={false}
+        onPrepare={vi.fn()} onComplete={vi.fn()} onSelect={vi.fn()} onPractice={vi.fn()} />
+    </MemoryRouter></QueryClientProvider>);
+
+    await screen.findByRole('button', { name: /Go deeper/i });
+    const [boiling, freezing, sublimation] = [0, 1, 2].map((index) => document.getElementById(`lesson-lesson-1-section-${index}`) as HTMLElement);
+    expect(within(boiling).getByRole('button', { name: /Go deeper/i })).toBeVisible();
+    expect(within(freezing).queryByRole('button', { name: /Go deeper/i })).toBeNull();
+    expect(within(sublimation).queryByRole('button', { name: /Go deeper/i })).toBeNull();
+    expect(within(sublimation).getByRole('button', { name: 'Deep dive into “Sublimation”' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('renders rubric criteria on independent assignments', async () => {
+    api.plan.mockResolvedValue({ ok: true, data: { jobs: [] } });
+    api.review.mockResolvedValue(noReview);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const blocks = [{
+      ...block('independent_practice', 'Vacuum boiling design', 'Design a lab procedure to boil water at room temperature.'),
+      rubric: [{ id: 'criterion-1', title: 'Pressure control', description: 'Specify how ambient pressure is reduced safely.', dimension: 'application' as const, maxPoints: 4 }],
+    }];
+    render(<QueryClientProvider client={client}><MemoryRouter>
+      <LessonCard lesson={{ ...lesson, preparation: 'ready', blocks }} moduleId="module-1" program={program} isCurrent selected={false} pending={false}
+        onPrepare={vi.fn()} onComplete={vi.fn()} onSelect={vi.fn()} onPractice={vi.fn()} />
+    </MemoryRouter></QueryClientProvider>);
+
+    expect(await screen.findByText('What good work looks like')).toBeVisible();
+    expect(screen.getByText(/Pressure control:/)).toBeVisible();
+    expect(screen.getByText(/Specify how ambient pressure is reduced safely/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Go deeper/i })).toBeNull();
   });
 });

@@ -9,6 +9,9 @@ pub const PROGRAM_ENTRY: &str = "program/program.json";
 pub const PROVENANCE_ENTRY: &str = "program/provenance.json";
 pub const OUTCOMES_ENTRY: &str = "program/outcomes.json";
 pub const LESSON_STATE_ENTRY: &str = "curriculum/lesson-state.json";
+/// The deep dives the course has saved, which are written after the lessons'
+/// claim reviews.
+pub const DEEP_DIVES_ENTRY: &str = "curriculum/deep-dives.json";
 pub const EVIDENCE_ENTRY: &str = "evidence/events.json";
 pub const FOLLOW_UP_ENTRY: &str = "evidence/follow-ups.json";
 pub const PRACTICAL_ENTRY: &str = "practical/artifacts.json";
@@ -51,6 +54,7 @@ pub enum PackSection {
     Canvases,
     SourceBodies,
     ReviewTables,
+    DeepDives,
 }
 
 /// A fixed entry, or a folder of entries named `<stem><suffix>` directly
@@ -137,6 +141,7 @@ pub const SECTIONS: &[SectionDescriptor] = &[
         ".json",
         Kind::Curriculum,
     ),
+    entry(S::DeepDives, DEEP_DIVES_ENTRY, Kind::Curriculum),
 ];
 
 /// The content-addressed entry for one source version's full text.

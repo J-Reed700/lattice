@@ -8,9 +8,10 @@
 
 use super::course_setup::CourseSetups;
 use super::structured_call::Asking;
-use crate::dto::LearningProgramDto;
+use crate::dto::{LearningCourseDepth, LearningProgramDto};
 use crate::model_call;
 use crate::persistence::now;
+use crate::planning::course_depth::DepthPolicy;
 use lattice_core::application::ports::llm_port::InferencePriority;
 use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::grounded_generation::CallOptions;
@@ -18,7 +19,7 @@ use lattice_core::application::services::model_contract::ask::{
     ask_each, failed, Alone, Answered, Refusal, Says, Settled,
 };
 use lattice_core::application::services::model_contract::shape::{Authored, Each, Fields, Form};
-use lattice_core::application::services::model_contract::shown::{Scope, Showing, Told};
+use lattice_core::application::services::model_contract::shown::{Internal, Scope, Showing, Told};
 use lattice_core::application::services::model_contract::{Contract, ContractId};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
@@ -216,6 +217,7 @@ impl Contract for PlanCourse {
 pub(crate) struct PlanInput {
     goal: Told<String>,
     prior_knowledge: Told<String>,
+    course_depth: Internal<Option<LearningCourseDepth>>,
     modules: Vec<Module>,
     lessons: Vec<Lesson>,
     others: Vec<Other>,
@@ -292,6 +294,7 @@ impl Answered for PlanCourse {
         let outline = Outline::show(showing, &input.lessons, &input.others)?;
         let mut task = json!({
             "task": PLAN_TASK, "goal": input.goal, "priorKnowledge": input.prior_knowledge,
+            "courseDepth": DepthPolicy::of(*input.course_depth.value()).guidance(),
             "modules": outline.modules(&input.modules)
         });
         if !input.planned.is_empty() {
@@ -341,6 +344,7 @@ async fn generate(llm: &dyn LLMPort, program: &LearningProgramDto) -> Result<Cou
             PlanInput {
                 goal: Told(program.summary.goal.clone()),
                 prior_knowledge: Told(program.prior_knowledge.clone()),
+                course_depth: Internal::of(program.course_depth),
                 modules: modules.clone(),
                 lessons: open.iter().map(|lesson| (*lesson).clone()).collect(),
                 others: lessons

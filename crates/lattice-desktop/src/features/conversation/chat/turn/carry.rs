@@ -18,6 +18,8 @@ pub(super) struct CarriedMaterial {
     pub(super) attachment_ids: Vec<String>,
 }
 
+/// The material the turn reads whole, charged to `evidence`. Fails when the
+/// turn source's block cannot be written or the names it gives cannot be kept.
 pub(super) async fn carry_material(
     container: &dyn ChatRuntime,
     turn: &PreparedTurn,
@@ -25,7 +27,7 @@ pub(super) async fn carry_material(
     attachment_names: Vec<String>,
     attachment_ids: Vec<String>,
     evidence: &mut EvidenceBudget,
-) -> CarriedMaterial {
+) -> Result<CarriedMaterial> {
     // The files this turn brought in are carried, not searched for: retrieval can
     // miss them, and a forced-web turn does not search the vault. `closed_book`
     // still wins.
@@ -69,7 +71,7 @@ pub(super) async fn carry_material(
                     turn.llm.supports_tool_calling() && !flags.closed_book,
                     (!flags.closed_book).then_some(turn.message.as_str()),
                 )
-                .await,
+                .await?,
         ),
         None => None,
     };
@@ -88,7 +90,7 @@ pub(super) async fn carry_material(
                         DEFAULT_CHARS_PER_TOKEN,
                     ),
                 )
-                .await
+                .await?
         }
         None => Vec::new(),
     };
@@ -116,12 +118,12 @@ pub(super) async fn carry_material(
     // closed-book turn carries them; the budget already paid for them.
     let pictures = super::pictures::carry_pictures(container, turn).await;
 
-    CarriedMaterial {
+    Ok(CarriedMaterial {
         attachments,
         pictures,
         source_context,
         source_passages,
         attachment_names,
         attachment_ids,
-    }
+    })
 }

@@ -7,21 +7,50 @@ use super::recall::{
 };
 use super::references::trust::capture;
 use super::references::trust::repository::capture::compare_all;
+use crate::content_verification::UnverifiedPolicy;
+use crate::lessons::claim_reviews::repository::LessonScope;
+use crate::lessons::ready_lesson::deepening;
+use crate::lessons::ready_lesson::ensure_accepted;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::hash::sha256_hex;
 use lattice_core::shared::persistence::{Database, WriteTx};
+use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqliteConnection};
 use std::collections::HashMap;
 
+pub(crate) mod deep_dives;
 mod memory;
 #[cfg(test)]
 mod memory_tests;
 mod outline_draft;
 mod progress;
+mod ready_lesson;
 mod tangents;
+pub(crate) mod verified_text;
 
+pub use deep_dives::NewDeepDive;
 pub(crate) use memory::ensure_memory_resources;
 pub use memory::lesson_note_draft;
+
+/// Refuses work in a course that is not accepted, or not there. `doing`
+/// completes the refusal: "Accept this course before {doing}."
+pub(crate) async fn require_accepted_course(
+    conn: &mut SqliteConnection,
+    program_id: &str,
+    doing: &str,
+) -> Result<()> {
+    let status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM learning_programs WHERE id=?")
+            .bind(program_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let status = status
+        .as_deref()
+        .map(parse_status)
+        .transpose()?
+        .ok_or_else(|| AppError::NotFound("Learning program not found.".into()))?;
+    ensure_accepted(status, doing)
+}
 
 fn status(v: LearningProgramStatus) -> &'static str {
     v.as_str()
@@ -38,6 +67,79 @@ fn parse_prep(s: &str) -> Result<LearningPreparation> {
 fn parse_block(s: &str) -> Result<LearningBlockKind> {
     LearningBlockKind::parse(s)
         .ok_or_else(|| AppError::Database("Invalid learning block kind".into()))
+}
+fn parse_course_depth(s: Option<&str>) -> Result<Option<LearningCourseDepth>> {
+    match s {
+        None => Ok(None),
+        Some(raw) => LearningCourseDepth::parse(raw)
+            .map(Some)
+            .ok_or_else(|| AppError::Database("Invalid learning course depth".into())),
+    }
+}
+
+/// Course `id`'s row; refused when there is no such course.
+async fn program_row(connection: &mut SqliteConnection, id: &str) -> Result<SqliteRow> {
+    sqlx::query("SELECT * FROM learning_programs WHERE id=?")
+        .bind(id)
+        .fetch_optional(&mut *connection)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Learning program not found".into()))
+}
+
+/// The section a `learning_blocks` row holds.
+fn block_of(row: &SqliteRow) -> Result<LearningBlockDto> {
+    Ok(LearningBlockDto::new(
+        parse_block(row.get("kind"))?,
+        row.get("title"),
+        row.get("body"),
+        decode(row.get("source_ids_json"))?,
+        decode(row.get("rubric_json"))?,
+    ))
+}
+
+/// The sections of lesson `lesson_id`, in order.
+async fn blocks_in(
+    connection: &mut SqliteConnection,
+    lesson_id: &str,
+) -> Result<Vec<LearningBlockDto>> {
+    sqlx::query("SELECT * FROM learning_blocks WHERE lesson_id=? ORDER BY ordinal")
+        .bind(lesson_id)
+        .fetch_all(&mut *connection)
+        .await?
+        .iter()
+        .map(block_of)
+        .collect()
+}
+
+/// The lesson a `learning_lessons` row holds, in a course whose status is
+/// `course_status`, with its sections `blocks`, the deep dives `stored` for
+/// them, and its verification `policy`; and the verified text of each of its
+/// sections, one for each. The one place a lesson is put together from what is
+/// stored of it.
+fn lesson_on(
+    row: &SqliteRow,
+    course_status: LearningProgramStatus,
+    blocks: Vec<LearningBlockDto>,
+    stored: Vec<deep_dives::StoredDeepDive>,
+    policy: &UnverifiedPolicy,
+) -> Result<(LearningLessonDto, Vec<String>)> {
+    let id: String = row.get("id");
+    let preparation = parse_prep(row.get("preparation"))?;
+    let verified = verified_text::verified_sections_with_policy(policy, &blocks);
+    let deepenable = deepening::deepenable(course_status, preparation, &blocks, &verified)?;
+    let still_valid = deep_dives::valid(stored, &blocks, &verified);
+    let lesson = LearningLessonDto {
+        id,
+        title: row.get("title"),
+        objective: row.get("objective"),
+        estimated_minutes: row.get("estimated_minutes"),
+        preparation,
+        blocks,
+        deepenable,
+        deep_dives: still_valid,
+        completed: row.get::<i64, _>("completed") != 0,
+    };
+    Ok((lesson, verified))
 }
 
 #[derive(Clone)]
@@ -83,8 +185,8 @@ impl LearningRepository {
         let s = &program.summary;
         let comparisons = compare_sources(&self.db, &s.id, &program.sources, references).await?;
         let mut tx = self.db.begin_write().await?;
-        sqlx::query("INSERT INTO learning_programs(id,title,goal,status,revision,prior_knowledge,minutes_per_session,model_name,current_lesson_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
-            .bind(&s.id).bind(&s.title).bind(&s.goal).bind(status(s.status)).bind(s.revision).bind(&program.prior_knowledge).bind(program.minutes_per_session).bind(&program.model_name).bind(&s.current_lesson_id).bind(s.created_at).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO learning_programs(id,title,goal,status,revision,prior_knowledge,minutes_per_session,course_depth,model_name,current_lesson_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+            .bind(&s.id).bind(&s.title).bind(&s.goal).bind(status(s.status)).bind(s.revision).bind(&program.prior_knowledge).bind(program.minutes_per_session).bind(program.course_depth.map(LearningCourseDepth::as_str)).bind(&program.model_name).bind(&s.current_lesson_id).bind(s.created_at).execute(&mut *tx).await?;
         for (mi, m) in program.modules.iter().enumerate() {
             sqlx::query("INSERT INTO learning_modules(id,program_id,ordinal,title,summary,outcomes_json,prerequisite_ids_json,project_json) VALUES(?,?,?,?,?,?,?,?)")
                 .bind(&m.id).bind(&s.id).bind(mi as i64).bind(&m.title).bind(&m.summary).bind(json(&m.outcomes)?).bind(json(&m.prerequisite_module_ids)?).bind(json(&m.project)?).execute(&mut *tx).await?;
@@ -155,11 +257,8 @@ impl LearningRepository {
         connection: &mut SqliteConnection,
         id: &str,
     ) -> Result<LearningProgramDto> {
-        let p = sqlx::query("SELECT * FROM learning_programs WHERE id=?")
-            .bind(id)
-            .fetch_optional(&mut *connection)
-            .await?
-            .ok_or_else(|| AppError::NotFound("Learning program not found".into()))?;
+        let p = program_row(connection, id).await?;
+        let course_status = parse_status(p.get("status"))?;
         let lessons = sqlx::query(
             "SELECT * FROM learning_lessons WHERE program_id=? ORDER BY module_id,ordinal",
         )
@@ -168,16 +267,22 @@ impl LearningRepository {
         .await?;
         // Batch children once per program instead of issuing two queries per lesson.
         let mut blocks_by_lesson: HashMap<String, Vec<LearningBlockDto>> = HashMap::new();
-        for b in sqlx::query("SELECT b.* FROM learning_blocks b JOIN learning_lessons l ON l.id=b.lesson_id WHERE l.program_id=? ORDER BY b.lesson_id,b.ordinal")
-            .bind(id).fetch_all(&mut *connection).await? {
-            blocks_by_lesson.entry(b.get("lesson_id")).or_default().push(LearningBlockDto::new(
-                parse_block(b.get("kind"))?,
-                b.get("title"),
-                b.get("body"),
-                decode(b.get("source_ids_json"))?,
-                decode(b.get("rubric_json"))?,
-            ));
+        for b in sqlx::query(
+            "SELECT b.* FROM learning_blocks b \
+             JOIN learning_lessons l ON l.id=b.lesson_id \
+             WHERE l.program_id=? ORDER BY b.lesson_id,b.ordinal",
+        )
+        .bind(id)
+        .fetch_all(&mut *connection)
+        .await?
+        {
+            blocks_by_lesson
+                .entry(b.get("lesson_id"))
+                .or_default()
+                .push(block_of(&b)?);
         }
+        let mut stored_deep_dives = deep_dives::stored_in(connection, id).await?;
+        let mut policies = verified_text::policies_in(connection, LessonScope::Program(id)).await?;
         let mut modules = Vec::new();
         for m in sqlx::query("SELECT * FROM learning_modules WHERE program_id=? ORDER BY ordinal")
             .bind(id)
@@ -191,16 +296,14 @@ impl LearningRepository {
                 .filter(|l| l.get::<String, _>("module_id") == mid)
             {
                 let lid: String = l.get("id");
-                let block_vec = blocks_by_lesson.remove(&lid).unwrap_or_default();
-                ls.push(LearningLessonDto {
-                    id: lid,
-                    title: l.get("title"),
-                    objective: l.get("objective"),
-                    estimated_minutes: l.get("estimated_minutes"),
-                    preparation: parse_prep(l.get("preparation"))?,
-                    blocks: block_vec,
-                    completed: l.get::<i64, _>("completed") != 0,
-                });
+                let (lesson, _) = lesson_on(
+                    l,
+                    course_status,
+                    blocks_by_lesson.remove(&lid).unwrap_or_default(),
+                    stored_deep_dives.remove(&lid).unwrap_or_default(),
+                    &policies.remove(&lid).unwrap_or_default(),
+                )?;
+                ls.push(lesson);
             }
             modules.push(LearningModuleDto {
                 id: mid,
@@ -212,22 +315,26 @@ impl LearningRepository {
                 lessons: ls,
             });
         }
-        let sources = sqlx::query("SELECT s.* FROM learning_sources s WHERE s.program_id=? AND (
-                EXISTS(SELECT 1 FROM learning_source_library l WHERE l.program_id=s.program_id AND l.active_version_id=s.id AND l.deleted_at IS NULL)
-                OR EXISTS(SELECT 1 FROM learning_blocks b JOIN learning_lessons l ON l.id=b.lesson_id WHERE l.program_id=s.program_id AND EXISTS(SELECT 1 FROM json_each(b.source_ids_json) WHERE value=s.id))
-                OR EXISTS(SELECT 1 FROM learning_assessment_candidates c WHERE c.program_id=s.program_id AND c.review_status<>'dropped' AND EXISTS(SELECT 1 FROM json_each(c.source_version_ids_json) WHERE value=s.id))
-                OR EXISTS(SELECT 1 FROM learning_card_drafts d WHERE d.program_id=s.program_id AND EXISTS(SELECT 1 FROM json_each(d.source_ids_json) WHERE value=s.id))
-                OR EXISTS(SELECT 1 FROM learning_card_origins o WHERE o.program_id=s.program_id AND EXISTS(SELECT 1 FROM json_each(o.source_ids_json) WHERE value=s.id))
-            ) ORDER BY s.rowid")
-                .bind(id).fetch_all(&mut *connection).await?
-                .into_iter().map(|r| LearningSourceDto {
-                    id: r.get("id"),
-                    title: r.get("title"),
-                    url: r.get("url"),
-                    excerpt: r.get("excerpt"),
-                    acquired_at: r.get("acquired_at"),
-                })
-                .collect();
+        let sources_query = format!(
+            "SELECT s.* FROM learning_sources s WHERE s.program_id=? AND ( \
+             EXISTS(SELECT 1 FROM learning_source_library l WHERE l.program_id=s.program_id AND l.active_version_id=s.id AND l.deleted_at IS NULL) \
+             OR {}) ORDER BY s.rowid",
+            crate::source_library::kept_by("s.id", "s.program_id")
+        );
+        // Built from the constants of the source library's list of citing tables alone.
+        let sources = sqlx::query(sqlx::AssertSqlSafe(sources_query))
+            .bind(id)
+            .fetch_all(&mut *connection)
+            .await?
+            .into_iter()
+            .map(|r| LearningSourceDto {
+                id: r.get("id"),
+                title: r.get("title"),
+                url: r.get("url"),
+                excerpt: r.get("excerpt"),
+                acquired_at: r.get("acquired_at"),
+            })
+            .collect();
         let module_count: i64 = modules.len() as i64;
         let lesson_count = modules.iter().map(|m| m.lessons.len() as i64).sum();
         let completed = modules
@@ -243,7 +350,7 @@ impl LearningRepository {
                 id: p.get("id"),
                 title: p.get("title"),
                 goal: p.get("goal"),
-                status: parse_status(p.get("status"))?,
+                status: course_status,
                 revision: p.get("revision"),
                 module_count,
                 lesson_count,
@@ -253,6 +360,9 @@ impl LearningRepository {
             },
             prior_knowledge: p.get("prior_knowledge"),
             minutes_per_session: p.get("minutes_per_session"),
+            course_depth: parse_course_depth(
+                p.get::<Option<String>, _>("course_depth").as_deref(),
+            )?,
             model_name: p.get("model_name"),
             modules,
             sources,
@@ -361,7 +471,7 @@ pub(super) async fn insert_source(
         .bind(&source.id).bind(program_id).bind(kind).bind(origin).bind(requested_url).bind(policy).bind(&source.id).bind(source.acquired_at).bind(source.acquired_at).bind(lattice_core::domain::learning::claim_review::SourceAddedBy::Outline.as_str()).bind(reference.is_some_and(|r| r.found)).execute(&mut **tx).await?;
     let publisher = reference.and_then(|r| r.captured.publisher.as_deref());
     sqlx::query("INSERT INTO learning_source_versions(id,program_id,source_id,version_number,title,publisher,requested_url,resolved_url,full_text,excerpt,content_sha256,word_count,truncated,extraction_version,acquired_at) VALUES(?,?,?,1,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(&source.id).bind(program_id).bind(&source.id).bind(source.title.trim()).bind(publisher).bind(requested_url).bind(resolved_url).bind(&text).bind(text.chars().take(2400).collect::<String>()).bind(&digest).bind(text.split_whitespace().count() as i64).bind(reference.is_none() as i64).bind(reference.map(|r| r.captured.extraction_version.as_str()).unwrap_or("program_seed_bounded_v1")).bind(source.acquired_at).execute(&mut **tx).await?;
+        .bind(&source.id).bind(program_id).bind(&source.id).bind(source.title.trim()).bind(publisher).bind(requested_url).bind(resolved_url).bind(&text).bind(crate::references::sources::excerpt_of(&text)).bind(&digest).bind(text.split_whitespace().count() as i64).bind(reference.is_none() as i64).bind(reference.map(|r| r.captured.extraction_version.as_str()).unwrap_or("program_seed_bounded_v1")).bind(source.acquired_at).execute(&mut **tx).await?;
     let signals = reference.map_or_else(
         || capture::not_extracted(capture::SEED_WITHOUT_CAPTURE),
         |r| r.captured.signals.clone(),

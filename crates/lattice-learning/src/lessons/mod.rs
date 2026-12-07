@@ -43,6 +43,10 @@ mod copied_wording;
 pub(crate) mod course_generation_tests;
 pub mod course_plan;
 pub mod course_setup;
+pub mod critique;
+pub mod deepen;
+#[cfg(test)]
+mod depth_tests;
 #[cfg(test)]
 mod excerpt_copy_tests;
 pub mod generation;
@@ -51,6 +55,7 @@ pub mod lesson_drafts;
 pub mod lesson_evidence;
 pub(crate) mod lesson_progress;
 pub(crate) mod prose;
+pub(crate) mod ready_lesson;
 pub mod reference_collection;
 pub(crate) mod repeats;
 pub mod review_evidence;

@@ -189,7 +189,7 @@ export function TopicsReviewScreen({ program, onBack }: { program: LearningProgr
           </button>
         </div>
       ) : null}
-      {view?.state !== 'planned' ? <CoursePlanStatus programId={programId} /> : program.modules.map((module) => {
+      {view?.state !== 'planned' ? <CoursePlanStatus programId={programId} plan={view} /> : program.modules.map((module) => {
         const lessons = module.lessons.filter((lesson) => entries.has(lesson.id));
         if (lessons.length === 0) return null;
         return (

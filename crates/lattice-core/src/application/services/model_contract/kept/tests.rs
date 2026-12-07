@@ -1,4 +1,5 @@
 use super::super::shown::{Drawn, Kind};
+use super::super::test_support::ClashingWith;
 use super::*;
 use serde_json::json;
 
@@ -26,19 +27,11 @@ impl Kind for Note {
 }
 
 fn passage(names: &TurnNames, id: &'static str) -> String {
-    names.with(|scope| {
-        let things = [Passage(id)];
-        let shown = scope.request().show(&things).unwrap();
-        shown.handles()[0].bracketed()
-    })
+    names.name(Passage(id)).unwrap().bracketed()
 }
 
 fn note(names: &TurnNames, id: &'static str) -> String {
-    names.with(|scope| {
-        let things = [Note(id)];
-        let shown = scope.request().show(&things).unwrap();
-        shown.handles()[0].bracketed()
-    })
+    names.name(Note(id)).unwrap().bracketed()
 }
 
 fn store() -> Arc<MemoryNames> {
@@ -267,4 +260,50 @@ async fn held_returns_the_names_a_stored_scope_restored() {
             ("n2".to_owned(), "two".to_owned())
         ]
     );
+}
+
+#[test]
+fn a_thing_has_one_name_however_often_it_is_named() {
+    let names = TurnNames::unstored();
+    let first = names.name(Passage("alpha")).unwrap();
+    let again = names.name(Passage("alpha")).unwrap();
+    let other = names.name(Passage("beta")).unwrap();
+    assert_eq!(first, again);
+    assert_ne!(first, other);
+    assert_eq!(first.bracketed(), "[s1]");
+    assert_eq!(other.number(), 2);
+}
+
+#[test]
+fn things_are_named_in_the_order_given_and_a_repeated_one_by_its_own_name() {
+    let names = TurnNames::unstored();
+    let handles = names
+        .name_all(&[Passage("beta"), Passage("alpha"), Passage("beta")])
+        .unwrap();
+    let written: Vec<String> = handles.iter().map(Handle::written).collect();
+    assert_eq!(written, ["s1", "s2", "s1"]);
+    assert!(names.name_all::<Passage>(&[]).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_name_given_by_naming_is_kept_with_the_conversation() {
+    let store = store();
+    let kept = kept(&store);
+    let first = kept.open("chat").await.unwrap();
+    let alpha = first.name(Passage("alpha")).unwrap();
+    first.save().await.unwrap();
+    drop(first);
+
+    let next = kept.open("chat").await.unwrap();
+    assert_eq!(next.name(Passage("alpha")).unwrap(), alpha);
+    assert_eq!(next.name(Passage("beta")).unwrap().number(), 2);
+}
+
+#[test]
+fn a_thing_the_scope_cannot_mint_is_an_error_and_not_a_missing_name() {
+    let names = TurnNames::unstored();
+    names.name(Passage("alpha")).unwrap();
+    let error = names.name(ClashingWith::<Passage>::new()).unwrap_err();
+    assert!(error.to_string().contains("handle prefix 's'"), "{error}");
+    assert!(names.name_all(&[ClashingWith::<Passage>::new()]).is_err());
 }

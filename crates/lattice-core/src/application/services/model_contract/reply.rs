@@ -3,11 +3,22 @@
 //! A streamed answer cannot be a JSON object, so a chat, tutor or Explorer
 //! reply points from inside its prose. A marker is a bracketed handle: `[s12]`
 //! for a source, `[i3]` on a line of its own for a picture, `[f2:10-20]` for
-//! lines of a file. One scanner, here, outside code spans and fences. A
-//! bracketed token is a marker only if its kind is one the reply may point at
-//! and it resolves in the turn's scope; anything else is the reply's own text
-//! and is left alone. The stream that leaves this module is already split
-//! into text and references: nothing downstream parses prose.
+//! lines of a file. The one scanner of a reply's markers is here, and it reads
+//! none inside code. A bracketed token is a marker only if its kind is one the
+//! reply may point at and it resolves in the turn's scope; anything else is
+//! the reply's own text and is left alone. The stream that leaves this module
+//! is already split into text and references: nothing downstream parses prose.
+//!
+//! Code is read as the reply streams, each character decided as it arrives
+//! and never taken back. A run of three or more backticks or tildes at the
+//! start of a line indented by at most three spaces opens a fenced block,
+//! which a run of the same character at least as long, so placed, closes. A
+//! backtick run outside a fence opens an inline span, which a run of the same
+//! length or a blank line closes: whether a closing run will follow is not
+//! known when the run arrives, so the span is taken as open, and no marker is
+//! read inside what may show as code. The check that the text a structured
+//! answer declares for a person repeats no name (`shown/prose.rs`) reads a
+//! whole text and exempts only certain code, so its rule differs on purpose.
 
 use serde::{Deserialize, Serialize};
 

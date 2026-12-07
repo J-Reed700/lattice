@@ -70,8 +70,13 @@ impl lattice_core::application::ports::turn_source::TurnSourcePort for Notebook 
         tool.into()
     }
     fn add_tools(&self, _tools: &mut Vec<lattice_core::application::ports::ToolDefinition>) {}
-    async fn context_block(&self, _: usize, _: bool, _: Option<&str>) -> String {
-        String::new()
+    async fn context_block(
+        &self,
+        _: usize,
+        _: bool,
+        _: Option<&str>,
+    ) -> lattice_core::shared::Result<String> {
+        Ok(String::new())
     }
     async fn execute_tool(
         &self,

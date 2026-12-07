@@ -116,7 +116,8 @@ use lattice::features::conversation::chat::memory_context::build_memory_plan;
 use lattice::features::conversation::memory::{
     prompts, CompactionConfig, CompactionJob, CompactionRequest, CompactionTrigger,
 };
-use lattice::features::conversation::repository::ConversationRepository;
+use lattice::features::conversation::repository::{BranchRepository, ConversationRepository};
+use lattice::features::learning::repository::LearningRepository;
 use lattice::features::llm::engine::ollama_client::OllamaClient;
 use lattice::features::llm::llama_cpp::LlamaCppLlm;
 use lattice_core::application::contracts::settings::{LLMSettingsDto, LlamaCppSettingsDto};
@@ -2581,11 +2582,11 @@ async fn run_once(
     // Storage lifecycle: fork before the correction, then delete a source
     // message and confirm the derived memory stops claiming it (§16.4).
     if fixture.mode == "storage_lifecycle" {
-        let (forked, _copied) = harness
-            .repo
-            .fork(&conversation_id, None, "eval-fork", "eval fork")
-            .await
-            .expect("fork");
+        let (forked, _copied) =
+            BranchRepository::new(harness.db.clone(), LearningRepository::tangent_copies())
+                .fork(&conversation_id, None, "eval-fork", "eval fork")
+                .await
+                .expect("fork");
         let forked_snapshot = harness
             .repo
             .load_snapshot(&forked)

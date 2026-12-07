@@ -66,6 +66,15 @@ pub(crate) fn answer_options() -> CallOptions {
     }
 }
 
+/// The options of a substantive authoring call (course outlines and lessons),
+/// which needs balanced reasoning rather than classifier-grade low effort.
+pub(crate) fn authoring_options() -> CallOptions {
+    CallOptions {
+        reasoning_effort: Some("medium".to_owned()),
+        ..Default::default()
+    }
+}
+
 /// What a request the model's window cannot hold fails with.
 pub(crate) enum TooLarge<'a> {
     /// Input the learner can shorten: this message, as invalid input.

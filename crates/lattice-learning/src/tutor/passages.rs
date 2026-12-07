@@ -5,6 +5,7 @@
 use super::course_turn::{place, CourseTurn};
 use super::names::Source;
 use super::repository::source_text;
+use super::stretch::Stretch;
 use crate::dto::{LearningProgramDto, LearningSourceDto};
 use crate::reference_collection::{ReferenceCollection, ReferencePassage, Scope};
 use crate::source_library::LearningSourceLibraryRepository;
@@ -29,18 +30,20 @@ fn lessons_citing(program: &LearningProgramDto) -> HashMap<&str, String> {
     let mut places = HashMap::new();
     for module in &program.modules {
         for lesson in &module.lessons {
-            for block in &lesson.blocks {
-                for source in &block.source_ids {
-                    places
-                        .entry(source.as_str())
-                        .or_insert_with(|| place(module, lesson));
-                }
+            for source in lesson.cited_source_ids() {
+                places
+                    .entry(source)
+                    .or_insert_with(|| place(&module.title, &lesson.title));
             }
         }
     }
     places
 }
 
+/// `text` of source version `version_id` as a citation, labelled with the
+/// lesson `place` it is first cited in. `span` is where `text` is in the
+/// source: its bytes, as the course index places a passage, which the
+/// citation's id names.
 fn source_passage(
     place: Option<&str>,
     title: &str,
@@ -82,7 +85,7 @@ fn source_passage(
     }
 }
 
-/// One stretch of a source and the character the next stretch starts at, when there is one.
+/// One stretch of a source and the place the next stretch starts at, when there is one.
 pub(super) struct Read {
     pub passages: SourcePassages,
     pub next: Option<usize>,
@@ -172,18 +175,11 @@ impl CourseTurn {
     /// The source versions the chat's lesson cites, when it has a lesson that
     /// cites any.
     async fn focused_sources(&self) -> Result<Option<HashSet<String>>> {
-        let Some(lesson_id) = self.lesson_id.as_deref() else {
+        let program = self.program().await?;
+        let Some((_, lesson)) = self.opened_from(program) else {
             return Ok(None);
         };
-        let program = self.program().await?;
-        let cited: HashSet<String> = program
-            .modules
-            .iter()
-            .flat_map(|module| &module.lessons)
-            .filter(|lesson| lesson.id == lesson_id)
-            .flat_map(|lesson| &lesson.blocks)
-            .flat_map(|block| block.source_ids.iter().cloned())
-            .collect();
+        let cited: HashSet<String> = lesson.cited_source_ids().map(str::to_owned).collect();
         Ok((!cited.is_empty()).then_some(cited))
     }
 
@@ -211,8 +207,10 @@ impl CourseTurn {
         Ok(SourcePassages { passages, note })
     }
 
-    /// The `read_course_source` tool: one stretch of a source from character
-    /// `offset`, as much as `max_chars` shows, and where the next starts.
+    /// The `read_course_source` tool: one stretch of a source from place
+    /// `offset`, as much as `max_chars` shows, and where the next starts. A
+    /// stretch of blank space is shown as any other, so reading on goes past
+    /// it; only a read that starts at the source's end shows nothing.
     pub(super) async fn read_source(
         &self,
         version_id: &str,
@@ -223,44 +221,29 @@ impl CourseTurn {
         else {
             return Ok(None);
         };
-        let total = text.chars().count();
-        let start = offset.min(total);
-        let room = max_chars.saturating_sub(READ_FRAMING_CHARS).max(1);
-        let shown: String = text.chars().skip(start).take(room).collect();
-        let end = start + shown.chars().count();
-        if shown.trim().is_empty() {
-            return Ok(Some(Read {
-                passages: SourcePassages {
-                    passages: Vec::new(),
-                    note: Some(format!(
-                        "Nothing at character {offset}: this source is {total} characters long."
-                    )),
-                },
-                next: None,
-            }));
-        }
-        let note = if end < total {
-            format!("Characters {start} to {end} of {total}.")
+        let stretch = Stretch::of(&text, offset, max_chars.saturating_sub(READ_FRAMING_CHARS));
+        let passages = if stretch.text().is_empty() {
+            Vec::new()
         } else {
-            format!("Characters {start} to {end} of {total}: the end of this source.")
+            let program = self.program().await?;
+            let places = lessons_citing(program);
+            let name = self.name(Source(version_id.to_string()))?;
+            vec![source_passage(
+                places.get(version_id).map(String::as_str),
+                &title,
+                version_id,
+                &name,
+                stretch.span(),
+                stretch.text(),
+                1.0,
+            )]
         };
-        let program = self.program().await?;
-        let places = lessons_citing(program);
-        let name = self.name(Source(version_id.to_string()))?;
         Ok(Some(Read {
             passages: SourcePassages {
-                passages: vec![source_passage(
-                    places.get(version_id).map(String::as_str),
-                    &title,
-                    version_id,
-                    &name,
-                    (start, end),
-                    &shown,
-                    1.0,
-                )],
-                note: Some(note),
+                passages,
+                note: Some(stretch.note("source")),
             },
-            next: (end < total).then_some(end),
+            next: stretch.next(),
         }))
     }
 }

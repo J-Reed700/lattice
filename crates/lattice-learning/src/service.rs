@@ -1,9 +1,12 @@
 //! Learning command orchestration and boundary validation.
 use super::{dto::*, outline_draft::DraftRunRegistry, repository::LearningRepository};
+use crate::lessons::ready_lesson::{ensure_accepted, find_lesson};
+use crate::references::sources::MAX_EXCERPT_CHARS;
 use lattice_core::{
     application::ports::LLMPort,
     shared::error::{AppError, Result},
     shared::persistence::Database,
+    shared::text::group_digits,
 };
 
 fn bounded(value: &str, name: &str, max: usize, required: bool) -> Result<()> {
@@ -13,12 +16,6 @@ fn bounded(value: &str, name: &str, max: usize, required: bool) -> Result<()> {
             "{name} must contain {}–{max} characters",
             if required { 1 } else { 0 }
         )));
-    }
-    Ok(())
-}
-fn not_blank(value: &str, name: &str) -> Result<()> {
-    if value.trim().is_empty() {
-        return Err(AppError::InvalidInput(format!("{name} must not be empty")));
     }
     Ok(())
 }
@@ -133,9 +130,15 @@ pub async fn generate_with_references_and_progress(
         progress.stage(super::outline_progress::OutlineStage::GatheringReferences);
         let planned =
             super::outline_references::plan(llm, &request, &authoring_sources, progress).await?;
-        let found =
-            super::outline_references::gather(llm, web, &planned, &authoring_sources, progress)
-                .await?;
+        let found = super::outline_references::gather(
+            llm,
+            web,
+            &planned,
+            &authoring_sources,
+            progress,
+            request.course_depth,
+        )
+        .await?;
         for (source, reference) in found.sources.iter().zip(&found.references) {
             authoring_sources.push(super::outline_references::authoring_copy(source, reference));
         }
@@ -148,6 +151,7 @@ pub async fn generate_with_references_and_progress(
         .as_ref()
         .map(super::outline_references::ReferencePlan::subtopic_titles)
         .unwrap_or_default();
+    validate_sources(&sources)?;
     // The author's citations are provisional. Restore typography and drop any
     // quote that does not match its source before the outline is decoded; a
     // bad quote costs the citation, never the draft. Evidence is linked in
@@ -162,10 +166,9 @@ pub async fn generate_with_references_and_progress(
             &request,
             &authoring_sources,
         )?;
-        validate_outline(&modules, &sources)?;
         Ok((candidate, removed, modules))
     };
-    let ((candidate, removed, modules), _, _) = super::generation::draft_outline(
+    let (candidate, removed, modules) = super::generation::draft_outline(
         llm,
         &request,
         &authoring_sources,
@@ -199,6 +202,7 @@ pub async fn generate_with_references_and_progress(
         },
         prior_knowledge: request.prior_knowledge.trim().into(),
         minutes_per_session: request.minutes_per_session,
+        course_depth: request.course_depth,
         model_name: llm.model_name().to_string(),
         modules,
         sources,
@@ -221,60 +225,16 @@ pub async fn generate_with_references_and_progress(
     .await
 }
 
-fn validate_outline(modules: &[LearningModuleDto], sources: &[LearningSourceDto]) -> Result<()> {
-    if !(2..=10).contains(&modules.len()) {
-        return Err(AppError::InvalidInput(
-            "Generated outline must contain 2–10 modules.".into(),
-        ));
-    }
-    let mut ids = std::collections::HashSet::new();
-    for m in modules {
-        uuid(&m.id, "module")?;
-        if !ids.insert(m.id.as_str()) {
-            return Err(AppError::InvalidInput(
-                "Generated module IDs must be unique.".into(),
-            ));
-        }
-        not_blank(&m.title, "Module title")?;
-        not_blank(&m.summary, "Module summary")?;
-        if m.outcomes.is_empty() || m.outcomes.len() > 12 {
-            return Err(AppError::InvalidInput(
-                "Each module needs 1–12 learning outcomes.".into(),
-            ));
-        }
-        if !(2..=6).contains(&m.lessons.len()) {
-            return Err(AppError::InvalidInput(
-                "Each module must contain 2–6 lessons.".into(),
-            ));
-        }
-        for l in &m.lessons {
-            uuid(&l.id, "lesson")?;
-            if !ids.insert(l.id.as_str()) {
-                return Err(AppError::InvalidInput(
-                    "Generated identifiers must be unique.".into(),
-                ));
-            }
-            not_blank(&l.title, "Lesson title")?;
-            not_blank(&l.objective, "Lesson objective")?;
-            if l.estimated_minutes < 1 {
-                return Err(AppError::InvalidInput(
-                    "Lesson estimate must be at least 1 minute.".into(),
-                ));
-            }
-            if l.preparation != LearningPreparation::Outline || !l.blocks.is_empty() {
-                return Err(AppError::InvalidInput(
-                    "Generated programs must begin as unprepared outlines.".into(),
-                ));
-            }
-        }
-    }
+/// Refuses sources whose excerpts are blank or longer than an excerpt is cut to.
+fn validate_sources(sources: &[LearningSourceDto]) -> Result<()> {
     if sources
         .iter()
-        .any(|s| s.excerpt.trim().is_empty() || s.excerpt.chars().count() > 2400)
+        .any(|s| s.excerpt.trim().is_empty() || s.excerpt.chars().count() > MAX_EXCERPT_CHARS)
     {
-        return Err(AppError::InvalidInput(
-            "Source excerpts must be non-empty and bounded to 2400 characters.".into(),
-        ));
+        return Err(AppError::InvalidInput(format!(
+            "Source excerpts must be non-empty and bounded to {} characters.",
+            group_digits(MAX_EXCERPT_CHARS as u64)
+        )));
     }
     Ok(())
 }
@@ -306,11 +266,7 @@ pub async fn prepare(
             "Program changed; reload and retry.".into(),
         ));
     }
-    if program.summary.status != LearningProgramStatus::Active {
-        return Err(AppError::InvalidInput(
-            "Accept this program before preparing lessons.".into(),
-        ));
-    }
+    ensure_accepted(program.summary.status, "preparing lessons")?;
     let had_sources = repo.has_source_history(&request.program_id).await?;
     program.sources = repo.verification_sources(&request.program_id).await?;
     if had_sources && program.sources.is_empty() {
@@ -318,12 +274,7 @@ pub async fn prepare(
             "This program has no active source versions available for lesson preparation.".into(),
         ));
     }
-    let lesson = program
-        .modules
-        .iter()
-        .flat_map(|m| &m.lessons)
-        .find(|l| l.id == request.lesson_id)
-        .ok_or_else(|| AppError::NotFound("Lesson not found in this program".into()))?;
+    let (_, lesson) = find_lesson(&program, &request.lesson_id)?;
     if lesson.preparation == LearningPreparation::Ready {
         return Err(AppError::InvalidInput(
             "Ready lessons are immutable.".into(),
@@ -431,17 +382,27 @@ mod tests {
     use super::*;
     use crate::tests::{fixture, prepared};
 
-    #[test]
-    fn a_generated_outline_is_checked_for_blank_text_never_for_how_long_it_is() {
-        let mut program = fixture();
-        assert!(validate_outline(&program.modules, &program.sources).is_ok());
-        let module = &mut program.modules[0];
-        module.title = "A module title that keeps going ".repeat(5);
-        module.summary = "What the module is for, said at length. ".repeat(60);
-        module.lessons[0].title = "A lesson title that keeps going ".repeat(7);
-        module.lessons[0].objective = "What the learner can do once it is taught. ".repeat(40);
-        let checked = validate_outline(&program.modules, &program.sources);
-        assert!(checked.is_ok(), "{checked:?}");
+    #[tokio::test]
+    async fn a_course_whose_modules_hold_more_lessons_than_its_depth_asks_is_saved() -> Result<()> {
+        use crate::lessons::course_generation_tests::{outline, request};
+        use crate::planning::course_depth::DepthPolicy;
+        let depth = LearningCourseDepth::Course;
+        let policy = DepthPolicy::of(Some(depth));
+        let lessons = policy.lessons_per_module().end() + 2;
+        let repo = LearningRepository::new(Database::new(crate::tests::pool().await?));
+        let program = generate(
+            &repo,
+            &DraftRunRegistry::new(),
+            &outline(*policy.modules().start(), lessons),
+            request(depth),
+            vec![],
+        )
+        .await?;
+        assert!(program
+            .modules
+            .iter()
+            .all(|module| module.lessons.len() == lessons));
+        Ok(())
     }
 
     #[test]
