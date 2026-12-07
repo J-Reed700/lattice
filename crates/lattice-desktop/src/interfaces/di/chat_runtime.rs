@@ -1,8 +1,9 @@
 //! Adapts desktop composition to the explicit chat workflow contracts.
 use crate::features::conversation::chat::ports::*;
-use crate::features::conversation::repository::ConversationRepository;
+use crate::features::conversation::repository::{BranchRepository, ConversationRepository};
 use crate::features::explorer::prompt::ExplorerTurn as FolderTurn;
 use crate::features::function_calling::{FunctionExecutorTrait, FunctionRegistryTrait};
+use crate::features::learning::repository::LearningRepository;
 use crate::features::learning::tutor::CourseTurn;
 use crate::interfaces::di::Container;
 use async_trait::async_trait;
@@ -105,8 +106,13 @@ impl ChatStorage for Container {
     fn handoffs_in_flight(&self) -> Arc<crate::features::conversation::handoff::HandoffsInFlight> {
         Container::handoffs_in_flight(self)
     }
+    /// Every fork, tangent and continuation goes through here, so a copy of a
+    /// course tangent keeps its registration with Learning.
     fn conversation_branches(&self) -> Arc<dyn ConversationBranches> {
-        Arc::new(ConversationRepository::new(self.database().clone()))
+        Arc::new(BranchRepository::new(
+            self.database().clone(),
+            LearningRepository::tangent_copies(),
+        ))
     }
     fn chat_starter_cache(&self) -> Arc<dyn ChatStarterCache> {
         Arc::new(
@@ -123,7 +129,7 @@ impl ChatStorage for Container {
         conversation_id: &str,
         focus: Option<&ExplorerFocusDto>,
         names: Arc<TurnNames>,
-    ) -> Option<TurnSource> {
+    ) -> Result<Option<TurnSource>> {
         let folder = FolderTurn::resolve(
             self.database(),
             self.folder_index().map(Arc::as_ref),
@@ -131,20 +137,20 @@ impl ChatStorage for Container {
             focus,
             Arc::clone(&names),
         )
-        .await;
+        .await?;
         if let Some(folder) = folder {
-            return Some(Arc::new(folder));
+            return Ok(Some(Arc::new(folder)));
         }
         let container = self.clone();
-        CourseTurn::resolve(
+        let course = CourseTurn::resolve(
             self.database(),
             self.course_indexes().cloned(),
             conversation_id,
             Arc::new(move || container.sync_workspace_notes_to_vault()),
             names,
         )
-        .await
-        .map(|turn| Arc::new(turn) as TurnSource)
+        .await?;
+        Ok(course.map(|turn| Arc::new(turn) as TurnSource))
     }
 }
 
@@ -342,3 +348,6 @@ impl ChatRuntime for Container {
         Arc::new(self.clone())
     }
 }
+
+#[cfg(test)]
+mod branch_tests;

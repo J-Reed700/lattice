@@ -1,28 +1,50 @@
-//! The branching port over this repository: tangents, forks, truncation and
-//! the regenerate lift.
+//! The branching port: the writes a conversation can branch with. Every copy
+//! (a fork, a message tangent, a continuation) also carries over the state other
+//! features keep for its source, so the port is built with the owner of that
+//! state and cannot fork without it.
 use super::ConversationRepository;
 use crate::features::conversation::chat::ports::ConversationBranches;
 use crate::features::conversation::dto::ConversationDto;
 use crate::features::conversation::tangent_dto::{ConversationTangentDto, CreateTangentRequestDto};
 use async_trait::async_trait;
+use lattice_core::application::ports::ConversationCopies;
 use lattice_core::domain::conversation::{Conversation, ConversationMessage, MessageRole};
 use lattice_core::shared::error::Result;
+use lattice_core::shared::persistence::Database;
+use std::sync::Arc;
+
+/// The conversation repository's branching, with the owner of the state a copy
+/// keeps. Forks, message tangents and continuations call it inside the
+/// transaction that writes the copy.
+pub struct BranchRepository {
+    pub(super) repository: ConversationRepository,
+    pub(super) copies: Arc<dyn ConversationCopies>,
+}
+
+impl BranchRepository {
+    pub fn new(db: Database, copies: Arc<dyn ConversationCopies>) -> Self {
+        Self {
+            repository: ConversationRepository::new(db),
+            copies,
+        }
+    }
+}
 
 #[async_trait]
-impl ConversationBranches for ConversationRepository {
+impl ConversationBranches for BranchRepository {
     async fn create_tangent(
         &self,
         request: CreateTangentRequestDto,
     ) -> Result<ConversationTangentDto> {
-        ConversationRepository::create_tangent(self, request).await
+        BranchRepository::create_tangent(self, request).await
     }
 
     async fn list_tangents(&self, conversation_id: &str) -> Result<Vec<ConversationTangentDto>> {
-        ConversationRepository::list_tangents(self, conversation_id).await
+        ConversationRepository::list_tangents(&self.repository, conversation_id).await
     }
 
     async fn promote_tangent(&self, conversation_id: &str) -> Result<()> {
-        ConversationRepository::promote_tangent(self, conversation_id).await
+        ConversationRepository::promote_tangent(&self.repository, conversation_id).await
     }
 
     async fn create_continuation(
@@ -33,7 +55,7 @@ impl ConversationBranches for ConversationRepository {
         summary: &str,
         metadata: &str,
     ) -> Result<()> {
-        ConversationRepository::create_continuation(
+        BranchRepository::create_continuation(
             self,
             conversation_id,
             new_id,
@@ -45,11 +67,11 @@ impl ConversationBranches for ConversationRepository {
     }
 
     async fn find_by_id(&self, id: &str) -> Result<Option<Conversation>> {
-        ConversationRepository::find_by_id(self, id).await
+        ConversationRepository::find_by_id(&self.repository, id).await
     }
 
     async fn project_conversation(&self, conversation: &Conversation) -> Result<ConversationDto> {
-        ConversationRepository::project_conversation(self, conversation).await
+        ConversationRepository::project_conversation(&self.repository, conversation).await
     }
 
     async fn truncate_after(
@@ -58,11 +80,17 @@ impl ConversationBranches for ConversationRepository {
         message_id: &str,
         inclusive: bool,
     ) -> Result<u64> {
-        ConversationRepository::truncate_after(self, conversation_id, message_id, inclusive).await
+        ConversationRepository::truncate_after(
+            &self.repository,
+            conversation_id,
+            message_id,
+            inclusive,
+        )
+        .await
     }
 
     async fn get_messages(&self, conversation_id: &str) -> Result<Vec<ConversationMessage>> {
-        ConversationRepository::get_messages(self, conversation_id).await
+        ConversationRepository::get_messages(&self.repository, conversation_id).await
     }
 
     async fn fork(
@@ -72,15 +100,14 @@ impl ConversationBranches for ConversationRepository {
         new_id: &str,
         new_title: &str,
     ) -> Result<(String, u32)> {
-        ConversationRepository::fork(self, conversation_id, up_to_message_id, new_id, new_title)
-            .await
+        BranchRepository::fork(self, conversation_id, up_to_message_id, new_id, new_title).await
     }
 
     async fn take_last_user_turn(
         &self,
         conversation_id: &str,
     ) -> Result<Option<(String, i64, Option<String>)>> {
-        ConversationRepository::take_last_user_turn(self, conversation_id).await
+        ConversationRepository::take_last_user_turn(&self.repository, conversation_id).await
     }
 
     async fn add_message_with_status(
@@ -93,7 +120,7 @@ impl ConversationBranches for ConversationRepository {
         status: &str,
     ) -> Result<ConversationMessage> {
         ConversationRepository::add_message_with_status(
-            self,
+            &self.repository,
             conversation_id,
             role,
             content,

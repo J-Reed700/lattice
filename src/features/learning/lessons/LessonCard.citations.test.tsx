@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LessonCard } from '@/features/learning/lessons/LessonCard';
 import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
 import type { LearningLessonDto, LearningLessonEvidenceDto, LearningProgramDto } from '@/lib/bindings';
+import { block, lesson as lessonFixture, program as programFixture, programSummary } from '@/tests/learningStudioFixtures';
 import { cites, said } from '@/tests/replyFixtures';
 
 const api = vi.hoisted(() => ({ plan: vi.fn(), review: vi.fn(), index: vi.fn(), evidence: vi.fn(), version: vi.fn() }));
@@ -23,11 +24,11 @@ vi.mock('@/features/learning/tangents/StudyTangentSelection', () => ({
 
 const BOILING = 'Water boils when its vapour pressure meets the air’s.';
 const blocks = [
-  { kind: 'explanation', title: 'Boiling', body: BOILING, sourceIds: ['source-1'] },
-  { kind: 'recap', title: 'Key takeaways', body: '- Pressure sets the boiling point.', sourceIds: [] },
-] as LearningLessonDto['blocks'];
-const lesson: LearningLessonDto = { id: 'lesson-1', title: 'Phase changes', objective: 'Explain boiling.', estimatedMinutes: 20, preparation: 'ready', blocks, completed: false };
-const program = { summary: { id: 'program-1', revision: 44, status: 'active' }, sources: [], modules: [] } as unknown as LearningProgramDto;
+  { ...block('explanation', 'Boiling', BOILING), sourceIds: ['source-1'] },
+  block('recap', 'Key takeaways', '- Pressure sets the boiling point.'),
+];
+const lesson: LearningLessonDto = { ...lessonFixture('lesson-1', 'Phase changes', true), objective: 'Explain boiling.', blocks };
+const program: LearningProgramDto = { ...programFixture('active'), summary: programSummary('active', { revision: 44 }), sources: [], modules: [] };
 
 const report: LearningLessonEvidenceDto = {
   policy: 'lesson-evidence-v22', checkedAt: 1, checkerModel: 'checker', retrievalMode: 'hybrid', embeddingModel: null, contentSha256: 'hash',

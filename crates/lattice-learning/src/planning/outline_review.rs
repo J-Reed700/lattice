@@ -4,6 +4,7 @@
 //! verdict can close them and a repeat can be merged instead of re-raised.
 use crate::lessons::structured_call::{Asking, CallKind, ReasonFirst};
 use crate::outline_review_scope::ReviewScope;
+use crate::planning::course_depth::DepthPolicy;
 use crate::{
     dto::*, outline_draft::*, outline_progress::OutlineProgress,
     reference_collection::ReferenceCollection,
@@ -20,6 +21,11 @@ mod contract;
 pub(crate) mod scripted;
 
 use contract::{Category, Entry, Finding, Input, OutlineReview, Place, Status, REVIEW_DRAFT_BRIEF};
+
+/// The answer, in tokens, a request about an outline's findings asks for: a
+/// review's entries, or a module rewrite's changes. A review asks for more for
+/// each finding still open.
+pub(crate) const FINDINGS_ANSWER_TOKENS: usize = 6000;
 
 // Keep learner-facing numbering explicit in every review and repair prompt.
 // JSON pointers and prerequisite indices are implementation positions, not the
@@ -452,7 +458,7 @@ pub(crate) async fn review(
         .get("modules")
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
-    let mut payload = json!({"goal":draft.request.goal,"priorKnowledge":draft.request.prior_knowledge,"minutesPerSession":draft.request.minutes_per_session,"candidate":draft.candidate,"moduleNumbering":module_numbering(&draft.candidate),"sources":passages});
+    let mut payload = json!({"goal":draft.request.goal,"priorKnowledge":draft.request.prior_knowledge,"minutesPerSession":draft.request.minutes_per_session,"courseDepth":DepthPolicy::of(draft.request.course_depth).guidance(),"candidate":draft.candidate,"moduleNumbering":module_numbering(&draft.candidate),"sources":passages});
     if let (false, Some(object)) = (verified.is_empty(), payload.as_object_mut()) {
         object.insert("verifiedAssertions".into(), json!(verified));
     }

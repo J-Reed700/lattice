@@ -3,6 +3,7 @@
 use lattice_core::application::ports::llm_port::{ModelOrigin, ModelRole};
 use lattice_core::domain::models::model_ref::ModelRef;
 use lattice_core::shared::error::AppError;
+use lattice_core::shared::text::group_digits;
 
 /// The window a model has, as a refusal describes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,33 +47,33 @@ pub(crate) fn window_too_small(
     let needs = format!(
         "{} needs a context window of at least {} tokens.",
         subject(role),
-        tokens(floor)
+        group_digits(floor.into())
     );
     let model = model_phrase(role, name);
     let message = match window {
         Window::Set(set) => format!(
             "{needs} {model} is set to {} in Settings → Downloaded. Set it to {} or more, or {}.",
-            tokens(set),
-            tokens(floor),
+            group_digits(set.into()),
+            group_digits(floor.into()),
             larger(role)
         ),
         Window::Running(running) => format!(
             "{needs} {model} is running with {}. Set its context window to {} or more in \
              Settings → Downloaded, or {}.",
-            tokens(running),
-            tokens(floor),
+            group_digits(running.into()),
+            group_digits(floor.into()),
             larger(role)
         ),
         Window::Trained(trained) => format!(
             "{needs} {model} was trained for {} tokens. Set its context window to {} or more in \
              Settings → Downloaded (a stretched window costs some quality), or {}.",
-            tokens(trained),
-            tokens(floor),
+            group_digits(trained.into()),
+            group_digits(floor.into()),
             larger(role)
         ),
         Window::Reported(reported) => format!(
             "{needs} {model} has a window of {}. {}.",
-            tokens(reported),
+            group_digits(reported.into()),
             capitalized(&larger(role))
         ),
     };
@@ -154,17 +155,4 @@ fn capitalized(text: &str) -> String {
         .next()
         .map(|first| first.to_uppercase().chain(chars).collect())
         .unwrap_or_default()
-}
-
-/// A token count with its thousands grouped: `8,704`.
-pub(crate) fn tokens(count: u32) -> String {
-    let digits = count.to_string();
-    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, digit) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    grouped
 }

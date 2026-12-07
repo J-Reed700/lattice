@@ -219,11 +219,12 @@ export function ProgramLibrary({ programs, loading, error, onRetry, onOpen, onBu
         <p>Focused courses, practice, and recall that stay on this device.</p>
       </div>
       <div className="studio-library-actions">
-        <EditModeToggle />
+        <StudyHabitsBar onSelectFramework={onSelectFramework} />
         <span className="hidden h-4 w-px bg-border-subtle sm:inline-block" aria-hidden="true" />
-        <div role="group" aria-label="Course portability" className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border-subtle bg-surface-sunken/70 p-0.5">
-          <Button variant="ghost" size="sm" type="button" className="h-7 rounded-md px-2.5 text-xs text-text-secondary hover:bg-surface hover:text-text-primary" onClick={onImport}><Upload size={13} /> Import a course…</Button>
-          <Button variant="ghost" size="sm" type="button" className="h-7 rounded-md px-2.5 text-xs text-text-secondary hover:bg-surface hover:text-text-primary" onClick={onExport}><Archive size={13} /> Export all courses…</Button>
+        <EditModeToggle size="sm" className="h-8 border-transparent bg-transparent px-2 text-xs shadow-none hover:border-transparent hover:bg-surface-raised" />
+        <div role="group" aria-label="Course portability" className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border-subtle bg-surface-sunken/70 p-0.5">
+          <Button variant="ghost" size="sm" type="button" className="h-7 rounded-md px-2 text-xs text-text-secondary hover:bg-surface hover:text-text-primary" onClick={onImport}><Upload size={13} /> Import a course…</Button>
+          <Button variant="ghost" size="sm" type="button" className="h-7 rounded-md px-2 text-xs text-text-secondary hover:bg-surface hover:text-text-primary" onClick={onExport}><Archive size={13} /> Export all courses…</Button>
         </div>
         <Button type="button" onClick={onBuild}><Plus size={14} /> {generatingOutline ? 'View outline progress' : 'New course'}</Button>
       </div>
@@ -245,8 +246,6 @@ export function ProgramLibrary({ programs, loading, error, onRetry, onOpen, onBu
         </div>
       </div>
     )}
-    <StudyHabitsBar className="studio-habits" onSelectFramework={onSelectFramework} />
-    <CourseTangentsSection onOpenDestination={onOpenDestination} />
     <section className="studio-programs" aria-labelledby="studio-programs-title">
       <div className="studio-collection-heading">
         <h2 id="studio-programs-title">Your programs</h2>
@@ -274,6 +273,7 @@ export function ProgramLibrary({ programs, loading, error, onRetry, onOpen, onBu
           })}</div> : <div className="studio-library-empty"><Layers3 size={24} className="text-accent" /><h3>What would you like to understand?</h3><p>Start with a goal and your experience. Add materials if you have them, then review the outline before preparing your first lesson.</p><div className="studio-library-actions"><Button type="button" onClick={onBuild}>{generatingOutline ? 'View outline progress' : 'Build your first program'} <ArrowRight size={14} /></Button><Button variant="outline" type="button" onClick={onImport}><Upload size={14} /> Import a course</Button></div></div>}
       {Boolean(programs?.some((program) => program.status === 'active')) && <p className="studio-progress-caption">Lesson completion is self-reported. Quiz and assessment results are recorded inside each program.</p>}
     </section>
+    <CourseTangentsSection onOpenDestination={onOpenDestination} />
     <FlashcardsSection ref={flashcardsRef} />
     <footer className="studio-library-footer"><span>Topic or source-based · Review the outline before lessons</span><span>Programs stay on this device</span></footer>
   </div>;

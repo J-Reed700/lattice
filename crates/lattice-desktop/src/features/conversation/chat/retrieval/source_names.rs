@@ -5,7 +5,7 @@ use lattice_core::application::contracts::sources::SourceDto;
 use lattice_core::application::services::model_contract::kept::TurnNames;
 use lattice_core::application::services::model_contract::shown::Kind;
 use lattice_core::application::services::tool_handles::Source;
-use tracing::warn;
+use lattice_core::shared::error::Result;
 
 use super::source_citations::WEB_SOURCE_PREFIX;
 
@@ -33,20 +33,14 @@ fn passage(source: &SourceDto) -> Source {
 
 /// Gives every source its number: the one its handle has in the conversation,
 /// minted now for a source never shown before. The only place a source gets a number.
-pub fn name_sources(names: &TurnNames, sources: &mut [SourceDto]) {
+/// Fails, giving no source a number, when the conversation cannot name them.
+pub fn name_sources(names: &TurnNames, sources: &mut [SourceDto]) -> Result<()> {
     let things: Vec<Source> = sources.iter().map(passage).collect();
-    names.with(|scope| {
-        let shown = match scope.request().show(&things) {
-            Ok(shown) => shown,
-            Err(error) => {
-                warn!(%error, "Sources could not be named");
-                return;
-            }
-        };
-        for (source, handle) in sources.iter_mut().zip(shown.handles()) {
-            source.citation_id = Some(handle.number());
-        }
-    });
+    let handles = names.name_all(&things)?;
+    for (source, handle) in sources.iter_mut().zip(&handles) {
+        source.citation_id = Some(handle.number());
+    }
+    Ok(())
 }
 
 /// A source as the model is shown it, `[s12]`; empty before it has a number.

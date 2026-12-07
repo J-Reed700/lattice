@@ -140,7 +140,7 @@ async fn submit(
         .iter()
         .map(|c| LearningPracticeCriterionResultDto {
             criterion_id: c.id.clone(),
-            dimension: c.dimension.clone(),
+            dimension: c.dimension,
             score: Some(2),
             max_points: c.max_points,
             observation: "Explains why kneading matters.".into(),

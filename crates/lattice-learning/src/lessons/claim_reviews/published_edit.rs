@@ -136,7 +136,7 @@ pub(super) async fn update_report(
     let Some(stored) = blocks::verification_report(connection, program_id, lesson_id).await? else {
         return Ok(());
     };
-    let mut report: LessonVerificationReport = serde_json::from_str(&stored)?;
+    let mut report = LessonVerificationReport::from_saved(&stored)?;
     change(&mut report);
     blocks::write_verification_report(
         connection,

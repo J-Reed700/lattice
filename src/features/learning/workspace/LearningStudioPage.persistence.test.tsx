@@ -143,7 +143,7 @@ function makeDraftProgram(id = 'program-1'): LearningProgramDto {
             objective: 'Understand the managed heap',
             estimatedMinutes: 45,
             preparation: 'outline',
-            completed: false,
+            deepenable: [], deepDives: [], completed: false,
             blocks: [],
           } as LearningProgramDto['modules'][number]['lessons'][number],
         ],

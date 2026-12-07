@@ -15,7 +15,8 @@ use super::schema_validation::{CompiledSchema, MAX_REPORTED_ISSUES};
 use super::{Answered, Followup, Says, Sent};
 use crate::application::ports::llm_port::LLMPort;
 use crate::application::services::grounded_generation::{self, CallOptions};
-use crate::shared::error::Result;
+use crate::shared::error::{AppError, Result};
+use crate::shared::text::group_digits;
 
 /// The one place a request is built from what a contract says.
 fn request_of(says: Says, schema: Option<Schema>, call: &CallOptions) -> GroundedRequest {
@@ -97,13 +98,95 @@ pub(super) fn render_validated<'s, C: Answered>(
     ))
 }
 
+/// The request for `bare`, an input that carries none of its material, as
+/// its largest follow-up sends it: what material is sized and measured against.
+fn skeleton<C: Answered>(
+    llm: &dyn LLMPort,
+    scope: &mut Scope,
+    bare: &C::Input,
+    call: &CallOptions,
+) -> Result<GroundedRequest> {
+    let (_, request) = render::<C>(llm, scope, bare, call)?;
+    Ok(at_its_largest(&request))
+}
+
+/// The tokens `skeleton` leaves for material, by the planner's estimate. Zero
+/// when the request itself does not fit. The one meter of every decision about
+/// the room: [`room`], [`leaves_least_room`] and [`fitted`] read it alike.
+fn room_beside(llm: &dyn LLMPort, skeleton: &GroundedRequest) -> usize {
+    grounded_generation::evidence_room(llm, skeleton).unwrap_or(0)
+}
+
 /// The tokens the request for `input` leaves for material, by the planner's
 /// estimate: for a feature that sizes a search before it asks. Zero when the
 /// request itself does not fit.
 pub fn room<C: Answered>(llm: &dyn LLMPort, input: &C::Input, call: &CallOptions) -> Result<usize> {
-    let mut scope = Scope::for_question();
-    let (_, request) = render::<C>(llm, &mut scope, input, call)?;
-    Ok(grounded_generation::evidence_room(llm, &at_its_largest(&request)).unwrap_or(0))
+    let skeleton = skeleton::<C>(llm, &mut Scope::for_question(), input, call)?;
+    Ok(room_beside(llm, &skeleton))
+}
+
+/// Whether the request for `input` leaves the room `C` requires for its
+/// material ([`Answered::least_room`]), as [`fitted`] decides it first: for a
+/// feature that must know before it plans other material. A contract that
+/// packs nothing requires none.
+pub fn leaves_least_room<C: Answered>(
+    llm: &dyn LLMPort,
+    input: &C::Input,
+    call: &CallOptions,
+) -> Result<bool> {
+    let Some(bare) = C::within(input, 0) else {
+        return Ok(true);
+    };
+    let skeleton = skeleton::<C>(llm, &mut Scope::for_question(), &bare, call)?;
+    Ok(Short::of(room_beside(llm, &skeleton), C::least_room(llm, input)).is_none())
+}
+
+/// What [`fitted`] finds for the material of a request. Each driver decides
+/// what a [`Fit::Short`] means for its ask.
+pub(super) enum Fit<I> {
+    /// The contract packs no material: the input is asked as it is.
+    Unpacked,
+    /// The input cut to the material its request holds; none when the
+    /// contract requires no room for it.
+    Cut(I),
+    /// The room is below what the contract requires: the request is not worth
+    /// sending, and nothing was sent.
+    Short(Short),
+}
+
+/// A room below the least a contract requires for its material
+/// ([`Answered::least_room`]).
+pub(super) struct Short {
+    room: usize,
+    least: usize,
+}
+
+impl Short {
+    /// `room` when it is below `least`; `None` when it leaves enough.
+    fn of(room: usize, least: usize) -> Option<Self> {
+        (room < least).then_some(Self { room, least })
+    }
+
+    /// The refusal of an ask that sends nothing for want of room: what the
+    /// window leaves and what is needed. The one place it is worded.
+    pub(super) fn refusal(&self, llm: &dyn LLMPort) -> AppError {
+        let window = group_digits(llm.max_context_tokens() as u64);
+        let room = group_digits(self.room as u64);
+        let least = group_digits(self.least as u64);
+        AppError::WindowTooSmall(format!(
+            "{}'s {window}-token context window leaves room for {room} tokens of the material this request needs, and it needs at least {least}",
+            llm.model_name(),
+        ))
+    }
+}
+
+/// `bare`, the request without its material: sent only when the contract
+/// requires no room for material, else short of it.
+fn without_material<I>(bare: I, least: usize) -> Fit<I> {
+    match Short::of(0, least) {
+        Some(short) => Fit::Short(short),
+        None => Fit::Cut(bare),
+    }
 }
 
 /// `request` as its largest follow-up sends it: the larger send of
@@ -114,23 +197,28 @@ fn at_its_largest(request: &GroundedRequest) -> GroundedRequest {
 }
 
 /// `input` cut to the material its request holds, by the backend's own count
-/// where it has one. `None` when the contract packs nothing.
+/// where it has one, or [`Fit::Short`], having sent nothing, when the room
+/// found, by the estimate or after measuring, is below what
+/// [`Answered::least_room`] requires. `Err` only when the request cannot be said.
 pub(super) async fn fitted<C: Answered>(
     llm: &dyn LLMPort,
     scope: &mut Scope,
     input: &C::Input,
     call: &CallOptions,
-) -> Result<Option<C::Input>> {
+) -> Result<Fit<C::Input>> {
     let Some(bare) = C::within(input, 0) else {
-        return Ok(None);
+        return Ok(Fit::Unpacked);
     };
-    let (_, skeleton) = render::<C>(llm, scope, &bare, call)?;
-    let skeleton = at_its_largest(&skeleton);
+    let least = C::least_room(llm, input);
+    let skeleton = skeleton::<C>(llm, scope, &bare, call)?;
     let beside = match grounded_generation::estimate(llm, &skeleton) {
         Ok(measured) if measured.estimated < measured.allowed => measured.estimated,
-        _ => return Ok(Some(bare)),
+        _ => return Ok(without_material(bare, least)),
     };
-    let first = grounded_generation::evidence_room(llm, &skeleton).unwrap_or(0);
+    let first = room_beside(llm, &skeleton);
+    if let Some(short) = Short::of(first, least) {
+        return Ok(Fit::Short(short));
+    }
     let mut room = first;
     while room > 0 {
         let Some(cut) = C::within(input, room) else {
@@ -148,11 +236,14 @@ pub(super) async fn fitted<C: Answered>(
                         "model_contract.fit"
                     );
                 }
-                return Ok(Some(cut));
+                return Ok(Fit::Cut(cut));
             }
             Ok(measured) => grounded_generation::shrunk(room, beside, &measured),
             Err(_) => room / 2,
         };
+        if let Some(short) = Short::of(room, least) {
+            return Ok(Fit::Short(short));
+        }
     }
     tracing::info!(
         contract = C::ID.as_str(),
@@ -160,7 +251,7 @@ pub(super) async fn fitted<C: Answered>(
         shrunk_to = 0,
         "model_contract.fit"
     );
-    Ok(Some(bare))
+    Ok(without_material(bare, least))
 }
 
 /// Whether `request` fits the window. A request the planner refuses does not.

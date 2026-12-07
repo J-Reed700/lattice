@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   store: null as null | { setSelectedSpace: ReturnType<typeof vi.fn>; selectConversation: ReturnType<typeof vi.fn> },
 }));
 vi.mock('./useLearningTangents', () => ({
-  useLearningTangents: () => mocks.query,
+  useCourseTangents: () => mocks.query,
   useCreateLearningTangent: () => mocks.create,
 }));
 vi.mock('react-router', async (importOriginal) => ({ ...(await importOriginal<typeof import('react-router')>()), useNavigate: () => mocks.navigate }));

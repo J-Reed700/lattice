@@ -709,12 +709,14 @@ impl<'a> ReferenceCollection<'a> {
     }
 }
 
+mod link_pages;
 mod pages;
 mod ranking;
 mod snapshots;
 mod subject;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+pub(crate) use link_pages::is_link_directory_stub;
 pub(crate) use snapshots::{snapshot_passages, snapshot_room};
 pub(crate) use subject::{best_quotation, content_query, shared_terms};
 

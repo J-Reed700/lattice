@@ -1,7 +1,11 @@
+import type { ReactNode } from 'react';
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { learningExerciseSessionsKey, learningPracticeDueKey, learningPracticeFitKey } from '@/features/learning/api/learningQueryKeys';
 import type * as Wire from '@/lib/bindings';
 
 import { PracticeSession } from '../PracticeSession';
@@ -73,6 +77,8 @@ function renderSession(session: Wire.PracticeSessionDto, registry = kinds) {
   api.getSession.mockResolvedValue(session);
   const onTryInterview = vi.fn();
   const onExit = vi.fn();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   const view = render(
     <PracticeSession
       programId="program-1"
@@ -81,8 +87,16 @@ function renderSession(session: Wire.PracticeSessionDto, registry = kinds) {
       onExit={onExit}
       onTryInterview={onTryInterview}
     />,
+    { wrapper },
   );
-  return { ...view, onTryInterview, onExit };
+  return { ...view, client, onTryInterview, onExit };
+}
+
+/** The Practice home's reads of the course, cached; the ones a later call marked to read again. */
+function practiceHomeReads(client: QueryClient) {
+  const reads = [learningExerciseSessionsKey('program-1'), learningPracticeDueKey('program-1'), learningPracticeFitKey('program-1')];
+  for (const key of reads) client.setQueryData(key, {});
+  return () => reads.filter((key) => client.getQueryState(key)?.isInvalidated);
 }
 
 async function workBox() {
@@ -404,6 +418,33 @@ describe('PracticeSession', () => {
     expect(await screen.findByRole('heading', { name: /Debrief/ })).toBeInTheDocument();
     expect(screen.getByText('Kind debrief text.')).toBeInTheDocument();
     expect(within(document.body).queryByRole('button', { name: 'Check shown' })).not.toBeInTheDocument();
+  });
+
+  it('reads the course’s sessions and what is due again once a session finishes, and not its practice fit', async () => {
+    const user = userEvent.setup();
+    api.finish.mockResolvedValue(practiceSession({ finished: true, debrief: practiceDebrief() }));
+    const { client } = renderSession(practiceSession({ stage: 'review' }));
+    const readAgain = practiceHomeReads(client);
+
+    await user.click(await screen.findByRole('button', { name: /^Finish/ }));
+
+    await screen.findByRole('heading', { name: /Debrief/ });
+    expect(readAgain()).toEqual([learningExerciseSessionsKey('program-1'), learningPracticeDueKey('program-1')]);
+  });
+
+  it('reads nothing of the course again for a change of setting or a finish that failed', async () => {
+    const user = userEvent.setup();
+    api.setSetting.mockResolvedValue(practiceSession({ setting: 'watched', settingsUsed: ['coached', 'watched'], stage: 'make' }));
+    api.finish.mockRejectedValue(new Error('timed out'));
+    const { client } = renderSession(practiceSession({ stage: 'make' }));
+    const readAgain = practiceHomeReads(client);
+
+    await user.selectOptions(await screen.findByLabelText('Setting'), 'watched');
+    await waitFor(() => expect(api.setSetting).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: /^Finish/ }));
+
+    await screen.findByRole('button', { name: 'Try again' });
+    expect(readAgain()).toEqual([]);
   });
 
   describe('retries reuse the ids of the action', () => {

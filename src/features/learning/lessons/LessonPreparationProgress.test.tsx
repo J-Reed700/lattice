@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { learningProgramKey } from '@/features/learning/api/learningQueryKeys';
 import { useLearningPlan } from '@/features/learning/curriculum/useLearningPlan';
 import { LessonPreparationStatus, type ReviewOpener } from '@/features/learning/lessons/LessonPreparationProgress';
 import { claimItem, review } from '@/features/learning/lessons/review/claimReviewTestData';
@@ -184,7 +185,7 @@ describe('Durable lesson preparation progress', () => {
     current = { ...job, status: 'completed', progressCompleted: 1 };
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Lesson preparation' })).not.toBeInTheDocument(), { timeout: 4_000 });
     expect(api.plan.mock.calls.length).toBeGreaterThan(1);
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['learning-program', 'program-1'] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: learningProgramKey('program-1') });
     unmount(); client.clear();
   });
 

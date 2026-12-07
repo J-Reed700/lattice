@@ -1,10 +1,11 @@
-use super::binding::{bind_conversation, SetConversationCourseRequestDto};
+use super::binding::{create_tutor_chat, CourseRole, CreateTutorChatRequestDto};
 use super::cards::{interleaved, DueCard};
 use super::course_turn::{CourseTurn, NoteWritten};
-use super::prompt::{render_context, TurnFacts, TUTOR_POLICY, TUTOR_TEMPLATE};
+use super::prompt::{policy, render_context, TurnFacts, TUTOR_TEMPLATE};
 use crate::dto::{
     AcceptLearningProgramRequestDto, LearningProgramDto, LearningSourceKind, LearningSourcePolicy,
 };
+use crate::generation::CHECK_REVEAL;
 use crate::portability_dto::{
     LearningRecallCardFormat, LearningRecallContentDto, SaveLearningRecallCardRequestDto,
 };
@@ -17,12 +18,18 @@ use crate::source_library::{
 use crate::tests;
 use lattice_core::application::contracts::sources::COURSE_SOURCE_PREFIX;
 use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult};
+use lattice_core::application::ports::conversation_names::ConversationNames;
 use lattice_core::application::ports::turn_source::{
-    SourcePassage, SourcePassages, TurnSourcePort,
+    SourcePassage, SourcePassages, TurnSourcePolicy, TurnSourcePort,
 };
 use lattice_core::application::services::model_contract::kept::{
     KeptNames, MemoryNames, TurnNames,
 };
+use lattice_core::application::services::model_contract::shown::Record;
+use lattice_core::application::services::tool_handles::{
+    CallView, SourceBody, SourceResult, ToolHandles,
+};
+use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
 use lattice_store::workspace_notes::DailyNotesRepository;
 use serde_json::{json, Value};
@@ -53,16 +60,31 @@ impl Course {
         self.program.modules[module].lessons[lesson].id.clone()
     }
 
-    async fn turn(&self) -> CourseTurn {
+    /// Puts the chat on `lesson`, as a chat opened from that lesson is. No
+    /// command moves a chat between lessons; a test arranges it here, keeping
+    /// what the chat has read and named.
+    async fn open_on(&self, lesson: &str) {
+        sqlx::query("UPDATE conversations SET lesson_id = ? WHERE id = ?")
+            .bind(lesson)
+            .bind(&self.conversation)
+            .execute(&self.pool)
+            .await
+            .expect("the chat is put on the lesson");
+    }
+
+    /// The chat's names, opened as the tool loop opens them for a turn.
+    async fn names(&self) -> Arc<TurnNames> {
+        self.names
+            .open(&self.conversation)
+            .await
+            .expect("the chat's names are readable")
+    }
+
+    async fn turn_on(&self, names: Arc<TurnNames>) -> CourseTurn {
         let written = Arc::clone(&self.notes_written);
         let note_written: NoteWritten = Arc::new(move || {
             written.fetch_add(1, Ordering::SeqCst);
         });
-        let names = self
-            .names
-            .open(&self.conversation)
-            .await
-            .expect("the chat's names are readable");
         CourseTurn::resolve(
             &self.database,
             None,
@@ -71,19 +93,94 @@ impl Course {
             names,
         )
         .await
+        .expect("the chat's binding reads")
         .expect("the chat is bound to the course")
     }
 
+    async fn turn(&self) -> CourseTurn {
+        self.turn_on(self.names().await).await
+    }
+
+    /// A model reading as the tool loop lets it: each cut result carries the
+    /// call that reads on, the turn's names give that point a name, and the
+    /// model's `read_more` of the name is the call that runs next. Every result
+    /// of the reading, in order.
+    async fn read_through(
+        &self,
+        tool: &str,
+        arguments: Value,
+        max_chars: usize,
+    ) -> Vec<SourceResult> {
+        let names = self.names().await;
+        let handles = ToolHandles::in_turn(Arc::clone(&names), &[]);
+        let turn = self.turn_on(names).await;
+        let mut call = (tool.to_string(), arguments);
+        let mut results = Vec::new();
+        loop {
+            let ran = turn
+                .execute_tool(FunctionCall::new(id(), call.0, call.1), max_chars)
+                .await
+                .expect("a course tool reports its failures in its result");
+            assert!(ran.success, "{:?}", ran.error_message);
+            let data = ran.data.expect("a result");
+            let read = SourceResult::from_data(&data).expect("the result is text or passages");
+            let resume = read.read_on.clone();
+            results.push(read);
+            let Some(resume) = resume else {
+                return results;
+            };
+            assert!(results.len() < 100, "reading on does not end");
+            let name = handles.more(resume).expect("the point is named");
+            let called = handles
+                .read_call("read_more", &json!({ "handle": name }))
+                .expect("the model's read_more is read");
+            call = (called.tool, called.arguments);
+        }
+    }
+
+    /// What the model is told when it writes a wrong value for `parameter` of
+    /// `tool`: the refusal names the parameter, and it is not the refusal for
+    /// leaving the parameter out.
+    async fn refusal(&self, tool: &str, arguments: Value, parameter: &str) -> String {
+        let mut without = arguments.clone();
+        without
+            .as_object_mut()
+            .expect("arguments are an object")
+            .remove(parameter);
+        let left_out = self.call(tool, without).await;
+        let result = self.call(tool, arguments).await;
+        assert!(!result.success, "{tool} took a wrong {parameter}");
+        let message = result.error_message.expect("why");
+        assert!(
+            message.contains(parameter),
+            "{parameter} is not named: {message}"
+        );
+        assert_ne!(
+            Some(&message),
+            left_out.error_message.as_ref(),
+            "{parameter} was refused as if it were left out"
+        );
+        message
+    }
+
     async fn call(&self, tool: &str, arguments: Value) -> FunctionResult {
+        self.call_within(tool, arguments, 20_000).await
+    }
+
+    async fn call_within(&self, tool: &str, arguments: Value, max_chars: usize) -> FunctionResult {
         self.turn()
             .await
-            .execute_tool(FunctionCall::new(id(), tool, arguments), 20_000)
+            .execute_tool(FunctionCall::new(id(), tool, arguments), max_chars)
             .await
             .expect("a course tool reports its failures in its result")
     }
 
     async fn text(&self, tool: &str, arguments: Value) -> String {
-        let result = self.call(tool, arguments).await;
+        self.text_within(tool, arguments, 20_000).await
+    }
+
+    async fn text_within(&self, tool: &str, arguments: Value, max_chars: usize) -> String {
+        let result = self.call_within(tool, arguments, max_chars).await;
         assert!(result.success, "{:?}", result.error_message);
         result
             .data
@@ -136,6 +233,19 @@ impl Course {
             }
         }
         panic!("{front} is not among the due cards: {due}")
+    }
+
+    /// Adds a section to the first lesson, after the ones it has.
+    async fn add_section(&self, ordinal: i64, title: &str, body: &str) {
+        sqlx::query("INSERT INTO learning_blocks(lesson_id,ordinal,kind,title,body,source_ids_json) VALUES(?,?,'explanation',?,?,?)")
+            .bind(self.lesson(0, 0))
+            .bind(ordinal)
+            .bind(title)
+            .bind(body)
+            .bind(json!([self.version]).to_string())
+            .execute(&self.pool)
+            .await
+            .expect("the section saves");
     }
 
     /// Asks a due card through `ask_card` and returns its name.
@@ -262,22 +372,21 @@ async fn course() -> Course {
         .execute(&pool)
         .await
         .expect("the block saves");
-    let conversation = id();
-    sqlx::query("INSERT INTO conversations (id,title) VALUES (?,'Tutor')")
-        .bind(&conversation)
+    sqlx::query("UPDATE learning_lessons SET preparation = 'ready' WHERE id = ?")
+        .bind(&lesson)
         .execute(&pool)
         .await
-        .expect("the chat saves");
-    bind_conversation(
+        .expect("the lesson marks ready");
+    let conversation = create_tutor_chat(
         &db,
-        &SetConversationCourseRequestDto {
-            conversation_id: conversation.clone(),
+        &CreateTutorChatRequestDto {
             program_id: program.summary.id.clone(),
             lesson_id: None,
+            title: "Tutor".into(),
         },
     )
     .await
-    .expect("the chat binds");
+    .expect("the chat opens");
     let program = repo.get(&program.summary.id).await.expect("the course");
     Course {
         database: db,
@@ -290,7 +399,25 @@ async fn course() -> Course {
     }
 }
 
-async fn binding(pool: &SqlitePool, conversation: &str) -> (Option<String>, Option<String>) {
+/// A chat's names that read as empty and can never be kept, as a store that
+/// has failed.
+struct UnkeptNames;
+
+#[async_trait::async_trait]
+impl ConversationNames for UnkeptNames {
+    async fn names(&self, _conversation_id: &str) -> Result<Vec<Record>> {
+        Ok(Vec::new())
+    }
+
+    async fn keep(&self, _conversation_id: &str, _first: usize, _fresh: &[Record]) -> Result<()> {
+        Err(AppError::Database("the names could not be written".into()))
+    }
+}
+
+/// A chat's course binding as stored: its course and its lesson.
+type Binding = (Option<String>, Option<String>);
+
+async fn binding(pool: &SqlitePool, conversation: &str) -> Binding {
     let row = sqlx::query("SELECT program_id, lesson_id FROM conversations WHERE id=?")
         .bind(conversation)
         .fetch_one(pool)
@@ -303,18 +430,18 @@ async fn binding(pool: &SqlitePool, conversation: &str) -> (Option<String>, Opti
 async fn deleting_a_course_leaves_its_tutor_chats_as_ordinary_chats() {
     let course = course().await;
     let lesson = course.lesson(0, 0);
-    bind_conversation(
+    let chat = create_tutor_chat(
         &course.database,
-        &SetConversationCourseRequestDto {
-            conversation_id: course.conversation.clone(),
+        &CreateTutorChatRequestDto {
             program_id: course.program.summary.id.clone(),
             lesson_id: Some(lesson.clone()),
+            title: "Lesson 0-0 · Nov 3".into(),
         },
     )
     .await
-    .expect("the chat binds to the lesson");
+    .expect("the chat opens on the lesson");
     assert_eq!(
-        binding(&course.pool, &course.conversation).await,
+        binding(&course.pool, &chat).await,
         (Some(course.program.summary.id.clone()), Some(lesson))
     );
 
@@ -323,66 +450,21 @@ async fn deleting_a_course_leaves_its_tutor_chats_as_ordinary_chats() {
         .await
         .expect("the course is deleted");
 
-    assert_eq!(
-        binding(&course.pool, &course.conversation).await,
-        (None, None)
-    );
+    assert_eq!(binding(&course.pool, &chat).await, (None, None));
     let note_written: NoteWritten = Arc::new(|| {});
     assert!(
         CourseTurn::resolve(
             &course.database,
             None,
-            &course.conversation,
+            &chat,
             note_written,
             Arc::new(TurnNames::unstored()),
         )
         .await
+        .expect("the chat's binding reads")
         .is_none(),
         "its turns run as a plain chat's"
     );
-}
-
-#[tokio::test]
-async fn a_chat_binds_only_to_an_accepted_course_a_lesson_of_it_and_no_folder() {
-    let course = course().await;
-    let request = |conversation_id: &str, program_id: &str, lesson_id: Option<String>| {
-        SetConversationCourseRequestDto {
-            conversation_id: conversation_id.to_string(),
-            program_id: program_id.to_string(),
-            lesson_id,
-        }
-    };
-    let program = course.program.summary.id.as_str();
-
-    let foreign_lesson = request(&course.conversation, program, Some(id()));
-    assert!(bind_conversation(&course.database, &foreign_lesson)
-        .await
-        .is_err());
-
-    let gone = request(&course.conversation, &id(), None);
-    assert!(bind_conversation(&course.database, &gone).await.is_err());
-
-    let draft = tests::fixture();
-    let repo = LearningRepository::new(course.database.clone());
-    repo.create(&draft).await.expect("the draft saves");
-    let unaccepted = request(&course.conversation, &draft.summary.id, None);
-    assert!(bind_conversation(&course.database, &unaccepted)
-        .await
-        .is_err());
-
-    let thread = id();
-    sqlx::query(
-        "INSERT INTO conversations (id,title,explorer_root) VALUES (?,'Folder','/project')",
-    )
-    .bind(&thread)
-    .execute(&course.pool)
-    .await
-    .expect("the thread saves");
-    let folder_thread = request(&thread, program, None);
-    assert!(bind_conversation(&course.database, &folder_thread)
-        .await
-        .is_err());
-    assert_eq!(binding(&course.pool, &thread).await, (None, None));
 }
 
 #[tokio::test]
@@ -481,20 +563,17 @@ async fn read_course_source_reads_on_from_where_it_stopped() {
     assert!(past.passages.passages.is_empty());
 
     let nothing = course
-        .call("read_course_source", json!({ "source": "[r9]" }))
+        .refusal("read_course_source", json!({ "source": "[r9]" }), "source")
         .await;
-    assert!(!nothing.success, "a name that names nothing is refused");
     assert!(
-        nothing
-            .error_message
-            .expect("why")
-            .contains("names nothing shown"),
-        "the model is told how to get a valid name"
+        nothing.contains("[r9]"),
+        "the model is told what it wrote: {nothing}"
     );
+    let raw_id = id();
     let raw = course
-        .call("read_course_source", json!({ "source": id() }))
+        .refusal("read_course_source", json!({ "source": raw_id }), "source")
         .await;
-    assert!(!raw.success, "an id is not a name");
+    assert!(raw.contains(&raw_id), "an id is not a name: {raw}");
 }
 
 #[tokio::test]
@@ -518,8 +597,10 @@ async fn read_course_source_takes_the_name_a_passage_label_shows() {
     assert_eq!(bare.passages.len(), 1, "the brackets are optional");
 }
 
+/// What a source read is told to read on with is the call itself, not a name
+/// for a place in it: its offset is the app's.
 #[tokio::test]
-async fn a_cut_read_carries_the_call_that_reads_on() {
+async fn a_cut_source_read_carries_the_call_that_reads_on() {
     let course = course().await;
     let outline = course.text("course_outline", json!({})).await;
     let name = named_after(&outline, "Search notes ");
@@ -536,7 +617,7 @@ async fn a_cut_read_carries_the_call_that_reads_on() {
     let read_on = cut.get("read_on").expect("where to read on");
     assert_eq!(read_on["tool"], "read_course_source");
     assert_eq!(read_on["arguments"]["source"], name);
-    assert_eq!(read_on["arguments"]["offset"], 40);
+    assert_eq!(read_on["arguments"]["offset"], 40, "the stretch it showed");
 
     let rest = turn
         .execute_tool(
@@ -555,6 +636,167 @@ async fn a_cut_read_carries_the_call_that_reads_on() {
         .source
         .content
         .ends_with("term frequency and rarity."));
+}
+
+/// The model reads a source on with `read_more` and nothing else, and the
+/// stretches it gets are the source, with nothing between them lost.
+#[tokio::test]
+async fn a_source_read_in_small_stretches_comes_back_whole_through_read_more() {
+    let course = course().await;
+    let outline = course.text("course_outline", json!({})).await;
+    let name = named_after(&outline, "Search notes ");
+
+    let reads = course
+        .read_through("read_course_source", json!({ "source": name }), 640)
+        .await;
+
+    assert!(reads.len() > 1, "a small allowance cuts the source");
+    let stretches: Vec<String> = reads
+        .iter()
+        .map(|read| match &read.body {
+            SourceBody::Passages(found) => found
+                .passages
+                .first()
+                .expect("a stretch")
+                .source
+                .content
+                .clone(),
+            SourceBody::Text(text) => panic!("text, not passages: {text}"),
+        })
+        .collect();
+    assert_eq!(stretches.concat(), SOURCE_TEXT);
+}
+
+/// A recipe in French: most of its lines carry accented letters, so where a
+/// character of it is and where its bytes are part ways from its first line.
+const CREME_BRULEE: &str = "La crème brûlée cuit au bain-marie, à feu doux, dans des \
+ramequins peu profonds. Une fois prise, elle refroidit ; on saupoudre alors le sucre, que \
+l'on caramélise au chalumeau jusqu'à ce qu'il soit doré. Le caramel doit être fin et \
+craquant : s'il brûle, il devient âcre.";
+
+/// Where a passage of source version `version` is in the source, as the id
+/// of its citation names it.
+fn place_of(passage: &SourcePassage, version: &str) -> (usize, usize) {
+    let span = passage
+        .source
+        .chunk_id
+        .strip_prefix(&format!("{COURSE_SOURCE_PREFIX}{version}:"))
+        .expect("a passage of the source");
+    let (start, end) = span.split_once('-').expect("where it starts and ends");
+    (
+        start.parse().expect("a place"),
+        end.parse().expect("a place"),
+    )
+}
+
+/// A read of a source names each stretch by the place a search names a
+/// passage by, the source's bytes, so a stretch of accented text and a
+/// passage found in it cite the same text; and each read on starts where the
+/// last stretch stopped.
+#[tokio::test]
+async fn a_source_in_accented_words_is_placed_by_its_reads_as_by_its_search() {
+    let course = course().await;
+    let version = add_source(
+        &course.database,
+        &course.program.summary.id,
+        "Custard notes",
+        CREME_BRULEE,
+    )
+    .await;
+    let outline = course.text("course_outline", json!({})).await;
+    let name = named_after(&outline, "Custard notes ");
+
+    let reads = course
+        .read_through("read_course_source", json!({ "source": name }), 640)
+        .await;
+
+    let mut stretches = String::new();
+    for read in &reads {
+        let SourceBody::Passages(found) = &read.body else {
+            panic!("text, not passages")
+        };
+        let passage = found.passages.first().expect("a stretch");
+        let (start, end) = place_of(passage, &version);
+        assert_eq!(
+            CREME_BRULEE.get(start..end),
+            Some(passage.source.content.as_str()),
+            "a read placed its stretch other than by the source's bytes: {start}-{end}"
+        );
+        if let Some(resume) = &read.read_on {
+            assert_eq!(
+                resume.arguments["offset"], end,
+                "reading on starts where the stretch stopped"
+            );
+        }
+        stretches.push_str(&passage.source.content);
+    }
+    assert!(reads.len() > 1, "a small allowance cuts the source");
+    assert_eq!(stretches, CREME_BRULEE);
+
+    let found = course
+        .passages("search_course", json!({ "query": "caramel chalumeau" }))
+        .await;
+    let passage = found
+        .passages
+        .iter()
+        .find(|passage| passage.source.document_id == format!("{COURSE_SOURCE_PREFIX}{version}"))
+        .expect("the search finds the recipe");
+    let (start, end) = place_of(passage, &version);
+    assert_eq!(
+        CREME_BRULEE.get(start..end),
+        Some(passage.source.content.as_str()),
+        "a search placed its passage other than by the source's bytes: {start}-{end}"
+    );
+}
+
+/// A source with a page of blank lines in it is read on past them to its
+/// end: a stretch of blank space is shown as any other.
+#[tokio::test]
+async fn a_source_read_on_through_a_page_of_blank_lines_reaches_its_end() {
+    let course = course().await;
+    let recipe = format!(
+        "{CREME_BRULEE}{}Servir froid, le jour même.",
+        "\n".repeat(90)
+    );
+    add_source(
+        &course.database,
+        &course.program.summary.id,
+        "Custard notes",
+        &recipe,
+    )
+    .await;
+    let outline = course.text("course_outline", json!({})).await;
+    let name = named_after(&outline, "Custard notes ");
+
+    let reads = course
+        .read_through("read_course_source", json!({ "source": name }), 640)
+        .await;
+
+    let shown: String = reads
+        .iter()
+        .flat_map(|read| match &read.body {
+            SourceBody::Passages(found) => found
+                .passages
+                .iter()
+                .map(|passage| passage.source.content.as_str()),
+            SourceBody::Text(text) => panic!("text, not passages: {text}"),
+        })
+        .collect();
+    assert_eq!(shown, recipe, "a stretch of blank lines ended the reading");
+}
+
+/// What a model that reads a source gives the tool is the source's name; where
+/// to read on from is the app's.
+#[test]
+fn reading_a_source_takes_only_the_source_s_name() {
+    let definition = super::tools::definitions()
+        .into_iter()
+        .find(|definition| definition.name == "read_course_source")
+        .expect("the tool is offered");
+    let properties = definition.parameters["properties"]
+        .as_object()
+        .expect("properties");
+    assert_eq!(properties.keys().collect::<Vec<_>>(), ["source"]);
 }
 
 #[tokio::test]
@@ -724,7 +966,12 @@ async fn a_card_asked_in_one_turn_is_rated_in_the_next_by_the_name_it_had() {
     course.save_card("What does BM25 score?").await;
     let name = course.ask("What does BM25 score?").await;
 
-    let block = course.turn().await.context_block(4_000, true, None).await;
+    let block = course
+        .turn()
+        .await
+        .context_block(4_000, true, None)
+        .await
+        .unwrap();
     assert!(
         block.contains(&format!("- {name}\n  What does BM25 score?")),
         "{block}"
@@ -795,15 +1042,15 @@ async fn ask_card_refuses_a_card_that_is_not_due() {
 #[tokio::test]
 async fn record_recall_refuses_a_name_that_names_nothing() {
     let course = course().await;
-    for card in [json!("[c9]"), json!(id())] {
-        let result = course
-            .call("record_recall", json!({ "card": card, "rating": "good" }))
+    for written in ["[c9]".to_string(), id()] {
+        let message = course
+            .refusal(
+                "record_recall",
+                json!({ "card": written, "rating": "good" }),
+                "card",
+            )
             .await;
-        assert!(!result.success);
-        assert!(result
-            .error_message
-            .expect("why")
-            .contains("names nothing shown"));
+        assert!(message.contains(&written), "{message}");
     }
 }
 
@@ -813,14 +1060,13 @@ async fn record_recall_refuses_a_rating_it_cannot_read() {
     let card = course.save_card("What does k flatten?").await;
     let name = course.ask("What does k flatten?").await;
     let before = course.schedule(&card).await;
-    let result = course
-        .call(
+    course
+        .refusal(
             "record_recall",
             json!({ "card": name, "rating": "pretty good" }),
+            "rating",
         )
         .await;
-    assert!(!result.success);
-    assert!(result.error_message.expect("why").contains("again, hard"));
     let missing = course.call("record_recall", json!({ "card": name })).await;
     assert!(!missing.success, "a flashcard needs its rating");
     assert_eq!(course.schedule(&card).await, before);
@@ -956,13 +1202,42 @@ async fn save_card_refuses_a_card_with_no_citation_when_the_course_has_sources()
     assert!(!result.success);
     assert!(result.error_message.expect("why").contains("source"));
 
-    let outside = course
-        .call(
+    let outside = id();
+    let message = course
+        .refusal(
             "save_card",
-            json!({ "question": "Q?", "answer": "A.", "sources": [id()] }),
+            json!({ "question": "Q?", "answer": "A.", "sources": [outside] }),
+            "sources",
         )
         .await;
-    assert!(!outside.success, "a source outside the course is refused");
+    assert!(
+        message.contains(&outside),
+        "a source outside the course is refused by what was written: {message}"
+    );
+}
+
+/// What the model writes for `sources` is a list of the names it was shown: a
+/// number, a name nothing was shown under and a bare name are each refused in
+/// words that name the parameter and what was written.
+#[tokio::test]
+async fn save_card_refuses_sources_that_are_not_a_list_of_shown_names() {
+    let course = course().await;
+    let outline = course.text("course_outline", json!({})).await;
+    let shown = named_after(&outline, "Search notes ");
+    for (written, shown_back) in [
+        (json!([3]), "3".to_string()),
+        (json!(["[r9]"]), "[r9]".to_string()),
+        (json!(shown), shown.clone()),
+    ] {
+        let message = course
+            .refusal(
+                "save_card",
+                json!({ "question": "Q?", "answer": "A.", "sources": written }),
+                "sources",
+            )
+            .await;
+        assert!(message.contains(&shown_back), "{message}");
+    }
 }
 
 #[tokio::test]
@@ -1023,7 +1298,7 @@ async fn save_note_without_a_lesson_uses_the_lesson_the_learner_is_on() {
 async fn a_turn_s_first_passages_carry_the_course_label_and_fit_their_room() {
     let course = course().await;
     let turn = course.turn().await;
-    let found = turn.passages("rank fusion", 20_000).await;
+    let found = turn.passages("rank fusion", 20_000).await.unwrap();
     assert!(!found.is_empty());
     assert!(
         found[0].label.contains("Search notes"),
@@ -1031,7 +1306,7 @@ async fn a_turn_s_first_passages_carry_the_course_label_and_fit_their_room() {
         found[0].label
     );
     assert!(
-        turn.passages("rank fusion", 10).await.is_empty(),
+        turn.passages("rank fusion", 10).await.unwrap().is_empty(),
         "a passage that does not fit is left out"
     );
 }
@@ -1049,11 +1324,6 @@ async fn a_chat_on_a_lesson_reads_the_sources_it_cites_first() {
         "Rank fusion also appears in this other source.",
     )
     .await;
-    let on_lesson = |lesson: String| SetConversationCourseRequestDto {
-        conversation_id: course.conversation.clone(),
-        program_id: course.program.summary.id.clone(),
-        lesson_id: Some(lesson),
-    };
     let versions = |found: &[SourcePassage]| -> Vec<String> {
         found
             .iter()
@@ -1067,10 +1337,13 @@ async fn a_chat_on_a_lesson_reads_the_sources_it_cites_first() {
             .collect()
     };
 
-    bind_conversation(&course.database, &on_lesson(course.lesson(0, 0)))
+    course.open_on(&course.lesson(0, 0)).await;
+    let found = course
+        .turn()
         .await
-        .expect("the chat binds");
-    let found = course.turn().await.passages("rank fusion", 20_000).await;
+        .passages("rank fusion", 20_000)
+        .await
+        .unwrap();
     assert_eq!(versions(&found), std::slice::from_ref(&course.version));
     let whole_course = course
         .passages("search_course", json!({ "query": "rank fusion" }))
@@ -1080,10 +1353,13 @@ async fn a_chat_on_a_lesson_reads_the_sources_it_cites_first() {
         "the tool reaches the whole course"
     );
 
-    bind_conversation(&course.database, &on_lesson(course.lesson(1, 0)))
+    course.open_on(&course.lesson(1, 0)).await;
+    let found = course
+        .turn()
         .await
-        .expect("the chat binds");
-    let found = course.turn().await.passages("rank fusion", 20_000).await;
+        .passages("rank fusion", 20_000)
+        .await
+        .unwrap();
     assert!(
         versions(&found).contains(&other),
         "a lesson that cites nothing reads the whole course"
@@ -1128,7 +1404,12 @@ async fn each_turn_carries_the_cards_due_and_the_replies_since_the_last_check() 
     )
     .await;
 
-    let block = course.turn().await.context_block(4_000, true, None).await;
+    let block = course
+        .turn()
+        .await
+        .context_block(4_000, true, None)
+        .await
+        .unwrap();
 
     assert!(
         block.contains("Course: A generic learning program."),
@@ -1153,7 +1434,12 @@ async fn each_turn_shows_the_next_due_cards_by_name_and_never_their_answers() {
     let course = course().await;
     let card = course.save_card("What does k flatten?").await;
 
-    let block = course.turn().await.context_block(4_000, true, None).await;
+    let block = course
+        .turn()
+        .await
+        .context_block(4_000, true, None)
+        .await
+        .unwrap();
 
     assert!(block.contains("- [c1]\n  What does k flatten?"), "{block}");
     assert!(!block.contains(&card), "{block}");
@@ -1164,6 +1450,7 @@ async fn each_turn_shows_the_next_due_cards_by_name_and_never_their_answers() {
             .await
             .context_block(4_000, false, None)
             .await
+            .unwrap()
             .contains("- [c1]"),
         "a turn without tools cannot rate one"
     );
@@ -1176,7 +1463,12 @@ async fn a_turn_shows_a_few_due_cards_and_counts_them_all() {
         course.save_card(&format!("Question {number}")).await;
     }
 
-    let block = course.turn().await.context_block(4_000, true, None).await;
+    let block = course
+        .turn()
+        .await
+        .context_block(4_000, true, None)
+        .await
+        .unwrap();
 
     assert!(block.contains("Cards due now: 7."), "{block}");
     assert_eq!(block.matches("- [c").count(), 5, "{block}");
@@ -1187,6 +1479,10 @@ fn a_chat_opened_from_a_lesson_names_it_and_a_turn_without_tools_says_so() {
     let facts = TurnFacts {
         title: "Search".into(),
         focus: Some(("Ranking › Fusion".into(), "Explain fusion".into())),
+        sections: Some((
+            "Ranking › Fusion".into(),
+            vec!["How fusion works".into(), "When to tune k".into()],
+        )),
         ..TurnFacts::default()
     };
     let block = render_context(&facts, false, 4_000);
@@ -1195,9 +1491,419 @@ fn a_chat_opened_from_a_lesson_names_it_and_a_turn_without_tools_says_so() {
         "{block}"
     );
     assert!(block.contains("Explain fusion"), "{block}");
+    assert!(
+        block.contains("Sections of Ranking › Fusion: How fusion works, When to tune k."),
+        "{block}"
+    );
     assert!(block.contains("cannot call tools"), "{block}");
-    assert!(render_context(&facts, true, 4_000).contains("search_course"));
+    let with_tools = render_context(&facts, true, 4_000);
+    assert!(with_tools.contains("read_lesson"), "{with_tools}");
+    assert!(with_tools.contains("search_course"), "{with_tools}");
     assert!(render_context(&facts, true, 12).chars().count() <= 12);
+}
+
+#[tokio::test]
+async fn read_lesson_returns_sections_or_unprepared_notice_without_internal_ids() {
+    let course = course().await;
+    let default_read = course.text("read_lesson", json!({})).await;
+    assert!(
+        default_read.contains("Module 0 › Lesson 0-0"),
+        "{default_read}"
+    );
+    assert!(
+        default_read.contains("## Fusion (explanation)"),
+        "{default_read}"
+    );
+    assert!(default_read.contains("Body"), "{default_read}");
+
+    let outline = course.text("course_outline", json!({})).await;
+    let second_lesson = named_after(&outline, "1.2 Lesson 0-1 ");
+    let explicit_read = course
+        .text("read_lesson", json!({ "lesson": second_lesson }))
+        .await;
+    assert!(
+        explicit_read.contains("Module 0 › Lesson 0-1"),
+        "{explicit_read}"
+    );
+    assert!(
+        explicit_read.contains("This lesson has not been prepared yet."),
+        "{explicit_read}"
+    );
+}
+
+/// A lesson of bread, so no section's text is about software.
+async fn course_with_bread_sections() -> Course {
+    let course = course().await;
+    course
+        .add_section(
+            1,
+            "Kneading",
+            &"Work the dough until it springs back. ".repeat(16),
+        )
+        .await;
+    course
+        .add_section(
+            2,
+            "Proofing",
+            &"Let the dough rise until it doubles. ".repeat(16),
+        )
+        .await;
+    course
+}
+
+#[tokio::test]
+async fn a_section_is_read_by_the_name_the_turn_s_facts_or_a_read_showed() {
+    let course = course_with_bread_sections().await;
+    let facts = course
+        .turn()
+        .await
+        .context_block(4_000, true, None)
+        .await
+        .unwrap();
+    assert!(
+        facts.contains(
+            "Sections of Module 0 › Lesson 0-0: Fusion [e1], Kneading [e2], Proofing [e3]."
+        ),
+        "{facts}"
+    );
+
+    let by_facts = course
+        .text(
+            "read_lesson",
+            json!({ "section": named_after(&facts, "Kneading ") }),
+        )
+        .await;
+    assert!(
+        by_facts.contains("## Kneading (explanation) [e2]"),
+        "{by_facts}"
+    );
+    assert!(by_facts.contains("springs back"), "{by_facts}");
+    assert!(!by_facts.contains("Proofing"), "{by_facts}");
+
+    let whole = course.text("read_lesson", json!({})).await;
+    let proofing = named_after(&whole, "## Proofing (explanation) ");
+    let outline = course.text("course_outline", json!({})).await;
+    let same_lesson = named_after(&outline, "1.1 Lesson 0-0 ");
+    let by_read = course
+        .text(
+            "read_lesson",
+            json!({ "section": proofing, "lesson": same_lesson }),
+        )
+        .await;
+    assert!(by_read.contains("rise until it doubles"), "{by_read}");
+    assert!(!by_read.contains("springs back"), "{by_read}");
+}
+
+/// A name the model wrote for a section is refused in words that name the
+/// parameter and what it wrote, so it can write the right one.
+#[tokio::test]
+async fn a_section_the_model_names_wrongly_is_tool_error_text() {
+    let course = course_with_bread_sections().await;
+    let outline = course.text("course_outline", json!({})).await;
+    let first_lesson = named_after(&outline, "1.1 Lesson 0-0 ");
+
+    for (written, shown, why) in [
+        (
+            json!(first_lesson),
+            first_lesson.as_str(),
+            "a name of another kind",
+        ),
+        (json!("[e9]"), "[e9]", "a name nothing was shown under"),
+        (json!(2), "2", "a position instead of a name"),
+    ] {
+        let message = course
+            .refusal("read_lesson", json!({ "section": written }), "section")
+            .await;
+        assert!(message.contains(shown), "{why}: {message}");
+    }
+}
+
+/// A section's name says which lesson it is in, so the model cannot ask for it
+/// from another.
+#[tokio::test]
+async fn a_lesson_and_a_section_that_disagree_are_refused_naming_both() {
+    let course = course_with_bread_sections().await;
+    let outline = course.text("course_outline", json!({})).await;
+    let second_lesson = named_after(&outline, "1.2 Lesson 0-1 ");
+    let whole = course.text("read_lesson", json!({})).await;
+    let kneading = named_after(&whole, "## Kneading (explanation) ");
+
+    let message = course
+        .refusal(
+            "read_lesson",
+            json!({ "section": kneading, "lesson": second_lesson }),
+            "section",
+        )
+        .await;
+
+    assert!(message.contains(&kneading), "{message}");
+    assert!(message.contains(&second_lesson), "{message}");
+}
+
+/// A second lesson, prepared, with a section of its own.
+async fn prepare_glazing(course: &Course) {
+    sqlx::query("INSERT INTO learning_blocks(lesson_id,ordinal,kind,title,body,source_ids_json) VALUES(?,0,'explanation','Glazing',?,'[]')")
+        .bind(course.lesson(0, 1))
+        .bind("Dip the bisque ware and let the glaze dry before firing.")
+        .execute(&course.pool)
+        .await
+        .expect("the section saves");
+    sqlx::query("UPDATE learning_lessons SET preparation = 'ready' WHERE id = ?")
+        .bind(course.lesson(0, 1))
+        .execute(&course.pool)
+        .await
+        .expect("the lesson marks ready");
+}
+
+#[tokio::test]
+async fn a_section_named_alone_is_read_from_its_own_lesson_whichever_lesson_the_chat_is_on() {
+    let course = course_with_bread_sections().await;
+    prepare_glazing(&course).await;
+    let whole = course.text("read_lesson", json!({})).await;
+    let kneading = named_after(&whole, "## Kneading (explanation) ");
+    course.open_on(&course.lesson(0, 1)).await;
+
+    let read = course
+        .text("read_lesson", json!({ "section": kneading }))
+        .await;
+
+    assert!(read.contains("Lesson 0-0"), "{read}");
+    assert!(read.contains("springs back"), "{read}");
+    assert!(!read.contains("Glazing"), "{read}");
+    let own = course.text("read_lesson", json!({})).await;
+    assert!(
+        own.contains("Glazing"),
+        "the chat's own lesson is read when none is named: {own}"
+    );
+}
+
+/// What a read shows is one lesson as it was read, whatever the course did
+/// since the turn first looked at it.
+#[tokio::test]
+async fn a_read_shows_each_section_under_its_own_title_after_the_lesson_changed_under_the_turn() {
+    let course = course_with_bread_sections().await;
+    let turn = course.turn().await;
+    turn.program().await.expect("the turn has read the course");
+    sqlx::query("DELETE FROM learning_blocks WHERE lesson_id = ? AND ordinal = 0")
+        .bind(course.lesson(0, 0))
+        .execute(&course.pool)
+        .await
+        .expect("the first section goes");
+
+    let read = turn
+        .execute_tool(FunctionCall::new(id(), "read_lesson", json!({})), 20_000)
+        .await
+        .expect("it runs");
+
+    assert!(read.success, "{:?}", read.error_message);
+    let text = read.data.expect("a result");
+    let text = text.as_str().expect("text");
+    let (_, kneading) = text.split_once("## Kneading").expect("a section");
+    let (kneading, proofing) = kneading.split_once("## Proofing").expect("the next");
+    assert!(kneading.contains("springs back"), "{text}");
+    assert!(!kneading.contains("Body"), "{text}");
+    assert!(proofing.contains("rise until it doubles"), "{text}");
+    assert!(!text.contains("## Fusion"), "{text}");
+}
+
+/// A check's case, and its reveal, which a check keeps back from the learner
+/// until they answer.
+const QUESTION: &str = "What decides how far the water rises on a quarter moon?";
+const REVEAL: &str = "Neap tides come when the sun and the moon pull at right angles.";
+
+async fn course_with_a_check() -> Course {
+    let course = course_with_bread_sections().await;
+    let body = format!("{QUESTION}\n\n{CHECK_REVEAL}\n\n{REVEAL}");
+    sqlx::query("INSERT INTO learning_blocks(lesson_id,ordinal,kind,title,body,source_ids_json) VALUES(?,3,'check','A check',?,'[]')")
+        .bind(course.lesson(0, 0))
+        .bind(body)
+        .execute(&course.pool)
+        .await
+        .expect("the check saves");
+    course
+}
+
+/// The text of a read that is not passages.
+fn text_of(read: &SourceResult) -> &str {
+    match &read.body {
+        SourceBody::Text(text) => text,
+        SourceBody::Passages(_) => panic!("passages, not text"),
+    }
+}
+
+/// What a cut read gives, with each stretch's closing note left off: each is
+/// cut where the call that reads on says the next starts, the last at `whole`'s end.
+fn joined(reads: &[SourceResult], whole: &str) -> String {
+    let mut joined = String::new();
+    for read in reads {
+        let start = joined.len();
+        let end = read.read_on.as_ref().map_or(whole.len(), |resume| {
+            let offset = resume.arguments["offset"].as_u64();
+            usize::try_from(offset.expect("an offset the app owns")).expect("a place")
+        });
+        let stretch = text_of(read)
+            .get(..end - start)
+            .expect("a stretch stops at a character, where the next starts");
+        joined.push_str(stretch);
+    }
+    joined
+}
+
+#[tokio::test]
+async fn a_lesson_cut_to_a_small_allowance_reads_on_to_a_checks_answer_key() {
+    let course = course_with_a_check().await;
+    let whole = course.text("read_lesson", json!({})).await;
+    assert!(whole.contains(REVEAL), "{whole}");
+
+    let reads = course.read_through("read_lesson", json!({}), 700).await;
+
+    assert!(reads.len() > 1, "{} stretches", reads.len());
+    for read in &reads {
+        assert!(text_of(read).chars().count() <= 700, "{}", text_of(read));
+    }
+    let joined = joined(&reads, &whole);
+    assert_eq!(joined, whole, "nothing between the stretches is lost");
+    assert!(joined.contains(REVEAL));
+}
+
+#[tokio::test]
+async fn one_section_cut_to_a_small_allowance_reads_on_to_its_end() {
+    let course = course_with_bread_sections().await;
+    let whole = course.text("read_lesson", json!({})).await;
+    let kneading = named_after(&whole, "## Kneading (explanation) ");
+    let section = course
+        .text("read_lesson", json!({ "section": kneading }))
+        .await;
+
+    let reads = course
+        .read_through("read_lesson", json!({ "section": kneading }), 450)
+        .await;
+
+    assert!(reads.len() > 1, "{} stretches", reads.len());
+    assert_eq!(joined(&reads, &section), section);
+    let resume = reads[0].read_on.as_ref().expect("a cut read goes on");
+    assert_eq!(resume.tool, "read_lesson");
+    assert_eq!(
+        resume.arguments["section"], kneading,
+        "it reads on the same section, not the lesson"
+    );
+}
+
+/// A section in accented words is read on from where each stretch stopped,
+/// so no letter between two stretches is lost or shown twice.
+#[tokio::test]
+async fn a_section_in_accented_words_reads_on_without_losing_a_letter() {
+    let course = course().await;
+    course.add_section(1, "Caramel", CREME_BRULEE).await;
+    let lesson = course.text("read_lesson", json!({})).await;
+    let caramel = named_after(&lesson, "## Caramel (explanation) ");
+    let section = course
+        .text("read_lesson", json!({ "section": caramel }))
+        .await;
+
+    let reads = course
+        .read_through("read_lesson", json!({ "section": caramel }), 300)
+        .await;
+
+    assert!(reads.len() > 1, "{} stretches", reads.len());
+    assert_eq!(
+        joined(&reads, &section),
+        section,
+        "a letter between two stretches was lost or shown twice"
+    );
+}
+
+#[tokio::test]
+async fn an_outline_cut_to_a_small_allowance_reads_on_to_its_later_lessons() {
+    let course = course().await;
+    for (harbour, (module, lesson)) in [(0, 0), (0, 1), (1, 0), (1, 1)].into_iter().enumerate() {
+        sqlx::query("UPDATE learning_lessons SET title = ? WHERE id = ?")
+            .bind(format!(
+                "Reading the tide table of harbour {harbour} in the long survey of the coast"
+            ))
+            .bind(course.lesson(module, lesson))
+            .execute(&course.pool)
+            .await
+            .expect("the lesson is retitled");
+    }
+    let whole = course.text("course_outline", json!({})).await;
+    let last = named_after(&whole, "harbour 3 in the long survey of the coast ");
+
+    let reads = course.read_through("course_outline", json!({}), 320).await;
+
+    assert!(reads.len() > 1, "{} stretches", reads.len());
+    assert!(
+        !text_of(&reads[0]).contains(&last),
+        "the last lesson is not in the first stretch"
+    );
+    let joined = joined(&reads, &whole);
+    assert_eq!(joined, whole);
+    assert!(joined.contains(&last));
+}
+
+/// The tutor reads a check's answer key to judge the learner's answer, and is
+/// told to hold it back until the learner has committed one.
+#[tokio::test]
+async fn a_checks_answer_key_comes_after_a_line_that_holds_it_back() {
+    let course = course_with_a_check().await;
+
+    let read = course.text("read_lesson", json!({})).await;
+
+    let (_, after_question) = read.split_once(QUESTION).expect("the check's case");
+    let (between, _) = after_question.split_once(REVEAL).expect("its answer key");
+    assert!(
+        !between.trim().is_empty(),
+        "nothing tells the model to hold the key back: {read}"
+    );
+}
+
+#[tokio::test]
+async fn a_section_with_no_verified_text_says_so_instead_of_showing_nothing() {
+    let course = course().await;
+    course.add_section(1, "Kneading", "   \n  ").await;
+
+    let read = course.text("read_lesson", json!({})).await;
+
+    let (_, kneading) = read
+        .split_once("## Kneading")
+        .expect("the section is listed");
+    let text: Vec<&str> = kneading.lines().skip(1).collect();
+    assert!(
+        !text.join("\n").trim().is_empty(),
+        "the section is shown with nothing under it: {read}"
+    );
+}
+
+/// Where a read starts is the app's: a call that carries one the app did not
+/// write is refused for it, and not read from the start.
+#[tokio::test]
+async fn a_read_that_starts_nowhere_is_refused_naming_where() {
+    let course = course().await;
+    let message = course
+        .refusal("read_lesson", json!({ "offset": "soon" }), "offset")
+        .await;
+    assert!(message.contains("soon"), "{message}");
+}
+
+/// A stretch that stops short ends with its note and then the line the turn adds
+/// to say how to read on: with both it still fits the allowance, wherever in
+/// the text it starts, so the turn never cuts what the read on would skip.
+#[test]
+fn a_stretch_read_from_anywhere_leaves_room_for_its_note_and_the_line_that_reads_on() {
+    use super::stretch::Stretch;
+    let text = "tide ".repeat(300);
+    let handles = ToolHandles::unstored();
+    let arguments = json!({});
+    let line = CallView::new("read_lesson", &arguments, &handles).read_on_line("[m999]");
+    for offset in [0, 1, 700, 1_020, 1_200, 1_300, 1_400, 1_499] {
+        let stretch = Stretch::fitting(&text, offset, 500);
+        let shown = format!("{}\n[{}]\n{line}", stretch.text(), stretch.note("lesson"));
+        assert!(
+            shown.chars().count() <= 500,
+            "from {offset}: {} characters",
+            shown.chars().count()
+        );
+    }
 }
 
 #[tokio::test]
@@ -1207,6 +1913,7 @@ async fn the_tutor_s_reads_run_together_and_its_writes_run_alone() {
     for tool in [
         "search_course",
         "read_course_source",
+        "read_lesson",
         "course_outline",
         "due_reviews",
     ] {
@@ -1220,7 +1927,7 @@ async fn the_tutor_s_reads_run_together_and_its_writes_run_alone() {
     let mut offered = Vec::new();
     turn.add_tools(&mut offered);
     turn.add_tools(&mut offered);
-    assert_eq!(offered.len(), 8, "each tool once");
+    assert_eq!(offered.len(), 9, "each tool once");
 }
 
 /// The model writes names it was shown and its own words: never an id, an
@@ -1245,8 +1952,37 @@ fn no_tool_asks_the_model_for_an_id_an_offset_or_a_position() {
                 "{} takes {key}",
                 definition.name
             );
+            assert!(
+                !["integer", "number"].contains(&properties[key]["type"].as_str().unwrap_or("")),
+                "{} takes {key} as a number the model writes",
+                definition.name
+            );
         }
     }
+}
+
+/// A chat's names hold the tutor's things beside the library tools' things, so
+/// no two of those kinds may share a prefix: the scope would refuse the second.
+#[test]
+fn the_tutor_s_kinds_and_the_library_tools_kinds_have_distinct_prefixes() {
+    use super::names::{Card, Choice, Lesson, Section, Source};
+    use lattice_core::application::services::model_contract::shown::Kind;
+    use lattice_core::application::services::tool_handles as library;
+    let prefixes = [
+        Lesson::PREFIX,
+        Source::PREFIX,
+        Card::PREFIX,
+        Choice::PREFIX,
+        Section::PREFIX,
+        library::Source::PREFIX,
+        library::FolderFile::PREFIX,
+        library::Document::PREFIX,
+        library::Message::PREFIX,
+        library::Picture::PREFIX,
+        library::More::PREFIX,
+    ];
+    let distinct: std::collections::HashSet<_> = prefixes.iter().collect();
+    assert_eq!(distinct.len(), prefixes.len(), "{prefixes:?}");
 }
 
 /// Nothing a tool shows holds an id of the app.
@@ -1256,6 +1992,7 @@ async fn no_tool_result_shows_an_id() {
     let card = course.save_card("What does k flatten?").await;
     let shown = [
         course.text("course_outline", json!({})).await,
+        course.text("read_lesson", json!({})).await,
         course.text("due_reviews", json!({})).await,
         course.ask("What does k flatten?").await,
         serde_json::to_string(
@@ -1268,7 +2005,12 @@ async fn no_tool_result_shows_an_id() {
                 .collect::<Vec<_>>(),
         )
         .expect("labels"),
-        course.turn().await.context_block(4_000, true, None).await,
+        course
+            .turn()
+            .await
+            .context_block(4_000, true, None)
+            .await
+            .unwrap(),
     ]
     .join(
         "
@@ -1289,11 +2031,19 @@ async fn no_tool_result_shows_an_id() {
 #[test]
 fn the_tutor_s_prompt_and_tool_schemas_are_pinned() {
     use sha2::{Digest, Sha256};
+    let templates: Vec<&str> = [CourseRole::Tutor, CourseRole::Tangent]
+        .into_iter()
+        .map(|role| {
+            policy(role)
+                .evidence_template
+                .expect("a course turn's template")
+        })
+        .collect();
     let schemas = serde_json::to_string(&super::tools::definitions()).expect("the schemas");
-    let digest = Sha256::digest(format!("{TUTOR_TEMPLATE}\u{0}{schemas}"));
+    let digest = Sha256::digest(format!("{}\u{0}{schemas}", templates.join("\u{0}")));
     assert_eq!(
         format!("{digest:x}"),
-        "192d1a5ad20cd7d6892122f00e787780658989b5c34534a70326600cd289df3a"
+        "7e2fb64c7c0cd42e94db6614b9ea8db77a41592cfdb7abd4eb465c6a1b6427c9"
     );
 }
 
@@ -1301,7 +2051,7 @@ fn the_tutor_s_prompt_and_tool_schemas_are_pinned() {
 /// that asks for citations and carries the study methods.
 #[test]
 fn a_tutor_turn_cites_and_is_checked_as_a_chat_turn_is() {
-    let policy = TUTOR_POLICY;
+    let policy = policy(CourseRole::Tutor);
     assert!(!policy.verifies_cited_only);
     assert!(policy.drops_session_talk);
     assert_eq!(policy.evidence_template, Some(TUTOR_TEMPLATE));
@@ -1321,5 +2071,171 @@ fn a_tutor_turn_cites_and_is_checked_as_a_chat_turn_is() {
     assert!(
         TUTOR_TEMPLATE.ends_with("Answer:"),
         "the learner's words end on the cue"
+    );
+}
+
+/// A tangent's turn follows every rule of a tutor turn but its template: it
+/// cites and is checked the same way, without the tutor's review session.
+#[test]
+fn a_tangent_turn_differs_from_a_tutor_turn_only_in_its_template() {
+    let tutor = policy(CourseRole::Tutor);
+    let tangent = policy(CourseRole::Tangent);
+    assert_eq!(
+        TurnSourcePolicy {
+            evidence_template: tutor.evidence_template,
+            ..tangent
+        },
+        tutor
+    );
+    let template = tangent.evidence_template.expect("a tangent's template");
+    assert_ne!(template, TUTOR_TEMPLATE);
+    assert!(template.contains("{context}") && template.contains("{question}"));
+    assert!(template.contains("put the bracket number of the passage"));
+    assert!(template.ends_with("Answer:"));
+    for method in ["ask_card", "record_recall", "save_card"] {
+        assert!(
+            !template.contains(method),
+            "a tangent runs no session: {method}"
+        );
+    }
+}
+
+/// The views a turn's tools change are what its tools say, once each, in the
+/// order of the enum: the list a client reads again when a turn ends.
+#[test]
+fn the_views_a_course_turn_changes_are_the_ones_its_writing_tools_name() {
+    use super::effects::CourseTurnEffect::{Notebook, PracticeDue, RecallCards};
+    use super::tools::{tool_named, Access};
+    let access = |tool: &str| tool_named(tool).expect("a course tool").access();
+
+    assert_eq!(access("save_note"), Access::Writes(&[Notebook]));
+    assert_eq!(
+        access("save_card"),
+        Access::Writes(&[RecallCards, PracticeDue])
+    );
+    assert_eq!(
+        access("record_recall"),
+        Access::Writes(&[RecallCards, PracticeDue])
+    );
+    assert_eq!(
+        access("ask_card"),
+        Access::Writes(&[]),
+        "it records only that a card was asked, which no view of the course shows"
+    );
+    assert_eq!(
+        super::course_turn_effects(),
+        [Notebook, RecallCards, PracticeDue]
+    );
+}
+
+/// A tool that changes a view of the course says which; a tool that reads
+/// cannot, so no read leaves a view stale and none refreshes one for nothing.
+#[test]
+fn every_writing_tool_but_the_record_of_an_asking_names_a_view() {
+    use super::tools::{definitions, tool_named, Access};
+    let unnamed: Vec<String> = definitions()
+        .into_iter()
+        .filter(|definition| {
+            tool_named(&definition.name).is_some_and(|tool| tool.access() == Access::Writes(&[]))
+        })
+        .map(|definition| definition.name)
+        .collect();
+    assert_eq!(unnamed, ["ask_card"]);
+}
+
+#[tokio::test]
+async fn a_tutor_turn_whose_names_cannot_be_kept_fails() {
+    let course = course().await;
+    let names = KeptNames::new(Arc::new(UnkeptNames))
+        .open(&course.conversation)
+        .await
+        .expect("the chat's names are readable");
+    let turn = course.turn_on(names).await;
+
+    let error = turn
+        .execute_tool(FunctionCall::new(id(), "course_outline", json!({})), 20_000)
+        .await
+        .expect_err("an outline whose lesson names were not kept fails the turn");
+
+    assert!(
+        error.to_string().contains("the names could not be written"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn saved_deep_dives_and_their_sources_are_visible_to_the_tutor() {
+    use crate::lessons::ready_lesson::deepening::section_sha256;
+    use crate::repository::NewDeepDive;
+
+    let course = course().await;
+    let lesson_id = course.lesson(0, 0);
+    let deep_source = add_source(
+        &course.database,
+        &course.program.summary.id,
+        "Deep dive notes",
+        "Harmonic decay governs how reciprocal rank fusion weights tail ranks.",
+    )
+    .await;
+    let other_source = add_source(
+        &course.database,
+        &course.program.summary.id,
+        "Unrelated notes",
+        "Harmonic decay also appears in an uncited source.",
+    )
+    .await;
+
+    let repo = LearningRepository::new(course.database.clone());
+    repo.save_block_deep_dive(&NewDeepDive {
+        program_id: &course.program.summary.id,
+        lesson_id: &lesson_id,
+        section_index: 0,
+        section_sha256: &section_sha256("Fusion", "Body"),
+        content: "### Why harmonic weights flatten outliers\n\nRank 1 contributes 1/(k+1) while tail ranks decay smoothly.",
+        source_ids: std::slice::from_ref(&deep_source),
+    })
+    .await
+    .expect("the deep dive saves");
+
+    // 1. read_lesson includes the saved deep dive content beneath the section body.
+    let read = course.text("read_lesson", json!({})).await;
+    assert!(read.contains("#### Under the hood"), "{read}");
+    assert!(
+        read.contains("Rank 1 contributes 1/(k+1) while tail ranks decay smoothly."),
+        "{read}"
+    );
+
+    // 2. A chat opened on the lesson focuses the deep dive's cited source and labels it with
+    //    the lesson's module › lesson place (excluding uncited course sources).
+    course.open_on(&lesson_id).await;
+    let found = course
+        .turn()
+        .await
+        .passages("harmonic decay", 20_000)
+        .await
+        .expect("focused passages");
+    let versions: Vec<String> = found
+        .iter()
+        .map(|passage| {
+            passage
+                .source
+                .document_id
+                .trim_start_matches(COURSE_SOURCE_PREFIX)
+                .to_string()
+        })
+        .collect();
+    assert_eq!(versions, vec![deep_source.clone()]);
+    let expected_place = format!(
+        "{} › {}",
+        course.program.modules[0].title, course.program.modules[0].lessons[0].title
+    );
+    assert!(
+        found[0].label.contains(&expected_place),
+        "expected deep-dive source label to carry lesson place `{expected_place}`: {}",
+        found[0].label
+    );
+    assert!(
+        !versions.contains(&other_source),
+        "uncited source should not appear when focused lesson sources match"
     );
 }

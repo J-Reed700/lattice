@@ -1,5 +1,6 @@
 //! Planning capabilities owned by Learning Studio.
 
+pub mod course_depth;
 pub mod curriculum;
 pub mod curriculum_repository;
 pub mod diagnostic_generation;

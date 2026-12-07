@@ -1,7 +1,9 @@
 import { useCallback, useId, useRef, useState, type KeyboardEvent } from 'react';
 
+import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 
+import { invalidatePracticeSessions } from '@/features/learning/api/learningInvalidation';
 import { CourseDrillsPanel } from '@/features/learning/drills/CourseDrillsPanel';
 import { FeynmanTechniquePanel } from '@/features/learning/practice/FeynmanTechniquePanel';
 import { CodingEntry, kinds, type CodingBuildChoice } from '@/features/learning/practice/kinds';
@@ -38,6 +40,7 @@ type SubTabId = (typeof SUB_TABS)[number]['id'];
 /** The one Practice page and the screens it opens, with the work in each kept when the learner returns to the page. */
 export function PracticeArea({ program, currentLesson, currentModule, view }: PracticeAreaProps) {
   const programId = program.summary.id;
+  const client = useQueryClient();
   const uid = useId();
   const tabRefs = useRef<Partial<Record<SubTabId, HTMLButtonElement | null>>>({});
   const [startError, setStartError] = useState<string | null>(null);
@@ -90,7 +93,10 @@ export function PracticeArea({ program, currentLesson, currentModule, view }: Pr
         case 'coding-activity':
           practiceHomeApi
             .startPracticeSession(programId, target.activityId)
-            .then(view.openCoding)
+            .then(async (sessionId) => {
+              view.openCoding(sessionId);
+              await invalidatePracticeSessions(client, programId);
+            })
             .catch((error: unknown) => setStartError(getErrorMessage(error)));
           break;
         case 'activity':
@@ -104,7 +110,7 @@ export function PracticeArea({ program, currentLesson, currentModule, view }: Pr
           break;
       }
     },
-    [programId, view],
+    [client, programId, view],
   );
 
   const startDue = useCallback(

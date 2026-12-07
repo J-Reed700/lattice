@@ -480,7 +480,7 @@
     "learning:allow-create-interview-study-deck",
     "learning:allow-create-learning-tangent",
     "learning:allow-list-learning-tangents",
-    "learning:allow-set-conversation-course",
+    "learning:allow-create-tutor-chat",
     "learning:allow-start-course-drill",
     "learning:allow-submit-code-review",
     "learning:allow-code-review-result",
@@ -510,6 +510,8 @@
     "learning:allow-reveal-practice-solution",
     "learning:allow-get-practice-fit",
     "learning:allow-check-practice-fit",
+    "learning:allow-deepen-learning-section",
+    "learning:allow-critique-lesson-response",
     "compare:allow-compare-documents",
     "corpus-shape:allow-cluster-vault-run",
     "corpus-shape:allow-list-clusters"

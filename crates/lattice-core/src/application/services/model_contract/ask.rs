@@ -4,8 +4,10 @@
 //! and reports how the reply ended; it decides nothing. This module decides
 //! everything about an answer: whether it was read, what is unanswered,
 //! whether a correction is due, whether to send larger, fewer or again, and
-//! how each item settles. A contract's `accept` is the only source of a
-//! refusal about content, and it speaks about one statement.
+//! how each item settles. A refusal about content comes from two places only,
+//! each speaking about one statement: core's check that the text a contract
+//! declares for a person repeats no name the request showed, and the
+//! contract's own `accept`.
 //!
 //! `Err` is a fault of sending: an outage, a cancellation. Nothing about an
 //! answer's content is an `Err`.
@@ -39,17 +41,18 @@ use fitting::render;
 pub use super::shape::{Settled, Why};
 pub use diagnostics::failed;
 pub use each::{ask_each, Entry};
-pub use fitting::room;
+pub use fitting::{leaves_least_room, room};
 pub use transport::{Metered, Plain};
 
 use diagnostics::{alone, reason, told, trace, AloneSettle, Correction};
-use fitting::{fitted, render_validated};
+use fitting::{fitted, render_validated, Fit};
 use round::{run_round, RoundRequest, Settle};
 
 mod diagnostics;
 mod each;
 mod fitting;
 mod round;
+mod ruling;
 mod schema_validation;
 #[cfg(test)]
 mod tests;
@@ -66,6 +69,14 @@ pub trait Answered: Contract {
     /// What the request says for `input`. Whatever the answer may point at is
     /// shown through `showing`; context the model only reads is written plainly.
     fn says(input: &Self::Input, showing: &mut Showing<'_>) -> Result<Says>;
+
+    /// The text of `statement` that a person reads, apart from the fields that
+    /// point at what the request showed. Core refuses a statement whose such
+    /// text writes a name the request showed, before [`accept`](Self::accept)
+    /// rules on it. None by default.
+    fn prose(_statement: &<Self::Answer as Shape>::Statement) -> Vec<&str> {
+        Vec::new()
+    }
 
     /// Rules on what the model authored. A statement arrives with its
     /// pointers already resolved to the app's own values, so there is no
@@ -94,6 +105,18 @@ pub trait Answered: Contract {
     /// hold whole ([`Packed`](super::packed::Packed)). `None`: it carries none.
     fn within(_input: &Self::Input, _room: usize) -> Option<Self::Input> {
         None
+    }
+
+    /// The tokens of room, by the planner's own count, that the request must
+    /// leave for the material [`within`](Self::within) cuts: the least that is
+    /// worth asking with. A request that finds less is not sent. [`ask`], and
+    /// an item [`ask_each`] asks alone, then fail with
+    /// [`AppError::WindowTooSmall`], whatever [`ALONE`](Self::ALONE) says;
+    /// [`ask_new`] fails so only while nothing it asked stands, and after that
+    /// ends with what stands; [`ask_each`] asks a batch in halves. Zero asks
+    /// with whatever room there is, none included.
+    fn least_room(_llm: &dyn LLMPort, _input: &Self::Input) -> usize {
+        0
     }
 }
 
@@ -239,7 +262,11 @@ where
     C: Answered,
     C::Answer: Single,
 {
-    let cut = fitted::<C>(llm, scope, input, call).await?;
+    let cut = match fitted::<C>(llm, scope, input, call).await? {
+        Fit::Unpacked => None,
+        Fit::Cut(cut) => Some(cut),
+        Fit::Short(short) => return Err(short.refusal(llm)),
+    };
     let input = cut.as_ref().unwrap_or(input);
     let contract = ContractCall::of::<C>(input)?;
     let tagging = tagged(llm, &contract);
@@ -250,7 +277,7 @@ where
         Settled::Unanswered(why) => Settled::Unanswered(why),
     };
     let diagnose = |sent: &Sent| <C::Answer as Single>::diagnose(&written(sent), &showing);
-    let accept = |_: &(), statement: &Statement<C>| C::accept(input, statement);
+    let accept = |_: &(), statement: &Statement<C>| ruling::rule::<C>(input, &showing, statement);
     let settled = alone::<C, (), _, _, _>(
         llm,
         transport,
@@ -279,6 +306,9 @@ where
 /// An answer whose items were all left out, with nothing standing, is unanswered.
 /// After an answer that was not read to its end, `rest_for` is given what
 /// stands so far and returns the input that asks for the rest, or `None` to stop.
+/// A request for the rest that leaves less than [`Answered::least_room`] is
+/// not sent: the ask ends with what stands, the rest unanswered for want of
+/// room ([`Why::NoRoom`]).
 pub async fn ask_new<C>(
     llm: &dyn LLMPort,
     transport: &impl Transport,
@@ -294,8 +324,13 @@ where
     let mut standing: Vec<Statement<C>> = Vec::new();
     let mut left_out = 0;
     loop {
-        if let Some(cut) = fitted::<C>(llm, scope, &input, call).await? {
-            input = cut;
+        match fitted::<C>(llm, scope, &input, call).await? {
+            Fit::Unpacked => {}
+            Fit::Cut(cut) => input = cut,
+            Fit::Short(_) if !standing.is_empty() => {
+                return found::<C>(standing, Some(Why::NoRoom), left_out);
+            }
+            Fit::Short(short) => return Err(short.refusal(llm)),
         }
         let contract = ContractCall::of::<C>(&input)?;
         let tagging = tagged(llm, &contract);
@@ -417,7 +452,7 @@ where
     let before = standing.len();
     let mut refusal = None;
     for statement in items {
-        match C::accept(input, &statement) {
+        match ruling::rule::<C>(input, showing, &statement) {
             Ok(()) => standing.push(statement),
             Err(Refusal(why)) => {
                 *left_out += 1;

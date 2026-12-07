@@ -1,8 +1,11 @@
 //! Shared fixtures for the conversation repository tests.
 
+use crate::features::conversation::repository::BranchRepository;
+use lattice_core::shared::persistence::Database;
 use sqlx::SqlitePool;
 
 mod conversations;
+mod copies;
 mod document_references;
 mod fork;
 mod knowledge;
@@ -21,6 +24,14 @@ async fn create_test_pool() -> SqlitePool {
     lattice_core::shared::testing::sqlite::migrated_in_memory()
         .await
         .unwrap()
+}
+
+/// The branching port over `pool`, with no other feature's state to carry over.
+fn branching(pool: &SqlitePool) -> BranchRepository {
+    BranchRepository::new(
+        Database::new(pool.clone()),
+        std::sync::Arc::new(lattice_core::application::ports::conversation_copies::NothingKept),
+    )
 }
 
 async fn setup_schema(pool: &SqlitePool) {

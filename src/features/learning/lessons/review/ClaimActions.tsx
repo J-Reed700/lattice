@@ -4,6 +4,7 @@ import { ChevronDown, LoaderCircle } from 'lucide-react';
 
 import { PlainError } from '@/components/PlainError';
 import { Button } from '@/components/ui/button';
+import { Menu, MenuItem } from '@/components/ui/Menu';
 import { ClaimHistory } from '@/features/learning/lessons/review/ClaimHistory';
 import type { AnnouncedAction, FixAction } from '@/features/learning/lessons/review/claimReviewCopy';
 import { checkerColumns, confirmNeedsNote, type CheckerSide } from '@/features/learning/lessons/review/claimReviewPresentation';
@@ -54,8 +55,7 @@ export function ClaimActions({ item, sharing, suggested, busy, error, form, onFo
   const [after, setAfter] = useState(item.presentation.sentence);
   const [hint, setHint] = useState('');
   const [formError, setFormError] = useState('');
-  const [moreOpen, setMoreOpen] = useState(false);
-  useEffect(() => { setNote(''); setAfter(item.presentation.sentence); setHint(''); setFormError(''); setMoreOpen(false); }, [item.claimId, item.presentation.sentence]);
+  useEffect(() => { setNote(''); setAfter(item.presentation.sentence); setHint(''); setFormError(''); }, [item.claimId, item.presentation.sentence]);
 
   const available = new Set(item.availableActions);
   const supporting = item.support?.role === 'supports' ? item.support : null;
@@ -66,6 +66,7 @@ export function ClaimActions({ item, sharing, suggested, busy, error, form, onFo
   const variant = (action: FixAction) => (action === primary ? 'default' : 'outline');
 
   const run = async (request: ClaimActionRequestDto, kind: AnnouncedAction) => {
+    if (busy) return;
     setFormError('');
     if (await onAct(request, kind)) onFormChange(null);
   };
@@ -83,7 +84,7 @@ export function ClaimActions({ item, sharing, suggested, busy, error, form, onFo
     if (!hint.trim()) { setFormError('Write what to search for.'); return; }
     void run({ action: 'research_with_hint', hint: hint.trim() }, 'research_with_hint');
   };
-  const toggle = (next: ActionForm) => { setFormError(''); setMoreOpen(false); onFormChange(form === next ? null : next); };
+  const toggle = (next: ActionForm) => { setFormError(''); onFormChange(form === next ? null : next); };
 
   return (
     <div className="space-y-3">
@@ -100,19 +101,11 @@ export function ClaimActions({ item, sharing, suggested, busy, error, form, onFo
         {available.has('attach_evidence') && <Button type="button" size="lg" variant={variant('add_source')} disabled={busy} onClick={onAddSource} aria-keyshortcuts="S">
           {closest ? 'Add another source' : 'Add a source'}
         </Button>}
-        <div className="relative">
-          <Button type="button" size="lg" variant="ghost" aria-haspopup="menu" aria-expanded={moreOpen} aria-controls={`${id}-more`} onClick={() => setMoreOpen((open) => !open)}>
-            More <ChevronDown aria-hidden="true" />
-          </Button>
-          {moreOpen && <div id={`${id}-more`} role="menu" aria-label="More actions" className="absolute left-0 top-full z-20 mt-1 w-56 rounded-xl border border-border bg-surface p-1.5 shadow-sheet">
-            {available.has('research_with_hint') && <button type="button" role="menuitem" onClick={() => toggle('hint')}
-              className="flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm text-text-primary hover:bg-bg">Search with a hint</button>}
-            {confirmed && available.has('unconfirm') && <button type="button" role="menuitem" disabled={busy} onClick={() => { setMoreOpen(false); void run({ action: 'unconfirm' }, 'unconfirm'); }}
-              className="flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm text-text-primary hover:bg-bg disabled:opacity-50">Withdraw acceptance</button>}
-            <button type="button" role="menuitem" onClick={() => toggle('history')}
-              className="flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm text-text-primary hover:bg-bg">History ({item.history.length})</button>
-          </div>}
-        </div>
+        <Menu key={item.claimId} label="More actions" trigger={<Button type="button" size="lg" variant="ghost">More <ChevronDown aria-hidden="true" /></Button>}>
+          {available.has('research_with_hint') && <MenuItem onSelect={() => toggle('hint')}>Search with a hint</MenuItem>}
+          {confirmed && available.has('unconfirm') && <MenuItem disabled={busy} onSelect={() => void run({ action: 'unconfirm' }, 'unconfirm')}>Withdraw acceptance</MenuItem>}
+          <MenuItem onSelect={() => toggle('history')}>History ({item.history.length})</MenuItem>
+        </Menu>
         {busy && <span role="status" className="inline-flex items-center gap-1 self-center text-xs text-text-muted"><LoaderCircle size={13} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />Saving…</span>}
       </div>
 

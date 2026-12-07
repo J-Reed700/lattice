@@ -29,6 +29,22 @@ pub(super) fn load_program(pack: &DecodedLearningPack) -> Result<LearningProgram
     )
 }
 
+/// The program as its entry holds it. Its lessons carry neither the sections
+/// that can take a deep dive, which is a rule of the course as it stands, nor
+/// the deep dives, which are an entry of their own.
+fn curriculum(program: &LearningProgramDto) -> LearningProgramDto {
+    let mut program = program.clone();
+    for lesson in program
+        .modules
+        .iter_mut()
+        .flat_map(|module| &mut module.lessons)
+    {
+        lesson.deepenable.clear();
+        lesson.deep_dives.clear();
+    }
+    program
+}
+
 /// The curriculum: modules and lessons, written with the program row. Their owner queries also select the local title.
 pub(super) struct ProgramRows;
 pub(super) const PROGRAM: ProgramRows = ProgramRows;
@@ -46,7 +62,7 @@ impl SectionRows for ProgramRows {
         Ok(vec![entry(
             PROGRAM_ENTRY,
             LearningPackEntryKind::Program,
-            scope.program,
+            &curriculum(scope.program),
         )?])
     }
     fn claims(

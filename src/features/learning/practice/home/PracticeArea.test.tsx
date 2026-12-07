@@ -1,10 +1,15 @@
-import { render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render as renderInDom, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
+import { learningExerciseSessionsKey, learningPracticeDueKey } from '@/features/learning/api/learningQueryKeys';
 import type * as Wire from '@/lib/bindings';
 
 import { PracticeArea } from './PracticeArea';
+import { practiceHomeApi } from './practiceHomeApi';
 import { usePracticeView } from './usePracticeView';
 
 import type { HistoryTarget } from './historyItems';
@@ -14,6 +19,7 @@ vi.mock('./PracticeHome', () => ({
     <div>
       <button type="button" onClick={() => onOpenTarget({ kind: 'attempt', sessionId: 'sess-9', lessonId: 'lesson-2', mode: 'practice' })}>open attempt</button>
       <button type="button" onClick={() => onOpenTarget({ kind: 'drill', attemptId: 'att-3' })}>open drill</button>
+      <button type="button" onClick={() => onOpenTarget({ kind: 'coding-activity', activityId: 'act-4' })}>start coding</button>
       <button type="button" onClick={onOpenWorkbench}>open workbench</button>
     </div>
   ),
@@ -45,6 +51,12 @@ const program = {
   modules: [{ id: 'm', lessons: [lesson('lesson-1'), lesson('lesson-2')] }],
 } as unknown as Wire.LearningProgramDto;
 
+let client = new QueryClient();
+function render(ui: ReactElement) {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return renderInDom(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
 function Harness() {
   const view = usePracticeView();
   return <PracticeArea program={program} currentLesson={lesson('lesson-1')} currentModule={undefined} view={view} />;
@@ -58,6 +70,19 @@ describe('PracticeArea', () => {
     render(<Harness />);
     await user.click(screen.getByRole('button', { name: 'open attempt' }));
     expect(screen.getByText('Written lesson-2 sess-9')).toBeVisible();
+  });
+
+  it('starts a coding session from its activity, opens it and reads the course\'s sessions and what is due again', async () => {
+    vi.mocked(practiceHomeApi.startPracticeSession).mockResolvedValue('sess-new');
+    const user = userEvent.setup();
+    render(<Harness />);
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    await user.click(screen.getByRole('button', { name: 'start coding' }));
+    expect(practiceHomeApi.startPracticeSession).toHaveBeenCalledWith('course-1', 'act-4');
+    await waitFor(() => expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
+      learningExerciseSessionsKey('course-1'),
+      learningPracticeDueKey('course-1'),
+    ]));
   });
 
   it('reopens a drill on its own attempt', async () => {

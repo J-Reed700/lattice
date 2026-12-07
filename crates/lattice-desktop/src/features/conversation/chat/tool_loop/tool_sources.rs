@@ -16,8 +16,10 @@ use lattice_core::application::contracts::tools::{
 use lattice_core::application::contracts::web::{
     FetchUrlContentOutput, WebSearchOutput, WebSearchResult,
 };
-use lattice_core::application::ports::turn_source::SourcePassages;
-use lattice_core::application::services::tool_handles::{Resume, ToolHandles, READ_MORE};
+use lattice_core::application::services::tool_handles::{
+    Resume, SourceBody, SourceResult, ToolHandles, READ_MORE,
+};
+use lattice_core::shared::error::Result;
 use lattice_core::shared::text::build_excerpt;
 
 /// Preview length for a page the model fetched itself, matching the preview a
@@ -34,9 +36,9 @@ pub(super) fn citable_passages(
     shown: &str,
     allowance: usize,
     handles: &ToolHandles,
-) -> (Rendered, usize) {
+) -> Result<(Rendered, usize)> {
     if citable.is_empty() {
-        return (Rendered::default(), allowance);
+        return Ok((Rendered::default(), allowance));
     }
     let unshown = citable
         .iter()
@@ -83,7 +85,7 @@ pub(super) fn citable_passages(
             let part = part.first().copied().unwrap_or_default();
             let at = part.chars().count();
             text.push_str(part);
-            let name = handles.more(read_on(source, at)).unwrap_or_default();
+            let name = handles.more(read_on(source, at))?;
             text.push_str(&continues_note(at, total, &name));
         }
         passages.push(Passage {
@@ -98,7 +100,7 @@ pub(super) fn citable_passages(
         passages,
         legend,
     };
-    (rendered, allowance.saturating_sub(used))
+    Ok((rendered, allowance.saturating_sub(used)))
 }
 
 /// A bracketed name as long as the longest one the note may carry, for sizing the note before its name exists.
@@ -133,15 +135,15 @@ pub(super) fn render_with_citations(
     citable: &[(u32, &SourceDto)],
     allowance: usize,
     handles: &ToolHandles,
-    render: impl Fn(usize) -> Rendered,
-) -> Rendered {
+    render: impl Fn(usize) -> Result<Rendered>,
+) -> Result<Rendered> {
     let mut room = allowance;
     loop {
-        let mut rendered = render(room);
-        let (citations, left) = citable_passages(citable, &rendered.text, allowance, handles);
+        let mut rendered = render(room)?;
+        let (citations, left) = citable_passages(citable, &rendered.text, allowance, handles)?;
         if room <= left || room == 0 {
             rendered.append(citations);
-            return rendered;
+            return Ok(rendered);
         }
         room = left;
     }
@@ -215,31 +217,17 @@ fn picture_sources(output: &FindImageOutput) -> Vec<SourceDto> {
     sources
 }
 
-/// The sources a call adds to the turn. A turn source's tool adds the passages
-/// it returned; one of plain text, as all of a folder's are, adds none.
-pub(super) fn result_sources(
-    tool_name: &str,
-    result: &FunctionResult,
-    from_turn_source: bool,
-    highlight_terms: &[String],
-    tool_output_settings: &ToolOutputSettingsDto,
-) -> Vec<SourceDto> {
-    if !from_turn_source {
-        return collect_tool_sources(tool_name, result, highlight_terms, tool_output_settings);
+/// The sources a turn source's result adds to the turn: the passages it
+/// returned. Text, as all of a folder's results are, adds none.
+pub(super) fn passage_sources(read: &SourceResult) -> Vec<SourceDto> {
+    match &read.body {
+        SourceBody::Passages(found) => found
+            .passages
+            .iter()
+            .map(|passage| passage.source.clone())
+            .collect(),
+        SourceBody::Text(_) => Vec::new(),
     }
-    result
-        .data
-        .clone()
-        .filter(|_| result.success)
-        .and_then(|data| serde_json::from_value::<SourcePassages>(data).ok())
-        .map(|output| {
-            output
-                .passages
-                .into_iter()
-                .map(|passage| passage.source)
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 pub(super) fn collect_tool_sources(
@@ -400,6 +388,10 @@ pub(super) fn collect_tool_sources(
 #[cfg(test)]
 mod citable_tests {
     use super::*;
+    use lattice_core::application::services::model_contract::kept::TurnNames;
+    use lattice_core::application::services::model_contract::test_support::ClashingWith;
+    use lattice_core::application::services::tool_handles::More;
+    use std::sync::Arc;
 
     fn source(content: &str) -> SourceDto {
         SourceDto {
@@ -427,6 +419,20 @@ mod citable_tests {
         }
     }
 
+    /// A passage cut short names the point to read on from, and a point the
+    /// turn cannot name fails the lines rather than leaving the name out.
+    #[test]
+    fn a_cut_passage_whose_point_cannot_be_named_fails_the_citation_lines() {
+        let names = Arc::new(TurnNames::unstored());
+        names.name(ClashingWith::<More>::new()).unwrap();
+        let handles = ToolHandles::in_turn(names, &[]);
+        let cut = source(&"word ".repeat(400));
+
+        let error = citable_passages(&[(1, &cut)], "something else", 600, &handles).unwrap_err();
+
+        assert!(error.to_string().contains("handle prefix 'm'"), "{error}");
+    }
+
     /// Citation lines come out of the result's allowance, and text the result
     /// already shows is not repeated.
     #[test]
@@ -437,8 +443,9 @@ mod citable_tests {
             &[(1, &shown)],
             &format!("Page A\n{page}"),
             10_000,
-            &ToolHandles::new(),
-        );
+            &ToolHandles::unstored(),
+        )
+        .unwrap();
         assert!(text
             .text
             .contains("Citable passage [s1] — Page A (https://example.com/a)"));
@@ -446,8 +453,13 @@ mod citable_tests {
         assert_eq!(left, 10_000 - text.text.chars().count());
 
         let unshown = source(&page);
-        let (rendered, left) =
-            citable_passages(&[(1, &unshown)], "something else", 600, &ToolHandles::new());
+        let (rendered, left) = citable_passages(
+            &[(1, &unshown)],
+            "something else",
+            600,
+            &ToolHandles::unstored(),
+        )
+        .unwrap();
         let text = rendered.text;
         assert!(text.contains("Citable passage [s1] — Page A\n"));
         assert!(
@@ -503,10 +515,11 @@ mod citable_tests {
     /// and that point is where its shown text ends.
     #[test]
     fn a_cut_passage_names_the_point_to_read_on_from() {
-        let handles = ToolHandles::new();
+        let handles = ToolHandles::unstored();
         let page = "word ".repeat(400);
         let cut = source(&page);
-        let (rendered, _) = citable_passages(&[(1, &cut)], "something else", 600, &handles);
+        let (rendered, _) =
+            citable_passages(&[(1, &cut)], "something else", 600, &handles).unwrap();
         let text = rendered.text;
         let shown = text
             .split("Citable passage [s1] — Page A\n")
@@ -548,7 +561,11 @@ mod citable_tests {
             "the whole allowance shows it"
         );
 
-        let text = render_with_citations(&[(1, &cited)], 150, &ToolHandles::new(), render).text;
+        let text = render_with_citations(&[(1, &cited)], 150, &ToolHandles::unstored(), |room| {
+            Ok(render(room))
+        })
+        .unwrap()
+        .text;
         assert!(text.chars().count() <= 150, "{}", text.chars().count());
         assert!(!text.contains("its text is in this result above"), "{text}");
         assert!(text.contains("Citable passage [s1] — Page A\n"), "{text}");
@@ -566,10 +583,11 @@ mod citable_tests {
     /// heading line on its own.
     #[test]
     fn a_passage_s_range_is_its_text_and_the_note_that_ends_it() {
-        let handles = ToolHandles::new();
+        let handles = ToolHandles::unstored();
         let page = "word ".repeat(400);
         let cut = source(&page);
-        let (rendered, _) = citable_passages(&[(1, &cut)], "something else", 600, &handles);
+        let (rendered, _) =
+            citable_passages(&[(1, &cut)], "something else", 600, &handles).unwrap();
         let passage = &rendered.passages[0];
         assert_eq!(passage.heading, "Citable passage [s1] — Page A");
         assert_eq!(
@@ -591,8 +609,9 @@ mod citable_tests {
             &[(1, &shown)],
             &format!("Page A\n{page}"),
             10_000,
-            &ToolHandles::new(),
-        );
+            &ToolHandles::unstored(),
+        )
+        .unwrap();
         assert!(rendered.passages.is_empty());
         let legend = &rendered.legend[0];
         assert_eq!(
@@ -622,9 +641,10 @@ mod citable_tests {
         let rendered = render_with_citations(
             &[(1, &first), (2, &second)],
             1_000,
-            &ToolHandles::new(),
-            render,
-        );
+            &ToolHandles::unstored(),
+            |room| Ok(render(room)),
+        )
+        .unwrap();
         assert_eq!(rendered.passages.len(), 3);
         assert_eq!(body_of(&rendered, 0), "x".repeat(20));
         assert!(body_of(&rendered, 1).starts_with("The station"));
@@ -747,13 +767,13 @@ mod citable_tests {
         use lattice_core::application::services::model_contract::kept::TurnNames;
         let names = TurnNames::unstored();
         let mut sources = collected("semantic_search", &library_search(&["known"]));
-        name_sources(&names, &mut sources);
+        name_sources(&names, &mut sources).unwrap();
         let known = sources[0].citation_id.unwrap();
 
         let found = collected("semantic_search", &library_search(&["known", "new"]));
         merge_tool_sources(&mut sources, found);
         let mut sources = deduplicate_sources(sources);
-        name_sources(&names, &mut sources);
+        name_sources(&names, &mut sources).unwrap();
 
         let numbers = citation_ids_by_chunk(&sources);
         assert_eq!(sources.len(), 2);

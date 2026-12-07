@@ -667,7 +667,7 @@ pub(super) fn infer_category(path: &str) -> String {
 }
 
 pub(in crate::features::conversation::chat) use self::tool_format::{
-    document_page_room, fetched_page_text_room,
+    document_page_room, fetched_page_text_room, render_source_result,
 };
 
 pub(super) fn format_tool_result(
@@ -676,17 +676,15 @@ pub(super) fn format_tool_result(
     settings: &ToolOutputSettingsDto,
     allowance: usize,
     page_offset: usize,
-    source_text: bool,
     citations: &std::collections::HashMap<String, u32>,
     call: &lattice_core::application::services::tool_handles::CallView<'_>,
-) -> Rendered {
+) -> Result<Rendered> {
     format_tool_result_impl(
         tool_name,
         result,
         settings,
         allowance,
         page_offset,
-        source_text,
         citations,
         call,
     )

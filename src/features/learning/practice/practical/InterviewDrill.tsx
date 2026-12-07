@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Layers, LoaderCircle } from "lucide-react";
 
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { practiceHomeApi } from "@/features/learning/practice/home/practiceHomeApi";
+import { practiceProfileQuery } from "@/features/learning/practice/home/practiceProfileQuery";
 import { FlashcardSession } from "@/features/learning/recall/flashcards/FlashcardSession";
 import { useCreateInterviewDeck } from "@/features/learning/recall/flashcards/useFlashcards";
 import type { LearningPracticalActivityDto, StudyDeckDto } from "@/lib/bindings";
@@ -23,7 +23,7 @@ function toLocalInput(ms: number) {
 export function InterviewDrill({ programId, activity }: { programId: string; activity: LearningPracticalActivityDto }) {
   const [deck, setDeck] = useState<StudyDeckDto | null>(null);
   const create = useCreateInterviewDeck();
-  const profile = useQuery({ queryKey: ["learning-practice-profile", programId], queryFn: () => practiceHomeApi.getProfile(programId), retry: false });
+  const profile = useQuery(practiceProfileQuery(programId));
   const [when, setWhen] = useState("");
   const profileDate = profile.data?.interviewAt ?? null;
   useEffect(() => {

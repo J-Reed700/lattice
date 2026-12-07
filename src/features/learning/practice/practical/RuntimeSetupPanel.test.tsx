@@ -5,6 +5,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { learningPracticalWorkspaceKey } from "@/features/learning/api/learningQueryKeys";
 import { RuntimeSetupPanel } from "@/features/learning/practice/practical/RuntimeSetupPanel";
 import type {
   LearningPracticalWorkspaceDto,
@@ -193,6 +194,38 @@ describe("Learning Studio runtime setup", () => {
     expect(mocks.prepare.mock.calls[1][0]).toEqual(originalRequest);
   });
 
+  it("sets an environment up again as a new request once a retried setup has succeeded", async () => {
+    const user = userEvent.setup();
+    mocks.prepare
+      .mockResolvedValueOnce(fail("Image could not be prepared."))
+      .mockResolvedValueOnce(ok(workspace({ runtimeProfiles: [profile] })))
+      .mockResolvedValueOnce(ok(workspace({ runtimeProfiles: [profile] })));
+    // The workspace this panel is given never lists the profile, so its button stays.
+    renderSetup();
+    await user.click(
+      screen.getByRole("button", { name: /Execution environments/ }),
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Set up C#" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Image could not be prepared.",
+    );
+    await user.click(screen.getByRole("button", { name: "Retry setup" }));
+    await waitFor(() => expect(mocks.prepare).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Set up C#" }));
+    await waitFor(() => expect(mocks.prepare).toHaveBeenCalledTimes(3));
+    const [first, retried, later] = mocks.prepare.mock.calls.map(
+      ([request]) => request,
+    );
+    expect(retried).toEqual(first);
+    expect(later.operationId).not.toBe(first.operationId);
+    expect(later.profileId).not.toBe(first.profileId);
+  });
+
   it("explains that Docker must be started and links to setup instructions when no engine is available", async () => {
     const user = userEvent.setup();
     renderSetup(
@@ -270,5 +303,52 @@ describe("Learning Studio runtime setup", () => {
     await user.click(screen.getByRole("button", { name: /Execution environments/ }));
     expect(await screen.findByText("Environment ready", { exact: true })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Set up C#" })).not.toBeInTheDocument();
+  });
+
+  it("keys cache updates and invalidations by the mutation request programId when programId changes mid-flight", async () => {
+    const user = userEvent.setup();
+    let resolvePrepare!: (value: ReturnType<typeof ok<LearningPracticalWorkspaceDto>>) => void;
+    let resolveRefresh!: (value: ReturnType<typeof ok<LearningPracticalWorkspaceDto>>) => void;
+    mocks.prepare.mockImplementationOnce(() => new Promise((resolve) => { resolvePrepare = resolve; }));
+    mocks.workspace.mockImplementationOnce(() => new Promise((resolve) => { resolveRefresh = resolve; }));
+
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, gcTime: Infinity },
+        mutations: { retry: false },
+      },
+    });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const onWorkspace = vi.fn();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+
+    const view = render(
+      <RuntimeSetupPanel programId="program-1" workspace={workspace()} onWorkspace={onWorkspace} />,
+      { wrapper },
+    );
+
+    await user.click(screen.getByRole("button", { name: /Execution environments/ }));
+    await user.click(await screen.findByRole("button", { name: "Set up C#" }));
+    await user.click(screen.getByRole("button", { name: "Refresh availability" }));
+
+    view.rerender(
+      <RuntimeSetupPanel programId="program-2" workspace={workspace({ programId: "program-2" })} onWorkspace={onWorkspace} />,
+    );
+
+    const preparedWorkspace = workspace({ programId: "program-1", runtimeProfiles: [profile] });
+    const refreshedWorkspace = workspace({ programId: "program-1", runtimeCapabilities: [] });
+    resolvePrepare(ok(preparedWorkspace));
+    resolveRefresh(ok(refreshedWorkspace));
+
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: learningPracticalWorkspaceKey("program-1"),
+      }),
+    );
+    expect(client.getQueryData(learningPracticalWorkspaceKey("program-1"))).toEqual(refreshedWorkspace);
+    expect(client.getQueryData(learningPracticalWorkspaceKey("program-2"))).toBeUndefined();
+    expect(onWorkspace).not.toHaveBeenCalled();
   });
 });

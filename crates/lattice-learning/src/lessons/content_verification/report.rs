@@ -148,6 +148,18 @@ fn users_finding(
 }
 
 impl LessonVerificationReport {
+    /// The report as it was saved. One that no longer reads, invalid or in a
+    /// format this build does not know, is unavailable, and the error says so
+    /// without quoting it: its findings hold the answer key.
+    pub(crate) fn from_saved(raw: &str) -> Result<Self> {
+        serde_json::from_str(raw).map_err(|_| {
+            AppError::InvalidState(
+                "A lesson's saved verification report is unavailable: it is invalid or uses an unsupported format."
+                    .into(),
+            )
+        })
+    }
+
     pub(crate) fn content_sha256(&self) -> &str {
         &self.content_sha256
     }

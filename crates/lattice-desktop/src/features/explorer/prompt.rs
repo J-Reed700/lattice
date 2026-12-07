@@ -23,7 +23,8 @@ use lattice_core::application::ports::turn_source::{TurnSourcePolicy, TurnSource
 use lattice_core::application::ports::ToolDefinition;
 use lattice_core::application::services::model_contract::kept::TurnNames;
 use lattice_core::application::services::model_contract::reply::{Markers, Place};
-use lattice_core::application::services::tool_handles::FolderFile;
+use lattice_core::application::services::tool_handles::{FolderFile, SourceResult};
+use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
 use std::sync::Arc;
 use tracing::warn;
@@ -89,7 +90,8 @@ impl std::fmt::Debug for ExplorerTurn {
 impl ExplorerTurn {
     /// `None` for an ordinary chat. A folder that has gone missing since it was
     /// chosen also gives `None`: the turn then runs as a plain chat rather than
-    /// failing, and the viewer is where the user finds out.
+    /// failing, and the viewer is where the user finds out. A conversation whose
+    /// folder cannot be read from the database is an error.
     /// `folders` is the app's folder index; the turn searches the folder's
     /// index when it is the open one.
     pub async fn resolve(
@@ -98,14 +100,9 @@ impl ExplorerTurn {
         conversation_id: &str,
         focus: Option<&ExplorerFocusDto>,
         names: Arc<TurnNames>,
-    ) -> Option<Self> {
-        let root = match repository::conversation_root(database, conversation_id).await {
-            Ok(Some(root)) => root,
-            Ok(None) => return None,
-            Err(error) => {
-                warn!(%error, conversation_id, "Could not read the conversation's Explorer folder");
-                return None;
-            }
+    ) -> Result<Option<Self>> {
+        let Some(root) = repository::conversation_root(database, conversation_id).await? else {
+            return Ok(None);
         };
         match Scope::open(&root) {
             Ok(scope) => {
@@ -113,16 +110,16 @@ impl ExplorerTurn {
                     Some(folders) => folders.search_for(scope.root()).await,
                     None => None,
                 };
-                Some(Self {
+                Ok(Some(Self {
                     scope,
                     focus: focus.cloned(),
                     index,
                     names,
-                })
+                }))
             }
             Err(error) => {
                 warn!(%error, root, "Explorer folder is unavailable; the turn runs without it");
-                None
+                Ok(None)
             }
         }
     }
@@ -176,13 +173,14 @@ impl ExplorerTurn {
     /// The prompt block, at most about `max_chars` long, with the passages
     /// the folder index finds for `question` (`None` on a closed-book turn,
     /// which searches nothing). Reads the disk, so the rendering runs on the
-    /// blocking pool.
+    /// blocking pool. Fails when the block cannot be written or its names
+    /// cannot be kept.
     pub async fn context_block(
         &self,
         max_chars: usize,
         tools_offered: bool,
         question: Option<&str>,
-    ) -> String {
+    ) -> Result<String> {
         let passages = match question {
             // Passages take at most half the block (see `render_context`).
             Some(question) => self.first_step_passages(question, max_chars / 2).await,
@@ -206,16 +204,12 @@ impl ExplorerTurn {
                 )
             }
         })
-        .await;
-        names.keep().await;
-        match block {
-            Ok(Ok(block)) => block,
-            Ok(Err(error)) => {
-                warn!(%error, "The folder block could not be written");
-                String::new()
-            }
-            Err(_) => String::new(),
-        }
+        .await
+        .map_err(|error| {
+            AppError::InternalError(format!("The folder block could not be written: {error}"))
+        })??;
+        names.keep().await?;
+        Ok(block)
     }
 
     /// Runs one folder tool call: `search_folder` against the index, the
@@ -231,7 +225,9 @@ impl ExplorerTurn {
         } else if let Some(index) = &self.index {
             Ok(
                 match folder_index_tool::run(index, &names, &call.arguments, max_chars).await {
-                    Ok(text) => FunctionResult::success(serde_json::Value::String(text)),
+                    Ok(text) => {
+                        FunctionResult::success(SourceResult::text(text, None).into_data()?)
+                    }
                     Err(error) => FunctionResult::error("explorer_error", tools::describe(&error)),
                 },
             )
@@ -241,7 +237,7 @@ impl ExplorerTurn {
                 "The folder has no index to search. Use search_files instead.",
             ))
         };
-        names.keep().await;
+        names.keep().await?;
         result
     }
 }
@@ -273,7 +269,7 @@ impl TurnSourcePort for ExplorerTurn {
         max_chars: usize,
         tools_offered: bool,
         question: Option<&str>,
-    ) -> String {
+    ) -> Result<String> {
         ExplorerTurn::context_block(self, max_chars, tools_offered, question).await
     }
 
@@ -281,7 +277,7 @@ impl TurnSourcePort for ExplorerTurn {
         markers.of_lines::<FolderFile>(Place::Inline)
     }
 
-    fn old_references(&self, reply: String) -> String {
+    fn old_references(&self, reply: String) -> lattice_core::shared::Result<String> {
         rewrite_old_references(&reply, &self.file_names())
     }
 

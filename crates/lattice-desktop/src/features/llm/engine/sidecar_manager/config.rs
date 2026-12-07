@@ -4,6 +4,7 @@ use lattice_core::domain::models::fit::{
     footprint, AcceleratorKind, Footprint, ServerBuffers, CHAT_CTX_CHECKPOINTS, FIT_TARGET_BYTES,
     MICRO_BATCH_TOKENS,
 };
+use lattice_core::shared::text::group_digits;
 
 /// A bundled llama-server build.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -403,7 +404,7 @@ impl MemoryHint {
         let fit = match self.fits_window {
             Some(0) => " Not even its weights fit.".to_owned(),
             Some(window) if window < needed.window => {
-                format!(" About {} tokens fit.", tokens(window))
+                format!(" About {} tokens fit.", group_digits(window.into()))
             }
             _ => String::new(),
         };
@@ -411,7 +412,7 @@ impl MemoryHint {
             "At {window} tokens this model needs about {total} ({weights} weights + {cache} \
              context{state}{checkpoints} + {compute} compute); {room}{held}.{fit} Lower its context length \
              in Settings → Downloaded.",
-            window = tokens(needed.window),
+            window = group_digits(needed.window.into()),
             total = gigabytes(needed.total()),
             weights = gigabytes(needed.weights),
             cache = gigabytes(needed.cache),
@@ -467,19 +468,6 @@ pub(super) fn hint_for(
 /// Bytes in gigabytes to one decimal.
 fn gigabytes(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / BYTES_PER_GIB)
-}
-
-/// A token count with its thousands grouped: `60,416`.
-pub(super) fn tokens(count: u32) -> String {
-    let digits = count.to_string();
-    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, digit) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    grouped
 }
 
 impl SidecarConfig {

@@ -535,7 +535,7 @@ fn more_lessons_than_the_course_allows_a_module_is_refused_with_the_count() {
 }
 
 #[test]
-fn the_modules_rules_alone_refuse_what_decoding_an_outline_refuses_with_the_same_words() {
+fn the_modules_own_rules_alone_refuse_what_decoding_an_outline_refuses_with_the_same_words() {
     let mut broken = candidate();
     broken["modules"][1]["prerequisiteIndices"] = json!([1]);
     broken["modules"]
@@ -556,15 +556,98 @@ fn the_modules_rules_alone_refuse_what_decoding_an_outline_refuses_with_the_same
     )
     .unwrap_err();
     let module: GeneratedModule = serde_json::from_value(broken["modules"][1].clone()).unwrap();
-    let alone = generation::module_rules(
-        2,
-        &module,
-        Some(LearningCourseDepth::Course),
-        &mut generation::Titles::default(),
-    )
-    .unwrap_err();
+    let alone =
+        generation::module_checks(2, &module, &mut generation::Titles::default()).unwrap_err();
     assert_eq!(alone.to_string(), from_outline.to_string());
     assert!(refusal(&alone).contains("prerequisiteIndices"));
+}
+
+/// The saved candidate with module `index` holding `count` lessons.
+fn candidate_with_lessons(index: usize, count: usize) -> Value {
+    let mut saved = candidate();
+    let lessons: Vec<Value> = (1..=count)
+        .map(|at| {
+            let title = saved["modules"][index]["title"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            json!({
+                "title": format!("{title}: lesson {at}"),
+                "objective": format!("Chart tide {at} for {title}."),
+                "estimatedMinutes": 30,
+                "sourceIndex": null,
+                "quote": ""
+            })
+        })
+        .collect();
+    saved["modules"][index]["lessons"] = Value::Array(lessons);
+    saved
+}
+
+/// The question about module 2 of a course of depth `Course` whose saved module 2 holds `count` lessons.
+fn asked_with_saved_lessons(count: usize) -> Asked {
+    Asked::of(
+        &request(LearningCourseDepth::Course),
+        &candidate_with_lessons(1, count),
+        1,
+        &[],
+        vec![json!({"sourceIndex":0,"title":"Tide notes","passages":[GATE]})],
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_saved_module_outside_the_courses_lesson_range_is_repaired_by_a_rewrite_that_adds_no_lessons() {
+    // The course asks for 3 to 5 lessons in a module; a draft saved with more or
+    // fewer must still be repairable, or its findings could never be closed.
+    for saved in [7, 1] {
+        let asked = asked_with_saved_lessons(saved);
+        let names = names(&asked);
+        let reworded = replacing(
+            &names,
+            Place::Summary,
+            "Read the kiln tables before each firing.",
+        );
+        let result = applied(&asked, &reworded)
+            .unwrap_or_else(|Refusal(text)| panic!("{saved} lessons: {text}"));
+        assert_eq!(result.module.lessons.len(), saved);
+    }
+}
+
+#[test]
+fn a_rewrite_that_adds_lessons_is_held_to_the_courses_lesson_range_whatever_the_module_was_saved_with(
+) {
+    // Saved with 7: one more is 8, past 5. Saved with 1: one more is 2, short of 3.
+    for (saved, expected) in [(7, 8), (1, 2)] {
+        let asked = asked_with_saved_lessons(saved);
+        let names = names(&asked);
+        let mut revision = nothing();
+        revision.new_lessons = vec![new_lesson(Some(names.lesson(0)), "Fire a test tile")];
+        assert_eq!(
+            refusal_of(&asked, &revision),
+            format!("Module 2 needs 3 to 5 lessons; it has {expected}."),
+            "saved with {saved}"
+        );
+    }
+}
+
+#[test]
+fn a_rewrite_that_adds_lessons_and_lands_inside_the_courses_lesson_range_is_accepted() {
+    let asked = asked_with_saved_lessons(3);
+    let names = names(&asked);
+    let mut revision = nothing();
+    revision.new_lessons = vec![new_lesson(Some(names.lesson(0)), "Fire a test tile")];
+    let result = applied(&asked, &revision).unwrap();
+    assert_eq!(result.module.lessons.len(), 4);
+}
+
+#[test]
+fn a_repair_needs_a_window_for_the_answer_one_module_rewrite_asks_for() {
+    let (says, _) = the_request(&asked(1));
+    assert_eq!(
+        crate::model_requirements::outline_repair().min_context_tokens,
+        Some(says.output_tokens * 2)
+    );
 }
 
 fn the_request(asked: &Asked) -> (Says, Value) {
@@ -613,7 +696,7 @@ fn the_request_shows_the_module_as_rows_with_names_and_nothing_internal() {
     ];
     let (says, task) = the_request(&asked_with(1, &findings));
     assert_eq!(says.instructions, REPAIR_SYSTEM);
-    assert_eq!(says.output_tokens, 6000);
+    assert_eq!(says.output_tokens, FINDINGS_ANSWER_TOKENS);
     let keys: Vec<&str> = task
         .as_object()
         .unwrap()
@@ -626,6 +709,7 @@ fn the_request_shows_the_module_as_rows_with_names_and_nothing_internal() {
             "goal",
             "priorKnowledge",
             "minutesPerSession",
+            "courseDepth",
             "moduleNumber",
             "mostLessons",
             "module",
@@ -686,6 +770,24 @@ fn the_request_shows_the_module_as_rows_with_names_and_nothing_internal() {
         "\"quote\":\"\"",
     ] {
         assert!(!shown.contains(unseen), "{unseen}");
+    }
+}
+
+#[test]
+fn the_rewrite_is_told_the_courses_depth_in_words_as_its_review_is() {
+    use crate::planning::course_depth::tests::{assert_told_as_guidance, every_depth};
+    for depth in every_depth() {
+        let mut asking = request(LearningCourseDepth::Course);
+        asking.course_depth = depth;
+        let asked = Asked::of(
+            &asking,
+            &candidate(),
+            1,
+            &[],
+            vec![json!({"sourceIndex":0,"title":"Tide notes","passages":[GATE]})],
+        )
+        .unwrap();
+        assert_told_as_guidance(&the_request(&asked).1["courseDepth"], depth);
     }
 }
 
@@ -787,7 +889,6 @@ fn the_request_shows_what_the_model_is_told_and_nothing_internal() {
         minutes_per_session: Told(30),
         index: Internal::of(1),
         depth: Internal::of(Some(LearningCourseDepth::Course)),
-        most_lessons: Told(5),
         module,
         sequence,
         findings: vec![Finding::new(

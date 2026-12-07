@@ -114,19 +114,35 @@ describe('learningApi', () => {
     expect(onProgress).toHaveBeenCalledWith({ stage: 'saving' });
   });
 
-  it('returns tangents directly and throws the backend message on failure', async () => {
+  it('answers a tangent request as an ok or error result, like every other command', async () => {
     ipc.invoke.mockResolvedValueOnce({ id: 'tangent-1' });
-    await expect(learningApi.createLearningTangent({ programId: 'course-1' } as never)).resolves.toEqual({ id: 'tangent-1' });
+    await expect(learningApi.createLearningTangent({ programId: 'course-1' } as never)).resolves.toEqual({ ok: true, data: { id: 'tangent-1' } });
     expect(lastArgs()).toEqual({ request: { programId: 'course-1' } });
 
     ipc.invoke.mockRejectedValueOnce(new Error('tangent store unavailable'));
-    await expect(learningApi.listLearningTangents('course-1')).rejects.toThrow('tangent store unavailable');
+    const failed = await learningApi.listLearningTangents('course-1');
+    expect(failed.ok).toBe(false);
+    expect(failed.ok ? '' : failed.error).toContain('tangent store unavailable');
     expect(lastArgs()).toEqual({ request: { programId: 'course-1' } });
   });
 
   it('lists tangents across every course when no course is named', async () => {
     ipc.invoke.mockResolvedValueOnce([]);
-    await expect(learningApi.listLearningTangents()).resolves.toEqual([]);
+    await expect(learningApi.listLearningTangents()).resolves.toEqual({ ok: true, data: [] });
     expect(lastArgs()).toEqual({ request: { programId: null } });
+  });
+
+  it('makes a tutor chat in one call, answering the bound chat or why it was refused', async () => {
+    const request = { programId: 'course-1', lessonId: null, title: 'Reading the tides · Nov 3' };
+    const chat = { id: 'chat-1', title: request.title, programId: 'course-1', lessonId: null };
+    ipc.invoke.mockResolvedValueOnce(chat);
+    await expect(learningApi.createTutorChat(request)).resolves.toEqual({ ok: true, data: chat });
+    expect(sent().at(-1)?.route).toBe('plugin:learning|create_tutor_chat');
+    expect(lastArgs()).toEqual({ request });
+
+    ipc.invoke.mockRejectedValueOnce(new Error('Accept the course first'));
+    const refused = await learningApi.createTutorChat(request);
+    expect(refused.ok).toBe(false);
+    expect(refused.ok ? '' : refused.error).toContain('Accept the course first');
   });
 });

@@ -4,6 +4,7 @@ use super::super::repair_script::{
 };
 use super::*;
 use crate::lessons::text_edits::{OWN_FIGURES, OWN_SENTENCE};
+use crate::review_findings::{PlanCheck, Shortcoming};
 use futures::future::BoxFuture;
 use lattice_core::application::ports::llm_port::CompletionResponse;
 use lattice_core::application::services::model_contract::test_support::assert_round_trip;
@@ -465,17 +466,25 @@ async fn the_request_lists_one_row_for_each_finding_under_the_label_of_its_id() 
     assert_eq!(
         bare,
         [
-            json!({"part":"/blocks/0","also":null,"passage":"Passage one.","note":"Note 1.","lastAttempt":null}),
-            json!({"part":"/blocks/0","also":null,"passage":null,"note":"Note 1.","lastAttempt":null}),
-            json!({"part":"/questions/1","also":null,"passage":"Whole sentence.","note":"Note 4.","lastAttempt":null}),
-            json!({"part":"/blocks/1","also":"/blocks/3","passage":null,"note":"Note 3.","lastAttempt":null}),
-            json!({"part":null,"also":null,"passage":null,"note":"Note 0.","lastAttempt":null}),
+            json!({"part":"/blocks/0","also":null,"passage":"Passage one.","note":"Note 1.","addsMissingTeaching":false,"lastAttempt":null}),
+            json!({"part":"/blocks/0","also":null,"passage":null,"note":"Note 1.","addsMissingTeaching":false,"lastAttempt":null}),
+            json!({"part":"/questions/1","also":null,"passage":"Whole sentence.","note":"Note 4.","addsMissingTeaching":false,"lastAttempt":null}),
+            json!({"part":"/blocks/1","also":"/blocks/3","passage":null,"note":"Note 3.","addsMissingTeaching":false,"lastAttempt":null}),
+            json!({"part":null,"also":null,"passage":null,"note":"Note 0.","addsMissingTeaching":false,"lastAttempt":null}),
         ]
     );
     let keys: Vec<&String> = rows[0].as_object().unwrap().keys().collect();
     assert_eq!(
         keys,
-        ["finding", "part", "also", "passage", "note", "lastAttempt"]
+        [
+            "finding",
+            "part",
+            "also",
+            "passage",
+            "note",
+            adds_field!(),
+            "lastAttempt"
+        ]
     );
     Ok(())
 }
@@ -530,6 +539,55 @@ async fn the_task_marks_quotable_sentences_and_names_the_citation_a_quote_check_
         "Record the resulting state."
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn a_row_says_whether_correcting_its_finding_adds_teaching_the_lesson_lacks() -> Result<()> {
+    let part = FindingSite::Section(1);
+    let gap = ReviewFinding::reviewer_of(
+        1,
+        Shortcoming::Gap,
+        Some(FindingSite::Section(0)),
+        "Section 1 never says why the roux must cook before the milk goes in.",
+    );
+    let flaw = at(part, 2);
+    let missing = ReviewFinding::plan(
+        PlanCheck::Used,
+        "tides",
+        part,
+        "The lesson never uses tides.",
+    );
+    let contradicted = ReviewFinding::plan(
+        PlanCheck::Contradiction,
+        "tides",
+        part,
+        "It says the reverse.",
+    );
+    let model = scripted(|_, _| Vec::new());
+    let findings = [gap, flaw, missing, contradicted];
+    mended(&model, &findings, Keeps::Anything, &material()).await?;
+    let sent = model.sent();
+    let task = task(&sent[0]);
+    let rows = task["issuesToFix"].as_array().unwrap();
+    let adds: Vec<&Value> = rows.iter().map(|row| &row[adds_field!()]).collect();
+    assert_eq!(adds, [true, false, true, false]);
+    Ok(())
+}
+
+#[test]
+fn the_instructions_key_the_expansion_on_the_field_the_rows_carry() {
+    assert!(OPENING.contains(adds_field!()), "{OPENING}");
+    assert!(SMALLEST.contains(adds_field!()), "{SMALLEST}");
+    for cites in [false, true] {
+        let text = system(cites);
+        assert!(text.contains(SMALLEST), "{text}");
+        assert!(!text.contains("explanation_depth"), "{text}");
+    }
+}
+
+#[test]
+fn the_repair_is_told_what_depth_is_in_the_words_the_writer_is() {
+    assert!(SMALLEST.contains(depth_layers!()), "{SMALLEST}");
 }
 
 #[test]
@@ -900,4 +958,11 @@ async fn duplicate_subset_sentence_insert_across_findings_is_refused() -> Result
         "{final_body}"
     );
     Ok(())
+}
+
+#[test]
+fn the_repair_instructions_describe_depth_without_a_subject() {
+    for cites in [false, true] {
+        crate::tests::assert_subject_neutral(&system(cites));
+    }
 }

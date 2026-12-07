@@ -69,6 +69,28 @@ pub fn contains_word(haystack: &str, needle: &str, case: WordCase) -> bool {
     })
 }
 
+/// A count with its thousands grouped, as the UI shows it: `12,000`.
+pub fn group_digits(count: u64) -> String {
+    let digits = count.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
+/// `items` as a plain list: "a", "a and b", "a, b and c".
+pub fn join_plain(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
 /// Byte count in the decimal units the UI shows ("639 MB").
 pub fn human_bytes(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
@@ -373,6 +395,34 @@ pub fn split_into_parts(text: &str, max_chars: usize) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn digits_group_in_threes_from_the_right() {
+        for (count, grouped) in [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1,000"),
+            (12_000, "12,000"),
+            (1_048_576, "1,048,576"),
+            (u64::MAX, "18,446,744,073,709,551,615"),
+        ] {
+            assert_eq!(super::group_digits(count), grouped);
+        }
+    }
+
+    #[test]
+    fn a_list_reads_as_plain_words() {
+        let list = |items: &[&str]| {
+            super::join_plain(&items.iter().map(|i| (*i).to_owned()).collect::<Vec<_>>())
+        };
+        assert_eq!(list(&[]), "");
+        assert_eq!(list(&["30"]), "30");
+        assert_eq!(list(&["30", "seconds"]), "30 and seconds");
+        assert_eq!(
+            list(&["30", "seconds", "retry once"]),
+            "30, seconds and retry once"
+        );
+    }
+
     #[test]
     fn parts_are_bounded_lossless_and_break_between_words() {
         let text: String = (0..500).map(|index| format!("word{index} ")).collect();

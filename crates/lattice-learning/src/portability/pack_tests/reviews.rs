@@ -4,18 +4,27 @@
 use super::{
     id, move_request, packs, preview_request, r#move::import, r#move::preview_for, repack,
 };
+use crate::lessons::claim_reviews::repository::{append_for_test_in, load_in};
+use crate::tutor::{prompt::TUTOR_TEMPLATE, CourseTurn};
 use crate::{
     pack::decode_learning_pack,
     portability_dto::{LearningPackConflictPolicy, LearningPackStaysBehindKind},
     repository::LearningRepository,
     tests::{pool, ready_program},
 };
+use lattice_core::application::ports::turn_source::TurnSourcePort;
+use lattice_core::application::services::model_contract::kept::TurnNames;
+use lattice_core::domain::learning::claim_review::{
+    Actor, ClaimEvent, ClaimId, ClaimLocation, ClaimState, EventProvenance, UnitKind, UserAction,
+};
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::Database;
 use sqlx::SqlitePool;
+use std::sync::Arc;
 
-/// A lesson's review, its job and one claim with two events, an audit and
-/// the example it labelled. Returns the job and claim IDs.
+/// A lesson's review, its job and one claim with its history, which the
+/// machine extracted and the learner removed with a note, an audit and the
+/// example it labelled. Returns the job and claim IDs.
 async fn reviewed_lesson(
     pool: &SqlitePool,
     program_id: &str,
@@ -49,26 +58,43 @@ async fn reviewed_lesson(
         .bind(review_state)
         .execute(pool)
         .await?;
-    sqlx::query("INSERT INTO learning_lesson_claims(claim_id,lesson_id,unit_index,unit_kind,field,quote,statement,state_json,evidence_json,updated_at) VALUES(?,?,0,'block','body','Water boils at 100 C.','Water boils at 100 C at sea level.',?,'[]',2)")
-        .bind(&claim_id)
-        .bind(lesson_id)
-        .bind(serde_json::json!({ "confirmed": { "claimId": claim_id } }).to_string())
-        .execute(pool)
-        .await?;
-    for (ordinal, actor, note) in [
-        (0, "machine", "queued"),
-        (1, "user", "I checked this one myself"),
+    let quote = "Water boils at 100 C.";
+    let mut tx = Database::new(pool.clone()).begin_write().await?;
+    for (at, actor, event) in [
+        (
+            1,
+            Actor::Machine,
+            ClaimEvent::Extracted {
+                location: ClaimLocation::locate(0, UnitKind::Block, "body", quote, quote),
+                statement: "Water boils at 100 C at sea level.".into(),
+            },
+        ),
+        (
+            2,
+            Actor::User,
+            ClaimEvent::UserAction {
+                action: UserAction::Remove,
+                note: Some("I checked this one myself".into()),
+            },
+        ),
     ] {
-        sqlx::query("INSERT INTO learning_lesson_claim_events(claim_id,ordinal,actor,kind,payload_json,job_id,at) VALUES(?,?,?,'note',?,?,?)")
-            .bind(&claim_id)
-            .bind(ordinal)
-            .bind(actor)
-            .bind(serde_json::json!({ "note": note }).to_string())
-            .bind(&job_id)
-            .bind(ordinal + 1)
-            .execute(pool)
-            .await?;
+        let provenance = EventProvenance {
+            actor,
+            at,
+            job_id: Some(job_id.clone()),
+            app_version: "test".into(),
+            checker_model: None,
+        };
+        append_for_test_in(
+            &mut tx,
+            lesson_id,
+            &ClaimId(claim_id.clone()),
+            provenance,
+            event,
+        )
+        .await?;
     }
+    tx.commit().await?;
     sqlx::query("INSERT INTO learning_lesson_audits(lesson_id,draft_sha256,verifier_model,policy,state,batches_json,started_at,finished_at) VALUES(?,'draft-sha','verifier','policy','completed',?,1,2)")
         .bind(lesson_id)
         .bind(serde_json::json!([{ "claimIds": [claim_id] }]).to_string())
@@ -190,13 +216,19 @@ async fn a_published_lessons_review_moves_and_an_unfinished_one_stays_behind() -
     .fetch_one(&fresh)
     .await?;
     assert_eq!(review, (lesson.clone(), job.clone(), "ready".into()));
-    let notes: Vec<String> = sqlx::query_scalar(
-        "SELECT json_extract(payload_json,'$.note') FROM learning_lesson_claim_events WHERE claim_id=? ORDER BY ordinal",
+    let history: Vec<(String, String)> = sqlx::query_as(
+        "SELECT actor,kind FROM learning_lesson_claim_events WHERE claim_id=? ORDER BY ordinal",
     )
     .bind(&claim)
     .fetch_all(&fresh)
     .await?;
-    assert_eq!(notes, ["queued", "I checked this one myself"]);
+    assert_eq!(
+        history,
+        [
+            ("machine".into(), "extracted".into()),
+            ("user".into(), "user_action".into())
+        ]
+    );
     assert_eq!(
         count(
             &fresh,
@@ -292,12 +324,23 @@ async fn a_copy_gives_every_review_record_its_own_identity() -> Result<()> {
             .fetch_one(&pool)
             .await?;
     assert_ne!(copy_claim, claim);
-    let state: String =
-        sqlx::query_scalar("SELECT state_json FROM learning_lesson_claims WHERE claim_id=?")
-            .bind(&copy_claim)
-            .fetch_one(&pool)
-            .await?;
-    assert!(state.contains(&copy_claim));
+    // The copy's history replays under its own identity, as the learner left it.
+    let ledger = load_in(&mut *pool.acquire().await?, &copy_lesson).await?;
+    let [copied] = ledger.claims.as_slice() else {
+        panic!("one claim in the copy: {:?}", ledger.claims);
+    };
+    assert_eq!(copied.claim_id(), &ClaimId(copy_claim.clone()));
+    assert!(
+        matches!(
+            copied.state(),
+            ClaimState::Removed {
+                by: Actor::User,
+                ..
+            }
+        ),
+        "{:?}",
+        copied.state()
+    );
     assert_eq!(
         count(
             &pool,
@@ -422,6 +465,64 @@ async fn a_replace_warns_about_unfinished_reviews_and_keeps_what_lives_here() ->
         )
         .await?,
         1
+    );
+    Ok(())
+}
+
+/// The prompt template a conversation's turns run under: the tutor's for a tutor
+/// chat, the tangent's for a course's tangent, none for a plain chat.
+async fn turn_template(db: &Database, conversation: &str) -> Result<Option<&'static str>> {
+    let turn = CourseTurn::resolve(
+        db,
+        None,
+        conversation,
+        Arc::new(|| {}),
+        Arc::new(TurnNames::unstored()),
+    )
+    .await?;
+    Ok(turn.and_then(|turn| turn.policy().evidence_template))
+}
+
+#[tokio::test]
+async fn a_replace_keeps_a_tutor_chat_a_tutor_chat_and_a_tangent_a_tangent() -> Result<()> {
+    let pool = pool().await?;
+    let db = Database::new(pool.clone());
+    let (course, _, _, _) = course(&pool, &db).await?;
+    let dir = tempfile::tempdir()?;
+    let packs = packs(&db, dir.path());
+    let pack = packs.export(&move_request(&course)).await?.exports[0]
+        .destination_path
+        .clone();
+
+    import(
+        &packs,
+        &pack,
+        LearningPackConflictPolicy::ReplaceAfterBackup,
+    )
+    .await?;
+
+    // What the Tutor tab lists for the course: the chats bound to it.
+    let listed: Vec<String> = sqlx::query_scalar("SELECT id FROM conversations WHERE program_id=?")
+        .bind(&course)
+        .fetch_all(&pool)
+        .await?;
+    let tangents: Vec<String> =
+        sqlx::query_scalar("SELECT conversation_id FROM learning_tangents WHERE program_id=?")
+            .bind(&course)
+            .fetch_all(&pool)
+            .await?;
+    let ([tutor], [tangent]) = (listed.as_slice(), tangents.as_slice()) else {
+        panic!("one tutor chat {listed:?} and one tangent {tangents:?} survive the replace");
+    };
+    assert_eq!(
+        turn_template(&db, tutor).await?,
+        Some(TUTOR_TEMPLATE),
+        "the tutor chat still runs as the course's tutor"
+    );
+    let tangent_template = turn_template(&db, tangent).await?;
+    assert!(
+        tangent_template.is_some_and(|template| template != TUTOR_TEMPLATE),
+        "the tangent still runs as a tangent: {tangent_template:?}"
     );
     Ok(())
 }

@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 
 use super::taint::Marks;
+use crate::application::ports::llm_port::LLMPort;
 use crate::application::services::grounded_generation::EvidencePassage;
 use crate::application::services::model_contract::ask::{Alone, Answered, Says};
 use crate::application::services::model_contract::edit::Change;
@@ -899,5 +900,56 @@ impl Answered for SampleFitEach {
             tools: input.tools.clone(),
             pages: input.pages.within(room),
         })
+    }
+}
+
+/// [`SampleFit`], which is not worth asking without its first page.
+pub struct SampleFitLeast;
+
+impl Contract for SampleFitLeast {
+    const ID: ContractId = ContractId::new("sample-fit-least");
+    type Input = FitInput;
+}
+
+impl Answered for SampleFitLeast {
+    type Answer = Value<Finding>;
+    const ALONE: Alone = Alone::Pending;
+
+    fn says(input: &FitInput, showing: &mut Showing<'_>) -> Result<Says> {
+        SampleFit::says(input, showing)
+    }
+
+    fn within(input: &FitInput, room: usize) -> Option<FitInput> {
+        SampleFit::within(input, room)
+    }
+
+    fn least_room(_llm: &dyn LLMPort, input: &FitInput) -> usize {
+        input.pages.least()
+    }
+}
+
+/// [`SampleFitEach`], whose every tool is judged against a copy of the first page, so that
+/// the room it requires grows with the tools asked about.
+pub struct SampleFitEachLeast;
+
+impl Contract for SampleFitEachLeast {
+    const ID: ContractId = ContractId::new("sample-fit-each-least");
+    type Input = FitEachInput;
+}
+
+impl Answered for SampleFitEachLeast {
+    type Answer = Each<Tool, Verdict>;
+    const ALONE: Alone = Alone::Pending;
+
+    fn says(input: &FitEachInput, showing: &mut Showing<'_>) -> Result<Says> {
+        SampleFitEach::says(input, showing)
+    }
+
+    fn within(input: &FitEachInput, room: usize) -> Option<FitEachInput> {
+        SampleFitEach::within(input, room)
+    }
+
+    fn least_room(_llm: &dyn LLMPort, input: &FitEachInput) -> usize {
+        input.pages.least().saturating_mul(input.tools.len())
     }
 }

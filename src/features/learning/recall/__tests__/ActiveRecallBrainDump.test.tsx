@@ -40,6 +40,7 @@ const mockProgram: LearningProgramDto = {
   },
   priorKnowledge: 'Basic networking',
   minutesPerSession: 25,
+  courseDepth: null,
   modelName: 'gpt-4',
   modules: [
     {
@@ -79,7 +80,7 @@ const mockLesson: LearningLessonDto = {
       sourceIds: [],
     },
   ],
-  completed: false,
+  deepenable: [], deepDives: [], completed: false,
 };
 
 function renderWithClient(ui: React.ReactNode) {
@@ -362,7 +363,7 @@ describe('ActiveRecallBrainDump', () => {
       estimatedMinutes: 5,
       preparation: 'ready',
       blocks: [{ kind: 'explanation', title: '', body: 'Basic concept block', sourceIds: [] }],
-      completed: false,
+      deepenable: [], deepDives: [], completed: false,
     };
 
     renderWithClient(

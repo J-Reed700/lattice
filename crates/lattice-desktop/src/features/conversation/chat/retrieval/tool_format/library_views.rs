@@ -4,27 +4,30 @@
 
 use lattice_core::application::contracts::tools::{ListAttachmentsOutput, ListDocumentsOutput};
 use lattice_core::application::services::tool_handles::CallView;
+use lattice_core::shared::error::Result;
 use serde_json::{json, Value};
 
 #[cfg(test)]
 mod tests;
 
 /// The result of `tool` as text, when this module renders that tool.
-pub fn render(tool: &str, data: &Value, call: &CallView<'_>) -> Option<String> {
+pub fn render(tool: &str, data: &Value, call: &CallView<'_>) -> Result<Option<String>> {
     match tool {
         "list_documents" => serde_json::from_value(data.clone())
             .ok()
-            .map(|output| list_documents(&output, call)),
+            .map(|output| list_documents(&output, call))
+            .transpose(),
         "list_attachments" => serde_json::from_value(data.clone())
             .ok()
-            .map(|output| list_attachments(&output, call)),
-        _ => None,
+            .map(|output| list_attachments(&output, call))
+            .transpose(),
+        _ => Ok(None),
     }
 }
 
-fn list_documents(output: &ListDocumentsOutput, call: &CallView<'_>) -> String {
+fn list_documents(output: &ListDocumentsOutput, call: &CallView<'_>) -> Result<String> {
     if output.documents.is_empty() {
-        return "No documents match.".to_owned();
+        return Ok("No documents match.".to_owned());
     }
     let mut lines = vec![format!(
         "{} documents match; {} shown.",
@@ -32,10 +35,7 @@ fn list_documents(output: &ListDocumentsOutput, call: &CallView<'_>) -> String {
         output.documents.len()
     )];
     for document in &output.documents {
-        let name = call
-            .handles()
-            .document(&document.document_id)
-            .unwrap_or_default();
+        let name = call.handles().document(&document.document_id)?;
         let mut facts = vec![
             document.mime_type.clone(),
             format!("{} bytes", document.size_bytes),
@@ -54,28 +54,25 @@ fn list_documents(output: &ListDocumentsOutput, call: &CallView<'_>) -> String {
         ));
     }
     if output.has_more {
-        let next = call.read_on(&[("offset", json!(output.offset + output.documents.len()))]);
+        let next = call.read_on(&[("offset", json!(output.offset + output.documents.len()))])?;
         lines.push(format!(
             "[More documents match. {}]",
             call.read_on_line(&next)
         ));
     }
-    lines.join("\n")
+    Ok(lines.join("\n"))
 }
 
-fn list_attachments(output: &ListAttachmentsOutput, call: &CallView<'_>) -> String {
+fn list_attachments(output: &ListAttachmentsOutput, call: &CallView<'_>) -> Result<String> {
     if output.attachments.is_empty() {
-        return "No files are attached to this conversation.".to_owned();
+        return Ok("No files are attached to this conversation.".to_owned());
     }
     let mut lines = vec![format!(
         "{} files are attached to this conversation, oldest first.",
         output.total
     )];
     for attachment in &output.attachments {
-        let name = call
-            .handles()
-            .document(&attachment.document_id)
-            .unwrap_or_default();
+        let name = call.handles().document(&attachment.document_id)?;
         lines.push(format!(
             "{name} {} ({} bytes, {} words, attached {})",
             attachment.filename,
@@ -84,5 +81,5 @@ fn list_attachments(output: &ListAttachmentsOutput, call: &CallView<'_>) -> Stri
             attachment.indexed_at.format("%Y-%m-%d")
         ));
     }
-    lines.join("\n")
+    Ok(lines.join("\n"))
 }

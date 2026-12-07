@@ -56,6 +56,8 @@ impl Kind for Other {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Module {
     pub(super) title: Told<String>,
+    pub(super) summary: Told<String>,
+    pub(super) outcomes: Vec<Told<String>>,
     pub(super) milestone: Option<Told<crate::dto::LearningProjectMilestoneDto>>,
     pub(super) lessons: Vec<Internal<String>>,
 }
@@ -88,14 +90,7 @@ pub(super) fn lesson_of(lesson: &LearningLessonDto, detailed: bool) -> Lesson {
         sections: lesson
             .blocks
             .iter()
-            .filter(|block| {
-                matches!(
-                    block.kind,
-                    LearningBlockKind::Explanation
-                        | LearningBlockKind::WorkedExample
-                        | LearningBlockKind::Contrast
-                ) && !block.title.is_empty()
-            })
+            .filter(|block| block.kind.explains() && !block.title.is_empty())
             .map(|block| Told(block.title.clone()))
             .collect(),
         recap: lesson
@@ -121,6 +116,8 @@ pub(super) fn modules_of(program: &LearningProgramDto) -> Vec<Module> {
         .iter()
         .map(|module: &LearningModuleDto| Module {
             title: Told(module.title.clone()),
+            summary: Told(module.summary.clone()),
+            outcomes: module.outcomes.iter().cloned().map(Told).collect(),
             milestone: module.project.clone().map(Told),
             lessons: module
                 .lessons
@@ -186,7 +183,7 @@ impl Outline {
                             .or_else(|| self.others.get(id.value()))
                     })
                     .collect();
-                json!({"title": module.title, "milestone": module.milestone, "lessons": lessons})
+                json!({"title": module.title, "summary": module.summary, "outcomes": module.outcomes, "milestone": module.milestone, "lessons": lessons})
             })
             .collect()
     }

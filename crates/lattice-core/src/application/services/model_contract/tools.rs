@@ -1,9 +1,9 @@
 //! Tools: parameters, results, records.
 //!
 //! A tool's parameters are built from five things: text, a choice among
-//! meanings, a handle, a quantity, a flag. A quantity is the model's own
-//! number; the executor clamps it and never refuses it. Tool schemas stay
-//! static (a handle is a plain string), so the cached prompt prefix never
+//! meanings, a handle (or a list of them), a quantity, a flag. A quantity is
+//! the model's own number; the executor clamps it and never refuses it. Tool
+//! schemas stay static (a handle is a plain string), so the cached prompt prefix never
 //! changes, and no backend enforces a tool parameter: an argument that names
 //! something the app showed is resolved by the executor against the scope,
 //! and one that does not resolve returns tool-error text saying how to get a
@@ -38,6 +38,7 @@ enum ParameterKind {
     Text,
     Choice(Vec<&'static str>),
     Handle { prefix: &'static str },
+    Handles { prefix: &'static str },
     Quantity,
     Flag,
 }
@@ -104,6 +105,12 @@ impl Parameters {
         self.with(name, description, kind, false)
     }
 
+    /// The handles of things of kind `K` the app showed, as a list. Optional: absent is no names.
+    pub fn handles<K: Kind>(self, name: &'static str, description: &'static str) -> Self {
+        let kind = ParameterKind::Handles { prefix: K::PREFIX };
+        self.with(name, description, kind, false)
+    }
+
     /// The model's own number. Optional: the executor has a default and clamps what is given.
     pub fn quantity(self, name: &'static str, description: &'static str) -> Self {
         self.with(name, description, ParameterKind::Quantity, false)
@@ -153,6 +160,13 @@ impl Parameter {
             ParameterKind::Text | ParameterKind::Handle { .. } => {
                 serde_json::json!({"type": "string", "description": description})
             }
+            ParameterKind::Handles { .. } => {
+                serde_json::json!({
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": description
+                })
+            }
             ParameterKind::Choice(words) => {
                 serde_json::json!({"type": "string", "description": description, "enum": words})
             }
@@ -170,9 +184,11 @@ impl Parameter {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArgumentError(pub String);
 
-/// The arguments of one tool call. Every accessor is total; asking for a
-/// parameter the tool does not declare, or as another kind than it declares,
-/// is a programming error and reads as absent.
+/// The arguments of one tool call. A reader refuses a name the tool does not
+/// declare, or declares as another kind of parameter: that is the tool asking
+/// for something it never offered, never an argument the model left out. What
+/// the model leaves out of a parameter the tool does declare is each reader's
+/// own to say.
 pub struct Arguments<'a> {
     parameters: &'a Parameters,
     arguments: &'a serde_json::Value,
@@ -180,17 +196,19 @@ pub struct Arguments<'a> {
 }
 
 impl<'a> Arguments<'a> {
-    /// The declared parameter called `name` whose kind `is_kind`, if the tool has one.
+    /// The declared parameter called `name` whose kind `is_kind`; an error
+    /// when the tool has none.
     fn declared(
         &self,
         name: &str,
         is_kind: impl Fn(&ParameterKind) -> bool,
-    ) -> Option<&'a Parameter> {
+    ) -> Result<&'a Parameter, ArgumentError> {
         self.parameters
             .parameters
             .iter()
             .find(|parameter| parameter.name == name)
             .filter(|parameter| is_kind(&parameter.kind))
+            .ok_or_else(|| undeclared(name))
     }
 
     /// What the model wrote for `name`; `null` is the same as leaving it out.
@@ -198,32 +216,33 @@ impl<'a> Arguments<'a> {
         self.arguments.get(name).filter(|value| !value.is_null())
     }
 
-    /// The trimmed string the model wrote for `name`, when it wrote a non-empty one.
-    fn given_text(&self, name: &str) -> Option<&'a str> {
-        self.given(name)
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
+    /// The trimmed string the model wrote for `name`: `None` when it left it
+    /// out or wrote it blank, an error naming the parameter and the value when
+    /// it wrote anything but a string, such as a number.
+    fn given_string(&self, name: &str) -> Result<Option<&'a str>, ArgumentError> {
+        match self.given(name) {
+            None => Ok(None),
+            Some(value) => {
+                string_of(name, value).map(|text| Some(text).filter(|text| !text.is_empty()))
+            }
+        }
     }
 
     pub fn text(&self, name: &'static str) -> Result<String, ArgumentError> {
-        let parameter = self
-            .declared(name, |kind| matches!(kind, ParameterKind::Text))
-            .ok_or_else(|| undeclared(name))?;
-        self.given_text(name)
+        let parameter = self.declared(name, |kind| matches!(kind, ParameterKind::Text))?;
+        self.given_string(name)?
             .map(str::to_owned)
             .ok_or_else(|| missing(parameter))
     }
 
-    pub fn optional_text(&self, name: &'static str) -> Option<String> {
+    /// `Ok(None)` when the model left it out; anything it wrote that is not a string is an error.
+    pub fn optional_text(&self, name: &'static str) -> Result<Option<String>, ArgumentError> {
         self.declared(name, |kind| matches!(kind, ParameterKind::Text))?;
-        self.given_text(name).map(str::to_owned)
+        Ok(self.given_string(name)?.map(str::to_owned))
     }
 
     pub fn choice<W: Vocabulary>(&self, name: &'static str) -> Result<W, ArgumentError> {
-        let parameter = self
-            .declared(name, |kind| matches!(kind, ParameterKind::Choice(_)))
-            .ok_or_else(|| undeclared(name))?;
+        let parameter = self.declared(name, |kind| matches!(kind, ParameterKind::Choice(_)))?;
         match self.given(name) {
             None => Err(ArgumentError(format!(
                 "{} One of: {}.",
@@ -239,12 +258,7 @@ impl<'a> Arguments<'a> {
         &self,
         name: &'static str,
     ) -> Result<Option<W>, ArgumentError> {
-        if self
-            .declared(name, |kind| matches!(kind, ParameterKind::Choice(_)))
-            .is_none()
-        {
-            return Ok(None);
-        }
+        self.declared(name, |kind| matches!(kind, ParameterKind::Choice(_)))?;
         match self.given(name) {
             None => Ok(None),
             Some(value) if value.as_str().is_some_and(|text| text.trim().is_empty()) => Ok(None),
@@ -254,59 +268,71 @@ impl<'a> Arguments<'a> {
 
     /// The shown thing the argument names. Unknown: an error that says how to get a valid handle.
     pub fn handle<K: Kind>(&self, name: &'static str) -> Result<Picked<K>, ArgumentError> {
-        let parameter = self
-            .declared(name, is_handle_of::<K>)
-            .ok_or_else(|| undeclared(name))?;
-        let written = self.given_text(name).ok_or_else(|| missing(parameter))?;
+        let parameter = self.declared(name, is_handle_of::<K>)?;
+        let written = self.given_string(name)?.ok_or_else(|| missing(parameter))?;
         self.resolve(name, written)
     }
 
-    /// `Ok(None)` when the model left it out; one that does not resolve is an error.
+    /// `Ok(None)` when the model left it out; anything else that does not
+    /// resolve, a number included, is an error.
     pub fn optional_handle<K: Kind>(
         &self,
         name: &'static str,
     ) -> Result<Option<Picked<K>>, ArgumentError> {
-        if self.declared(name, is_handle_of::<K>).is_none() {
-            return Ok(None);
-        }
-        match self.given_text(name) {
-            None => Ok(None),
-            Some(written) => self.resolve(name, written).map(Some),
+        self.declared(name, is_handle_of::<K>)?;
+        self.given_string(name)?
+            .map(|written| self.resolve(name, written))
+            .transpose()
+    }
+
+    /// The shown things the list the model wrote for `name` names, in the
+    /// order written: none when it left the list out or wrote it empty. An
+    /// item that is not a string, or that names nothing shown, is an error.
+    pub fn handles<K: Kind>(&self, name: &'static str) -> Result<Vec<Picked<K>>, ArgumentError> {
+        self.declared(name, is_handles_of::<K>)?;
+        match self.given(name) {
+            None => Ok(Vec::new()),
+            Some(serde_json::Value::Array(items)) => items
+                .iter()
+                .map(|item| self.resolve(name, string_of(name, item)?))
+                .collect(),
+            Some(value) => Err(not_a_list(name, value)),
         }
     }
 
     fn resolve<K: Kind>(&self, name: &str, written: &str) -> Result<Picked<K>, ArgumentError> {
-        self.scope.resolve::<K>(written).ok_or_else(|| {
-            ArgumentError(format!(
-                "`{name}` was `{written}`, which names nothing shown in this conversation. \
-                 A handle is a bracketed name such as [{}4] in an earlier tool result; \
-                 pass one of those, with or without the brackets.",
-                K::PREFIX
-            ))
-        })
+        self.scope
+            .resolve::<K>(written)
+            .ok_or_else(|| not_shown::<K>(name, written))
     }
 
     /// The model's number within `least..=most`, or `default` when it gave none.
-    pub fn quantity(&self, name: &'static str, default: u32, least: u32, most: u32) -> u32 {
-        let given = self
-            .declared(name, |kind| matches!(kind, ParameterKind::Quantity))
-            .and_then(|_| self.given(name))
-            .and_then(whole_number);
+    pub fn quantity(
+        &self,
+        name: &'static str,
+        default: u32,
+        least: u32,
+        most: u32,
+    ) -> Result<u32, ArgumentError> {
+        self.declared(name, |kind| matches!(kind, ParameterKind::Quantity))?;
         let low = least.min(most);
         let high = least.max(most);
-        let number = given.unwrap_or_else(|| i128::from(default));
+        let number = self
+            .given(name)
+            .and_then(whole_number)
+            .unwrap_or_else(|| i128::from(default));
         let within = number.clamp(i128::from(low), i128::from(high));
-        u32::try_from(within).unwrap_or(high)
+        Ok(u32::try_from(within).unwrap_or(high))
     }
 
-    pub fn flag(&self, name: &'static str) -> bool {
-        self.declared(name, |kind| matches!(kind, ParameterKind::Flag))
-            .and_then(|_| self.given(name))
-            .is_some_and(|value| match value {
-                serde_json::Value::Bool(flag) => *flag,
-                serde_json::Value::String(text) => text.trim() == "true",
-                _ => false,
-            })
+    /// Whether the model set the flag: `false` when it left it out.
+    pub fn flag(&self, name: &'static str) -> Result<bool, ArgumentError> {
+        self.declared(name, |kind| matches!(kind, ParameterKind::Flag))?;
+        Ok(self.given(name).is_some_and(|value| match value {
+            serde_json::Value::Bool(flag) => *flag,
+            serde_json::Value::String(text) => text.trim() == "true",
+            _ => false,
+        }))
     }
 }
 
@@ -314,8 +340,37 @@ fn is_handle_of<K: Kind>(kind: &ParameterKind) -> bool {
     matches!(kind, ParameterKind::Handle { prefix } if *prefix == K::PREFIX)
 }
 
+fn is_handles_of<K: Kind>(kind: &ParameterKind) -> bool {
+    matches!(kind, ParameterKind::Handles { prefix } if *prefix == K::PREFIX)
+}
+
+/// What the model wrote as `value`, trimmed, when it wrote a string.
+fn string_of<'v>(name: &str, value: &'v serde_json::Value) -> Result<&'v str, ArgumentError> {
+    value.as_str().map(str::trim).ok_or_else(|| {
+        ArgumentError(format!(
+            "`{name}` was `{value}`, which is not text. Write it as a string."
+        ))
+    })
+}
+
+fn not_a_list(name: &str, value: &serde_json::Value) -> ArgumentError {
+    ArgumentError(format!(
+        "`{name}` was `{value}`, which is not a list. Write it as a list of strings."
+    ))
+}
+
 fn undeclared(name: &str) -> ArgumentError {
     ArgumentError(format!("`{name}` is not one of this tool's parameters."))
+}
+
+/// What the model wrote for handle `name`, when it names nothing of kind `K`.
+fn not_shown<K: Kind>(name: &str, written: &str) -> ArgumentError {
+    ArgumentError(format!(
+        "`{name}` was `{written}`, which names nothing shown in this conversation. \
+         A handle is a bracketed name such as [{}4] in an earlier tool result; \
+         pass one of those, with or without the brackets.",
+        K::PREFIX
+    ))
 }
 
 fn missing(parameter: &Parameter) -> ArgumentError {

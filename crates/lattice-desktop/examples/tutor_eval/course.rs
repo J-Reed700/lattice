@@ -120,6 +120,8 @@ fn program_of(course: &Course) -> (LearningProgramDto, HashMap<String, String>) 
                         estimated_minutes: 20,
                         preparation: LearningPreparation::Outline,
                         blocks: vec![],
+                        deepenable: vec![],
+                        deep_dives: vec![],
                         completed: lesson.completed,
                     }
                 })
@@ -145,6 +147,7 @@ fn program_of(course: &Course) -> (LearningProgramDto, HashMap<String, String>) 
         },
         prior_knowledge: course.prior_knowledge.clone(),
         minutes_per_session: 30,
+        course_depth: None,
         model_name: "synthetic".into(),
         modules,
         sources: vec![],

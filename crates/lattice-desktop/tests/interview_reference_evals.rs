@@ -398,6 +398,7 @@ async fn live_research_rejects_or_corrects_the_retained_rust_counterexample() ->
             },
             prior_knowledge: String::new(),
             minutes_per_session: 20,
+            course_depth: None,
             model_name: model.model_name().into(),
             modules: vec![],
             sources: vec![],

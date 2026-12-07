@@ -36,13 +36,24 @@ pub enum LearningTutorRequestKind {
     Critique,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum LearningPracticeEvidenceDimension {
     Recall,
     Explanation,
     Application,
     Transfer,
+}
+
+/// The words a model writes for what a rubric criterion judges are the words
+/// it is saved with.
+impl Vocabulary for LearningPracticeEvidenceDimension {
+    const WORDS: &'static [(&'static str, Self)] = &[
+        ("recall", Self::Recall),
+        ("explanation", Self::Explanation),
+        ("application", Self::Application),
+        ("transfer", Self::Transfer),
+    ];
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]

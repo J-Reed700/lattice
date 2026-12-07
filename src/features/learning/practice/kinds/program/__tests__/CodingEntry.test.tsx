@@ -1,7 +1,11 @@
+import type { ReactElement } from 'react';
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { learningExerciseSessionsKey } from '@/features/learning/api/learningQueryKeys';
 import type { JobDto } from '@/lib/bindings';
 
 import { sessionApi } from '../../../session/sessionApi';
@@ -69,6 +73,13 @@ function publish(next: JobDto) {
   });
 }
 
+function renderWithQuery(ui: ReactElement, client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
+  return {
+    client,
+    ...render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>),
+  };
+}
+
 describe('CodingEntry', () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -79,7 +90,7 @@ describe('CodingEntry', () => {
   });
 
   it('starts the build with the choice and names the three steps behind a progress bar', async () => {
-    render(<CodingEntry programId="program-1" choice={choice} onReady={vi.fn()} onCancel={vi.fn()} />);
+    renderWithQuery(<CodingEntry programId="program-1" choice={choice} onReady={vi.fn()} onCancel={vi.fn()} />);
     await waitFor(() =>
       expect(programApi.startBuild).toHaveBeenCalledWith(
         expect.objectContaining({ programId: 'program-1', form: 'build', language: 'python', difficulty: 'easy' }),
@@ -91,9 +102,11 @@ describe('CodingEntry', () => {
     expect(screen.getByText('Saving')).toBeInTheDocument();
   });
 
-  it('starts the session with the built activity and hands over its id', async () => {
+  it('starts the session with the built activity, invalidates exercise sessions, and hands over its id', async () => {
     const onReady = vi.fn();
-    render(<CodingEntry programId="program-1" choice={choice} onReady={onReady} onCancel={vi.fn()} />);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+    renderWithQuery(<CodingEntry programId="program-1" choice={choice} onReady={onReady} onCancel={vi.fn()} />, client);
     await waitFor(() => expect(programApi.startBuild).toHaveBeenCalled());
 
     publish(job({ status: 'completed', progressCurrent: 3, resultRef: 'activity-7' }));
@@ -101,11 +114,12 @@ describe('CodingEntry', () => {
     expect(sessionApi.startSession).toHaveBeenCalledWith(
       expect.objectContaining({ programId: 'program-1', activityId: 'activity-7', setting: 'mock', budgetSeconds: 1200 }),
     );
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: learningExerciseSessionsKey('program-1') });
   });
 
   it('shows a failed build with Try again, which builds anew', async () => {
     const user = userEvent.setup();
-    render(<CodingEntry programId="program-1" choice={choice} onReady={vi.fn()} onCancel={vi.fn()} />);
+    renderWithQuery(<CodingEntry programId="program-1" choice={choice} onReady={vi.fn()} onCancel={vi.fn()} />);
     await waitFor(() => expect(programApi.startBuild).toHaveBeenCalledTimes(1));
 
     publish(job({ status: 'failed', error: 'The reference failed a case.' }));
@@ -117,7 +131,7 @@ describe('CodingEntry', () => {
   it('cancels', async () => {
     const user = userEvent.setup();
     const onCancel = vi.fn();
-    render(<CodingEntry programId="program-1" choice={choice} onReady={vi.fn()} onCancel={onCancel} />);
+    renderWithQuery(<CodingEntry programId="program-1" choice={choice} onReady={vi.fn()} onCancel={onCancel} />);
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onCancel).toHaveBeenCalled();
   });
@@ -128,7 +142,7 @@ describe('CodingEntry', () => {
       .mockRejectedValueOnce(new Error('The session could not start.'))
       .mockResolvedValue(programSession({ sessionId: 'session-9' }));
     const onReady = vi.fn();
-    render(<CodingEntry programId="program-1" choice={choice} onReady={onReady} onCancel={vi.fn()} />);
+    renderWithQuery(<CodingEntry programId="program-1" choice={choice} onReady={onReady} onCancel={vi.fn()} />);
     await waitFor(() => expect(programApi.startBuild).toHaveBeenCalledTimes(1));
 
     publish(job({ status: 'completed', progressCurrent: 3, resultRef: 'activity-7' }));
@@ -144,7 +158,7 @@ describe('CodingEntry', () => {
   });
 
   it('reattaches to an in-flight coding build after unmount and remount without spawning a duplicate build', async () => {
-    const view1 = render(<CodingEntry programId="program-1" choice={choice} onReady={vi.fn()} onCancel={vi.fn()} />);
+    const view1 = renderWithQuery(<CodingEntry programId="program-1" choice={choice} onReady={vi.fn()} onCancel={vi.fn()} />);
     await waitFor(() => expect(programApi.startBuild).toHaveBeenCalledTimes(1));
 
     publish(job({ status: 'running', progressCurrent: 2 }));
@@ -153,7 +167,7 @@ describe('CodingEntry', () => {
     view1.unmount();
 
     const onReady = vi.fn();
-    render(<CodingEntry programId="program-1" choice={choice} onReady={onReady} onCancel={vi.fn()} />);
+    renderWithQuery(<CodingEntry programId="program-1" choice={choice} onReady={onReady} onCancel={vi.fn()} />);
     expect(programApi.startBuild).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Writing the problem').closest('li')).toHaveTextContent('Done');
     expect(screen.getByText('Proving it').closest('li')).toHaveTextContent('Done');
@@ -164,7 +178,7 @@ describe('CodingEntry', () => {
   });
 
   it('fails clearly when completed job lacks resultRef and resumes ready session created while unmounted', async () => {
-    const view1 = render(<CodingEntry programId="program-1" choice={choice} onReady={vi.fn()} onCancel={vi.fn()} />);
+    const view1 = renderWithQuery(<CodingEntry programId="program-1" choice={choice} onReady={vi.fn()} onCancel={vi.fn()} />);
     await waitFor(() => expect(programApi.startBuild).toHaveBeenCalledTimes(1));
     publish(job({ status: 'completed', progressCurrent: 3, resultRef: null, error: null }));
     expect(await screen.findByText('The built problem could not be opened.')).toBeVisible();
@@ -174,7 +188,7 @@ describe('CodingEntry', () => {
     let resolveStart!: (value: ReturnType<typeof programSession>) => void;
     vi.mocked(sessionApi.startSession).mockImplementationOnce(() => new Promise((r) => { resolveStart = r; }));
 
-    const view2 = render(<CodingEntry programId="program-1" choice={choice} onReady={vi.fn()} onCancel={vi.fn()} />);
+    const view2 = renderWithQuery(<CodingEntry programId="program-1" choice={choice} onReady={vi.fn()} onCancel={vi.fn()} />);
     await waitFor(() => expect(programApi.startBuild).toHaveBeenCalledTimes(2));
     publish(job({ id: 'job-1', status: 'completed', progressCurrent: 3, resultRef: 'activity-10' }));
     await waitFor(() => expect(sessionApi.startSession).toHaveBeenCalledTimes(1));
@@ -185,7 +199,7 @@ describe('CodingEntry', () => {
     });
 
     const onReady = vi.fn();
-    render(<CodingEntry programId="program-1" choice={choice} onReady={onReady} onCancel={vi.fn()} />);
+    renderWithQuery(<CodingEntry programId="program-1" choice={choice} onReady={onReady} onCancel={vi.fn()} />);
     await waitFor(() => expect(onReady).toHaveBeenCalledWith('session-unmounted'));
   });
 });

@@ -12,10 +12,7 @@ import {
   type StudyTangentsContextValue,
   useStudyTangentsContext,
 } from '@/features/learning/tangents/StudyTangentSelection';
-import {
-  useCreateLearningTangent,
-  useLearningTangents,
-} from '@/features/learning/tangents/useLearningTangents';
+import { useCourseTangents, useCreateLearningTangent } from '@/features/learning/tangents/useLearningTangents';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type { LearningProgramDto, LearningTangentDto } from '@/lib/bindings';
 import { useOptionalConversationsStore } from '@/shared/conversations/conversationsStore';
@@ -43,7 +40,7 @@ export function ProgramTangents({
   const [scopeFilter, setScopeFilter] = useState<'lesson' | 'all'>('lesson');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const tangentsQuery = useLearningTangents(program.summary.id);
+  const tangentsQuery = useCourseTangents(program.summary.id);
   const createMutation = useCreateLearningTangent();
   const tangents = useMemo(() => tangentsQuery.data ?? [], [tangentsQuery.data]);
 
@@ -437,12 +434,10 @@ export function ProgramTangentsTrigger() {
       aria-label="Course tangents"
       title="Explore side topics in tangents"
       onClick={handleClick}
-      className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
+      className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
         isPanelOpen
-          ? 'border-accent/50 bg-accent-muted text-accent'
-          : tangents.length > 0
-            ? 'border-border-default bg-surface text-text-primary hover:border-border-strong'
-            : 'border-transparent text-text-secondary hover:bg-surface-raised hover:text-text-primary'
+          ? 'bg-accent-muted text-accent'
+          : 'text-text-secondary hover:bg-surface-raised hover:text-text-primary'
       }`}
     >
       <GitBranch className="h-3.5 w-3.5 text-accent" aria-hidden="true" />

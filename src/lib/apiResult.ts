@@ -1,7 +1,6 @@
 import { type ApiResult, ApiRequestError, unwrapApiResult } from '@/types/api/result';
 
 import { parseApiError } from './errorHandling';
-import { getErrorMessage } from './errorUtils';
 
 import type * as Wire from './bindings';
 
@@ -10,7 +9,7 @@ export function unwrap<T>(result: ApiResult<T> | Wire.Result<T, unknown>): T {
   if ('ok' in result) return unwrapApiResult(result);
   if (result.status === 'ok') return result.data;
   if (result.error instanceof Error) throw result.error;
-  throw new ApiRequestError({ ok: false, error: getErrorMessage(result.error), details: parseApiError(result.error) });
+  throw new ApiRequestError(parseApiError(result.error));
 }
 
 /** A fresh id for an operation, session or record. */

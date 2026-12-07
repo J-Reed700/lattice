@@ -6,7 +6,7 @@
  */
 
 import { ErrorCode } from '../types/api/errorCodes';
-import { type ApiError, type ApiFailure } from '../types/api/result';
+import { type ApiError, type ApiFailure, ApiRequestError } from '../types/api/result';
 
 /**
  * User-friendly error messages mapped to error codes
@@ -133,11 +133,12 @@ function detailText(value: unknown): string | null {
 /**
  * Parse unknown error to structured ApiError
  *
- * Handles 4 cases:
+ * Handles 5 cases:
  * 1. Structured backend error: { code, message, details? }
  * 2. JavaScript Error object: message, with the stack as details
- * 3. String errors: a serialized backend error, or text wrapped as UNKNOWN
- * 4. Unknown types: Safe fallback
+ * 3. Any other object with a message: that message, as UNKNOWN
+ * 4. String errors: a serialized backend error, or text wrapped as UNKNOWN
+ * 5. Unknown types: Safe fallback
  */
 export function parseApiError(error: unknown): ApiError {
   // Case 1: Structured backend error
@@ -164,7 +165,17 @@ export function parseApiError(error: unknown): ApiError {
     };
   }
 
-  // Case 3: String error
+  // Case 3: An object that gives a message but no code
+  if (error && typeof error === 'object' && 'message' in error) {
+    const carried = error as Record<string, unknown>;
+    return {
+      code: ErrorCode.UNKNOWN,
+      message: String(carried.message || 'Unknown error'),
+      details: detailText(carried.details),
+    };
+  }
+
+  // Case 4: String error
   if (typeof error === 'string') {
     try {
       const parsed: unknown = JSON.parse(error);
@@ -176,7 +187,7 @@ export function parseApiError(error: unknown): ApiError {
     };
   }
 
-  // Case 4: Unknown type - safe fallback
+  // Case 5: Unknown type - safe fallback
   return {
     code: ErrorCode.UNKNOWN,
     message: 'An unexpected error occurred',
@@ -198,7 +209,7 @@ export function describeFailure(failure: ApiFailure): string {
 
 /** The error a failed call carries to a component, keeping its code and the backend's own text. */
 export function failureToError(failure: ApiFailure): Error {
-  return apiErrorToException(failure.details ?? { code: ErrorCode.UNKNOWN, message: failure.error });
+  return ApiRequestError.of(failure);
 }
 
 /** The error a job recorded, with its code when the job store kept one. */
@@ -244,11 +255,5 @@ export function handleApiError(error: ApiError, context?: string): void {
  * Useful for rethrowing errors in specific contexts.
  */
 export function apiErrorToException(error: ApiError): Error {
-  const exception = new Error(error.message);
-  exception.name = error.code;
-  Object.assign(exception, { code: error.code });
-  if (error.details) {
-    void Object.assign(exception, { details: error.details });
-  }
-  return exception;
+  return new ApiRequestError(error);
 }

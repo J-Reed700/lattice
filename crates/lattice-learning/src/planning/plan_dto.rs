@@ -12,6 +12,9 @@ pub struct LearningPlanDto {
     pub program_revision: i64,
     pub accepted_revision: Option<LearningCurriculumRevision>,
     pub draft_revision: Option<LearningCurriculumRevision>,
+    /// The lessons of the accepted revision the plan can no longer change: the
+    /// learner has completed them, or begun their practice or assessment.
+    pub protected_lesson_ids: Vec<String>,
     pub preview_changes: Vec<LearningCurriculumChange>,
     pub required_lesson_count_before: usize,
     pub required_lesson_count_after: usize,

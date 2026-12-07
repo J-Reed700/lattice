@@ -45,6 +45,7 @@ use lattice_core::shared::{
         background::BackgroundTasks,
         jobs::{JobKindRegistration, JobRecord, JobRuntime, JobStatus, NewJob},
     },
+    text::group_digits,
     Result,
 };
 use std::path::{Path, PathBuf};
@@ -149,10 +150,10 @@ pub(super) fn too_large_message(found: TooLarge, cap: usize) -> String {
     let indexed = cap.min(found.count);
     format!(
         "{} of {} files are indexed; the other {} are past the limit of {} and are found by text matching only.",
-        group_digits(indexed),
-        group_digits(found.count),
-        group_digits(found.count - indexed),
-        group_digits(cap)
+        group_digits(indexed as u64),
+        group_digits(found.count as u64),
+        group_digits((found.count - indexed) as u64),
+        group_digits(cap as u64)
     )
 }
 
@@ -421,17 +422,4 @@ impl FolderIndexManager {
             warn!(%error, root = %root.display(), "Could not queue a folder rescan");
         }
     }
-}
-
-/// `20000` as `20,000`.
-pub fn group_digits(value: usize) -> String {
-    let digits = value.to_string();
-    let mut out = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
 }

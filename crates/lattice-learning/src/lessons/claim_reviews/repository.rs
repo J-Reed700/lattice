@@ -360,22 +360,10 @@ pub(crate) async fn append_for_test_in(
     Ok(())
 }
 
-pub(crate) async fn load_in(connection: &mut SqliteConnection, lesson_id: &str) -> Result<Ledger> {
-    let review = sqlx::query("SELECT program_id,job_id,state,revision,draft_sha256,checker_model,stop_reason_json FROM learning_lesson_reviews WHERE lesson_id=?")
-        .bind(lesson_id)
-        .fetch_optional(&mut *connection)
-        .await?;
-    let Some(review) = review else {
-        return Ok(Ledger {
-            lesson_id: lesson_id.into(),
-            review: None,
-            revision: Revision(0),
-            claims: Vec::new(),
-        });
-    };
+fn review_of(review: &sqlx::sqlite::SqliteRow) -> Result<LessonReview> {
     let state: String = review.get("state");
     let stop_reason: Option<String> = review.get("stop_reason_json");
-    let lesson_review = LessonReview {
+    Ok(LessonReview {
         program_id: review.get("program_id"),
         job_id: review.get("job_id"),
         state: LessonReviewState::from_column(&state)
@@ -386,36 +374,124 @@ pub(crate) async fn load_in(connection: &mut SqliteConnection, lesson_id: &str) 
             .as_deref()
             .map(decode::<StopReason>)
             .transpose()?,
-    };
-    let ids: Vec<String> = sqlx::query_scalar(
-        "SELECT claim_id FROM learning_lesson_claims WHERE lesson_id=? ORDER BY unit_index,rowid",
-    )
-    .bind(lesson_id)
+    })
+}
+
+/// The lessons a read of claim ledgers or verification reports covers: one
+/// lesson, or every lesson of a course.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum LessonScope<'a> {
+    Lesson(&'a str),
+    Program(&'a str),
+}
+
+impl<'a> LessonScope<'a> {
+    /// The SQL condition that keeps a row whose lesson id is in `column`
+    /// within the scope. It binds [`Self::id`] once.
+    pub(crate) fn holds(self, column: &'static str) -> String {
+        match self {
+            Self::Lesson(_) => format!("{column}=?"),
+            Self::Program(_) => {
+                format!("{column} IN (SELECT id FROM learning_lessons WHERE program_id=?)")
+            }
+        }
+    }
+
+    /// The lesson or course id the scope's condition binds.
+    pub(crate) const fn id(self) -> &'a str {
+        match self {
+            Self::Lesson(id) | Self::Program(id) => id,
+        }
+    }
+}
+
+/// The claim ledger of lesson `lesson_id`; a lesson without a review has an
+/// empty one, at revision 0.
+pub(crate) async fn load_in(connection: &mut SqliteConnection, lesson_id: &str) -> Result<Ledger> {
+    let ledger = ledgers_in(connection, LessonScope::Lesson(lesson_id))
+        .await?
+        .remove(lesson_id);
+    Ok(ledger.unwrap_or_else(|| Ledger {
+        lesson_id: lesson_id.into(),
+        review: None,
+        revision: Revision(0),
+        claims: Vec::new(),
+    }))
+}
+
+/// The claim ledgers of the lessons in `scope` that have a review, by lesson
+/// id, each claim in its unit order: one query per table, whatever the scope.
+pub(crate) async fn ledgers_in(
+    connection: &mut SqliteConnection,
+    scope: LessonScope<'_>,
+) -> Result<HashMap<String, Ledger>> {
+    // Each query is built from the scope's constant conditions alone.
+    let reviews = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT lesson_id,program_id,job_id,state,revision,draft_sha256,checker_model,stop_reason_json \
+         FROM learning_lesson_reviews WHERE {}",
+        scope.holds("lesson_id")
+    )))
+    .bind(scope.id())
     .fetch_all(&mut *connection)
     .await?;
-    let rows = sqlx::query("SELECT e.claim_id,e.ordinal,e.actor,e.payload_json,e.job_id,e.at FROM learning_lesson_claim_events e JOIN learning_lesson_claims c ON c.claim_id=e.claim_id WHERE c.lesson_id=? ORDER BY e.claim_id,e.ordinal")
-        .bind(lesson_id)
-        .fetch_all(&mut *connection)
-        .await?;
+    if reviews.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let claim_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT lesson_id,claim_id FROM learning_lesson_claims WHERE {} \
+         ORDER BY lesson_id,unit_index,rowid",
+        scope.holds("lesson_id")
+    )))
+    .bind(scope.id())
+    .fetch_all(&mut *connection)
+    .await?;
+    let event_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT e.claim_id,e.ordinal,e.actor,e.payload_json,e.job_id,e.at \
+         FROM learning_lesson_claim_events e \
+         JOIN learning_lesson_claims c ON c.claim_id=e.claim_id \
+         WHERE {} ORDER BY e.claim_id,e.ordinal",
+        scope.holds("c.lesson_id")
+    )))
+    .bind(scope.id())
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut claim_ids_by_lesson: HashMap<String, Vec<String>> = HashMap::new();
+    for row in &claim_rows {
+        claim_ids_by_lesson
+            .entry(row.get("lesson_id"))
+            .or_default()
+            .push(row.get("claim_id"));
+    }
     let mut logs: HashMap<String, Vec<RecordedEvent>> = HashMap::new();
-    for row in &rows {
+    for row in &event_rows {
         logs.entry(row.get("claim_id"))
             .or_default()
             .push(recorded(row)?);
     }
-    let claims = ids
-        .into_iter()
-        .map(|id| {
-            let events = logs.remove(&id).unwrap_or_default();
-            ClaimLedgerEntry::from_events(ClaimId(id), events).map_err(AppError::from)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(Ledger {
-        lesson_id: lesson_id.into(),
-        review: Some(lesson_review),
-        revision: Revision(review.get("revision")),
-        claims,
-    })
+    let mut ledgers = HashMap::with_capacity(reviews.len());
+    for review in &reviews {
+        let lesson_id: String = review.get("lesson_id");
+        let lesson_review = review_of(review)?;
+        let claims = claim_ids_by_lesson
+            .remove(&lesson_id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|id| {
+                let events = logs.remove(&id).unwrap_or_default();
+                ClaimLedgerEntry::from_events(ClaimId(id), events).map_err(AppError::from)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        ledgers.insert(
+            lesson_id.clone(),
+            Ledger {
+                lesson_id,
+                review: Some(lesson_review),
+                revision: Revision(review.get("revision")),
+                claims,
+            },
+        );
+    }
+    Ok(ledgers)
 }
 
 async fn claim_events(

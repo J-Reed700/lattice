@@ -24,6 +24,7 @@ use crate::grade_rationale::{GraderCriterion, GraderItem, GraderVerdict};
 use crate::lessons::structured_call::Asking;
 use crate::model_call::{self, ErrorClass};
 use crate::reference_collection::ReferenceCollection;
+use lattice_core::application::services::grounded_generation::CallOptions;
 use lattice_core::application::services::model_contract::ask::{
     self, Alone, Answered, Says, Settled,
 };
@@ -66,6 +67,10 @@ impl<B: Body> Answered for QuizAuthor<B> {
         Some(input.within(room))
     }
 
+    fn least_room(_llm: &dyn LLMPort, input: &Input) -> usize {
+        input.least()
+    }
+
     fn says(input: &Input, showing: &mut Showing<'_>) -> Result<Says> {
         showing.asks(&STATEMENTS, input.count.0..=input.count.0);
         says::<B, Fresh>(
@@ -90,6 +95,10 @@ impl<B: Body> Answered for QuizRewrite<B> {
 
     fn within(input: &Input, room: usize) -> Option<Input> {
         Some(input.within(room))
+    }
+
+    fn least_room(_llm: &dyn LLMPort, input: &Input) -> usize {
+        input.least()
     }
 
     fn says(input: &Input, showing: &mut Showing<'_>) -> Result<Says> {
@@ -173,6 +182,11 @@ impl Input {
             passages: self.passages.within(room),
             ..self.clone()
         }
+    }
+
+    /// The tokens the first passage takes: a request is worth asking with no less.
+    fn least(&self) -> usize {
+        self.passages.least()
     }
 
     /// The input that asks for `count` more items after those whose prompts are `written`.
@@ -416,21 +430,127 @@ impl Batch<'_> {
         }
     }
 
+    /// The replacement for a flawed item when `repair` says so, otherwise the
+    /// items the need asks for. The one place the request is told apart.
     async fn write<B: Body>(
         &self,
         llm: &dyn LLMPort,
         collection: &ReferenceCollection<'_>,
     ) -> Result<Option<(Vec<RawItem>, Vec<MaterialPassage>)>> {
+        match &self.repair {
+            Some(repair) => self.rewrite::<B>(repair, llm, collection).await,
+            None => self.write_new::<B>(llm, collection).await,
+        }
+    }
+
+    /// One question in the place of the flawed one `repair` describes, kept at
+    /// its difficulty; `None` when the window holds no request for it or the
+    /// writer left it unanswered.
+    async fn rewrite<B: Body>(
+        &self,
+        repair: &Repair,
+        llm: &dyn LLMPort,
+        collection: &ReferenceCollection<'_>,
+    ) -> Result<Option<(Vec<RawItem>, Vec<MaterialPassage>)>> {
         let call = model_call::answer_options();
-        let bare = self.input(Packed::default());
-        let room = if self.repair.is_some() {
-            ask::room::<QuizRewrite<B>>(llm, &bare, &call)?
-        } else {
-            ask::room::<QuizAuthor<B>>(llm, &bare, &call)?
+        let Some((input, places)) = self
+            .grounded::<QuizRewrite<B>>(llm, collection, &call)
+            .await?
+        else {
+            return Ok(None);
         };
+        let asking = Asking {
+            progress: None,
+            reasoning: None,
+        };
+        let settled =
+            ask::ask::<QuizRewrite<B>>(llm, &asking, &mut Scope::for_question(), &input, &call)
+                .await?;
+        Ok(match settled {
+            Settled::Answered(item) => {
+                let mut raw = item.into_raw();
+                raw.difficulty = repair.difficulty;
+                Some((vec![raw], places))
+            }
+            Settled::Unanswered(_) => None,
+        })
+    }
+
+    /// The items this request asks for, each round asking for what is still missing.
+    async fn write_new<B: Body>(
+        &self,
+        llm: &dyn LLMPort,
+        collection: &ReferenceCollection<'_>,
+    ) -> Result<Option<(Vec<RawItem>, Vec<MaterialPassage>)>> {
+        let call = model_call::answer_options();
+        let Some((input, places)) = self
+            .grounded::<QuizAuthor<B>>(llm, collection, &call)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let asking = Asking {
+            progress: None,
+            reasoning: None,
+        };
+        let wanted = self.count;
+        let found = ask::ask_new::<QuizAuthor<B>>(
+            llm,
+            &asking,
+            &mut Scope::for_question(),
+            input.clone(),
+            |standing| {
+                let remaining = wanted.saturating_sub(standing.len());
+                (remaining > 0).then(|| {
+                    input.continued(
+                        remaining,
+                        standing
+                            .iter()
+                            .map(|item| item.prompt().to_owned())
+                            .collect(),
+                    )
+                })
+            },
+            &call,
+        )
+        .await?;
+        let items = found.items.into_iter().map(Item::into_raw).collect();
+        Ok(Some((items, places)))
+    }
+
+    /// What both writers are asked with: the request holding as many retrieved
+    /// lesson passages as the window holds beside it, and where each came from.
+    /// `None` when the window holds no request with at least one passage.
+    async fn grounded<C>(
+        &self,
+        llm: &dyn LLMPort,
+        collection: &ReferenceCollection<'_>,
+        call: &CallOptions,
+    ) -> Result<Option<(Input, Vec<MaterialPassage>)>>
+    where
+        C: Answered<Input = Input>,
+    {
+        let room = ask::room::<C>(llm, &self.input(Packed::default()), call)?;
         if room == 0 {
             return Ok(None);
         }
+        let places = self.places_within(llm, collection, room).await?;
+        let shown: Vec<Passage> = places.iter().map(Passage::of).collect();
+        let input = self.input(Packed::new(shown, |passage| passage.cost(llm)));
+        if input.passages.is_empty() || !ask::leaves_least_room::<C>(llm, &input, call)? {
+            return Ok(None);
+        }
+        Ok(Some((input, places)))
+    }
+
+    /// The lesson passages most relevant to the need that `room` tokens hold,
+    /// each as the material it was cut from.
+    async fn places_within(
+        &self,
+        llm: &dyn LLMPort,
+        collection: &ReferenceCollection<'_>,
+        room: usize,
+    ) -> Result<Vec<MaterialPassage>> {
         let query = format!(
             "{} {}",
             self.need.outcome_title, self.need.outcome_description
@@ -459,48 +579,7 @@ impl Batch<'_> {
                 ..material.clone()
             });
         }
-        let shown: Vec<Passage> = places.iter().map(Passage::of).collect();
-        let packed = Packed::new(shown, |passage| passage.cost(llm));
-        if packed.within(room).is_empty() {
-            return Ok(None);
-        }
-        let input = self.input(packed);
-        let asking = Asking {
-            progress: None,
-            reasoning: None,
-        };
-        let mut scope = Scope::for_question();
-        if self.repair.is_some() {
-            let settled =
-                ask::ask::<QuizRewrite<B>>(llm, &asking, &mut scope, &input, &call).await?;
-            return Ok(match settled {
-                Settled::Answered(item) => Some((vec![item.into_raw()], places)),
-                Settled::Unanswered(_) => None,
-            });
-        }
-        let wanted = self.count;
-        let found = ask::ask_new::<QuizAuthor<B>>(
-            llm,
-            &asking,
-            &mut scope,
-            input.clone(),
-            |standing| {
-                let remaining = wanted.saturating_sub(standing.len());
-                (remaining > 0).then(|| {
-                    input.continued(
-                        remaining,
-                        standing
-                            .iter()
-                            .map(|item| item.prompt().to_owned())
-                            .collect(),
-                    )
-                })
-            },
-            &call,
-        )
-        .await?;
-        let items = found.items.into_iter().map(Item::into_raw).collect();
-        Ok(Some((items, places)))
+        Ok(places)
     }
 
     /// The items the model wrote, each built or refused with every fault it
@@ -516,14 +595,9 @@ impl Batch<'_> {
             Err(error) if self.count > 1 && smaller_parts_may_succeed(&error) => return Ok(None),
             sent => sent?,
         };
-        let Some((mut raw, chosen)) = sent else {
+        let Some((raw, chosen)) = sent else {
             return Ok(None);
         };
-        if let Some(repair) = &self.repair {
-            for item in &mut raw {
-                item.difficulty = repair.difficulty;
-            }
-        }
         let seen_refs: Vec<&MaterialPassage> = chosen.iter().collect();
         Ok(Some(
             raw.into_iter()

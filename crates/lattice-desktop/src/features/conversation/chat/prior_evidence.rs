@@ -71,7 +71,7 @@ pub(super) async fn recall(
         allowed_documents,
         existing,
         names,
-    );
+    )?;
     let matched = candidates.len();
     if token_budget == 0 {
         return Ok(Recalled {
@@ -192,7 +192,7 @@ fn rank_sources(
     allowed_documents: &HashSet<String>,
     existing: &[SourceDto],
     names: &TurnNames,
-) -> Vec<SourceDto> {
+) -> Result<Vec<SourceDto>> {
     let seen: HashSet<String> = existing.iter().map(source_key).collect();
     let mut positions = std::collections::HashMap::<String, usize>::new();
     let mut ranked: Vec<(usize, SourceDto)> = Vec::new();
@@ -218,13 +218,15 @@ fn rank_sources(
             .iter()
             .filter_map(|value| serde_json::from_value(value.clone()).ok())
             .collect();
-        let reply = ReplyText::stored(&message.content, &metadata)
-            .unwrap_or_else(|| ReplyText::legacy(names, None, &message.content, &sources));
+        let reply = match ReplyText::stored(&message.content, &metadata) {
+            Some(reply) => reply,
+            None => ReplyText::legacy(names, None, &message.content, &sources)?,
+        };
         let cited = reply.cited();
         if cited.is_empty() {
             continue;
         }
-        name_sources(names, &mut sources);
+        name_sources(names, &mut sources)?;
         for mut source in sources {
             if !source.citation_id.is_some_and(|id| cited.contains(&id)) {
                 continue;
@@ -271,7 +273,7 @@ fn rank_sources(
     }
     // Stable ties retain newest-first order; relevance beats recency.
     ranked.sort_by_key(|entry| std::cmp::Reverse(entry.0));
-    ranked.into_iter().map(|(_, source)| source).collect()
+    Ok(ranked.into_iter().map(|(_, source)| source).collect())
 }
 
 /// A web page or a course's passage: evidence no document scope governs.
@@ -378,7 +380,8 @@ mod tests {
             &HashSet::new(),
             &[],
             &TurnNames::unstored(),
-        );
+        )
+        .unwrap();
         assert_eq!(recalled.len(), 1);
         assert_eq!(recalled[0].document_id, "course:version-1");
 
@@ -392,7 +395,8 @@ mod tests {
             &HashSet::new(),
             &[],
             &TurnNames::unstored(),
-        );
+        )
+        .unwrap();
         assert!(
             scoped_out.is_empty(),
             "a library document still obeys the scope"
@@ -420,18 +424,19 @@ mod tests {
             &HashSet::new(),
             std::slice::from_ref(&current),
             &names,
-        );
+        )
+        .unwrap();
         assert_eq!(recalled.len(), 1);
         assert_eq!(recalled[0].content, old.content);
         assert_ne!(recalled[0].chunk_id, current.chunk_id);
         let mut named_before = vec![old.clone()];
-        name_sources(&names, &mut named_before);
+        name_sources(&names, &mut named_before).unwrap();
         assert!(recalled[0].citation_id.is_some());
         assert_eq!(recalled[0].citation_id, named_before[0].citation_id);
         let kept_number = recalled[0].citation_id;
         let mut combined = vec![current];
         combined.extend(recalled);
-        name_sources(&names, &mut combined);
+        name_sources(&names, &mut combined).unwrap();
         assert_eq!(combined[1].citation_id, kept_number);
         assert_ne!(combined[0].citation_id, kept_number);
         let prompt = render(&combined[1..], 0).unwrap();
@@ -462,9 +467,10 @@ mod tests {
             std::slice::from_ref(&web),
             &names,
         )
+        .unwrap()
         .is_empty());
         let allowed = ["private-doc".to_string()].into_iter().collect();
-        let recalled = rank_sources(&messages, &terms, &allowed, &[web], &names);
+        let recalled = rank_sources(&messages, &terms, &allowed, &[web], &names).unwrap();
         assert_eq!(recalled.len(), 1);
         assert_eq!(recalled[0].document_id, "private-doc");
     }
@@ -484,7 +490,8 @@ mod tests {
             &HashSet::new(),
             &[],
             &TurnNames::unstored(),
-        );
+        )
+        .unwrap();
         assert_eq!(recalled.len(), 1);
         assert_eq!(recalled[0].content, "Blueberry evidence cited");
     }
@@ -506,7 +513,8 @@ mod tests {
             &allowed,
             &[],
             &TurnNames::unstored(),
-        );
+        )
+        .unwrap();
         assert_eq!(recalled.len(), 1);
         assert_eq!(recalled[0].content, original.content);
     }
@@ -520,7 +528,7 @@ mod tests {
             chunk_id: "c1".into(),
             ..source("doc-a", "Blueberry evidence cited")
         }];
-        name_sources(&names, &mut shown);
+        name_sources(&names, &mut shown).unwrap();
         let number = shown[0].citation_id.unwrap();
         let mut answer = message(shown[0].clone());
         answer.content = format!("An earlier answer [s{number}]");
@@ -540,7 +548,8 @@ mod tests {
             &["doc-a".to_string()].into_iter().collect(),
             &[],
             &names,
-        );
+        )
+        .unwrap();
         assert_eq!(recalled.len(), 1);
         assert_eq!(recalled[0].citation_id, Some(number));
     }

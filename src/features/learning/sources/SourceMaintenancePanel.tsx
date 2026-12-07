@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, BookmarkPlus, BookOpenText, LoaderCircle, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react';
 
 
+import { learningCourseIndexStatusKey } from '@/features/learning/api/learningQueryKeys';
 import {
   useCreateLearningSourceSelector,
   useDeleteLearningSourceV2,
@@ -11,7 +12,7 @@ import {
   useSearchLearningSourcesSemantically,
 } from '@/features/learning/portability/useLearningPortability';
 import { useRetry } from '@/features/learning/practice/shared/useRetry';
-import { courseIndexKeys, useCourseIndexStatus } from '@/features/learning/sources/useCourseIndexStatus';
+import { useCourseIndexStatus } from '@/features/learning/sources/useCourseIndexStatus';
 import { useLearningSourceVersion, useLearningSourceWorkspace } from '@/features/learning/sources/useLearningSources';
 import { newId } from '@/lib/api';
 import type { LearningSourceLibraryItemDto } from '@/lib/bindings';
@@ -22,6 +23,10 @@ function sourceName(source: LearningSourceLibraryItemDto) {
 }
 
 export function SourceMaintenancePanel({ programId }: { programId: string }) {
+  return <SourceMaintenancePanelContent key={programId} programId={programId} />;
+}
+
+function SourceMaintenancePanelContent({ programId }: { programId: string }) {
   const workspace = useLearningSourceWorkspace(programId);
   const [selectedId, setSelectedId] = useState('');
   const [versionId, setVersionId] = useState('');
@@ -44,9 +49,9 @@ export function SourceMaintenancePanel({ programId }: { programId: string }) {
   const newToIndex = indexStatus?.state === 'indexing' ? indexStatus.referencesNew : 0;
   const client = useQueryClient();
   useEffect(() => {
-    if (semantic.dataUpdatedAt) void client.invalidateQueries({ queryKey: courseIndexKeys.status(programId), exact: true });
+    if (semantic.dataUpdatedAt) void client.invalidateQueries({ queryKey: learningCourseIndexStatusKey(programId), exact: true });
   }, [client, programId, semantic.dataUpdatedAt]);
-  const selectors = useCreateLearningSourceSelector(programId);
+  const selectors = useCreateLearningSourceSelector();
   const remove = useDeleteLearningSourceV2(programId);
   const restore = useReimportLearningSource(programId);
   const versions = useMemo(() => selected?.versions ?? [], [selected?.versions]);

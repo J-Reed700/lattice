@@ -1,9 +1,8 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { learningClaimReviewKey, learningPlanKey } from '@/features/learning/api/learningQueryKeys';
+import { learningClaimReviewKey, learningPlanKey, learningSourcesKey } from '@/features/learning/api/learningQueryKeys';
 import { registerLearningAffected } from '@/features/learning/edits/affected';
-import { learningSourcesKey } from '@/features/learning/sources/useLearningSources';
 import type {
   ClaimActionRequestDto,
   LearningGenerationJob,

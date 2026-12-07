@@ -41,6 +41,8 @@ export {
   DialogDescription,
 } from './dialog';
 export { Popover, PopoverTrigger, PopoverAnchor, PopoverContent } from './popover';
+export { Menu, MenuItem, MenuSeparator } from './Menu';
+export type { MenuProps, MenuItemProps } from './Menu';
 export { Badge, badgeVariants } from './badge';
 export type { BadgeProps } from './badge';
 export { Tabs, TabsList, TabsTrigger, TabsContent } from './tabs';

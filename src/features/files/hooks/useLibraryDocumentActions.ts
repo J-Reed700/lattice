@@ -8,6 +8,7 @@ import { CUSTOM_COLLECTIONS_QUERY_KEY } from '@/features/files/hooks/useCustomCo
 import { INDEXED_FOLDERS_QUERY_KEY } from '@/features/files/hooks/useIndexedFoldersQuery';
 import { INDEXING_ACTIVITIES_QUERY_KEY, INDEXING_STATUS_QUERY_KEY } from '@/features/files/hooks/useIndexingStatusQuery';
 import { LIBRARY_DOCUMENTS_QUERY_KEY } from '@/features/files/hooks/useLibraryDocumentsQuery';
+import { LEARNING_SPACE_DOCUMENTS_ROOT } from '@/features/learning/api/learningQueryKeys';
 import VaultAPI, { type ApiClient } from '@/lib/api';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { unwrapApiResult } from '@/types/api/result';
@@ -29,8 +30,7 @@ const DOCUMENT_VIEW_KEYS = [
   CORPUS_SHAPE_QUERY_KEY,
   dashboardKeys.all,
   ['chat-empty-state-stats'],
-  ['learning-space-documents'],
-  ['documents', 'study'],
+  LEARNING_SPACE_DOCUMENTS_ROOT,
   // Space memberships and the documents a conversation links.
   conversationKeys.all,
 ] as const;
@@ -121,7 +121,7 @@ export function useLibraryDocumentActions() {
       unwrapApiResult(await api.setDocumentSpaceMembership(documentId, spaceId, assigned)),
     onSuccess: (_result, { documentId }) => Promise.all([
       client.invalidateQueries({ queryKey: conversationKeys.memberships(documentId) }),
-      client.invalidateQueries({ queryKey: ['learning-space-documents'] }),
+      client.invalidateQueries({ queryKey: LEARNING_SPACE_DOCUMENTS_ROOT }),
     ]),
   });
   const addToSpace = useMutation({
@@ -129,7 +129,7 @@ export function useLibraryDocumentActions() {
       unwrapApiResult(await api.setDocumentsSpaceMembership(documentIds, spaceId, true)),
     onSuccess: (_result, { documentIds }) => Promise.all([
       ...documentIds.map((documentId) => client.invalidateQueries({ queryKey: conversationKeys.memberships(documentId) })),
-      client.invalidateQueries({ queryKey: ['learning-space-documents'] }),
+      client.invalidateQueries({ queryKey: LEARNING_SPACE_DOCUMENTS_ROOT }),
     ]),
   });
   const deleteDocuments = useMutation({

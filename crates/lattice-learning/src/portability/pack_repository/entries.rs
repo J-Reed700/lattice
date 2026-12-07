@@ -9,6 +9,7 @@ use super::{
     bank_entries::BANK_TABLE_ROWS,
     canvas_entries::CANVASES,
     conflicts::IdClaim,
+    deep_dive_entries::DEEP_DIVES,
     evidence_entries::EVIDENCE_TABLE_ROWS,
     export, importers, invalid, parse,
     program_entry::PROGRAM,
@@ -117,6 +118,7 @@ pub(super) const SECTION_ROWS: &[&dyn SectionRows] = &[
     &Provenance,
     &SourceBodies,
     &REVIEW_TABLE_ROWS,
+    &DEEP_DIVES,
 ];
 
 /// What the preview needs from a pack that passed every section's checks.

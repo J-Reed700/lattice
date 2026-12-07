@@ -1,8 +1,10 @@
+use super::{CLOSING_FORM, QUESTIONS_FORM, TEACHING_FORM};
 use serde_json::{json, Map, Value};
 
-/// A lesson answer in the form the writer is asked for, made from a lesson in
-/// the form it is saved in, citing the sentences of `prompt`'s sources that
-/// hold each quotation. A text that is not a saved lesson is returned as it is.
+/// The answer to the writer stage `prompt` asks for, made from a lesson in the
+/// form it is saved in, citing the sentences of `prompt`'s sources that hold
+/// each quotation. A text that is not a saved lesson, or a prompt that names no
+/// stage, is answered with the text as it is.
 pub(crate) fn scripted_lesson(saved: &str, prompt: &str) -> String {
     let Ok(old) = serde_json::from_str::<Value>(saved) else {
         return saved.to_owned();
@@ -126,17 +128,17 @@ pub(crate) fn scripted_lesson(saved: &str, prompt: &str) -> String {
             with_cites(question, item)
         })
         .collect();
-    let mut answer = Map::new();
-    answer.insert(
-        "ideas".into(),
-        Value::Array(
-            ideas
-                .into_iter()
-                .map(|sections| json!({"sections": sections}))
-                .collect(),
-        ),
+    let ideas = Value::Array(
+        ideas
+            .into_iter()
+            .map(|sections| json!({"sections": sections}))
+            .collect(),
     );
-    answer.extend(closers);
-    answer.insert("questions".into(), Value::Array(written));
-    Value::Object(answer).to_string()
+    match task["stageInstructions"].as_str() {
+        Some(TEACHING_FORM) => json!({"ideas": ideas}),
+        Some(CLOSING_FORM) => Value::Object(closers),
+        Some(QUESTIONS_FORM) => json!({"questions": written}),
+        _ => return saved.to_owned(),
+    }
+    .to_string()
 }

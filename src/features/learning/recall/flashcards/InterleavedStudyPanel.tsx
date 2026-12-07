@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 
-import { useQueries } from '@tanstack/react-query';
+import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import {
   Layers,
   Play,
@@ -10,11 +10,12 @@ import {
 
 import { Button } from '@/components/ui/button';
 import { useApi } from '@/contexts/ApiContext';
+import { studyDeckKey } from '@/features/learning/api/learningQueryKeys';
 import {
   FlashcardSession,
   type FlashcardMode,
 } from '@/features/learning/recall/flashcards/FlashcardSession';
-import type { StudyCardDto, StudyDeckSummaryDto } from '@/lib/bindings';
+import type { StudyCardDto, StudyDeckDto, StudyDeckSummaryDto } from '@/lib/bindings';
 import { cn } from '@/lib/utils';
 
 export interface InterleavedStudyPanelProps {
@@ -25,10 +26,25 @@ function supportsQuiz(card: StudyCardDto) {
   return (card.format ?? 'multiple_choice') === 'multiple_choice' && card.options.length > 0;
 }
 
+/** What the selected decks have loaded so far, in a shape that stays the same until a deck's data changes. */
+function loadedDecks(results: UseQueryResult<StudyDeckDto>[]) {
+  return {
+    decks: results.flatMap((result) => (result.data ? [result.data] : [])),
+    loading: results.some((result) => result.isPending),
+    errors: results.flatMap((result) => (result.error ? [result.error] : [])),
+  };
+}
+
 export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
   const api = useApi();
-  const [selectedDeckIds, setSelectedDeckIds] = useState<string[]>(() =>
+  const [chosenDeckIds, setChosenDeckIds] = useState<string[]>(() =>
     decks.slice(0, 3).map((d) => d.id),
+  );
+  // A deck deleted since it was chosen is no longer selected.
+  const existingDeckIds = useMemo(() => new Set(decks.map((deck) => deck.id)), [decks]);
+  const selectedDeckIds = useMemo(
+    () => chosenDeckIds.filter((id) => existingDeckIds.has(id)),
+    [chosenDeckIds, existingDeckIds],
   );
   const [sessionMode, setSessionMode] = useState<FlashcardMode>('flashcard');
   const [onlyDueOrWeak, setOnlyDueOrWeak] = useState(false);
@@ -39,30 +55,23 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
   const inSession = sessionCards !== null;
   const [isExpanded, setIsExpanded] = useState(false);
 
-  const isSessionActive = inSession;
-
   // Fetch full card data for each selected deck
-  const deckQueries = useQueries({
+  const { decks: loadedSelection, loading: isLoadingDecks, errors: loadErrors } = useQueries({
     queries: selectedDeckIds.map((id) => ({
-      queryKey: ['study', 'deck', id],
+      queryKey: studyDeckKey(id),
       queryFn: async () => {
         const res = await api.getStudyDeck(id);
         if (!res.ok) throw new Error(res.error);
         return res.data;
       },
-      enabled: Boolean(id) && (isExpanded || isSessionActive),
+      enabled: isExpanded || inSession,
     })),
+    combine: loadedDecks,
   });
-
-  const isLoadingDecks = deckQueries.some((q) => q.isPending);
 
   // Collect candidate cards from loaded decks
   const candidateCards = useMemo(() => {
-    const loadedDecks = deckQueries
-      .map((q) => q.data)
-      .filter((d): d is NonNullable<typeof d> => Boolean(d));
-
-    const allCards = loadedDecks.flatMap((d) => d.cards);
+    const allCards = loadedSelection.flatMap((d) => d.cards);
 
     return allCards.filter((card) => {
       if (sessionMode === 'quiz' && !supportsQuiz(card)) {
@@ -73,7 +82,7 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
       }
       return true;
     });
-  }, [deckQueries, sessionMode, onlyDueOrWeak]);
+  }, [loadedSelection, sessionMode, onlyDueOrWeak]);
 
   // Round-robin interleaving by topic
   const interleavedCards = useMemo(() => {
@@ -115,17 +124,17 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
   }, [shownCards]);
 
   const toggleDeck = (id: string) => {
-    setSelectedDeckIds((prev) =>
-      prev.includes(id) ? prev.filter((dId) => dId !== id) : [...prev, id],
+    setChosenDeckIds(
+      selectedDeckIds.includes(id) ? selectedDeckIds.filter((dId) => dId !== id) : [...selectedDeckIds, id],
     );
   };
 
   const selectAll = () => {
-    setSelectedDeckIds(decks.map((d) => d.id));
+    setChosenDeckIds(decks.map((d) => d.id));
   };
 
   const clearSelection = () => {
-    setSelectedDeckIds([]);
+    setChosenDeckIds([]);
   };
 
   if (sessionCards && sessionCards.length > 0) {
@@ -310,6 +319,12 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
               })}
             </div>
           </div>
+
+          {loadErrors.length > 0 && (
+            <p role="alert" className="mt-3 text-xs text-danger-fg">
+              {loadErrors.length === 1 ? 'A selected deck' : `${loadErrors.length} selected decks`} could not be loaded: {loadErrors[0].message}
+            </p>
+          )}
 
           {/* Launch Footer */}
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">

@@ -82,6 +82,21 @@ fn the_request_holds_no_internal_value_and_every_told_one() {
 }
 
 #[test]
+fn the_review_asks_for_the_findings_answer_and_a_little_more_for_each_open_finding() {
+    let mut review = input(&mut Marks::new());
+    let asked_for = |input: &Input| {
+        let mut scope = Scope::for_question();
+        OutlineReview::says(input, &mut scope.request())
+            .unwrap()
+            .output_tokens
+    };
+    let with_one_open = asked_for(&review);
+    review.open.clear();
+    assert_eq!(asked_for(&review), FINDINGS_ANSWER_TOKENS);
+    assert!(with_one_open > FINDINGS_ANSWER_TOKENS);
+}
+
+#[test]
 fn the_request_shows_open_findings_and_places_by_handle() {
     let input = input(&mut Marks::new());
     let mut scope = Scope::for_question();

@@ -421,9 +421,9 @@ the whole job with "Claim coverage stopped making progress"; both are gone.
 
 Completed coverage batches save their findings, including omissions, under
 receipts bound to the original section, extracted assertions, model and
-coverage policy (`coverage-unit-v2`, `coverage-mapping-v2`,
-`coverage-fidelity-v2`). Restarting reuses them instead of repeating completed
-reviews; an interrupted batch cannot create a completed receipt. Only
+coverage policy (`coverage-unit-v2`, `coverage-fidelity-v4`). Restarting
+reuses them instead of repeating completed reviews; an interrupted batch
+cannot create a completed receipt. Only
 extracted assertions count as representation in the comparison; original
 section text supplies interpretation context, and other sections are excluded.
 Every inventory claim still goes through the separate factual-evidence gate.

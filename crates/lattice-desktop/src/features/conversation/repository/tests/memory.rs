@@ -1177,7 +1177,7 @@ async fn a_fork_gets_its_own_sequence_run_and_no_inherited_memory() {
     .await
     .unwrap();
 
-    let (fork_id, copied) = repo
+    let (fork_id, copied) = branching(&pool)
         .fork(&conversation_id, Some("mm2"), "conv-fork", "Branch")
         .await
         .unwrap();

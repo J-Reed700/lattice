@@ -8,6 +8,7 @@ app, and indexes the other primitives in `src/components/ui/`.
 - [Tooltip Component](#tooltip-component)
 - [DatePicker Component](#datepicker-component)
 - [Other Primitives](#other-primitives)
+- [Workspace and study interactions](#workspace-and-study-interactions)
 - [Integration Examples](#integration-examples)
 - [Best Practices](#best-practices)
 
@@ -159,7 +160,7 @@ constraints, and quick actions. No surface uses it yet.
 ### Basic Usage
 
 ```tsx
-import { DatePicker } from '@/components/ui';
+import { DatePicker } from '@/components/ui/DatePicker';
 import { useState } from 'react';
 
 function Example() {
@@ -193,7 +194,7 @@ function Example() {
 #### Date Range Constraints
 
 ```tsx
-import { DatePicker } from '@/components/ui';
+import { DatePicker } from '@/components/ui/DatePicker';
 import { addDays } from 'date-fns';
 
 function BookingDatePicker() {
@@ -285,9 +286,10 @@ From the barrel, `@/components/ui`:
 | `Input` | `input/` | |
 | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent` | `card.tsx` | |
 | `Switch` | `switch.tsx` | |
-| `Select` | `select.tsx` | Import `SelectTrigger`, `SelectContent`, `SelectItem`, `SelectValue` from `@/components/ui/select` |
+| `Select`, `SelectGroup`, `SelectValue`, `SelectTrigger`, `SelectContent`, `SelectLabel`, `SelectItem`, `SelectSeparator` | `select.tsx` | Every part is exported from the barrel |
 | `Checkbox` | `Checkbox/` | |
 | `Dialog` | `dialog.tsx` | |
+| `Popover`, `PopoverTrigger`, `PopoverAnchor`, `PopoverContent` | `popover.tsx` | An anchored surface; `PopoverContent` takes `inheritThemeFrom` below |
 | `Badge` | `badge.tsx` | |
 | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` | `tabs.tsx` | |
 | `ScrollArea` | `ScrollArea/` | |
@@ -296,10 +298,9 @@ From the barrel, `@/components/ui`:
 | `IconButton` | `IconButton.tsx` | Icon-only button with built-in tooltip |
 | `SidebarHeader`, `SidebarSearch`, `SidebarTabs` | `SidebarHeader.tsx` | Sidebar chrome |
 
-Imported by path, not from the barrel: `popover.tsx` (`Popover`,
-`PopoverTrigger`, `PopoverAnchor`, `PopoverContent`). Toasts live in
-`src/components/Toast` (with `@/hooks/useToast`) and loading placeholders in
-`src/components/Skeleton`.
+Imported by path, not from the barrel: `DatePicker`
+(`@/components/ui/DatePicker`). Toasts live in `src/components/Toast` (with
+`@/hooks/useToast`) and loading placeholders in `src/components/Skeleton`.
 
 ---
 
@@ -317,6 +318,7 @@ palette as well as the application theme.
 | `SplitHandle` | Thin drag edge that sizes the pane on one side of it; the owner keeps the width and any saving | Left/Right step the width; double-click resets |
 | `SortableList` | Drag a handle to reorder; explicit up/down controls remain available | Move buttons or Alt+Up/Down on a row; changes are announced |
 | `PairingBoard` | Connect named cards by selecting or dragging; clear and replace assignments | Select the left item, then activate the right item; changes are announced |
+| `Menu` | A menu of actions opened from a button, built on `Popover` with `role="menu"` and `menuitem`s | Focus moves to the first enabled item on open; Up/Down move and wrap, Home/End jump; Enter/Space choose; choosing, Escape and Tab close it with focus back on the button |
 | `SaveStatus` | Consistent saving, saved, unsaved and error feedback with icons | Status/alert announcements; retry actions belong to the owning workflow |
 
 Keep domain labels, course progress, grading and save operations in feature
@@ -336,6 +338,32 @@ Escape or a cancelled pointer leaves the answer unchanged.
 `PopoverContent` accepts `inheritThemeFrom` to copy semantic palette tokens into
 its portal without inheriting layout containment. `SearchableSelect` handles
 this automatically, so its popup follows the opening surface and theme changes.
+
+### Menu
+
+`Menu` takes a `label` (its accessible name), a `trigger` (the button that opens
+it; it receives `aria-haspopup="menu"` and the open state) and its items as
+children. Choosing an item closes the menu with focus back on the trigger, then
+runs the item's `onSelect`. An action may therefore move focus (to a field it
+reveals) or open a dialog, which returns focus to the trigger when it closes;
+do not return focus by hand. Disabled items are skipped by the arrow keys, and
+when every item is disabled the menu itself takes focus, so Escape still
+closes it. While the menu has focus no key reaches a screen's own shortcuts.
+
+```tsx
+import { Menu, MenuItem, MenuSeparator } from '@/components/ui/Menu';
+
+<Menu label="Plan actions for Lesson 3" trigger={<IconButton label="Plan actions for Lesson 3"><MoreHorizontal /></IconButton>}>
+  <MenuItem onSelect={move}><ArrowUp aria-hidden="true" />Move</MenuItem>
+  <MenuItem disabled={protectedLesson} onSelect={skip}><SkipForward aria-hidden="true" />Skip</MenuItem>
+  <MenuSeparator />
+  <MenuItem onSelect={challenge}>Challenge prereq</MenuItem>
+</Menu>
+```
+
+Put an icon, if any, before the label inside the item. Pass `aria-current="page"`
+to mark the item for the page the learner is on. Do not write another
+`role="menu"` by hand.
 
 ## Integration Examples
 
@@ -426,7 +454,7 @@ These components use the following packages (already installed; see
 }
 ```
 
-Also `react` 19, `lucide-react` for icons, and Tailwind 3 for styling.
+Also `react` 19, `lucide-react` for icons, and Tailwind CSS 4 for styling.
 
 ---
 
@@ -447,7 +475,7 @@ Also `react` 19, `lucide-react` for icons, and Tailwind 3 for styling.
 
 ### Style Issues
 
-1. Use token classes, not raw colors; theme switching is driven by the `.dark` class (`darkMode: 'selector'` in `tailwind.config.js`)
+1. Use token classes, not raw colors; theme switching is driven by the `.dark` class or `data-theme="dark"` (the `dark` variant in `src/index.css`)
 2. Check for CSS specificity conflicts
 
 ---

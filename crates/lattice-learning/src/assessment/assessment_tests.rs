@@ -2035,7 +2035,7 @@ fn a_lesson_question_that_cannot_be_asked_is_stored_dropped_in_its_place() {
             (
                 LessonQuestion {
                     id: question_id.clone(),
-                    kind: kind.clone(),
+                    kind,
                     prompt: prompt.into(),
                     options,
                     source_ids: vec![],

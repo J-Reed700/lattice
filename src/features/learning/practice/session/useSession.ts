@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useQueryClient } from '@tanstack/react-query';
+
+import { invalidatePracticeSessions } from '@/features/learning/api/learningInvalidation';
 import { newId } from '@/lib/api';
 import type * as Wire from '@/lib/bindings';
 import { getErrorMessage } from '@/lib/errorUtils';
@@ -19,6 +22,7 @@ interface UseSessionArgs {
 
 /** The session's state and every call the screen makes on the engine. */
 export function useSession({ programId, initial, draft }: UseSessionArgs) {
+  const client = useQueryClient();
   const sessionId = initial.sessionId;
   const [session, setSession] = useState(initial);
   const sessionRef = useRef(initial);
@@ -198,10 +202,11 @@ export function useSession({ programId, initial, draft }: UseSessionArgs) {
   const finish = async (operationId = newId()) => {
     setFinishing(true);
     await draftRef.current.flush();
-    await guarded(
+    const finished = await guarded(
       () => sessionApi.finish({ operationId, programId, sessionId, piece: draftRef.current.piece() }),
       () => void finish(operationId),
     );
+    if (finished) await invalidatePracticeSessions(client, programId);
     setFinishing(false);
   };
 

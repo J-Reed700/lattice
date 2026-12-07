@@ -4,7 +4,7 @@ pub(crate) use crate::test_support::{fixture, pool};
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::Database;
 use sqlx::{sqlite::SqlitePoolOptions, Row};
-pub(super) fn prepared(lesson_id: &str) -> PreparedLearningLesson {
+pub(crate) fn prepared(lesson_id: &str) -> PreparedLearningLesson {
     let mut questions = Vec::new();
     let mut keys = Vec::new();
     for kind in [
@@ -1168,6 +1168,12 @@ async fn test_learning_tangents_lifecycle() -> Result<()> {
     program1.modules[0].lessons[0].title = "Lifetimes in Practice".into();
     program1.modules[0].lessons[0].objective = "Understand lifetime elision and bounds".into();
     repo.create(&program1).await?;
+    repo.accept(&AcceptLearningProgramRequestDto {
+        program_id: program1.summary.id.clone(),
+        expected_revision: 0,
+        title: program1.summary.title.clone(),
+    })
+    .await?;
 
     let p1_id = program1.summary.id.clone();
     let m1_id = program1.modules[0].id.clone();
@@ -1178,36 +1184,6 @@ async fn test_learning_tangents_lifecycle() -> Result<()> {
         "INSERT INTO learning_blocks (lesson_id, ordinal, kind, title, body, source_ids_json) VALUES (?, 0, 'explanation', 'Invariant Lifetimes', 'Lifetimes are invariant over mutable references.', '[]')"
     )
     .bind(&l1_id)
-    .execute(&pool)
-    .await?;
-
-    // Insert a candidate document in documents table
-    let doc_id = id();
-    sqlx::query(
-        "INSERT INTO documents (id, file_path, file_name, size_bytes, modified_at, checksum) VALUES (?, '/docs/rust.pdf', 'rust.pdf', 1024, '2026-01-01T00:00:00Z', 'abc123checksum')"
-    )
-    .bind(&doc_id)
-    .execute(&pool)
-    .await?;
-
-    // Link document in learning_source_library
-    let src_lib_id = id();
-    sqlx::query(
-        "INSERT INTO learning_source_library (id, program_id, kind, origin, requested_url, freshness_policy, active_version_id, pending_version_id, revision, created_at, updated_at) VALUES (?, ?, 'document', ?, NULL, 'fixed', NULL, NULL, 0, 100, 100)"
-    )
-    .bind(&src_lib_id)
-    .bind(&p1_id)
-    .bind(&doc_id)
-    .execute(&pool)
-    .await?;
-
-    // Insert a web source in learning_sources
-    let web_src_id = id();
-    sqlx::query(
-        "INSERT INTO learning_sources (id, program_id, title, url, excerpt, acquired_at) VALUES (?, ?, 'The Rust Nomicon', 'https://doc.rust-lang.org/nomicon/subtyping.html', 'Subtyping and Variance', 100)"
-    )
-    .bind(&web_src_id)
-    .bind(&p1_id)
     .execute(&pool)
     .await?;
 
@@ -1286,8 +1262,13 @@ async fn test_learning_tangents_lifecycle() -> Result<()> {
             .await?;
     let space_icon: String = space_row.get("icon");
     let space_name: String = space_row.get("name");
+    let space_prompt: Option<String> = space_row.get("space_prompt");
     assert_eq!(space_icon, "graduation-cap");
     assert_eq!(space_name, "Course · Rust Systems Programming");
+    assert_eq!(
+        space_prompt, None,
+        "the tangent's course turn supplies its instructions and the course's facts"
+    );
 
     // Verify Space membership
     let member_role: String = sqlx::query_scalar(
@@ -1300,19 +1281,39 @@ async fn test_learning_tangents_lifecycle() -> Result<()> {
 
     // Verify Conversation row
     let conv_row = sqlx::query(
-        "SELECT id, space_id, tangent_selection, tangent_parent_id, tangent_context_message_count, message_count FROM conversations WHERE id = ?"
+        "SELECT id, space_id, system_prompt, tangent_selection, tangent_parent_id, tangent_context_message_count, message_count FROM conversations WHERE id = ?"
     )
     .bind(&tangent1.conversation_id)
     .fetch_one(&pool)
     .await?;
     let conv_space: String = conv_row.get("space_id");
+    let conv_prompt: Option<String> = conv_row.get("system_prompt");
     let conv_sel: String = conv_row.get("tangent_selection");
     let conv_parent: Option<String> = conv_row.get("tangent_parent_id");
     let conv_msg_count: i64 = conv_row.get("message_count");
     assert_eq!(conv_space, tangent1.space_id);
+    assert_eq!(
+        conv_prompt, None,
+        "the tangent's course turn supplies its instructions"
+    );
     assert_eq!(conv_sel, selected_text);
     assert!(conv_parent.is_none());
     assert_eq!(conv_msg_count, 1);
+
+    let resolved_turn = crate::tutor::CourseTurn::resolve(
+        &db,
+        None,
+        &tangent1.conversation_id,
+        std::sync::Arc::new(|| {}),
+        std::sync::Arc::new(
+            lattice_core::application::services::model_contract::kept::TurnNames::unstored(),
+        ),
+    )
+    .await?;
+    assert!(
+        resolved_turn.is_some(),
+        "learning tangent should resolve as a CourseTurn"
+    );
 
     // Verify Seeded Message
     let msg_row = sqlx::query(
@@ -1328,34 +1329,6 @@ async fn test_learning_tangents_lifecycle() -> Result<()> {
     assert!(msg_content.contains("Invariant Lifetimes"));
     assert!(msg_content.contains("> Why is &mut T invariant over T while &T is covariant?"));
 
-    // Verify attached document and space membership
-    let doc_attached: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM conversation_documents WHERE conversation_id = ? AND document_id = ?",
-    )
-    .bind(&tangent1.conversation_id)
-    .bind(&doc_id)
-    .fetch_one(&pool)
-    .await?;
-    assert_eq!(doc_attached, 1);
-
-    let doc_space_member: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM document_space_memberships WHERE space_id = ? AND document_id = ?",
-    )
-    .bind(&tangent1.space_id)
-    .bind(&doc_id)
-    .fetch_one(&pool)
-    .await?;
-    assert_eq!(doc_space_member, 1);
-
-    // Verify web source attached
-    let web_attached: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM conversation_web_sources WHERE conversation_id = ? AND url = 'https://doc.rust-lang.org/nomicon/subtyping.html'"
-    )
-    .bind(&tangent1.conversation_id)
-    .fetch_one(&pool)
-    .await?;
-    assert_eq!(web_attached, 1);
-
     // Verify learning_tangents table entry
     let lt_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM learning_tangents WHERE conversation_id = ? AND program_id = ?",
@@ -1366,7 +1339,8 @@ async fn test_learning_tangents_lifecycle() -> Result<()> {
     .await?;
     assert_eq!(lt_count, 1);
 
-    // 2. Setup program 2 with a tangent to test list filtering
+    // 2. Setup program 2 with a tangent to test list filtering. A tangent
+    // branches from a lesson, and only an accepted course has lessons to open.
     let mut program2 = fixture();
     program2.summary.title = "Compiler Construction".into();
     repo.create(&program2).await?;
@@ -1382,6 +1356,16 @@ async fn test_learning_tangents_lifecycle() -> Result<()> {
         section_title: Some("Parsing ASTs".into()),
         selected_text: "How does Pratt parsing handle precedence?".into(),
     };
+    assert!(matches!(
+        repo.create_tangent(&req2).await,
+        Err(lattice_core::shared::error::AppError::InvalidInput(_))
+    ));
+    repo.accept(&AcceptLearningProgramRequestDto {
+        program_id: p2_id.clone(),
+        expected_revision: 0,
+        title: program2.summary.title.clone(),
+    })
+    .await?;
     let tangent2 = repo.create_tangent(&req2).await?;
     assert_eq!(tangent2.program_id, p2_id);
     assert_eq!(tangent2.section_title.as_deref(), Some("Parsing ASTs"));
@@ -1405,6 +1389,98 @@ async fn test_learning_tangents_lifecycle() -> Result<()> {
     Ok(())
 }
 
+/// A copy keeps the number of messages it opened with as the tangent's context,
+/// and a copy of a chat that is no tangent registers nothing.
+#[tokio::test]
+async fn a_copy_of_a_tangent_stays_registered_with_its_own_context() -> Result<()> {
+    let pool = pool().await?;
+    let db = Database::new(pool.clone());
+    let repo = LearningRepository::new(db.clone());
+    let mut program = fixture();
+    program.summary.status = LearningProgramStatus::Active;
+    repo.create(&program).await?;
+    let tangent = repo
+        .create_tangent(&CreateLearningTangentRequestDto {
+            program_id: program.summary.id.clone(),
+            module_id: program.modules[0].id.clone(),
+            lesson_id: program.modules[0].lessons[0].id.clone(),
+            section_index: None,
+            section_title: None,
+            selected_text: "Why?".into(),
+        })
+        .await?;
+    for copy_id in ["fork", "continuation", "plain", "plain-copy"] {
+        sqlx::query("INSERT INTO conversations (id, title) VALUES (?, ?)")
+            .bind(copy_id)
+            .bind(copy_id)
+            .execute(&pool)
+            .await?;
+    }
+    let copies = LearningRepository::tangent_copies();
+    let mut tx = db.begin_write().await?;
+    for (source, copy, inherited) in [
+        (tangent.conversation_id.as_str(), "fork", 3),
+        (tangent.conversation_id.as_str(), "continuation", 1),
+        ("plain", "plain-copy", 1),
+    ] {
+        copies.keep(&mut tx, source, copy, inherited).await?;
+    }
+    tx.commit().await?;
+
+    let registered: Vec<(String, i64, String)> = sqlx::query_as(
+        "SELECT conversation_id, context_message_count, selected_text FROM learning_tangents \
+         WHERE conversation_id != ? ORDER BY conversation_id",
+    )
+    .bind(&tangent.conversation_id)
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(
+        registered,
+        vec![
+            ("continuation".to_string(), 1, "Why?".to_string()),
+            ("fork".to_string(), 3, "Why?".to_string()),
+        ]
+    );
+    Ok(())
+}
+
+/// A fresh copy id never has a row, so a second registration is a bug that
+/// surfaces rather than being ignored.
+#[tokio::test]
+async fn a_copy_registered_twice_is_an_error() -> Result<()> {
+    let pool = pool().await?;
+    let db = Database::new(pool.clone());
+    let repo = LearningRepository::new(db.clone());
+    let mut program = fixture();
+    program.summary.status = LearningProgramStatus::Active;
+    repo.create(&program).await?;
+    let tangent = repo
+        .create_tangent(&CreateLearningTangentRequestDto {
+            program_id: program.summary.id.clone(),
+            module_id: program.modules[0].id.clone(),
+            lesson_id: program.modules[0].lessons[0].id.clone(),
+            section_index: None,
+            section_title: None,
+            selected_text: "Why?".into(),
+        })
+        .await?;
+    sqlx::query("INSERT INTO conversations (id, title) VALUES ('copy', 'copy')")
+        .execute(&pool)
+        .await?;
+    let copies = LearningRepository::tangent_copies();
+    let mut tx = db.begin_write().await?;
+    copies
+        .keep(&mut tx, &tangent.conversation_id, "copy", 1)
+        .await?;
+
+    let again = copies
+        .keep(&mut tx, &tangent.conversation_id, "copy", 1)
+        .await;
+
+    assert!(again.is_err(), "a second registration was accepted");
+    Ok(())
+}
+
 #[test]
 fn an_answer_key_without_reasons_keeps_its_form_and_an_old_key_still_parses() {
     let old = serde_json::json!({"questionId":"q","correctIndex":1,"explanation":"Because."});
@@ -1420,6 +1496,33 @@ fn an_answer_key_without_reasons_keeps_its_form_and_an_old_key_still_parses() {
         serde_json::to_value(&reasoned).unwrap()["rationales"],
         serde_json::json!(["", "Two fails."])
     );
+}
+
+/// The phrases that tie a model-facing prompt to one subject (software).
+const SOFTWARE_ONLY: [&str; 10] = [
+    "execution mechanism",
+    "invariant",
+    "under the hood",
+    "under-the-hood",
+    "api signature",
+    "vendor",
+    "library-specific",
+    "routes, schemas",
+    "mechanistic",
+    "state transition",
+];
+
+/// Panics, naming the phrase, when `prompt` describes depth or specifics in
+/// the terms of one subject: Lattice teaches any subject.
+#[track_caller]
+pub(crate) fn assert_subject_neutral(prompt: &str) {
+    let lowered = prompt.to_lowercase();
+    for phrase in SOFTWARE_ONLY {
+        assert!(
+            !lowered.contains(phrase),
+            "a prompt is tied to one subject by {phrase:?}: {prompt}"
+        );
+    }
 }
 
 #[track_caller]

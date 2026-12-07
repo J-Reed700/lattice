@@ -198,7 +198,7 @@ pub(super) async fn run_stages(
         request.attachment_document_ids.clone(),
         &mut evidence,
     )
-    .await;
+    .await?;
     turn.ensure_not_cancelled()?;
     let retrieved = retrieve::retrieve_evidence(
         container,
@@ -221,7 +221,7 @@ pub(super) async fn run_stages(
         retrieved,
         emit,
         &mut metrics,
-    );
+    )?;
     let Some(journal) = journal else {
         let persist_start = Instant::now();
         let (user_message_id, message_tokens) = persist_question(container, &turn, &prompt).await?;

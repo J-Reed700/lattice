@@ -530,7 +530,7 @@ async fn outline_error(window: usize, goal: String) -> String {
 
 #[tokio::test]
 async fn a_course_description_too_long_for_a_big_enough_window_says_to_shorten_it() {
-    let enough = crate::model_requirements::outline()
+    let enough = crate::model_requirements::outline(Some(crate::dto::LearningCourseDepth::Course))
         .min_context_tokens
         .unwrap();
     let error = outline_error(enough, "Learn statistics. ".repeat(20_000)).await;
@@ -544,6 +544,15 @@ async fn a_course_description_too_long_for_a_big_enough_window_says_to_shorten_i
     assert!(
         !error.contains("Raise your Learning model's context length"),
         "{error}"
+    );
+}
+
+#[test]
+fn authoring_options_use_medium_reasoning_while_answer_options_stay_low() {
+    assert_eq!(answer_options().reasoning_effort.as_deref(), Some("low"));
+    assert_eq!(
+        authoring_options().reasoning_effort.as_deref(),
+        Some("medium")
     );
 }
 

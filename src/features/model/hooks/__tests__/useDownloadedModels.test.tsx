@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { LEARNING_COURSE_INDEX_ROOT } from '@/features/learning/api/learningQueryKeys';
 import { useCloudApiKeyMutation } from '@/features/settings/hooks/useSettingsQuery';
 import { VaultAPI } from '@/lib/api';
 import type { DownloadedModel } from '@/types/downloadedModels';
@@ -62,7 +63,7 @@ describe('useDownloadedModels', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['downloaded-models'] });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['settings'] });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['active-models'] });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['learning', 'course-index'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: LEARNING_COURSE_INDEX_ROOT });
     expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['course-index-status'] });
 
     invalidateSpy.mockClear();
@@ -71,7 +72,7 @@ describe('useDownloadedModels', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['downloaded-models'] });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['settings'] });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['active-models'] });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['learning', 'course-index'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: LEARNING_COURSE_INDEX_ROOT });
     expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['course-index-status'] });
   });
 
@@ -89,7 +90,7 @@ describe('useDownloadedModels', () => {
     await act(() => result.current.setCloudApiKey({ provider: 'openai', key: 'sk-test' }));
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['settings'] });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['active-models'] });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['learning', 'course-index'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: LEARNING_COURSE_INDEX_ROOT });
     expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['course-index-status'] });
   });
 });

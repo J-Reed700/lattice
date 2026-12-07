@@ -1,7 +1,11 @@
 //! Persistence for study guide tangents: seeded conversations branching from lesson text.
 
 use super::*;
+use crate::lessons::ready_lesson::ensure_accepted;
+use async_trait::async_trait;
+use lattice_core::application::ports::ConversationCopies;
 use lattice_core::shared::error::{AppError, Result};
+use std::sync::Arc;
 
 #[derive(sqlx::FromRow)]
 struct TangentRow {
@@ -47,6 +51,11 @@ impl From<TangentRow> for LearningTangentDto {
 }
 
 impl LearningRepository {
+    /// Opens a tangent on a passage of an accepted course's lesson: a
+    /// conversation in the course's space that opens with the quoted passage,
+    /// registered with its lesson and section. Its course turn grounds it in the
+    /// course's numbered passages, so the conversation starts with no document
+    /// or web page linked, and no document joins the course's space.
     pub async fn create_tangent(
         &self,
         request: &CreateLearningTangentRequestDto,
@@ -64,11 +73,11 @@ impl LearningRepository {
         #[derive(sqlx::FromRow)]
         struct ProgramRow {
             title: String,
-            goal: String,
+            status: String,
         }
 
         let program = sqlx::query_as::<_, ProgramRow>(
-            "SELECT title, goal FROM learning_programs WHERE id = ?",
+            "SELECT title, status FROM learning_programs WHERE id = ?",
         )
         .bind(&request.program_id)
         .fetch_optional(&mut *tx)
@@ -76,15 +85,15 @@ impl LearningRepository {
         .ok_or_else(|| {
             AppError::NotFound(format!("Learning program {} not found", request.program_id))
         })?;
+        ensure_accepted(parse_status(&program.status)?, "starting a tangent")?;
 
         #[derive(sqlx::FromRow)]
         struct ModuleRow {
             title: String,
-            summary: String,
         }
 
         let module = sqlx::query_as::<_, ModuleRow>(
-            "SELECT title, summary FROM learning_modules WHERE id = ? AND program_id = ?",
+            "SELECT title FROM learning_modules WHERE id = ? AND program_id = ?",
         )
         .bind(&request.module_id)
         .bind(&request.program_id)
@@ -97,11 +106,10 @@ impl LearningRepository {
         #[derive(sqlx::FromRow)]
         struct LessonRow {
             title: String,
-            objective: String,
         }
 
         let lesson = sqlx::query_as::<_, LessonRow>(
-            "SELECT title, objective FROM learning_lessons WHERE id = ? AND program_id = ? AND module_id = ?",
+            "SELECT title FROM learning_lessons WHERE id = ? AND program_id = ? AND module_id = ?",
         )
         .bind(&request.lesson_id)
         .bind(&request.program_id)
@@ -163,24 +171,22 @@ impl LearningRepository {
                 base_name
             };
 
-            let space_prompt = format!(
-                "You are a study guide tutor for the course \"{}\" (Goal: {}). Help the learner explore side-questions and tangents deeply while connecting insights back to the course curriculum.",
-                program.title, program.goal
-            );
             let space_desc = format!("Study space for course \"{}\"", program.title);
 
+            // No space prompt: a tangent's course turn supplies its instructions
+            // and the course's facts, which a prompt written here would repeat
+            // and let go stale as the course changes.
             sqlx::query(
                 r#"
                 INSERT OR IGNORE INTO conversation_spaces (
-                    id, name, description, icon, accent_color, space_prompt,
+                    id, name, description, icon, accent_color,
                     tool_preferences_json, is_archived, sort_order, created_at, updated_at
-                ) VALUES (?, ?, ?, 'graduation-cap', NULL, ?, NULL, 0, 0, ?, ?)
+                ) VALUES (?, ?, ?, 'graduation-cap', NULL, NULL, 0, 0, ?, ?)
                 "#,
             )
             .bind(&space_id)
             .bind(&space_name)
             .bind(&space_desc)
-            .bind(&space_prompt)
             .bind(&now_iso)
             .bind(&now_iso)
             .execute(&mut *tx)
@@ -223,31 +229,20 @@ impl LearningRepository {
             collapsed_title
         };
 
-        let mut system_prompt = format!(
-            "You are an interactive AI study tutor for the course \"{}\".\nCourse Goal: {}\n\nCurrent Context:\n- Module: {}\n  Summary: {}\n- Lesson: {}\n  Objective: {}\n",
-            program.title, program.goal, module.title, module.summary, lesson.title, lesson.objective
-        );
-        if let Some(sec) = &section_title {
-            system_prompt.push_str(&format!("- Section: {}\n", sec));
-        }
-        system_prompt.push_str(&format!(
-            "\nThe learner initiated this tangent from the following study guide passage:\n\"\"\"\n{}\n\"\"\"\nHelp the learner explore their questions deeply while connecting insights back to the course concepts.",
-            trimmed
-        ));
-
+        // No system prompt: the tangent's course turn supplies its instructions,
+        // and the selection travels in the seeded assistant message below.
         sqlx::query(
             r#"
             INSERT INTO conversations (
-                id, title, system_prompt, space_id,
+                id, title, space_id,
                 created_at, updated_at, message_count, total_tokens,
                 next_message_sequence,
                 tangent_parent_id, tangent_selection, tangent_context_message_count
-            ) VALUES (?, ?, ?, ?, ?, ?, 1, 0, 2, NULL, ?, 1)
+            ) VALUES (?, ?, ?, ?, ?, 1, 0, 2, NULL, ?, 1)
             "#,
         )
         .bind(&conversation_id)
         .bind(&title)
-        .bind(&system_prompt)
         .bind(&space_id)
         .bind(&now_iso)
         .bind(&now_iso)
@@ -288,92 +283,6 @@ impl LearningRepository {
         .bind(&content_digest)
         .execute(&mut *tx)
         .await?;
-
-        let mut candidate_doc_ids = Vec::new();
-        let library_doc_ids: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT origin FROM learning_source_library WHERE program_id = ? AND kind = 'document' AND deleted_at IS NULL",
-        )
-        .bind(&request.program_id)
-        .fetch_all(&mut *tx)
-        .await?;
-        candidate_doc_ids.extend(library_doc_ids);
-
-        let source_doc_ids: Vec<String> = sqlx::query_scalar(
-            "SELECT id FROM learning_sources WHERE program_id = ? AND url IS NULL",
-        )
-        .bind(&request.program_id)
-        .fetch_all(&mut *tx)
-        .await?;
-        candidate_doc_ids.extend(source_doc_ids);
-
-        candidate_doc_ids.sort();
-        candidate_doc_ids.dedup();
-
-        for doc_id in candidate_doc_ids {
-            let exists: bool =
-                sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM documents WHERE id = ?")
-                    .bind(&doc_id)
-                    .fetch_one(&mut *tx)
-                    .await?
-                    > 0;
-
-            if exists {
-                sqlx::query(
-                    "INSERT OR IGNORE INTO conversation_documents (conversation_id, document_id, added_at) VALUES (?, ?, ?)",
-                )
-                .bind(&conversation_id)
-                .bind(&doc_id)
-                .bind(&now_iso)
-                .execute(&mut *tx)
-                .await?;
-
-                sqlx::query(
-                    "INSERT OR IGNORE INTO document_space_memberships (document_id, space_id, created_at) VALUES (?, ?, ?)",
-                )
-                .bind(&doc_id)
-                .bind(&space_id)
-                .bind(&now_iso)
-                .execute(&mut *tx)
-                .await?;
-            }
-        }
-
-        #[derive(sqlx::FromRow)]
-        struct WebSourceRow {
-            url: Option<String>,
-            title: String,
-            excerpt: String,
-        }
-
-        let web_sources = sqlx::query_as::<_, WebSourceRow>(
-            "SELECT url, title, excerpt FROM learning_sources WHERE program_id = ? AND url IS NOT NULL",
-        )
-        .bind(&request.program_id)
-        .fetch_all(&mut *tx)
-        .await?;
-
-        for ws in web_sources {
-            if let Some(url) = ws.url {
-                let web_id = uuid::Uuid::new_v4().to_string();
-                let normalized = url.trim().to_lowercase();
-                sqlx::query(
-                    r#"
-                    INSERT OR IGNORE INTO conversation_web_sources (
-                        id, conversation_id, url, normalized_url, title, excerpt, added_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    "#,
-                )
-                .bind(&web_id)
-                .bind(&conversation_id)
-                .bind(&url)
-                .bind(&normalized)
-                .bind(&ws.title)
-                .bind(&ws.excerpt)
-                .bind(&now_iso)
-                .execute(&mut *tx)
-                .await?;
-            }
-        }
 
         sqlx::query(
             r#"
@@ -417,6 +326,11 @@ impl LearningRepository {
         })
     }
 
+    /// The course tangents a learner sees, most recently active first: every
+    /// registered tangent of the course, or of every course when `program_id` is
+    /// blank, except a side thread branched from a message of another chat. A
+    /// side thread is listed under the chat it was branched from, as every side
+    /// thread is, until it is promoted to a chat of its own.
     pub async fn list_tangents(&self, program_id: Option<&str>) -> Result<Vec<LearningTangentDto>> {
         let pid = program_id.map(str::trim).filter(|s| !s.is_empty());
         let mut read = self.db.begin_read().await?;
@@ -445,6 +359,7 @@ impl LearningRepository {
             INNER JOIN learning_modules m ON m.id = lt.module_id AND m.program_id = lt.program_id
             INNER JOIN learning_lessons l ON l.id = lt.lesson_id AND l.program_id = lt.program_id
             WHERE (? IS NULL OR lt.program_id = ?)
+              AND c.tangent_parent_id IS NULL
             ORDER BY c.updated_at DESC, lt.created_at DESC
             "#,
         )
@@ -456,3 +371,64 @@ impl LearningRepository {
         Ok(rows.into_iter().map(LearningTangentDto::from).collect())
     }
 }
+
+impl LearningRepository {
+    /// What a copy of a conversation keeps of a tangent's registration.
+    pub fn tangent_copies() -> Arc<dyn ConversationCopies> {
+        Arc::new(TangentCopies)
+    }
+}
+
+/// A copy of a course's tangent is a course tangent of the same section, however
+/// it came about: a fork, a continuation, or a message tangent branched from
+/// the tangent's conversation. It shows the passage its own conversation was
+/// opened on, when that has one, else the tangent's. This is the one place that
+/// says so.
+struct TangentCopies;
+
+#[async_trait]
+impl ConversationCopies for TangentCopies {
+    async fn keep(
+        &self,
+        tx: &mut WriteTx,
+        source_id: &str,
+        copy_id: &str,
+        inherited_messages: u32,
+    ) -> Result<()> {
+        sqlx::query(
+            r#"
+            INSERT INTO learning_tangents (
+                conversation_id, program_id, module_id, lesson_id,
+                section_index, section_title, selected_text,
+                context_message_count, created_at
+            )
+            SELECT ?, lt.program_id, lt.module_id, lt.lesson_id,
+                   lt.section_index, lt.section_title,
+                   COALESCE(
+                       (SELECT NULLIF(TRIM(c.tangent_selection), '') FROM conversations c WHERE c.id = ?),
+                       lt.selected_text
+                   ),
+                   ?, ?
+            FROM learning_tangents lt
+            WHERE lt.conversation_id = ?
+            "#,
+        )
+        .bind(copy_id)
+        .bind(copy_id)
+        .bind(i64::from(inherited_messages))
+        .bind(chrono::Utc::now().timestamp())
+        .bind(source_id)
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod migration_harness;
+#[cfg(test)]
+mod prompt_migration_tests;
+#[cfg(test)]
+mod source_migration_tests;
+#[cfg(test)]
+mod tests;

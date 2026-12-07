@@ -1,9 +1,8 @@
 import { create } from 'zustand';
 
-import { invalidateLearningSourceDependents } from '@/features/learning/api/learningInvalidation';
-import { learningClaimReviewKey, learningLessonEvidencePrefix } from '@/features/learning/api/learningQueryKeys';
+import { invalidateLearningSourceDependents, invalidateLearningSourcesAdded } from '@/features/learning/api/learningInvalidation';
+import { learningSourcesKey } from '@/features/learning/api/learningQueryKeys';
 import { failureLine } from '@/features/learning/lessons/review/claimReviewCopy';
-import { learningSourcesKey } from '@/features/learning/sources/useLearningSources';
 import { type ApiClient, isConflict } from '@/lib/api';
 import type {
   AttachEvidenceDto,
@@ -260,12 +259,7 @@ export const useSourceRecheckStore = create<SourceRecheckStore>((set, get) => {
         throw cause;
       } finally {
         patchAttach(key, { backendPending: false });
-        await Promise.all([
-          client.invalidateQueries({ queryKey: learningClaimReviewKey(programId, lessonId) }),
-          client.invalidateQueries({ queryKey: learningLessonEvidencePrefix(programId) }),
-          client.invalidateQueries({ queryKey: learningSourcesKey(programId) }),
-          invalidateLearningSourceDependents(client, programId),
-        ]);
+        await invalidateLearningSourcesAdded(client, programId);
       }
     },
 

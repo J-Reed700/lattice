@@ -182,10 +182,8 @@ impl TeachingFindingsRepository {
         let mut held = Held::default();
         for row in &rows {
             let id = FindingId::stored(row.finding_key.clone());
-            let number = (row.identity == "finding")
-                .then(|| id.reviewer_number())
-                .flatten();
-            if let Some(number) = number {
+            let reviewer = (row.identity == "finding").then(|| id.reviewer()).flatten();
+            if let Some((_, number)) = reviewer {
                 held.next_number = held.next_number.max(number.saturating_add(1));
             }
             let Some(site) = site_of(&row.site, row.unit_index) else {
@@ -195,11 +193,16 @@ impl TeachingFindingsRepository {
                 continue;
             }
             if row.identity == "finding" {
-                if let Some(number) = number {
-                    let finding = ReviewFinding::reviewer(number, Some(site), row.note.clone())
-                        .with_summary(row.summary.clone().unwrap_or_default())
-                        .with_passage(row.passage.as_deref().unwrap_or_default())
-                        .with_sentence(row.sentence.as_deref().unwrap_or_default());
+                if let Some((shortcoming, number)) = reviewer {
+                    let finding = ReviewFinding::reviewer_of(
+                        number,
+                        shortcoming,
+                        Some(site),
+                        row.note.clone(),
+                    )
+                    .with_summary(row.summary.clone().unwrap_or_default())
+                    .with_passage(row.passage.as_deref().unwrap_or_default())
+                    .with_sentence(row.sentence.as_deref().unwrap_or_default());
                     held.reviewer.push((finding, row.unit_sha256.clone()));
                 }
                 held.ids.insert(id);
@@ -208,7 +211,7 @@ impl TeachingFindingsRepository {
             }
         }
         held.reviewer
-            .sort_by_key(|(finding, _)| finding.id().reviewer_number());
+            .sort_by_key(|(finding, _)| finding.origin.reviewer_number());
         Ok(held)
     }
 

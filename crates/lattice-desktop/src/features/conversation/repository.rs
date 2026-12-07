@@ -28,6 +28,7 @@ mod workspace;
 #[cfg(test)]
 mod write_tests;
 
+pub use branching_port::BranchRepository;
 use lattice_core::shared::persistence::Database;
 
 /// SQLite implementation of the conversation repository.

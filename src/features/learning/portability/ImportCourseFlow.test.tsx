@@ -5,6 +5,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { LEARNING_PROGRAMS_KEY, learningProgramKey } from '@/features/learning/api/learningQueryKeys';
 import { CONFLICT_POLICIES } from '@/features/learning/portability/conflictPolicies';
 import { ImportCourseFlow } from '@/features/learning/portability/ImportCourseFlow';
 import { resetPortabilityRunStore } from '@/features/learning/portability/portabilityRunStore';
@@ -86,8 +87,8 @@ describe('Importing a course onto this computer', () => {
     await waitFor(() => expect(mocks.onImported).toHaveBeenCalledWith('course-1', 'Field biology'));
     expect(mocks.apply.mock.calls[0][0]).toEqual({ previewId: request.previewId, expectedRootSha256: 'root-checksum', operationId: expect.any(String) });
     expect(mocks.flush).toHaveBeenCalled();
-    expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ['learning-programs'] }));
-    expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ['learning-program', 'course-1'] }));
+    expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({ queryKey: LEARNING_PROGRAMS_KEY }));
+    expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({ queryKey: learningProgramKey('course-1') }));
     expect(screen.getByText('Dry run · applied')).toBeVisible();
     expect(screen.getByRole('status')).toHaveTextContent('“Field biology” is ready on this computer.');
   });

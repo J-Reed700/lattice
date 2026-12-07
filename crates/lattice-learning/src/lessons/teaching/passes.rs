@@ -33,8 +33,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::review_findings::{
-    sentences_in, sentences_of, subject_of, FindingId, FindingSite, Held, Origin, ReviewFinding,
-    SetAside,
+    sentences_in, sentences_of, subject_of, FindingId, FindingSite, Held, OriginKind,
+    ReviewFinding, SetAside,
 };
 
 /// Attempts one finding is given: a first, and one retry that is told what
@@ -131,7 +131,7 @@ pub(super) struct Passes {
     held_because: BTreeMap<FindingId, &'static str>,
     /// Sentence digest to the repairs those words have been through, per kind
     /// of defect.
-    worked: BTreeMap<String, BTreeMap<String, u8>>,
+    worked: BTreeMap<String, BTreeMap<OriginKind, u8>>,
     /// For each place, the most repairs a reviewer finding with no passage
     /// there has been charged.
     passage_less: BTreeMap<FindingSite, u8>,
@@ -149,7 +149,7 @@ pub(super) struct Passes {
 struct Kept {
     spent: Vec<(FindingId, u8)>,
     last: Vec<(FindingId, Outcome)>,
-    worked: BTreeMap<String, BTreeMap<String, u8>>,
+    worked: BTreeMap<String, BTreeMap<OriginKind, u8>>,
     #[serde(default)]
     passage_less: Vec<(FindingSite, u8)>,
     #[serde(default)]
@@ -159,16 +159,16 @@ struct Kept {
 }
 
 /// Raises `kind`'s count in `counts` to at least `count`.
-fn raise(counts: &mut BTreeMap<String, u8>, kind: &str, count: u8) {
+fn raise(counts: &mut BTreeMap<OriginKind, u8>, kind: OriginKind, count: u8) {
     if count > 0 {
-        let held = counts.entry(kind.to_owned()).or_default();
+        let held = counts.entry(kind).or_default();
         *held = (*held).max(count);
     }
 }
 
 /// Whether a reviewer's finding has no passage to count the repairs of.
 fn passage_less(finding: &ReviewFinding) -> bool {
-    matches!(finding.origin, Origin::Reviewer { .. }) && finding.passage.is_none()
+    finding.origin.is_reviewer() && finding.passage.is_none()
 }
 
 impl Passes {
@@ -299,7 +299,7 @@ impl Passes {
             if self.spent.contains_key(&id) {
                 continue;
             }
-            if matches!(finding.origin, Origin::Reviewer { .. })
+            if finding.origin.is_reviewer()
                 && about.iter().any(|digest| self.stored.contains(digest))
             {
                 start = REPAIRS_PER_FINDING;
@@ -361,7 +361,7 @@ impl Passes {
         let own = *spent;
         for digest in self.words.get(&id).into_iter().flatten() {
             let counts = self.worked.entry(digest.clone()).or_default();
-            raise(counts, &finding.origin.kind(), own);
+            raise(counts, finding.origin.kind(), own);
         }
         if passage_less(finding) {
             let site = finding.site.unwrap_or(FindingSite::Lesson);
@@ -435,15 +435,15 @@ impl Passes {
             .filter_map(|digest| self.worked.get(digest))
         {
             for (kind, count) in counts {
-                raise(&mut carried, kind, *count);
+                raise(&mut carried, *kind, *count);
             }
         }
         let spent = self.spent.get(&finding.id()).copied().unwrap_or_default();
-        raise(&mut carried, &finding.origin.kind(), spent);
+        raise(&mut carried, finding.origin.kind(), spent);
         for sentence in sentences {
             let counts = self.worked.entry(subject_of(&sentence)).or_default();
             for (kind, count) in &carried {
-                raise(counts, kind, *count);
+                raise(counts, *kind, *count);
             }
         }
     }

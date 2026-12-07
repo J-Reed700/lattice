@@ -1,17 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
+import { invalidateRecallChanged } from '@/features/learning/api/learningInvalidation';
 import { learningMemoryKey } from '@/features/learning/api/learningQueryKeys';
 import type {
   EnsureLearningLessonNoteRequestDto,
-  GenerateLearningCardDraftsRequestDto,
   LearningCardDraftActionRequestDto,
   LearningMemoryDto,
   ReviewStudyCardRequestDto,
   SaveLearningCardDraftRequestDto,
 } from '@/lib/bindings';
-
-export { learningMemoryKey } from '@/features/learning/api/learningQueryKeys';
 
 function unwrap<T>(result: { ok: true; data: T } | { ok: false; error: string }): T {
   if (!result.ok) throw new Error(result.error);
@@ -46,17 +44,23 @@ export function useEnsureLearningLessonNote() {
   const api = useApi();
   return useMemoryMutation<EnsureLearningLessonNoteRequestDto>(api.ensureLearningLessonNote);
 }
-export function useGenerateLearningCardDrafts() {
-  const api = useApi();
-  return useMemoryMutation<GenerateLearningCardDraftsRequestDto>(api.generateLearningCardDrafts);
-}
 export function useSaveLearningCardDraft() {
   const api = useApi();
   return useMemoryMutation<SaveLearningCardDraftRequestDto>(api.saveLearningCardDraft);
 }
+/** An accepted draft is a new card in the course's deck, so the decks, recall and practice due move too. */
 export function useAcceptLearningCardDraft() {
   const api = useApi();
-  return useMemoryMutation<LearningCardDraftActionRequestDto>(api.acceptLearningCardDraft);
+  const client = useQueryClient();
+  return useMutation({
+    // Accepting makes a card; like the other memory commands it is retried only by the learner.
+    retry: false,
+    mutationFn: async (request: LearningCardDraftActionRequestDto) => unwrap(await api.acceptLearningCardDraft(request)),
+    onSuccess: async (memory) => {
+      client.setQueryData(learningMemoryKey(memory.programId), memory);
+      await invalidateRecallChanged(client);
+    },
+  });
 }
 export function useDiscardLearningCardDraft() {
   const api = useApi();
@@ -68,8 +72,6 @@ export function useReviewLearningStudyCard() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (request: ReviewStudyCardRequestDto) => unwrap(await api.reviewStudyCard(request)),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ['learning-memory'] });
-    },
+    onSuccess: () => invalidateRecallChanged(client),
   });
 }

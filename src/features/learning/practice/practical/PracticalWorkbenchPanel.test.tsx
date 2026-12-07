@@ -5,6 +5,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { learningSourcesKey } from "@/features/learning/api/learningQueryKeys";
 import { LEARNER_TEXT_MAX_CHARS } from "@/features/learning/model/learnerTextLimit";
 import { resetPracticalGenerationStore, usePracticalGenerationStore } from "@/features/learning/practice/practical/practicalGenerationStore";
 import { type ComposerRequest, PracticalWorkbenchPanel } from "@/features/learning/practice/practical/PracticalWorkbenchPanel";
@@ -790,7 +791,7 @@ describe("Learning Studio Labs & simulations", () => {
     await user.type(within(dialog).getByLabelText("Job description or company notes"), "Practice a backend role at Acme.");
     await user.click(within(dialog).getByRole("button", { name: "Generate activity" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("The interview plan could not be generated.");
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["learning-sources", "program-1"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: learningSourcesKey("program-1") });
   });
 
   it("recovers saved interview feedback when the finish acknowledgement is lost", async () => {

@@ -5,6 +5,8 @@
  * Provides type-safe error handling and standardized error format.
  */
 
+import { ErrorCode } from './errorCodes';
+
 /**
  * Structured error from the backend. Errors that never reached a command
  * (Tauri's own rejections, renderer exceptions) are carried as `UNKNOWN`.
@@ -57,17 +59,29 @@ export function isFailure<T>(result: ApiResult<T>): result is ApiFailure {
   return result.ok === false;
 }
 
-/** Preserve structured backend details when crossing a promise-based boundary. */
+/**
+ * A failed call as an `Error` crossing a promise-based boundary: the backend's
+ * message, its code, and its own text for Details when it gave any. Every
+ * failure becomes this one shape, so whoever shows it reads it one way.
+ */
 export class ApiRequestError extends Error {
-  readonly details?: ApiError;
-  constructor(failure: ApiFailure) {
-    super(failure.error);
-    this.name = 'ApiRequestError';
-    this.details = failure.details;
+  readonly code: ErrorCode;
+  declare readonly details?: string;
+
+  constructor({ code, message, details }: ApiError) {
+    super(message);
+    this.name = code;
+    this.code = code;
+    if (details) this.details = details;
+  }
+
+  /** The error a failed call carries: its message, with the code and text its structured error gives. */
+  static of({ error, details }: ApiFailure): ApiRequestError {
+    return new ApiRequestError({ code: details?.code ?? ErrorCode.UNKNOWN, message: error, details: details?.details ?? null });
   }
 }
 
 export function unwrapApiResult<T>(result: ApiResult<T>): T {
-  if (!result.ok) throw new ApiRequestError(result);
+  if (!result.ok) throw ApiRequestError.of(result);
   return result.data;
 }

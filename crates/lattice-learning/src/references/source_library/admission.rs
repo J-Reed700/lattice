@@ -117,11 +117,11 @@ impl LearningSourceLibraryRepository {
         stored::refused_sources(&self.database, program_id).await
     }
 
-    /// The sources research added that the gate admitted and no lesson cites
-    /// now: no finding of a lesson's report rests on them, and no block,
-    /// assessment item or recall card names them. Nothing is listed while a
-    /// lesson is being prepared, as the job may be about to cite what research
-    /// just added.
+    /// The sources research added that the gate admitted and nothing in the
+    /// course cites now: no finding of a lesson's report rests on them, and no
+    /// row of a table that [`citations`](super::citations) lists uses them.
+    /// Nothing is listed while a lesson is being prepared, as the job may be
+    /// about to cite what research just added.
     pub async fn unused_research_sources(&self, program_id: &str) -> Result<Vec<UnusedSource>> {
         if stored::job_running(&self.database, LESSON_PREPARATION, program_id).await? {
             return Ok(Vec::new());

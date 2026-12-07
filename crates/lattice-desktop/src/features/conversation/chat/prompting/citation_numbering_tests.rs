@@ -109,11 +109,11 @@ fn tool_passages_append_without_renumbering_existing_citations() {
     let names = TurnNames::unstored();
     let mut original = vec![source("original", "doc-a", "alpha.md", 0)];
     original[0].citation_id = None;
-    name_sources(&names, &mut original);
+    name_sources(&names, &mut original).unwrap();
     let mut added = source("new", "doc-a", "alpha.md", 0);
     added.citation_id = None;
     let mut sources = vec![original[0].clone(), added];
-    name_sources(&names, &mut sources);
+    name_sources(&names, &mut sources).unwrap();
     assert_eq!(sources[0].citation_id, original[0].citation_id);
     assert_ne!(sources[1].citation_id, sources[0].citation_id);
     assert!(sources[1].citation_id.is_some());
