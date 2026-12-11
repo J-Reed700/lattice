@@ -145,6 +145,17 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             lattice::features::git_review::plugin::git_review_reorder_presets,
             lattice::features::git_review::plugin::git_review_repository_settings,
             lattice::features::git_review::plugin::git_review_set_repository_settings,
+            lattice::features::git_review::plugin::git_review_discussions,
+            lattice::features::git_review::plugin::git_review_add_discussion,
+            lattice::features::git_review::plugin::git_review_add_comment,
+            lattice::features::git_review::plugin::git_review_edit_comment,
+            lattice::features::git_review::plugin::git_review_delete_comment,
+            lattice::features::git_review::plugin::git_review_set_discussion_state,
+            lattice::features::git_review::plugin::git_review_accept_drafts,
+            lattice::features::git_review::plugin::git_review_dismiss_drafts,
+            lattice::features::git_review::plugin::git_review_interdiff,
+            lattice::features::git_review::plugin::git_review_watch,
+            lattice::features::git_review::plugin::git_review_unwatch,
             lattice::features::learning::plugin::get_learning_plan,
             lattice::features::learning::plugin::get_learning_portability_workspace,
             lattice::features::learning::plugin::export_learning_pack,
@@ -644,6 +655,8 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         // Event payloads of the frozen web snapshot feature.
         .typ::<lattice::features::web::snapshots::WebPageSnapshotChangedEvent>()
         .typ::<lattice::features::web::snapshots::WebPageSnapshotLinkEvent>()
+        // The payload of `git-review://changed`: an event, so no command returns it.
+        .typ::<lattice_core::application::contracts::git_review::ReviewChangedDto>()
         // Persisted in `metadata.turn` rather than returned by a command, so it
         // reaches no signature on its own and has to be named here.
         .typ::<lattice::features::conversation::chat::TurnRecordDto>()

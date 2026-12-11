@@ -46,6 +46,7 @@ mod diff;
 mod error;
 mod fingerprint;
 mod ids;
+mod ignored;
 mod limits;
 mod lookup;
 mod refs;

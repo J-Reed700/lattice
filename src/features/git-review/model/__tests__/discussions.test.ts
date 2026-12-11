@@ -1,0 +1,194 @@
+import { describe, expect, it } from 'vitest';
+
+import type * as Wire from '@/lib/bindings';
+
+import {
+  anchorFixture,
+  commentFixture,
+  discussionFixture,
+  draftFixture,
+} from '../../__tests__/discussionFixtures';
+import {
+  anchorLabel,
+  authorLabel,
+  canChangeComment,
+  discussionOrder,
+  draftIdsOf,
+  excerpt,
+  groupByPath,
+  isFileGone,
+  isOpen,
+  isOutdated,
+  kindLabel,
+  neighbour,
+  noteOf,
+  splitOutdated,
+  suggestionEdit,
+  visibleDiscussions,
+} from '../discussions';
+
+const at = (id: string, path: string, startLine: number, over: Partial<Wire.DiscussionDto> = {}) =>
+  discussionFixture({ id, anchor: anchorFixture({ path, startLine, lineCount: 1 }), ...over });
+
+describe('words', () => {
+  it('names the kinds and the authors', () => {
+    expect(kindLabel('must_fix')).toBe('Must fix');
+    expect(kindLabel('praise')).toBe('Praise');
+    expect(authorLabel('user')).toBe('You');
+    expect(authorLabel('assistant')).toBe('Assistant');
+    expect(authorLabel('forge')).toBe('Code host');
+  });
+
+  it('says where a discussion is, and cuts a comment to a line for a summary', () => {
+    expect(anchorLabel(anchorFixture({ startLine: 11, lineCount: 2 }))).toBe('lines 11–12 (head)');
+    expect(anchorLabel(anchorFixture({ side: 'base', startLine: 4, lineCount: 1 }))).toBe('line 4 (base)');
+    expect(excerpt('  First line\nsecond line')).toBe('First line');
+    expect(excerpt('x'.repeat(200), 10)).toBe('xxxxxxxxx…');
+    expect(excerpt('')).toBe('');
+  });
+
+  it('lets the reader change their comments and the assistant’s, and not the code host’s', () => {
+    expect(canChangeComment(commentFixture())).toBe(true);
+    expect(canChangeComment(draftFixture())).toBe(true);
+    expect(canChangeComment({ author: 'forge' } as never)).toBe(false);
+  });
+});
+
+describe('suggestionEdit', () => {
+  it('keeps a suggestion that was not touched, and has nothing to say when there was none and is none', () => {
+    expect(suggestionEdit('let a = 1;', 'let a = 1;')).toEqual({ action: 'keep' });
+    expect(suggestionEdit('', '')).toEqual({ action: 'keep' });
+    expect(suggestionEdit(null, null)).toEqual({ action: 'keep' });
+  });
+
+  it('removes the suggestion the reader took away', () => {
+    expect(suggestionEdit('let a = 1;', null)).toEqual({ action: 'remove' });
+    expect(suggestionEdit('', null)).toEqual({ action: 'remove' });
+  });
+
+  it('replaces it with the new text, or adds one to a comment that had none', () => {
+    expect(suggestionEdit('let a = 1;', 'let a = 2;')).toEqual({ action: 'replace', text: 'let a = 2;' });
+    expect(suggestionEdit(null, 'let a = 2;')).toEqual({ action: 'replace', text: 'let a = 2;' });
+  });
+
+  it('takes an empty suggestion for a request to delete the lines, which is not a removal', () => {
+    expect(suggestionEdit('let a = 1;', '')).toEqual({ action: 'replace', text: '' });
+    expect(suggestionEdit(null, '')).toEqual({ action: 'replace', text: '' });
+  });
+});
+
+describe('isFileGone', () => {
+  it('is a discussion whose file is not in the round', () => {
+    expect(isFileGone(discussionFixture({ anchorStatus: 'file_gone' }))).toBe(true);
+    expect(isFileGone(discussionFixture({ anchorStatus: 'outdated' }))).toBe(false);
+    expect(isFileGone(discussionFixture())).toBe(false);
+  });
+});
+
+describe('drafts', () => {
+  it('are the comments waiting in a discussion, wherever it is', () => {
+    const list = [
+      discussionFixture({ id: 'd1', comments: [commentFixture({ id: 'c1' }), draftFixture({ id: 'c2' })] }),
+      discussionFixture({ id: 'd2', comments: [commentFixture({ id: 'c3' })] }),
+      discussionFixture({ id: 'd3', comments: [draftFixture({ id: 'c4' }), draftFixture({ id: 'c5' })] }),
+    ];
+    expect(draftIdsOf(list)).toEqual(['c2', 'c4', 'c5']);
+  });
+});
+
+describe('what shows', () => {
+  const open = discussionFixture({ id: 'open' });
+  const resolved = discussionFixture({ id: 'resolved', state: 'resolved' });
+  const resolvedWithDraft = discussionFixture({
+    id: 'resolved-draft',
+    state: 'resolved',
+    comments: [commentFixture(), draftFixture()],
+  });
+
+  it('is every discussion, or without the resolved ones that have nothing waiting for the reader', () => {
+    const all = [open, resolved, resolvedWithDraft];
+    expect(visibleDiscussions(all, false).map((d) => d.id)).toEqual(['open', 'resolved', 'resolved-draft']);
+    expect(visibleDiscussions(all, true).map((d) => d.id)).toEqual(['open', 'resolved-draft']);
+  });
+
+  it('folds a resolved discussion until the reader unfolds it, and an open one until they fold it', () => {
+    expect(isOpen({}, open)).toBe(true);
+    expect(isOpen({}, resolved)).toBe(false);
+    expect(isOpen({ resolved: true }, resolved)).toBe(true);
+    expect(isOpen({ open: false }, open)).toBe(false);
+  });
+
+  it('splits the outdated discussions from the ones still on their lines', () => {
+    const outdated = discussionFixture({ id: 'old', anchorStatus: 'outdated' });
+    expect(isOutdated(outdated)).toBe(true);
+    expect(isOutdated(discussionFixture({ anchorStatus: 'moved' }))).toBe(false);
+    const { anchored, outdated: old } = splitOutdated([open, outdated]);
+    expect(anchored.map((d) => d.id)).toEqual(['open']);
+    expect(old.map((d) => d.id)).toEqual(['old']);
+  });
+
+  it('marks the lines as a draft, resolved or open discussion, and says so for a screen reader', () => {
+    expect(noteOf(open, false)).toMatchObject({ tone: 'open', count: 1, folded: false });
+    expect(noteOf(resolved, true)).toMatchObject({ tone: 'resolved', folded: true });
+    expect(noteOf(resolvedWithDraft, false).tone).toBe('draft');
+    expect(noteOf(open, true).label).toBe('Discussion, 1 comment, open. Press to show it.');
+    expect(noteOf(open, false).label).toBe('Discussion, 1 comment, open. Press to fold it.');
+  });
+});
+
+describe('groupByPath', () => {
+  it('groups by file, each file’s discussions by their lines and then by when they began', () => {
+    const grouped = groupByPath([
+      at('late', 'a.rs', 20),
+      at('b', 'b.rs', 1),
+      at('early', 'a.rs', 3),
+      at('same-line-later', 'a.rs', 3, { createdAt: 1_700_000_000_500 }),
+    ]);
+    expect([...grouped.keys()]).toEqual(['a.rs', 'b.rs']);
+    expect(grouped.get('a.rs')?.map((d) => d.id)).toEqual(['early', 'same-line-later', 'late']);
+  });
+});
+
+describe('walking the discussions', () => {
+  const paths = ['a.rs', 'b.rs', 'c.rs'];
+  const byPath = groupByPath([
+    at('a-late', 'a.rs', 30),
+    at('a-early', 'a.rs', 2),
+    at('a-old', 'a.rs', 9, { anchorStatus: 'outdated' }),
+    at('c-1', 'c.rs', 5),
+    at('c-done', 'c.rs', 8, { state: 'resolved' }),
+  ]);
+
+  it('goes column by column in the strip’s order, each column’s outdated first, then by lines', () => {
+    expect(discussionOrder(paths, byPath, false).map((stop) => stop.id)).toEqual(['a-old', 'a-early', 'a-late', 'c-1', 'c-done']);
+    expect(discussionOrder(paths, byPath, false)[0]).toEqual({ id: 'a-old', path: 'a.rs', outdated: true });
+    expect(discussionOrder(['c.rs', 'a.rs'], byPath, false).map((stop) => stop.id).slice(0, 2)).toEqual(['c-1', 'c-done']);
+  });
+
+  it('skips what Hide resolved hides', () => {
+    expect(discussionOrder(paths, byPath, true).map((stop) => stop.id)).toEqual(['a-old', 'a-early', 'a-late', 'c-1']);
+  });
+
+  const order = discussionOrder(paths, byPath, false);
+
+  it('steps from the focused discussion, round the ends', () => {
+    expect(neighbour(order, 'a-early', 1, null, paths)?.id).toBe('a-late');
+    expect(neighbour(order, 'a-early', -1, null, paths)?.id).toBe('a-old');
+    expect(neighbour(order, 'c-done', 1, null, paths)?.id).toBe('a-old');
+    expect(neighbour(order, 'a-old', -1, null, paths)?.id).toBe('c-done');
+  });
+
+  it('starts from the current column when no discussion is focused', () => {
+    expect(neighbour(order, null, 1, 'b.rs', paths)?.id).toBe('c-1');
+    expect(neighbour(order, null, -1, 'b.rs', paths)?.id).toBe('a-late');
+    expect(neighbour(order, null, 1, 'a.rs', paths)?.id).toBe('a-old');
+    // A focus that is no longer in the walk is none.
+    expect(neighbour(order, 'gone', 1, 'c.rs', paths)?.id).toBe('c-1');
+  });
+
+  it('starts at the ends when there is no column either, and has nowhere to go without discussions', () => {
+    expect(neighbour(order, null, 1, null, paths)?.id).toBe('a-old');
+    expect(neighbour(order, null, -1, null, paths)?.id).toBe('c-done');
+    expect(neighbour([], null, 1, 'a.rs', paths)).toBeNull();
+  });
+});

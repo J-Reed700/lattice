@@ -69,6 +69,16 @@ pub trait GitRepositoryPort: Send + Sync + std::fmt::Debug {
     /// to, and is never followed.
     fn read(&self, source: &BlobSource, limits: &ReadLimits) -> Result<FileText>;
     fn attributes(&self, path: &RepoPath) -> Result<PathAttributes>;
+    /// For each of `paths`, in order: whether the repository's ignore rules
+    /// leave it out (`.gitignore` files at every level, `.git/info/exclude` and
+    /// `core.excludesFile`, read as git reads them). A path inside an ignored
+    /// folder is ignored. A path git tracks (it has an entry in the index) is
+    /// never ignored, whatever pattern matches it, and neither is a folder
+    /// that holds tracked files. A path that isn't there is judged by its name
+    /// alone, as a file; one that leads out of the worktree through a symlink
+    /// is not judged and counts as not ignored. Cheap next to a status walk,
+    /// and reads no file's contents.
+    fn ignored(&self, paths: &[RepoPath]) -> Result<Vec<bool>>;
     /// Who last changed each of `lines` of `path` as of `at`. A span longer
     /// than 2,000 lines is clipped to its first 2,000: the spans returned say
     /// how far it got.

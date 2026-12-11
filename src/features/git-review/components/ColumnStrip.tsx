@@ -4,10 +4,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
 import type * as Wire from '@/lib/bindings';
+import { toast } from '@/stores/toastStore';
 
 import './columns.css';
 import { FileColumn, type ColumnChoices } from './FileColumn';
+import { useAcceptDrafts, useDiscussions, useDismissDrafts } from '../api/discussions';
 import { prefetchFileDiff, useSetViewed } from '../api/queries';
+import { COMPOSER_BLOCK } from '../hooks/useColumnDiscussions';
 import { useColumnNavigation } from '../hooks/useColumnNavigation';
 import {
   columnWidth,
@@ -19,6 +22,8 @@ import {
   orderColumns,
   WIDTH_STEP_PX,
 } from '../model/columns';
+import { discussionOrder, draftsOf, groupByPath, isOpen, neighbour } from '../model/discussions';
+import { useDiscussionViewStore } from '../stores/discussionViewStore';
 import { MIN_COLUMN_PX, useReviewViewStore } from '../stores/reviewViewStore';
 
 import type { DiffViewHandle, DiffViewMemory } from './DiffView';
@@ -57,8 +62,21 @@ const ownedElsewhere = (target: EventTarget | null): boolean =>
 export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
   const reviewId = review.id;
   const snapshotId = review.snapshot.id;
+  // A file can be compared with an earlier round of a review whose head is a commit, once there is one.
+  const latestRound = review.snapshot.headKind === 'commit' && review.latestSequence > 1 ? review.latestSequence : undefined;
   const queryClient = useQueryClient();
   const setViewed = useSetViewed();
+  const acceptDrafts = useAcceptDrafts();
+  const dismissDrafts = useDismissDrafts();
+  const discussions = useDiscussions(reviewId);
+  const hideResolved = useDiscussionViewStore((state) => state.hideResolved);
+  const focusedDiscussion = useDiscussionViewStore((state) => state.focusedDiscussion);
+  const folds = useDiscussionViewStore((state) => state.folds);
+  const openComposer = useDiscussionViewStore((state) => state.openComposer);
+  const setFold = useDiscussionViewStore((state) => state.setFold);
+  const setBand = useDiscussionViewStore((state) => state.setBand);
+  const setFocusedDiscussion = useDiscussionViewStore((state) => state.setFocusedDiscussion);
+  const requestReveal = useDiscussionViewStore((state) => state.requestReveal);
 
   const mode = useReviewViewStore((state) => state.diffMode);
   const wrap = useReviewViewStore((state) => state.wrap);
@@ -88,6 +106,7 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
 
   const columns = useMemo(() => orderColumns(files, columnOrder), [files, columnOrder]);
   const paths = useMemo(() => columns.map((file) => file.path), [columns]);
+  const byPath = useMemo(() => groupByPath(discussions.data ?? []), [discussions.data]);
   // A directory change is a divider in tree order; in any other order it would be on every column.
   const dividers = useMemo(
     () => (columnOrder === 'tree' ? dividersBefore(paths) : paths.map(() => false)),
@@ -141,6 +160,18 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
   useLayoutEffect(() => {
     virtualizer.measure();
   }, [virtualizer, layout]);
+  const virtualItems = virtualizer.getVirtualItems();
+
+  // The discussions are the session's of this review: what was folded or being written is not the next one's.
+  const resetDiscussions = useDiscussionViewStore((state) => state.resetSession);
+  useEffect(() => {
+    resetDiscussions();
+    return resetDiscussions;
+  }, [resetDiscussions, reviewId]);
+  const discussionsError = discussions.isError ? discussions.error.message : null;
+  useEffect(() => {
+    if (discussionsError !== null) toast.error("Couldn't read the discussions", { message: discussionsError });
+  }, [discussionsError]);
 
   const navigation = useColumnNavigation({
     scrollerRef,
@@ -216,6 +247,49 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
     }
   };
 
+  /** `c`: a discussion on the lines picked, or on the change the reader is at. */
+  const comment = (): boolean => {
+    const { selection: picked, focusedPath: current } = useReviewViewStore.getState();
+    const target = picked ?? (current === null ? null : diffs.current.get(current)?.currentChange() ?? null);
+    if (!target || !paths.includes(target.path)) {
+      toast.info('Pick the lines to comment on', {
+        message: 'Click line numbers to pick lines, or move to a change with j, then press c.',
+      });
+      return true;
+    }
+    if (target.path !== current) navigation.goToPath(target.path);
+    setSelection(target);
+    openComposer(target);
+    // The lines may have scrolled out of their column: the composer is where the reader writes next.
+    requestReveal(COMPOSER_BLOCK);
+    return true;
+  };
+
+  /** `n` and `p`: the next or previous discussion, across columns, unfolding what holds it. */
+  const walk = (direction: 1 | -1): boolean => {
+    const order = discussionOrder(paths, byPath, hideResolved);
+    const next = neighbour(order, focusedDiscussion, direction, focusedPath, paths);
+    if (!next) return false;
+    const file = columns.find((column) => column.path === next.path);
+    if (file && folded.has(next.path)) toggleFold(file);
+    const target = byPath.get(next.path)?.find((discussion) => discussion.id === next.id);
+    if (target && !isOpen(folds, target)) setFold(next.id, true);
+    if (next.outdated) setBand(next.path, true);
+    setFocusedDiscussion(next.id);
+    navigation.goToPath(next.path);
+    requestReveal(next.id);
+    return true;
+  };
+
+  /** `a` and `d`: the drafts in the discussion the reader is at; there is nothing to do where it has none. */
+  const settleDrafts = (settle: (args: { reviewId: string; commentIds: string[] }) => void): boolean => {
+    const target = (discussions.data ?? []).find((discussion) => discussion.id === focusedDiscussion);
+    const commentIds = target ? draftsOf(target).map((draft) => draft.id) : [];
+    if (commentIds.length === 0) return false;
+    settle({ reviewId, commentIds });
+    return true;
+  };
+
   const handle = (action: ReviewAction): boolean => {
     const index = navigation.currentIndex();
     const file = columns[index];
@@ -235,6 +309,16 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
         }
         return true;
       }
+      case 'comment':
+        return comment();
+      case 'nextDiscussion':
+        return walk(1);
+      case 'prevDiscussion':
+        return walk(-1);
+      case 'acceptDraft':
+        return settleDrafts(acceptDrafts.mutate);
+      case 'dismissDraft':
+        return settleDrafts(dismissDrafts.mutate);
       default:
         return navigation.navigate(action);
     }
@@ -257,7 +341,7 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
         onTouchStart={navigation.onUserScroll}
       >
         <div className="review-strip__track" style={{ width: layout.total }}>
-          {virtualizer.getVirtualItems().map(({ index }) => {
+          {virtualItems.map(({ index }) => {
             const file = columns[index];
             if (!file) return null;
             const path = file.path;
@@ -286,6 +370,8 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
                   onMemory={(memory) => memories.current.set(path, memory)}
                   choices={choices.current.get(choiceKey)}
                   onChoices={(next) => choices.current.set(choiceKey, next)}
+                  discussions={byPath.get(path)}
+                  latestRound={latestRound}
                   onSelect={setSelection}
                   onToggleViewed={() => toggleViewed(file, index)}
                   onToggleCollapse={() => toggleFold(file)}

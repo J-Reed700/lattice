@@ -14,6 +14,7 @@ import { renderWithApi } from '@/tests/renderWithApi';
 
 import '@/tests/interactionDom';
 
+import { anchorFixture, discussionFixture } from '../../__tests__/discussionFixtures';
 import {
   failed,
   fileFixture,
@@ -73,6 +74,7 @@ function renderPage(api: Api = {}, route = '/review?review=r1') {
     gitReviewPresets: vi.fn().mockResolvedValue(ok([])),
     gitReviewOpenRepository: vi.fn().mockResolvedValue(ok(repositoryFixture())),
     gitReviewListRefs: vi.fn().mockResolvedValue(ok([])),
+    gitReviewDiscussions: vi.fn().mockResolvedValue(ok([])),
     ...api,
   };
   const view = renderWithApi(
@@ -353,6 +355,23 @@ describe('the file list', () => {
     const rail = await screen.findByRole('navigation', { name: 'Files in this review' });
     expect(within(rail).getAllByRole('button').map((button) => button.getAttribute('title'))).toEqual(['z.rs', 'a.rs']);
   });
+
+  it('is not there when the round has no files and no discussion lost its file', async () => {
+    renderPage({ gitReviewFiles: vi.fn().mockResolvedValue(ok(listFixture([]))) });
+    await screen.findByText(/Nothing to review/);
+    expect(screen.queryByRole('navigation', { name: 'Files in this review' })).not.toBeInTheDocument();
+  });
+
+  it('lists the discussions of files the round lost, even when the round has no files left', async () => {
+    const lost = discussionFixture({ id: 'd-lost', anchorStatus: 'file_gone', anchor: anchorFixture({ path: 'src/removed.rs' }) });
+    renderPage({
+      gitReviewFiles: vi.fn().mockResolvedValue(ok(listFixture([]))),
+      gitReviewDiscussions: vi.fn().mockResolvedValue(ok([lost])),
+    });
+    const rail = await screen.findByRole('navigation', { name: 'Files in this review' });
+    expect(within(rail).getByRole('heading', { name: /Not in this round/ })).toBeInTheDocument();
+    expect(within(rail).getByRole('button', { name: /src\/removed\.rs/ })).toBeInTheDocument();
+  });
 });
 
 describe('the keys', () => {
@@ -378,12 +397,26 @@ describe('the keys', () => {
     expect(mocks.handle.mock.calls.map(([action]) => action)).toEqual(['nextColumn', 'toggleViewed', 'firstColumn']);
   });
 
-  it('refreshes on r', async () => {
+  it('refreshes on r when the review is stale', async () => {
+    const stale = reviewFixture({ staleness: { stale: true, headMoved: true, filesChanged: false, newCommits: 1 } });
     const { gitReviewRefresh } = renderPage({
+      gitReviewGet: vi.fn().mockResolvedValue(ok(stale)),
       gitReviewRefresh: vi.fn().mockResolvedValue(ok({ review: reviewFixture(), moved: 0, outdated: 0, fileGone: 0 })),
     });
     await screen.findByTestId('strip');
     press('r');
+    await waitFor(() => expect(gitReviewRefresh).toHaveBeenCalledWith('r1'));
+  });
+
+  it('does nothing on r while nothing has moved, though the toolbar’s button still refreshes', async () => {
+    const { gitReviewRefresh, user } = renderPage({
+      gitReviewRefresh: vi.fn().mockResolvedValue(ok({ review: reviewFixture(), moved: 0, outdated: 0, fileGone: 0 })),
+    });
+    await screen.findByTestId('strip');
+    press('r');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(gitReviewRefresh).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(gitReviewRefresh).toHaveBeenCalledWith('r1'));
   });
 

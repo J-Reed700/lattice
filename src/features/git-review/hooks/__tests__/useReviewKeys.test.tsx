@@ -63,14 +63,32 @@ describe('the page\'s key listener', () => {
   it('ignores a key nothing binds, and one a later step binds', () => {
     const { handle } = setup();
     press('q');
+    press('o');
+    press('a');
+    press('d');
+    press('Enter', mod);
+    press('Enter', { ...mod, shiftKey: true });
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it('hands the discussions’ keys to the strip', () => {
+    const { handle } = setup();
     press('n');
+    press('p');
     press('c');
+    expect(handle.mock.calls.map(([action]) => action)).toEqual(['nextDiscussion', 'prevDiscussion', 'comment']);
+  });
+
+  it('does not repeat the key that comments while it is held down', () => {
+    const { handle } = setup();
+    press('c', { repeat: true });
     expect(handle).not.toHaveBeenCalled();
   });
 
   it('ignores a press with the command key held that is not its own', () => {
     const { handle } = setup();
-    press('j', mod);
+    press('l', mod);
+    press('s', mod);
     expect(handle).not.toHaveBeenCalled();
   });
 
@@ -104,6 +122,13 @@ describe('where a key is somebody else\'s', () => {
     const { handle } = setup();
     const container = inside(markup);
     press('j', {}, container.querySelector('button, option, input, textarea, select') ?? container);
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it('leaves the keys of a comment being written to the composer: they are typed, not run', () => {
+    const { handle } = setup();
+    const field = inside('<textarea aria-label="Comment"></textarea>');
+    for (const key of ['n', 'p', 'c']) press(key, {}, field);
     expect(handle).not.toHaveBeenCalled();
   });
 

@@ -12,7 +12,9 @@ use crate::error::{
     unsupported_object_format, worktree_elsewhere,
 };
 use crate::ids::{self, blob_id, commit_id, object_id};
-use crate::{attributes, blame, blobs, changes, fingerprint, lookup, refs, remotes, resolve, view};
+use crate::{
+    attributes, blame, blobs, changes, fingerprint, ignored, lookup, refs, remotes, resolve, view,
+};
 use gix::sec::Permission;
 use lattice_core::application::ports::git_repository::{
     BlameSpan, BlobSource, ChangeOptions, ChangeSet, CommitDetail, CommitRange, CommitSummary,
@@ -276,6 +278,10 @@ impl GitRepositoryPort for GixRepository {
 
     fn attributes(&self, path: &RepoPath) -> Result<PathAttributes> {
         attributes::of(self, path)
+    }
+
+    fn ignored(&self, paths: &[RepoPath]) -> Result<Vec<bool>> {
+        ignored::of(self, paths)
     }
 
     fn blame(&self, at: &CommitId, path: &RepoPath, lines: LineSpan) -> Result<Vec<BlameSpan>> {

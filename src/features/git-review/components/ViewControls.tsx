@@ -24,10 +24,10 @@ const DIFF_MODES: ReadonlyArray<{ id: DiffMode; label: string }> = [
   { id: 'split', label: 'Split' },
 ];
 
-// "Discussions first" joins when the discussions do (design §12.2).
 const ORDERS: ReadonlyArray<{ value: ColumnOrder; label: string }> = [
   { value: 'tree', label: 'Tree order' },
   { value: 'largest', label: 'Largest first' },
+  { value: 'discussions', label: 'Discussions first' },
   { value: 'unviewed', label: 'Unviewed first' },
 ];
 

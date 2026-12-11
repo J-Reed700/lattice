@@ -47,6 +47,11 @@ struct State {
     attributes: HashMap<String, PathAttributes>,
     /// Cut the change set to this many files, as a bound would.
     truncate_at: Option<usize>,
+    /// Folders (or files) the ignore rules leave out: a path is ignored when
+    /// it is one of these or lies under one.
+    ignored: Vec<String>,
+    /// The ignore rules can't be read.
+    ignore_fails: bool,
     next_commit: u32,
 }
 
@@ -56,6 +61,7 @@ pub struct FakeRepo {
     root: PathBuf,
     state: Mutex<State>,
     reads: AtomicUsize,
+    ignore_checks: AtomicUsize,
 }
 
 fn digest(value: &impl Hash) -> String {
@@ -82,6 +88,7 @@ impl FakeRepo {
                 ..State::default()
             }),
             reads: AtomicUsize::new(0),
+            ignore_checks: AtomicUsize::new(0),
         })
     }
 
@@ -143,6 +150,21 @@ impl FakeRepo {
 
     pub fn truncate_changes_at(&self, files: Option<usize>) {
         self.state.lock().truncate_at = files;
+    }
+
+    /// Makes the ignore rules leave out `path` and everything under it.
+    pub fn ignore(&self, path: &str) {
+        self.state.lock().ignored.push(path.to_owned());
+    }
+
+    /// Makes the ignore rules unreadable, so every check of them fails.
+    pub fn fail_ignore_checks(&self, fails: bool) {
+        self.state.lock().ignore_fails = fails;
+    }
+
+    /// How many times the ignore rules have been asked about paths.
+    pub fn ignore_checks(&self) -> usize {
+        self.ignore_checks.load(Ordering::SeqCst)
     }
 
     /// How many versions of files have been read.
@@ -478,6 +500,28 @@ impl GitRepositoryPort for FakeRepo {
                 diff: true,
                 lfs: false,
             }))
+    }
+
+    fn ignored(&self, paths: &[RepoPath]) -> Result<Vec<bool>> {
+        self.ignore_checks.fetch_add(1, Ordering::SeqCst);
+        let state = self.state.lock();
+        if state.ignore_fails {
+            return Err(refuse("The ignore rules can't be read."));
+        }
+        Ok(paths
+            .iter()
+            .map(|path| {
+                let path = path.as_str();
+                // What is staged is tracked, and tracked wins.
+                !state.index.contains_key(path)
+                    && state.ignored.iter().any(|ignored| {
+                        path == ignored
+                            || path
+                                .strip_prefix(ignored.as_str())
+                                .is_some_and(|rest| rest.starts_with('/'))
+                    })
+            })
+            .collect())
     }
 
     fn blame(&self, _at: &CommitId, _path: &RepoPath, _lines: LineSpan) -> Result<Vec<BlameSpan>> {

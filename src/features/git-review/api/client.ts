@@ -2,6 +2,8 @@ import type * as Wire from '@/lib/bindings';
 import { apiCall } from '@/shared/ipc/transport';
 import type { ApiResult } from '@/types';
 
+import { gitReviewDiscussionsApi } from './discussionsClient';
+
 /**
  * The `git_review` commands (design §9.2). Review reads a repository and
  * never writes to it; everything here asks the backend, which owns the
@@ -117,4 +119,6 @@ export const gitReviewApi = {
     settings: Wire.RepositorySettingsDto,
   ): Promise<ApiResult<Wire.RepositorySettingsDto>> =>
     apiCall('git_review_set_repository_settings', { settings }),
+
+  ...gitReviewDiscussionsApi,
 };

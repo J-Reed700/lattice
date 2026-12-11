@@ -1,4 +1,4 @@
-import { createRef } from 'react';
+import { createRef, type ReactNode } from 'react';
 
 import { getChunks, getOriginalDoc, uncollapseUnchanged } from '@codemirror/merge';
 import { EditorView } from '@codemirror/view';
@@ -6,7 +6,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { backendLines, blockSpans, chunkSpans, docOf, lineDiff } from '../../model/__tests__/diffFixtures';
-import { DiffView, type DiffViewHandle, type DiffViewProps } from '../DiffView';
+import { DiffView, type DiffViewHandle, type DiffViewProps, type InlineBlock } from '../DiffView';
 
 const PATH = 'notes.txt';
 const numbered = (count: number, replaced: Record<number, string> = {}, dropped: number[] = []) =>
@@ -373,5 +373,187 @@ describe('DiffView’s memory', () => {
     const positions = [opened(a!), opened(b!)];
     unmount();
     expect(onMemory).toHaveBeenCalledWith({ key: 'k', scrollTop: 0, expanded: [[positions[0]], [positions[1]]] });
+  });
+});
+
+// Blocks between the lines (design §12.4) -----------------------------------------
+
+const NOTE = { tone: 'open' as const, label: 'Discussion, 1 comment, open. Press to fold it.', count: 1, folded: false };
+const block = (key: string, side: 'base' | 'head', startLine: number, endLine = startLine, content?: ReactNode): InlineBlock => ({
+  key,
+  side,
+  startLine,
+  endLine,
+  note: NOTE,
+  content: content ?? <p>{`content of ${key}`}</p>,
+});
+const blockEl = (key: string) => document.querySelector<HTMLElement>(`[data-review-block="${key}"]`);
+const notes = () => Array.from(document.querySelectorAll<HTMLElement>('.cm-review-note'));
+
+/** Presses the gutter beside a line of an editor; jsdom has no layout, so the line under the pointer is given. */
+function pressGutter(view: EditorView, line: number) {
+  const spy = vi.spyOn(view, 'lineBlockAtHeight').mockReturnValue(view.lineBlockAt(view.state.doc.line(line).from));
+  const elements = view.dom.querySelectorAll('.cm-review-notes .cm-gutterElement');
+  fireEvent.click(elements[elements.length - 1]!);
+  spy.mockRestore();
+}
+
+describe('DiffView’s blocks in a unified view', () => {
+  it('draw a discussion’s content under its last line, and mark its lines in the gutter', () => {
+    mount({ blocks: [block('d1', 'head', 4, 5)] });
+    const element = blockEl('d1');
+    expect(element).toHaveClass('cm-review-block');
+    expect(element?.previousElementSibling).toHaveTextContent('statement_05');
+    expect(element?.nextElementSibling).toHaveTextContent('statement_06');
+    expect(element).toContainElement(screen.getByText('content of d1'));
+    expect(notes()).toHaveLength(2);
+    expect(notes()[0]).toHaveClass('cm-review-note--first');
+    expect(notes()[0]).toHaveTextContent('1');
+  });
+
+  it('put a discussion on removed lines under the removed lines, above the line that follows them', () => {
+    mount({ blocks: [block('d2', 'base', 3)] });
+    const element = blockEl('d2');
+    expect(element?.previousElementSibling).toHaveClass('cm-deletedChunk');
+    expect(element?.nextElementSibling).toHaveTextContent('changed_03');
+    expect(screen.getByText('content of d2')).toBeInTheDocument();
+    // Removed lines have no gutter to mark.
+    expect(notes()).toHaveLength(0);
+  });
+
+  it('put a discussion on unchanged base lines where they are in the head', () => {
+    mount({ blocks: [block('d3', 'base', 5)] });
+    expect(blockEl('d3')?.previousElementSibling).toHaveTextContent('statement_05');
+  });
+
+  it('follow the blocks they are given, without building the editors again', () => {
+    const { update } = mount({ blocks: [block('d1', 'head', 4)] });
+    const before = editors()[0]!;
+    expect(screen.getByText('content of d1')).toBeInTheDocument();
+    update({ blocks: [block('d1', 'head', 4, 4, <p>new content</p>), block('d4', 'head', 7)] });
+    expect(editors()[0]).toBe(before);
+    expect(screen.getByText('new content')).toBeInTheDocument();
+    expect(blockEl('d4')?.previousElementSibling).toHaveTextContent('statement_07');
+    update({ blocks: [] });
+    expect(blockEl('d1')).toBeNull();
+    expect(screen.queryByText('new content')).toBeNull();
+    expect(notes()).toHaveLength(0);
+  });
+
+  it('open the folded run that holds a discussion’s line', () => {
+    mount({ base: LONG_BASE, head: LONG_HEAD, blocks: [block('far', 'head', 20)] });
+    expect(document.querySelector('.cm-collapsedLines')).toBeNull();
+    expect(blockEl('far')?.previousElementSibling).toHaveTextContent('statement_20');
+  });
+
+  it('leave a run folded when the discussion is on a line beside the change, which is never folded', () => {
+    mount({ base: LONG_BASE, head: LONG_HEAD, blocks: [block('near', 'head', 3)] });
+    expect(document.querySelector('.cm-collapsedLines')).toHaveTextContent('27 unchanged lines');
+    expect(blockEl('near')?.previousElementSibling).toHaveTextContent('statement_03');
+  });
+});
+
+describe('DiffView’s blocks in a split view', () => {
+  it('put each in the pane of its side', () => {
+    mount({ mode: 'split', blocks: [block('h', 'head', 5), block('b', 'base', 9)] });
+    const [a, b] = editors();
+    expect(b!.dom.contains(blockEl('h'))).toBe(true);
+    expect(a!.dom.contains(blockEl('b'))).toBe(true);
+    expect(blockEl('b')?.previousElementSibling).toHaveTextContent('statement_09');
+  });
+
+  it('put a stand-in in the other pane under the same unchanged line, so the lines stay level', () => {
+    mount({ mode: 'split', blocks: [block('h', 'head', 6)] });
+    const [a] = editors();
+    const ghosts = document.querySelectorAll('.cm-review-ghost');
+    expect(ghosts).toHaveLength(1);
+    expect(a!.dom.contains(ghosts[0]!)).toBe(true);
+    expect(ghosts[0]?.previousElementSibling).toHaveTextContent('statement_06');
+  });
+
+  it('need no stand-in under a changed line', () => {
+    mount({ mode: 'split', blocks: [block('h', 'head', 3), block('b', 'base', 9)] });
+    expect(document.querySelectorAll('.cm-review-ghost')).toHaveLength(0);
+  });
+});
+
+describe('DiffView’s blocks for one version', () => {
+  it('go under the lines of an added file, and none for the version it has not', () => {
+    mount({ base: null, head: 'one\ntwo\nthree\n', blocks: [block('h', 'head', 2), block('b', 'base', 1)] });
+    expect(blockEl('h')?.previousElementSibling).toHaveTextContent('two');
+    expect(blockEl('b')).toBeNull();
+  });
+});
+
+describe('DiffView’s gutter', () => {
+  it('asks to fold or unfold a discussion when its marker is pressed', () => {
+    const onToggleBlock = vi.fn();
+    mount({ blocks: [block('d1', 'head', 4, 5)], onToggleBlock });
+    fireEvent.click(notes()[1]!);
+    expect(onToggleBlock).toHaveBeenCalledWith(['d1']);
+  });
+
+  it('asks to comment on a line when its "+" is pressed, in the version of its pane', () => {
+    const onAdd = vi.fn();
+    mount({ mode: 'split', onAdd });
+    const [a, b] = editors();
+    pressGutter(b!, 3);
+    expect(onAdd).toHaveBeenLastCalledWith({ path: PATH, side: 'head', startLine: 3, lineCount: 1 });
+    pressGutter(a!, 4);
+    expect(onAdd).toHaveBeenLastCalledWith({ path: PATH, side: 'base', startLine: 4, lineCount: 1 });
+  });
+
+  it('asks to comment on the whole pick when the line is in it', () => {
+    const onAdd = vi.fn();
+    mount({ onAdd, selection: { path: PATH, side: 'head', startLine: 2, lineCount: 3 } });
+    const view = editors()[0]!;
+    pressGutter(view, 3);
+    expect(onAdd).toHaveBeenLastCalledWith({ path: PATH, side: 'head', startLine: 2, lineCount: 3 });
+    pressGutter(view, 8);
+    expect(onAdd).toHaveBeenLastCalledWith({ path: PATH, side: 'head', startLine: 8, lineCount: 1 });
+  });
+
+  it('does not ask for the empty line after a final line break', () => {
+    const onAdd = vi.fn();
+    mount({ onAdd });
+    const view = editors()[0]!;
+    pressGutter(view, view.state.doc.lines);
+    expect(onAdd).not.toHaveBeenCalled();
+  });
+});
+
+describe('DiffView’s reveal', () => {
+  it('scrolls to the block asked for, and says it did', () => {
+    const onRevealed = vi.fn();
+    mount({ blocks: [block('d1', 'head', 4)], reveal: 'd1', onRevealed });
+    expect(onRevealed).toHaveBeenCalledWith('d1');
+  });
+
+  it('waits for a block this diff does not have', () => {
+    const onRevealed = vi.fn();
+    const { update } = mount({ blocks: [block('d1', 'head', 4)], reveal: 'elsewhere', onRevealed });
+    expect(onRevealed).not.toHaveBeenCalled();
+    update({ blocks: [block('d1', 'head', 4), block('elsewhere', 'head', 6)] });
+    expect(onRevealed).toHaveBeenCalledWith('elsewhere');
+  });
+});
+
+describe('DiffView’s handle: the current change', () => {
+  it('is the change the cursor is in, as the lines to comment on, and a removal as the lines it removed', () => {
+    const ref = createRef<DiffViewHandle>();
+    mount({ ref });
+    // Before any key, the next change from the top.
+    expect(ref.current!.currentChange()).toEqual({ path: PATH, side: 'head', startLine: 3, lineCount: 1 });
+    ref.current!.goToChange(1);
+    ref.current!.goToChange(1);
+    expect(ref.current!.currentChange()).toEqual({ path: PATH, side: 'base', startLine: 9, lineCount: 1 });
+    ref.current!.goToChange(1);
+    expect(ref.current!.currentChange()).toEqual({ path: PATH, side: 'head', startLine: 11, lineCount: 1 });
+  });
+
+  it('is none for a diff without changes', () => {
+    const ref = createRef<DiffViewHandle>();
+    mount({ base: 'same\n', head: 'same\n', ref });
+    expect(ref.current!.currentChange()).toBeNull();
   });
 });

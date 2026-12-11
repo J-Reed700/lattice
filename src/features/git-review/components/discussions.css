@@ -1,0 +1,102 @@
+/* Discussions in the diff (design §12.4): the blocks drawn between the lines
+   and the gutter that marks their lines. The diff itself is columns.css's.
+   Colours are the app's tokens, so both themes read. */
+
+/* A block is as wide as the visible part of the code and stays at its left
+   edge as the code scrolls sideways, rather than being as wide as the longest
+   line. DiffView's editors set the two variables from what they measure. A
+   block has no vertical margin: the editor measures it as it is. */
+.cm-review-block {
+  position: sticky;
+  left: var(--review-gutter-width, 0px);
+  box-sizing: border-box;
+  width: var(--review-pane-width, 100%);
+  max-width: 100%;
+  padding: 6px 10px 8px;
+  font-family: var(--font-sans);
+  white-space: normal;
+}
+
+/* The other pane's stand-in for a block, as tall as it, so the lines after it stay level. */
+.cm-review-ghost {
+  box-sizing: border-box;
+}
+
+/* The gutter: a marker on the lines a discussion is about, and a "+" on the
+   line the pointer is over to start one. */
+.cm-review-notes {
+  min-width: 20px;
+}
+
+.cm-review-notes .cm-gutterElement {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 3px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.cm-review-notes .cm-gutterElement:hover:not(:has(.cm-review-note))::after {
+  content: '+';
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: hsl(var(--accent));
+  color: hsl(var(--accent-fg));
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.cm-review-note-spacer {
+  display: block;
+  width: 14px;
+}
+
+.cm-review-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: hsl(var(--accent));
+  color: hsl(var(--accent-fg));
+  font-family: var(--font-sans);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* The lines after the first carry a thin bar, so the run reads as one discussion. */
+.cm-review-note:not(.cm-review-note--first) {
+  width: 3px;
+  min-width: 3px;
+  height: 100%;
+  border-radius: 0;
+}
+
+.cm-review-note--resolved {
+  background: hsl(var(--success));
+}
+
+.cm-review-note--draft {
+  border: 1px dashed hsl(var(--accent));
+  background: hsl(var(--accent-muted));
+  color: hsl(var(--accent));
+}
+
+.cm-review-note:focus-visible {
+  outline: 2px solid hsl(var(--ring, var(--accent)));
+  outline-offset: 1px;
+}

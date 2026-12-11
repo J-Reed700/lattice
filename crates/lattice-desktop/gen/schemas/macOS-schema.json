@@ -4731,6 +4731,24 @@
           "markdownDescription": "Denies the list_available_functions command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_accept_drafts command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-accept-drafts",
+          "markdownDescription": "Enables the git_review_accept_drafts command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_add_comment command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-add-comment",
+          "markdownDescription": "Enables the git_review_add_comment command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_add_discussion command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-add-discussion",
+          "markdownDescription": "Enables the git_review_add_discussion command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_create command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-create",
@@ -4743,10 +4761,34 @@
           "markdownDescription": "Enables the git_review_delete command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_delete_comment command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-delete-comment",
+          "markdownDescription": "Enables the git_review_delete_comment command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_delete_preset command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-delete-preset",
           "markdownDescription": "Enables the git_review_delete_preset command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_discussions command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-discussions",
+          "markdownDescription": "Enables the git_review_discussions command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_dismiss_drafts command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-dismiss-drafts",
+          "markdownDescription": "Enables the git_review_dismiss_drafts command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_edit_comment command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-edit-comment",
+          "markdownDescription": "Enables the git_review_edit_comment command without any pre-configured scope."
         },
         {
           "description": "Enables the git_review_file_at command without any pre-configured scope.",
@@ -4771,6 +4813,12 @@
           "type": "string",
           "const": "git-review:allow-git-review-get",
           "markdownDescription": "Enables the git_review_get command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_interdiff command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-interdiff",
+          "markdownDescription": "Enables the git_review_interdiff command without any pre-configured scope."
         },
         {
           "description": "Enables the git_review_list command without any pre-configured scope.",
@@ -4839,6 +4887,12 @@
           "markdownDescription": "Enables the git_review_set_comparison command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_set_discussion_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-set-discussion-state",
+          "markdownDescription": "Enables the git_review_set_discussion_state command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_set_repository_settings command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-set-repository-settings",
@@ -4857,6 +4911,36 @@
           "markdownDescription": "Enables the git_review_set_viewed command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_unwatch command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-unwatch",
+          "markdownDescription": "Enables the git_review_unwatch command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_watch command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-watch",
+          "markdownDescription": "Enables the git_review_watch command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_accept_drafts command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-accept-drafts",
+          "markdownDescription": "Denies the git_review_accept_drafts command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_add_comment command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-add-comment",
+          "markdownDescription": "Denies the git_review_add_comment command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_add_discussion command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-add-discussion",
+          "markdownDescription": "Denies the git_review_add_discussion command without any pre-configured scope."
+        },
+        {
           "description": "Denies the git_review_create command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:deny-git-review-create",
@@ -4869,10 +4953,34 @@
           "markdownDescription": "Denies the git_review_delete command without any pre-configured scope."
         },
         {
+          "description": "Denies the git_review_delete_comment command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-delete-comment",
+          "markdownDescription": "Denies the git_review_delete_comment command without any pre-configured scope."
+        },
+        {
           "description": "Denies the git_review_delete_preset command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:deny-git-review-delete-preset",
           "markdownDescription": "Denies the git_review_delete_preset command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_discussions command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-discussions",
+          "markdownDescription": "Denies the git_review_discussions command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_dismiss_drafts command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-dismiss-drafts",
+          "markdownDescription": "Denies the git_review_dismiss_drafts command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_edit_comment command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-edit-comment",
+          "markdownDescription": "Denies the git_review_edit_comment command without any pre-configured scope."
         },
         {
           "description": "Denies the git_review_file_at command without any pre-configured scope.",
@@ -4897,6 +5005,12 @@
           "type": "string",
           "const": "git-review:deny-git-review-get",
           "markdownDescription": "Denies the git_review_get command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_interdiff command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-interdiff",
+          "markdownDescription": "Denies the git_review_interdiff command without any pre-configured scope."
         },
         {
           "description": "Denies the git_review_list command without any pre-configured scope.",
@@ -4965,6 +5079,12 @@
           "markdownDescription": "Denies the git_review_set_comparison command without any pre-configured scope."
         },
         {
+          "description": "Denies the git_review_set_discussion_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-set-discussion-state",
+          "markdownDescription": "Denies the git_review_set_discussion_state command without any pre-configured scope."
+        },
+        {
           "description": "Denies the git_review_set_repository_settings command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:deny-git-review-set-repository-settings",
@@ -4981,6 +5101,18 @@
           "type": "string",
           "const": "git-review:deny-git-review-set-viewed",
           "markdownDescription": "Denies the git_review_set_viewed command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_unwatch command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-unwatch",
+          "markdownDescription": "Denies the git_review_unwatch command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_watch command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-watch",
+          "markdownDescription": "Denies the git_review_watch command without any pre-configured scope."
         },
         {
           "description": "Enables the get_backend_logs command without any pre-configured scope.",

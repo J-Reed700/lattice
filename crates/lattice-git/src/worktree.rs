@@ -256,6 +256,25 @@ impl Files {
         })
     }
 
+    /// Whether the folder that holds `path` is inside the repository's folder:
+    /// one reached through a symlink out of it is not. A folder that isn't
+    /// there counts as inside, since nothing of it would be read.
+    pub(crate) fn within(&self, path: &str) -> bool {
+        match path.rsplit_once('/') {
+            Some((parent, _)) => !matches!(
+                self.scope.resolve_exact(parent),
+                Err(AppError::PermissionDenied(_))
+            ),
+            None => true,
+        }
+    }
+
+    /// Whether `path` is a folder on disk. A symlink is a file, as git has it,
+    /// whatever it points to; a path that isn't there is not a folder.
+    pub(crate) fn is_folder(&self, path: &str) -> bool {
+        std::fs::symlink_metadata(self.root.join(path)).is_ok_and(|metadata| metadata.is_dir())
+    }
+
     /// What is at `path`. `fallback` is the mode the index records for it, used
     /// where the file system can't say whether the file is executable.
     ///
