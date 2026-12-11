@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Message } from '@/features/chat/components/Message';
 import { setFolderThreadHost } from '@/features/chat/model/folderThreadHost';
+import { setReviewThreadHost } from '@/features/chat/model/reviewThreadHost';
 import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
 import { useReaderStore } from '@/features/reading/stores/readerStore';
 import { render } from '@/tests/renderWithQueryClient';
@@ -20,6 +21,8 @@ const DEFAULT_SUMMARY: MessageVerificationSummary = {
 
 let verificationSummary: MessageVerificationSummary = DEFAULT_SUMMARY;
 let explorerRoot: string | null = null;
+let reviewId: string | null = null;
+let chipRevision: object | null = null;
 const regenerateResponse = vi.fn().mockResolvedValue('answered');
 const sendMessage = vi.fn().mockResolvedValue(undefined);
 const retryFailedMessage = vi.fn().mockResolvedValue(undefined);
@@ -29,7 +32,7 @@ vi.mock('@/shared/conversations/conversationsStore', () => ({
   useConversationsStore: (selector: (_state: unknown) => unknown) => selector({
     messageVerification: new Map([['answer', verificationSummary]]),
     messageBookmarkMap: new Map(), lastMessageSources: new Map(), messageRetrieval: new Map(),
-    liveRetrieval: new Map(), liveSteps: new Map(), liveModel: new Map(), messageTurn: new Map(), inFlightGenerations: new Map(), conversations: [{ id: 'conversation', explorerRoot }],
+    liveRetrieval: new Map(), liveSteps: new Map(), liveModel: new Map(), messageTurn: new Map(), inFlightGenerations: new Map(), conversations: [{ id: 'conversation', explorerRoot, reviewId }],
     regenerateResponse,
     sendMessage,
     retryFailedMessage,
@@ -54,7 +57,16 @@ vi.mock('@/components/TiptapEditor', () => ({
   TiptapViewer: ({ content, marks, citationNumbers, claims, showEvidence = true, codeRefs }: { content?: string; marks?: number[]; citationNumbers?: number[]; claims?: { sentence: string }[]; showEvidence?: boolean; codeRefs?: boolean }) => (
     <div data-content={content} data-marks={JSON.stringify(marks ?? [])}>
       Answer body
-      {codeRefs && <span data-code-ref="src/example.ts" data-code-ref-start="12" data-code-ref-end="14">src/example.ts:12-14</span>}
+      {codeRefs && (
+        <span
+          data-code-ref="src/example.ts"
+          data-code-ref-start="12"
+          data-code-ref-end="14"
+          data-code-ref-revision={chipRevision ? JSON.stringify(chipRevision) : undefined}
+        >
+          src/example.ts:12-14
+        </span>
+      )}
       {/* Each source is cited twice, as a long answer cites it: two marks, two sentences. */}
       {showEvidence && (citationNumbers ?? []).flatMap((number) =>
         [0, 1].map((at) => (
@@ -101,6 +113,8 @@ function renderAnswer(sources?: SourceWithMetadata[]) {
 beforeEach(() => {
   verificationSummary = DEFAULT_SUMMARY;
   explorerRoot = null;
+  reviewId = null;
+  chipRevision = null;
   useReaderStore.setState({ session: null, resolvedLocations: new Map() });
   useCitationDisplayStore.setState({ visible: true });
 });
@@ -139,6 +153,73 @@ describe('clean reading', () => {
     expect(document.querySelector('[data-claim]')).toBeNull();
     expect(screen.queryByRole('button', { name: /Partially verified/ })).not.toBeInTheDocument();
     expect(screen.queryByText('Sources')).not.toBeInTheDocument();
+  });
+});
+
+describe('a review thread\'s references', () => {
+  const host = () => ({ focusFor: vi.fn(() => null), reveal: vi.fn(), revealOnDisk: vi.fn() });
+
+  it('open in the review, not in the folder, though the thread is bound to the folder too', () => {
+    explorerRoot = '/project';
+    reviewId = 'r1';
+    const folder = vi.fn();
+    const review = host();
+    setFolderThreadHost({ focusFor: () => null, reveal: folder, openFile: vi.fn() });
+    setReviewThreadHost(review);
+    try {
+      renderAnswer();
+      fireEvent.click(screen.getByText('src/example.ts:12-14'));
+      expect(review.revealOnDisk).toHaveBeenCalledWith('src/example.ts', { first: 12, last: 14 });
+      expect(folder).not.toHaveBeenCalled();
+    } finally {
+      setFolderThreadHost(null);
+      setReviewThreadHost(null);
+    }
+  });
+
+  it('name a version of the file when the reference does: a side of a round', () => {
+    explorerRoot = '/project';
+    reviewId = 'r1';
+    chipRevision = { at: 'inSnapshot', snapshotId: 's1', side: 'base', path: 'src/example.ts' };
+    const review = host();
+    setReviewThreadHost(review);
+    try {
+      renderAnswer();
+      fireEvent.click(screen.getByText('src/example.ts:12-14'));
+      expect(review.reveal).toHaveBeenCalledWith(chipRevision, { first: 12, last: 14 });
+      expect(review.revealOnDisk).not.toHaveBeenCalled();
+    } finally {
+      setReviewThreadHost(null);
+    }
+  });
+
+  it('are opened as files in a folder thread, which has no versions', () => {
+    explorerRoot = '/project';
+    chipRevision = { at: 'atCommit', commit: 'd4e5f6a', path: 'src/example.ts' };
+    const folder = vi.fn();
+    const review = host();
+    setFolderThreadHost({ focusFor: () => null, reveal: folder, openFile: vi.fn() });
+    setReviewThreadHost(review);
+    try {
+      renderAnswer();
+      fireEvent.click(screen.getByText('src/example.ts:12-14'));
+      expect(folder).toHaveBeenCalledWith('src/example.ts', { startLine: 12, endLine: 14 });
+      expect(review.reveal).not.toHaveBeenCalled();
+    } finally {
+      setFolderThreadHost(null);
+      setReviewThreadHost(null);
+    }
+  });
+
+  it('are drawn for a review thread with no folder of its own', () => {
+    reviewId = 'r1';
+    renderAnswer();
+    expect(screen.getByText('src/example.ts:12-14')).toBeInTheDocument();
+  });
+
+  it('are not drawn for a thread bound to nothing', () => {
+    renderAnswer();
+    expect(screen.queryByText('src/example.ts:12-14')).not.toBeInTheDocument();
   });
 });
 

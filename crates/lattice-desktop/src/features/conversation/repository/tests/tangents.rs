@@ -386,3 +386,62 @@ async fn explorer_tangent_preserves_folder_prompt_and_sources() {
         .unwrap();
     assert_eq!(counts.get("/project"), Some(&2));
 }
+
+/// A review's thread branches into threads of the same review, so a tangent
+/// never surfaces among the folder's Explorer threads; and Explorer counts and
+/// removes only the threads that are its own.
+#[tokio::test]
+async fn a_review_tangent_stays_a_thread_of_its_review() {
+    let pool = create_test_pool().await;
+    setup_schema(&pool).await;
+    let parent = seed_thread(&pool).await;
+    sqlx::query(
+        "INSERT INTO git_reviews (id, root, title, comparison_json, created_at, updated_at)
+         VALUES ('review', '/project', 'Review', '{}', 1, 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE conversations SET explorer_root = '/project', review_id = 'review' WHERE id = ?",
+    )
+    .bind(&parent)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let db = Database::new(pool.clone());
+    let repo = ConversationRepository::new(db.clone());
+    let branches = branching(&pool);
+
+    let tangent = branches
+        .create_tangent(request(&parent, "m2"))
+        .await
+        .unwrap();
+    repo.promote_tangent(&tangent.conversation_id)
+        .await
+        .unwrap();
+
+    let detail = repo
+        .find_by_id(&tangent.conversation_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let projected = repo.project_conversation(&detail).await.unwrap();
+    assert_eq!(projected.review_id.as_deref(), Some("review"));
+    assert_eq!(projected.explorer_root.as_deref(), Some("/project"));
+    let counts = crate::features::explorer::repository::thread_counts(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        counts.get("/project"),
+        None,
+        "a review's threads are not the folder's"
+    );
+    assert!(
+        crate::features::explorer::repository::folder_threads(&db, "/project")
+            .await
+            .unwrap()
+            .is_empty(),
+        "removing the folder leaves a review's threads to the review"
+    );
+}

@@ -620,6 +620,50 @@ fn a_turn_is_handed_the_focus_its_request_carries() {
         .is_none());
 }
 
+/// The review page's focus rides in the same preferences as Explorer's, and
+/// reaches the turn source as its own member of the turn's focus.
+#[test]
+fn a_turn_is_handed_the_review_focus_its_request_carries() {
+    use lattice_core::application::contracts::git_review::{
+        GitReviewFocusDto, LineSpanDto, SideDto,
+    };
+
+    let preferences: ToolPreferences = serde_json::from_value(serde_json::json!({
+        "gitReviewFocus": {
+            "reviewId": "r1",
+            "snapshotId": "s1",
+            "path": "src/a.rs",
+            "side": "head",
+            "selection": { "start": 11, "count": 2 },
+            "visiblePaths": ["src/a.rs"],
+        }
+    }))
+    .unwrap();
+
+    let focus = prepare::turn_focus(Some(&preferences));
+    assert!(focus.explorer.is_none());
+    assert_eq!(
+        focus.git_review,
+        Some(GitReviewFocusDto {
+            review_id: "r1".into(),
+            snapshot_id: "s1".into(),
+            path: Some("src/a.rs".into()),
+            side: Some(SideDto::Head),
+            selection: Some(LineSpanDto {
+                start: 11,
+                count: 2
+            }),
+            visible_paths: vec!["src/a.rs".into()],
+            filter: None,
+        })
+    );
+
+    assert!(prepare::turn_focus(None).git_review.is_none());
+    assert!(prepare::turn_focus(Some(&ToolPreferences::default()))
+        .git_review
+        .is_none());
+}
+
 /// A registry holding the library's core tools.
 struct LibraryTools;
 

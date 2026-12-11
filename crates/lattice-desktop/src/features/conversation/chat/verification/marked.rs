@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use lattice_core::application::services::model_contract::shown::Kind;
 
 use crate::features::conversation::chat::reply_text::ReplyText;
-use lattice_core::application::services::tool_handles::FolderFile;
+use lattice_core::application::services::tool_handles::{FolderFile, RevisionFile};
 
 const OPEN: char = '\u{e000}';
 const CLOSE: char = '\u{e001}';
@@ -22,8 +22,9 @@ pub(super) fn marked(reply: &ReplyText) -> String {
     written(reply, false)
 }
 
-/// [`marked`], with each reference to a file of a folder left as one private-use
-/// character where it stood, for the claim check to see which sentences point at a file.
+/// [`marked`], with each reference to a file of a folder, or to a version of a
+/// file in a review, left as one private-use character where it stood, for the
+/// claim check to see which sentences point at a file.
 pub(super) fn marked_with_files(reply: &ReplyText) -> String {
     written(reply, true)
 }
@@ -46,7 +47,7 @@ fn written(reply: &ReplyText, files: bool) -> String {
             out.push_str(&number.to_string());
             out.push(CLOSE);
         }
-        if files && placed.reference.prefix == FolderFile::PREFIX {
+        if files && [FolderFile::PREFIX, RevisionFile::PREFIX].contains(&placed.reference.prefix) {
             out.push(FILE);
         }
         at = placed.range.end.max(at);

@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  DEFAULT_CHAT_PX,
   DEFAULT_UNIFIED_PX,
+  MAX_CHAT_PX,
   MAX_COLUMN_PX,
   MAX_REVIEWS_WITH_WIDTHS,
+  MIN_CHAT_PX,
   MIN_COLUMN_PX,
   REVIEW_VIEW_STORAGE_KEY,
   sanitizePersisted,
@@ -77,6 +80,67 @@ describe('the toolbar and the layout switches', () => {
   });
 });
 
+describe('the chat beside the columns', () => {
+  it('starts open, on the right, as wide as Explorer\'s chat', () => {
+    expect(state()).toMatchObject({ chatOpen: true, chatSide: 'right', chatWidth: DEFAULT_CHAT_PX });
+    expect(DEFAULT_CHAT_PX).toBe(440);
+  });
+
+  it('collapses to nothing and opens again', () => {
+    state().toggleChat();
+    expect(state().chatOpen).toBe(false);
+    state().toggleChat();
+    expect(state().chatOpen).toBe(true);
+    state().setChatOpen(false);
+    expect(state().chatOpen).toBe(false);
+  });
+
+  it('swaps sides', () => {
+    state().swapChatSide();
+    expect(state().chatSide).toBe('left');
+    state().swapChatSide();
+    expect(state().chatSide).toBe('right');
+  });
+
+  it('is kept between 340 and 900 px and rounded', () => {
+    state().setChatWidth(10);
+    expect(state().chatWidth).toBe(MIN_CHAT_PX);
+    state().setChatWidth(5_000);
+    expect(state().chatWidth).toBe(MAX_CHAT_PX);
+    state().setChatWidth(512.4);
+    expect(state().chatWidth).toBe(512);
+  });
+
+  it('ignores a width that is not a number', () => {
+    state().setChatWidth(600);
+    state().setChatWidth(Number.NaN);
+    expect(state().chatWidth).toBe(600);
+  });
+
+  it('is saved with the preferences', () => {
+    state().swapChatSide();
+    state().setChatWidth(600);
+    state().setChatOpen(false);
+    expect(stored()?.state).toMatchObject({ chatOpen: false, chatSide: 'left', chatWidth: 600 });
+  });
+
+  it('is read back from storage, and defaults for what is not valid', async () => {
+    localStorage.setItem(
+      REVIEW_VIEW_STORAGE_KEY,
+      JSON.stringify({ version: 1, state: { chatOpen: false, chatSide: 'left', chatWidth: 99_999 } }),
+    );
+    await useReviewViewStore.persist.rehydrate();
+    expect(state()).toMatchObject({ chatOpen: false, chatSide: 'left', chatWidth: MAX_CHAT_PX });
+
+    localStorage.setItem(
+      REVIEW_VIEW_STORAGE_KEY,
+      JSON.stringify({ version: 1, state: { chatOpen: 'no', chatSide: 'above', chatWidth: 'wide' } }),
+    );
+    await useReviewViewStore.persist.rehydrate();
+    expect(state()).toMatchObject({ chatOpen: true, chatSide: 'right', chatWidth: DEFAULT_CHAT_PX });
+  });
+});
+
 describe("a column's own width", () => {
   it('is clamped to 420 to 2,400 px and rounded', () => {
     state().setColumnWidth('r1', 'a.rs', 100);
@@ -139,6 +203,22 @@ describe('what belongs to the session', () => {
     expect(state()).toMatchObject({ collapsed: {}, focusedPath: null, selection: null });
   });
 
+  it('publishes the columns on screen, and keeps the same list when they have not changed', () => {
+    state().setVisiblePaths(['a.rs', 'b.rs']);
+    const published = state().visiblePaths;
+    expect(published).toEqual(['a.rs', 'b.rs']);
+    state().setVisiblePaths(['a.rs', 'b.rs']);
+    expect(state().visiblePaths).toBe(published);
+    state().setVisiblePaths(['b.rs']);
+    expect(state().visiblePaths).toEqual(['b.rs']);
+  });
+
+  it('forgets the columns on screen with the review', () => {
+    state().setVisiblePaths(['a.rs']);
+    state().resetSession();
+    expect(state().visiblePaths).toEqual([]);
+  });
+
   it('is not saved, and the preferences are, under one key', () => {
     state().toggleCollapsed('a.rs');
     state().setFocusedPath('a.rs');
@@ -151,6 +231,7 @@ describe('what belongs to the session', () => {
     expect(saved?.state).not.toHaveProperty('collapsed');
     expect(saved?.state).not.toHaveProperty('focusedPath');
     expect(saved?.state).not.toHaveProperty('selection');
+    expect(saved?.state).not.toHaveProperty('visiblePaths');
   });
 });
 

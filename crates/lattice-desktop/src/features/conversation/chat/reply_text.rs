@@ -12,7 +12,9 @@ use lattice_core::application::services::model_contract::reply::{
     self, Lines, Markers, Piece, Place, Reference,
 };
 use lattice_core::application::services::model_contract::shown::{Drawn, Kind};
-use lattice_core::application::services::tool_handles::{FolderFile, Source};
+use lattice_core::application::services::tool_handles::{
+    FolderFile, RevisionFile, RevisionFileRef, RevisionSide, Source,
+};
 use lattice_core::shared::citation_markers::old_markers;
 use lattice_core::shared::error::Result;
 use lattice_core::shared::stored_references::{cut, stored_places};
@@ -20,7 +22,9 @@ use serde_json::{json, Value};
 
 use super::retrieval::source_names::name_sources;
 use super::TurnSource;
-use lattice_core::application::contracts::replies::{LinesDto, ReplyPieceDto, ReplyReferenceDto};
+use lattice_core::application::contracts::replies::{
+    LinesDto, ReplyPieceDto, ReplyReferenceDto, RevisionSideDto, RevisionTargetDto,
+};
 
 #[cfg(test)]
 mod tests;
@@ -224,9 +228,10 @@ fn push_text(pieces: &mut Vec<ReplyPieceDto>, text: Option<&str>) {
 }
 
 /// The kinds a reply points at: prefix, how it is drawn, and the kind the wire names it.
-const KINDS: [(&str, Drawn, &str); 2] = [
+const KINDS: [(&str, Drawn, &str); 3] = [
     (Source::PREFIX, Source::DRAWN, "source"),
     (FolderFile::PREFIX, FolderFile::DRAWN, "file"),
+    (RevisionFile::PREFIX, RevisionFile::DRAWN, "revision"),
 ];
 
 /// The kinds a saved reference may name, with their prefix and how they are drawn.
@@ -243,8 +248,17 @@ pub fn wire(reference: &Reference) -> ReplyReferenceDto {
         .into_iter()
         .find(|(prefix, _, _)| *prefix == reference.prefix)
         .map_or("source", |(_, _, kind)| kind);
+    let version = (reference.prefix == RevisionFile::PREFIX)
+        .then(|| serde_json::from_value::<RevisionFileRef>(reference.reference.clone()).ok())
+        .flatten();
     let name = match reference.drawn {
-        Drawn::Name => reference.reference.as_str().map(str::to_owned),
+        // A file is named by its path, which is the whole reference; a version
+        // of a file in a review by the path it holds.
+        Drawn::Name => reference
+            .reference
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| version.as_ref().map(|version| version.path().to_owned())),
         Drawn::Number | Drawn::Itself => None,
     };
     ReplyReferenceDto {
@@ -255,7 +269,27 @@ pub fn wire(reference: &Reference) -> ReplyReferenceDto {
             .lines
             .map(|Lines { first, last }| LinesDto { first, last }),
         name,
+        revision: version.map(revision_target),
         support: None,
+    }
+}
+
+/// The version of a file in a review, as the page is told of it.
+fn revision_target(version: RevisionFileRef) -> RevisionTargetDto {
+    match version {
+        RevisionFileRef::InSnapshot {
+            snapshot_id,
+            side,
+            path,
+        } => RevisionTargetDto::InSnapshot {
+            snapshot_id,
+            side: match side {
+                RevisionSide::Base => RevisionSideDto::Base,
+                RevisionSide::Head => RevisionSideDto::Head,
+            },
+            path,
+        },
+        RevisionFileRef::AtCommit { commit, path } => RevisionTargetDto::AtCommit { commit, path },
     }
 }
 

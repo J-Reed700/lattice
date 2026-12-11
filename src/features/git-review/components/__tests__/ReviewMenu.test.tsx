@@ -9,13 +9,20 @@ import { renderWithApi } from '@/tests/renderWithApi';
 import '@/tests/interactionDom';
 
 import { failed, ok, refFixture, repositoryFixture, reviewFixture, settingsFixture } from '../../__tests__/fixtures';
+import { ReviewChatActionsContext, type ReviewChatActions } from '../../hooks/useReviewChatActions';
 import { ReviewMenu } from '../ReviewMenu';
 
-function renderMenu(review = reviewFixture(), api: Parameters<typeof renderWithApi>[1] = {}) {
+function chatActions(overrides: Partial<ReviewChatActions> = {}): ReviewChatActions {
+  return { sendToChat: vi.fn().mockResolvedValue(undefined), reviewWithAi: vi.fn(), askChat: vi.fn(), busy: false, ...overrides };
+}
+
+function renderMenu(review = reviewFixture(), api: Parameters<typeof renderWithApi>[1] = {}, chat: ReviewChatActions | null = null) {
   const onDeleted = vi.fn();
   renderWithApi(
     <TooltipProvider delayDuration={0}>
-      <ReviewMenu review={review} onDeleted={onDeleted} />
+      <ReviewChatActionsContext.Provider value={chat}>
+        <ReviewMenu review={review} onDeleted={onDeleted} />
+      </ReviewChatActionsContext.Provider>
     </TooltipProvider>,
     {
       gitReviewRepositorySettings: vi.fn().mockResolvedValue(ok(settingsFixture())),
@@ -41,6 +48,7 @@ describe('the review\'s menu', () => {
     const { user } = renderMenu();
     await user.click(screen.getByRole('button', { name: 'More' }));
     expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toEqual([
+      'Export as Markdown…',
       'Rename…',
       'Mark done',
       'Repository settings…',
@@ -60,6 +68,49 @@ describe('the review\'s menu', () => {
     await user.click(screen.getByRole('button', { name: 'More' }));
     expect(await screen.findByRole('menuitem', { name: 'Rename…' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Repository settings…' })).not.toBeInTheDocument();
+  });
+});
+
+describe('handing the comments on', () => {
+  it('sends the unsent comments to the chat, and says how many', async () => {
+    const chat = chatActions();
+    const { user } = renderMenu(reviewFixture({ unsentComments: 3 }), {}, chat);
+    await open(user, 'Send 3 comments to chat');
+    expect(chat.sendToChat).toHaveBeenCalledWith('unsent');
+  });
+
+  it('says one comment in the singular', async () => {
+    const { user } = renderMenu(reviewFixture({ unsentComments: 1 }), {}, chatActions());
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    expect(await screen.findByRole('menuitem', { name: 'Send 1 comment to chat' })).toBeEnabled();
+  });
+
+  it('has nothing to send when every comment has gone', async () => {
+    const chat = chatActions();
+    const { user } = renderMenu(reviewFixture({ unsentComments: 0 }), {}, chat);
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    expect(await screen.findByRole('menuitem', { name: 'Send to chat' })).toBeDisabled();
+    expect(chat.sendToChat).not.toHaveBeenCalled();
+  });
+
+  it('waits while the last text is still being composed', async () => {
+    const { user } = renderMenu(reviewFixture({ unsentComments: 2 }), {}, chatActions({ busy: true }));
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    expect(await screen.findByRole('menuitem', { name: 'Send 2 comments to chat' })).toBeDisabled();
+  });
+
+  it('offers no sending where there is no chat to send to', async () => {
+    const { user } = renderMenu(reviewFixture({ unsentComments: 3 }));
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await screen.findAllByRole('menuitem');
+    expect(screen.queryByRole('menuitem', { name: /to chat/ })).not.toBeInTheDocument();
+  });
+
+  it('opens the export, with the comments not sent yet chosen', async () => {
+    const { user } = renderMenu(reviewFixture({ unsentComments: 3 }));
+    await open(user, 'Export as Markdown…');
+    expect(await screen.findByRole('dialog', { name: 'Export as Markdown' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Comments not sent yet/ })).toBeChecked();
   });
 });
 

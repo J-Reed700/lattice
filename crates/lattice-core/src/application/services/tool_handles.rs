@@ -62,6 +62,74 @@ impl Kind for FolderFile {
     }
 }
 
+/// Which side of a file's change a version of it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RevisionSide {
+    /// Before the change.
+    Base,
+    /// After the change.
+    Head,
+}
+
+/// What a version of a file in a review is: a side of a file in one round of
+/// the review, or the file as one commit holds it. The review feature makes
+/// both; the chat only carries them to the page, which opens the right column
+/// at the right lines.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "at", rename_all = "camelCase")]
+pub enum RevisionFileRef {
+    InSnapshot {
+        #[serde(rename = "snapshotId")]
+        snapshot_id: String,
+        side: RevisionSide,
+        path: String,
+    },
+    AtCommit {
+        commit: String,
+        path: String,
+    },
+}
+
+impl RevisionFileRef {
+    /// The file's path, from the repository's root.
+    pub fn path(&self) -> &str {
+        match self {
+            Self::InSnapshot { path, .. } | Self::AtCommit { path, .. } => path,
+        }
+    }
+}
+
+/// A version of a file in a review that a tool result showed, under a name a
+/// reply points at with lines: `[r2:11-12]`.
+pub struct RevisionFile(pub RevisionFileRef);
+
+impl Kind for RevisionFile {
+    const PREFIX: &'static str = "r";
+    const DRAWN: Drawn = Drawn::Name;
+    type Ref = RevisionFileRef;
+
+    fn reference(&self) -> RevisionFileRef {
+        self.0.clone()
+    }
+}
+
+/// A discussion of a review, by its id. Tools take its name and the review's
+/// block shows it; a reply does not point at it. It is drawn by name, not as a
+/// number: a stored scope draws only one kind as a number, and library
+/// sources are that kind.
+pub struct Discussion(pub String);
+
+impl Kind for Discussion {
+    const PREFIX: &'static str = "k";
+    const DRAWN: Drawn = Drawn::Name;
+    type Ref = String;
+
+    fn reference(&self) -> String {
+        self.0.clone()
+    }
+}
+
 /// A document some tool listed or a source of the turn's context.
 pub struct Document(pub String);
 

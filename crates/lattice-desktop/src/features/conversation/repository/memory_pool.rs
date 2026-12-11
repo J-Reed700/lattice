@@ -32,7 +32,7 @@ impl PoolKind {
         match self {
             Self::Space => {
                 "c.space_id IN (SELECT value FROM json_each(?)) \
-                 AND c.explorer_root IS NULL AND c.program_id IS NULL"
+                 AND c.explorer_root IS NULL AND c.program_id IS NULL AND c.review_id IS NULL"
             }
             Self::Folder => "c.explorer_root IN (SELECT value FROM json_each(?))",
             Self::Course => {
@@ -140,7 +140,7 @@ impl ConversationRepository {
 
 #[cfg(test)]
 mod tests {
-    use super::pool_root;
+    use super::{pool_root, PoolKind};
 
     #[test]
     fn a_folder_inside_a_listed_folder_takes_the_outermost() {
@@ -154,5 +154,49 @@ mod tests {
     fn a_folder_with_no_listed_parent_is_its_own_pool() {
         let listed = ["/a".to_owned()];
         assert_eq!(pool_root("/ab", &listed), "/ab");
+    }
+
+    /// A review's thread has the folder's root, so it is in the folder's pool;
+    /// a review without a folder would otherwise fall into its space's. It
+    /// belongs to neither, so what it learns is not shared by accident.
+    #[tokio::test]
+    async fn a_review_thread_is_not_a_member_of_its_space_pool() {
+        let pool = lattice_core::shared::testing::sqlite::migrated_in_memory()
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO git_reviews (id, root, title, comparison_json, created_at, updated_at)
+             VALUES ('review', NULL, 'Review', '{}', 1, 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (id, review) in [("plain", None), ("review-thread", Some("review"))] {
+            sqlx::query("INSERT INTO conversations (id, title, review_id) VALUES (?, ?, ?)")
+                .bind(id)
+                .bind(id)
+                .bind(review)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let space: String =
+            sqlx::query_scalar("SELECT space_id FROM conversations WHERE id = 'plain'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+
+        // The clause is the pool's own constant text, not input.
+        let sql = format!(
+            "SELECT c.id FROM conversations c WHERE {} ORDER BY c.id",
+            PoolKind::Space.members()
+        );
+        let members: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(serde_json::to_string(&[space]).unwrap())
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+
+        assert_eq!(members, ["plain"]);
     }
 }

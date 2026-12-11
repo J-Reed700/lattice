@@ -73,7 +73,7 @@ export const REVIEW_KEYMAP: readonly ReviewKey[] = [
 ];
 
 /** What is bound so far. Later steps list their keys in the table and switch on here. */
-const BOUND_SINCE: ReadonlySet<KeySince> = new Set<KeySince>(['v1', 'discussions']);
+const BOUND_SINCE: ReadonlySet<KeySince> = new Set<KeySince>(['v1', 'discussions', 'chat']);
 
 export const isBound = (entry: ReviewKey): boolean => BOUND_SINCE.has(entry.since);
 

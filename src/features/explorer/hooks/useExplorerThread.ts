@@ -70,7 +70,8 @@ export function useExplorerThread(root: string | null, rootName: string): Explor
     queryFn: async () => {
       const all = await fetchConversationList({ spaceId: null, filterMode: 'all', searchQuery: '' }, api);
       return all
-        .filter((conversation) => conversation.explorerRoot === root)
+        // A review's chat is bound to the folder too, for its index; it lives in the review.
+        .filter((conversation) => conversation.explorerRoot === root && !conversation.reviewId)
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     },
     enabled: Boolean(root),

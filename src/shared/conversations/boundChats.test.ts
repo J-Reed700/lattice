@@ -11,8 +11,13 @@ describe('isBoundChat', () => {
     expect(isBoundChat({ programId: 'course-1' })).toBe(true);
   });
 
+  it('binds a review chat, with or without a folder', () => {
+    expect(isBoundChat({ reviewId: 'review-1' })).toBe(true);
+    expect(isBoundChat({ reviewId: 'review-1', explorerRoot: '/repo' })).toBe(true);
+  });
+
   it('leaves a plain chat in Chat, a course tangent among them', () => {
     expect(isBoundChat({})).toBe(false);
-    expect(isBoundChat({ explorerRoot: null, programId: null })).toBe(false);
+    expect(isBoundChat({ explorerRoot: null, programId: null, reviewId: null })).toBe(false);
   });
 });

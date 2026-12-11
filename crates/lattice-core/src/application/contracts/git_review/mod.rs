@@ -19,6 +19,8 @@ mod error;
 mod events;
 mod files;
 mod filter;
+mod focus;
+mod handoff;
 mod repository;
 mod review;
 
@@ -34,6 +36,8 @@ pub use discussion::{
 pub use events::{ReviewChangedDto, REVIEW_CHANGED_EVENT};
 pub use files::{ChangeKindDto, FileChangeDto, FileChangeListDto, HiddenCountDto, ViewedDto};
 pub use filter::{FilterDto, PresetDto, RepositorySettingsDto};
+pub use focus::GitReviewFocusDto;
+pub use handoff::{HandoffDto, HandoffScopeDto};
 pub use repository::{
     CommitSummaryDto, GitRepositoryDto, HeadStateDto, ObjectFormatDto, RefKindDto, RefSummaryDto,
 };

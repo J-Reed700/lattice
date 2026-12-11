@@ -1,4 +1,4 @@
-import type { LinesDto, ReplyPieceDto, ReplyReferenceDto } from '@/lib/bindings';
+import type { LinesDto, ReplyPieceDto, ReplyReferenceDto, RevisionTargetDto } from '@/lib/bindings';
 import { normalizeAssistantMarkdown } from '@/utils/assistantMarkdown';
 import type { FoundMark } from '@/utils/foundMark';
 
@@ -39,10 +39,15 @@ export function fileMarkFor(index: number): string {
   return `${FILE_START}${digitsOf(index)}${FILE_END}`;
 }
 
-/** A file a reply points at, and the lines of it when it names some. */
+/**
+ * A file a reply points at, and the lines of it when it names some. A review's
+ * thread may point at one version of it, which `revision` names; it is drawn
+ * as the file is, and only where the chip opens does it matter.
+ */
 export interface FileTarget {
   name: string;
   lines: LinesDto | null;
+  revision?: RevisionTargetDto | null;
 }
 
 /** How a file reference reads: `name:first-last`, `name:first`, or `name` alone. */
@@ -51,8 +56,35 @@ export function fileLabel({ name, lines }: FileTarget): string {
   return lines.first === lines.last ? `${name}:${lines.first}` : `${name}:${lines.first}-${lines.last}`;
 }
 
-function fileOf({ name, lines, written }: ReplyReference): FileTarget {
-  return { name: name ?? written, lines: lines ?? null };
+function fileOf({ name, lines, written, revision }: ReplyReference): FileTarget {
+  return { name: name ?? written, lines: lines ?? null, ...(revision ? { revision } : {}) };
+}
+
+/**
+ * A revision a chip carries in its `data-code-ref-revision` attribute, read
+ * back. Whatever is not one of the two shapes the backend sends is none.
+ */
+export function revisionFromAttribute(text: string | undefined): RevisionTargetDto | null {
+  if (!text) return null;
+  try {
+    const value: unknown = JSON.parse(text);
+    if (typeof value !== 'object' || value === null) return null;
+    const target = value as Record<string, unknown>;
+    if (
+      target.at === 'inSnapshot' &&
+      typeof target.snapshotId === 'string' &&
+      (target.side === 'base' || target.side === 'head') &&
+      typeof target.path === 'string'
+    ) {
+      return { at: 'inSnapshot', snapshotId: target.snapshotId, side: target.side, path: target.path };
+    }
+    if (target.at === 'atCommit' && typeof target.commit === 'string' && typeof target.path === 'string') {
+      return { at: 'atCommit', commit: target.commit, path: target.path };
+    }
+  } catch {
+    // Not JSON: the chip opens as a plain file reference.
+  }
+  return null;
 }
 
 function inlineCode(text: string): string {

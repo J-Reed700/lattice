@@ -564,6 +564,11 @@ fn main() {
                     "git_review_interdiff",
                     "git_review_watch",
                     "git_review_unwatch",
+                    "git_review_bind_conversation",
+                    "git_review_compose_handoff",
+                    "git_review_mark_sent",
+                    "git_review_compose_ai_pass",
+                    "git_review_export_markdown",
                 ]),
             )
             .plugin(

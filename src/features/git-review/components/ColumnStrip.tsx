@@ -36,11 +36,20 @@ export interface ColumnStripHandle {
   scrollToPath: (path: string) => void;
 }
 
+/** What "ask the chat" is about: the file the reader is in and, if they picked lines, which (design §12.8, §10.3). */
+export interface AskChatFocus {
+  path: string;
+  side: 'base' | 'head';
+  selection: { start: number; count: number } | null;
+}
+
 export interface ColumnStripProps {
   /** `review.snapshot.id` is the snapshot the files belong to. */
   review: Wire.GitReviewDto;
   /** Already filtered by the backend, in tree order. */
   files: Wire.FileChangeDto[];
+  /** ⌘↵: the reader asks the chat about where they are. Without it the key does nothing. */
+  onAskChat?: (focus: AskChatFocus) => void;
   ref?: Ref<ColumnStripHandle>;
 }
 
@@ -59,7 +68,7 @@ const ownedElsewhere = (target: EventTarget | null): boolean =>
  * gives it the review and the files and forwards the keys it does not read
  * itself.
  */
-export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
+export function ColumnStrip({ review, files, onAskChat, ref }: ColumnStripProps) {
   const reviewId = review.id;
   const snapshotId = review.snapshot.id;
   // A file can be compared with an earlier round of a review whose head is a commit, once there is one.
@@ -92,6 +101,7 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
   const toggleCollapsed = useReviewViewStore((state) => state.toggleCollapsed);
   const setFocusedPath = useReviewViewStore((state) => state.setFocusedPath);
   const setSelection = useReviewViewStore((state) => state.setSelection);
+  const setVisiblePaths = useReviewViewStore((state) => state.setVisiblePaths);
 
   const scrollerRef = useRef<HTMLDivElement>(null);
   // A mounted column's diff view, and what an unmounted column left behind (§12.7).
@@ -161,6 +171,13 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
     virtualizer.measure();
   }, [virtualizer, layout]);
   const virtualItems = virtualizer.getVirtualItems();
+
+  // The columns on screen, which the chat is told about with each turn: those in view, not the ones kept mounted beside them.
+  const firstShown = virtualizer.range?.startIndex ?? virtualItems[0]?.index ?? 0;
+  const lastShown = virtualizer.range?.endIndex ?? virtualItems[virtualItems.length - 1]?.index ?? -1;
+  useEffect(() => {
+    setVisiblePaths(paths.slice(firstShown, lastShown + 1));
+  }, [firstShown, lastShown, paths, setVisiblePaths]);
 
   // The discussions are the session's of this review: what was folded or being written is not the next one's.
   const resetDiscussions = useDiscussionViewStore((state) => state.resetSession);
@@ -290,6 +307,19 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
     return true;
   };
 
+  /** ⌘↵: the chat is asked about the lines picked, or else the file the reader is in. */
+  const ask = (): boolean => {
+    if (!onAskChat) return false;
+    const { selection: picked, focusedPath: current } = useReviewViewStore.getState();
+    if (picked) {
+      onAskChat({ path: picked.path, side: picked.side, selection: { start: picked.startLine, count: picked.lineCount } });
+      return true;
+    }
+    if (current === null) return false;
+    onAskChat({ path: current, side: 'head', selection: null });
+    return true;
+  };
+
   const handle = (action: ReviewAction): boolean => {
     const index = navigation.currentIndex();
     const file = columns[index];
@@ -319,6 +349,8 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
         return settleDrafts(acceptDrafts.mutate);
       case 'dismissDraft':
         return settleDrafts(dismissDrafts.mutate);
+      case 'askChat':
+        return ask();
       default:
         return navigation.navigate(action);
     }

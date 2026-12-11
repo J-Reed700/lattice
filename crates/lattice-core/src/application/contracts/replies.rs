@@ -99,13 +99,38 @@ impl SupportDto {
     }
 }
 
+/// Which side of a file's change a version of it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum RevisionSideDto {
+    Base,
+    Head,
+}
+
+/// The version of a file in a review that a reference points at: a side of
+/// the file in one round of the review, or the file as one commit holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "at", rename_all = "camelCase")]
+pub enum RevisionTargetDto {
+    InSnapshot {
+        #[serde(rename = "snapshotId")]
+        snapshot_id: String,
+        side: RevisionSideDto,
+        path: String,
+    },
+    AtCommit {
+        commit: String,
+        path: String,
+    },
+}
+
 /// A marker of a reply that resolved, as the frontend draws it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplyReferenceDto {
     /// The handle as written, `[s12]` or `[f2:10-20]`.
     pub written: String,
-    /// `source` or `file`.
+    /// `source`, `file` or `revision`.
     pub kind: String,
     /// The handle's own number.
     pub number: u32,
@@ -114,6 +139,9 @@ pub struct ReplyReferenceDto {
     /// What a kind drawn by name shows: a file's path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Which version of a file in a review a `revision` reference points at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<RevisionTargetDto>,
     /// How the marked sentence uses its source; none when nothing says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support: Option<SupportDto>,
@@ -160,5 +188,41 @@ mod support_tests {
         let blank = SupportDto::verify_quote(Some("Text"), "   ");
         assert_eq!(blank.relation, Relation::Cites);
         assert!(blank.anchors.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod revision_tests {
+    use super::{RevisionSideDto, RevisionTargetDto};
+
+    #[test]
+    fn a_version_in_a_round_and_one_at_a_commit_have_their_own_shapes() {
+        let in_round = RevisionTargetDto::InSnapshot {
+            snapshot_id: "s1".to_owned(),
+            side: RevisionSideDto::Head,
+            path: "src/a.rs".to_owned(),
+        };
+        let json = serde_json::to_value(&in_round).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "at": "inSnapshot", "snapshotId": "s1", "side": "head", "path": "src/a.rs"
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<RevisionTargetDto>(json).unwrap(),
+            in_round
+        );
+
+        let at_commit = RevisionTargetDto::AtCommit {
+            commit: "a".repeat(40),
+            path: "src/a.rs".to_owned(),
+        };
+        let json = serde_json::to_value(&at_commit).unwrap();
+        assert_eq!(json["at"], "atCommit");
+        assert_eq!(
+            serde_json::from_value::<RevisionTargetDto>(json).unwrap(),
+            at_commit
+        );
     }
 }

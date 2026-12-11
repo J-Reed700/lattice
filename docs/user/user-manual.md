@@ -57,7 +57,7 @@ The rail on the left of the window holds the main surfaces:
 | References | ⌘5 | Passages you've saved |
 | Explorer | ⌘6 | A folder on disk next to a chat that can read it |
 | Studio | ⌘7 | Learning programs and flashcards |
-| Review | ⌘8 | A repository's git changes, one column per file |
+| Review | ⌘8 | A repository's git changes, one column per file, beside a chat that can read them |
 | Import | ⌘I | Add files and web pages |
 | Settings | ⌘, | Models, search, backups and everything else |
 
@@ -488,6 +488,10 @@ shortcuts list too:
 | ⌘\ | Toolbar: both rows, one row, hidden |
 | `c` | Comment on the lines you picked, or on the change you're at |
 | `n` / `p` | Next / previous discussion, across columns |
+| `a` / `d` | Accept / dismiss the drafts in the discussion you're at |
+| ⌘J | Show or hide the chat |
+| ⌘⇧L | Move the chat to the other side |
+| ⌘↵ | Ask the chat about the lines you picked |
 
 ### Discussions
 
@@ -511,6 +515,11 @@ repository: Lattice never writes a comment into your files.
   how many are open on each file.
 - **Reply, edit, resolve.** **Reply** adds to a thread. You can edit or delete
   your own comments. **Resolve** closes a thread, and **Reopen** opens it again.
+- **Drafts from the chat.** A comment the chat writes is a draft: dashed, marked
+  "Draft · from chat", with **Accept**, **Edit** and **Dismiss**. Press **a** or
+  **d** to accept or dismiss the drafts in the discussion you're at, or **Accept
+  all drafts** in the toolbar to take every one. A draft is not yours until you
+  accept it, and nothing is sent anywhere before then.
 - **When the code changes.** On a refresh, each discussion follows its lines.
   One whose lines were themselves changed is marked outdated: it moves to a
   folded **Outdated (n)** band at the top of its column, with the lines it was
@@ -523,6 +532,45 @@ repository: Lattice never writes a comment into your files.
   more than one round, a column's **⋯** menu offers **Compare with round N**:
   the column then shows how the file changed since that round, labelled, with
   **Back to this round** to return. Discussions are not drawn there.
+
+### Chat about a review
+
+The chat beside the columns is the ordinary chat, on threads kept for this
+review. **⌘J** shows or hides it, **⌘⇧L** moves it to the other side, and
+dragging its edge resizes it. It sees the changes (the files that changed, both
+versions of each, and the history), the column you're in and the lines you
+picked, and the review's open comments. It can also read the rest of the
+repository, and Review opens the folder's search index so it can find code by
+meaning (see [Explorer](#explorer)). As in Explorer, whatever the chat reads
+goes to the chat model you've chosen, so with a cloud model those parts of your
+code leave your computer.
+
+- **Ask about lines.** Click line numbers in a column to pick lines, then press
+  **⌘↵**: the chat opens with the lines as a chip above its box, ready for your
+  question. The ✕ on the chip stops sending them.
+- **References open the code.** When an answer points at lines, clicking the
+  reference scrolls to that column and marks the lines on their side of the
+  change. A reference to something the columns don't show (an earlier round,
+  another commit, or a file as it is on disk) opens in a read-only column beside
+  them; close it with ✕.
+- **Threads.** The thread list at the top of the chat holds this review's chats;
+  **New thread** starts another. They don't appear in Chat's sidebar, and deleting the
+  review can delete them too.
+- **Review with AI.** In the toolbar. It asks the chat to read the files your
+  filter shows and draft comments on them. The drafts appear in the columns as
+  they're written, marked "Draft · from chat", and a line above the chat's box
+  says how many wait, with **Accept all**. Nothing the chat writes becomes one of
+  your comments until you accept it.
+- **Send to chat.** In the **⋯** menu. It puts the comments you haven't sent yet
+  in the chat's box, grouped by file with the lines each is about, so you can
+  read and change the text before you send it. The comments count as sent when
+  the message goes, not before.
+- **Export as Markdown.** In the **⋯** menu. It writes the same text, headed with
+  the review's name and what it compares, to the clipboard or to a file: all the
+  comments, or only those not sent yet. Paste it into Claude Code or any other
+  agent. Exporting doesn't mark anything sent.
+
+---
 
 ## Compare
 

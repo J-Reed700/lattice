@@ -4749,6 +4749,24 @@
           "markdownDescription": "Enables the git_review_add_discussion command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_bind_conversation command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-bind-conversation",
+          "markdownDescription": "Enables the git_review_bind_conversation command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_compose_ai_pass command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-compose-ai-pass",
+          "markdownDescription": "Enables the git_review_compose_ai_pass command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_compose_handoff command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-compose-handoff",
+          "markdownDescription": "Enables the git_review_compose_handoff command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_create command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-create",
@@ -4789,6 +4807,12 @@
           "type": "string",
           "const": "git-review:allow-git-review-edit-comment",
           "markdownDescription": "Enables the git_review_edit_comment command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_export_markdown command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-export-markdown",
+          "markdownDescription": "Enables the git_review_export_markdown command without any pre-configured scope."
         },
         {
           "description": "Enables the git_review_file_at command without any pre-configured scope.",
@@ -4837,6 +4861,12 @@
           "type": "string",
           "const": "git-review:allow-git-review-list-refs",
           "markdownDescription": "Enables the git_review_list_refs command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_mark_sent command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-mark-sent",
+          "markdownDescription": "Enables the git_review_mark_sent command without any pre-configured scope."
         },
         {
           "description": "Enables the git_review_open_repository command without any pre-configured scope.",
@@ -4941,6 +4971,24 @@
           "markdownDescription": "Denies the git_review_add_discussion command without any pre-configured scope."
         },
         {
+          "description": "Denies the git_review_bind_conversation command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-bind-conversation",
+          "markdownDescription": "Denies the git_review_bind_conversation command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_compose_ai_pass command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-compose-ai-pass",
+          "markdownDescription": "Denies the git_review_compose_ai_pass command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_compose_handoff command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-compose-handoff",
+          "markdownDescription": "Denies the git_review_compose_handoff command without any pre-configured scope."
+        },
+        {
           "description": "Denies the git_review_create command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:deny-git-review-create",
@@ -4981,6 +5029,12 @@
           "type": "string",
           "const": "git-review:deny-git-review-edit-comment",
           "markdownDescription": "Denies the git_review_edit_comment command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_export_markdown command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-export-markdown",
+          "markdownDescription": "Denies the git_review_export_markdown command without any pre-configured scope."
         },
         {
           "description": "Denies the git_review_file_at command without any pre-configured scope.",
@@ -5029,6 +5083,12 @@
           "type": "string",
           "const": "git-review:deny-git-review-list-refs",
           "markdownDescription": "Denies the git_review_list_refs command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_mark_sent command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-mark-sent",
+          "markdownDescription": "Denies the git_review_mark_sent command without any pre-configured scope."
         },
         {
           "description": "Denies the git_review_open_repository command without any pre-configured scope.",

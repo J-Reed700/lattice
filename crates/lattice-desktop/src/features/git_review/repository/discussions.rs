@@ -358,6 +358,26 @@ pub async fn edit(
     Ok(kept)
 }
 
+/// Records that the posted comments `ids` went into a handoff at `at`, and
+/// returns how many were marked. A draft is never marked: it is not part of
+/// the user's record yet, so a handoff cannot have carried it. Being sent is
+/// not a change to the conversation, so no `updated_at` moves.
+pub async fn mark_sent_in(tx: &mut WriteTx, ids: &[CommentId], at: i64) -> Result<u32> {
+    let mut marked = 0u32;
+    for id in ids {
+        let result = sqlx::query(
+            "UPDATE git_review_comments SET sent_at = ? WHERE id = ? AND status = 'posted'",
+        )
+        .bind(at)
+        .bind(id.as_str())
+        .execute(&mut **tx)
+        .await
+        .map_err(save_error)?;
+        marked = marked.saturating_add(u32::try_from(result.rows_affected()).unwrap_or(u32::MAX));
+    }
+    Ok(marked)
+}
+
 async fn ensure_latest_round_in(
     tx: &mut WriteTx,
     review: &ReviewId,
