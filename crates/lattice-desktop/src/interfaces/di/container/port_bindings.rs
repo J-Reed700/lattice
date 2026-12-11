@@ -212,3 +212,17 @@ impl crate::features::explorer::folders::FolderThreads for Container {
         .await
     }
 }
+
+/// Review's conversations, deleted through the chat's conversation delete.
+/// Conversations are built on Review's folder rather than under it, so the
+/// port is Review's and is bound here, where both may be named.
+#[async_trait::async_trait]
+impl crate::features::git_review::service::ReviewThreads for Container {
+    async fn delete_thread(&self, conversation_id: &str) -> Result<()> {
+        crate::features::conversation::chat::ports::ChatPolicy::delete_conversation(
+            self,
+            conversation_id,
+        )
+        .await
+    }
+}

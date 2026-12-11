@@ -1,0 +1,322 @@
+//! Rounds: making a review's first, appending the next, and saying when the
+//! repository has moved on from the latest (design §4.3, §7.1).
+//!
+//! A review is pinned. Nothing here runs by itself: a round is made when the
+//! person asks (create, refresh, a new comparison), and every discussion is
+//! re-anchored in the same unit of work that writes it, so a crash never
+//! leaves a round whose discussions are anchored to the one before.
+
+use super::errors::{needs_code_host, review_not_found};
+use super::fingerprint::SnapshotFingerprint;
+use super::globs::GlobSet;
+use super::reanchor::{reanchor_discussions, Reanchoring};
+use super::repository::{self, ReviewRecord, ReviewState, SnapshotAppend, SnapshotRecord};
+use super::service::{blocking, fresh_id, validated_title, GitReviewService};
+use super::session::{Captured, ReviewSession};
+use lattice_core::application::contracts::git_review::{
+    GitReviewDto, RefreshOutcomeDto, StalenessDto,
+};
+use lattice_core::domain::git_review::comparison::default_title;
+use lattice_core::domain::git_review::{
+    ComparisonSpec, DiscussionId, FileChange, ReviewId, SnapshotId,
+};
+use lattice_core::shared::Result;
+use std::sync::Arc;
+
+/// What a refresh found.
+enum Round {
+    /// Nothing the review shows has changed, so no round is made. Carries
+    /// what the repository is like now, for the staleness check to compare
+    /// with from here on.
+    Unchanged(Box<SnapshotFingerprint>),
+    Next {
+        captured: Box<Captured>,
+        reanchoring: Reanchoring,
+    },
+}
+
+impl GitReviewService {
+    /// Makes a review of `asked` in the repository at `root`, with its first
+    /// round.
+    pub async fn create(
+        &self,
+        root: &str,
+        asked: ComparisonSpec,
+        title: Option<String>,
+    ) -> Result<GitReviewDto> {
+        asked.validate()?;
+        refuse_change_request(&asked)?;
+        let title = title
+            .filter(|title| !title.trim().is_empty())
+            .map(|title| validated_title(&title))
+            .transpose()?;
+        let session = self.session(root).await?;
+        let root = session.root().to_string_lossy().into_owned();
+        let settings = self.settings(&root).await?;
+        let captured = self.capture(&session, &asked, &settings).await?;
+        let now = self.now();
+        let review = ReviewRecord {
+            id: fresh_id(ReviewId::parse)?,
+            root: Some(root),
+            title: title
+                .unwrap_or_else(|| default_title(&asked, captured.default_branch.as_deref())),
+            comparison: asked,
+            state: ReviewState::Open,
+            created_at: now,
+            updated_at: now,
+        };
+        let snapshot = snapshot_record(fresh_id(SnapshotId::parse)?, &review.id, 1, &captured, now);
+        repository::create_review(&self.database, &review, &snapshot, &captured.files).await?;
+        self.review_dto(&review.id, StalenessDto::FRESH).await
+    }
+
+    /// Resolves the comparison again and, when what it shows has changed,
+    /// makes the next round, moving every discussion with it.
+    pub async fn refresh(&self, id: &ReviewId) -> Result<RefreshOutcomeDto> {
+        self.next_round(id, None).await
+    }
+
+    /// Changes what the review compares and makes a round of it.
+    pub async fn set_comparison(
+        &self,
+        id: &ReviewId,
+        asked: ComparisonSpec,
+    ) -> Result<RefreshOutcomeDto> {
+        asked.validate()?;
+        refuse_change_request(&asked)?;
+        self.next_round(id, Some(asked)).await
+    }
+
+    async fn next_round(
+        &self,
+        id: &ReviewId,
+        asked: Option<ComparisonSpec>,
+    ) -> Result<RefreshOutcomeDto> {
+        let (review, latest) = repository::review_with_latest(&self.database, id)
+            .await?
+            .ok_or_else(review_not_found)?;
+        let comparison = asked.unwrap_or_else(|| review.comparison.clone());
+        let comparison_changes = comparison != review.comparison;
+        let session = self.session_for(&review).await?;
+        let settings = self.settings(&session.root().to_string_lossy()).await?;
+        let stored = repository::review_discussions(&self.database, id).await?;
+        let read: Vec<DiscussionId> = stored
+            .iter()
+            .map(|discussion| discussion.id.clone())
+            .collect();
+        let before = repository::snapshot_files(&self.database, &latest.id).await?;
+        let next = fresh_id(SnapshotId::parse)?;
+        let globs = GlobSet::compile(&settings.generated_globs)?;
+        let round = {
+            let (session, comparison, next) =
+                (Arc::clone(&session), comparison.clone(), next.clone());
+            let (default_base, budget) = (settings.default_base.clone(), self.stats_budget);
+            let latest = latest.clone();
+            blocking(move || {
+                let captured =
+                    session.capture(&comparison, default_base.as_ref(), &globs, budget)?;
+                if !comparison_changes && unchanged(&latest, &before, &captured) {
+                    return Ok(Round::Unchanged(Box::new(captured.fingerprint)));
+                }
+                let reanchoring = reanchor_discussions(
+                    &session,
+                    &stored,
+                    &captured.files,
+                    &captured.resolved.sources(),
+                    &next,
+                );
+                Ok(Round::Next {
+                    captured: Box::new(captured),
+                    reanchoring,
+                })
+            })
+            .await?
+        };
+        let (captured, reanchoring) = match round {
+            Round::Next {
+                captured,
+                reanchoring,
+            } => (captured, reanchoring),
+            Round::Unchanged(fingerprint) => {
+                // The files on disk or the index moved without changing what
+                // the review shows (a file touched, a change staged): the
+                // round stands, and the repository stops being ahead of it.
+                let current = fingerprint.encode();
+                if current != latest.fingerprint {
+                    repository::update_fingerprint(&self.database, &latest.id, &current).await?;
+                }
+                return Ok(RefreshOutcomeDto {
+                    review: self.review_dto(id, StalenessDto::FRESH).await?,
+                    moved: 0,
+                    outdated: 0,
+                    file_gone: 0,
+                });
+            }
+        };
+        let now = self.now();
+        let title = comparison_changes
+            .then(|| retitled(&review, &comparison, captured.default_branch.as_deref()))
+            .flatten();
+        let snapshot = snapshot_record(next, id, latest.sequence.saturating_add(1), &captured, now);
+        repository::append_snapshot(
+            &self.database,
+            &SnapshotAppend {
+                review: id,
+                snapshot: &snapshot,
+                files: &captured.files,
+                comparison: comparison_changes.then_some(&comparison),
+                title: title.as_deref(),
+                anchors: &reanchoring.updates,
+                discussions_read: &read,
+                now,
+            },
+        )
+        .await?;
+        Ok(RefreshOutcomeDto {
+            review: self.review_dto(id, StalenessDto::FRESH).await?,
+            moved: reanchoring.moved,
+            outdated: reanchoring.outdated,
+            file_gone: reanchoring.file_gone,
+        })
+    }
+
+    /// Resolves `asked` in `session` and reads the round it makes, with the
+    /// repository's generated-file globs.
+    async fn capture(
+        &self,
+        session: &Arc<ReviewSession>,
+        asked: &ComparisonSpec,
+        settings: &repository::RepositorySettings,
+    ) -> Result<Captured> {
+        let globs = GlobSet::compile(&settings.generated_globs)?;
+        let (session, asked) = (Arc::clone(session), asked.clone());
+        let (default_base, budget) = (settings.default_base.clone(), self.stats_budget);
+        blocking(move || session.capture(&asked, default_base.as_ref(), &globs, budget)).await
+    }
+
+    /// Whether the repository has moved on from the round, and how: a head
+    /// that is another commit (with how many new commits it has), or a base,
+    /// staged files or files on disk that differ.
+    ///
+    /// A comparison that no longer resolves (the branch was deleted, the
+    /// folder is gone) counts as stale, so the page offers the refresh that
+    /// explains why.
+    pub(super) async fn staleness(
+        &self,
+        review: &ReviewRecord,
+        snapshot: &SnapshotRecord,
+    ) -> Result<StalenessDto> {
+        let Some(stored) = SnapshotFingerprint::parse(&snapshot.fingerprint) else {
+            return Ok(unresolvable());
+        };
+        // A folder that is gone (or no longer a repository) leaves the review
+        // readable from what it stored; it is only that it can't be compared.
+        let session = match self.session_for(review).await {
+            Ok(session) => session,
+            Err(error) => {
+                tracing::debug!(%error, "A review's repository can't be opened, so it can't be compared");
+                return Ok(unresolvable());
+            }
+        };
+        let settings = self.settings(&session.root().to_string_lossy()).await?;
+        let comparison = review.comparison.clone();
+        blocking(move || {
+            let now = session
+                .resolve(&comparison, settings.default_base.as_ref())
+                .and_then(|resolved| session.fingerprint(&resolved));
+            let now = match now {
+                Ok(now) => now,
+                Err(error) => {
+                    tracing::debug!(%error, "A review's comparison no longer resolves");
+                    return Ok(unresolvable());
+                }
+            };
+            let moved = stored.moved_since(&now);
+            let new_commits = match (moved.head, &stored.head_commit, &now.head_commit) {
+                (true, Some(before), Some(after)) => session.commits_since(before, after).ok(),
+                _ => None,
+            };
+            Ok(StalenessDto {
+                stale: moved.head || moved.files,
+                head_moved: moved.head,
+                files_changed: moved.files,
+                new_commits,
+            })
+        })
+        .await
+    }
+}
+
+/// The title a new comparison gives the review, when the old one's own title
+/// is still what it was made with: a review the person named keeps its name.
+fn retitled(
+    review: &ReviewRecord,
+    new: &ComparisonSpec,
+    default_branch: Option<&str>,
+) -> Option<String> {
+    (review.title == default_title(&review.comparison, default_branch))
+        .then(|| default_title(new, default_branch))
+}
+
+/// A change request needs a code host, which this build has none of.
+fn refuse_change_request(asked: &ComparisonSpec) -> Result<()> {
+    match asked {
+        ComparisonSpec::ChangeRequest(_) => Err(needs_code_host()),
+        _ => Ok(()),
+    }
+}
+
+/// What a review says when what it compares cannot be looked at now.
+fn unresolvable() -> StalenessDto {
+    StalenessDto {
+        stale: true,
+        head_moved: false,
+        files_changed: true,
+        new_commits: None,
+    }
+}
+
+fn snapshot_record(
+    id: SnapshotId,
+    review: &ReviewId,
+    sequence: u32,
+    captured: &Captured,
+    now: i64,
+) -> SnapshotRecord {
+    SnapshotRecord {
+        id,
+        review_id: review.clone(),
+        sequence,
+        base_commit: captured.resolved.base_commit.clone(),
+        merge_base: captured.resolved.merge_base.clone(),
+        head_kind: captured.resolved.head_kind,
+        head_commit: captured.resolved.head_commit.clone(),
+        fingerprint: captured.fingerprint.encode(),
+        truncated: captured.truncated,
+        created_at: now,
+    }
+}
+
+/// The round a refresh found is the latest one: the same commits on both
+/// sides and the same changed files with the same versions of each, read the
+/// same way.
+fn unchanged(latest: &SnapshotRecord, before: &[FileChange], captured: &Captured) -> bool {
+    let resolved = &captured.resolved;
+    latest.base_commit == resolved.base_commit
+        && latest.merge_base == resolved.merge_base
+        && latest.head_commit == resolved.head_commit
+        && latest.head_kind == resolved.head_kind
+        && before.len() == captured.files.len()
+        && before.iter().zip(&captured.files).all(|(old, new)| {
+            old.path == new.path
+                && old.old_path == new.old_path
+                && old.status == new.status
+                && old.old == new.old
+                && old.new == new.new
+                // The same versions of the same files, read as generated or
+                // binary differently (new globs, a changed .gitattributes),
+                // are a different round to look at.
+                && old.generated == new.generated
+                && old.binary == new.binary
+        })
+}

@@ -1,0 +1,141 @@
+//! Moving every discussion's anchor to a new round (design §7.1).
+//!
+//! The rules are the domain's (`anchor::reanchor` and `anchor::apply`); this
+//! gathers what they need. For each discussion it finds
+//! its file in the new round, reads the old and the new text where git or
+//! the files on disk have them, draws the exact line map between them, and
+//! asks the domain where the anchored lines went.
+
+use super::fingerprint::Sources;
+use super::repository::{AnchorUpdate, StoredDiscussion};
+use super::session::ReviewSession;
+use lattice_core::domain::git_review::anchor::{self, NewVersion};
+use lattice_core::domain::git_review::{
+    Anchor, AnchorStatus, FileChange, RepoPath, Side, SnapshotId,
+};
+use std::collections::HashMap;
+
+/// Where a refresh moved the discussions' anchors.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Reanchoring {
+    /// One per discussion whose anchor changed, to be written with the round.
+    pub updates: Vec<AnchorUpdate>,
+    /// Discussions whose lines survived at new line numbers.
+    pub moved: u32,
+    /// Discussions whose lines changed this round (not those that already were).
+    pub outdated: u32,
+    /// Discussions whose file left the change set this round.
+    pub file_gone: u32,
+}
+
+/// The new round's file an anchor on `side` of `path` follows to, and the
+/// path it has there. A head anchor follows a rename to the file's new name; a
+/// base anchor stays on the base path.
+fn find_file<'a>(
+    files: &'a [FileChange],
+    anchor: &Anchor,
+) -> Option<(&'a FileChange, &'a RepoPath)> {
+    match anchor.side {
+        Side::Head => files
+            .iter()
+            .find(|file| file.path == anchor.path)
+            .or_else(|| {
+                files
+                    .iter()
+                    .find(|file| file.old_path.as_ref() == Some(&anchor.path))
+            })
+            .map(|file| (file, &file.path)),
+        Side::Base => files
+            .iter()
+            .find(|file| file.path_on(Side::Base) == &anchor.path)
+            .map(|file| (file, file.path_on(Side::Base))),
+    }
+}
+
+/// Re-anchors every discussion in `stored` to the round whose files are
+/// `files` and whose sides are `sources`.
+///
+/// Every anchor is looked at, outdated and gone ones too: a discussion whose
+/// lines were rewritten is a quote of the version it was made on, and it
+/// attaches again if those lines come back, or becomes `FileGone` if its file
+/// leaves. Such an anchor keeps its original blob, so the old text (and the
+/// line map from it to today's file) is that version's, never the previous
+/// round's. An anchor is counted as outdated, or as gone, only on the round it
+/// becomes so.
+pub fn reanchor_discussions(
+    session: &ReviewSession,
+    stored: &[StoredDiscussion],
+    files: &[FileChange],
+    sources: &Sources,
+    snapshot: &SnapshotId,
+) -> Reanchoring {
+    let mut result = Reanchoring::default();
+    // A file read for one discussion serves the others in it.
+    let mut new_texts: HashMap<(RepoPath, Side), Option<String>> = HashMap::new();
+    for discussion in stored {
+        let old = &discussion.anchor;
+        // The file is still a change, but a file deleted in the new round has
+        // no version on the head side (and an added one none on the base side):
+        // the version the anchor is on no longer exists, which is the file
+        // being gone (design §7.1, rule 3), not its lines having changed.
+        let present = find_file(files, old).filter(|(file, _)| file.blob_on(old.side).is_some());
+        let (moved, status) = match present {
+            None => anchor::apply(
+                old,
+                &anchor::Reanchored::FileGone,
+                snapshot,
+                NewVersion::Gone,
+            ),
+            Some((file, path)) => {
+                let blob = file.blob_on(old.side).map(|blob| &blob.id);
+                // The side's blob is the one the anchor was made on: the
+                // domain finds it `Same`, and nothing needs to be read.
+                let same_blob =
+                    matches!((old.blob.as_ref(), blob), (Some(seen), Some(now)) if seen == now);
+                let tree = match old.side {
+                    Side::Base => &sources.base,
+                    Side::Head => &sources.head,
+                };
+                let (old_text, new_text) = if same_blob {
+                    (None, None)
+                } else {
+                    let new_text = new_texts
+                        .entry((path.clone(), old.side))
+                        .or_insert_with(|| session.side_text(tree, file, old.side))
+                        .as_deref();
+                    let old_text = old.blob.as_ref().and_then(|blob| session.blob_text(blob));
+                    (old_text, new_text)
+                };
+                let map = match (old_text.as_deref(), new_text) {
+                    (Some(old_text), Some(new_text)) => Some(session.line_map(old_text, new_text)),
+                    _ => None,
+                };
+                let new = NewVersion::Present {
+                    path,
+                    blob,
+                    text: new_text,
+                };
+                let outcome = anchor::reanchor(old, old_text.as_deref(), new, map.as_ref());
+                anchor::apply(old, &outcome, snapshot, new)
+            }
+        };
+        match status {
+            AnchorStatus::Moved => result.moved = result.moved.saturating_add(1),
+            AnchorStatus::Outdated if discussion.status != AnchorStatus::Outdated => {
+                result.outdated = result.outdated.saturating_add(1);
+            }
+            AnchorStatus::FileGone if discussion.status != AnchorStatus::FileGone => {
+                result.file_gone = result.file_gone.saturating_add(1);
+            }
+            AnchorStatus::Current | AnchorStatus::Outdated | AnchorStatus::FileGone => {}
+        }
+        if &moved != old || status != discussion.status {
+            result.updates.push(AnchorUpdate {
+                discussion: discussion.id.clone(),
+                anchor: moved,
+                status,
+            });
+        }
+    }
+    result
+}
