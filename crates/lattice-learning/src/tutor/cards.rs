@@ -101,7 +101,7 @@ impl CourseTurn {
         .await?;
         let entry = self.card_entry(card_id, &card.question, &card.options)?;
         Ok(format!(
-            "Put this card to the learner now, as written, and wait for their answer. Rate it with record_recall once they have answered.\n{entry}"
+            "Put this card to the learner in your reply, as written, and wait for their answer (if you are also answering a question from the learner this turn, include that full answer in the same reply — text sent alongside a tool call is not shown to the learner). Rate it with record_recall once they have answered.\n{entry}"
         ))
     }
 

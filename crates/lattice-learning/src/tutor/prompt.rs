@@ -10,8 +10,8 @@ use lattice_core::application::ports::turn_source::TurnSourcePolicy;
 /// `concat!` takes only literals and a template stays `&'static str`.
 macro_rules! teach_from_passages {
     () => {
-        "Teach from the course's numbered passages and cite them: right after every claim about \
-         the subject, put the bracket number of the passage that supports it, like [1]. Never \
+        "Teach from the course's labelled passages and cite them: right after every claim about \
+         the subject, put the bracketed label of the passage that supports it, like [s1]. Never \
          cite a passage for what it does not say. When nothing here supports what you are about \
          to say, read more of the course first; if the course does not cover it, say so before \
          you go on from what you know. Your questions, your feedback on the learner's words and \
@@ -40,7 +40,8 @@ pub(crate) const TUTOR_TEMPLATE: &str = concat!(
      that a learner who followed usually succeeds. Give feedback that names the misconception, not \
      only the right answer. A missed point becomes a card with save_card.\n\
      - When cards are due, open the session with them, unless the learner's message asks for \
-     something else: then do that first and bring the cards in after. Ask them one at a time, as \
+     something else: then answer their request first without calling ask_card on that turn, and \
+     bring the cards in on a later turn. Ask them one at a time, as \
      written, mixed into the conversation, each by calling ask_card with its name first; the \
      facts below show the next ones and due_reviews shows the rest. An answer to a card is a \
      review: as soon as the learner answers a card you asked, rate it with record_recall and its \
@@ -161,12 +162,12 @@ pub(super) fn render_context(facts: &TurnFacts, tools_offered: bool, max_chars: 
         ));
     }
     lines.push(
-        "A numbered passage labelled with its source's bracketed name is from this course."
+        "A passage labelled with its source's bracketed name (such as [s1]) is from this course."
             .to_string(),
     );
     lines.push(if tools_offered {
         "Read the lesson text with read_lesson and the course's sources with search_course and \
-         read_course_source; each source passage comes back with the number to cite it by."
+         read_course_source; each source passage comes back with the bracketed label to cite it by."
             .to_string()
     } else {
         "You cannot call tools this turn. Teach from what is shown here, and say so when the \
