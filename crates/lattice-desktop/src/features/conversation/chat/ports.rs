@@ -5,10 +5,10 @@
 pub(crate) use super::TurnSource;
 use crate::features::conversation::workspace_dto::ConversationWebSourceSnapshotDto;
 use async_trait::async_trait;
-use lattice_core::application::contracts::explorer::ExplorerFocusDto;
 use lattice_core::application::contracts::search::{CorpusDocument, CorpusPassage};
 pub(crate) use lattice_core::application::contracts::settings::SettingsDto;
 use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult, ToolDefinition};
+use lattice_core::application::contracts::turn_focus::TurnFocus;
 pub(crate) use lattice_core::application::contracts::web::FetchUrlContentOutput;
 use lattice_core::application::ports::conversation_memory::{
     ConversationMemoryPort, ConversationMemoryReadPort,
@@ -185,13 +185,13 @@ pub trait ChatStorage: Send + Sync {
     /// fingerprint cache with its aggregate reads.
     fn chat_starter_cache(&self) -> Arc<dyn ChatStarterCache>;
     /// What the conversation reads beside the chat: an Explorer thread's
-    /// folder, with the open file the request names checked against it, or a
+    /// folder, with the open file `focus` names checked against it, or a
     /// course chat's course; `None` for every other conversation. A binding
     /// that cannot be read is an error, not a plain chat.
     async fn turn_source(
         &self,
         conversation_id: &str,
-        focus: Option<&ExplorerFocusDto>,
+        focus: &TurnFocus,
         names: Arc<TurnNames>,
     ) -> Result<Option<TurnSource>>;
     /// What a conversation has shown its model, under the names it gave each thing.

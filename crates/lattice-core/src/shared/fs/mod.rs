@@ -2,10 +2,12 @@
 
 pub mod atomic;
 pub mod confinement;
+pub mod language;
 pub mod owned_folder;
 pub mod path;
 pub mod removal;
 pub mod roots;
+pub mod scope;
 pub mod sweep_gate;
 
 pub use atomic::AtomicFs;

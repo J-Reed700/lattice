@@ -15,7 +15,7 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 
 use super::fs;
-use super::scope::Scope;
+use lattice_core::shared::fs::scope::Scope;
 
 #[cfg(test)]
 mod tests;

@@ -9,6 +9,7 @@ use lattice_core::application::contracts::images::{
 };
 use lattice_core::application::contracts::settings::LLMSettingsDto;
 use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult, ToolDefinition};
+use lattice_core::application::contracts::turn_focus::TurnFocus;
 use lattice_core::application::ports::llm_port::{
     CompletionRequest, CompletionResponse, ModelRequirements, PinnedModel, ResolvedModel,
 };
@@ -608,7 +609,7 @@ impl ChatStorage for FakeRuntime {
     async fn turn_source(
         &self,
         _conversation_id: &str,
-        _focus: Option<&lattice_core::application::contracts::explorer::ExplorerFocusDto>,
+        _focus: &TurnFocus,
         _names: Arc<TurnNames>,
     ) -> Result<Option<TurnSource>> {
         match self.unreadable_binding {

@@ -1,11 +1,12 @@
-//! Keeps an open folder's index current while it stays open.
+//! Debounced watching of a directory tree, for every feature that follows
+//! files on disk: the folder index, and Review's repository and worktree.
 //!
 //! `notify-debouncer-full` collapses an editor's save (write, rename, chmod)
-//! into one event about 1.5 s after the folder goes quiet. The callback only
-//! forwards paths; the folder's own task decides what they mean, through the
-//! same per-file update the full run uses. No file-id cache: building one
-//! walks the whole tree, ignored directories included, and the update reads
-//! each path's state from the disk anyway.
+//! into one event once the tree has been quiet for the debounce the caller
+//! asks for. The callback only forwards paths; the owner decides what they
+//! mean, and what to do about them is its own policy. No file-id cache:
+//! building one walks the whole tree, ignored directories included, and an
+//! owner reads each path's state from the disk anyway.
 
 use lattice_core::shared::{AppError, Result};
 use notify_debouncer_full::notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -16,8 +17,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-/// Bounds buffered watcher batches so filesystem churn during a long folder
-/// build never grows without bound in memory.
+/// Bounds buffered watcher batches so filesystem churn while the owner is busy
+/// (a long folder build) never grows without bound in memory.
 const WATCHER_CHANNEL_CAPACITY: usize = 256;
 
 /// What the watcher saw.
@@ -62,11 +63,17 @@ fn push_change(tx: &mpsc::Sender<Change>, overflow_rescan: &AtomicBool, change: 
 }
 
 /// Watches until dropped.
-pub struct FolderWatcher {
+pub struct FsWatcher {
     _debouncer: Debouncer<RecommendedWatcher, NoCache>,
 }
 
-pub fn watch(root: &Path, debounce: Duration) -> Result<(FolderWatcher, ChangeReceiver)> {
+/// Watches `root` and everything under it. `label` names the watcher in what
+/// it logs and in the errors it returns ("Folder index watcher").
+pub fn watch(
+    root: &Path,
+    debounce: Duration,
+    label: &'static str,
+) -> Result<(FsWatcher, ChangeReceiver)> {
     let (tx, rx) = mpsc::channel(WATCHER_CHANNEL_CAPACITY);
     let overflow_rescan = Arc::new(AtomicBool::new(false));
     let callback_overflow = Arc::clone(&overflow_rescan);
@@ -87,30 +94,28 @@ pub fn watch(root: &Path, debounce: Duration) -> Result<(FolderWatcher, ChangeRe
                     Change::Paths(paths)
                 }
                 Err(errors) => {
-                    tracing::warn!(?errors, "Folder index watcher lost events; rescanning");
+                    tracing::warn!(?errors, "{label} lost events; rescanning");
                     Change::Rescan
                 }
             };
-            // The receiver is gone only once the folder is closed.
+            // The receiver is gone only once its owner has stopped watching.
             push_change(&tx, &callback_overflow, change);
         },
         NoCache,
         notify_debouncer_full::notify::Config::default(),
     )
-    .map_err(|error| {
-        AppError::InternalError(format!("Folder index watcher failed to start: {error}"))
-    })?;
+    .map_err(|error| AppError::InternalError(format!("{label} failed to start: {error}")))?;
     debouncer
         .watcher()
         .watch(root, RecursiveMode::Recursive)
         .map_err(|error| {
             AppError::InternalError(format!(
-                "Folder index watcher could not watch {}: {error}",
+                "{label} could not watch {}: {error}",
                 root.display()
             ))
         })?;
     Ok((
-        FolderWatcher {
+        FsWatcher {
             _debouncer: debouncer,
         },
         ChangeReceiver {
@@ -160,5 +165,48 @@ mod tests {
         }
         assert!(saw_rescan, "overflow must surface Change::Rescan");
         assert!(receiver.try_recv().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_write_under_the_root_arrives_as_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_watcher, mut changes) =
+            watch(dir.path(), Duration::from_millis(50), "Test watcher").unwrap();
+
+        std::fs::write(dir.path().join("saved.txt"), b"hello").unwrap();
+
+        let seen = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                match changes.recv().await {
+                    Some(Change::Paths(paths))
+                        if paths.iter().any(|path| {
+                            path.file_name().is_some_and(|name| name == "saved.txt")
+                        }) =>
+                    {
+                        return;
+                    }
+                    Some(_) => {}
+                    None => panic!("the watcher closed before it saw the write"),
+                }
+            }
+        })
+        .await;
+        assert!(seen.is_ok(), "the write was never reported");
+    }
+
+    #[test]
+    fn a_root_that_cannot_be_watched_is_reported_under_the_watchers_label() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("gone");
+
+        let Err(error) = watch(&missing, Duration::from_millis(50), "Test watcher") else {
+            panic!("a folder that does not exist cannot be watched");
+        };
+
+        assert!(
+            matches!(&error, AppError::InternalError(message)
+                if message.starts_with("Test watcher could not watch ")),
+            "{error:?}"
+        );
     }
 }

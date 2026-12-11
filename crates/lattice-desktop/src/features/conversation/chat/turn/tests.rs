@@ -592,6 +592,34 @@ fn a_research_turn_resumes_needing_tools_only_when_it_was_planned_with_them() {
     );
 }
 
+/// The focus a request carries is what the turn source is handed, and a
+/// request that carries none hands it none.
+#[test]
+fn a_turn_is_handed_the_focus_its_request_carries() {
+    use lattice_core::application::contracts::explorer::{ExplorerFocusDto, ExplorerLineRangeDto};
+
+    let preferences = ToolPreferences {
+        explorer_focus: Some(ExplorerFocusDto {
+            open_path: Some("src/main.rs".into()),
+            selection: Some(ExplorerLineRangeDto {
+                start_line: 3,
+                end_line: 9,
+            }),
+        }),
+        ..ToolPreferences::default()
+    };
+
+    let focus = prepare::turn_focus(Some(&preferences)).explorer.unwrap();
+    assert_eq!(focus.open_path.as_deref(), Some("src/main.rs"));
+    let selection = focus.selection.unwrap();
+    assert_eq!((selection.start_line, selection.end_line), (3, 9));
+
+    assert!(prepare::turn_focus(None).explorer.is_none());
+    assert!(prepare::turn_focus(Some(&ToolPreferences::default()))
+        .explorer
+        .is_none());
+}
+
 /// A registry holding the library's core tools.
 struct LibraryTools;
 

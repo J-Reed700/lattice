@@ -7,7 +7,7 @@ import { countColumn } from '@codemirror/state';
  * file of that language opens, so none of them reach the startup bundle.
  */
 export interface CodeLanguage {
-  /** The backend's name for it (`language_for` in explorer/fs.rs) where it has one. */
+  /** The backend's name for it (`language_for` in lattice-core's shared/fs/language.rs) where it has one. */
   id: string;
   label: string;
   /** Lower case, without the dot. */
