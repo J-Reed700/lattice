@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
 import { useQueryClient } from '@tanstack/react-query';
 import { open } from '@tauri-apps/plugin-dialog';
+import { useSearchParams } from 'react-router';
 
 import { SplitHandle } from '@/components/ui/SplitHandle';
 import { useApi } from '@/contexts/ApiContext';
@@ -159,20 +160,55 @@ export function ExplorerPage() {
     return () => observer.disconnect();
   }, [root]);
 
-  /** Opens `path`; a folder from the list keeps the name it was given there. */
-  const openRoot = async (path: string, name?: string) => {
+  /** Opens `path` and says whether it opened; a folder from the list keeps the name it was given there. */
+  const tryOpenRoot = async (path: string, name?: string): Promise<boolean> => {
     setOpening(path);
     try {
       const result = await resolveExplorerRoot(path, api);
       if (!result.ok) {
         toast.error("Couldn't open that folder", { message: result.error });
-        return;
+        return false;
       }
       setRoot({ ...result.data, name: name ?? result.data.name });
+      return true;
     } finally {
       setOpening(null);
     }
   };
+  const openRoot = async (path: string, name?: string) => {
+    await tryOpenRoot(path, name);
+  };
+
+  // Another page links here with `?root=` and maybe `?path=` (Review's "Open
+  // in Explorer"): the folder opens, or stays open as it is, with that file
+  // showing. The link leaves the address once read, so Back or a reload does
+  // not follow it again.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedRoot = searchParams.get('root');
+  const linkedPath = searchParams.get('path');
+  const followedLink = useRef<string | null>(null);
+  const followLink = useEffectEvent(async (target: string, path: string | null) => {
+    setSearchParams(
+      (params) => {
+        params.delete('root');
+        params.delete('path');
+        return params;
+      },
+      { replace: true }
+    );
+    const opened = useExplorerStore.getState().root?.root === target || (await tryOpenRoot(target));
+    if (opened && path) useExplorerStore.getState().showFile(path);
+  });
+  useEffect(() => {
+    if (!linkedRoot) {
+      followedLink.current = null;
+      return;
+    }
+    const link = `${linkedRoot}\n${linkedPath ?? ''}`;
+    if (followedLink.current === link) return;
+    followedLink.current = link;
+    void followLink(linkedRoot, linkedPath);
+  }, [linkedRoot, linkedPath]);
 
   // Closing waits for the batch in flight and a save, so it says so.
   const closeFolder = async () => {

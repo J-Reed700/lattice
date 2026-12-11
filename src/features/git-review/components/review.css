@@ -1,0 +1,39 @@
+/* Review's page shell: the toolbar, the file list and the start screen. The
+   columns have their own sheet (columns.css); colours come from the app's
+   tokens, as in the rest of the app. */
+
+/* A hidden toolbar leaves a 4 px edge at the top of the page that a hover
+   turns into the toolbar, laid over the columns. */
+.review-toolbar-edge {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+}
+
+.review-toolbar-edge:hover {
+  background: hsl(var(--accent) / 0.4);
+}
+
+.review-toolbar-overlay {
+  position: absolute;
+  inset: 0 0 auto;
+  box-shadow: var(--shadow-lg);
+}
+
+/* The file list can run to thousands of rows; those off screen skip their
+   layout and paint. */
+.review-rail-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 28px;
+}
+
+/* The layout switch sits in a toolbar row, so it is as tall as the row's
+   other controls, not as a field is. */
+.review-view-controls .ui-navigation-tabs--segmented {
+  padding: 2px;
+}
+
+.review-view-controls .ui-navigation-tabs--segmented .ui-navigation-tab {
+  min-height: 22px;
+  padding: 2px 10px;
+}

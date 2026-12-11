@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { open } from '@tauri-apps/plugin-dialog';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 
@@ -78,14 +78,23 @@ const ROOT = { root: '/notes/history', name: 'history' };
 const toasts = () => useToastStore.getState().toasts.map(({ title, message }) => ({ title, message }));
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
-function renderPage() {
+function Address() {
+  const location = useLocation();
+  return <output aria-label="address">{location.pathname + location.search}</output>;
+}
+
+function renderPage(entry = '/explorer') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <MemoryRouter>
-      <QueryClientProvider client={client}><ExplorerPage /></QueryClientProvider>
+    <MemoryRouter initialEntries={[entry]}>
+      <QueryClientProvider client={client}><ExplorerPage /><Address /></QueryClientProvider>
     </MemoryRouter>,
   );
 }
+
+const link = (root: string, path?: string) =>
+  `/explorer?${new URLSearchParams(path ? { root, path } : { root }).toString()}`;
+const address = () => screen.getByRole('status', { name: 'address' }).textContent;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -139,6 +148,45 @@ describe('ExplorerPage without a folder', () => {
     await waitFor(() => expect(toasts()).toEqual([{ title: "Couldn't open that folder", message: 'Not a directory' }]));
     expect(screen.getByText('Opening: nothing')).toBeInTheDocument();
     expect(useExplorerStore.getState().root).toBeNull();
+  });
+});
+
+describe('ExplorerPage followed from a link', () => {
+  beforeEach(() => useExplorerStore.setState({ root: null, openPath: null, expanded: new Set(), back: [], forward: [] }));
+
+  it('opens the linked folder with the linked file showing, and drops the link from the address', async () => {
+    renderPage(link('/notes/history', 'src/deep/a.rs'));
+    expect(await screen.findByText('file view of /notes/history')).toBeInTheDocument();
+    expect(mocks.resolveExplorerRoot).toHaveBeenCalledTimes(1);
+    expect(mocks.resolveExplorerRoot).toHaveBeenCalledWith('/notes/history', VaultAPI);
+    expect(useExplorerStore.getState().openPath).toBe('src/deep/a.rs');
+    expect(useExplorerStore.getState().expanded.has('src/deep')).toBe(true);
+    await waitFor(() => expect(address()).toBe('/explorer'));
+  });
+
+  it('keeps the folder already open as it is and shows the linked file in it', async () => {
+    useExplorerStore.setState({ root: ROOT, openPath: 'README.md', expanded: new Set(['docs']) });
+    renderPage(link('/notes/history', 'src/a.rs'));
+    await waitFor(() => expect(useExplorerStore.getState().openPath).toBe('src/a.rs'));
+    expect(mocks.resolveExplorerRoot).not.toHaveBeenCalled();
+    expect(useExplorerStore.getState().back).toEqual(['README.md']);
+    expect(useExplorerStore.getState().expanded.has('docs')).toBe(true);
+  });
+
+  it('opens just the folder when the link names no file', async () => {
+    renderPage(link('/notes/history'));
+    expect(await screen.findByText('file view of /notes/history')).toBeInTheDocument();
+    expect(useExplorerStore.getState().openPath).toBeNull();
+    await waitFor(() => expect(address()).toBe('/explorer'));
+  });
+
+  it('says why a linked folder could not be opened, and shows no file', async () => {
+    mocks.resolveExplorerRoot.mockResolvedValue({ ok: false, error: 'Not a directory' });
+    renderPage(link('/gone', 'a.rs'));
+    await waitFor(() => expect(toasts()).toEqual([{ title: "Couldn't open that folder", message: 'Not a directory' }]));
+    expect(useExplorerStore.getState().root).toBeNull();
+    expect(useExplorerStore.getState().openPath).toBeNull();
+    await waitFor(() => expect(address()).toBe('/explorer'));
   });
 });
 

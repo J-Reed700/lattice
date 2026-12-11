@@ -17,11 +17,12 @@ A guide to each part of Lattice. If you haven't installed it yet, start with
 10. [References](#references)
 11. [Explorer](#explorer)
 12. [Studio](#studio)
-13. [Compare](#compare)
-14. [Settings](#settings)
-15. [Backup, Restore and Export](#backup-restore-and-export)
-16. [Where Your Data Lives](#where-your-data-lives)
-17. [Getting More Help](#getting-more-help)
+13. [Review](#review)
+14. [Compare](#compare)
+15. [Settings](#settings)
+16. [Backup, Restore and Export](#backup-restore-and-export)
+17. [Where Your Data Lives](#where-your-data-lives)
+18. [Getting More Help](#getting-more-help)
 
 ---
 
@@ -56,6 +57,7 @@ The rail on the left of the window holds the main surfaces:
 | References | ⌘5 | Passages you've saved |
 | Explorer | ⌘6 | A folder on disk next to a chat that can read it |
 | Studio | ⌘7 | Learning programs and flashcards |
+| Review | ⌘8 | A repository's git changes, one column per file |
 | Import | ⌘I | Add files and web pages |
 | Settings | ⌘, | Models, search, backups and everything else |
 
@@ -84,14 +86,15 @@ typed anything, Quick capture offers to import that page instead.
 | ⌘⇧N | Quick capture |
 | ⌘, | Settings |
 | Esc | Close the open dialog or panel |
-| ⌘0 to ⌘7 | Home, Search, Library, Journal, Chat, References, Explorer, Studio |
+| ⌘0 to ⌘8 | Home, Search, Library, Journal, Chat, References, Explorer, Studio, Review |
 | ⌘I | Import |
 | Enter | Send a chat message |
 | Shift+Enter | New line in a chat message |
 | ⌘⇧K | Find in conversations and references (in Chat) |
-| ⌘\ | Hide or show the sidebar (Chat, Journal, References) or the folder tree (Explorer) |
+| ⌘\ | Hide or show the sidebar (Chat, Journal, References) or the folder tree (Explorer), or step Review's toolbar through its three states |
 | ⌘F | Find in the open file (in Explorer) |
 | ⌘[ / ⌘] | Back to the previous file / forward to the next (in Explorer) |
+| `l`, `h`, `j`, `k` and more | Move around the columns (in Review; see [Review](#review)) |
 
 The same list is available from the command palette under **Keyboard
 shortcuts**.
@@ -402,6 +405,84 @@ Studio (⌘7) builds learning programs from material you trust.
   topic and a learning goal. Lattice writes the questions from your documents,
   each with its source. Review them as flashcards; your results and next review
   dates are saved.
+
+---
+
+## Review
+
+Review (⌘8) lays a repository's changes out the way a wide screen allows: each
+changed file is a column, and the columns scroll sideways. Lattice only reads
+the repository. It never stages, commits or edits a file, and it never runs
+your git hooks or filters.
+
+1. **Open a review.** The start screen lists the folders you've opened in
+   Explorer that are git repositories (a folder that isn't one is left out) and
+   the reviews you've made before. **Review uncommitted changes** compares the
+   files on disk with the last commit. **Review this branch** compares the
+   checked-out branch with the commit where it left the default branch, as a
+   pull request shows it. **Something else** opens the comparison picker, and
+   **Choose a folder…** picks any folder inside a repository. In Explorer,
+   **Review changes** in the bar above the folder opens the start screen on
+   that folder.
+2. **Choose what to compare.** The review's name at the left of the toolbar
+   opens the picker, with a tab for each way to compare: **Uncommitted** (with
+   a switch for files git doesn't track yet), **Staged**, **Branch** (against
+   the default branch or another), **Commit** (picked from a branch's history)
+   and **Range** (two branches, tags or commits, by default from where they
+   meet). Branches show how far they are ahead of and behind the default
+   branch. If a comparison can't be made, such as the default branch against
+   itself, the picker says why. Comparing something else makes a new round of
+   the same review.
+3. **Read the columns.** A column shows one file, in file-tree order, or
+   largest first, or unviewed first. Each column scrolls down on its
+   own, and long lines scroll sideways inside it unless you turn on wrapping.
+   Choose **Unified** or **Split**, how wide a column is (1, 2 or 3 across the
+   window, or a width in pixels; drag a column's edge to set its own), and
+   whether trailing or all whitespace counts. The file list button opens a list
+   of the columns beside them: click one to scroll to it.
+4. **Mark files viewed.** Tick a column's checkbox, or press **v**, which also
+   moves on to the next column you haven't viewed. A viewed mark is for the
+   version you saw: when the file changes in a later round it shows as changed
+   since you viewed it. The toolbar counts the viewed files among those shown.
+5. **Filter.** **+ Filter** adds a rule: status (added, modified, deleted and
+   so on), paths to include or exclude (patterns written as in a `.gitignore`),
+   text in the path, language, and hiding generated files, whitespace-only
+   changes or viewed files. Each rule is a chip: click it to change its value,
+   or ✕ to remove it. **N hidden** says how many files the filter hides, with
+   the reasons when you hover over it: a filter never hides a file without
+   saying so. **Presets** keeps a filter under a name for this repository or
+   for all of them, and lets you apply, rename, put in order and delete them.
+   The preset you applied last in a repository is applied when you open its
+   next review; a filter you edit by hand isn't saved with the review.
+6. **Refresh.** A review doesn't change while you read it. When the
+   repository has moved on (a new commit, a switched branch, an edit on disk),
+   **Refresh** lights up, and hovering over it says what moved; press it, or
+   **r**, to read the new round.
+7. **The toolbar.** **⌘\** steps it through both rows, the first row alone with
+   the filter summed up ("Filter: 2 rules · 9 hidden"), and hidden. While it is
+   hidden, touching the top edge of the page brings it back over the columns.
+   The **⋯** menu renames the review, marks it done or reopens it, changes the
+   repository's settings (the branch reviews compare against by default, and
+   patterns for files that count as generated) and deletes it, with a choice
+   to delete the chats about it too. Deleting never touches the repository.
+
+Keys work when focus isn't in a field, a menu or a dialog, and are listed in the
+shortcuts list too:
+
+| Key | Action |
+| --- | --- |
+| `l` or `→` / `h` or `←` | Next / previous column |
+| `j` / `k` | Next / previous change in the column |
+| `Shift+J` / `Shift+K` | Scroll the column a page down / up |
+| `v` | Toggle viewed, then go to the next unviewed column |
+| `x` | Collapse or expand the column |
+| `[` / `]` | Narrower / wider column |
+| `s` | Unified or split |
+| `w` | Wrap lines |
+| `g g` / `G` | First / last column |
+| `/` | Filter by path text |
+| `r` | Refresh |
+| ⌘\ | Toolbar: both rows, one row, hidden |
 
 ---
 

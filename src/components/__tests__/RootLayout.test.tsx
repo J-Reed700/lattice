@@ -79,6 +79,7 @@ describe('RootLayout', () => {
     ['5', '/references'],
     ['6', '/explorer'],
     ['7', '/studio'],
+    ['8', '/review'],
     ['i', '/ingest'],
     [',', '/settings'],
   ])('goes where Ctrl+%s points', (key, path) => {

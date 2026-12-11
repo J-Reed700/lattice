@@ -1,0 +1,175 @@
+import { fireEvent, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { isMacOS } from '@/config/shortcuts';
+
+import { CHORD_WINDOW_MS, type ReviewAction, type ReviewActionHandlers } from '../../model/keymap';
+import { useReviewKeys } from '../useReviewKeys';
+
+const mod = isMacOS() ? { metaKey: true } : { ctrlKey: true };
+
+function setup(options: { enabled?: boolean; handlers?: ReviewActionHandlers; takes?: boolean } = {}) {
+  const handle = vi.fn((_action: ReviewAction) => options.takes ?? true);
+  const stripRef = { current: { handle } };
+  const handlers = options.handlers ?? {};
+  const view = renderHook(
+    (props: { enabled: boolean }) => useReviewKeys({ enabled: props.enabled, stripRef, handlers }),
+    { initialProps: { enabled: options.enabled ?? true } },
+  );
+  return { handle, ...view };
+}
+
+/** Presses a key at `target`; false when something called preventDefault. */
+const press = (key: string, init: KeyboardEventInit = {}, target: Element | Window = document.body) =>
+  fireEvent.keyDown(target, { key, ...init });
+
+const hosts: HTMLElement[] = [];
+
+afterEach(() => {
+  vi.useRealTimers();
+  for (const host of hosts.splice(0)) host.remove();
+});
+
+describe('the page\'s key listener', () => {
+  it('runs a page action itself and keeps it from the strip', () => {
+    const toggleWrap = vi.fn();
+    const { handle } = setup({ handlers: { toggleWrap } });
+    expect(press('w')).toBe(false);
+    expect(toggleWrap).toHaveBeenCalledOnce();
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it('hands every other action to the strip', () => {
+    const { handle } = setup();
+    press('l');
+    press('J', { shiftKey: true });
+    press('v');
+    expect(handle.mock.calls.map(([action]) => action)).toEqual(['nextColumn', 'pageDown', 'toggleViewed']);
+  });
+
+  it('leaves the press to the browser when the strip does not take it', () => {
+    const { handle } = setup({ takes: false });
+    expect(press('j')).toBe(true);
+    expect(handle).toHaveBeenCalledWith('nextChange');
+  });
+
+  it('runs the toolbar key with the command key held', () => {
+    const cycleToolbar = vi.fn();
+    setup({ handlers: { cycleToolbar } });
+    press('\\', mod);
+    expect(cycleToolbar).toHaveBeenCalledOnce();
+  });
+
+  it('ignores a key nothing binds, and one a later step binds', () => {
+    const { handle } = setup();
+    press('q');
+    press('n');
+    press('c');
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it('ignores a press with the command key held that is not its own', () => {
+    const { handle } = setup();
+    press('j', mod);
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it('ignores a press something nearer has already handled', () => {
+    const { handle } = setup();
+    document.body.addEventListener('keydown', (event) => event.preventDefault(), { once: true });
+    press('j');
+    expect(handle).not.toHaveBeenCalled();
+  });
+});
+
+describe('where a key is somebody else\'s', () => {
+  const inside = (markup: string) => {
+    const host = document.createElement('div');
+    host.innerHTML = markup;
+    document.body.append(host);
+    hosts.push(host);
+    return host.firstElementChild as HTMLElement;
+  };
+
+  it.each([
+    ['an input', '<input />'],
+    ['a textarea', '<textarea></textarea>'],
+    ['a select', '<select><option>a</option></select>'],
+    ['an editable element', '<div contenteditable="true"></div>'],
+    ['a combobox', '<button role="combobox">Branch</button>'],
+    ['a menu', '<div role="menu"><button>Rename</button></div>'],
+    ['a tab list', '<div role="tablist"><button role="tab">Unified</button></div>'],
+    ['a dialog', '<div role="dialog"><button>Cancel</button></div>'],
+  ])('leaves a press in %s alone', (_name, markup) => {
+    const { handle } = setup();
+    const container = inside(markup);
+    press('j', {}, container.querySelector('button, option, input, textarea, select') ?? container);
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it('still reads a press in a read-only code view, which is not editable', () => {
+    const { handle } = setup();
+    const content = inside('<div class="cm-content" role="textbox" contenteditable="false"></div>');
+    press('j', {}, content);
+    expect(handle).toHaveBeenCalledWith('nextChange');
+  });
+});
+
+describe('the first column chord', () => {
+  it('is g then g', () => {
+    const { handle } = setup();
+    press('g');
+    expect(handle).not.toHaveBeenCalled();
+    press('g');
+    expect(handle).toHaveBeenCalledWith('firstColumn');
+  });
+
+  it('lapses after 800 ms', () => {
+    vi.useFakeTimers();
+    const { handle } = setup();
+    press('g');
+    vi.advanceTimersByTime(CHORD_WINDOW_MS);
+    press('g');
+    expect(handle).not.toHaveBeenCalled();
+    // That second g began a chord of its own.
+    press('g');
+    expect(handle).toHaveBeenCalledWith('firstColumn');
+  });
+
+  it('holds while a modifier key goes down between the two presses', () => {
+    const { handle } = setup();
+    press('g');
+    press('Shift', { shiftKey: true });
+    press('g');
+    expect(handle).toHaveBeenCalledWith('firstColumn');
+  });
+
+  it('is dropped by a press that is another key', () => {
+    const { handle } = setup();
+    press('g');
+    press('j');
+    press('g');
+    expect(handle.mock.calls.map(([action]) => action)).toEqual(['nextChange']);
+  });
+});
+
+describe('when there is no review', () => {
+  it('listens to nothing', () => {
+    const toggleWrap = vi.fn();
+    const { handle } = setup({ enabled: false, handlers: { toggleWrap } });
+    press('w');
+    press('l');
+    expect(toggleWrap).not.toHaveBeenCalled();
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it('starts and stops with the review', () => {
+    const { handle, rerender, unmount } = setup({ enabled: false });
+    rerender({ enabled: true });
+    press('l');
+    expect(handle).toHaveBeenCalledTimes(1);
+    unmount();
+    press('l');
+    expect(handle).toHaveBeenCalledTimes(1);
+  });
+});

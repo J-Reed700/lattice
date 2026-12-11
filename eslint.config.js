@@ -275,6 +275,22 @@ export default [
             message: 'Explorer embeds Chat, so Chat cannot import Explorer. Pass Explorer UI into ChatPanel as props, or reach it through the folder-thread host.',
           },
           {
+            target: './src/features/chat',
+            from: './src/features/git-review',
+            message: 'Review embeds Chat, so Chat cannot import Review. Pass Review UI into ChatPanel as props, or reach it through a thread host.',
+          },
+          {
+            target: './src/features/explorer',
+            from: './src/features/git-review',
+            message: 'Review reads Explorer, so Explorer cannot import Review. A button that opens Review navigates to /review.',
+          },
+          {
+            target: './src/features/git-review',
+            from: './src/features/explorer',
+            except: ['./index.ts'],
+            message: 'Review reaches Explorer through its public surface only (src/features/explorer/index.ts): the folders list, and later the folder index and the folder binding.',
+          },
+          {
             target: './src/features/reading',
             from: './src/features',
             except: ['./reading'],

@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
 
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { boundReviewKeys, keycaps } from '@/features/git-review/model/keymap';
 
 interface KeyboardShortcutsModalProps {
   isOpen: boolean;
@@ -9,6 +10,8 @@ interface KeyboardShortcutsModalProps {
 
 interface Shortcut {
   keys: string[];
+  /** Other ways to press the same thing, each shown after "or". */
+  alternatives?: string[][];
   description: string;
 }
 
@@ -20,7 +23,8 @@ interface ShortcutGroup {
 /**
  * KeyboardShortcutsModal — the reference sheet for every shortcut the app
  * actually binds. Keep this in sync with RootLayout, ChatView, and the
- * sidebars; a shortcut listed here that does nothing is a bug.
+ * sidebars; a shortcut listed here that does nothing is a bug. Review's keys
+ * are read from its keymap, which its own key listener reads too.
  */
 export function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShortcutsModalProps) {
   const isMac = typeof navigator !== 'undefined' && navigator.platform.toUpperCase().includes('MAC');
@@ -49,6 +53,7 @@ export function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShortcutsMod
         { keys: [cmd, '5'], description: 'References' },
         { keys: [cmd, '6'], description: 'Explorer' },
         { keys: [cmd, '7'], description: 'Studio' },
+        { keys: [cmd, '8'], description: 'Review' },
         { keys: [cmd, 'I'], description: 'Import' },
       ],
     },
@@ -69,6 +74,14 @@ export function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShortcutsMod
         { keys: [cmd, ']'], description: 'Forward to the next file' },
         { keys: [cmd, '\\'], description: 'Hide or show the folder tree' },
       ],
+    },
+    {
+      title: 'Review',
+      shortcuts: boundReviewKeys().map(({ keys, label }) => ({
+        keys: keycaps(keys[0], isMac),
+        alternatives: keys.slice(1).map((alternative) => keycaps(alternative, isMac)),
+        description: label,
+      })),
     },
   ];
 
@@ -107,14 +120,19 @@ export function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShortcutsMod
                     className="flex items-center justify-between border-b border-border-subtle py-2"
                   >
                     <span className="text-sm text-text-secondary">{shortcut.description}</span>
-                    <span className="flex gap-1">
-                      {shortcut.keys.map((key) => (
-                        <kbd
-                          key={key}
-                          className="inline-flex min-w-[24px] items-center justify-center rounded-md border border-border-default bg-surface px-1.5 py-0.5 font-sans text-xs font-medium text-text-secondary shadow-control"
-                        >
-                          {key}
-                        </kbd>
+                    <span className="flex items-center gap-1">
+                      {[shortcut.keys, ...(shortcut.alternatives ?? [])].map((keys, position) => (
+                        <span key={keys.join('+')} className="flex items-center gap-1">
+                          {position > 0 && <span className="px-0.5 text-xs text-text-muted">or</span>}
+                          {keys.map((key, at) => (
+                            <kbd
+                              key={`${at}:${key}`}
+                              className="inline-flex min-w-[24px] items-center justify-center rounded-md border border-border-default bg-surface px-1.5 py-0.5 font-sans text-xs font-medium text-text-secondary shadow-control"
+                            >
+                              {key}
+                            </kbd>
+                          ))}
+                        </span>
                       ))}
                     </span>
                   </div>

@@ -17,7 +17,7 @@ vi.mock('../RailSpacesSection', () => ({ RailSpacesSection: () => null }));
 
 // The rail renders `null` under the mock above (and on a real idle vault), so
 // this list is still the complete set of buttons Layout puts in the nav.
-const NAV_LABELS = ['Home', 'Search', 'Library', 'Journal', 'Chat', 'References', 'Explorer', 'Studio', 'Import', 'Settings', 'Collapse sidebar'];
+const NAV_LABELS = ['Home', 'Search', 'Library', 'Journal', 'Chat', 'References', 'Explorer', 'Studio', 'Review', 'Import', 'Settings', 'Collapse sidebar'];
 
 describe('Layout', () => {
   let user: ReturnType<typeof userEvent.setup>;
@@ -79,6 +79,12 @@ describe('Layout', () => {
   it('maps /daily to the Journal item', () => {
     renderLayout('/daily');
     expect(screen.getByLabelText('Journal')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('marks Review while a review is open, whatever its query says', () => {
+    renderLayout('/review?review=r1');
+    expect(screen.getByLabelText('Review')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByLabelText('Studio')).not.toHaveAttribute('aria-current');
   });
 
   it('navigates when an item is clicked', async () => {
