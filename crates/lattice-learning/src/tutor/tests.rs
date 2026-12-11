@@ -2043,7 +2043,7 @@ fn the_tutor_s_prompt_and_tool_schemas_are_pinned() {
     let digest = Sha256::digest(format!("{}\u{0}{schemas}", templates.join("\u{0}")));
     assert_eq!(
         format!("{digest:x}"),
-        "7e2fb64c7c0cd42e94db6614b9ea8db77a41592cfdb7abd4eb465c6a1b6427c9"
+        "ab8f53804317a35ae5bf6d53e52884906b14e1242628e75fc4fbcb2402773c59"
     );
 }
 
@@ -2057,7 +2057,10 @@ fn a_tutor_turn_cites_and_is_checked_as_a_chat_turn_is() {
     assert_eq!(policy.evidence_template, Some(TUTOR_TEMPLATE));
     assert!(policy.offers_library_tools, "it keeps a chat's tools");
     assert!(TUTOR_TEMPLATE.contains("{context}") && TUTOR_TEMPLATE.contains("{question}"));
-    assert!(TUTOR_TEMPLATE.contains("put the bracket number of the passage"));
+    assert!(
+        TUTOR_TEMPLATE.contains("put the bracketed label of the passage")
+            && TUTOR_TEMPLATE.contains("[s1]")
+    );
     for method in [
         "due_reviews",
         "ask_card",
@@ -2090,7 +2093,9 @@ fn a_tangent_turn_differs_from_a_tutor_turn_only_in_its_template() {
     let template = tangent.evidence_template.expect("a tangent's template");
     assert_ne!(template, TUTOR_TEMPLATE);
     assert!(template.contains("{context}") && template.contains("{question}"));
-    assert!(template.contains("put the bracket number of the passage"));
+    assert!(
+        template.contains("put the bracketed label of the passage") && template.contains("[s1]")
+    );
     assert!(template.ends_with("Answer:"));
     for method in ["ask_card", "record_recall", "save_card"] {
         assert!(

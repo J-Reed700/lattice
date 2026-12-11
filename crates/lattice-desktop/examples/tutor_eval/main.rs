@@ -178,21 +178,25 @@ fn git(args: &[&str]) -> Option<String> {
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-/// The one model the server says it is serving: what a row is measured on,
-/// asked of the server, as `scripts/replay_model.py` asks it.
-async fn served_model(upstream: &str, auth: Option<&RemoteHeader>) -> Res<String> {
+/// The model the server says it is serving: when `/v1/models` lists one model
+/// that name is returned directly; when a router lists multiple models, the one
+/// matching the recipe's requested model is selected.
+async fn served_model(upstream: &str, requested: &str, auth: Option<&RemoteHeader>) -> Res<String> {
     let reply = proxy::ask_server(upstream, reqwest::Method::GET, "/v1/models", auth, None).await?;
-    let mut models: Vec<&str> = reply
+    let models: Vec<&str> = reply
         .get("data")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|model| model.get("id").and_then(Value::as_str))
         .collect();
-    match (models.pop(), models.is_empty()) {
-        (Some(model), true) => Ok(model.to_owned()),
-        _ => Err("the server does not name exactly one model".into()),
+    if let [only] = models.as_slice() {
+        return Ok((*only).to_owned());
     }
+    if let Some(matched) = models.into_iter().find(|model| *model == requested) {
+        return Ok(matched.to_owned());
+    }
+    Err(format!("the server does not serve requested model `{requested}`").into())
 }
 
 /// The container's embedding model, handed to the course indexes as the app's
@@ -246,7 +250,7 @@ async fn run(args: &Args, real_home: &Path, workdir: &Path) -> Res<()> {
         return Err("the tutor eval runs on a llama-server".into());
     };
     let auth = proxy::server_auth();
-    let served = served_model(&server.url, auth.as_ref()).await?;
+    let served = served_model(&server.url, &server.model, auth.as_ref()).await?;
     let server_report = server.probe(auth.as_ref()).await?;
     eprintln!("the server serves {served}");
 
@@ -329,7 +333,7 @@ async fn run(args: &Args, real_home: &Path, workdir: &Path) -> Res<()> {
     }
 
     // The server the run asked may have changed under it.
-    let served_at_end = served_model(&server.url, auth.as_ref()).await?;
+    let served_at_end = served_model(&server.url, &server.model, auth.as_ref()).await?;
     if served_at_end != served {
         return Err(format!("the server changed model mid-run: {served_at_end}").into());
     }
@@ -527,7 +531,7 @@ fn cards_shown(calls: &[proxy::CallRecord]) -> Vec<String> {
     let mut lines = message.unwrap_or_default().lines();
     let mut fronts = Vec::new();
     while let Some(line) = lines.next() {
-        if line.starts_with("- card_id: ") {
+        if line.starts_with("- [c") && line.ends_with(']') {
             fronts.extend(lines.next().map(|front| front.trim().to_owned()));
         }
     }

@@ -371,11 +371,14 @@ impl Answered for ConfirmUse {
         Ok(says)
     }
 
-    fn accept(_input: &UseInput, standing: &Standing) -> std::result::Result<(), Refusal> {
+    fn accept(input: &UseInput, standing: &Standing) -> std::result::Result<(), Refusal> {
         if standing.taught == Mark::Yes && standing.units.is_empty() && standing.given.is_empty() {
-            return Err(Refusal(
-                "Cite in units or in viaEarlier at least one sentence that teaches it. Naming words in your answer does not cite them.".into(),
-            ));
+            let message = if input.prior.is_some() {
+                "Cite in units (including any [u...] sentence handle from priorKnowledge) or in viaEarlier at least one item that teaches it. Naming words in your answer does not cite them."
+            } else {
+                "Cite in units or in viaEarlier at least one sentence that teaches it. Naming words in your answer does not cite them."
+            };
+            return Err(Refusal(message.into()));
         }
         Ok(())
     }

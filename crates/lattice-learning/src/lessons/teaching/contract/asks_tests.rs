@@ -3,7 +3,7 @@
 use super::confirm::{ConfirmPlanned, ConfirmUse};
 use super::scripted::{rows, task_of};
 use super::*;
-use crate::lessons::structured_call::{is_draft_request, task_messages, FIXTURE_DRAFT};
+use crate::lessons::structured_call::{is_draft_request, latest_ask, task_messages, FIXTURE_DRAFT};
 use crate::review_findings::{FindingSite, PlanCheck, ReviewFinding};
 use lattice_core::application::ports::llm_port::CompletionResponse;
 use lattice_core::application::services::model_contract::test_support::{
@@ -308,6 +308,60 @@ async fn the_learners_prior_knowledge_is_cited_as_a_sentence() -> Result<()> {
     assert!(ruled.findings.is_empty(), "{:?}", ruled.findings);
     let sent = asks::<ConfirmUse>(&model);
     assert!(name_of(&sent[0], "used a file manager").starts_with('u'));
+    Ok(())
+}
+
+#[tokio::test]
+async fn confirm_use_refusal_points_to_prior_knowledge_handles_when_present() -> Result<()> {
+    let attempts = AtomicUsize::new(0);
+    let model = on::<LessonContractCheck>(Layered::new(), nothing_taught);
+    let model = on::<LessonContractFind>(model, using_the_terminal);
+    let model = on::<ConfirmUse>(model, move |sent| {
+        if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+            json!({"analysis": "Prior knowledge covers it.", "asked": "yes", "taught": "yes", "units": [], "viaEarlier": []}).to_string()
+        } else {
+            let units = name_of(sent, "used a file manager");
+            json!({"analysis": "Prior knowledge covers it.", "asked": "yes", "taught": "yes", "units": [units], "viaEarlier": []}).to_string()
+        }
+    });
+    let candidate = lesson([USING, "The list shows names.", "Read the names."]);
+    let ruled = run(&model, &context(&[]), &candidate, &[]).await?;
+    assert!(ruled.findings.is_empty(), "{:?}", ruled.findings);
+    let sent = asks::<ConfirmUse>(&model);
+    assert_eq!(sent.len(), 2);
+    let retry_text = latest_ask(&sent[1].request);
+    assert!(
+        retry_text.contains("priorKnowledge") && retry_text.contains("[u...]"),
+        "expected retry refusal to mention priorKnowledge [u...] handles, got: {retry_text}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn confirm_use_refusal_omits_prior_knowledge_hint_when_absent() -> Result<()> {
+    let attempts = AtomicUsize::new(0);
+    let model = on::<LessonContractCheck>(Layered::new(), nothing_taught);
+    let model = on::<LessonContractFind>(model, using_the_terminal);
+    let model = on::<ConfirmUse>(model, move |sent| {
+        if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+            json!({"analysis": "Taught earlier.", "asked": "yes", "taught": "yes", "units": [], "viaEarlier": []}).to_string()
+        } else {
+            let units = name_of(sent, USING);
+            json!({"analysis": "Taught inline.", "asked": "yes", "taught": "yes", "units": [units], "viaEarlier": []}).to_string()
+        }
+    });
+    let mut ctx = context(&[]);
+    ctx["priorKnowledge"] = Value::Null;
+    let candidate = lesson([USING, "The list shows names.", "Read the names."]);
+    let ruled = run(&model, &ctx, &candidate, &[]).await?;
+    assert!(ruled.findings.is_empty(), "{:?}", ruled.findings);
+    let sent = asks::<ConfirmUse>(&model);
+    assert_eq!(sent.len(), 2);
+    let retry_text = latest_ask(&sent[1].request);
+    assert!(
+        !retry_text.contains("priorKnowledge"),
+        "did not expect priorKnowledge hint when absent, got: {retry_text}"
+    );
     Ok(())
 }
 
