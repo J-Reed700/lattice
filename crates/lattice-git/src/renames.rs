@@ -100,23 +100,30 @@ pub(crate) fn detect(
         })
         .collect();
 
-    // 1. Exact renames: the same blob.
+    // 1. Exact renames: the same blob. Files that kept their name pair first,
+    // so a new name can't take the source another file has the same name as.
     let deleted_by_id = by_id(&deleted_candidates);
-    for (index, entry) in open_added(added, &taken_added) {
-        let found = exact(&deleted_by_id, &deleted_candidates, entry, |candidate| {
-            !is_taken(&taken_deleted, candidate.source)
-        });
-        if let Some(candidate) = found {
-            if let Source::Deleted(old) = candidate.source {
-                taken_deleted.insert(old);
+    for same_name_only in [true, false] {
+        for (index, entry) in open_added(added, &taken_added) {
+            let found = exact(
+                &deleted_by_id,
+                &deleted_candidates,
+                entry,
+                same_name_only,
+                |candidate| !is_taken(&taken_deleted, candidate.source),
+            );
+            if let Some(candidate) = found {
+                if let Source::Deleted(old) = candidate.source {
+                    taken_deleted.insert(old);
+                }
+                taken_added.insert(index);
+                pairs.push(Pair {
+                    added: index,
+                    source: candidate.source,
+                    similarity: 100,
+                    copy: false,
+                });
             }
-            taken_added.insert(index);
-            pairs.push(Pair {
-                added: index,
-                source: candidate.source,
-                similarity: 100,
-                copy: false,
-            });
         }
     }
 
@@ -157,7 +164,7 @@ pub(crate) fn detect(
         );
         let sources_by_id = by_id(&sources);
         for (index, entry) in open_added(added, &taken_added) {
-            if let Some(candidate) = exact(&sources_by_id, &sources, entry, |_| true) {
+            if let Some(candidate) = exact(&sources_by_id, &sources, entry, false, |_| true) {
                 taken_added.insert(index);
                 pairs.push(Pair {
                     added: index,
@@ -229,11 +236,13 @@ fn by_id(candidates: &[Candidate<'_>]) -> HashMap<ObjectId, Vec<usize>> {
 }
 
 /// The candidate with the same blob as `entry` and the same kind of file,
-/// named like it if there is one, else the first.
+/// named like it if there is one, else the first (unless `same_name_only`,
+/// which leaves the file for a later look).
 fn exact<'a>(
     by_id: &HashMap<ObjectId, Vec<usize>>,
     candidates: &[Candidate<'a>],
     entry: &Entry,
+    same_name_only: bool,
     available: impl Fn(&Candidate<'a>) -> bool,
 ) -> Option<Candidate<'a>> {
     let mut first = None;
@@ -249,7 +258,7 @@ fn exact<'a>(
         }
         first.get_or_insert(*candidate);
     }
-    first
+    first.filter(|_| !same_name_only)
 }
 
 const SIDE_ADDED: u8 = 0;

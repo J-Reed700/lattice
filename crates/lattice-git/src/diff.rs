@@ -253,15 +253,18 @@ fn only_whitespace_differs(old: &Lines<'_>, new: &Lines<'_>, options: &DiffOptio
         // The diff just computed already ignored all of it, and it found changes.
         return false;
     }
-    let old = Lines {
-        content: old.content.clone(),
-        endings: vec![0; old.content.len()],
-    };
-    let new = Lines {
-        content: new.content.clone(),
-        endings: vec![0; new.content.len()],
-    };
-    changed_blocks(&old, &new, Whitespace::IgnoreAll).is_empty()
+    // No change is left exactly when the lines are the same ones in the same
+    // order, so there is no diff to compute: the line contents carry no endings.
+    old.content.len() == new.content.len()
+        && old
+            .content
+            .iter()
+            .zip(&new.content)
+            .all(|(before, after)| without_blanks(before).eq(without_blanks(after)))
+}
+
+fn without_blanks(line: &str) -> impl Iterator<Item = char> + '_ {
+    line.chars().filter(|c| !is_blank(*c))
 }
 
 /// Word-level edits for each line pair of a block whose two sides have the

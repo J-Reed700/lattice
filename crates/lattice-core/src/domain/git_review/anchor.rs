@@ -8,8 +8,9 @@
 //! the anchored lines themselves changed.
 //!
 //! The functions here are pure: the caller reads the versions and computes
-//! the line map (with `DiffOptions::EXACT`, since a line whose whitespace
-//! changed is not the line the comment is about), and passes them in.
+//! the line map (`TextDiffPort::line_map`, which treats a line whose
+//! whitespace changed as another line, since it is not the line the comment is
+//! about, but not one whose terminator alone changed), and passes them in.
 
 use super::error::{DomainResult, GitReviewError};
 use super::ids::{BlobId, SnapshotId};
@@ -173,9 +174,9 @@ pub fn capture(
 /// 4. The old text and the new text are known, with `map` between them:
 ///    every anchored line maps to a new line, the mapped lines are
 ///    consecutive and still read as the anchored text, [`Reanchored::Moved`];
-///    otherwise [`Reanchored::Outdated`]. `map` must be exact (computed with
-///    `DiffOptions::EXACT`); the text check turns a map that isn't into
-///    `Outdated` rather than a wrong `Moved`.
+///    otherwise [`Reanchored::Outdated`]. `map` must treat whitespace as part
+///    of a line (`TextDiffPort::line_map`); the text check turns a map that
+///    doesn't into `Outdated` rather than a wrong `Moved`.
 /// 5. The old text is unknown: the anchor's own context and text are looked
 ///    for in the new text, `before ++ text ++ after` first, then `text`
 ///    alone. A single exact match is `Moved`; none, or more than one, is
