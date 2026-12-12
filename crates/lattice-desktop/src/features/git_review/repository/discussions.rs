@@ -220,6 +220,31 @@ pub async fn find_discussion(db: &Database, id: &DiscussionId) -> Result<Option<
     Ok(found)
 }
 
+/// The discussions that hold `comments`, each once, as they are now. A read:
+/// a use case that only wants to look before it decides takes no write.
+pub async fn discussions_holding(db: &Database, comments: &[CommentId]) -> Result<Vec<Discussion>> {
+    let mut read = db
+        .begin_read()
+        .await
+        .map_err(db_error("read the comments"))?;
+    let mut found: Vec<Discussion> = Vec::new();
+    for id in comments {
+        if found
+            .iter()
+            .any(|discussion| discussion.comment(id).is_some())
+        {
+            continue;
+        }
+        found.push(
+            discussion_holding_in(&mut read, id)
+                .await?
+                .ok_or_else(comment_gone)?,
+        );
+    }
+    read.commit().await.map_err(db_error("read the comments"))?;
+    Ok(found)
+}
+
 /// Discussions per path over the whole review.
 pub(super) async fn counts_in(
     conn: &mut SqliteConnection,
@@ -329,7 +354,20 @@ pub async fn edit(
     change: impl FnOnce(&mut Editing) -> Result<()>,
 ) -> Result<Vec<Discussion>> {
     let mut tx = db.begin_write().await.map_err(save_error)?;
-    let loaded = load_in(&mut tx, select).await?;
+    let kept = edit_in(&mut tx, select, now, change).await?;
+    tx.commit().await.map_err(save_error)?;
+    Ok(kept)
+}
+
+/// [`edit`] inside a unit of work that is the caller's, for a change that
+/// goes with writes of another kind and must stand or fall with them.
+pub(super) async fn edit_in(
+    tx: &mut WriteTx,
+    select: Select<'_>,
+    now: i64,
+    change: impl FnOnce(&mut Editing) -> Result<()>,
+) -> Result<Vec<Discussion>> {
+    let loaded = load_in(tx, select).await?;
     let before = loaded.clone();
     let mut editing = Editing {
         loaded,
@@ -341,12 +379,12 @@ pub async fn edit(
     let mut touched: Vec<ReviewId> = Vec::new();
     for (after, before) in loaded.into_iter().zip(&before) {
         let changed = if removed.contains(&after.id) {
-            delete_discussion_in(&mut tx, &after.id).await?;
+            delete_discussion_in(tx, &after.id).await?;
             true
         } else {
             let changed = &after != before;
             if changed {
-                save_discussion_in(&mut tx, before, &after).await?;
+                save_discussion_in(tx, before, &after).await?;
             }
             kept.push(after);
             changed
@@ -356,9 +394,8 @@ pub async fn edit(
         }
     }
     for review in &touched {
-        bump_review_in(&mut tx, review, now).await?;
+        bump_review_in(tx, review, now).await?;
     }
-    tx.commit().await.map_err(save_error)?;
     Ok(kept)
 }
 

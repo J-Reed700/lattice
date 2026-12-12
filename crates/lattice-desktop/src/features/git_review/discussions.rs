@@ -195,6 +195,8 @@ impl GitReviewService {
         body: Option<CommentBody>,
         suggestion: Option<Option<Suggestion>>,
     ) -> Result<DiscussionDto> {
+        self.ensure_comments_not_publishing(std::slice::from_ref(comment))
+            .await?;
         let now = self.now();
         let kept = repository::edit(
             &self.database,
@@ -215,6 +217,8 @@ impl GitReviewService {
     /// Deletes a comment. The last comment of a discussion takes the
     /// discussion with it.
     pub async fn delete_comment(&self, comment: &CommentId) -> Result<()> {
+        self.ensure_comments_not_publishing(std::slice::from_ref(comment))
+            .await?;
         let now = self.now();
         repository::edit(
             &self.database,

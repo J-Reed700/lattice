@@ -7,12 +7,14 @@
 //! review is told, can ask and hands on, and what the background pass of
 //! "Review with AI" reads, writes and survives, and, with a code host in
 //! memory (`forge_support`), how a pull or merge request is opened, read,
-//! synced and refreshed (`forge`).
+//! synced and refreshed (`forge`) and what is published to its host
+//! (`forge_publish`).
 
 mod diffs;
 mod discussions;
 mod files;
 mod forge;
+mod forge_publish;
 mod forge_support;
 mod handoff;
 mod interdiff;

@@ -582,6 +582,11 @@ fn main() {
                     "git_review_timeline",
                     "git_review_sync_forge",
                     "git_review_load_remote_image",
+                    "git_review_set_publish_mode",
+                    "git_review_comment_now",
+                    "git_review_submit_forge_review",
+                    "git_review_set_forge_resolved",
+                    "git_review_post_timeline_comment",
                 ]),
             )
             .plugin(
