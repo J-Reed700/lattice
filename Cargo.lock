@@ -5449,6 +5449,7 @@ dependencies = [
  "jsonschema",
  "keyring",
  "lattice-core",
+ "lattice-git",
  "lattice-index",
  "lattice-learning",
  "lattice-store",

@@ -25,6 +25,7 @@ pub mod extraction;
 pub mod favorites;
 pub mod file;
 pub mod function_calling;
+pub mod git_review;
 pub mod health;
 pub mod huggingface;
 pub mod indexing;

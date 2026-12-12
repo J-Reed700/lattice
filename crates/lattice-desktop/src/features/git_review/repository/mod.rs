@@ -1,0 +1,83 @@
+//! What Review keeps in `lattice.db`: reviews and their rounds (snapshots) with
+//! the files each showed, the discussions a refresh moves, "viewed" marks,
+//! saved filters and per-repository settings.
+//!
+//! The only code in the feature that runs SQL. Every operation that changes
+//! more than one row is one unit of work (`begin_write()`), and the helpers
+//! that write inside it take `&mut WriteTx`, so a crash or a refused row
+//! leaves nothing half-written. Rows are private to this module: callers get
+//! domain values (`FileChange`, `Anchor`, `Filter`, …) and small records of
+//! them, never a `sqlx` row. The JSON columns are written through private
+//! serde records (`records`), because the domain has no serde.
+
+mod discussions;
+mod presets;
+mod records;
+mod reviews;
+mod settings;
+
+#[cfg(test)]
+pub use discussions::{insert_test_discussion, TestDiscussion};
+pub use discussions::{review_discussions, AnchorUpdate, DiscussionCount, StoredDiscussion};
+pub use presets::{delete_preset, list_presets, reorder_presets, save_preset, Preset};
+pub use reviews::{
+    append_snapshot, create_review, delete_review, list_reviews, rename_review,
+    review_conversations, review_record, review_summary, review_with_latest, set_review_state,
+    set_viewed, snapshot_context, snapshot_file, snapshot_files, snapshot_listing,
+    update_fingerprint, update_stats, FileStats, ReviewRecord, ReviewSummary, SnapshotAppend,
+    SnapshotListing, SnapshotRecord,
+};
+pub use settings::{read_settings, save_settings, RepositorySettings};
+
+use lattice_core::shared::{AppError, Result};
+use sqlx::sqlite::SqliteRow;
+use sqlx::Row;
+
+/// A database failure, worded as "Failed to <action>: <driver's message>".
+fn db_error<E: std::fmt::Display>(action: &'static str) -> impl Fn(E) -> AppError {
+    move |error| AppError::Database(format!("Failed to {action}: {error}"))
+}
+
+fn text(row: &SqliteRow, column: &str) -> Result<String> {
+    row.try_get::<String, _>(column)
+        .map_err(db_error("read a stored review value"))
+}
+
+fn optional_text(row: &SqliteRow, column: &str) -> Result<Option<String>> {
+    row.try_get::<Option<String>, _>(column)
+        .map_err(db_error("read a stored review value"))
+}
+
+fn integer(row: &SqliteRow, column: &str) -> Result<i64> {
+    row.try_get::<i64, _>(column)
+        .map_err(db_error("read a stored review value"))
+}
+
+fn optional_integer(row: &SqliteRow, column: &str) -> Result<Option<i64>> {
+    row.try_get::<Option<i64>, _>(column)
+        .map_err(db_error("read a stored review value"))
+}
+
+/// A stored count or number, which is never negative or past `u32`.
+fn count(row: &SqliteRow, column: &str) -> Result<u32> {
+    narrow(integer(row, column)?)
+}
+
+fn optional_count(row: &SqliteRow, column: &str) -> Result<Option<u32>> {
+    optional_integer(row, column)?.map(narrow).transpose()
+}
+
+fn narrow(value: i64) -> Result<u32> {
+    u32::try_from(value).map_err(|_| {
+        AppError::InvalidData(format!("A stored review number is out of range: {value}"))
+    })
+}
+
+fn flag(row: &SqliteRow, column: &str) -> Result<bool> {
+    Ok(integer(row, column)? != 0)
+}
+
+/// A byte size bound to a column.
+fn bind_size(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}

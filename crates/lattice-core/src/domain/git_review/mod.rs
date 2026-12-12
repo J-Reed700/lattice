@@ -25,6 +25,7 @@ pub mod ids;
 pub mod lines;
 pub mod path;
 pub mod quote;
+pub mod review;
 pub mod viewed;
 
 pub use anchor::{
@@ -54,6 +55,7 @@ pub use lines::{
 };
 pub use path::RepoPath;
 pub use quote::check_quotes;
+pub use review::ReviewState;
 pub use viewed::{is_viewed, Mark, Viewed};
 
 #[cfg(test)]

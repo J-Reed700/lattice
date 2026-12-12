@@ -4,6 +4,7 @@ pub mod active_models;
 pub mod explorer;
 pub mod favorites;
 pub mod file_library;
+pub mod git_review;
 pub mod images;
 pub mod notes;
 pub mod recent_documents;
