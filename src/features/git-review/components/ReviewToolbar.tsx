@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FocusEvent } from 'react';
 
-import { PanelLeft, RefreshCw, TriangleAlert } from 'lucide-react';
+import { CheckCheck, EyeOff, PanelLeft, RefreshCw, TriangleAlert } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/IconButton';
@@ -13,11 +13,15 @@ import { FilterBar, type FilterEditRequest } from './FilterBar';
 import { PresetMenu, PresetMenuDialogs, type PresetDialog } from './PresetMenu';
 import { ReviewMenu, ReviewMenuDialogs, type ReviewDialog } from './ReviewMenu';
 import { ViewControls } from './ViewControls';
+import { useAcceptDrafts, useDiscussions } from '../api/discussions';
 import { useReviewFiles } from '../api/queries';
 import { baseName } from '../model/comparison';
+import { draftIdsOf } from '../model/discussions';
 import { activeRules, summarizeHidden, type Filter } from '../model/filter';
 import { plural } from '../model/format';
 import { shortcutFor } from '../model/keymap';
+import { describeStaleness } from '../model/staleness';
+import { useDiscussionViewStore } from '../stores/discussionViewStore';
 import { useReviewViewStore } from '../stores/reviewViewStore';
 
 export interface ReviewToolbarProps {
@@ -35,17 +39,6 @@ export interface ReviewToolbarProps {
   onRefresh: () => void;
   /** The review was deleted from the menu: leave the page that showed it. */
   onDeleted: () => void;
-}
-
-/** Why Refresh is lit, in words; `null` when the repository has not moved. */
-function describeStaleness({ stale, headMoved, filesChanged, newCommits }: Wire.StalenessDto): string | null {
-  if (!stale) return null;
-  const parts = [
-    headMoved ? 'Head moved' : null,
-    newCommits ? plural(newCommits, 'new commit', 'new commits') : null,
-    !headMoved && filesChanged ? 'Files changed' : null,
-  ].filter((part): part is string => part !== null);
-  return parts.join(' · ') || 'The repository has changed';
 }
 
 function Totals({ review, truncated }: { review: Wire.GitReviewDto; truncated: boolean }) {
@@ -108,6 +101,13 @@ export function ReviewToolbar({
   onDeleted,
 }: ReviewToolbarProps) {
   const toolbar = useReviewViewStore((state) => state.toolbar);
+  const hideResolved = useDiscussionViewStore((state) => state.hideResolved);
+  const toggleHideResolved = useDiscussionViewStore((state) => state.toggleHideResolved);
+  // The model's drafts wait for the reader to accept them: one button takes them all, from the review's own list.
+  const drafting = review.draftComments > 0;
+  const drafts = useDiscussions(review.id, null, drafting);
+  const acceptDrafts = useAcceptDrafts();
+  const draftIds = draftIdsOf(drafts.data ?? []);
   const fileRailOpen = useReviewViewStore((state) => state.fileRailOpen);
   const toggleFileRail = useReviewViewStore((state) => state.toggleFileRail);
   const [peeking, setPeeking] = useState(false);
@@ -180,6 +180,22 @@ export function ReviewToolbar({
         </p>
       )}
       <span className="flex-1" aria-hidden="true" />
+      <IconButton label="Hide resolved discussions" active={hideResolved} onClick={toggleHideResolved}>
+        <EyeOff />
+      </IconButton>
+      {drafting && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={acceptDrafts.isPending || draftIds.length === 0}
+          title="Make the model's drafts your comments"
+          onClick={() => acceptDrafts.mutate({ reviewId: review.id, commentIds: draftIds })}
+        >
+          <CheckCheck aria-hidden="true" />
+          Accept all drafts ({review.draftComments})
+        </Button>
+      )}
       <Button
         type="button"
         variant={stale ? 'default' : 'outline'}

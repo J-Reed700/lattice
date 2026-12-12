@@ -9,19 +9,28 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { isMacOS } from '@/config/shortcuts';
 import type * as Wire from '@/lib/bindings';
+import { useToastStore } from '@/stores/toastStore';
 
+import { anchorFixture, commentFixture, discussionFixture, draftFixture } from '../../__tests__/discussionFixtures';
 import { fileFixture, reviewFixture } from '../../__tests__/fixtures';
-import { useReviewViewStore } from '../../stores/reviewViewStore';
+import { useDiscussionViewStore } from '../../stores/discussionViewStore';
+import { useReviewViewStore, type LineSelection } from '../../stores/reviewViewStore';
 import { ColumnStrip, type ColumnStripHandle } from '../ColumnStrip';
 
 import type { DiffViewHandle } from '../DiffView';
 
 const mocks = vi.hoisted(() => {
-  const handles = new Map<string, { goToChange: Mock; scrollPage: Mock; openSearch: Mock }>();
+  const handles = new Map<string, { goToChange: Mock; scrollPage: Mock; openSearch: Mock; currentChange: Mock }>();
   const side = { text: 'x\n', binary: false, tooLarge: false, lossy: false, lfs: false, lineEnding: 'lf', lineCount: 1, size: 2 };
   return {
     handles,
     setViewed: vi.fn(),
+    accept: vi.fn(),
+    dismiss: vi.fn(),
+    /** What the discussions' read answers with. */
+    discussions: [] as unknown[],
+    /** What a comparison with an earlier round answers with: still loading, unless a test says. */
+    interdiff: undefined as unknown,
     prefetch: vi.fn(() => Promise.resolve()),
     diff: { path: 'x', base: side, head: side, diff: { changes: [], added: 0, removed: 0, whitespaceOnly: false } },
     /** What each column asked `useFileDiff` for, render by render. */
@@ -31,7 +40,7 @@ const mocks = vi.hoisted(() => {
     handleFor(path: string) {
       let handle = handles.get(path);
       if (!handle) {
-        handle = { goToChange: vi.fn(() => true), scrollPage: vi.fn(), openSearch: vi.fn() };
+        handle = { goToChange: vi.fn(() => true), scrollPage: vi.fn(), openSearch: vi.fn(), currentChange: vi.fn(() => null) };
         handles.set(path, handle);
       }
       return handle;
@@ -41,11 +50,41 @@ const mocks = vi.hoisted(() => {
 
 // The diff itself is DiffView's, tested there: the strip only needs a column's handle.
 vi.mock('../DiffView', () => ({
-  DiffView: ({ path, wholeFile, ref }: { path: string; wholeFile: boolean; ref?: Ref<DiffViewHandle> }) => {
+  DiffView: ({
+    path,
+    wholeFile,
+    blocks,
+    ref,
+  }: {
+    path: string;
+    wholeFile: boolean;
+    blocks?: Array<{ key: string }>;
+    ref?: Ref<DiffViewHandle>;
+  }) => {
     useImperativeHandle(ref, () => mocks.handleFor(path));
-    return <div data-testid={`diff:${path}`} data-whole={String(wholeFile)} />;
+    return <div data-testid={`diff:${path}`} data-whole={String(wholeFile)} data-blocks={(blocks ?? []).map((block) => block.key).join(',')} />;
   },
 }));
+
+vi.mock('@/components/TiptapEditor', () => ({
+  TiptapViewer: ({ content }: { content: string }) => <div>{content}</div>,
+}));
+
+// The discussions are read and written through the backend, which the hooks' own tests cover.
+vi.mock('../../api/discussions', () => {
+  const idle = () => ({ mutate: vi.fn(), isPending: false, error: null, reset: vi.fn() });
+  return {
+    useDiscussions: () => ({ data: mocks.discussions, isError: false, error: null }),
+    useAcceptDrafts: () => ({ mutate: mocks.accept, isPending: false, error: null, reset: vi.fn() }),
+    useDismissDrafts: () => ({ mutate: mocks.dismiss, isPending: false, error: null, reset: vi.fn() }),
+    useInterdiff: () => ({ data: mocks.interdiff, isPending: mocks.interdiff === undefined, isError: false, error: null, refetch: vi.fn() }),
+    useAddDiscussion: idle,
+    useAddComment: idle,
+    useEditComment: idle,
+    useDeleteComment: idle,
+    useSetDiscussionState: idle,
+  };
+});
 
 vi.mock('../../api/queries', () => ({
   useFileDiff: (args: { path: string; enabled?: boolean; extended?: boolean }) => {
@@ -71,18 +110,19 @@ vi.mock('@tanstack/react-virtual', () => ({
 const initial = useReviewViewStore.getInitialState();
 /** The command key as the keymap reads it on this platform. */
 const mod = isMacOS() ? { metaKey: true } : { ctrlKey: true };
+const initialDiscussions = useDiscussionViewStore.getInitialState();
 const focused = () => useReviewViewStore.getState().focusedPath;
 const widthOf = (path: string, label = 'modified') =>
   screen.getByRole('group', { name: `${path}, ${label}` }).style.width;
 
-function show(files: Wire.FileChangeDto[]) {
+function show(files: Wire.FileChangeDto[], extra: { review?: Wire.GitReviewDto } = {}) {
   const ref = createRef<ColumnStripHandle>();
   const client = new QueryClient();
   const strip = (list: Wire.FileChangeDto[]) => (
     <QueryClientProvider client={client}>
       <TooltipProvider>
         <MemoryRouter>
-          <ColumnStrip ref={ref} review={reviewFixture()} files={list} />
+          <ColumnStrip ref={ref} review={extra.review ?? reviewFixture()} files={list} />
         </MemoryRouter>
       </TooltipProvider>
     </QueryClientProvider>
@@ -95,7 +135,12 @@ function show(files: Wire.FileChangeDto[]) {
     });
     return handled;
   };
-  return { ref, handle, rerenderWith: (list: Wire.FileChangeDto[]) => rendered.rerender(strip(list)) };
+  return {
+    ref,
+    handle,
+    rerenderWith: (list: Wire.FileChangeDto[]) => rendered.rerender(strip(list)),
+    unmount: rendered.unmount,
+  };
 }
 
 const THREE = () => [fileFixture('src/a.rs'), fileFixture('src/b.rs'), fileFixture('docs/c.md')];
@@ -103,8 +148,14 @@ const region = () => screen.getByRole('region', { name: 'Changed files' });
 
 beforeEach(() => {
   useReviewViewStore.setState(initial, true);
+  useDiscussionViewStore.setState(initialDiscussions, true);
+  useToastStore.setState({ toasts: [] });
   localStorage.clear();
   mocks.handles.clear();
+  mocks.discussions = [];
+  mocks.interdiff = undefined;
+  mocks.accept.mockClear();
+  mocks.dismiss.mockClear();
   mocks.setViewed.mockClear();
   mocks.prefetch.mockClear();
   mocks.reads.length = 0;
@@ -205,7 +256,7 @@ describe('moving between columns', () => {
 
   it('handles none of the keys that are not its own', () => {
     const { handle } = show(THREE());
-    expect(handle('comment')).toBe(false);
+    expect(handle('overview')).toBe(false);
     expect(handle('toggleDiffMode')).toBe(false);
     expect(handle('refresh')).toBe(false);
   });
@@ -585,5 +636,215 @@ describe('find', () => {
     fireEvent.keyDown(input, { key: 'f', ...mod });
     input.remove();
     expect(mocks.handleFor('src/a.rs').openSearch).not.toHaveBeenCalled();
+  });
+});
+
+describe('discussions', () => {
+  const blocksOf = (path: string) => screen.getByTestId(`diff:${path}`).getAttribute('data-blocks');
+  const onFile = (id: string, path: string, over: Partial<Wire.DiscussionDto> = {}) =>
+    discussionFixture({ id, anchor: anchorFixture({ path, startLine: 3, lineCount: 1 }), ...over });
+  const store = () => useDiscussionViewStore.getState();
+
+  it('are read for the review and handed to the column of the file they are on', () => {
+    mocks.discussions = [onFile('a1', 'src/a.rs'), onFile('c1', 'docs/c.md'), onFile('a2', 'src/a.rs')];
+    show(THREE());
+    expect(blocksOf('src/a.rs')).toBe('a1,a2');
+    expect(blocksOf('src/b.rs')).toBe('');
+    expect(blocksOf('docs/c.md')).toBe('c1');
+  });
+
+  it('hand a renamed file’s column the discussions on the lines of the name it had, and walk to them there', () => {
+    const renamed = fileFixture('src/new.rs', { oldPath: 'src/old.rs', status: 'renamed' });
+    mocks.discussions = [
+      onFile('before', 'src/old.rs', { anchor: anchorFixture({ path: 'src/old.rs', side: 'base', startLine: 2, lineCount: 1 }) }),
+      onFile('after', 'src/new.rs'),
+    ];
+    const { handle } = show([fileFixture('src/a.rs'), renamed]);
+    expect(blocksOf('src/new.rs')).toBe('before,after');
+    expect(blocksOf('src/a.rs')).toBe('');
+    handle('nextDiscussion');
+    expect(store().focusedDiscussion).toBe('before');
+    expect(focused()).toBe('src/new.rs');
+  });
+
+  it('start from nothing for each review: what was folded or being written is forgotten', () => {
+    store().setFold('old', true);
+    store().openComposer({ path: 'src/a.rs', side: 'head', startLine: 1, lineCount: 1 });
+    show(THREE());
+    expect(store()).toMatchObject({ folds: {}, composer: null });
+  });
+
+  describe('n and p', () => {
+    beforeEach(() => {
+      mocks.discussions = [onFile('a1', 'src/a.rs'), onFile('c1', 'docs/c.md')];
+    });
+
+    it('walk the discussions across columns, scrolling to each one, and round the ends', () => {
+      const { handle } = show(THREE());
+      expect(handle('nextDiscussion')).toBe(true);
+      expect(store()).toMatchObject({ focusedDiscussion: 'a1', reveal: 'a1' });
+      expect(focused()).toBe('src/a.rs');
+      handle('nextDiscussion');
+      expect(store()).toMatchObject({ focusedDiscussion: 'c1', reveal: 'c1' });
+      expect(focused()).toBe('docs/c.md');
+      expect(region().scrollLeft).toBe(1520);
+      handle('nextDiscussion');
+      expect(store().focusedDiscussion).toBe('a1');
+      handle('prevDiscussion');
+      expect(store().focusedDiscussion).toBe('c1');
+    });
+
+    it('start from the current column when none is focused', () => {
+      const { handle } = show(THREE());
+      handle('lastColumn');
+      handle('prevDiscussion');
+      expect(store().focusedDiscussion).toBe('c1');
+    });
+
+    it('unfold what holds the discussion: its column, and the discussion itself if it was resolved', () => {
+      mocks.discussions = [onFile('c1', 'docs/c.md', { state: 'resolved' })];
+      const { handle } = show(THREE());
+      handle('lastColumn');
+      handle('toggleCollapse');
+      expect(widthOf('docs/c.md')).toBe('36px');
+      handle('firstColumn');
+      handle('nextDiscussion');
+      expect(widthOf('docs/c.md')).toBe('760px');
+      expect(store().folds).toEqual({ c1: true });
+    });
+
+    it('open the band an outdated discussion is in', () => {
+      mocks.discussions = [onFile('old', 'src/b.rs', { anchorStatus: 'outdated' })];
+      const { handle } = show(THREE());
+      handle('nextDiscussion');
+      expect(store().bands).toEqual({ 'src/b.rs': true });
+      expect(store().focusedDiscussion).toBe('old');
+    });
+
+    it('skip what Hide resolved hides', () => {
+      mocks.discussions = [onFile('a1', 'src/a.rs', { state: 'resolved' }), onFile('c1', 'docs/c.md')];
+      act(() => useDiscussionViewStore.setState({ hideResolved: true }));
+      const { handle } = show(THREE());
+      handle('nextDiscussion');
+      expect(store().focusedDiscussion).toBe('c1');
+    });
+
+    it('are not taken when there is no discussion to go to', () => {
+      mocks.discussions = [];
+      const { handle } = show(THREE());
+      expect(handle('nextDiscussion')).toBe(false);
+      expect(handle('prevDiscussion')).toBe(false);
+    });
+  });
+
+  describe('c', () => {
+    it('starts a discussion on the lines picked, and goes to their column', () => {
+      const { handle } = show(THREE());
+      const picked: LineSelection = { path: 'src/b.rs', side: 'head', startLine: 3, lineCount: 2 };
+      act(() => useReviewViewStore.getState().setSelection(picked));
+      expect(handle('comment')).toBe(true);
+      expect(store().composer).toEqual(picked);
+      expect(store().reveal).toBe('composer');
+      expect(useReviewViewStore.getState().selection).toEqual(picked);
+      expect(focused()).toBe('src/b.rs');
+    });
+
+    it('starts it on the change the reader is at when nothing is picked, and picks its lines', () => {
+      const { handle } = show(THREE());
+      const change: LineSelection = { path: 'src/a.rs', side: 'base', startLine: 9, lineCount: 1 };
+      mocks.handleFor('src/a.rs').currentChange.mockReturnValue(change);
+      expect(handle('comment')).toBe(true);
+      expect(store().composer).toEqual(change);
+      expect(useReviewViewStore.getState().selection).toEqual(change);
+    });
+
+    it('says what to do when there is no change to comment on, and takes the key all the same', () => {
+      const { handle } = show(THREE());
+      expect(handle('comment')).toBe(true);
+      expect(store().composer).toBeNull();
+      expect(useToastStore.getState().toasts.map((toast) => toast.title)).toEqual(['Pick the lines to comment on']);
+    });
+
+    it('does not start one on a file that has no column', () => {
+      const { handle } = show(THREE());
+      act(() => useReviewViewStore.getState().setSelection({ path: 'filtered/out.rs', side: 'head', startLine: 1, lineCount: 1 }));
+      handle('comment');
+      expect(store().composer).toBeNull();
+    });
+  });
+
+  describe('a and d', () => {
+    const drafted = () => onFile('d1', 'src/a.rs', { comments: [commentFixture(), draftFixture({ id: 'c-draft' }), draftFixture({ id: 'c-draft-2' })] });
+
+    it('accept or dismiss the drafts in the discussion the reader is at', () => {
+      mocks.discussions = [drafted()];
+      const { handle } = show(THREE());
+      act(() => store().setFocusedDiscussion('d1'));
+      expect(handle('acceptDraft')).toBe(true);
+      expect(mocks.accept).toHaveBeenCalledWith({ reviewId: 'r1', commentIds: ['c-draft', 'c-draft-2'] });
+      expect(handle('dismissDraft')).toBe(true);
+      expect(mocks.dismiss).toHaveBeenCalledWith({ reviewId: 'r1', commentIds: ['c-draft', 'c-draft-2'] });
+    });
+
+    it('do nothing where there is no draft, or no discussion the reader is at', () => {
+      mocks.discussions = [onFile('d1', 'src/a.rs')];
+      const { handle } = show(THREE());
+      expect(handle('acceptDraft')).toBe(false);
+      act(() => store().setFocusedDiscussion('d1'));
+      expect(handle('acceptDraft')).toBe(false);
+      expect(handle('dismissDraft')).toBe(false);
+      expect(mocks.accept).not.toHaveBeenCalled();
+      expect(mocks.dismiss).not.toHaveBeenCalled();
+    });
+  });
+
+});
+
+describe('comparing with an earlier round', () => {
+  const commitReview = (latestSequence: number) =>
+    reviewFixture({ latestSequence, snapshot: { ...reviewFixture().snapshot, headKind: 'commit', sequence: latestSequence } });
+  const openMenu = async () => {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Actions for src/a.rs' }));
+    await screen.findByRole('menuitem', { name: 'Copy path' });
+  };
+
+  it('is offered to a column of a review with a commit head and more than one round', async () => {
+    show(THREE(), { review: commitReview(3) });
+    await openMenu();
+    expect(screen.getByRole('menuitem', { name: 'Compare with round 1' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Compare with round 2' })).toBeInTheDocument();
+  });
+
+  it('is not offered with one round, or when the head is not a commit', async () => {
+    const { unmount } = show(THREE(), { review: commitReview(1) });
+    await openMenu();
+    expect(screen.queryByRole('menuitem', { name: /Compare with round/ })).toBeNull();
+    unmount();
+    show(THREE(), { review: reviewFixture({ latestSequence: 3 }) });
+    await openMenu();
+    expect(screen.queryByRole('menuitem', { name: /Compare with round/ })).toBeNull();
+  });
+
+  it('starts no discussion on a comparison’s lines, and n and p walk past that column’s discussions', async () => {
+    const on = (id: string, path: string) =>
+      discussionFixture({ id, anchor: anchorFixture({ path, startLine: 3, lineCount: 1 }) });
+    mocks.discussions = [on('a1', 'src/a.rs'), on('c1', 'docs/c.md')];
+    // The comparison has loaded, so the column shows it, and the reader can be at one of its changes.
+    mocks.interdiff = mocks.diff;
+    const { handle } = show(THREE(), { review: commitReview(3) });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Actions for src/a.rs' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Compare with round 1' }));
+    act(() => useReviewViewStore.getState().setFocusedPath('src/a.rs'));
+    mocks.handleFor('src/a.rs').currentChange.mockReturnValue({ path: 'src/a.rs', side: 'head', startLine: 9, lineCount: 1 });
+
+    expect(handle('comment')).toBe(true);
+    expect(useDiscussionViewStore.getState().composer).toBeNull();
+    expect(useReviewViewStore.getState().selection).toBeNull();
+    expect(useToastStore.getState().toasts.map((toast) => toast.title)).toEqual(['Go back to this round to comment']);
+
+    handle('nextDiscussion');
+    expect(useDiscussionViewStore.getState().focusedDiscussion).toBe('c1');
   });
 });

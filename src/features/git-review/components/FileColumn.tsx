@@ -1,6 +1,6 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref } from 'react';
 
-import { ChevronsLeftRight, Copy, FolderOpen, MoreHorizontal, UnfoldVertical } from 'lucide-react';
+import { ChevronsLeftRight, Copy, FolderOpen, History, MessageSquare, MoreHorizontal, UnfoldVertical } from 'lucide-react';
 import { useNavigate } from 'react-router';
 
 import { IconButton } from '@/components/ui/IconButton';
@@ -10,26 +10,34 @@ import { cn } from '@/lib/utils';
 import { toast } from '@/stores/toastStore';
 import { formatBytes } from '@/utils/formatters';
 
-import { DiffView, type DiffViewHandle, type DiffViewMemory } from './DiffView';
+import { DiffView, type DiffViewHandle, type DiffViewMemory, type DiffViewProps } from './DiffView';
+import { OutdatedBand } from './OutdatedBand';
 import { StatusBadge } from './StatusBadge';
+import { useInterdiff } from '../api/discussions';
 import { useFileDiff } from '../api/queries';
-import { clampWidth, WIDTH_STEP_PX } from '../model/columns';
+import { useColumnDiscussions } from '../hooks/useColumnDiscussions';
+import { clampWidth, isComparing, WIDTH_STEP_PX } from '../model/columns';
 import { statusLabel } from '../model/filter';
-import { lineStats } from '../model/format';
+import { lineStats, plural } from '../model/format';
 import { MAX_COLUMN_PX, MIN_COLUMN_PX, type DiffMode, type LineSelection } from '../stores/reviewViewStore';
 
 /**
  * What the reader chose in one column, which scrolling it out of the strip and
- * back must not undo: reading past the size limit, showing the whole file, and
- * showing an LFS file's pointer text.
+ * back must not undo: reading past the size limit, showing the whole file,
+ * showing an LFS file's pointer text, and the round it is compared with.
  */
 export interface ColumnChoices {
   extended: boolean;
   wholeFile: boolean;
   pointer: boolean;
+  /** The round whose version of the file the column's changes are counted from, instead of the base's; `null` for this round's own. */
+  since: number | null;
 }
 
-const NO_CHOICES: ColumnChoices = { extended: false, wholeFile: false, pointer: false };
+const NO_CHOICES: ColumnChoices = { extended: false, wholeFile: false, pointer: false, since: null };
+const NO_DISCUSSIONS: readonly Wire.DiscussionDto[] = [];
+const NO_INLINE: BodyProps['inline'] = {};
+const IGNORE = (): void => undefined;
 
 export interface FileColumnProps {
   file: Wire.FileChangeDto;
@@ -52,6 +60,10 @@ export interface FileColumnProps {
   /** What the reader chose here before, if this column was mounted before. */
   choices?: ColumnChoices;
   onChoices?: (choices: ColumnChoices) => void;
+  /** The discussions on this file, in reading order. */
+  discussions?: readonly Wire.DiscussionDto[];
+  /** The latest round's number, when the file can be compared with an earlier round of the review (a commit head with more than one round). */
+  latestRound?: number;
   onSelect: (selection: LineSelection | null) => void;
   onToggleViewed: () => void;
   onToggleCollapse: () => void;
@@ -122,6 +134,8 @@ interface BodyProps extends Pick<FileColumnProps, 'file' | 'mode' | 'wrap' | 'se
   choices: ColumnChoices;
   memoryKey: string;
   onChoose: (choice: Partial<ColumnChoices>) => void;
+  /** What the diff draws between its lines: the discussions, and the composer. */
+  inline: Pick<DiffViewProps, 'blocks' | 'onToggleBlock' | 'onAdd' | 'reveal' | 'onRevealed'>;
 }
 
 /** Why a diff has no changes in it, when the file is listed as changed. */
@@ -135,7 +149,7 @@ function describeNoChanges(file: Wire.FileChangeDto, base: Wire.FileSideDto, hea
 }
 
 /** A diff that has loaded: the text, or a card where there is none to show. */
-function Loaded({ data, file, choices, memoryKey, onChoose, diffRef, ...view }: BodyProps) {
+function Loaded({ data, file, choices, memoryKey, onChoose, diffRef, inline, ...view }: BodyProps) {
   const { base, head } = data;
   const sides = [base, head];
 
@@ -182,7 +196,12 @@ function Loaded({ data, file, choices, memoryKey, onChoose, diffRef, ...view }: 
   const headText = head?.text ?? null;
   if (baseText === null && headText === null) return <Card title="There is no text to show." />;
 
-  const notice = data.diff.changes.length === 0 && base && head ? describeNoChanges(file, base, head) : null;
+  const notice =
+    data.diff.changes.length === 0 && base && head
+      ? choices.since === null
+        ? describeNoChanges(file, base, head)
+        : `This file has not changed since round ${choices.since}.`
+      : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -190,6 +209,7 @@ function Loaded({ data, file, choices, memoryKey, onChoose, diffRef, ...view }: 
       <div className="min-h-0 flex-1">
         <DiffView
           {...view}
+          {...inline}
           ref={diffRef}
           path={file.path}
           language={file.language}
@@ -225,6 +245,8 @@ export function FileColumn({
   load = true,
   choices: remembered,
   onChoices,
+  discussions = NO_DISCUSSIONS,
+  latestRound,
   memory,
   onMemory,
   onSelect,
@@ -239,7 +261,7 @@ export function FileColumn({
   // one round's text: a column that outlives a refresh starts the new round with what the strip kept for it.
   const [held, setHeld] = useState({ snapshotId, choices: remembered ?? NO_CHOICES });
   const choices = held.snapshotId === snapshotId ? held.choices : (remembered ?? NO_CHOICES);
-  const { extended, wholeFile } = choices;
+  const { extended, wholeFile, since } = choices;
   const choose = (choice: Partial<ColumnChoices>) => {
     const next = { ...choices, ...choice };
     setHeld({ snapshotId, choices: next });
@@ -253,6 +275,30 @@ export function FileColumn({
     options,
     extended,
     enabled: load && !collapsed && file.status !== 'submodule',
+  });
+  // The rounds before the latest, which this file can be compared with (design §12.2).
+  const earlierRounds = Array.from({ length: Math.max(0, (latestRound ?? 1) - 1) }, (_unused, index) => index + 1);
+  const comparing = isComparing(since, latestRound);
+  const interdiff = useInterdiff({
+    reviewId,
+    path: file.path,
+    fromSequence: since ?? 0,
+    latestSequence: latestRound ?? 0,
+    options,
+    extended,
+    enabled: comparing && load && !collapsed,
+  });
+  // What the body shows: the round's own diff, or the file's change since another round.
+  const view = comparing ? interdiff : query;
+  const column = useColumnDiscussions({
+    path: file.path,
+    oldPath: file.oldPath,
+    reviewId,
+    snapshotId,
+    discussions,
+    baseText: query.data?.base?.text ?? null,
+    headText: query.data?.head?.text ?? null,
+    enabled: !comparing,
   });
 
   const name = file.path.slice(file.path.lastIndexOf('/') + 1);
@@ -285,8 +331,9 @@ export function FileColumn({
   }
 
   const data = query.data;
-  const added = data?.diff.added ?? file.added;
-  const removed = data?.diff.removed ?? file.removed;
+  const counted = comparing ? interdiff.data : data;
+  const added = counted?.diff.added ?? file.added;
+  const removed = counted?.diff.removed ?? file.removed;
   const sides = [data?.base, data?.head];
   const flags: Array<{ text: string; title: string }> = [];
   if (file.generated) flags.push({ text: 'Generated', title: `A generated file: ${file.generated}` });
@@ -299,8 +346,9 @@ export function FileColumn({
   }
 
   const oneSided = file.status === 'added' ? 'New file' : file.status === 'deleted' ? 'Deleted file' : null;
-  const memoryKey = [snapshotId, mode, options.whitespace, options.eol, extended, wholeFile].join('|');
-  const hasText = typeof data?.base?.text === 'string' || typeof data?.head?.text === 'string';
+  const memoryKey = [snapshotId, mode, options.whitespace, options.eol, extended, wholeFile, comparing ? since : ''].join('|');
+  const shown = view.data;
+  const hasText = typeof shown?.base?.text === 'string' || typeof shown?.head?.text === 'string';
 
   const startDrag = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -336,38 +384,50 @@ export function FileColumn({
         </Detail>
       </Card>
     );
-  } else if (query.isPending) {
+  } else if (view.isPending) {
     body = <p className="px-4 py-3 text-xs text-text-muted">Loading…</p>;
-  } else if (query.isError) {
+  } else if (view.isError) {
     body = (
       <Card
         title="This file's changes could not be read"
         action={
-          <button type="button" className={CARD_BUTTON} onClick={() => void query.refetch()}>
+          <button type="button" className={CARD_BUTTON} onClick={() => void view.refetch()}>
             Try again
           </button>
         }
       >
         <p role="alert" className="text-xs text-danger-fg">
-          {query.error.message}
+          {view.error.message}
         </p>
       </Card>
     );
   } else {
     body = (
       <Loaded
-        data={query.data}
+        data={view.data}
         file={file}
         mode={mode}
         wrap={wrap}
-        selection={selection}
-        onSelect={onSelect}
+        // A pick is lines of the round, which a comparison's lines are not.
+        selection={comparing ? null : selection}
+        onSelect={comparing ? IGNORE : onSelect}
         memory={memory}
         onMemory={onMemory}
         diffRef={diffRef}
-        choices={choices}
+        choices={comparing ? choices : { ...choices, since: null }}
         memoryKey={memoryKey}
         onChoose={choose}
+        inline={
+          comparing
+            ? NO_INLINE
+            : {
+                blocks: column.blocks,
+                onToggleBlock: column.onToggleBlock,
+                onAdd: column.onAdd,
+                reveal: column.reveal,
+                onRevealed: column.onRevealed,
+              }
+        }
       />
     );
   }
@@ -406,6 +466,17 @@ export function FileColumn({
         <StatusBadge status={file.status} />
         {file.similarity !== null && <span className="review-column__stat">{file.similarity}%</span>}
         {added !== null && removed !== null && <span className="review-column__stat">{lineStats(added, removed)}</span>}
+        {file.openDiscussions > 0 && (
+          <span
+            className="review-column__stat inline-flex items-center gap-0.5"
+            title={plural(file.openDiscussions, 'open discussion', 'open discussions')}
+            role="img"
+            aria-label={plural(file.openDiscussions, 'open discussion', 'open discussions')}
+          >
+            <MessageSquare aria-hidden="true" className="h-3 w-3" />
+            {file.openDiscussions}
+          </span>
+        )}
         <Menu
           label={`Actions for ${file.path}`}
           trigger={
@@ -433,6 +504,18 @@ export function FileColumn({
             <UnfoldVertical aria-hidden="true" />
             {wholeFile ? 'Fold unchanged lines' : 'Show whole file'}
           </MenuItem>
+          {earlierRounds.length > 0 && (
+            <>
+              <MenuSeparator />
+              {earlierRounds.map((round) => (
+                <MenuItem key={round} onSelect={() => choose({ since: round })}>
+                  <History aria-hidden="true" />
+                  Compare with round {round}
+                </MenuItem>
+              ))}
+              {comparing && <MenuItem onSelect={() => choose({ since: null })}>Back to this round</MenuItem>}
+            </>
+          )}
         </Menu>
         {(oneSided || flags.length > 0) && (
           <div className="review-column__flags">
@@ -449,7 +532,29 @@ export function FileColumn({
           </div>
         )}
       </header>
-      <div className="review-column__body">{body}</div>
+      <div className="review-column__body flex flex-col">
+        {comparing ? (
+          <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle bg-accent-muted/40 px-3 py-1 text-xs text-text-primary">
+            <History aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-accent" />
+            <span className="min-w-0 truncate">Changes since round {since}</span>
+            <button
+              type="button"
+              className="ml-auto shrink-0 rounded-sm underline-offset-4 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => choose({ since: null })}
+            >
+              Back to this round
+            </button>
+          </div>
+        ) : (
+          <OutdatedBand
+            reviewId={reviewId}
+            discussions={column.outdated}
+            open={column.bandOpen}
+            onToggle={column.onToggleBand}
+          />
+        )}
+        <div className="relative min-h-0 flex-1">{body}</div>
+      </div>
       <div
         role="separator"
         aria-orientation="vertical"

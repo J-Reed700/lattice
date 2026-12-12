@@ -1,12 +1,17 @@
 //! Review's backend, end to end over a real (migrated) database, with the git
 //! ports served from memory (`support`): what a comparison resolves to, what a
 //! round holds, how a refresh moves discussions in one transaction, what a
-//! filter shows and hides, and what the repository module writes.
+//! filter shows and hides, what the repository module writes, how discussions
+//! are written and counted, what two rounds differ by, and what a watch
+//! announces.
 
 mod diffs;
+mod discussions;
 mod files;
+mod interdiff;
 mod presets;
 mod refresh;
 mod repository;
 mod reviews;
 mod support;
+mod watcher;

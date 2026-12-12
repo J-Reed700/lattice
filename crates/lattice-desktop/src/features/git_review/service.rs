@@ -6,7 +6,9 @@
 //! shares, the opened repositories, and the use cases that need nothing
 //! more: opening a repository, listing refs and commits, reading, renaming,
 //! finishing and deleting reviews. Rounds are in `snapshots`, file lists and
-//! presets in `filters`, diffs and marks in `diffs`.
+//! presets in `filters`, diffs and marks in `diffs`, discussions in
+//! `discussions`, the comparison of two rounds in `interdiff` and the watch
+//! on a repository in `watcher`.
 //!
 //! Git work is synchronous and runs on the blocking pool, as Explorer's
 //! filesystem work does; the service never holds a database unit of work
@@ -14,8 +16,10 @@
 
 use super::diff_cache::DiffCache;
 use super::errors::review_not_found;
+use super::events::{NoEvents, ReviewEvents};
 use super::repository::{self, RepositorySettings, ReviewRecord, ReviewSummary, SnapshotRecord};
 use super::session::ReviewSession;
+use super::watcher::Watches;
 use lattice_core::application::contracts::git_review::{
     CommitSummaryDto, GitRepositoryDto, GitReviewDto, GitReviewSummaryDto, HeadStateDto,
     RefSummaryDto, ReviewStateDto, SnapshotDto, StalenessDto,
@@ -30,7 +34,7 @@ use lattice_core::domain::git_review::{
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::{AppError, Result};
 use lru::LruCache;
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -77,6 +81,9 @@ pub struct GitReviewService {
     sessions: Mutex<LruCache<String, Arc<ReviewSession>>>,
     clock: Clock,
     pub(super) stats_budget: Duration,
+    events: RwLock<Arc<dyn ReviewEvents>>,
+    /// The reviews a window has open and is watching (`watcher`).
+    pub(super) watches: Watches,
 }
 
 impl GitReviewService {
@@ -95,7 +102,25 @@ impl GitReviewService {
             )),
             clock: Arc::new(|| chrono::Utc::now().timestamp_millis()),
             stats_budget: STATS_BUDGET,
+            events: RwLock::new(Arc::new(NoEvents)),
+            watches: Watches::default(),
         }
+    }
+
+    /// Announces what changes in a review through `events`.
+    pub fn with_events(self, events: Arc<dyn ReviewEvents>) -> Self {
+        self.set_events(events);
+        self
+    }
+
+    /// Sets where changes are announced, for a service built before the app
+    /// had a way to emit (the composition root builds it first).
+    pub fn set_events(&self, events: Arc<dyn ReviewEvents>) {
+        *self.events.write() = events;
+    }
+
+    pub(super) fn events(&self) -> Arc<dyn ReviewEvents> {
+        Arc::clone(&self.events.read())
     }
 
     #[cfg(test)]
@@ -287,7 +312,9 @@ impl GitReviewService {
         let summary = repository::review_summary(&self.database, id)
             .await?
             .ok_or_else(review_not_found)?;
-        let staleness = self.staleness(&summary.review, &summary.snapshot).await?;
+        let staleness = self
+            .latest_staleness(&summary.review, &summary.snapshot)
+            .await?;
         Ok(review_dto(&summary, staleness))
     }
 
@@ -333,7 +360,10 @@ impl GitReviewService {
                 threads.delete_thread(&conversation).await?;
             }
         }
-        repository::delete_review(&self.database, id).await
+        repository::delete_review(&self.database, id).await?;
+        // Nothing is left to watch, whichever windows still have it open.
+        self.end_watch(id);
+        Ok(())
     }
 }
 

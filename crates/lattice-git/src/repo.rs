@@ -12,7 +12,9 @@ use crate::error::{
     unsupported_object_format, worktree_elsewhere,
 };
 use crate::ids::{self, blob_id, commit_id, object_id};
-use crate::{attributes, blame, blobs, changes, fingerprint, lookup, refs, remotes, resolve, view};
+use crate::{
+    attributes, blame, blobs, changes, fingerprint, ignored, lookup, refs, remotes, resolve, view,
+};
 use gix::sec::Permission;
 use lattice_core::application::ports::git_repository::{
     BlameSpan, BlobSource, ChangeOptions, ChangeSet, CommitDetail, CommitRange, CommitSummary,
@@ -38,6 +40,9 @@ const PROGRAM_SECTIONS: [&str; 2] = ["filter", "diff"];
 pub(crate) struct GixRepository {
     /// The canonical worktree root.
     pub(crate) root: PathBuf,
+    /// The canonical git directory and common directory, as gix resolved them.
+    git_dir: PathBuf,
+    common_dir: PathBuf,
     repo: gix::ThreadSafeRepository,
     object_format: ObjectFormat,
 }
@@ -85,8 +90,16 @@ impl GixRepository {
             return Err(unsupported_object_format(&hash.to_string()));
         };
         lock_down(&mut repo)?;
+        let canonical = |dir: &Path| {
+            std::fs::canonicalize(dir)
+                .map_err(|err| read_failed("the repository's git directory", err))
+        };
+        let git_dir = canonical(repo.git_dir())?;
+        let common_dir = canonical(repo.common_dir())?;
         Ok(Self {
             root,
+            git_dir,
+            common_dir,
             repo: repo.into_sync(),
             object_format,
         })
@@ -195,6 +208,14 @@ impl GitRepositoryPort for GixRepository {
         &self.root
     }
 
+    fn git_dir(&self) -> &Path {
+        &self.git_dir
+    }
+
+    fn common_dir(&self) -> &Path {
+        &self.common_dir
+    }
+
     fn object_format(&self) -> ObjectFormat {
         self.object_format
     }
@@ -280,6 +301,10 @@ impl GitRepositoryPort for GixRepository {
 
     fn attributes_for(&self, paths: &[RepoPath]) -> Vec<Result<PathAttributes>> {
         attributes::of_all(self, paths)
+    }
+
+    fn ignored(&self, paths: &[RepoPath]) -> Result<Vec<bool>> {
+        ignored::of(self, paths)
     }
 
     fn blame(&self, at: &CommitId, path: &RepoPath, lines: LineSpan) -> Result<Vec<BlameSpan>> {

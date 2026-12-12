@@ -1,4 +1,5 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+
 
 import {
   getChunks,
@@ -12,6 +13,7 @@ import {
 import { openSearchPanel } from '@codemirror/search';
 import { Compartment, EditorState, StateEffect, StateField, Text, type Extension } from '@codemirror/state';
 import { EditorView, highlightActiveLine, ViewPlugin, type ViewUpdate } from '@codemirror/view';
+import { createPortal } from 'react-dom';
 
 import type * as Wire from '@/lib/bindings';
 import { findPanel } from '@/lib/code/findPanel';
@@ -21,15 +23,21 @@ import { fillLanguageSlot, languageSlot } from '@/lib/code/languageSlot';
 import { lineSelection, selectedLines, setLineSelection, type LineRange } from '@/lib/code/lineSelection';
 import { viewerTheme } from '@/lib/code/viewerTheme';
 
+import './discussions.css';
 import {
+  changeNear,
   pickedToSelection,
+  placeBlocks,
   sameRange,
   selectedRange,
+  type BlockAt,
   type LineCounts,
   type Picked,
+  type PlacedBlock,
   type Side,
 } from '../model/anchors';
 import { makeOverride, withFinalNewline } from '../model/changesToCm';
+import { blockPosition, BlockHost, inlineBlocks, setInlineBlocks, unfoldAround } from '../model/inlineBlocks';
 
 import type { DiffMode, LineSelection } from '../stores/reviewViewStore';
 
@@ -41,6 +49,17 @@ export interface DiffViewHandle {
   scrollPage: (direction: 1 | -1) => void;
   /** Opens the find bar over the column's code. */
   openSearch: () => void;
+  /**
+   * The change the reader is at, as lines to comment on: the one the cursor is in (where `j` and `k` left it),
+   * else the next after it. `null` when the diff has no change.
+   */
+  currentChange: () => LineSelection | null;
+}
+
+/** A block between the lines (design §12.4): a discussion's thread, or the composer, drawn under its last line. */
+export interface InlineBlock extends BlockAt {
+  /** Drawn into the block's place in the editor, as React content: it keeps its state and its context. */
+  content: ReactNode;
 }
 
 /**
@@ -76,11 +95,22 @@ export interface DiffViewProps {
   memoryKey: string;
   memory?: DiffViewMemory | null;
   onMemory?: (memory: DiffViewMemory) => void;
+  /** Blocks to draw between the lines, and a marker on each one's lines in the gutter. */
+  blocks?: readonly InlineBlock[];
+  /** A gutter marker was pressed: these blocks fold or unfold. */
+  onToggleBlock?: (keys: readonly string[]) => void;
+  /** The "+" beside a line was pressed: the lines to comment on, which are the pick if the line is in it. */
+  onAdd?: (target: LineSelection) => void;
+  /** A block to scroll to, once it is drawn. */
+  reveal?: string | null;
+  onRevealed?: (key: string) => void;
   ref?: Ref<DiffViewHandle>;
 }
 
 const SELECTED = 'cm-review-selected';
 const COLLAPSE = { margin: 3, minSize: 4 };
+const NO_BLOCKS: readonly InlineBlock[] = [];
+const NO_CONTAINERS: ReadonlyMap<string, HTMLElement> = new Map();
 /** A page is the column's height less this, so the last few lines stay in view. */
 const PAGE_OVERLAP_PX = 48;
 
@@ -200,6 +230,13 @@ interface Built {
   unified: boolean;
   /** The positions of unchanged runs the reader opened, in each editor. */
   expanded: Array<Set<number>>;
+  /** The version an added or deleted file shows; `null` when both are shown. */
+  sided: Side | null;
+  /** Every run of unchanged lines is open, so there is none to open for a block. */
+  wholeFile: boolean;
+  host: BlockHost;
+  /** What each editor was last given, so a block whose content alone changed does not touch the editor. */
+  signatures: Map<EditorView, string>;
   /** The last place the primary editor was scrolled to, kept because its element may be gone by teardown. */
   scrollTop: () => number;
   /** Scrolls the primary editor, and counts it as the last place at once: its scroll event comes a frame later. */
@@ -219,6 +256,8 @@ interface BuildInput {
   wholeFile: boolean;
   pick: (side: Side, range: LineRange | null) => void;
   pickRemoved: (range: LineRange | null) => void;
+  /** Where the blocks between the lines are drawn, and what the reader does in their gutter. */
+  blockHost: BlockHost;
   /** Whether the editors are still wanted, for a grammar that arrives late. */
   wanted: () => boolean;
 }
@@ -243,6 +282,8 @@ function build(input: BuildInput): Built {
     const opened = new Set<number>();
     expanded.push(opened);
     return [
+      // First, so its gutter is the one nearest the edge.
+      inlineBlocks(side, input.blockHost),
       viewerTheme,
       codeHighlighting,
       languageSlot(codeLanguage),
@@ -280,6 +321,10 @@ function build(input: BuildInput): Built {
       primary,
       unified,
       expanded,
+      sided: base !== null && head !== null ? null : head === null ? 'base' : 'head',
+      wholeFile,
+      host: input.blockHost,
+      signatures: new Map(),
       scrollTop: () => top,
       scrollTo: (px) => {
         top = px;
@@ -288,6 +333,7 @@ function build(input: BuildInput): Built {
       destroy: () => {
         tracking.abort();
         stop();
+        input.blockHost.destroy();
       },
     };
   };
@@ -368,6 +414,58 @@ function paintSelection(built: Built, path: string, selection: LineSelection | n
   }
 }
 
+/** What an editor is given of its blocks, as a line of text: two lists with the same one need no new dispatch. */
+const signatureOf = (blocks: readonly PlacedBlock[]): string =>
+  blocks
+    .map((block) =>
+      [
+        block.key,
+        block.line,
+        block.above,
+        block.ghost,
+        block.marks.join(','),
+        block.note ? `${block.note.tone}/${block.note.count}/${block.note.folded}/${block.note.label}` : '',
+      ].join(':'),
+    )
+    .join('|');
+
+/**
+ * Gives the editors the blocks that go in each (design §12.4), and opens the folded runs of unchanged lines
+ * that hold any of their lines. An editor whose blocks are the same as last time is left alone.
+ */
+function applyBlocks(built: Built, blocks: readonly InlineBlock[], diff: Wire.TextDiffDto, mode: DiffMode): void {
+  const placed = placeBlocks(blocks, { diff, mode, sided: built.sided });
+  let changed = false;
+  for (const { view, side } of built.editors) {
+    const own = placed[side];
+    const signature = signatureOf(own);
+    if (built.signatures.get(view) === signature) continue;
+    built.signatures.set(view, signature);
+    view.dispatch({ effects: setInlineBlocks.of(own) });
+    changed = true;
+  }
+  if (!changed || built.wholeFile) return;
+  unfoldAround(
+    built.editors.map(({ view, side }) => ({
+      view,
+      lines: placed[side].filter((block) => !block.ghost).flatMap((block) => [block.line, ...block.marks.slice(0, 1)]),
+    })),
+    COLLAPSE.margin,
+    COLLAPSE.minSize,
+  );
+}
+
+/** Scrolls the editor that has the block to it; `false` while no editor has. */
+function revealBlock(built: Built, key: string): boolean {
+  for (const { view } of built.editors) {
+    const at = blockPosition(view.state, key);
+    if (at === null) continue;
+    view.dispatch({ effects: EditorView.scrollIntoView(at, { y: 'center' }) });
+    return true;
+  }
+  return false;
+}
+
 /**
  * One file's change, in CodeMirror (design §12.3): the merge view, unified or
  * split, drawing the backend's diff; or the one version of an added or
@@ -378,6 +476,11 @@ function paintSelection(built: Built, path: string, selection: LineSelection | n
  * column that scrolls out of the strip and back keeps its place through
  * `memory`. Wrap goes in through a compartment, and the pick is the owner's: an
  * editor reports it, and shows what the owner gives back.
+ *
+ * `blocks` are drawn between the lines, under the last line they are about:
+ * the editor makes an element for each as it scrolls into view, and the
+ * content is drawn into it through a portal, so it is ordinary React, with
+ * the state and the context of the page.
  */
 export function DiffView({
   path,
@@ -394,10 +497,17 @@ export function DiffView({
   memoryKey,
   memory,
   onMemory,
+  blocks = NO_BLOCKS,
+  onToggleBlock,
+  onAdd,
+  reveal = null,
+  onRevealed,
   ref,
 }: DiffViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const builtRef = useRef<Built | null>(null);
+  // Where each block's content is drawn: the elements the editors made, by the block's key.
+  const [containers, setContainers] = useState<ReadonlyMap<string, HTMLElement>>(NO_CONTAINERS);
   // A merge view draws a last line without a line break as a changed line, not as the one before it that
   // gains a terminator; the backend counts the two alike, and so do the lines on screen.
   const shown = useMemo(
@@ -405,9 +515,9 @@ export function DiffView({
     [base, head],
   );
   // What the editors' handlers and teardown read, kept current without rebuilding them.
-  const latest = useRef({ onSelect, counts, selection, wrap, memoryKey, memory, onMemory });
+  const latest = useRef({ onSelect, counts, selection, wrap, memoryKey, memory, onMemory, blocks, onToggleBlock, onAdd, onRevealed });
   useLayoutEffect(() => {
-    latest.current = { onSelect, counts, selection, wrap, memoryKey, memory, onMemory };
+    latest.current = { onSelect, counts, selection, wrap, memoryKey, memory, onMemory, blocks, onToggleBlock, onAdd, onRevealed };
   });
 
   useLayoutEffect(() => {
@@ -417,6 +527,21 @@ export function DiffView({
     const choose = (picked: Picked | null) =>
       latest.current.onSelect(picked && pickedToSelection(path, picked, latest.current.counts));
     const sided = shown.base === null || shown.head === null;
+    const blockHost = new BlockHost({
+      onContainers: setContainers,
+      onToggle: (keys) => latest.current.onToggleBlock?.(keys),
+      onAdd: (side, line) => {
+        const { counts: lines, selection: picked, onAdd: add } = latest.current;
+        if (!add || line < 1 || line > lines[side]) return;
+        // A "+" on a line inside the pick comments on the whole pick.
+        const range = selectedRange(picked, path, side);
+        add(
+          range && line >= range.startLine && line <= range.endLine
+            ? { path, side, startLine: range.startLine, lineCount: range.endLine - range.startLine + 1 }
+            : { path, side, startLine: line, lineCount: 1 },
+        );
+      },
+    });
     const built = build({
       host,
       path,
@@ -432,6 +557,7 @@ export function DiffView({
         else choose(mode === 'unified' && !sided ? { kind: 'unified', head: range, removed: null } : { kind: 'editor', side, range });
       },
       pickRemoved: (range) => choose(range ? { kind: 'unified', head: null, removed: range } : null),
+      blockHost,
       wanted: () => wanted,
     });
     builtRef.current = built;
@@ -445,14 +571,26 @@ export function DiffView({
       built.scrollTo(kept.scrollTop);
     }
     paintSelection(built, path, latest.current.selection);
+    applyBlocks(built, latest.current.blocks, diff, mode);
 
     return () => {
       wanted = false;
       latest.current.onMemory?.({ key, scrollTop: built.scrollTop(), expanded: built.expanded.map((opened) => [...opened]) });
       built.destroy();
       builtRef.current = null;
+      setContainers(NO_CONTAINERS);
     };
   }, [path, language, mode, shown.base, shown.head, diff, wholeFile]);
+
+  // Before the frame is drawn, as the editors' own build is: a block the render adds or moves is placed in the
+  // frame its content is drawn in, not the one after.
+  useLayoutEffect(() => {
+    if (builtRef.current) applyBlocks(builtRef.current, blocks, diff, mode);
+  }, [blocks, diff, mode]);
+
+  useEffect(() => {
+    if (reveal !== null && builtRef.current && revealBlock(builtRef.current, reveal)) latest.current.onRevealed?.(reveal);
+  }, [reveal, blocks]);
 
   useEffect(() => {
     for (const { view } of builtRef.current?.editors ?? []) view.dispatch({ effects: wrapSlot.reconfigure(wrapping(wrap)) });
@@ -475,7 +613,23 @@ export function DiffView({
       const view = builtRef.current?.primary;
       if (view) openSearchPanel(view);
     },
+    currentChange: () => {
+      const built = builtRef.current;
+      if (!built) return null;
+      const { primary, sided } = built;
+      const line = primary.state.doc.lineAt(primary.state.selection.main.head).number;
+      const change = changeNear(diff, line, sided ?? 'head');
+      return change && { path, ...change };
+    },
   }));
 
-  return <div ref={hostRef} className={`review-diff review-diff--${mode} h-full min-h-0`} />;
+  return (
+    <>
+      <div ref={hostRef} className={`review-diff review-diff--${mode} h-full min-h-0`} />
+      {blocks.map((block) => {
+        const container = containers.get(block.key);
+        return container ? createPortal(block.content, container, block.key) : null;
+      })}
+    </>
+  );
 }

@@ -1,5 +1,5 @@
 //! What Review keeps in `lattice.db`: reviews and their rounds (snapshots) with
-//! the files each showed, the discussions a refresh moves, "viewed" marks,
+//! the files each showed, discussions and their comments, "viewed" marks,
 //! saved filters and per-repository settings.
 //!
 //! The only code in the feature that runs SQL. Every operation that changes
@@ -10,23 +10,28 @@
 //! them, never a `sqlx` row. The JSON columns are written through private
 //! serde records (`records`), because the domain has no serde.
 
-mod discussions;
+pub mod discussions;
 mod presets;
 mod records;
 mod reviews;
+mod rounds;
 mod settings;
 
+pub use discussions::{
+    comment_gone, discussion_gone, edit, find_discussion, insert_discussion, list_discussions,
+    review_discussions, AnchorUpdate, DiscussionCount, FileScope, Select, StoredDiscussion,
+};
 #[cfg(test)]
 pub use discussions::{insert_test_discussion, TestDiscussion};
-pub use discussions::{review_discussions, AnchorUpdate, DiscussionCount, StoredDiscussion};
 pub use presets::{delete_preset, list_presets, reorder_presets, save_preset, Preset};
 pub use reviews::{
     append_snapshot, create_review, delete_review, list_reviews, rename_review,
     review_conversations, review_record, review_summary, review_with_latest, set_review_state,
-    set_viewed, snapshot_context, snapshot_file, snapshot_files, snapshot_listing,
-    update_fingerprint, update_stats, FileStats, ReviewRecord, ReviewSummary, SnapshotAppend,
-    SnapshotListing, SnapshotRecord,
+    set_viewed, snapshot_context, snapshot_file, snapshot_file_on, snapshot_files,
+    snapshot_listing, update_fingerprint, update_stats, FileStats, ReviewRecord, ReviewSummary,
+    SnapshotAppend, SnapshotListing, SnapshotRecord,
 };
+pub use rounds::round_head;
 pub use settings::{read_settings, save_settings, RepositorySettings};
 
 use lattice_core::shared::{AppError, Result};

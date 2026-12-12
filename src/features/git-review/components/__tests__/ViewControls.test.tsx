@@ -1,8 +1,9 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { polyfillRadixSelect } from '@/features/settings/components/radixSelectTestUtils';
 
 import '@/tests/interactionDom';
 
@@ -73,6 +74,25 @@ describe('how the columns read', () => {
     act(() => state().setDefaultWidth({ kind: 'fit', across: 2 }));
     expect(screen.getByRole('combobox', { name: 'Column width' })).toHaveTextContent('Fit 2 columns');
     expect(screen.queryByRole('spinbutton', { name: 'Column width in pixels' })).not.toBeInTheDocument();
+  });
+
+  it('offers Discussions first among the orders, and orders by it when it is picked', async () => {
+    polyfillRadixSelect();
+    renderControls();
+    const trigger = screen.getByRole('combobox', { name: 'Column order' });
+    act(() => trigger.focus());
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual([
+      'Tree order',
+      'Largest first',
+      'Discussions first',
+      'Unviewed first',
+    ]);
+    const option = screen.getByRole('option', { name: 'Discussions first' });
+    act(() => option.focus());
+    fireEvent.keyDown(option, { key: 'Enter' });
+    expect(state().columnOrder).toBe('discussions');
+    expect(screen.getByRole('combobox', { name: 'Column order' })).toHaveTextContent('Discussions first');
   });
 
   it('follows the store when something else changes it', () => {

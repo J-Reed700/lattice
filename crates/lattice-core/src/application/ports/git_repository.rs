@@ -26,6 +26,14 @@ pub trait GitOpenerPort: Send + Sync {
 pub trait GitRepositoryPort: Send + Sync + std::fmt::Debug {
     /// The canonical worktree root.
     fn root(&self) -> &Path;
+    /// The canonical git directory (it holds `HEAD`, the index and the refs),
+    /// as git resolved it when the repository was opened: for a linked
+    /// worktree or a submodule, the directory its `.git` file points to.
+    fn git_dir(&self) -> &Path;
+    /// The canonical directory the refs live in: the main repository's git
+    /// directory for a linked worktree, and the git directory itself for any
+    /// other repository.
+    fn common_dir(&self) -> &Path;
     fn object_format(&self) -> ObjectFormat;
     fn head(&self) -> Result<HeadState>;
     /// `refs/remotes/origin/HEAD`'s target (the remote-tracking branch, else
@@ -77,6 +85,16 @@ pub trait GitRepositoryPort: Send + Sync + std::fmt::Debug {
     fn attributes_for(&self, paths: &[RepoPath]) -> Vec<Result<PathAttributes>> {
         paths.iter().map(|path| self.attributes(path)).collect()
     }
+    /// For each of `paths`, in order: whether the repository's ignore rules
+    /// leave it out (`.gitignore` files at every level, `.git/info/exclude` and
+    /// `core.excludesFile`, read as git reads them). A path inside an ignored
+    /// folder is ignored. A path git tracks (it has an entry in the index) is
+    /// never ignored, whatever pattern matches it, and neither is a folder
+    /// that holds tracked files. A path that isn't there is judged by its name
+    /// alone, as a file; one that leads out of the worktree through a symlink
+    /// is not judged and counts as not ignored. Cheap next to a status walk,
+    /// and reads no file's contents.
+    fn ignored(&self, paths: &[RepoPath]) -> Result<Vec<bool>>;
     /// Who last changed each of `lines` of `path` as of `at`. A span longer
     /// than 2,000 lines is clipped to its first 2,000: the spans returned say
     /// how far it got.

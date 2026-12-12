@@ -1,33 +1,71 @@
-import { render, screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type * as Wire from '@/lib/bindings';
+import { renderWithApi } from '@/tests/renderWithApi';
 
+import { anchorFixture, discussionFixture } from '../../__tests__/discussionFixtures';
 import { fileFixture, ROOT } from '../../__tests__/fixtures';
 import { lineStats } from '../../model/format';
+import { useDiscussionViewStore } from '../../stores/discussionViewStore';
 import { explorerLink, FileColumn, type FileColumnProps } from '../FileColumn';
 
 const state = vi.hoisted(() => ({
   query: {} as Record<string, unknown>,
   calls: [] as Array<Record<string, unknown>>,
+  /** What the interdiff reads answer, and what they were asked for. */
+  interdiff: {} as Record<string, unknown>,
+  interdiffCalls: [] as Array<Record<string, unknown>>,
   navigate: vi.fn(),
   refetch: vi.fn(),
 }));
 
-vi.mock('../../api/queries', () => ({
+vi.mock('../../api/queries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/queries')>()),
   useFileDiff: (args: Record<string, unknown>) => {
     state.calls.push(args);
     return state.query;
   },
 }));
 
+// The interdiff is read through the backend; everything else of the discussions' hooks is real.
+vi.mock('../../api/discussions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/discussions')>()),
+  useInterdiff: (args: Record<string, unknown>) => {
+    state.interdiffCalls.push(args);
+    return state.interdiff;
+  },
+}));
+
 // What the diff view shows is its own tests'; here it is enough to see what it was given.
 vi.mock('../DiffView', () => ({
-  DiffView: (props: { path: string; wholeFile: boolean; mode: string; base: string | null; head: string | null }) => (
-    <div data-testid="diff" data-path={props.path} data-whole={String(props.wholeFile)} data-mode={props.mode} data-base={props.base ?? ''} data-head={props.head ?? ''} />
+  DiffView: (props: {
+    path: string;
+    wholeFile: boolean;
+    mode: string;
+    base: string | null;
+    head: string | null;
+    selection: unknown;
+    blocks?: Array<{ key: string; content?: unknown }>;
+  }) => (
+    <div
+      data-testid="diff"
+      data-path={props.path}
+      data-whole={String(props.wholeFile)}
+      data-mode={props.mode}
+      data-base={props.base ?? ''}
+      data-head={props.head ?? ''}
+      data-blocks={(props.blocks ?? []).map((block) => block.key).join(',')}
+      data-composer={String((props.blocks?.find((block) => block.key === 'composer')?.content as { key?: string } | undefined)?.key ?? '')}
+      data-picked={props.selection === null ? 'no' : 'yes'}
+    />
   ),
+}));
+
+vi.mock('@/components/TiptapEditor', () => ({
+  TiptapViewer: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 
 vi.mock('react-router', async (importOriginal) => ({
@@ -89,7 +127,7 @@ function column(over: Partial<FileColumnProps> = {}) {
     ...over,
   };
   const user = userEvent.setup();
-  const rendered = render(
+  const rendered = renderWithApi(
     <TooltipProvider>
       <FileColumn {...props} />
     </TooltipProvider>,
@@ -97,10 +135,15 @@ function column(over: Partial<FileColumnProps> = {}) {
   return { props, user, ...rendered };
 }
 
+const initialDiscussions = useDiscussionViewStore.getInitialState();
+
 beforeEach(() => {
   state.calls.length = 0;
+  state.interdiffCalls.length = 0;
   state.navigate.mockClear();
   state.refetch.mockClear();
+  state.interdiff = { data: undefined, isPending: true, isError: false, error: null, refetch: state.refetch };
+  useDiscussionViewStore.setState(initialDiscussions, true);
   loaded();
 });
 
@@ -319,11 +362,11 @@ describe('what the reader chose in a FileColumn', () => {
     const onChoices = vi.fn();
     const { user, unmount } = column({ onChoices });
     await user.click(screen.getByRole('button', { name: 'Load anyway' }));
-    expect(onChoices).toHaveBeenLastCalledWith({ extended: true, wholeFile: false, pointer: false });
+    expect(onChoices).toHaveBeenLastCalledWith({ extended: true, wholeFile: false, pointer: false, since: null });
     unmount();
 
     state.calls.length = 0;
-    column({ choices: { extended: true, wholeFile: false, pointer: false } });
+    column({ choices: { extended: true, wholeFile: false, pointer: false, since: null } });
     expect(state.calls.at(-1)).toMatchObject({ extended: true });
     expect(screen.queryByRole('button', { name: 'Load anyway' })).toBeNull();
   });
@@ -345,7 +388,7 @@ describe('what the reader chose in a FileColumn', () => {
 
   it('includes showing the whole file and an LFS file’s pointer text', async () => {
     loaded({ base: side({ lfs: true }), head: side({ lfs: true }) });
-    column({ choices: { extended: false, wholeFile: true, pointer: true } });
+    column({ choices: { extended: false, wholeFile: true, pointer: true, since: null } });
     expect(screen.getByTestId('diff')).toHaveAttribute('data-whole', 'true');
   });
 });
@@ -391,5 +434,207 @@ describe('FileColumn’s edge', () => {
     expect(props.onResize).toHaveBeenLastCalledWith(840, true);
     await user.keyboard('{ArrowLeft}');
     expect(props.onResize).toHaveBeenLastCalledWith(680, true);
+  });
+});
+
+describe('FileColumn’s discussions', () => {
+  const blocks = () => screen.getByTestId('diff').getAttribute('data-blocks');
+  const resolved = discussionFixture({ id: 'done', state: 'resolved', anchor: anchorFixture({ startLine: 9, lineCount: 1 }) });
+
+  it('hands the diff a block for each discussion that is still on its lines', () => {
+    column({ discussions: [discussionFixture({ id: 'd1' }), discussionFixture({ id: 'd2', anchorStatus: 'moved' })] });
+    expect(blocks()).toBe('d1,d2');
+  });
+
+  it('leaves the outdated ones to a band at the top of the column, folded', async () => {
+    const old = discussionFixture({ id: 'old', anchorStatus: 'outdated', quoted: ['the old line'] });
+    const { user } = column({ discussions: [discussionFixture({ id: 'd1' }), old] });
+    expect(blocks()).toBe('d1');
+    const toggle = screen.getByRole('button', { name: 'Outdated (1)' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(toggle);
+    expect(screen.getByRole('button', { name: 'Outdated (1)' })).toHaveAttribute('aria-expanded', 'true');
+    expect(await screen.findByLabelText('The lines it was written on')).toHaveTextContent('the old line');
+    expect(useDiscussionViewStore.getState().bands).toEqual({ 'src/a.rs': true });
+  });
+
+  it('has no band without outdated discussions', () => {
+    column({ discussions: [discussionFixture()] });
+    expect(screen.queryByRole('region', { name: 'Outdated discussions' })).toBeNull();
+  });
+
+  it('keeps the resolved ones, folded, until Hide resolved takes them away', () => {
+    const { unmount } = column({ discussions: [resolved] });
+    expect(blocks()).toBe('done');
+    unmount();
+    useDiscussionViewStore.setState({ hideResolved: true });
+    column({ discussions: [resolved] });
+    expect(blocks()).toBe('');
+  });
+
+  it('adds the composer where one is open on this file, and not for another file’s', () => {
+    useDiscussionViewStore.setState({ composer: { path: 'src/other.rs', side: 'head', startLine: 3, lineCount: 1 } });
+    const { unmount } = column();
+    expect(blocks()).toBe('');
+    unmount();
+    useDiscussionViewStore.setState({ composer: { path: 'src/a.rs', side: 'head', startLine: 3, lineCount: 1 } });
+    column({ discussions: [discussionFixture({ id: 'd1' })] });
+    expect(blocks()).toBe('d1,composer');
+  });
+
+  it('gives the composer of other lines a new start, so what was begun for the last ones is not carried to them', () => {
+    const lines = (startLine: number) => ({ path: 'src/a.rs', side: 'head' as const, startLine, lineCount: 1 });
+    useDiscussionViewStore.setState({ composer: lines(3) });
+    column();
+    const first = screen.getByTestId('diff').getAttribute('data-composer');
+    expect(first).not.toBe('');
+    act(() => useDiscussionViewStore.setState({ composer: lines(9) }));
+    const second = screen.getByTestId('diff').getAttribute('data-composer');
+    expect(second).not.toBe('');
+    expect(second).not.toBe(first);
+  });
+
+  it('counts the open discussions in the header', () => {
+    column({ file: fileFixture('src/a.rs', { openDiscussions: 3 }) });
+    expect(screen.getByRole('img', { name: '3 open discussions' })).toHaveTextContent('3');
+  });
+
+  it('has no count for a file with no open discussion', () => {
+    column();
+    expect(screen.queryByRole('img', { name: /open discussion/ })).toBeNull();
+  });
+});
+
+describe('FileColumn comparing with another round', () => {
+  const choose = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+    await user.click(screen.getByRole('button', { name: 'Actions for src/a.rs' }));
+    await user.click(await screen.findByRole('menuitem', { name }));
+  };
+  const since = (text: string) => ({
+    data: {
+      path: 'src/a.rs',
+      base: side({ text }),
+      head: side({ text: 'now\n' }),
+      diff: { changes: [{ old: { start: 1, count: 1 }, new: { start: 1, count: 1 }, inline: [] }], added: 7, removed: 5, whitespaceOnly: false },
+    },
+    isPending: false,
+    isError: false,
+    error: null,
+    refetch: state.refetch,
+  });
+
+  it('offers each earlier round, and none for a review with one round or with a head that is no commit', async () => {
+    const { user } = column({ latestRound: 3 });
+    await user.click(screen.getByRole('button', { name: 'Actions for src/a.rs' }));
+    expect(await screen.findByRole('menuitem', { name: 'Compare with round 1' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Compare with round 2' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Compare with round 3' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Back to this round' })).toBeNull();
+  });
+
+  it('offers nothing when there is no earlier round to compare with', async () => {
+    const { user, unmount } = column();
+    await user.click(screen.getByRole('button', { name: 'Actions for src/a.rs' }));
+    await screen.findByRole('menuitem', { name: 'Copy path' });
+    expect(screen.queryByRole('menuitem', { name: /Compare with round/ })).toBeNull();
+    unmount();
+    const one = column({ latestRound: 1 });
+    await one.user.click(screen.getByRole('button', { name: 'Actions for src/a.rs' }));
+    await screen.findByRole('menuitem', { name: 'Copy path' });
+    expect(screen.queryByRole('menuitem', { name: /Compare with round/ })).toBeNull();
+  });
+
+  it('reads the file’s change since that round, and draws it in place of the round’s own diff, labelled', async () => {
+    state.interdiff = since('before\n');
+    const onChoices = vi.fn();
+    const { user } = column({ latestRound: 3, onChoices });
+    expect(state.interdiffCalls.at(-1)).toMatchObject({ enabled: false });
+    await choose(user, 'Compare with round 2');
+    expect(onChoices).toHaveBeenLastCalledWith({ extended: false, wholeFile: false, pointer: false, since: 2 });
+    expect(state.interdiffCalls.at(-1)).toEqual({
+      reviewId: 'r1',
+      path: 'src/a.rs',
+      fromSequence: 2,
+      latestSequence: 3,
+      options: { whitespace: 'ignoreTrailing', eol: 'normalize' },
+      extended: false,
+      enabled: true,
+    });
+    expect(screen.getByText('Changes since round 2')).toBeInTheDocument();
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-base', 'before\n');
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-head', 'now\n');
+    // The header counts what the diff on screen changed.
+    expect(screen.getByText(lineStats(7, 5))).toBeInTheDocument();
+  });
+
+  it('reads it with the whitespace setting of the column, and past the size limit once the reader said to', async () => {
+    const large = since('before\n');
+    state.interdiff = { ...large, data: { ...large.data, head: side({ text: null, tooLarge: true, size: 3_000_000 }) } };
+    const options = { whitespace: 'ignoreAll', eol: 'exact' } as const;
+    const { user } = column({ latestRound: 3, options, choices: { extended: false, wholeFile: false, pointer: false, since: 1 } });
+    expect(state.interdiffCalls.at(-1)).toMatchObject({ options, extended: false, enabled: true });
+    await user.click(screen.getByRole('button', { name: 'Load anyway' }));
+    expect(state.interdiffCalls.at(-1)).toMatchObject({ options, extended: true });
+  });
+
+  it('draws no discussions and no pick over a comparison, whose lines are not the round’s', async () => {
+    state.interdiff = since('before\n');
+    const { user } = column({
+      latestRound: 3,
+      discussions: [discussionFixture({ id: 'd1' })],
+      selection: { path: 'src/a.rs', side: 'head', startLine: 1, lineCount: 1 },
+    });
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-blocks', 'd1');
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-picked', 'yes');
+    await choose(user, 'Compare with round 1');
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-blocks', '');
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-picked', 'no');
+  });
+
+  it('goes back to the round’s own diff, from the label or from the menu', async () => {
+    state.interdiff = since('before\n');
+    const { user } = column({ latestRound: 3 });
+    await choose(user, 'Compare with round 1');
+    await user.click(screen.getByRole('button', { name: 'Back to this round' }));
+    expect(screen.queryByText('Changes since round 1')).toBeNull();
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-base', 'one\ntwo\n');
+
+    await choose(user, 'Compare with round 2');
+    await choose(user, 'Back to this round');
+    expect(screen.queryByText('Changes since round 2')).toBeNull();
+    expect(state.interdiffCalls.at(-1)).toMatchObject({ enabled: false });
+  });
+
+  it('says so when the file has not changed since that round', async () => {
+    state.interdiff = {
+      ...since('now\n'),
+      data: { ...since('now\n').data, diff: { changes: [], added: 0, removed: 0, whitespaceOnly: false }, base: side({ text: 'now\n' }), head: side({ text: 'now\n' }) },
+    };
+    const { user } = column({ latestRound: 2 });
+    await choose(user, 'Compare with round 1');
+    expect(screen.getByText('This file has not changed since round 1.')).toBeInTheDocument();
+  });
+
+  it('says so when the comparison cannot be read, and reads it again on request', async () => {
+    state.interdiff = { data: undefined, isPending: false, isError: true, error: new Error('Round 1 is gone.'), refetch: state.refetch };
+    const { user } = column({ latestRound: 2 });
+    await choose(user, 'Compare with round 1');
+    expect(screen.getByRole('alert')).toHaveTextContent('Round 1 is gone.');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(state.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts in the comparison a column mounted again was in', () => {
+    state.interdiff = since('before\n');
+    column({ latestRound: 3, choices: { extended: false, wholeFile: false, pointer: false, since: 1 } });
+    expect(screen.getByText('Changes since round 1')).toBeInTheDocument();
+    expect(state.interdiffCalls.at(-1)).toMatchObject({ fromSequence: 1, enabled: true });
+  });
+
+  it('forgets a comparison with a round that is no earlier than the latest', () => {
+    state.interdiff = since('before\n');
+    column({ latestRound: 2, choices: { extended: false, wholeFile: false, pointer: false, since: 2 } });
+    expect(screen.queryByText(/Changes since round/)).toBeNull();
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-base', 'one\ntwo\n');
   });
 });

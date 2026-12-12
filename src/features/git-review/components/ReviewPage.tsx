@@ -12,6 +12,8 @@ import { FileRail } from './FileRail';
 import { ReviewStart } from './ReviewStart';
 import { ReviewToolbar } from './ReviewToolbar';
 import { ReviewUnavailable } from './ReviewUnavailable';
+import { StaleBanner } from './StaleBanner';
+import { useReviewEvents } from '../api/events';
 import { useRefreshReview, useReview, useReviewFiles, useStatsRefresh } from '../api/queries';
 import { useRepositoryFilter } from '../hooks/useRepositoryFilter';
 import { useReviewKeys } from '../hooks/useReviewKeys';
@@ -74,6 +76,8 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const toggleWrap = useReviewViewStore((state) => state.toggleWrap);
   const { mutate: refreshReview, isPending: refreshing } = refresh;
   useStatsRefresh(reviewId, snapshotId, review.data?.statsComplete);
+  // The repository moving on, and discussions written elsewhere, arrive as events while the review is open.
+  useReviewEvents(reviewId);
 
   // A read that fails behind data already shown leaves the page as it is, and says so.
   const reviewRefetchError = review.isRefetchError ? review.error : null;
@@ -101,6 +105,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     [refreshReview, reviewId],
   );
 
+  const stale = review.data?.staleness.stale === true;
   const handlers = useMemo<ReviewActionHandlers>(
     () => ({
       cycleToolbar,
@@ -111,12 +116,12 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
         useReviewViewStore.setState({ toolbar: 'full' });
         setFilterRequest({ kind: 'pathText' });
       },
-      // The backend makes a new round only when something has changed, so asking is always safe.
+      // The key refreshes when the review says it is stale (design §12.8); the toolbar's button can be pressed any time.
       refresh: () => {
-        if (!refreshing) refreshNow();
+        if (stale && !refreshing) refreshNow();
       },
     }),
-    [cycleToolbar, refreshNow, refreshing, toggleDiffMode, toggleWrap],
+    [cycleToolbar, refreshNow, refreshing, stale, toggleDiffMode, toggleWrap],
   );
   const applyPreset = useCallback(
     (preset: Wire.PresetDto) => {
@@ -176,10 +181,17 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
         onRefresh={refreshNow}
         onDeleted={() => navigate(REVIEW_START_PATH)}
       />
+      <StaleBanner review={review.data} onRefresh={refreshNow} refreshing={refreshing} />
       {/* A row whose strip grows: the chat column joins it later. */}
       <div className="flex min-h-0 flex-1">
-        {fileRailOpen && shown.length > 0 && (
-          <FileRail files={shown} focusedPath={focusedPath} onSelect={(path) => stripRef.current?.scrollToPath(path)} />
+        {/* It has nothing to show, and shows nothing, when the round has no files and no discussion lost its file. */}
+        {fileRailOpen && (
+          <FileRail
+            reviewId={reviewId}
+            files={shown}
+            focusedPath={focusedPath}
+            onSelect={(path) => stripRef.current?.scrollToPath(path)}
+          />
         )}
         <div className="relative min-h-0 min-w-0 flex-1">{body}</div>
       </div>

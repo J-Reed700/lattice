@@ -9,11 +9,14 @@
 //! carries the domain's message to the user as `AppError::InvalidInput`.
 //!
 //! One file per topic: the repository and its refs, the comparison, a review
-//! and its rounds, the list of changed files, a file's diff, filters.
+//! and its rounds, the list of changed files, a file's diff, filters,
+//! discussions and the events that tell the page a review moved.
 
 mod comparison;
 mod diff;
+mod discussion;
 mod error;
+mod events;
 mod files;
 mod filter;
 mod repository;
@@ -24,6 +27,11 @@ pub use diff::{
     DiffOptionsDto, EolDto, FileDiffDto, FileSideDto, InlineEditDto, LineChangeDto, LineEndingDto,
     LineSpanDto, TextDiffDto, WhitespaceDto,
 };
+pub use discussion::{
+    AnchorDto, AnchorPlace, AnchorStatusDto, AuthorDto, CommentDto, CommentKindDto,
+    CommentStatusDto, DiscussionDto, DiscussionStateDto, SideDto, SuggestionEditDto,
+};
+pub use events::{ReviewChangedDto, REVIEW_CHANGED_EVENT};
 pub use files::{ChangeKindDto, FileChangeDto, FileChangeListDto, HiddenCountDto, ViewedDto};
 pub use filter::{FilterDto, PresetDto, RepositorySettingsDto};
 pub use repository::{
