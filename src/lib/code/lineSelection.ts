@@ -1,7 +1,7 @@
 import { StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, lineNumbers, ViewPlugin } from '@codemirror/view';
 
-import { highlightedLines, lineMarks, rangeHighlightField, type LineRange } from './rangeHighlight';
+import { lineMarks, type LineRange } from './lineRange';
 
 export type { LineRange };
 
@@ -53,6 +53,13 @@ export interface LineSelectionOptions {
   onSelect: (_range: LineRange | null) => void;
   /** The class given to each selected line, for the view's own stylesheet. */
   className: string;
+  /**
+   * Lines the editor shows another way, as a field of the range they cover
+   * (`rangeHighlightField`, say). A selected line inside it is left unmarked,
+   * and is marked again when the range moves off it. Without one, every
+   * selected line is marked.
+   */
+  exclude?: StateField<LineRange | null>;
 }
 
 /**
@@ -66,16 +73,15 @@ export interface LineSelectionOptions {
  * editor shows what the owner settled on.
  *
  * It adds the line-number gutter. Another `lineNumbers(...)` in the same
- * editor (a number format, say) merges with it. A line that a `rangeHighlight`
- * also marks shows as highlighted only: the reference is the newer news.
+ * editor (a number format, say) merges with it.
  */
-export function lineSelection({ onSelect, className }: LineSelectionOptions): Extension {
+export function lineSelection({ onSelect, className, exclude }: LineSelectionOptions): Extension {
   const mark = Decoration.line({ class: className });
   return [
     lineSelectionField,
     dragPlugin,
-    EditorView.decorations.compute([lineSelectionField, rangeHighlightField, 'doc'], (state) =>
-      lineMarks(state.doc, selectedLines(state), mark, highlightedLines(state)),
+    EditorView.decorations.compute(exclude ? [lineSelectionField, exclude, 'doc'] : [lineSelectionField, 'doc'], (state) =>
+      lineMarks(state.doc, selectedLines(state), mark, exclude ? (state.field(exclude, false) ?? null) : null),
     ),
     lineNumbers({
       domEventHandlers: {
@@ -84,6 +90,8 @@ export function lineSelection({ onSelect, className }: LineSelectionOptions): Ex
           const drag = view.plugin(dragPlugin);
           if (mouse.button !== 0 || !drag) return false;
           mouse.preventDefault();
+          // A drag whose mouse-up was lost is over by now, whatever this press does.
+          drag.controller?.abort();
           const line = view.state.doc.lineAt(block.from).number;
           const existing = selectedLines(view.state);
           const anchor = mouse.shiftKey && existing ? existing.startLine : line;
@@ -94,12 +102,23 @@ export function lineSelection({ onSelect, className }: LineSelectionOptions): Ex
             return true;
           }
           pick(line);
-          // A drag whose mouse-up was lost is over by now.
-          drag.controller?.abort();
           const controller = new AbortController();
           drag.controller = controller;
-          window.addEventListener('mousemove', (next) => pick(lineAt(view, next.clientY)), { signal: controller.signal });
+          // Only a move onto another line changes the pick; the owner hears of that.
+          let over = line;
+          window.addEventListener(
+            'mousemove',
+            (next) => {
+              const now = lineAt(view, next.clientY);
+              if (now === over) return;
+              over = now;
+              pick(now);
+            },
+            { signal: controller.signal },
+          );
+          // A release over another window or a switch away never sends the mouse-up.
           window.addEventListener('mouseup', () => controller.abort(), { signal: controller.signal });
+          window.addEventListener('blur', () => controller.abort(), { signal: controller.signal });
           return true;
         },
       },
