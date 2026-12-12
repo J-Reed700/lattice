@@ -6,9 +6,9 @@ import { isMacOS } from '@/config/shortcuts';
  * shown is a key that does something.
  *
  * Each entry's `keys` are written as the modal shows them, and the matcher
- * reads the same strings: `l`, `→`, `⇧J`, `G`, `⌘\`, `g g` (a chord: its
+ * reads the same strings: `l`, `→`, `⇧J`, `G`, `⌘\`, `⌥⌘=`, `g g` (a chord: its
  * steps are separated by a space). `⌘` is Command on a Mac and Control
- * elsewhere. A capital letter means Shift.
+ * elsewhere, `⌥` is Option or Alt. A capital letter means Shift.
  *
  * What is pressed is read by what it types, not by what it takes to type it:
  * a symbol (`/`, `[`, `\`) matches whatever Shift, Option or AltGr it needs
@@ -23,7 +23,9 @@ export type ReviewAction =
   | 'narrower' | 'wider' | 'toggleDiffMode' | 'toggleWrap'
   | 'firstColumn' | 'lastColumn' | 'filterPath' | 'refresh'
   | 'cycleToolbar' | 'toggleChat' | 'swapChatSide' | 'askChat'
-  | 'overview' | 'submitReview';
+  | 'overview' | 'submitReview'
+  | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'toggleMap' | 'textLarger' | 'textSmaller' | 'textReset'
+  | 'suggestChange' | 'askTangent' | 'copyLink' | 'exploreLines';
 
 export type ReviewActionHandlers = Partial<Record<ReviewAction, () => void>>;
 
@@ -31,7 +33,7 @@ export type ReviewActionHandlers = Partial<Record<ReviewAction, () => void>>;
 export type KeyScope = 'strip' | 'page';
 
 /** The delivery step an action arrives in; the table lists them all, only some are bound yet. */
-export type KeySince = 'v1' | 'discussions' | 'chat' | 'forge';
+export type KeySince = 'v1' | 'discussions' | 'chat' | 'forge' | 'handling';
 
 export interface ReviewKey {
   action: ReviewAction;
@@ -70,10 +72,23 @@ export const REVIEW_KEYMAP: readonly ReviewKey[] = [
   { action: 'askChat', keys: ['⌘↵'], label: 'Ask the chat about the selection', scope: 'strip', since: 'chat' },
   { action: 'overview', keys: ['o'], label: 'Overview column and back', scope: 'page', since: 'forge' },
   { action: 'submitReview', keys: ['⌘⇧↵'], label: 'Submit the review', scope: 'page', since: 'forge' },
+  // Handling the change: how close the reader is, how large the code is, and what the picked lines can do.
+  { action: 'zoomIn', keys: ['⌘=', '⌘+'], label: 'Zoom in: map, strip, focus', scope: 'page', since: 'handling' },
+  { action: 'zoomOut', keys: ['⌘-'], label: 'Zoom out: focus, strip, map', scope: 'page', since: 'handling' },
+  // ⌘0 is the app's Home, so the way back to the strip is ⌘⇧0.
+  { action: 'zoomReset', keys: ['⌘⇧0'], label: 'Back to the strip', scope: 'page', since: 'handling' },
+  { action: 'toggleMap', keys: ['z'], label: 'The map of every file, and back', scope: 'page', since: 'handling' },
+  { action: 'textLarger', keys: ['⌥⌘=', '⌥⌘+'], label: 'Larger code', scope: 'page', since: 'handling' },
+  { action: 'textSmaller', keys: ['⌥⌘-'], label: 'Smaller code', scope: 'page', since: 'handling' },
+  { action: 'textReset', keys: ['⌥⌘0'], label: 'Code at its usual size', scope: 'page', since: 'handling' },
+  { action: 'suggestChange', keys: ['⇧C'], label: 'Suggest a change on the selection', scope: 'strip', since: 'handling' },
+  { action: 'askTangent', keys: ['t'], label: 'Ask a tangent about the selection', scope: 'strip', since: 'handling' },
+  { action: 'copyLink', keys: ['y'], label: 'Copy a link to the selection', scope: 'strip', since: 'handling' },
+  { action: 'exploreLines', keys: ['e'], label: 'Open the selection in Explorer', scope: 'strip', since: 'handling' },
 ];
 
 /** What is bound so far. Later steps list their keys in the table and switch on here. */
-const BOUND_SINCE: ReadonlySet<KeySince> = new Set<KeySince>(['v1', 'discussions', 'chat', 'forge']);
+const BOUND_SINCE: ReadonlySet<KeySince> = new Set<KeySince>(['v1', 'discussions', 'chat', 'forge', 'handling']);
 
 export const isBound = (entry: ReviewKey): boolean => BOUND_SINCE.has(entry.since);
 
@@ -85,6 +100,12 @@ export const shortcutFor = (action: ReviewAction): string | undefined =>
   REVIEW_KEYMAP.find((entry) => entry.action === action && isBound(entry))?.keys[0];
 
 const ARROWS: Record<string, string> = { '→': 'ArrowRight', '←': 'ArrowLeft', '↵': 'Enter' };
+
+/**
+ * Where the symbols that zoom sit on the keyboard. With Option or Shift held they type something else (`≠`, `)`),
+ * so a binding that names either is read by the key's place.
+ */
+const KEY_PLACE: Record<string, string> = { '=': 'Equal', '+': 'Equal', '-': 'Minus', 0: 'Digit0' };
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
 
 /** Holding these down repeats them, which is what scrolling wants; every other action runs once per press. */
@@ -100,16 +121,18 @@ export const REPEATING_ACTIONS: ReadonlySet<ReviewAction> = new Set<ReviewAction
 const isLetter = (key: string) => /^[a-z]$/i.test(key);
 
 /** Splits `⌘⇧L` into its modifiers and the key they hold down. */
-function peelModifiers(text: string): { mod: boolean; shift: boolean; rest: string } {
+function peelModifiers(text: string): { mod: boolean; shift: boolean; alt: boolean; rest: string } {
   let rest = text;
   let mod = false;
   let shift = false;
-  while (rest.length > 1 && (rest.startsWith('⌘') || rest.startsWith('⇧'))) {
+  let alt = false;
+  while (rest.length > 1 && (rest.startsWith('⌘') || rest.startsWith('⇧') || rest.startsWith('⌥'))) {
     if (rest.startsWith('⌘')) mod = true;
-    else shift = true;
+    else if (rest.startsWith('⇧')) shift = true;
+    else alt = true;
     rest = rest.slice(1);
   }
-  return { mod, shift, rest };
+  return { mod, shift, alt, rest };
 }
 
 /**
@@ -122,17 +145,19 @@ interface Step {
   key: string;
   mod: boolean;
   shift: boolean;
+  /** Option (Alt), which only a step with `⌘` names: the Option of a plain key is a layout's way of typing a symbol. */
+  alt: boolean;
 }
 
 function parseStep(text: string): Step {
-  const { mod, shift, rest } = peelModifiers(text);
+  const { mod, shift, alt, rest } = peelModifiers(text);
   const named = ARROWS[rest];
-  if (named) return { kind: 'named', key: named, mod, shift };
+  if (named) return { kind: 'named', key: named, mod, shift, alt };
   // A capital letter on its own is the letter with Shift (`G`); after ⌘ it is how the key is written (`⌘J`), and Shift is `⇧`.
   if (isLetter(rest)) {
-    return { kind: 'letter', key: rest.toLowerCase(), mod, shift: shift || (!mod && rest !== rest.toLowerCase()) };
+    return { kind: 'letter', key: rest.toLowerCase(), mod, shift: shift || (!mod && rest !== rest.toLowerCase()), alt };
   }
-  return { kind: 'symbol', key: rest, mod, shift };
+  return { kind: 'symbol', key: rest, mod, shift, alt };
 }
 
 /** The Latin letter a press types, or the one at its place on the keyboard where the layout has none. */
@@ -148,14 +173,19 @@ function stepMatches(step: Step, event: KeyboardEvent): boolean {
   const altGraph = step.kind === 'symbol' && !step.mod && event.ctrlKey && event.altKey && !event.metaKey;
   if (step.mod) {
     const command = isMacOS() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-    if (!command || event.altKey) return false;
+    if (!command || event.altKey !== step.alt) return false;
   } else if (!altGraph && (event.metaKey || event.ctrlKey)) {
     return false;
   }
   // A symbol may need Option on one layout and nothing on another; a letter or an arrow with Alt is the browser's.
-  if (step.kind !== 'symbol' && event.altKey) return false;
+  if (step.kind !== 'symbol' && event.altKey !== step.alt) return false;
   if (step.kind !== 'symbol' && event.shiftKey !== step.shift) return false;
-  return step.kind === 'letter' ? letterOf(event) === step.key : event.key === step.key;
+  // A symbol ignores Shift, which a layout may need to type it, unless the binding names it: `⌘⇧0` is not `⌘0`, the app's Home.
+  if (step.kind === 'symbol' && step.shift && !event.shiftKey) return false;
+  if (step.kind === 'letter') return letterOf(event) === step.key;
+  if (event.key === step.key) return true;
+  const place = KEY_PLACE[step.key];
+  return step.kind === 'symbol' && place !== undefined && (step.alt || step.shift) && event.code === place;
 }
 
 /** Each way to press an action: its presses as steps, and as the keys show them. */
@@ -195,7 +225,12 @@ export const CHORD_WINDOW_MS = 800;
 /** The keycaps for one way to press an action: `⌘⇧L` is `Ctrl`, `Shift`, `L` off a Mac. */
 export function keycaps(keys: string, isMac: boolean): string[] {
   return keys.split(' ').flatMap((text) => {
-    const { mod, shift, rest } = peelModifiers(text);
-    return [...(mod ? [isMac ? '⌘' : 'Ctrl'] : []), ...(shift ? [isMac ? '⇧' : 'Shift'] : []), rest];
+    const { mod, shift, alt, rest } = peelModifiers(text);
+    return [
+      ...(alt ? [isMac ? '⌥' : 'Alt'] : []),
+      ...(mod ? [isMac ? '⌘' : 'Ctrl'] : []),
+      ...(shift ? [isMac ? '⇧' : 'Shift'] : []),
+      rest,
+    ];
   });
 }

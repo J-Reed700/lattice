@@ -1,12 +1,13 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { renderWithApi } from '@/tests/renderWithApi';
 
 import { commentFixture, discussionFixture, draftFixture } from '../../__tests__/discussionFixtures';
-import { listFixture, ok, reviewFixture } from '../../__tests__/fixtures';
+import { fileFixture, listFixture, ok, reviewFixture, ROOT } from '../../__tests__/fixtures';
 import { EMPTY_FILTER } from '../../model/filter';
 import { useDiscussionViewStore } from '../../stores/discussionViewStore';
 import { useReviewViewStore } from '../../stores/reviewViewStore';
@@ -20,6 +21,11 @@ vi.mock('../ReviewMenu', () => ({ ReviewMenu: () => null }));
 vi.mock('../ViewControls', () => ({ ViewControls: () => null }));
 
 type Api = Parameters<typeof renderWithApi>[1];
+
+function Where() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="where">{pathname + search}</output>;
+}
 
 function toolbar(over: Partial<ReviewToolbarProps> = {}, api: Api = {}) {
   const props: ReviewToolbarProps = {
@@ -38,7 +44,10 @@ function toolbar(over: Partial<ReviewToolbarProps> = {}, api: Api = {}) {
   const user = userEvent.setup();
   const view = renderWithApi(
     <TooltipProvider delayDuration={0}>
-      <ReviewToolbar {...props} />
+      <MemoryRouter>
+        <ReviewToolbar {...props} />
+        <Where />
+      </MemoryRouter>
     </TooltipProvider>,
     api,
   );
@@ -127,5 +136,63 @@ describe('Refresh', () => {
       review: reviewFixture({ staleness: { stale: true, headMoved: true, filesChanged: false, newCommits: 2 } }),
     });
     expect(screen.getByRole('button', { name: 'Refresh' })).toHaveAttribute('title', 'Head moved · 2 new commits (r)');
+  });
+});
+
+describe('the switch between Explorer and Reviewer', () => {
+  const files = listFixture([fileFixture('src/a.rs'), fileFixture('src/gone.rs', { status: 'deleted' }), fileFixture('src/b.rs')]);
+
+  it('is the first thing in the toolbar, at the Reviewer', () => {
+    toolbar();
+    expect(screen.getByRole('tab', { name: 'Reviewer' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Explorer' })).toHaveAttribute('aria-selected', 'false');
+  });
+
+  it('flips to Explorer with the folder alone when the reader is in no file', async () => {
+    const { user } = toolbar({ list: files });
+    await user.click(screen.getByRole('tab', { name: 'Explorer' }));
+    expect(screen.getByTestId('where')).toHaveTextContent(`/explorer?root=${encodeURIComponent(ROOT)}`);
+    expect(screen.getByTestId('where').textContent).not.toContain('path=');
+  });
+
+  it('carries the file the reader is in', async () => {
+    const { user } = toolbar({ list: files });
+    act(() => useReviewViewStore.getState().setFocusedPath('src/b.rs'));
+    await user.click(screen.getByRole('tab', { name: 'Explorer' }));
+    expect(screen.getByTestId('where')).toHaveTextContent(`/explorer?root=${encodeURIComponent(ROOT)}&path=src%2Fb.rs`);
+    expect(screen.getByTestId('where').textContent).not.toContain('line=');
+  });
+
+  it('carries the first line picked in the new version of that file, and none picked in the old version', async () => {
+    const { user, unmount } = toolbar({ list: files });
+    act(() => {
+      useReviewViewStore.getState().setFocusedPath('src/a.rs');
+      useReviewViewStore.getState().setSelection({ path: 'src/a.rs', side: 'head', startLine: 12, lineCount: 3 });
+    });
+    await user.click(screen.getByRole('tab', { name: 'Explorer' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('&path=src%2Fa.rs&line=12');
+    unmount();
+    const second = toolbar({ list: files });
+    act(() => useReviewViewStore.getState().setSelection({ path: 'src/a.rs', side: 'base', startLine: 4, lineCount: 1 }));
+    await second.user.click(screen.getByRole('tab', { name: 'Explorer' }));
+    expect(screen.getByTestId('where').textContent).not.toContain('line=');
+  });
+
+  it('carries no file for one the change deleted, and no folder for a review that has none', async () => {
+    const { user, unmount } = toolbar({ list: files });
+    act(() => useReviewViewStore.getState().setFocusedPath('src/gone.rs'));
+    await user.click(screen.getByRole('tab', { name: 'Explorer' }));
+    expect(screen.getByTestId('where').textContent).not.toContain('path=');
+    unmount();
+    const second = toolbar({ review: reviewFixture({ root: null }) });
+    await second.user.click(screen.getByRole('tab', { name: 'Explorer' }));
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/explorer$/);
+  });
+});
+
+describe('Submit review', () => {
+  it('is not in the toolbar: it is in the line under the columns, which a folded toolbar leaves in view', () => {
+    toolbar();
+    expect(screen.queryByRole('button', { name: /Submit review/ })).toBeNull();
   });
 });

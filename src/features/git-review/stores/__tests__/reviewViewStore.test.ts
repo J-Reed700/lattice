@@ -292,3 +292,58 @@ describe('reading storage back', () => {
     expect(Object.keys(kept.columnWidths)).toHaveLength(MAX_REVIEWS_WITH_WIDTHS);
   });
 });
+
+describe('how close the reader is', () => {
+  it('starts at the strip, and steps nearer and further without leaving the ends', () => {
+    expect(state().zoom).toBe('strip');
+    state().zoomBy(1);
+    expect(state().zoom).toBe('focus');
+    state().zoomBy(1);
+    expect(state().zoom).toBe('focus');
+    state().zoomBy(-1);
+    state().zoomBy(-1);
+    expect(state().zoom).toBe('map');
+    state().zoomBy(-1);
+    expect(state().zoom).toBe('map');
+  });
+
+  it('is set to a level, belongs to the session, and is not saved', () => {
+    state().setZoom('map');
+    expect(state().zoom).toBe('map');
+    expect(stored()?.state ?? {}).not.toHaveProperty('zoom');
+    state().resetSession();
+    expect(state().zoom).toBe('strip');
+  });
+});
+
+describe('the size of the code', () => {
+  it('starts at 12.5 px and moves in half pixels between 10 and 20', () => {
+    expect(state().codePx).toBe(12.5);
+    state().stepCode(1);
+    expect(state().codePx).toBe(13);
+    state().stepCode(-1);
+    state().stepCode(-1);
+    expect(state().codePx).toBe(12);
+    state().setCodePx(99);
+    expect(state().codePx).toBe(20);
+    state().setCodePx(1);
+    expect(state().codePx).toBe(10);
+  });
+
+  it('goes back to the usual size with a step of none, and ignores a size that is not a number', () => {
+    state().setCodePx(17);
+    state().stepCode(0);
+    expect(state().codePx).toBe(12.5);
+    state().setCodePx(Number.NaN);
+    expect(state().codePx).toBe(12.5);
+  });
+
+  it('is saved with the preferences, and read back checked', async () => {
+    state().setCodePx(14);
+    expect(stored()?.state).toMatchObject({ codePx: 14 });
+    localStorage.setItem(REVIEW_VIEW_STORAGE_KEY, JSON.stringify({ version: 1, state: { codePx: 'big' } }));
+    await useReviewViewStore.persist.rehydrate();
+    expect(state().codePx).toBe(12.5);
+    expect(sanitizePersisted({ codePx: 400 }).codePx).toBe(20);
+  });
+});

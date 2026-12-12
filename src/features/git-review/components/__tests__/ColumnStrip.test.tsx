@@ -1,7 +1,7 @@
 import { createRef, useImperativeHandle, type Ref } from 'react';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
@@ -19,11 +19,12 @@ import { ColumnStrip, type ColumnStripHandle, type ColumnStripProps } from '../C
 import type { DiffViewHandle } from '../DiffView';
 
 const mocks = vi.hoisted(() => {
-  const handles = new Map<string, { goToChange: Mock; scrollPage: Mock; openSearch: Mock; currentChange: Mock }>();
+  const handles = new Map<string, { goToChange: Mock; scrollPage: Mock; openSearch: Mock; currentChange: Mock; revealLines: Mock }>();
   const side = { text: 'x\n', binary: false, tooLarge: false, lossy: false, lfs: false, lineEnding: 'lf', lineCount: 1, size: 2 };
   return {
     handles,
     setViewed: vi.fn(),
+    navigate: vi.fn(),
     accept: vi.fn(),
     dismiss: vi.fn(),
     /** What the discussions' read answers with. */
@@ -37,7 +38,13 @@ const mocks = vi.hoisted(() => {
     handleFor(path: string) {
       let handle = handles.get(path);
       if (!handle) {
-        handle = { goToChange: vi.fn(() => true), scrollPage: vi.fn(), openSearch: vi.fn(), currentChange: vi.fn(() => null) };
+        handle = {
+          goToChange: vi.fn(() => true),
+          scrollPage: vi.fn(),
+          openSearch: vi.fn(),
+          currentChange: vi.fn(() => null),
+          revealLines: vi.fn(),
+        };
         handles.set(path, handle);
       }
       return handle;
@@ -66,6 +73,8 @@ vi.mock('../DiffView', () => ({
 vi.mock('@/components/TiptapEditor', () => ({
   TiptapViewer: ({ content }: { content: string }) => <div>{content}</div>,
 }));
+vi.mock('@/features/code-tangents', async () => (await import('../../__tests__/codeTangentsMock')).codeTangentsModule());
+vi.mock('@/hooks/useAppNavigate', () => ({ useAppNavigate: () => mocks.navigate }));
 
 // The discussions are read and written through the backend, which the hooks' own tests cover.
 vi.mock('../../api/discussions', () => {
@@ -111,14 +120,24 @@ const focused = () => useReviewViewStore.getState().focusedPath;
 const widthOf = (path: string, label = 'modified') =>
   screen.getByRole('group', { name: `${path}, ${label}` }).style.width;
 
-function show(files: Wire.FileChangeDto[], extra: { review?: Wire.GitReviewDto; onAskChat?: ColumnStripProps['onAskChat'] } = {}) {
+function show(
+  files: Wire.FileChangeDto[],
+  extra: Pick<ColumnStripProps, 'onAskChat' | 'zoom' | 'changeRequestUrl'> & { review?: Wire.GitReviewDto } = {},
+) {
   const ref = createRef<ColumnStripHandle>();
   const client = new QueryClient();
   const strip = (list: Wire.FileChangeDto[]) => (
     <QueryClientProvider client={client}>
       <TooltipProvider>
         <MemoryRouter>
-          <ColumnStrip ref={ref} review={extra.review ?? reviewFixture()} files={list} onAskChat={extra.onAskChat} />
+          <ColumnStrip
+            ref={ref}
+            review={extra.review ?? reviewFixture()}
+            files={list}
+            onAskChat={extra.onAskChat}
+            zoom={extra.zoom}
+            changeRequestUrl={extra.changeRequestUrl}
+          />
         </MemoryRouter>
       </TooltipProvider>
     </QueryClientProvider>
@@ -152,6 +171,7 @@ beforeEach(() => {
   mocks.accept.mockClear();
   mocks.dismiss.mockClear();
   mocks.setViewed.mockClear();
+  mocks.navigate.mockClear();
   mocks.prefetch.mockClear();
   mocks.reads.length = 0;
   mocks.window.from = 0;
@@ -636,13 +656,6 @@ describe('discussions', () => {
     expect(blocksOf('docs/c.md')).toBe('c1');
   });
 
-  it('start from nothing for each review: what was folded or being written is forgotten', () => {
-    store().setFold('old', true);
-    store().openComposer({ path: 'src/a.rs', side: 'head', startLine: 1, lineCount: 1 });
-    show(THREE());
-    expect(store()).toMatchObject({ folds: {}, composer: null });
-  });
-
   describe('n and p', () => {
     beforeEach(() => {
       mocks.discussions = [onFile('a1', 'src/a.rs'), onFile('c1', 'docs/c.md')];
@@ -833,5 +846,230 @@ describe('comparing with an earlier round', () => {
     show(THREE(), { review: commitReview(1) });
     await openMenu();
     expect(screen.queryByRole('menuitem', { name: /Compare with round/ })).toBeNull();
+  });
+});
+
+describe('zoom', () => {
+  const STRIP_PX = 1000;
+
+  beforeEach(() => {
+    // jsdom has no layout: the strip is a thousand pixels wide, and nothing else has any width.
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('review-strip__scroller') ? STRIP_PX : 0;
+      },
+    });
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+  });
+
+  const strip = () => document.querySelector('.review-strip');
+
+  it('is the strip unless it is told otherwise: columns at their own widths, unchanged lines folded', () => {
+    show(THREE());
+    expect(strip()).toHaveAttribute('data-zoom', 'strip');
+    expect(widthOf('src/a.rs')).toBe('760px');
+    expect(screen.getByTestId('diff:src/a.rs')).toHaveAttribute('data-whole', 'false');
+  });
+
+  it('makes every column in focus as wide as the strip, with no dividers, and opens the unchanged lines', () => {
+    show(THREE(), { zoom: 'focus' });
+    expect(strip()).toHaveAttribute('data-zoom', 'focus');
+    for (const path of ['src/a.rs', 'src/b.rs', 'docs/c.md']) {
+      expect(widthOf(path)).toBe(`${STRIP_PX}px`);
+      expect(screen.getByTestId(`diff:${path}`)).toHaveAttribute('data-whole', 'true');
+    }
+    expect(region().querySelectorAll('.review-divider')).toHaveLength(0);
+    // A page is one strip wide, so the next starts where the strip ends.
+    expect(region().querySelectorAll<HTMLElement>('.review-slot')[1]?.style.left).toBe(`${STRIP_PX}px`);
+  });
+
+  it('ignores a column the reader folded or widened while it is in focus, and has them back in the strip', () => {
+    act(() => {
+      useReviewViewStore.getState().toggleCollapsed('src/b.rs');
+      useReviewViewStore.getState().setColumnWidth('r1', 'src/a.rs', 900);
+    });
+    const { unmount } = show(THREE(), { zoom: 'focus' });
+    expect(widthOf('src/b.rs')).toBe(`${STRIP_PX}px`);
+    expect(widthOf('src/a.rs')).toBe(`${STRIP_PX}px`);
+    unmount();
+    show(THREE());
+    expect(widthOf('src/a.rs')).toBe('900px');
+    expect(screen.getByRole('group', { name: 'src/b.rs, modified' }).style.width).toBe('36px');
+  });
+
+  it('turns the page with [ and ] in focus, where a width means nothing, and does not fold on x', () => {
+    const { handle } = show(THREE(), { zoom: 'focus' });
+    expect(handle('wider')).toBe(true);
+    expect(focused()).toBe('src/b.rs');
+    handle('wider');
+    handle('wider');
+    expect(focused()).toBe('docs/c.md');
+    handle('narrower');
+    expect(focused()).toBe('src/b.rs');
+    expect(handle('toggleCollapse')).toBe(true);
+    expect(useReviewViewStore.getState().collapsed).toEqual({});
+    expect(useReviewViewStore.getState().columnWidths).toEqual({});
+  });
+
+  it('marks each column’s slot with its path, for the transition between levels', () => {
+    show(THREE());
+    expect(Array.from(region().querySelectorAll('[data-flip]')).map((slot) => slot.getAttribute('data-flip'))).toEqual([
+      'src/a.rs',
+      'src/b.rs',
+      'docs/c.md',
+    ]);
+  });
+
+  it('opens at the file that was chosen on the map, without a glide', () => {
+    act(() => useReviewViewStore.getState().setFocusedPath('docs/c.md'));
+    show(THREE());
+    expect(focused()).toBe('docs/c.md');
+    expect(region().scrollLeft).toBe(1520);
+  });
+});
+
+describe('actions on picked lines', () => {
+  const picked: LineSelection = { path: 'src/b.rs', side: 'head', startLine: 4, lineCount: 3 };
+  const store = () => useDiscussionViewStore.getState();
+  const titles = () => useToastStore.getState().toasts.map((toast) => toast.title);
+
+  describe('Suggest', () => {
+    it('opens the composer with the lines as a suggestion', () => {
+      const { handle } = show(THREE());
+      act(() => useReviewViewStore.getState().setSelection(picked));
+      expect(handle('suggestChange')).toBe(true);
+      expect(store().composer).toEqual(picked);
+      expect(store().composerSuggests).toBe(true);
+      expect(focused()).toBe('src/b.rs');
+    });
+
+    it('is for lines of the new version, and says so for the old', () => {
+      const { handle } = show(THREE());
+      act(() => useReviewViewStore.getState().setSelection({ ...picked, side: 'base' }));
+      expect(handle('suggestChange')).toBe(true);
+      expect(store().composer).toBeNull();
+      expect(titles()).toEqual(['A suggestion goes on lines of the new version']);
+    });
+
+    it('is a plain comment for c', () => {
+      const { handle } = show(THREE());
+      act(() => useReviewViewStore.getState().setSelection(picked));
+      handle('comment');
+      expect(store().composerSuggests).toBe(false);
+    });
+  });
+
+  describe('Ask', () => {
+    it('opens the question box on the lines and keeps them picked', () => {
+      const { handle } = show(THREE());
+      act(() => useReviewViewStore.getState().setSelection(picked));
+      expect(handle('askTangent')).toBe(true);
+      expect(store().asking).toEqual(picked);
+      expect(useReviewViewStore.getState().selection).toEqual(picked);
+      expect(focused()).toBe('src/b.rs');
+    });
+
+    it('asks about the change the reader is at when nothing is picked', () => {
+      const { handle } = show(THREE());
+      const change: LineSelection = { path: 'src/a.rs', side: 'head', startLine: 9, lineCount: 1 };
+      mocks.handleFor('src/a.rs').currentChange.mockReturnValue(change);
+      handle('askTangent');
+      expect(store().asking).toEqual(change);
+    });
+
+    it('says to pick lines first when there are none, and takes the key', () => {
+      const { handle } = show(THREE());
+      expect(handle('askTangent')).toBe(true);
+      expect(store().asking).toBeNull();
+      expect(titles()).toEqual(['Pick the lines first']);
+    });
+
+    it('says why it cannot when the review has no folder on disk', () => {
+      const { handle } = show(THREE(), { review: reviewFixture({ root: null }) });
+      act(() => useReviewViewStore.getState().setSelection(picked));
+      expect(handle('askTangent')).toBe(true);
+      expect(store().asking).toBeNull();
+      expect(titles()).toEqual(['Asking needs the repository on disk']);
+    });
+  });
+
+  describe('Copy link', () => {
+    let writeText: ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+      writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    });
+
+    it('copies the file and lines, and says what it copied', async () => {
+      const { handle } = show(THREE());
+      act(() => useReviewViewStore.getState().setSelection(picked));
+      expect(handle('copyLink')).toBe(true);
+      expect(writeText).toHaveBeenCalledWith('src/b.rs#L4-L6');
+      await waitFor(() => expect(titles()).toEqual(['Link copied']));
+    });
+
+    it('carries the change request’s page when the review is linked to one', () => {
+      const { handle } = show(THREE(), { changeRequestUrl: 'https://host.example/p/12' });
+      act(() => useReviewViewStore.getState().setSelection(picked));
+      handle('copyLink');
+      expect(writeText).toHaveBeenCalledWith('src/b.rs#L4-L6 · https://host.example/p/12');
+    });
+
+    it('marks lines of the old version', () => {
+      const { handle } = show(THREE());
+      act(() => useReviewViewStore.getState().setSelection({ ...picked, side: 'base' }));
+      handle('copyLink');
+      expect(writeText).toHaveBeenCalledWith('src/b.rs#L4-L6 (old version)');
+    });
+  });
+
+  describe('Explore', () => {
+    it('opens the file in Explorer at the first of the lines', () => {
+      const { handle } = show(THREE());
+      act(() => useReviewViewStore.getState().setSelection(picked));
+      expect(handle('exploreLines')).toBe(true);
+      expect(mocks.navigate).toHaveBeenCalledWith(`/explorer?root=${encodeURIComponent('/code/lattice')}&path=src%2Fb.rs&line=4`);
+    });
+
+    it('has nowhere to open lines of the old version, and says so', () => {
+      const { handle } = show(THREE());
+      act(() => useReviewViewStore.getState().setSelection({ ...picked, side: 'base' }));
+      handle('exploreLines');
+      expect(mocks.navigate).not.toHaveBeenCalled();
+      expect(titles()).toEqual(['Explorer shows the new version of a file']);
+    });
+  });
+});
+
+describe('revealing lines', () => {
+  it('picks them, goes to their column and has its diff bring them to the middle', () => {
+    const { ref } = show(THREE());
+    act(() => ref.current!.revealLines('src/b.rs', 'head', 7, 2));
+    expect(useReviewViewStore.getState().selection).toEqual({ path: 'src/b.rs', side: 'head', startLine: 7, lineCount: 2 });
+    expect(focused()).toBe('src/b.rs');
+    expect(mocks.handleFor('src/b.rs').revealLines).toHaveBeenCalledWith('head', 7);
+  });
+
+  it('waits for a column that is not mounted yet to have a diff view, and then does it once', () => {
+    mocks.window.to = 0;
+    const { ref, rerenderWith } = show(THREE());
+    act(() => ref.current!.revealLines('docs/c.md', 'base', 3, 1));
+    expect(mocks.handles.get('docs/c.md')).toBeUndefined();
+    mocks.window.to = Number.POSITIVE_INFINITY;
+    rerenderWith(THREE());
+    expect(mocks.handleFor('docs/c.md').revealLines).toHaveBeenCalledTimes(1);
+    expect(mocks.handleFor('docs/c.md').revealLines).toHaveBeenCalledWith('base', 3);
+    rerenderWith(THREE());
+    expect(mocks.handleFor('docs/c.md').revealLines).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing for a file that has no column', () => {
+    const { ref } = show(THREE());
+    act(() => ref.current!.revealLines('filtered/out.rs', 'head', 1, 1));
+    expect(useReviewViewStore.getState().selection).toBeNull();
   });
 });

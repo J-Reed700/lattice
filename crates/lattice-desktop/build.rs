@@ -230,6 +230,8 @@ fn main() {
                     "fork_conversation",
                     "create_conversation_tangent",
                     "list_conversation_tangents",
+                    "create_code_tangent",
+                    "list_code_tangents",
                     "promote_conversation_tangent",
                     "continue_in_new_conversation",
                     "regenerate_response",

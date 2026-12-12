@@ -2,10 +2,11 @@ import { createRef, type ReactNode } from 'react';
 
 import { getChunks, getOriginalDoc, uncollapseUnchanged } from '@codemirror/merge';
 import { EditorView } from '@codemirror/view';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { backendLines, blockSpans, chunkSpans, docOf, lineDiff } from '../../model/__tests__/diffFixtures';
+import { useReviewViewStore } from '../../stores/reviewViewStore';
 import { DiffView, type DiffViewHandle, type DiffViewProps, type InlineBlock } from '../DiffView';
 
 const PATH = 'notes.txt';
@@ -555,5 +556,166 @@ describe('DiffView’s handle: the current change', () => {
     const ref = createRef<DiffViewHandle>();
     mount({ base: 'same\n', head: 'same\n', ref });
     expect(ref.current!.currentChange()).toBeNull();
+  });
+});
+
+describe('DiffView’s picks by text', () => {
+  it('picks the lines a text selection covers when the pointer is let go', () => {
+    const { props: shown } = mount();
+    const view = editors()[0]!;
+    view.dispatch({ selection: { anchor: view.state.doc.line(3).from + 2, head: view.state.doc.line(5).from + 4 } });
+    fireEvent.mouseUp(view.contentDOM);
+    expect(shown.onSelect).toHaveBeenLastCalledWith({ path: PATH, side: 'head', startLine: 3, lineCount: 3 });
+  });
+
+  it('does not count a line the selection only reaches the start of', () => {
+    const { props: shown } = mount();
+    const view = editors()[0]!;
+    view.dispatch({ selection: { anchor: view.state.doc.line(3).from, head: view.state.doc.line(6).from } });
+    fireEvent.mouseUp(view.contentDOM);
+    expect(shown.onSelect).toHaveBeenLastCalledWith({ path: PATH, side: 'head', startLine: 3, lineCount: 3 });
+  });
+
+  it('picks nothing for a click, which selects no text', () => {
+    const { props: shown } = mount();
+    const view = editors()[0]!;
+    view.dispatch({ selection: { anchor: view.state.doc.line(3).from } });
+    fireEvent.mouseUp(view.contentDOM);
+    expect(shown.onSelect).not.toHaveBeenCalled();
+  });
+
+  it('picks in the pane the text was selected in, in a split view', () => {
+    const { props: shown } = mount({ mode: 'split' });
+    const [a] = editors();
+    a!.dispatch({ selection: { anchor: a!.state.doc.line(2).from, head: a!.state.doc.line(2).to } });
+    fireEvent.mouseUp(a!.contentDOM);
+    expect(shown.onSelect).toHaveBeenLastCalledWith({ path: PATH, side: 'base', startLine: 2, lineCount: 1 });
+  });
+});
+
+describe('DiffView’s floating bar', () => {
+  const picked = { path: PATH, side: 'head' as const, startLine: 3, lineCount: 1 };
+  const bar = () => document.querySelector<HTMLElement>('.review-floating');
+
+  it('draws what it is given in the diff’s frame, beside the editors and not in them', () => {
+    mount({ selection: picked, floating: { node: <button type="button">Act</button>, room: 40 } });
+    const floating = bar();
+    expect(floating).toContainElement(screen.getByRole('button', { name: 'Act' }));
+    expect(floating?.parentElement).toHaveClass('review-diff-frame');
+    expect(floating?.parentElement?.querySelector('.review-diff')).not.toBeNull();
+    expect(document.querySelector('.cm-editor')?.contains(floating)).toBe(false);
+  });
+
+  it('is docked where the frame has no layout to place it against, so it is never lost', () => {
+    mount({ selection: picked, floating: { node: <span>bar</span>, room: 40 } });
+    expect(bar()).toHaveAttribute('data-place', 'dock');
+    expect(bar()).not.toHaveAttribute('hidden');
+  });
+
+  it('is not there without something to float', () => {
+    mount({ selection: picked });
+    expect(bar()).toBeNull();
+  });
+
+  it('waits while the code scrolls, and comes back when it stops', () => {
+    vi.useFakeTimers();
+    try {
+      mount({ selection: picked, floating: { node: <span>bar</span>, room: 40 } });
+      const view = editors()[0]!;
+      fireEvent.scroll(view.scrollDOM);
+      expect(bar()).toHaveAttribute('data-moving', 'true');
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(bar()).not.toHaveAttribute('data-moving');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not wait for the scrolling of a column that has nothing picked in it', () => {
+    mount({ selection: { ...picked, path: 'other.txt' }, floating: { node: <span>bar</span>, room: 40 } });
+    fireEvent.scroll(editors()[0]!.scrollDOM);
+    expect(bar()).not.toHaveAttribute('data-moving');
+  });
+});
+
+describe('DiffView’s code size', () => {
+  const host = () => document.querySelector<HTMLElement>('.review-diff');
+
+  it('is the reader’s, set on the host the editors are in', () => {
+    useReviewViewStore.setState({ codePx: 14 });
+    mount();
+    expect(host()?.style.getPropertyValue('--review-code-px')).toBe('14px');
+    act(() => useReviewViewStore.getState().setCodePx(16.5));
+    expect(host()?.style.getPropertyValue('--review-code-px')).toBe('16.5px');
+  });
+
+  it('starts at the usual 12.5 px', () => {
+    useReviewViewStore.setState(useReviewViewStore.getInitialState(), true);
+    mount();
+    expect(host()?.style.getPropertyValue('--review-code-px')).toBe('12.5px');
+  });
+});
+
+describe('DiffView’s revealLines', () => {
+  it('opens the run of unchanged lines that holds the line, and keeps its editors', () => {
+    const ref = createRef<DiffViewHandle>();
+    mount({ base: LONG_BASE, head: LONG_HEAD, ref });
+    const before = editors()[0];
+    expect(document.querySelector('.cm-collapsedLines')).not.toBeNull();
+    act(() => ref.current!.revealLines('head', 20));
+    expect(document.querySelector('.cm-collapsedLines')).toBeNull();
+    expect(editors()[0]).toBe(before);
+  });
+
+  it('leaves the whole file alone, and does nothing for a version that has no editor', () => {
+    const ref = createRef<DiffViewHandle>();
+    mount({ wholeFile: true, ref });
+    expect(() => {
+      ref.current!.revealLines('head', 5);
+      // A unified view has one editor, the head's: the removed lines are not lines of a document.
+      ref.current!.revealLines('base', 5);
+    }).not.toThrow();
+  });
+
+  it('brings a line of the old version to its own pane in a split view', () => {
+    const ref = createRef<DiffViewHandle>();
+    mount({ mode: 'split', base: LONG_BASE, head: LONG_HEAD, ref });
+    act(() => ref.current!.revealLines('base', 20));
+    expect(document.querySelector('.cm-collapsedLines')).toBeNull();
+  });
+});
+
+describe('DiffView’s gutter markers', () => {
+  const marked = (preview?: string): InlineBlock => ({
+    key: 'd1',
+    side: 'head',
+    startLine: 4,
+    endLine: 4,
+    note: { ...NOTE, preview },
+    content: <p>content of d1</p>,
+  });
+
+  it('show what they say of their block while the pointer is on them, and stop when it leaves', () => {
+    mount({ blocks: [marked('You: Why not a Vec?')] });
+    const marker = notes()[0]!;
+    expect(marker).toHaveAttribute('data-preview', 'You: Why not a Vec?');
+    fireEvent.mouseOver(marker);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('You: Why not a Vec?');
+    fireEvent.mouseOut(marker);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('show nothing for a block that has nothing to say, and go when the code scrolls under the pointer', () => {
+    const { unmount } = mount({ blocks: [marked()] });
+    fireEvent.mouseOver(notes()[0]!);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    unmount();
+    mount({ blocks: [marked('A preview')] });
+    fireEvent.mouseOver(notes()[0]!);
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    fireEvent.scroll(window);
+    expect(screen.queryByRole('tooltip')).toBeNull();
   });
 });

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FocusEvent } from 'react';
 
 import { CheckCheck, EyeOff, MessagesSquare, PanelLeft, RefreshCw, Sparkles, TriangleAlert } from 'lucide-react';
 
+import { SurfaceSwitch } from '@/components/SurfaceSwitch';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/IconButton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -12,7 +13,6 @@ import { ComparisonTrigger } from './ComparisonTrigger';
 import { FilterBar, type FilterEditRequest } from './FilterBar';
 import { useLinkedReview } from './forge/ForgeReviewContext';
 import { ForgeToolbarItems } from './forge/ForgeToolbarItems';
-import { SubmitReviewButton } from './forge/SubmitReviewButton';
 import { PresetMenu } from './PresetMenu';
 import { ReviewMenu } from './ReviewMenu';
 import { ViewControls } from './ViewControls';
@@ -123,6 +123,12 @@ export function ReviewToolbar({
   const pointerInside = useRef(false);
 
   const files = useMemo(() => list?.files ?? [], [list]);
+  // Flipping to Explorer carries the file the reader is in and, when they picked lines of its new version, the first of them.
+  const focusedPath = useReviewViewStore((state) => state.focusedPath);
+  const selection = useReviewViewStore((state) => state.selection);
+  const focusedFile = files.find((file) => file.path === focusedPath);
+  const flipPath = focusedFile && focusedFile.status !== 'deleted' ? focusedFile.path : null;
+  const flipLine = flipPath !== null && selection?.path === flipPath && selection.side === 'head' ? selection.startLine : null;
   const hiddenBy = list?.hiddenBy ?? [];
   const languages = useMemo(() => {
     const seen = new Set<string>();
@@ -156,6 +162,7 @@ export function ReviewToolbar({
 
   const rowOne = (
     <div className="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1">
+      <SurfaceSwitch current="reviewer" target={{ root: review.root, path: flipPath, line: flipLine }} className="shrink-0" />
       <span
         className="max-w-[160px] shrink-0 truncate text-ui font-medium text-text-secondary"
         title={review.root ?? undefined}
@@ -219,7 +226,6 @@ export function ReviewToolbar({
           Chat
         </Button>
       )}
-      <SubmitReviewButton reviewId={review.id} />
       <Button
         type="button"
         variant={stale ? 'default' : 'outline'}

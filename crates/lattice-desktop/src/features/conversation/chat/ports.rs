@@ -214,6 +214,18 @@ pub trait ConversationBranches: Send + Sync {
     ) -> Result<Vec<crate::features::conversation::tangent_dto::ConversationTangentDto>>;
     /// Promote a side thread to a full conversation.
     async fn promote_tangent(&self, conversation_id: &str) -> Result<()>;
+    /// Open a side thread about a range of code, off the thread it was asked in.
+    async fn create_code_tangent(
+        &self,
+        parent_conversation_id: &str,
+        anchor: &crate::features::conversation::code_tangent::CodeAnchor,
+    ) -> Result<crate::features::conversation::tangent_dto::ConversationTangentDto>;
+    /// The side threads about one file of a repository.
+    async fn list_code_tangents(
+        &self,
+        root: &str,
+        path: &str,
+    ) -> Result<Vec<crate::features::conversation::tangent_dto::ConversationTangentDto>>;
     /// A fresh conversation in the same space whose only message stands in
     /// for the summarized old thread.
     async fn create_continuation(

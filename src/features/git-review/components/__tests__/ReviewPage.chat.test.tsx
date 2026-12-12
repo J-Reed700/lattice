@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   chatProps: vi.fn(),
 }));
 
+vi.mock('@/features/code-tangents', async () => (await import('../../__tests__/codeTangentsMock')).codeTangentsModule());
 vi.mock('@/features/explorer', () => ({
   useExplorerFolders: () => ({ folders: [] }),
   useExplorerIndexCommands: () => mocks.index,
@@ -73,7 +74,7 @@ vi.mock('../ColumnStrip', async () => {
   const { useImperativeHandle: imperativeHandle } = await vi.importActual<typeof import('react')>('react');
   return {
     ColumnStrip: ({ files, ref, onAskChat }: { files: Wire.FileChangeDto[]; ref?: Ref<unknown>; onAskChat?: (focus: AskFocus) => void }) => {
-      imperativeHandle(ref, () => ({ handle: vi.fn(), scrollToPath: mocks.scrollToPath }), []);
+      imperativeHandle(ref, () => ({ handle: vi.fn(), scrollToPath: mocks.scrollToPath, revealLines: vi.fn() }), []);
       mocks.askChat = onAskChat;
       return <div data-testid="strip">{files.map((file) => file.path).join(', ')}</div>;
     },

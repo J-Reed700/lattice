@@ -789,6 +789,12 @@
           "markdownDescription": "Enables the continue_in_new_conversation command without any pre-configured scope."
         },
         {
+          "description": "Enables the create_code_tangent command without any pre-configured scope.",
+          "type": "string",
+          "const": "conversation:allow-create-code-tangent",
+          "markdownDescription": "Enables the create_code_tangent command without any pre-configured scope."
+        },
+        {
           "description": "Enables the create_conversation command without any pre-configured scope.",
           "type": "string",
           "const": "conversation:allow-create-conversation",
@@ -871,6 +877,12 @@
           "type": "string",
           "const": "conversation:allow-get-journal-synthesis-result",
           "markdownDescription": "Enables the get_journal_synthesis_result command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_code_tangents command without any pre-configured scope.",
+          "type": "string",
+          "const": "conversation:allow-list-code-tangents",
+          "markdownDescription": "Enables the list_code_tangents command without any pre-configured scope."
         },
         {
           "description": "Enables the list_conversation_linked_documents command without any pre-configured scope.",
@@ -1179,6 +1191,12 @@
           "markdownDescription": "Denies the continue_in_new_conversation command without any pre-configured scope."
         },
         {
+          "description": "Denies the create_code_tangent command without any pre-configured scope.",
+          "type": "string",
+          "const": "conversation:deny-create-code-tangent",
+          "markdownDescription": "Denies the create_code_tangent command without any pre-configured scope."
+        },
+        {
           "description": "Denies the create_conversation command without any pre-configured scope.",
           "type": "string",
           "const": "conversation:deny-create-conversation",
@@ -1261,6 +1279,12 @@
           "type": "string",
           "const": "conversation:deny-get-journal-synthesis-result",
           "markdownDescription": "Denies the get_journal_synthesis_result command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_code_tangents command without any pre-configured scope.",
+          "type": "string",
+          "const": "conversation:deny-list-code-tangents",
+          "markdownDescription": "Denies the list_code_tangents command without any pre-configured scope."
         },
         {
           "description": "Denies the list_conversation_linked_documents command without any pre-configured scope.",

@@ -148,4 +148,45 @@ describe('CodeViewer', () => {
     expect(screen.queryByRole('search')).toBeNull();
     composer.remove();
   });
+
+  it('marks annotated lines in the gutter, named for what they mark, and reports a press', () => {
+    const onPressMark = vi.fn();
+    showViewer({ marks: [{ id: 'm1', line: 4, label: 'Tangent: why the loop' }], onPressMark });
+
+    // CodeMirror keeps its gutters from screen readers: the marks are a pointer's way to the cards.
+    const mark = document.querySelector<HTMLButtonElement>('button.cm-gutter-mark[data-mark-id="m1"]')!;
+    expect(mark).toHaveAccessibleName('Tangent: why the loop');
+    fireEvent.click(mark);
+
+    expect(onPressMark).toHaveBeenCalledExactlyOnceWith('m1');
+  });
+
+  it('fills a block under a line with what the owner renders for it', async () => {
+    showViewer({ inlines: [{ id: 'card', afterLine: 4 }], renderInline: (id) => <p>the {id} under the line</p> });
+
+    const content = await screen.findByText('the card under the line');
+
+    const block = content.closest('.cm-inline-block');
+    expect(block).not.toBeNull();
+    expect(block?.previousElementSibling).toHaveTextContent('int total = 0;');
+  });
+
+  it('takes a block away when the owner does, and puts its content away with it', async () => {
+    const { rerender } = showViewer({ inlines: [{ id: 'card', afterLine: 4 }], renderInline: () => <p>a card</p> });
+    await screen.findByText('a card');
+
+    rerender({ inlines: [] });
+
+    await waitFor(() => expect(screen.queryByText('a card')).not.toBeInTheDocument());
+    expect(document.querySelector('.cm-inline-block')).toBeNull();
+  });
+
+  it('shows the owner\'s actions under the lines picked, and only while some are picked', () => {
+    const { rerender } = showViewer({ selection: { startLine: 3, endLine: 5 }, selectionActions: <button type="button">Ask here</button> });
+    expect(screen.getByRole('button', { name: 'Ask here' })).toBeInTheDocument();
+
+    rerender({ selection: null });
+
+    expect(screen.queryByRole('button', { name: 'Ask here' })).not.toBeInTheDocument();
+  });
 });

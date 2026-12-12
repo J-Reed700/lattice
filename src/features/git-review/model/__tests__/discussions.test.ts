@@ -134,6 +134,15 @@ describe('what shows', () => {
     expect(noteOf(open, true).label).toBe('Discussion, 1 comment, open. Press to show it.');
     expect(noteOf(open, false).label).toBe('Discussion, 1 comment, open. Press to fold it.');
   });
+
+  it('gives the marker the first words of the thread to show on hover, by who wrote them', () => {
+    expect(noteOf(open, false).preview).toBe('You: Why not a `Vec` here?');
+    const long = discussionFixture({ comments: [commentFixture({ author: 'assistant', body: `${'word '.repeat(60)}\nsecond line` })] });
+    const preview = noteOf(long, false).preview ?? '';
+    expect(preview.startsWith('Assistant: word word')).toBe(true);
+    expect(preview.endsWith('…')).toBe(true);
+    expect(preview).not.toContain('second line');
+  });
 });
 
 describe('groupByPath', () => {

@@ -12,6 +12,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 import { DEFAULT_DIFF_OPTIONS, type DiffOptions } from '../model/diffOptions';
+import { CODE_PX_DEFAULT, clampCodePx, DEFAULT_ZOOM, stepCodePx, stepZoom, type ZoomLevel } from '../model/zoom';
 
 export type DiffMode = 'unified' | 'split';
 export type ToolbarState = 'full' | 'compact' | 'hidden';
@@ -70,6 +71,11 @@ export interface ReviewViewState {
   setChatWidth: (px: number) => void;
   autoCollapseViewed: boolean;
   setAutoCollapseViewed: (on: boolean) => void;
+  /** How large the code is drawn, in pixels: half pixels between the bounds in `model/zoom.ts`. */
+  codePx: number;
+  setCodePx: (px: number) => void;
+  /** A step larger (`1`) or smaller (`-1`); `0` is the usual size. */
+  stepCode: (direction: 1 | -1 | 0) => void;
   /** Widths the reader dragged columns to, by review and path. */
   columnWidths: Record<string, Record<string, number>>;
   /** The reviews in `columnWidths`, least recently touched first: the 51st evicts the first. */
@@ -77,6 +83,11 @@ export interface ReviewViewState {
   /** `null` clears the column's own width. Widths are clamped to the allowed range. */
   setColumnWidth: (reviewId: string, path: string, px: number | null) => void;
   // Session only.
+  /** How close the reader is: the map of every file, the strip, or one file in focus (design §12.12). */
+  zoom: ZoomLevel;
+  setZoom: (zoom: ZoomLevel) => void;
+  /** One level nearer (`1`) or further (`-1`); the ends stay. */
+  zoomBy: (direction: 1 | -1) => void;
   collapsed: Record<string, boolean>;
   toggleCollapsed: (path: string) => void;
   focusedPath: string | null;
@@ -86,7 +97,7 @@ export interface ReviewViewState {
   /** The paths of the columns on screen, which the chat is told about with each turn. Published by the strip. */
   visiblePaths: string[];
   setVisiblePaths: (paths: readonly string[]) => void;
-  /** Forgets what belongs to the review just left: collapsed columns, focus and selection. */
+  /** Forgets what belongs to the review just left: collapsed columns, zoom, focus and selection. */
   resetSession: () => void;
 }
 
@@ -103,6 +114,7 @@ type PersistedView = Pick<
   | 'chatSide'
   | 'chatWidth'
   | 'autoCollapseViewed'
+  | 'codePx'
   | 'columnWidths'
   | 'columnWidthReviews'
 >;
@@ -119,6 +131,7 @@ const DEFAULTS: PersistedView = {
   chatSide: 'right',
   chatWidth: DEFAULT_CHAT_PX,
   autoCollapseViewed: false,
+  codePx: CODE_PX_DEFAULT,
   columnWidths: {},
   columnWidthReviews: [],
 };
@@ -199,6 +212,8 @@ export function sanitizePersisted(value: unknown): PersistedView {
         : DEFAULTS.chatWidth,
     autoCollapseViewed:
       typeof stored.autoCollapseViewed === 'boolean' ? stored.autoCollapseViewed : DEFAULTS.autoCollapseViewed,
+    codePx:
+      typeof stored.codePx === 'number' && Number.isFinite(stored.codePx) ? clampCodePx(stored.codePx) : DEFAULTS.codePx,
     ...sanitizeWidths(stored.columnWidths, stored.columnWidthReviews),
   };
 }
@@ -207,6 +222,7 @@ export const useReviewViewStore = create<ReviewViewState>()(
   persist(
     (set) => ({
       ...DEFAULTS,
+      zoom: DEFAULT_ZOOM,
       collapsed: {},
       focusedPath: null,
       selection: null,
@@ -227,6 +243,13 @@ export const useReviewViewStore = create<ReviewViewState>()(
         if (Number.isFinite(px)) set({ chatWidth: clampChatPx(px) });
       },
       setAutoCollapseViewed: (autoCollapseViewed) => set({ autoCollapseViewed }),
+      setCodePx: (px) => {
+        if (Number.isFinite(px)) set({ codePx: clampCodePx(px) });
+      },
+      stepCode: (direction) =>
+        set((state) => ({ codePx: direction === 0 ? CODE_PX_DEFAULT : stepCodePx(state.codePx, direction) })),
+      setZoom: (zoom) => set({ zoom }),
+      zoomBy: (direction) => set((state) => ({ zoom: stepZoom(state.zoom, direction) })),
 
       setColumnWidth: (reviewId, path, px) =>
         set((state) => {
@@ -265,7 +288,7 @@ export const useReviewViewStore = create<ReviewViewState>()(
             ? state
             : { visiblePaths: [...paths] },
         ),
-      resetSession: () => set({ collapsed: {}, focusedPath: null, selection: null, visiblePaths: [] }),
+      resetSession: () => set({ zoom: DEFAULT_ZOOM, collapsed: {}, focusedPath: null, selection: null, visiblePaths: [] }),
     }),
     {
       name: REVIEW_VIEW_STORAGE_KEY,
@@ -282,6 +305,7 @@ export const useReviewViewStore = create<ReviewViewState>()(
         chatSide: state.chatSide,
         chatWidth: state.chatWidth,
         autoCollapseViewed: state.autoCollapseViewed,
+        codePx: state.codePx,
         columnWidths: state.columnWidths,
         columnWidthReviews: state.columnWidthReviews,
       }),

@@ -1,5 +1,14 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
-
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from 'react';
 
 import {
   getChunks,
@@ -24,6 +33,7 @@ import { lineSelection, selectedLines, setLineSelection, type LineRange } from '
 import { viewerTheme } from '@/lib/code/viewerTheme';
 
 import './discussions.css';
+import { NotePreview } from './NotePreview';
 import {
   changeNear,
   pickedToSelection,
@@ -38,8 +48,9 @@ import {
 } from '../model/anchors';
 import { makeOverride, withFinalNewline } from '../model/changesToCm';
 import { blockPosition, BlockHost, inlineBlocks, setInlineBlocks, unfoldAround } from '../model/inlineBlocks';
-
-import type { DiffMode, LineSelection } from '../stores/reviewViewStore';
+import { placeFloating, type FloatingPlace } from '../model/selectionActions';
+import { sameGeometry, selectionGeometry, type SelectionGeometry } from '../model/selectionSpan';
+import { useReviewViewStore, type DiffMode, type LineSelection } from '../stores/reviewViewStore';
 
 /** What a column does for the keys that read its diff (design §12.8). */
 export interface DiffViewHandle {
@@ -54,6 +65,8 @@ export interface DiffViewHandle {
    * else the next after it. `null` when the diff has no change.
    */
   currentChange: () => LineSelection | null;
+  /** Scrolls lines of one version to the middle, opening the run of unchanged lines that holds them. */
+  revealLines: (side: Side, startLine: number) => void;
 }
 
 /** A block between the lines (design §12.4): a discussion's thread, or the composer, drawn under its last line. */
@@ -104,12 +117,21 @@ export interface DiffViewProps {
   /** A block to scroll to, once it is drawn. */
   reveal?: string | null;
   onRevealed?: (key: string) => void;
+  /**
+   * Something that floats against the picked lines without covering them (the action bar, the question box):
+   * above them when there is room, else below, else docked at the corner. `room` is the height it needs.
+   */
+  floating?: { node: ReactNode; room: number } | null;
   ref?: Ref<DiffViewHandle>;
 }
 
 const SELECTED = 'cm-review-selected';
 const COLLAPSE = { margin: 3, minSize: 4 };
+/** The scrolling has been quiet this long: the floating bar comes back at the lines' new place. */
+const SCROLL_SETTLE_MS = 140;
 const NO_BLOCKS: readonly InlineBlock[] = [];
+/** Where what floats goes when it has no lines to stand against yet. */
+const DOCKED: FloatingPlace = { kind: 'dock' };
 const NO_CONTAINERS: ReadonlyMap<string, HTMLElement> = new Map();
 /** A page is the column's height less this, so the last few lines stay in view. */
 const PAGE_OVERLAP_PX = 48;
@@ -258,6 +280,8 @@ interface BuildInput {
   blockHost: BlockHost;
   /** Whether the editors are still wanted, for a grammar that arrives late. */
   wanted: () => boolean;
+  /** An editor scrolled (`true`) or changed its geometry (`false`): where the picked lines are on screen has moved. */
+  moved: (scrolled: boolean) => void;
 }
 
 /** Keeps the two panes of a split view level: only the vertical scroll is shared. */
@@ -299,6 +323,19 @@ function build(input: BuildInput): Built {
         for (const transaction of update.transactions) {
           for (const effect of transaction.effects) if (effect.is(uncollapseUnchanged)) opened.add(effect.value);
         }
+        if (update.geometryChanged || update.viewportChanged || update.heightChanged) input.moved(false);
+      }),
+      // Text picked with the pointer picks its lines, as the line numbers do.
+      EditorView.domEventHandlers({
+        mouseup: (_event, view) => {
+          const { from, to, empty } = view.state.selection.main;
+          if (empty) return false;
+          const startLine = view.state.doc.lineAt(from).number;
+          const endLine = view.state.doc.lineAt(to);
+          // A drag that ends at the very start of a line has not picked that line.
+          input.pick(side, { startLine, endLine: endLine.number > startLine && to === endLine.from ? endLine.number - 1 : endLine.number });
+          return false;
+        },
       }),
     ];
   };
@@ -309,6 +346,8 @@ function build(input: BuildInput): Built {
       top = primary.scrollDOM.scrollTop;
     };
     primary.scrollDOM.addEventListener('scroll', track, { passive: true });
+    const scrolled = () => input.moved(true);
+    for (const { view } of editors) view.scrollDOM.addEventListener('scroll', scrolled, { passive: true });
     for (const { view } of editors) fillLanguageSlot(view, codeLanguage, input.wanted);
     return {
       editors,
@@ -321,6 +360,7 @@ function build(input: BuildInput): Built {
       signatures: new Map(),
       scrollTop: () => top,
       destroy: () => {
+        for (const { view } of editors) view.scrollDOM.removeEventListener('scroll', scrolled);
         stop();
         input.blockHost.destroy();
       },
@@ -413,7 +453,7 @@ const signatureOf = (blocks: readonly PlacedBlock[]): string =>
         block.above,
         block.ghost,
         block.marks.join(','),
-        block.note ? `${block.note.tone}/${block.note.count}/${block.note.folded}/${block.note.label}` : '',
+        block.note ? `${block.note.tone}/${block.note.count}/${block.note.folded}/${block.note.label}/${block.note.preview ?? ''}` : '',
       ].join(':'),
     )
     .join('|');
@@ -491,10 +531,19 @@ export function DiffView({
   onAdd,
   reveal = null,
   onRevealed,
+  floating = null,
   ref,
 }: DiffViewProps) {
+  const frameRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const builtRef = useRef<Built | null>(null);
+  const codePx = useReviewViewStore((state) => state.codePx);
+  // Where the picked lines are, for what floats against them; and whether they are moving, which hides it until they stop.
+  const [span, setSpan] = useState<SelectionGeometry | null>(null);
+  const [moving, setMoving] = useState(false);
+  const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [preview, setPreview] = useState<{ text: string; rect: DOMRect } | null>(null);
+  const dismissPreview = useCallback(() => setPreview(null), []);
   // Where each block's content is drawn: the elements the editors made, by the block's key.
   const [containers, setContainers] = useState<ReadonlyMap<string, HTMLElement>>(NO_CONTAINERS);
   // A merge view draws a last line without a line break as a changed line, not as the one before it that
@@ -509,6 +558,34 @@ export function DiffView({
     latest.current = { onSelect, counts, selection, wrap, memoryKey, memory, onMemory, blocks, onToggleBlock, onAdd, onRevealed };
   });
 
+  /** Reads where the picked lines are now; the same geometry is not stored again. */
+  const measureSpan = useCallback(() => {
+    const built = builtRef.current;
+    const frame = frameRef.current;
+    const picked = latest.current.selection;
+    const next = built && frame && picked?.path === path ? selectionGeometry(built.editors, picked, frame) : null;
+    setSpan((current) => (sameGeometry(current, next) ? current : next));
+  }, [path]);
+
+  /** The picked lines moved on screen: a scroll hides what floats against them until it stops; a change of layout is read at once. */
+  const moved = useCallback(
+    (scrolled: boolean) => {
+      if (latest.current.selection?.path !== path) return;
+      if (!scrolled) {
+        measureSpan();
+        return;
+      }
+      setMoving(true);
+      clearTimeout(settle.current);
+      settle.current = setTimeout(() => {
+        setMoving(false);
+        measureSpan();
+      }, SCROLL_SETTLE_MS);
+    },
+    [measureSpan, path],
+  );
+  useEffect(() => () => clearTimeout(settle.current), []);
+
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -519,6 +596,7 @@ export function DiffView({
     const blockHost = new BlockHost({
       onContainers: setContainers,
       onToggle: (keys) => latest.current.onToggleBlock?.(keys),
+      onPreview: setPreview,
       onAdd: (side, line) => {
         const { counts: lines, selection: picked, onAdd: add } = latest.current;
         if (!add || line < 1 || line > lines[side]) return;
@@ -548,6 +626,7 @@ export function DiffView({
       pickRemoved: (range) => choose(range ? { kind: 'unified', head: null, removed: range } : null),
       blockHost,
       wanted: () => wanted,
+      moved,
     });
     builtRef.current = built;
 
@@ -561,6 +640,7 @@ export function DiffView({
     }
     paintSelection(built, path, latest.current.selection);
     applyBlocks(built, latest.current.blocks, diff, mode);
+    measureSpan();
 
     return () => {
       wanted = false;
@@ -568,8 +648,9 @@ export function DiffView({
       built.destroy();
       builtRef.current = null;
       setContainers(NO_CONTAINERS);
+      setPreview(null);
     };
-  }, [path, language, mode, shown.base, shown.head, diff, wholeFile]);
+  }, [path, language, mode, shown.base, shown.head, diff, wholeFile, measureSpan, moved]);
 
   useEffect(() => {
     if (builtRef.current) applyBlocks(builtRef.current, blocks, diff, mode);
@@ -585,7 +666,14 @@ export function DiffView({
 
   useEffect(() => {
     if (builtRef.current) paintSelection(builtRef.current, path, selection);
-  }, [path, selection]);
+    measureSpan();
+  }, [measureSpan, path, selection]);
+
+  // How large the code is drawn is the reader's: the editors measure their lines again for the new size.
+  useLayoutEffect(() => {
+    hostRef.current?.style.setProperty('--review-code-px', `${codePx}px`);
+    for (const { view } of builtRef.current?.editors ?? []) view.requestMeasure();
+  }, [codePx]);
 
   useImperativeHandle(ref, () => ({
     goToChange: (direction) => {
@@ -608,15 +696,50 @@ export function DiffView({
       const change = changeNear(diff, line, sided ?? 'head');
       return change && { path, ...change };
     },
+    revealLines: (side, startLine) => {
+      const built = builtRef.current;
+      const editor = built?.editors.find((candidate) => candidate.side === side);
+      if (!built || !editor) return;
+      const { view } = editor;
+      if (!built.wholeFile) {
+        // The panes of a split view fold the same runs, so every editor is given: the one with the line, and the others with none.
+        const given = built.editors.map((other) => ({ view: other.view, lines: other === editor ? [startLine] : [] }));
+        unfoldAround(given, COLLAPSE.margin, COLLAPSE.minSize);
+      }
+      const at = view.state.doc.line(Math.min(Math.max(startLine, 1), view.state.doc.lines)).from;
+      view.dispatch({ effects: EditorView.scrollIntoView(at, { y: 'center' }) });
+    },
   }));
+
+  const place: FloatingPlace | null = floating ? (span ? placeFloating(span, span.frameHeight, floating.room) : DOCKED) : null;
+  const floatingStyle =
+    place?.kind === 'above'
+      ? { left: Math.max(8, span?.left ?? 8), bottom: place.offset }
+      : place?.kind === 'below'
+        ? { left: Math.max(8, span?.left ?? 8), top: place.offset }
+        : { right: 12, top: 8 };
 
   return (
     <>
-      <div ref={hostRef} className={`review-diff review-diff--${mode} h-full min-h-0`} />
+      <div ref={frameRef} className="review-diff-frame">
+        <div ref={hostRef} className={`review-diff review-diff--${mode} h-full min-h-0`} />
+        {floating && place && (
+          <div
+            className="review-floating"
+            data-place={place.kind}
+            data-moving={moving || undefined}
+            hidden={place.kind === 'hidden'}
+            style={floatingStyle}
+          >
+            {floating.node}
+          </div>
+        )}
+      </div>
       {blocks.map((block) => {
         const container = containers.get(block.key);
         return container ? createPortal(block.content, container, block.key) : null;
       })}
+      {preview && <NotePreview text={preview.text} rect={preview.rect} onDismiss={dismissPreview} />}
     </>
   );
 }

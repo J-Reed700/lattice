@@ -3,6 +3,8 @@
 //! nothing.
 use super::Container;
 use crate::features::conversation::chat::ports::ChatStorage;
+use crate::features::conversation::code_tangent::{CodeAnchor, CodeAnchorParts, CodeSurface};
+use crate::features::conversation::repository::ConversationRepository;
 use crate::infrastructure::persistence::database::{initialize_database, DatabaseConnection};
 use lattice_core::application::contracts::explorer::ExplorerFocusDto;
 use lattice_core::application::contracts::tools::FunctionCall;
@@ -132,6 +134,70 @@ async fn a_folders_turn_shows_the_open_file_its_focus_names() -> anyhow::Result<
         .ok_or_else(|| anyhow::anyhow!("a folder's thread reads its folder"))?;
     let shown = unfocused.context_block(4_000, false, None).await?;
     assert!(!shown.contains("Open file"), "no file is open: {shown}");
+    Ok(())
+}
+
+/// A tangent on code is about its own lines. The file Explorer has open is not
+/// what it asks about, so the turn shows the tangent's lines and not that file;
+/// a tangent on a commit shows no file at all, since the folder may hold other
+/// code there, and the quoted lines open its transcript.
+#[tokio::test]
+async fn a_code_tangents_turn_shows_its_own_lines_not_the_file_open_beside_it() -> anyhow::Result<()>
+{
+    let data = tempfile::tempdir()?;
+    let (container, db) = container_with_chats(data.path()).await?;
+    std::fs::write(data.path().join("notes.txt"), "first line\nsecond line\n")?;
+    std::fs::write(data.path().join("a.txt"), "alpha\nbeta\ngamma\ndelta\n")?;
+    let root = data.path().to_string_lossy().into_owned();
+    let tangents = ConversationRepository::new(db);
+    let open_elsewhere = TurnFocus {
+        explorer: Some(ExplorerFocusDto {
+            open_path: Some("notes.txt".to_string()),
+            selection: None,
+        }),
+        ..TurnFocus::default()
+    };
+    let anchor = |revision: Option<&str>| {
+        CodeAnchor::new(CodeAnchorParts {
+            root: root.clone(),
+            path: "a.txt".into(),
+            start_line: 2,
+            line_count: 2,
+            revision: revision.map(str::to_owned),
+            excerpt: "beta\ngamma\n".into(),
+            surface: CodeSurface::Explorer,
+            review_id: None,
+        })
+    };
+
+    let working_tree = tangents
+        .create_code_tangent("folder", &anchor(None)?)
+        .await?;
+    let shown = container
+        .turn_source(&working_tree.conversation_id, &open_elsewhere, names())
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("a tangent on code reads its folder"))?
+        .context_block(4_000, false, None)
+        .await?;
+    assert!(
+        shown.contains("lines 2–3") && shown.contains("beta") && shown.contains("gamma"),
+        "the tangent's lines are shown: {shown}"
+    );
+    assert!(
+        !shown.contains("second line") && !shown.contains("alpha"),
+        "neither the open file nor the lines around: {shown}"
+    );
+
+    let at_a_commit = tangents
+        .create_code_tangent("folder", &anchor(Some("3fa9c1d0e7"))?)
+        .await?;
+    let shown = container
+        .turn_source(&at_a_commit.conversation_id, &open_elsewhere, names())
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("a tangent on code reads its folder"))?
+        .context_block(4_000, false, None)
+        .await?;
+    assert!(!shown.contains("Open file"), "no file is shown: {shown}");
     Ok(())
 }
 

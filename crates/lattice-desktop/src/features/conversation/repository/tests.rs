@@ -4,6 +4,7 @@ use crate::features::conversation::repository::BranchRepository;
 use lattice_core::shared::persistence::Database;
 use sqlx::SqlitePool;
 
+mod code_tangents;
 mod conversations;
 mod copies;
 mod document_references;

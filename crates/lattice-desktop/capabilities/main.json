@@ -111,6 +111,8 @@
     "conversation:allow-generate-chat-starters",
     "conversation:allow-create-conversation-tangent",
     "conversation:allow-list-conversation-tangents",
+    "conversation:allow-create-code-tangent",
+    "conversation:allow-list-code-tangents",
     "conversation:allow-promote-conversation-tangent",
     "conversation:allow-list-conversations",
     "conversation:allow-get-conversation",

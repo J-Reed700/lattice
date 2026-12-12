@@ -30,8 +30,17 @@ export interface DiscussionViewState {
   setBand: (path: string, open: boolean) => void;
   /** The lines a new discussion is being written on. One composer is open at a time. */
   composer: LineSelection | null;
-  openComposer: (target: LineSelection) => void;
+  /** The composer opens with the lines as a suggested replacement already in it. */
+  composerSuggests: boolean;
+  openComposer: (target: LineSelection, suggest?: boolean) => void;
   closeComposer: () => void;
+  /** The lines a tangent is being asked about: the question box is open on them (design §12.12). */
+  asking: LineSelection | null;
+  openAsk: (target: LineSelection) => void;
+  closeAsk: () => void;
+  /** The tangent that was just asked or walked to: its card takes the focus. */
+  focusedTangent: string | null;
+  setFocusedTangent: (id: string | null) => void;
   /** The discussion `a`, `d` and `n`/`p` start from: the last one walked to or worked in. */
   focusedDiscussion: string | null;
   setFocusedDiscussion: (id: string | null) => void;
@@ -47,6 +56,9 @@ const SESSION = {
   folds: {} as Record<string, boolean>,
   bands: {} as Record<string, boolean>,
   composer: null as LineSelection | null,
+  composerSuggests: false,
+  asking: null as LineSelection | null,
+  focusedTangent: null as string | null,
   focusedDiscussion: null as string | null,
   reveal: null as string | null,
 };
@@ -60,8 +72,11 @@ export const useDiscussionViewStore = create<DiscussionViewState>()(
       toggleHideResolved: () => set((state) => ({ hideResolved: !state.hideResolved })),
       setFold: (id, open) => set((state) => (state.folds[id] === open ? state : { folds: { ...state.folds, [id]: open } })),
       setBand: (path, open) => set((state) => (state.bands[path] === open ? state : { bands: { ...state.bands, [path]: open } })),
-      openComposer: (composer) => set({ composer }),
-      closeComposer: () => set({ composer: null }),
+      openComposer: (composer, suggest = false) => set({ composer, composerSuggests: suggest }),
+      closeComposer: () => set({ composer: null, composerSuggests: false }),
+      openAsk: (asking) => set({ asking }),
+      closeAsk: () => set({ asking: null }),
+      setFocusedTangent: (focusedTangent) => set({ focusedTangent }),
       setFocusedDiscussion: (focusedDiscussion) => set({ focusedDiscussion }),
       requestReveal: (reveal) => set({ reveal }),
       clearReveal: (key) => set((state) => (state.reveal === key ? { reveal: null } : state)),

@@ -29,6 +29,8 @@ describe('usePromoteTangentMutation', () => {
     expect(h.api.promoteConversationTangent).toHaveBeenCalledWith('t1');
     expect(client.getQueryData(conversationKeys.detail('t1'))).toEqual({ id: 't1', title: 'Silk Road' });
     expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: conversationKeys.lists });
+    // A tangent on code that became a conversation has left the code it was marked on.
+    expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: conversationKeys.codeTangents });
   });
 
   it('throws a refused promotion', async () => {

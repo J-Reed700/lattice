@@ -10,6 +10,13 @@ export const conversationKeys = {
   all: ['conversations'] as const,
   lists: ['conversations', 'list'] as const,
   tangents: (parentId: string) => ['conversations', 'tangents', parentId] as const,
+  /**
+   * The tangents on code, a file's at a time. Whatever deletes a conversation
+   * or makes a tangent one refreshes the prefix, so no gutter keeps a mark for
+   * a tangent that is gone.
+   */
+  codeTangents: ['conversations', 'code-tangents'] as const,
+  codeTangentsOf: (root: string, path: string) => ['conversations', 'code-tangents', root, path] as const,
   list: (params: ConversationListParams) => ['conversations', 'list', params] as const,
   detail: (id: string) => ['conversations', 'detail', id] as const,
   messages: (id: string) => ['conversations', 'messages', id] as const,

@@ -149,7 +149,7 @@ export function changeNear(
   return { side: opposite(side), startLine: other.start, lineCount: other.count };
 }
 
-export type NoteTone = 'open' | 'resolved' | 'draft';
+export type NoteTone = 'open' | 'resolved' | 'draft' | 'tangent';
 
 /** What the gutter says for the lines a block is about. */
 export interface NoteInfo {
@@ -159,6 +159,8 @@ export interface NoteInfo {
   count: number;
   /** The block is folded to a line, so the marker would unfold it. */
   folded: boolean;
+  /** What hovering the marker shows of the block: its words, a line or two. */
+  preview?: string;
 }
 
 /** A block as a column asks for it: under `endLine` of one version, with a marker on its lines. */

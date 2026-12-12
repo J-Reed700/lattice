@@ -45,23 +45,38 @@ const inRouter = (ui: ReactElement) => (
 );
 
 describe('ScopeBar', () => {
-  it('names the folder and offers a way out of it and a way to review its changes', async () => {
+  beforeEach(() => useExplorerStore.setState({ openPath: null, selection: null }));
+
+  it('names the folder and offers a way out of it and a way to flip to Reviewer', async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     render(inRouter(<ScopeBar root={{ root: ROOT, name: 'project' }} onClose={onClose} />));
     expect(screen.getByText('project')).toBeInTheDocument();
     expect(screen.getByText(ROOT)).toBeInTheDocument();
     // No breadcrumb to widen the scope, no picker to swap it.
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Review changes', 'Close folder']);
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Close folder']);
+    expect(screen.getByRole('tab', { name: 'Explorer' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Reviewer' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Close folder' }));
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it('opens Review on the folder, with no import from it', async () => {
+  it('flips to Reviewer on the folder, with no import from it', async () => {
     const user = userEvent.setup();
     render(inRouter(<ScopeBar root={{ root: ROOT, name: 'project' }} onClose={vi.fn()} />));
-    await user.click(screen.getByRole('button', { name: 'Review changes' }));
+    await user.click(screen.getByRole('tab', { name: 'Reviewer' }));
     expect(screen.getByTestId('where')).toHaveTextContent(`/review?root=${encodeURIComponent(ROOT)}`);
+    expect(screen.getByTestId('where')).not.toHaveTextContent('path=');
+  });
+
+  it('carries the open file and the first line picked across the flip', async () => {
+    const user = userEvent.setup();
+    useExplorerStore.setState({ openPath: 'src/main.rs', selection: { startLine: 4, endLine: 9 } });
+    render(inRouter(<ScopeBar root={{ root: ROOT, name: 'project' }} onClose={vi.fn()} />));
+    await user.click(screen.getByRole('tab', { name: 'Reviewer' }));
+    expect(screen.getByTestId('where')).toHaveTextContent(
+      `/review?root=${encodeURIComponent(ROOT)}&path=${encodeURIComponent('src/main.rs')}&line=4`,
+    );
   });
 
   it('hides and shows the folder tree', async () => {

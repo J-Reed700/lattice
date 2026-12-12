@@ -283,7 +283,12 @@ export function useConversationActions({ queryClient, addRequestedId, lifecycle 
       queryClient.removeQueries({ queryKey: conversationKeys.webSources(removedId), exact: true });
       queryClient.removeQueries({ queryKey: conversationKeys.tangents(removedId), exact: true });
     }
-    await Promise.all([invalidateLists(), queryClient.invalidateQueries({ queryKey: conversationKeys.allBookmarks })]);
+    await Promise.all([
+      invalidateLists(),
+      queryClient.invalidateQueries({ queryKey: conversationKeys.allBookmarks }),
+      // The conversation may have been a tangent on code, or held some: a gutter marks neither once it is gone.
+      queryClient.invalidateQueries({ queryKey: conversationKeys.codeTangents }),
+    ]);
     return true;
   }, [api, invalidateLists, lifecycle, queryClient]);
 

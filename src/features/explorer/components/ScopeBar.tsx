@@ -1,8 +1,8 @@
-import { Folder, GitCompareArrows, PanelLeft, SlidersHorizontal, X } from 'lucide-react';
+import { Folder, PanelLeft, SlidersHorizontal, X } from 'lucide-react';
 
+import { SurfaceSwitch } from '@/components/SurfaceSwitch';
 import { Button } from '@/components/ui/button';
-import type { ExplorerRoot, FolderIndexStatus } from '@/features/explorer/stores/explorerStore';
-import { useAppNavigate } from '@/hooks/useAppNavigate';
+import { useExplorerStore, type ExplorerRoot, type FolderIndexStatus } from '@/features/explorer/stores/explorerStore';
 
 import { IndexStatusPill } from './IndexStatusPill';
 
@@ -41,7 +41,8 @@ export function ScopeBar({
   treeHidden = false,
   onToggleTree,
 }: ScopeBarProps) {
-  const navigate = useAppNavigate();
+  const openPath = useExplorerStore((state) => state.openPath);
+  const line = useExplorerStore((state) => state.selection?.startLine ?? null);
   return (
     <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface px-3">
       {onToggleTree && (
@@ -65,16 +66,7 @@ export function ScopeBar({
         <IndexStatusPill status={indexStatus} onRebuild={() => onRebuildIndex?.()} onRetry={() => onRetryIndex?.()} />
       )}
       <span className="flex-1" aria-hidden="true" />
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={() => navigate(`/review?${new URLSearchParams({ root: root.root }).toString()}`)}
-        title="Read this folder's git changes in Review"
-      >
-        <GitCompareArrows className="h-3.5 w-3.5 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
-        Review changes
-      </Button>
+      <SurfaceSwitch current="explorer" target={{ root: root.root, path: openPath, line }} />
       {onSettings && (
         <Button
           type="button"

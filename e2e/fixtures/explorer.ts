@@ -62,6 +62,7 @@ export async function installExplorerFixture(page: Page) {
     last_learning_window_shortfall: () => null,
     list_journals: () => [],
     list_conversation_tangents: () => [],
+    list_code_tangents: () => [],
     list_conversation_linked_documents: () => [],
     list_conversation_web_sources: () => [],
     list_conversation_spaces: () => [{ id: 'space_general', name: 'General', isArchived: false }],

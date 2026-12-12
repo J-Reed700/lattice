@@ -39,7 +39,11 @@ export function usePromoteTangentMutation() {
     mutationFn: async (tangent: ConversationTangentDto) => unwrap(await api.promoteConversationTangent(tangent.conversationId)),
     onSuccess: async (conversation, tangent) => {
       queryClient.setQueryData(conversationKeys.detail(tangent.conversationId), conversation);
-      await queryClient.invalidateQueries({ queryKey: conversationKeys.lists });
+      // A tangent on code that became a conversation has left the code, and its mark with it.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: conversationKeys.lists }),
+        queryClient.invalidateQueries({ queryKey: conversationKeys.codeTangents }),
+      ]);
     },
   });
 }

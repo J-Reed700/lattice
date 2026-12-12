@@ -1,0 +1,16 @@
+/* The switch sits in a header row beside controls 28px tall, so it is as tall
+   as they are, not as a field is. */
+.surface-switch.ui-navigation-tabs--segmented {
+  padding: 2px;
+  flex-wrap: nowrap;
+}
+
+.surface-switch .ui-navigation-tablist {
+  flex-wrap: nowrap;
+}
+
+.surface-switch .ui-navigation-tab {
+  min-height: 22px;
+  padding: 2px 10px;
+  font-size: 12px;
+}

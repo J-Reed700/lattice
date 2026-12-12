@@ -73,6 +73,7 @@ export function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShortcutsMod
         { keys: [cmd, '['], description: 'Back to the previous file' },
         { keys: [cmd, ']'], description: 'Forward to the next file' },
         { keys: [cmd, '\\'], description: 'Hide or show the folder tree' },
+        { keys: ['T'], description: 'Ask a tangent about the lines you picked' },
       ],
     },
     {

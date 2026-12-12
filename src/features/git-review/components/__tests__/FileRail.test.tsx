@@ -1,20 +1,22 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { renderWithApi } from '@/tests/renderWithApi';
 
 import '@/tests/interactionDom';
 
+import { codeTangentState, resetCodeTangents, tangentFixture } from '../../__tests__/codeTangentsMock';
 import { anchorFixture, commentFixture, discussionFixture } from '../../__tests__/discussionFixtures';
-import { fileFixture, ok } from '../../__tests__/fixtures';
+import { fileFixture, ok, ROOT } from '../../__tests__/fixtures';
 import { useDiscussionViewStore } from '../../stores/discussionViewStore';
 import { FileRail, type FileRailProps } from '../FileRail';
 
 vi.mock('@/components/TiptapEditor', () => ({
   TiptapViewer: ({ content }: { content: string }) => <div>{content}</div>,
 }));
+vi.mock('@/features/code-tangents', async () => (await import('../../__tests__/codeTangentsMock')).codeTangentsModule());
 
 type Api = Parameters<typeof renderWithApi>[1];
 
@@ -28,6 +30,7 @@ const initialDiscussions = useDiscussionViewStore.getInitialState();
 
 beforeEach(() => {
   useDiscussionViewStore.setState(initialDiscussions, true);
+  resetCodeTangents();
 });
 
 const FILES = [
@@ -231,6 +234,76 @@ describe('Not in this round', () => {
       await user.click(within(await section()).getByRole('button', { name: /src\/gone\.rs/ }));
       await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^Fold the discussion/ }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+  });
+});
+
+describe('the file list as a filmstrip', () => {
+  const round = { headKind: 'worktree' as const, headCommit: 'h'.repeat(40), baseCommit: 'b'.repeat(40) };
+  const files = [fileFixture('src/a.rs', { added: 30, removed: 2 }), fileFixture('src/b.rs', { viewed: 'yes' }), fileFixture('src/c.rs')];
+
+  it('draws a thumbnail of the change under each file', () => {
+    const { container } = render(railOf({ files, focusedPath: null, onSelect: vi.fn() }));
+    expect(container.querySelectorAll('.review-rail-item__minimap')).toHaveLength(3);
+    // The size of the change, from the counts the list has: the biggest file's bar is the longest.
+    const bar = container.querySelector<HTMLElement>('.review-rail-item__minimap');
+    expect(bar?.style.getPropertyValue('--review-minimap')).toContain('linear-gradient');
+  });
+
+  it('shows how many tangents a file has, and says so in its name', () => {
+    codeTangentState.byPath.set('src/a.rs', [tangentFixture('t1', { path: 'src/a.rs' }), tangentFixture('t2', { path: 'src/a.rs' })]);
+    render(railOf({ files, focusedPath: null, onSelect: vi.fn(), root: ROOT, round }));
+    const a = screen.getByRole('button', { name: 'src/a.rs, modified, 2 tangents' });
+    expect(a).toHaveTextContent('2');
+    expect(within(a).getByTitle('2 tangents')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'src/c.rs, modified' })).toBeInTheDocument();
+  });
+
+  it('counts only the tangents that belong in the round', () => {
+    codeTangentState.byPath.set('src/a.rs', [tangentFixture('t1', { path: 'src/a.rs' }), tangentFixture('t2', { path: 'src/a.rs', revision: 'c'.repeat(40) })]);
+    render(railOf({ files, focusedPath: null, onSelect: vi.fn(), root: ROOT, round }));
+    expect(screen.getByRole('button', { name: 'src/a.rs, modified, 1 tangent' })).toBeInTheDocument();
+  });
+
+  it('asks for no tangents of a review that has no folder', () => {
+    codeTangentState.byPath.set('src/a.rs', [tangentFixture('t1', { path: 'src/a.rs' })]);
+    render(railOf({ files, focusedPath: null, onSelect: vi.fn(), round }));
+    expect(screen.getByRole('button', { name: 'src/a.rs, modified' })).toBeInTheDocument();
+  });
+
+  describe('scrubbing', () => {
+    const at = (path: string): HTMLElement => screen.getByRole('button', { name: new RegExp(path.replace('.', '\\.')) });
+    let elementFromPoint: typeof document.elementFromPoint;
+
+    beforeEach(() => {
+      elementFromPoint = document.elementFromPoint;
+      // jsdom has no layout: the pointer is over the file whose row is at its height.
+      document.elementFromPoint = (_x: number, y: number) => at(y < 20 ? 'src/a.rs' : y < 40 ? 'src/b.rs' : 'src/c.rs');
+    });
+    afterEach(() => {
+      document.elementFromPoint = elementFromPoint;
+    });
+
+    it('moves through the files as the pointer drags down the list, and the click that ends it chooses nothing', async () => {
+      const onScrub = vi.fn();
+      const onSelect = vi.fn();
+      render(railOf({ files, focusedPath: null, onSelect, onScrub }));
+      const user = userEvent.setup();
+      await user.pointer([
+        { keys: '[MouseLeft>]', target: at('src/a.rs'), coords: { clientX: 5, clientY: 10 } },
+        { target: at('src/b.rs'), coords: { clientX: 5, clientY: 30 } },
+        { target: at('src/c.rs'), coords: { clientX: 5, clientY: 50 } },
+        { keys: '[/MouseLeft]', target: at('src/c.rs'), coords: { clientX: 5, clientY: 50 } },
+      ]);
+      expect(onScrub.mock.calls).toEqual([['src/b.rs'], ['src/c.rs']]);
+      expect(onSelect).not.toHaveBeenCalled();
+    });
+
+    it('does not scrub without a way to, and a plain click still chooses a file', async () => {
+      const onSelect = vi.fn();
+      render(railOf({ files, focusedPath: null, onSelect }));
+      await userEvent.setup().click(at('src/b.rs'));
+      expect(onSelect).toHaveBeenCalledWith('src/b.rs');
     });
   });
 });

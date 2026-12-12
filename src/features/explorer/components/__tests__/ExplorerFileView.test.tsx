@@ -8,6 +8,19 @@ import { useExplorerStore } from '@/features/explorer/stores/explorerStore';
 import { ExplorerFileView } from '../ExplorerFileView';
 
 const mocks = vi.hoisted(() => ({ read: vi.fn(), locate: vi.fn() }));
+// Tangents on code have their own tests; here the file shows with none.
+vi.mock('@/features/code-tangents', () => {
+  const none: never[] = [];
+  return {
+    useCodeTangents: () => ({ tangents: none, isPending: false }),
+    anchorProblem: () => null,
+    endLine: (anchor: { startLine: number; lineCount: number }) => anchor.startLine + anchor.lineCount - 1,
+    linesOf: (text: string) => text.split(/\r\n|\r|\n/),
+    locateAnchor: () => null,
+    AskTangentPopover: () => null,
+    CodeTangentCard: () => null,
+  };
+});
 vi.mock('@/lib/api', () => {
   const mockApi = { explorerReadFile: mocks.read, explorerLocateFile: mocks.locate };
   return { VaultAPI: mockApi, default: mockApi };

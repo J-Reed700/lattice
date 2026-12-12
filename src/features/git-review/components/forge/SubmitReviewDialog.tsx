@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 
-import { ExternalLink, RefreshCw, TriangleAlert } from 'lucide-react';
+import { Check, ExternalLink, RefreshCw, TriangleAlert } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -16,7 +16,15 @@ import { useRefreshReview } from '../../api/queries';
 import { excerpt } from '../../model/discussions';
 import { allowedVerdicts, type SubmitVerdict } from '../../model/forgeLabels';
 import { plural } from '../../model/format';
-import { describeSubmit, describeTarget, pendingEntries, unplaceable, type PendingEntry } from '../../model/publish';
+import {
+  describeOutgoing,
+  describeSubmit,
+  describeTarget,
+  pendingEntries,
+  unplaceable,
+  VERDICT_HINTS,
+  type PendingEntry,
+} from '../../model/publish';
 import { KindChip } from '../CommentBody';
 
 export interface SubmitReviewDialogProps {
@@ -145,7 +153,15 @@ export function SubmitReviewDialog({ review, onClose }: SubmitReviewDialogProps)
 
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
-      <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent
+        className="max-h-[88vh] overflow-y-auto sm:max-w-xl"
+        // ⌘↵ sends, wherever in the dialog the reader is.
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || finished || submit.isPending || moved || nothing) return;
+          event.preventDefault();
+          send();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Submit review</DialogTitle>
           <DialogDescription>
@@ -167,7 +183,12 @@ export function SubmitReviewDialog({ review, onClose }: SubmitReviewDialogProps)
 
         {finished ? (
           <div role="status" className="flex flex-col gap-2">
-            <p className="text-ui text-text-primary">{describeSubmit(outcome)}</p>
+            <p className="flex items-center gap-2 text-ui font-medium text-text-primary">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-success-muted text-success-fg">
+                <Check aria-hidden="true" className="h-3 w-3" strokeWidth={2.5} />
+              </span>
+              {describeSubmit(outcome)}
+            </p>
             {outcome.verdictError && (
               <p role="alert" className="text-xs text-danger-fg">
                 Your verdict didn&apos;t go: {outcome.verdictError}
@@ -215,11 +236,13 @@ export function SubmitReviewDialog({ review, onClose }: SubmitReviewDialogProps)
                   </label>
                 ))}
               </div>
+              <p className="text-xs text-text-muted">{VERDICT_HINTS[verdict]}</p>
             </fieldset>
             <section aria-label="What will be published" className="flex flex-col gap-1.5">
               <h3 className="text-xs font-medium text-text-secondary">
                 {plural(waiting.length, 'comment', 'comments')} will be published
               </h3>
+              <p className="text-xs text-text-muted">{describeOutgoing(waiting, labels.verdicts[verdict])}</p>
               <PendingList
                 entries={waiting}
                 asFile={fileIds}

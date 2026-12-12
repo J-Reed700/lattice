@@ -5,7 +5,11 @@ use super::chat::{
     MessageAttachments, ToolPreferences,
 };
 use crate::features::conversation::chat::ports::{ChatRuntime, ConversationBranches};
-use crate::features::conversation::tangent_dto::{ConversationTangentDto, CreateTangentRequestDto};
+use crate::features::conversation::code_tangent::CodeAnchor;
+use crate::features::conversation::tangent_dto::{
+    ConversationTangentDto, CreateCodeTangentRequestDto, CreateTangentRequestDto,
+    ListCodeTangentsRequestDto,
+};
 use lattice_core::application::contracts::images::ChatImageDto;
 use lattice_core::domain::models::model_ref::ModelRef;
 use lattice_core::shared::{error::AppError, ipc::ApiError};
@@ -21,6 +25,40 @@ pub async fn create_conversation_tangent_impl(
         .map_err(ApiError::from)?;
     copy_branch_pictures(runtime, &tangent.conversation_id).await;
     Ok(tangent)
+}
+
+/// Opens a tangent on a range of code. The range is checked here, before the
+/// store is asked to write anything, so a range that breaks a rule never
+/// reaches the database.
+pub async fn create_conversation_code_tangent_impl(
+    request: CreateCodeTangentRequestDto,
+    runtime: &dyn ChatRuntime,
+) -> Result<ConversationTangentDto, ApiError> {
+    create_code_tangent(runtime.conversation_branches().as_ref(), request).await
+}
+
+async fn create_code_tangent(
+    branches: &dyn ConversationBranches,
+    request: CreateCodeTangentRequestDto,
+) -> Result<ConversationTangentDto, ApiError> {
+    let anchor = CodeAnchor::try_from(request.anchor)
+        .map_err(|error| ApiError::from(AppError::InvalidInput(error.to_string())))?;
+    branches
+        .create_code_tangent(&request.parent_conversation_id, &anchor)
+        .await
+        .map_err(ApiError::from)
+}
+
+/// The tangents on one file of a repository.
+pub async fn list_code_tangents_impl(
+    request: ListCodeTangentsRequestDto,
+    runtime: &dyn ChatRuntime,
+) -> Result<Vec<ConversationTangentDto>, ApiError> {
+    runtime
+        .conversation_branches()
+        .list_code_tangents(&request.root, &request.path)
+        .await
+        .map_err(ApiError::from)
 }
 
 /// Give a branch its own copies of the pictures its copied messages show,
@@ -517,17 +555,74 @@ mod tests {
         let pool = lattice_core::shared::testing::sqlite::migrated_in_memory()
             .await
             .unwrap();
-        let db = Database::new(pool);
+        let db = Database::new(pool.clone());
         let id = ConversationRepository::new(db.clone())
             .create("Thread", None)
             .await
             .unwrap()
             .id
             .to_string();
+        sqlx::query("UPDATE conversations SET explorer_root = '/work/lattice' WHERE id = ?")
+            .bind(&id)
+            .execute(&pool)
+            .await
+            .unwrap();
         (
             BranchRepository::new(db, std::sync::Arc::new(NothingKept)),
             id,
         )
+    }
+
+    fn code_request(parent: &str, line_count: u32) -> CreateCodeTangentRequestDto {
+        use crate::features::conversation::tangent_dto::{CodeAnchorDto, CodeSurfaceDto};
+        CreateCodeTangentRequestDto {
+            parent_conversation_id: parent.to_owned(),
+            anchor: CodeAnchorDto {
+                root: "/work/lattice".into(),
+                path: "src/app.rs".into(),
+                start_line: 40,
+                line_count,
+                revision: None,
+                excerpt: "fn main() {}\n".into(),
+                surface: CodeSurfaceDto::Explorer,
+                review_id: None,
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn a_range_that_breaks_a_rule_is_refused_in_words_and_writes_nothing() {
+        let (repo, id) = thread().await;
+
+        let error = create_code_tangent(&repo, code_request(&id, 0))
+            .await
+            .unwrap_err();
+
+        assert!(
+            error.message.contains("Select some lines of code"),
+            "{error:?}"
+        );
+        assert!(repo.list_tangents(&id).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_range_that_holds_is_opened_as_a_tangent_of_its_thread() {
+        let (repo, id) = thread().await;
+
+        let tangent = create_code_tangent(&repo, code_request(&id, 1))
+            .await
+            .unwrap();
+
+        assert_eq!(tangent.parent_conversation_id, id);
+        assert_eq!(
+            tangent.code.as_ref().map(|code| code.path.as_str()),
+            Some("src/app.rs")
+        );
+        let listed = repo
+            .list_code_tangents("/work/lattice", "src/app.rs")
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), 1);
     }
 
     #[tokio::test]
