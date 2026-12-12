@@ -3,6 +3,7 @@
 .surface-switch.ui-navigation-tabs--segmented {
   padding: 2px;
   flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .surface-switch .ui-navigation-tablist {
@@ -13,4 +14,17 @@
   min-height: 22px;
   padding: 2px 10px;
   font-size: 12px;
+}
+
+/* A header too narrow for the words keeps the icons; screen readers still read
+   the words, and the tooltip shows them. */
+@container (width < 36rem) {
+  .surface-switch .ui-navigation-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }

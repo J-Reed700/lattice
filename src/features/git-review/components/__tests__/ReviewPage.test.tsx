@@ -796,7 +796,8 @@ describe('arriving from Explorer', () => {
   it('says so when the round has no files at all, instead of waiting for one', async () => {
     arriving({ gitReviewFiles: vi.fn().mockResolvedValue(ok(listFixture([]))) });
     await waitFor(() => expect(useToastStore.getState().toasts.map((toast) => toast.title)).toEqual(['src/a.rs has no changes in this review']));
-    expect(where()).toHaveTextContent(/^\/review\?review=r1$/);
+    // The toast is said before the address is rewritten, and the page shows that a render later.
+    await waitFor(() => expect(where()).toHaveTextContent(/^\/review\?review=r1$/));
     expect(mocks.revealLines).not.toHaveBeenCalled();
   });
 

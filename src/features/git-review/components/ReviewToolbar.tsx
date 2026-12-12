@@ -188,7 +188,7 @@ export function ReviewToolbar({
 
   const rowOne = (
     <div className="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1">
-      <SurfaceSwitch current="reviewer" target={{ root: review.root, path: flipPath, line: flipLine }} className="shrink-0" />
+      <SurfaceSwitch current="reviewer" target={{ root: review.root, path: flipPath, line: flipLine }} />
       {onToggleEdit && <EditToggle editing={editing} onToggle={onToggleEdit} disabledReason={editBlocked} dirty={editDirty} />}
       <span
         className="max-w-[160px] shrink-0 truncate text-ui font-medium text-text-secondary"
