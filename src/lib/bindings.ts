@@ -190,6 +190,242 @@ async explorerFolderRemove(root: string, deleteThreads: boolean) : Promise<Resul
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Opens the repository containing `path`, and keeps it open for the commands
+ * that follow.
+ */
+async gitReviewOpenRepository(path: string) : Promise<Result<GitRepositoryDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_open_repository", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Branches, remote branches and tags matching `query`, each counted against
+ * the repository's default branch.
+ */
+async gitReviewListRefs(root: string, query: string | null, limit: number | null) : Promise<Result<RefSummaryDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_list_refs", { root, query, limit }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Commits reachable from `head` and not from `exclude`, newest first; only
+ * those touching `path` when given.
+ */
+async gitReviewListCommits(root: string, head: string, exclude: string | null, path: string | null, limit: number | null) : Promise<Result<CommitSummaryDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_list_commits", { root, head, exclude, path, limit }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Makes a review of `comparison` in the repository at `root`, with its first
+ * round. A title left out is made from the comparison.
+ */
+async gitReviewCreate(root: string, comparison: ComparisonSpecDto, title: string | null) : Promise<Result<GitReviewDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_create", { root, comparison, title }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Reviews, most recently touched first; those of one repository when `root`
+ * is given.
+ */
+async gitReviewList(root: string | null) : Promise<Result<GitReviewSummaryDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_list", { root }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The review with its latest round, and whether the repository has moved on
+ * from it.
+ */
+async gitReviewGet(reviewId: string) : Promise<Result<GitReviewDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_get", { reviewId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Changes what the review compares and makes a round of it.
+ */
+async gitReviewSetComparison(reviewId: string, comparison: ComparisonSpecDto) : Promise<Result<RefreshOutcomeDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_set_comparison", { reviewId, comparison }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Makes the next round when what the review shows has changed, moving every
+ * discussion with it.
+ */
+async gitReviewRefresh(reviewId: string) : Promise<Result<RefreshOutcomeDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_refresh", { reviewId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async gitReviewRename(reviewId: string, title: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_rename", { reviewId, title }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Marks the review done, or open again.
+ */
+async gitReviewSetState(reviewId: string, state: ReviewStateDto) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_set_state", { reviewId, state }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes the review with its rounds, discussions and marks. Its
+ * conversations are deleted too when asked; otherwise they stay as threads
+ * of the folder.
+ */
+async gitReviewDelete(reviewId: string, withConversations: boolean) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_delete", { reviewId, withConversations }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The round's files through `filter`, with what it hid and why.
+ */
+async gitReviewFiles(reviewId: string, snapshotId: string, filter: FilterDto) : Promise<Result<FileChangeListDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_files", { reviewId, snapshotId, filter }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A file's two versions and the diff between them. `extended` reads past the
+ * usual size limit, for a file the page called too large and the person
+ * chose to load anyway.
+ */
+async gitReviewFileDiff(reviewId: string, snapshotId: string, path: string, options: DiffOptionsDto, extended: boolean) : Promise<Result<FileDiffDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_file_diff", { reviewId, snapshotId, path, options, extended }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A file as it was at `commit`, which is any revision the repository can
+ * resolve: for a reference to a commit other than the review's own.
+ */
+async gitReviewFileAt(reviewId: string, path: string, commit: string) : Promise<Result<FileSideDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_file_at", { reviewId, path, commit }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Marks the file viewed at the version the latest round shows, or clears the
+ * mark.
+ */
+async gitReviewSetViewed(reviewId: string, path: string, viewed: boolean) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_set_viewed", { reviewId, path, viewed }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The presets a repository's filter bar lists: its own and the shared ones.
+ * With no `root`, the shared ones alone.
+ */
+async gitReviewPresets(root: string | null) : Promise<Result<PresetDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_presets", { root }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Saves a filter under a name: a new preset at the end of the list, or, with
+ * an `id`, a change to that preset that keeps its place. A `root` of none
+ * shares it with every repository.
+ */
+async gitReviewSavePreset(id: string | null, root: string | null, name: string, filter: FilterDto) : Promise<Result<PresetDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_save_preset", { id, root, name, filter }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async gitReviewDeletePreset(id: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_delete_preset", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Puts the repository's presets in the order given, which must name each of
+ * them once.
+ */
+async gitReviewReorderPresets(root: string | null, ids: string[]) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_reorder_presets", { root, ids }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async gitReviewRepositorySettings(root: string) : Promise<Result<RepositorySettingsDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_repository_settings", { root }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async gitReviewSetRepositorySettings(settings: RepositorySettingsDto) : Promise<Result<RepositorySettingsDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_set_repository_settings", { settings }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getLearningPlan(id: string) : Promise<Result<LearningPlanDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:learning|get_learning_plan", { id }) };
@@ -5354,6 +5590,10 @@ export type CaseVisibility =
  */
 "hidden"
 export type ChangeCoursePlanEntriesRequestDto = { programId: string; outlineRevision: number; lessons: CoursePlanEntryRefDto[]; instruction: string }
+/**
+ * How a path changed.
+ */
+export type ChangeKindDto = "added" | "modified" | "deleted" | "renamed" | "copied" | "type_changed" | "submodule"
 export type ChangeLearningPracticeModeRequestDto = { operationId: string; programId: string; sessionId: string; expectedRevision: number; mode: LearningPracticeMode }
 /**
  * What the window needs to show a stored picture. Travels in the stream
@@ -6015,6 +6255,19 @@ export type CodingRunScope =
  * One input of the learner's choosing.
  */
 "input"
+export type CommitSummaryDto = { id: string; shortId: string; subject: string;
+/**
+ * The author's name.
+ */
+author: string;
+/**
+ * Unix milliseconds.
+ */
+authoredAt: number;
+/**
+ * First parent first.
+ */
+parents: string[] }
 /**
  * Request to compact a conversation's oldest messages into an LLM summary.
  *
@@ -6130,6 +6383,40 @@ error: string | null;
  */
 degraded: string | null }
 export type CompareTableDto = { columns: string[]; rows: CompareRowDto[]; modelName: string; generatedAt: string }
+/**
+ * A comparison as the user asked it: refs and modes, not object ids.
+ */
+export type ComparisonSpecDto =
+/**
+ * `HEAD` against the files on disk.
+ */
+{ mode: "uncommitted"; untracked: boolean } |
+/**
+ * `HEAD` against the staged files.
+ */
+{ mode: "staged" } |
+/**
+ * The staged files against the files on disk.
+ */
+{ mode: "unstaged"; untracked: boolean } |
+/**
+ * `head` against the merge base with `base`, or with the default branch
+ * when `base` is absent.
+ */
+{ mode: "branch"; head: string; base: string | null } |
+/**
+ * One commit against its first parent.
+ */
+{ mode: "commit"; commit: string } |
+/**
+ * `base` against `head`; `head` is a revision, or `"worktree"` for the
+ * files on disk (a branch named `worktree` is `refs/heads/worktree`).
+ */
+{ mode: "range"; base: string; head: string; threeDot: boolean } |
+/**
+ * A pull or merge request, by its host, project and number.
+ */
+{ mode: "change_request"; host: string; project: string; number: number }
 export type CompleteLearningLessonRequestDto = { programId: string; lessonId: string; expectedRevision: number }
 export type ConfirmArchiveSetupRequestDto = { confirmations: WordConfirmationDto[];
 /**
@@ -6658,6 +6945,11 @@ export type DiffKind =
  * One line of a diff, without its line break.
  */
 export type DiffLine = { kind: DiffKind; text: string }
+/**
+ * How two texts are compared. The default ignores trailing whitespace and
+ * line-ending differences, so a CRLF-only change doesn't read as a rewrite.
+ */
+export type DiffOptionsDto = { whitespace: WhitespaceDto; eol: EolDto }
 export type Difficulty = "easy" | "medium" | "hard"
 export type DiscardLearningCurriculumRevisionRequestDto = { operationId: string; programId: string; revisionId: string; expectedRevision: number }
 /**
@@ -6954,6 +7246,7 @@ executionTimeMs: number;
  */
 cacheStats: CacheStatsDto | null }
 export type EnsureLearningLessonNoteRequestDto = { programId: string; lessonId: string }
+export type EolDto = "exact" | "normalize"
 /**
  * Comprehensive error code enumeration for API responses.
  *
@@ -7349,6 +7642,78 @@ export type FieldProblem = { path: string | null; message: string }
  */
 export type FieldSpec = { type: "text"; path: string; label: string; format: TextFormat; required: boolean } | { type: "flag"; path: string; label: string; exclusive: boolean } | { type: "choice"; path: string; label: string; options: string[] } | { type: "number"; path: string; label: string; min: number; unit: string } | { type: "list"; path: string; label: string; itemLabel: string; minItems: number; maxItems: number | null; item: FieldSpec[] }
 /**
+ * One changed path in a round.
+ */
+export type FileChangeDto = { path: string;
+/**
+ * The path before a rename or copy.
+ */
+oldPath: string | null; status: ChangeKindDto;
+/**
+ * 0–100, for a rename or copy.
+ */
+similarity: number | null; oldBlob: string | null; newBlob: string | null;
+/**
+ * Octal, as git records it (`100644`).
+ */
+oldMode: string | null; newMode: string | null;
+/**
+ * `None` until computed: the stats of a round are bounded in time, and a
+ * file gets them when it is first diffed.
+ */
+added: number | null; removed: number | null; binary: boolean;
+/**
+ * Why the file counts as generated (`lockfile`, `minified`, …); `None`
+ * when it does not.
+ */
+generated: string | null;
+/**
+ * `None` until computed.
+ */
+whitespaceOnly: boolean | null; language: string | null; viewed: ViewedDto;
+/**
+ * Discussions in the file that are still open.
+ */
+openDiscussions: number }
+/**
+ * The files a filter shows, and what it hid, so the filter never hides a
+ * file without saying so: `files.len()` plus the counts in `hidden_by` is
+ * `total`.
+ */
+export type FileChangeListDto = { snapshotId: string;
+/**
+ * The files shown, in tree order.
+ */
+files: FileChangeDto[];
+/**
+ * Every file of the round, shown or not.
+ */
+total: number;
+/**
+ * In the order the rules are tried in.
+ */
+hiddenBy: HiddenCountDto[];
+/**
+ * The round's change set hit a bound, so it is not all of the changes.
+ */
+truncated: boolean }
+/**
+ * One file in one round: both versions and the diff between them.
+ */
+export type FileDiffDto = { path: string;
+/**
+ * `None` when the file has no base version (it was added).
+ */
+base: FileSideDto | null;
+/**
+ * `None` when the file has no head version (it was deleted).
+ */
+head: FileSideDto | null;
+/**
+ * Empty when a side is binary or too large to read.
+ */
+diff: TextDiffDto }
+/**
  * One entry of a file dialog's type list: a name and the extensions it shows.
  */
 export type FileFilterDto = { name: string; extensions: string[] }
@@ -7390,6 +7755,62 @@ isWritable: boolean;
  * Full file path
  */
 path: string }
+/**
+ * One version of a file.
+ */
+export type FileSideDto = {
+/**
+ * The text with `\r\n` normalized to `\n` (`line_ending` says what it
+ * was). `None` when the file is binary or too large to read.
+ */
+text: string | null; binary: boolean;
+/**
+ * Over the read limit; the text was not read.
+ */
+tooLarge: boolean;
+/**
+ * Not valid UTF-8; the text is decoded lossily.
+ */
+lossy: boolean;
+/**
+ * Tracked by Git LFS: the text is the pointer file, nothing was
+ * downloaded.
+ */
+lfs: boolean; lineEnding: LineEndingDto; lineCount: number;
+/**
+ * Bytes.
+ */
+size: number }
+/**
+ * What the columns show. Mirrors the domain's `Filter`; globs are strings in
+ * `.gitignore` syntax. The default shows everything.
+ */
+export type FilterDto = {
+/**
+ * Only these kinds of change; `None` is every kind.
+ */
+statuses: ChangeKindDto[] | null;
+/**
+ * Only paths matching one of these; empty is every path.
+ */
+include: string[];
+/**
+ * Never paths matching one of these.
+ */
+exclude: string[];
+/**
+ * Only paths containing this text, ignoring case.
+ */
+pathText: string | null;
+/**
+ * Only these languages, as the viewer names them; `None` is every
+ * language.
+ */
+languages: string[] | null; hideGenerated: boolean;
+/**
+ * Hides only files known to change nothing but whitespace.
+ */
+hideWhitespaceOnly: boolean; hideViewed: boolean; withDiscussionsOnly: boolean; withUnresolvedOnly: boolean }
 /**
  * Why a finder cannot run under the user's settings and keys.
  */
@@ -7739,8 +8160,112 @@ claim: LearningTrustClaimRequestDto | null;
 includeImpact: boolean }
 export type GetLearningSourceVersionRequestDto = { programId: string; sourceId: string; versionId: string }
 export type GetMentionsForDocumentResultDto = { documentId: string; mentions: MentionWithContextDto[]; count: number }
+/**
+ * An opened repository.
+ */
+export type GitRepositoryDto = {
+/**
+ * The canonical worktree root.
+ */
+root: string;
+/**
+ * The folder's own name.
+ */
+name: string; head: HeadStateDto;
+/**
+ * The branch a `branch` review compares against when none is named: the
+ * repository's setting when it has one, else the detected one. Short
+ * name, as `git branch` shows it.
+ */
+defaultBranch: string | null;
+/**
+ * `origin/HEAD`'s target, else `main`, else `master`; `None` if none
+ * exist. Short name.
+ */
+detectedDefaultBranch: string | null; objectFormat: ObjectFormatDto }
+/**
+ * A review with its latest round and its staleness: the summary's fields,
+ * spelled out rather than flattened so the generated TypeScript stays one
+ * plain object type.
+ */
+export type GitReviewDto = { id: string; root: string | null; title: string; comparison: ComparisonSpecDto; state: ReviewStateDto; latestSequence: number; filesChanged: number; added: number; removed: number; statsComplete: boolean; openDiscussions: number; draftComments: number; unsentComments: number; updatedAt: number; snapshot: SnapshotDto; staleness: StalenessDto }
+/**
+ * A review in a list: what it compares and where it stands.
+ */
+export type GitReviewSummaryDto = { id: string;
+/**
+ * The repository's canonical root; `None` for a change request reviewed
+ * without a clone.
+ */
+root: string | null; title: string; comparison: ComparisonSpecDto; state: ReviewStateDto;
+/**
+ * The latest round's number; rounds count from 1.
+ */
+latestSequence: number;
+/**
+ * Files in the latest round.
+ */
+filesChanged: number;
+/**
+ * Added lines over the files whose stats are known, generated files
+ * left out: a lockfile's thousands of lines are not what is being sized
+ * up, and the total must not jump when one is opened.
+ */
+added: number;
+/**
+ * Removed lines, over the same files.
+ */
+removed: number;
+/**
+ * Every file's stats, generated files aside, are in `added` and
+ * `removed`. False while some are still to be computed (they are when a
+ * file is first diffed), so the totals are a lower bound.
+ */
+statsComplete: boolean; openDiscussions: number; draftComments: number;
+/**
+ * Posted comments no handoff has carried to a chat yet.
+ */
+unsentComments: number;
+/**
+ * Unix milliseconds.
+ */
+updatedAt: number }
+/**
+ * What a snapshot's head side is.
+ */
+export type HeadKindDto =
+/**
+ * A commit.
+ */
+"commit" |
+/**
+ * The staged files.
+ */
+"index" |
+/**
+ * The files on disk.
+ */
+"worktree"
+export type HeadStateDto =
+/**
+ * A branch is checked out. `name` is its short name.
+ */
+{ kind: "branch"; name: string; commit: string } | { kind: "detached"; commit: string } |
+/**
+ * A branch with no commits yet.
+ */
+{ kind: "unborn"; name: string }
 export type HealthStatus = { status: string; database: boolean; embedding_model: boolean; llm: boolean; timestamp: string }
 export type HfTokenStatus = { isSet: boolean }
+/**
+ * How many files a filter hid for one reason.
+ */
+export type HiddenCountDto = {
+/**
+ * `status`, `path`, `pathText`, `language`, `generated`,
+ * `whitespaceOnly`, `viewed`, `noDiscussions` or `noUnresolved`.
+ */
+reason: string; count: number }
 export type HumanVerdictDto = { at: number; note: string | null; boundSources: SourceRefDto[] }
 export type HybridSearchArgs = { query: string; limit: number; search_mode: string }
 /**
@@ -7871,6 +8396,11 @@ indexedDocuments: number;
  */
 totalChunks: number }
 export type IndexingStatus = { active: boolean; progress: number }
+/**
+ * A token-level edit inside one changed line pair. Columns are UTF-16 code
+ * units, half-open, so they are an editor's offsets without conversion.
+ */
+export type InlineEditDto = { oldLine: number; oldFrom: number; oldTo: number; newLine: number; newFrom: number; newTo: number }
 /**
  * One key issue's result, by its position in the key.
  */
@@ -9660,6 +10190,20 @@ export type LessonResponseDto =
 { kind: "from_memory"; learnerResponse: string }
 export type LessonReviewStateDto = "verifying" | "needs_review" | "stopped" | "ready"
 /**
+ * One changed block: lines `old` became lines `new`.
+ */
+export type LineChangeDto = { old: LineSpanDto; new: LineSpanDto; inline: InlineEditDto[] }
+/**
+ * What a file's line breaks were before the text was normalized to `\n`.
+ */
+export type LineEndingDto = "lf" | "crlf" | "mixed"
+/**
+ * Lines `start ..= start + count - 1`, 1-based. A `count` of 0 is the empty
+ * side of a pure insertion or deletion, and `start` is the line it sits
+ * before.
+ */
+export type LineSpanDto = { start: number; count: number }
+/**
  * A line range a reference names inside what it points at.
  */
 export type LinesDto = { first: number; last: number }
@@ -10139,6 +10683,7 @@ export type NextDrillStatus =
  */
 "to_build"
 export type NoteHighlightDto = { id: string; text: string; createdAt: string }
+export type ObjectFormatDto = "sha1" | "sha256"
 export type ObservePracticeDraftRequestDto = { programId: string; sessionId: string; piece: Piece; reason: DraftObservation }
 /**
  * Onboarding state — what the user has already been through.
@@ -10311,6 +10856,18 @@ topUp: boolean }
  * selected by the catalog, never supplied by generated lesson content.
  */
 export type PrepareLearningRuntimePresetRequestDto = { operationId: string; programId: string; profileId: string; preset: LearningRuntimePresetId; engine: LearningContainerEngine }
+/**
+ * A named, saved filter.
+ */
+export type PresetDto = { id: string;
+/**
+ * The repository it belongs to; `None` is every repository.
+ */
+root: string | null; name: string; filter: FilterDto;
+/**
+ * Where it sits in the list; lower comes first.
+ */
+position: number }
 export type PreviewLearningCurriculumRevisionRequestDto = { operationId: string; programId: string; expectedRevision: number; reason: string; operations: LearningCurriculumOperation[] }
 export type PreviewLearningPackImportRequestDto = { operationId: string; previewId: string; sourcePath: string; conflictPolicy: LearningPackConflictPolicy }
 /**
@@ -10461,7 +11018,51 @@ export type RecommendationDto = { modelId: string; name: string; description: st
  */
 useFor: string; downloadBytes: number; verdict: FitVerdictDto; labels: RecommendationLabelDto[]; evidence: EvidenceDto; speed: SpeedClassDto }
 export type RecommendationLabelDto = "best" | "fastest" | "smallest_download"
+export type RefKindDto = "local" | "remote" | "tag"
+/**
+ * One ref, its commit and that commit's subject.
+ */
+export type RefSummaryDto = {
+/**
+ * The full name, such as `refs/heads/main`.
+ */
+name: string;
+/**
+ * As `git branch` shows it, such as `main` or `origin/main`.
+ */
+short: string; kind: RefKindDto; commit: string; subject: string;
+/**
+ * Unix milliseconds.
+ */
+committedAt: number;
+/**
+ * Commits on this ref and not on the default branch; `None` when there
+ * is no default branch to count against.
+ */
+aheadOfDefault: number | null;
+/**
+ * Commits on the default branch and not on this ref.
+ */
+behindDefault: number | null }
 export type RefreshLearningSourceRequestDto = { operationId: string; programId: string; sourceId: string; expectedRevision: number }
+/**
+ * What a refresh (or a new comparison) did to the review's discussions, with
+ * the review as it now stands.
+ */
+export type RefreshOutcomeDto = { review: GitReviewDto;
+/**
+ * Discussions whose lines survived at new line numbers.
+ */
+moved: number;
+/**
+ * Discussions whose lines changed this round; each stays as a quote. One
+ * that was already outdated is not counted again.
+ */
+outdated: number;
+/**
+ * Discussions whose file left the change set this round.
+ */
+fileGone: number }
 /**
  * Function registry statistics
  *
@@ -10644,6 +11245,23 @@ name?: string | null;
  */
 support?: SupportDto | null }
 export type ReportLearningQuizItemRequestDto = { operationId: string; programId: string; formId: string; itemId: string; note: string }
+/**
+ * What Review keeps per repository.
+ */
+export type RepositorySettingsDto = { root: string;
+/**
+ * Overrides the detected default branch as a `branch` review's base.
+ */
+defaultBase: string | null;
+/**
+ * Paths that count as generated in this repository, in `.gitignore`
+ * syntax (`src/lib/bindings.ts`, `*.lock`, `vendor/`).
+ */
+generatedGlobs: string[];
+/**
+ * The preset the repository's filter bar last applied.
+ */
+lastPresetId: string | null }
 export type ReprofileLearningClaimRequestDto = { programId: string;
 /**
  * A claim of one of the course's lesson reviews.
@@ -10985,6 +11603,7 @@ export type ReviewLearningRecallCardRequestDto = { reviewId: string; programId: 
  * A section of the lesson: its index and title.
  */
 export type ReviewSectionDto = { index: number; title: string }
+export type ReviewStateDto = "open" | "done"
 export type ReviewStudyCardRequestDto = { reviewId: string; cardId: string; expectedReviews: number;
 /**
  * A selected option records a quiz answer; otherwise the rating records recall.
@@ -11395,6 +12014,36 @@ annotation: string }
  */
 export type SimilarDocumentDto = { documentId: string; title: string; filePath: string | null; score: number }
 export type SkipLearningDiagnosticRequestDto = { operationId: string; programId: string; expectedRevision: number }
+/**
+ * One round: the comparison resolved to object ids at one moment.
+ */
+export type SnapshotDto = { id: string;
+/**
+ * The round's number, from 1.
+ */
+sequence: number;
+/**
+ * `None` for the empty tree.
+ */
+baseCommit: string | null;
+/**
+ * When the comparison used one.
+ */
+mergeBase: string | null; headKind: HeadKindDto;
+/**
+ * The commit named, for a `commit` head; `HEAD` at the time otherwise
+ * (`None` when unborn).
+ */
+headCommit: string | null;
+/**
+ * Unix milliseconds.
+ */
+createdAt: number;
+/**
+ * The change set hit a bound (files, or untracked files), so the list is
+ * not all of it.
+ */
+truncated: boolean }
 export type SnapshotMessageDto = { id: string; role: string; content: string; createdAt: string; metadata?: string | null;
 /**
  * The message as text between references, when it was saved with them.
@@ -11695,6 +12344,27 @@ export type Stage = "understand" | "examples" | "plan" | "make" | "check" | "rev
  */
 export type StageLabelDto = { stage: Stage; label: string }
 export type StageTimeDto = { stage: Stage; activeMs: number }
+/**
+ * Whether the repository has moved on from the latest round.
+ */
+export type StalenessDto = {
+/**
+ * A refresh would show something other than this round.
+ */
+stale: boolean;
+/**
+ * The head commit is another one: a new commit, a rebase, a checkout.
+ */
+headMoved: boolean;
+/**
+ * The base, the staged files or the files on disk differ.
+ */
+filesChanged: boolean;
+/**
+ * Commits reachable from the new head and not from the round's head,
+ * when the head moved and both are commits (at most 1,000 are counted).
+ */
+newCommits: number | null }
 /**
  * A `StandingAssessed` event's payload: the claim's kind, whether its
  * support met the bar (and which bar it failed), each support's level for
@@ -12107,6 +12777,14 @@ export type TestCustomToolResponse = { finalUrl: string; status: number; content
 export type TestLlamaCppConnectionRequest = { url: string; model?: string; authHeaderName?: string; authHeaderValue?: string }
 export type TestOllamaConnectionRequest = { ollamaUrl: string; authHeaderName?: string; authHeaderValue?: string }
 export type TestOllamaConnectionResponse = { endpoint: string; models: string[] }
+/**
+ * The line changes between two texts, in order, with their totals.
+ */
+export type TextDiffDto = { changes: LineChangeDto[]; added: number; removed: number;
+/**
+ * Every change disappears when whitespace is ignored.
+ */
+whitespaceOnly: boolean }
 /**
  * Display and normalization mode for a text field.
  */
@@ -12588,6 +13266,14 @@ turn?: TurnRecordDto | null;
 reply?: ReplyPieceDto[] | null }
 export type VersionInfoDto = { version: string; buildDate: string | null; commitHash: string | null }
 /**
+ * Whether the user has viewed the file's current version.
+ */
+export type ViewedDto = "no" | "yes" |
+/**
+ * Viewed, and the file has changed since.
+ */
+"changedSince"
+/**
  * A user's statement that a model takes pictures, and how its encoder
  * resizes and charges for them.
  */
@@ -12768,6 +13454,7 @@ export type WebPageSnapshotStatus = "pending" | "ready" | "failed"
  * Page evidence captured for a web citation, independent of the live site.
  */
 export type WebSnapshotDto = { url: string; title: string | null; text: string; fetchedAt: string | null; truncated: boolean }
+export type WhitespaceDto = "exact" | "ignoreTrailing" | "ignoreAll"
 export type WikiLinkDto = { target: string; displayText: string | null; header: string | null; lineNumber: number }
 /**
  * One "word 7 was ___" answer.
@@ -13094,6 +13781,27 @@ export type CommandArgs = {
 	get_version: void;
 	get_version_info: void;
 	get_web_page_snapshot: { conversationId: string; url: string };
+	git_review_create: { root: string; comparison: ComparisonSpecDto; title?: string | null };
+	git_review_delete: { reviewId: string; withConversations: boolean };
+	git_review_delete_preset: { id: string };
+	git_review_file_at: { reviewId: string; path: string; commit: string };
+	git_review_file_diff: { reviewId: string; snapshotId: string; path: string; options: DiffOptionsDto; extended: boolean };
+	git_review_files: { reviewId: string; snapshotId: string; filter: FilterDto };
+	git_review_get: { reviewId: string };
+	git_review_list: void | { root?: string | null };
+	git_review_list_commits: { root: string; head: string; exclude?: string | null; path?: string | null; limit?: number | null };
+	git_review_list_refs: { root: string; query?: string | null; limit?: number | null };
+	git_review_open_repository: { path: string };
+	git_review_presets: void | { root?: string | null };
+	git_review_refresh: { reviewId: string };
+	git_review_rename: { reviewId: string; title: string };
+	git_review_reorder_presets: { root?: string | null; ids: string[] };
+	git_review_repository_settings: { root: string };
+	git_review_save_preset: { id?: string | null; root?: string | null; name: string; filter: FilterDto };
+	git_review_set_comparison: { reviewId: string; comparison: ComparisonSpecDto };
+	git_review_set_repository_settings: { settings: RepositorySettingsDto };
+	git_review_set_state: { reviewId: string; state: ReviewStateDto };
+	git_review_set_viewed: { reviewId: string; path: string; viewed: boolean };
 	health_check: void;
 	hybrid_search: { args: HybridSearchArgs };
 	import_settings: { request: ImportSettingsRequest };
@@ -13576,6 +14284,27 @@ export type CommandResults = {
 	get_version: string;
 	get_version_info: VersionInfoDto;
 	get_web_page_snapshot: WebPageSnapshotDto | null;
+	git_review_create: GitReviewDto;
+	git_review_delete: null;
+	git_review_delete_preset: null;
+	git_review_file_at: FileSideDto;
+	git_review_file_diff: FileDiffDto;
+	git_review_files: FileChangeListDto;
+	git_review_get: GitReviewDto;
+	git_review_list: GitReviewSummaryDto[];
+	git_review_list_commits: CommitSummaryDto[];
+	git_review_list_refs: RefSummaryDto[];
+	git_review_open_repository: GitRepositoryDto;
+	git_review_presets: PresetDto[];
+	git_review_refresh: RefreshOutcomeDto;
+	git_review_rename: null;
+	git_review_reorder_presets: null;
+	git_review_repository_settings: RepositorySettingsDto;
+	git_review_save_preset: PresetDto;
+	git_review_set_comparison: RefreshOutcomeDto;
+	git_review_set_repository_settings: RepositorySettingsDto;
+	git_review_set_state: null;
+	git_review_set_viewed: null;
 	health_check: HealthStatus;
 	hybrid_search: SearchResultDto[];
 	import_settings: SettingsDto;

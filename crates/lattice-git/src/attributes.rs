@@ -22,21 +22,55 @@ pub(crate) fn of(repo: &GixRepository, path: &RepoPath) -> Result<PathAttributes
     lookup(&repo.handle(), path)
 }
 
+/// The attributes of each of `paths`, sharing one load of the staged files
+/// and the `.gitattributes` files between them.
+pub(crate) fn of_all(repo: &GixRepository, paths: &[RepoPath]) -> Vec<Result<PathAttributes>> {
+    lookup_all(&repo.handle(), paths)
+}
+
 /// The attributes of `path` as the worktree's `.gitattributes` files give them,
 /// falling back to the staged copies of files that aren't on disk.
 pub(crate) fn lookup(handle: &gix::Repository, path: &RepoPath) -> Result<PathAttributes> {
+    lookup_all(handle, std::slice::from_ref(path))
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| Err(read_failed("the repository's attributes", "no answer")))
+}
+
+/// [`lookup`] for several paths at once: the index and the attribute stack
+/// are built once and each path is looked up in it. When they can't be built
+/// every path gets the error; a path that can't be looked up fails alone.
+fn lookup_all(handle: &gix::Repository, paths: &[RepoPath]) -> Vec<Result<PathAttributes>> {
+    let mut stack = match attribute_stack(handle) {
+        Ok(stack) => stack,
+        Err(error) => return paths.iter().map(|_| Err(error.clone())).collect(),
+    };
+    let mut outcome = stack.selected_attribute_matches([GENERATED, DIFF, FILTER]);
+    paths
+        .iter()
+        .map(|path| -> Result<PathAttributes> {
+            outcome.reset();
+            let platform = stack
+                .at_entry(path_bytes(path), None, &handle.objects)
+                .map_err(|err| read_failed("the repository's attributes", err))?;
+            platform.matching_attributes(&mut outcome);
+            Ok(read_outcome(&outcome))
+        })
+        .collect()
+}
+
+fn attribute_stack(handle: &gix::Repository) -> Result<gix::worktree::Stack> {
     let index = handle
         .index_or_empty()
         .map_err(|err| read_failed("the repository's attributes", err))?;
-    let mut stack = handle
+    Ok(handle
         .attributes_only(&index, Source::WorktreeThenIdMapping)
         .map_err(|err| read_failed("the repository's attributes", err))?
-        .detach();
-    let mut outcome = stack.selected_attribute_matches([GENERATED, DIFF, FILTER]);
-    let platform = stack
-        .at_entry(path_bytes(path), None, &handle.objects)
-        .map_err(|err| read_failed("the repository's attributes", err))?;
-    platform.matching_attributes(&mut outcome);
+        .detach())
+}
+
+/// What the matched attributes say about the path just looked up.
+fn read_outcome(outcome: &gix::attrs::search::Outcome) -> PathAttributes {
     let mut found = PathAttributes {
         generated: None,
         diff: true,
@@ -56,7 +90,7 @@ pub(crate) fn lookup(handle: &gix::Repository, path: &RepoPath) -> Result<PathAt
             _ => {}
         }
     }
-    Ok(found)
+    found
 }
 
 /// `linguist-generated` set (or `=true`) is true; unset (`-linguist-generated`)

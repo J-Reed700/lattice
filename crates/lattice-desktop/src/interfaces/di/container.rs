@@ -144,6 +144,11 @@ pub struct Container {
     /// picture services hold the same gate.
     pub(crate) sweep_gate: Arc<lattice_core::shared::fs::SweepGate>,
 
+    /// Review: the opened repositories, rounds and filters behind the
+    /// `git_review_*` commands. Built from the git adapters the composition
+    /// root alone constructs.
+    pub(crate) git_review: Arc<crate::features::git_review::service::GitReviewService>,
+
     /// The Explorer's folder indexes: the open folder and its builds, which
     /// run as jobs. Built with the app handle, which it loads the embedder
     /// through; `None` in test fixtures.
@@ -298,6 +303,8 @@ impl Container {
         );
 
         tracing::debug!("CoreModule initialized");
+
+        let git_review = super::modules::review::git_review_service(core.database().clone());
 
         // Each module builds its own dependencies. Stack frames are independent.
 
@@ -537,6 +544,7 @@ impl Container {
             query_cache,
             summary_tier,
             llm_runtime,
+            git_review,
             folder_index: None,
             course_indexes: None,
             index_turns: None,
