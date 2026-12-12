@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { isMacOS } from '@/config/shortcuts';
 import type * as Wire from '@/lib/bindings';
 import { useToastStore } from '@/stores/toastStore';
 
@@ -15,6 +16,7 @@ import { resetFileEdit } from '../../__tests__/fileEditMock';
 import { fileFixture, reviewFixture } from '../../__tests__/fixtures';
 import { useDiscussionViewStore } from '../../stores/discussionViewStore';
 import { useReviewViewStore, type LineSelection } from '../../stores/reviewViewStore';
+import { createColumnKeep } from '../columnKeep';
 import { ColumnStrip, type ColumnStripHandle, type ColumnStripProps } from '../ColumnStrip';
 
 import type { DiffViewHandle } from '../DiffView';
@@ -30,6 +32,8 @@ const mocks = vi.hoisted(() => {
     dismiss: vi.fn(),
     /** What the discussions' read answers with. */
     discussions: [] as unknown[],
+    /** What a comparison with an earlier round answers with: still loading, unless a test says. */
+    interdiff: undefined as unknown,
     prefetch: vi.fn(() => Promise.resolve()),
     diff: { path: 'x', base: side, head: side, diff: { changes: [], added: 0, removed: 0, whitespaceOnly: false } },
     /** What each column asked `useFileDiff` for, render by render. */
@@ -87,7 +91,7 @@ vi.mock('../../api/discussions', () => {
     useDiscussions: () => ({ data: mocks.discussions, isError: false, error: null }),
     useAcceptDrafts: () => ({ mutate: mocks.accept, isPending: false, error: null, reset: vi.fn() }),
     useDismissDrafts: () => ({ mutate: mocks.dismiss, isPending: false, error: null, reset: vi.fn() }),
-    useInterdiff: () => ({ data: undefined, isPending: true, isError: false, error: null, refetch: vi.fn() }),
+    useInterdiff: () => ({ data: mocks.interdiff, isPending: mocks.interdiff === undefined, isError: false, error: null, refetch: vi.fn() }),
     useAddDiscussion: idle,
     useAddComment: idle,
     useEditComment: idle,
@@ -102,7 +106,7 @@ vi.mock('../../api/queries', async (importOriginal) => ({
     mocks.reads.push({ path: args.path, enabled: args.enabled, extended: args.extended });
     return { data: mocks.diff, isPending: false, isError: false, error: null, refetch: vi.fn() };
   },
-  prefetchFileDiff: mocks.prefetch,
+  usePrefetchFileDiff: () => mocks.prefetch,
   useSetViewed: () => ({ mutate: mocks.setViewed }),
 }));
 
@@ -119,6 +123,8 @@ vi.mock('@tanstack/react-virtual', () => ({
 }));
 
 const initial = useReviewViewStore.getInitialState();
+/** The command key as the keymap reads it on this platform. */
+const mod = isMacOS() ? { metaKey: true } : { ctrlKey: true };
 const initialDiscussions = useDiscussionViewStore.getInitialState();
 const focused = () => useReviewViewStore.getState().focusedPath;
 const widthOf = (path: string, label = 'modified') =>
@@ -126,11 +132,11 @@ const widthOf = (path: string, label = 'modified') =>
 
 function show(
   files: Wire.FileChangeDto[],
-  extra: Pick<ColumnStripProps, 'onAskChat' | 'zoom' | 'changeRequestUrl'> & { review?: Wire.GitReviewDto } = {},
+  extra: Pick<ColumnStripProps, 'onAskChat' | 'zoom' | 'changeRequestUrl' | 'keep'> & { review?: Wire.GitReviewDto } = {},
 ) {
   const ref = createRef<ColumnStripHandle>();
   const client = new QueryClient();
-  const strip = (list: Wire.FileChangeDto[]) => (
+  const strip = (list: Wire.FileChangeDto[], zoom = extra.zoom) => (
     <QueryClientProvider client={client}>
       <TooltipProvider>
         <MemoryRouter>
@@ -139,7 +145,8 @@ function show(
             review={extra.review ?? reviewFixture()}
             files={list}
             onAskChat={extra.onAskChat}
-            zoom={extra.zoom}
+            zoom={zoom}
+            keep={extra.keep}
             changeRequestUrl={extra.changeRequestUrl}
           />
         </MemoryRouter>
@@ -157,7 +164,7 @@ function show(
   return {
     ref,
     handle,
-    rerenderWith: (list: Wire.FileChangeDto[]) => rendered.rerender(strip(list)),
+    rerenderWith: (list: Wire.FileChangeDto[], zoom?: ColumnStripProps['zoom']) => rendered.rerender(strip(list, zoom ?? extra.zoom)),
     unmount: rendered.unmount,
   };
 }
@@ -173,6 +180,7 @@ beforeEach(() => {
   localStorage.clear();
   mocks.handles.clear();
   mocks.discussions = [];
+  mocks.interdiff = undefined;
   mocks.accept.mockClear();
   mocks.dismiss.mockClear();
   mocks.setViewed.mockClear();
@@ -493,7 +501,7 @@ describe('prefetch', () => {
     const files = ['a.rs', 'b.rs', 'c.rs', 'd.rs'].map((path) => fileFixture(path));
     show(files);
     const options = useReviewViewStore.getState().diffOptions;
-    expect((mocks.prefetch.mock.calls as unknown[][]).map((call) => call[1])).toEqual([
+    expect((mocks.prefetch.mock.calls as unknown[][]).map((call) => call[0])).toEqual([
       { reviewId: 'r1', snapshotId: 's1', path: 'b.rs', options },
       { reviewId: 'r1', snapshotId: 's1', path: 'c.rs', options },
     ]);
@@ -502,7 +510,7 @@ describe('prefetch', () => {
   it('goes on from the current column, and leaves the columns a long jump passes to be fetched where it lands', () => {
     const files = Array.from({ length: 20 }, (_value, index) => fileFixture(`f${String(index).padStart(2, '0')}.rs`));
     const { handle } = show(files);
-    const asked = () => (mocks.prefetch.mock.calls as unknown[][]).map((call) => (call[1] as { path: string }).path);
+    const asked = () => (mocks.prefetch.mock.calls as unknown[][]).map((call) => (call[0] as { path: string }).path);
     expect(asked()).toEqual(['f01.rs', 'f02.rs']);
     handle('nextColumn');
     expect(asked().slice(2)).toEqual(['f02.rs', 'f03.rs']);
@@ -640,21 +648,56 @@ describe('what the reader chose in a column', () => {
     rerenderWith(files);
     expect(screen.getByTestId('diff:src/a.rs')).toHaveAttribute('data-whole', 'true');
   });
+
+  it('is kept by the page when it holds the strip’s memory, so the strip brought back after the map finds it', async () => {
+    const user = userEvent.setup();
+    const keep = createColumnKeep();
+    const { unmount } = show(THREE(), { keep });
+    await user.click(screen.getByRole('button', { name: 'Actions for src/a.rs' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Show whole file' }));
+    unmount();
+
+    show(THREE(), { keep });
+    expect(screen.getByTestId('diff:src/a.rs')).toHaveAttribute('data-whole', 'true');
+  });
+
+  it('keeps the viewed columns the reader opened, with the review, when the strip goes and comes back', () => {
+    act(() => {
+      useReviewViewStore.getState().setAutoCollapseViewed(true);
+      useReviewViewStore.getState().setReopened('a.rs', true);
+    });
+    const files = [fileFixture('a.rs', { viewed: 'yes' }), fileFixture('b.rs', { viewed: 'yes' })];
+    show(files);
+    expect(screen.getByRole('group', { name: 'a.rs, modified' }).style.width).not.toBe('36px');
+    expect(screen.getByRole('group', { name: 'b.rs, modified' }).style.width).toBe('36px');
+  });
 });
 
 describe('find', () => {
   it('opens in the current column from anywhere on the page', () => {
     const { handle } = show(THREE());
     handle('nextColumn');
-    fireEvent.keyDown(document.body, { key: 'f', metaKey: true });
+    fireEvent.keyDown(document.body, { key: 'f', ...mod });
     expect(mocks.handleFor('src/b.rs').openSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens from a Viewed checkbox, which takes no typing', () => {
+    show(THREE());
+    fireEvent.keyDown(screen.getByRole('checkbox', { name: 'Viewed: src/a.rs' }), { key: 'f', ...mod });
+    expect(mocks.handleFor('src/a.rs').openSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the command key with another modifier to the system', () => {
+    show(THREE());
+    fireEvent.keyDown(document.body, { key: 'f', metaKey: true, ctrlKey: true });
+    expect(mocks.handleFor('src/a.rs').openSearch).not.toHaveBeenCalled();
   });
 
   it('leaves the keys of a field being typed in alone', () => {
     show(THREE());
     const input = document.createElement('input');
     document.body.append(input);
-    fireEvent.keyDown(input, { key: 'f', ctrlKey: true });
+    fireEvent.keyDown(input, { key: 'f', ...mod });
     input.remove();
     expect(mocks.handleFor('src/a.rs').openSearch).not.toHaveBeenCalled();
   });
@@ -672,6 +715,20 @@ describe('discussions', () => {
     expect(blocksOf('src/a.rs')).toBe('a1,a2');
     expect(blocksOf('src/b.rs')).toBe('');
     expect(blocksOf('docs/c.md')).toBe('c1');
+  });
+
+  it('hand a renamed file’s column the discussions on the lines of the name it had, and walk to them there', () => {
+    const renamed = fileFixture('src/new.rs', { oldPath: 'src/old.rs', status: 'renamed' });
+    mocks.discussions = [
+      onFile('before', 'src/old.rs', { anchor: anchorFixture({ path: 'src/old.rs', side: 'base', startLine: 2, lineCount: 1 }) }),
+      onFile('after', 'src/new.rs'),
+    ];
+    const { handle } = show([fileFixture('src/a.rs'), renamed]);
+    expect(blocksOf('src/new.rs')).toBe('before,after');
+    expect(blocksOf('src/a.rs')).toBe('');
+    handle('nextDiscussion');
+    expect(store().focusedDiscussion).toBe('before');
+    expect(focused()).toBe('src/new.rs');
   });
 
   describe('n and p', () => {
@@ -865,6 +922,28 @@ describe('comparing with an earlier round', () => {
     await openMenu();
     expect(screen.queryByRole('menuitem', { name: /Compare with round/ })).toBeNull();
   });
+
+  it('starts no discussion on a comparison’s lines, and n and p walk past that column’s discussions', async () => {
+    const on = (id: string, path: string) =>
+      discussionFixture({ id, anchor: anchorFixture({ path, startLine: 3, lineCount: 1 }) });
+    mocks.discussions = [on('a1', 'src/a.rs'), on('c1', 'docs/c.md')];
+    // The comparison has loaded, so the column shows it, and the reader can be at one of its changes.
+    mocks.interdiff = mocks.diff;
+    const { handle } = show(THREE(), { review: commitReview(3) });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Actions for src/a.rs' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Compare with round 1' }));
+    act(() => useReviewViewStore.getState().setFocusedPath('src/a.rs'));
+    mocks.handleFor('src/a.rs').currentChange.mockReturnValue({ path: 'src/a.rs', side: 'head', startLine: 9, lineCount: 1 });
+
+    expect(handle('comment')).toBe(true);
+    expect(useDiscussionViewStore.getState().composer).toBeNull();
+    expect(useReviewViewStore.getState().selection).toBeNull();
+    expect(useToastStore.getState().toasts.map((toast) => toast.title)).toEqual(['Go back to this round to comment']);
+
+    handle('nextDiscussion');
+    expect(useDiscussionViewStore.getState().focusedDiscussion).toBe('c1');
+  });
 });
 
 describe('zoom', () => {
@@ -942,6 +1021,14 @@ describe('zoom', () => {
     ]);
   });
 
+  it('puts the current column back at the strip’s start when the level changes, the first column too', () => {
+    const { rerenderWith } = show(THREE());
+    region().scrollLeft = 120;
+    rerenderWith(THREE(), 'focus');
+    expect(focused()).toBe('src/a.rs');
+    expect(region().scrollLeft).toBe(0);
+  });
+
   it('opens at the file that was chosen on the map, without a glide', () => {
     act(() => useReviewViewStore.getState().setFocusedPath('docs/c.md'));
     show(THREE());
@@ -997,6 +1084,19 @@ describe('actions on picked lines', () => {
       mocks.handleFor('src/a.rs').currentChange.mockReturnValue(change);
       handle('askTangent');
       expect(store().asking).toEqual(change);
+    });
+
+    it('puts the question box away when other lines are picked, or none, since it asks about the lines it was opened on', () => {
+      const { handle } = show(THREE());
+      act(() => useReviewViewStore.getState().setSelection(picked));
+      handle('askTangent');
+      act(() => useReviewViewStore.getState().setSelection({ ...picked, startLine: 9 }));
+      expect(store().asking).toBeNull();
+
+      act(() => useReviewViewStore.getState().setSelection(picked));
+      handle('askTangent');
+      act(() => useReviewViewStore.getState().setSelection(null));
+      expect(store().asking).toBeNull();
     });
 
     it('says to pick lines first when there are none, and takes the key', () => {

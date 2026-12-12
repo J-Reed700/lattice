@@ -74,6 +74,21 @@ export function readPinch(state: PinchState, pixels: number, now: number): { sta
   return { state: { sum: 0, last: now, lockedUntil: now + PINCH_QUIET_MS }, step: sum < 0 ? 1 : -1 };
 }
 
+/**
+ * WebKit (the webview on macOS) does not send a pinch as wheel events but as gestures, whose `scale` starts at 1
+ * and grows as the fingers spread. As with the wheel, one gesture is one step: the scale must come this far from 1
+ * (as a ratio, so closing by the same amount counts) and the rest of the gesture is swallowed.
+ */
+export const GESTURE_STEP_RATIO = 1.25;
+
+/** The gesture after a change of `scale`, and the step it completes, if any. `stepped` is whether this gesture already did. */
+export function readGesture(stepped: boolean, scale: number): { stepped: boolean; step: 0 | 1 | -1 } {
+  if (stepped || !Number.isFinite(scale) || scale <= 0) return { stepped, step: 0 };
+  if (scale >= GESTURE_STEP_RATIO) return { stepped: true, step: 1 };
+  if (scale <= 1 / GESTURE_STEP_RATIO) return { stepped: true, step: -1 };
+  return { stepped: false, step: 0 };
+}
+
 // Code size -----------------------------------------------------------------------
 
 export const CODE_PX_DEFAULT = 12.5;

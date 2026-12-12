@@ -29,24 +29,43 @@ fn is_blocked_ipv4(ip: Ipv4Addr) -> bool {
         || ip.is_multicast()
         || a == 0 // 0.0.0.0/8: "this network", which reaches localhost on some stacks
         || (a == 100 && (b & 0xc0) == 64) // 100.64/10: carrier-grade NAT, Tailscale
+        || (a == 198 && (b & 0xfe) == 18) // 198.18/15: benchmarking, used inside some networks
+        || a >= 240 // 240/4: reserved (255.255.255.255 is the broadcast above)
 }
 
 fn is_blocked_ipv6(ip: Ipv6Addr) -> bool {
-    // `::ffff:192.168.1.1` is the IPv4 address wearing an IPv6 costume, and
-    // the NAT64 prefix `64:ff9b::/96` is translated to its embedded IPv4.
+    // `::ffff:192.168.1.1` is the IPv4 address wearing an IPv6 costume.
     if let Some(v4) = ip.to_ipv4_mapped() {
         return is_blocked_ipv4(v4);
     }
     let s = ip.segments();
-    if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
-        let v4 = Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
-        return is_blocked_ipv4(v4);
+    // `::a.b.c.d` (deprecated IPv4-compatible, and `::` and `::1` with them)
+    // is no address a public host has.
+    if s[..6] == [0; 6] {
+        return true;
     }
-    ip.is_loopback()
-        || ip.is_unspecified()
-        || ip.is_multicast()
+    // The NAT64 prefix `64:ff9b::/96` and 6to4's `2002::/16` are translated to
+    // the IPv4 address they carry; `64:ff9b:1::/48` is local to a network.
+    if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+        return is_blocked_ipv4(embedded_ipv4(s[6], s[7]));
+    }
+    if s[0] == 0x2002 {
+        return is_blocked_ipv4(embedded_ipv4(s[1], s[2]));
+    }
+    if s[..3] == [0x64, 0xff9b, 1] {
+        return true;
+    }
+    ip.is_multicast()
         || s[0] & 0xfe00 == 0xfc00 // fc00::/7, unique local (cloud metadata fd00:ec2::254 included)
         || s[0] & 0xffc0 == 0xfe80 // fe80::/10, link-local
+        || s[0] & 0xffc0 == 0xfec0 // fec0::/10, site-local (deprecated, still routed on some networks)
+}
+
+/// The IPv4 address two IPv6 segments hold.
+fn embedded_ipv4(high: u16, low: u16) -> Ipv4Addr {
+    let [a, b] = high.to_be_bytes();
+    let [c, d] = low.to_be_bytes();
+    Ipv4Addr::new(a, b, c, d)
 }
 
 pub fn refuse_blocked_addresses(host: &str, resolved: &[SocketAddr]) -> Result<()> {

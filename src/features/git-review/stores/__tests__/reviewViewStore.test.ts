@@ -195,12 +195,21 @@ describe('what belongs to the session', () => {
     expect(state().collapsed).toEqual({});
   });
 
-  it('is forgotten with the review: collapsed columns, focus and selection', () => {
+  it('remembers the viewed columns the reader opened, and forgets one when it is folded again', () => {
+    state().setReopened('a.rs', true);
+    state().setReopened('b.rs', true);
+    expect(state().reopened).toEqual({ 'a.rs': true, 'b.rs': true });
+    state().setReopened('a.rs', false);
+    expect(state().reopened).toEqual({ 'b.rs': true });
+  });
+
+  it('is forgotten with the review: collapsed and reopened columns, focus and selection', () => {
     state().toggleCollapsed('a.rs');
+    state().setReopened('a.rs', true);
     state().setFocusedPath('a.rs');
     state().setSelection({ path: 'a.rs', side: 'head', startLine: 3, lineCount: 2 });
     state().resetSession();
-    expect(state()).toMatchObject({ collapsed: {}, focusedPath: null, selection: null });
+    expect(state()).toMatchObject({ collapsed: {}, reopened: {}, focusedPath: null, selection: null });
   });
 
   it('publishes the columns on screen, and keeps the same list when they have not changed', () => {

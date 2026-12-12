@@ -1,36 +1,40 @@
 import { useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 
-import { useQueryClient } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
+import { isMacOS } from '@/config/shortcuts';
 import type * as Wire from '@/lib/bindings';
 import { toast } from '@/stores/toastStore';
 
 import './columns.css';
-import { FileColumn, type ColumnChoices } from './FileColumn';
+import { createColumnKeep, type ColumnKeep } from './columnKeep';
+import { FileColumn } from './FileColumn';
 import { useAcceptDrafts, useDiscussions, useDismissDrafts } from '../api/discussions';
-import { prefetchFileDiff, useSetViewed } from '../api/queries';
+import { usePrefetchFileDiff, useSetViewed } from '../api/queries';
 import { COMPOSER_BLOCK } from '../hooks/useColumnDiscussions';
 import { useColumnNavigation } from '../hooks/useColumnNavigation';
+import { readsItsOwnKeys } from '../hooks/useReviewKeys';
 import { useSelectionActions } from '../hooks/useSelectionActions';
+import { sameSelection } from '../model/anchors';
 import {
   columnWidth,
   defaultColumnPx,
   directoryOf,
   dividersBefore,
+  isComparing,
   layoutColumns,
   nextUnviewedIndex,
   orderColumns,
   stepIndex,
   WIDTH_STEP_PX,
 } from '../model/columns';
-import { discussionOrder, draftsOf, groupByPath, isOpen, neighbour } from '../model/discussions';
+import { discussionOrder, draftsOf, groupByColumn, isOpen, neighbour } from '../model/discussions';
 import { availableActions, type SelectionAction } from '../model/selectionActions';
 import { focusColumnPx, opensUnchangedLines, type ZoomLevel } from '../model/zoom';
 import { useDiscussionViewStore } from '../stores/discussionViewStore';
 import { MIN_COLUMN_PX, useReviewViewStore, type LineSelection } from '../stores/reviewViewStore';
 
-import type { DiffViewHandle, DiffViewMemory } from './DiffView';
+import type { DiffViewHandle } from './DiffView';
 import type { ReviewAction } from '../model/keymap';
 
 /** What the page asks of the strip (design §12.8). */
@@ -61,15 +65,13 @@ export interface ColumnStripProps {
   zoom?: ZoomLevel;
   /** The page of the change request the review is linked to, which a copied link carries. */
   changeRequestUrl?: string | null;
+  /** Held by the page when the strip is to be brought back as it was; the strip keeps its own otherwise. */
+  keep?: ColumnKeep;
   ref?: Ref<ColumnStripHandle>;
 }
 
 /** How many of the columns after the current one are fetched before they are moved to. */
 const PREFETCH_AHEAD = 2;
-
-/** A key press that belongs to something else: a field being typed in, or a dialog. */
-const ownedElsewhere = (target: EventTarget | null): boolean =>
-  target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') !== null;
 
 /**
  * The column strip (design §12.2): one column per changed file, side by side,
@@ -79,13 +81,13 @@ const ownedElsewhere = (target: EventTarget | null): boolean =>
  * gives it the review and the files and forwards the keys it does not read
  * itself.
  */
-export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRequestUrl = null, ref }: ColumnStripProps) {
+export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRequestUrl = null, keep, ref }: ColumnStripProps) {
   const reviewId = review.id;
   const snapshotId = review.snapshot.id;
   // A file can be compared with an earlier round once there is one, whatever the heads are: a round made from the
   // files on disk kept the versions it read, and the backend says so in words when it did not keep one.
   const latestRound = review.latestSequence > 1 ? review.latestSequence : undefined;
-  const queryClient = useQueryClient();
+  const prefetch = usePrefetchFileDiff();
   const setViewed = useSetViewed();
   const acceptDrafts = useAcceptDrafts();
   const dismissDrafts = useDismissDrafts();
@@ -94,6 +96,8 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
   const focusedDiscussion = useDiscussionViewStore((state) => state.focusedDiscussion);
   const folds = useDiscussionViewStore((state) => state.folds);
   const openComposer = useDiscussionViewStore((state) => state.openComposer);
+  const asking = useDiscussionViewStore((state) => state.asking);
+  const closeAsk = useDiscussionViewStore((state) => state.closeAsk);
   const setFold = useDiscussionViewStore((state) => state.setFold);
   const setBand = useDiscussionViewStore((state) => state.setBand);
   const setFocusedDiscussion = useDiscussionViewStore((state) => state.setFocusedDiscussion);
@@ -108,6 +112,8 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
   const autoCollapseViewed = useReviewViewStore((state) => state.autoCollapseViewed);
   const widths = useReviewViewStore((state) => state.columnWidths[reviewId]);
   const collapsed = useReviewViewStore((state) => state.collapsed);
+  const reopened = useReviewViewStore((state) => state.reopened);
+  const reopen = useReviewViewStore((state) => state.setReopened);
   const focusedPath = useReviewViewStore((state) => state.focusedPath);
   const selection = useReviewViewStore((state) => state.selection);
   const setColumnWidth = useReviewViewStore((state) => state.setColumnWidth);
@@ -119,17 +125,16 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
   const scrollerRef = useRef<HTMLDivElement>(null);
   // A mounted column's diff view, and what an unmounted column left behind (§12.7).
   const diffs = useRef(new Map<string, DiffViewHandle>());
-  const memories = useRef(new Map<string, DiffViewMemory>());
-  const choices = useRef(new Map<string, ColumnChoices>());
+  const [ownKeep] = useState(createColumnKeep);
+  const { memories, choices } = keep ?? ownKeep;
   const [stripPx, setStripPx] = useState(0);
   // The width of the column being dragged, until it is let go.
   const [dragged, setDragged] = useState<{ path: string; px: number } | null>(null);
-  // Viewed columns the reader opened though viewed ones fold by themselves.
-  const [reopened, setReopened] = useState<ReadonlySet<string>>(new Set());
 
   const columns = useMemo(() => orderColumns(files, columnOrder), [files, columnOrder]);
   const paths = useMemo(() => columns.map((file) => file.path), [columns]);
-  const byPath = useMemo(() => groupByPath(discussions.data ?? []), [discussions.data]);
+  // By column, not by the path a discussion is anchored under: a renamed file's base lines are anchored under its old name.
+  const byColumn = useMemo(() => groupByColumn(columns, discussions.data ?? []), [columns, discussions.data]);
   // A directory change is a divider in tree order; in any other order it would be on every column.
   const dividers = useMemo(
     () => (columnOrder === 'tree' ? dividersBefore(paths) : paths.map(() => false)),
@@ -141,7 +146,7 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
         columns
           .filter(
             (file) =>
-              collapsed[file.path] === true || (autoCollapseViewed && file.viewed === 'yes' && !reopened.has(file.path)),
+              collapsed[file.path] === true || (autoCollapseViewed && file.viewed === 'yes' && reopened[file.path] !== true),
           )
           .map((file) => file.path),
       ),
@@ -221,6 +226,20 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
   useLayoutEffect(() => {
     openAtCurrent();
   }, []);
+  // Another level lays the columns out again, and the current one is put back at the edge, whichever it is: the first
+  // column's start is where it was, so nothing else would move the strip to it.
+  const snapToCurrent = useEffectEvent(() => navigation.goTo(navigation.currentIndex(), false));
+  const level = useRef(zoom);
+  useLayoutEffect(() => {
+    if (level.current === zoom) return;
+    level.current = zoom;
+    snapToCurrent();
+  }, [zoom]);
+
+  // The question box is about the lines picked: other lines, or none, put it away.
+  useEffect(() => {
+    if (asking !== null && !sameSelection(selection, asking)) closeAsk();
+  }, [asking, closeAsk, selection]);
 
   // The columns after the current one are fetched as it becomes current, so moving right never waits. The columns
   // a long jump passes are not: they mount, and fetch only if the strip stops with them on it (`load` below).
@@ -228,16 +247,27 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
   useEffect(() => {
     for (const file of columns.slice(currentIndex + 1, currentIndex + 1 + PREFETCH_AHEAD)) {
       if (!shownFolded.has(file.path) && file.status !== 'submodule') {
-        void prefetchFileDiff(queryClient, { reviewId, snapshotId, path: file.path, options });
+        void prefetch({ reviewId, snapshotId, path: file.path, options });
       }
     }
-  }, [columns, currentIndex, options, queryClient, reviewId, shownFolded, snapshotId]);
+  }, [columns, currentIndex, options, prefetch, reviewId, shownFolded, snapshotId]);
 
-  // Find opens in the current column from anywhere on the page, unless something else is being typed in.
+  // What was kept for a round that has been replaced can never be shown again. Both are kept by round, so a strip
+  // that comes back for the same round (the map took it away) finds what it left.
+  useEffect(() => {
+    const current = `${snapshotId}|`;
+    for (const kept of [choices, memories]) {
+      for (const key of kept.keys()) if (!key.startsWith(current)) kept.delete(key);
+    }
+  }, [choices, memories, snapshotId]);
+
+  // Find opens in the current column from anywhere on the page, unless something else reads keys itself.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.shiftKey) return;
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'f' || ownedElsewhere(event.target)) return;
+      // The command key alone, as the keymap reads it: ⌘⌃F is the system's.
+      const command = isMacOS() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (!command || event.key.toLowerCase() !== 'f' || readsItsOwnKeys(event.target)) return;
       const path = useReviewViewStore.getState().focusedPath;
       const diff = path === null ? undefined : diffs.current.get(path);
       if (!diff) return;
@@ -247,15 +277,6 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
-
-  const reopen = (path: string, open: boolean) =>
-    setReopened((current) => {
-      if (current.has(path) === open) return current;
-      const next = new Set(current);
-      if (open) next.add(path);
-      else next.delete(path);
-      return next;
-    });
 
   /** Folds or unfolds a column. A viewed one that folded itself is unfolded by remembering it, not by a flag. */
   const toggleFold = (file: Wire.FileChangeDto) => {
@@ -288,6 +309,19 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
     }
   };
 
+  /** Whether the column shows its file since an earlier round, whose lines no discussion is on. */
+  const comparing = (path: string): boolean =>
+    isComparing(choices.get(`${snapshotId}|${path}`)?.since ?? null, latestRound);
+
+  /** Refuses lines of a column that shows its file since an earlier round: they are not the round's, so nothing is anchored on them. */
+  const refusedWhileComparing = (path: string, what: string): boolean => {
+    if (!comparing(path)) return false;
+    toast.info(`Go back to this round to ${what}`, {
+      message: 'This column shows the file since an earlier round, and those lines are not the round’s.',
+    });
+    return true;
+  };
+
   /** The lines the keys on a selection are about: the ones picked, else the change the reader is at. */
   const actionTarget = (): LineSelection | null => {
     const { selection: picked, focusedPath: current } = useReviewViewStore.getState();
@@ -304,6 +338,7 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
       });
       return true;
     }
+    if (refusedWhileComparing(target.path, 'comment')) return true;
     if (suggest && target.side !== 'head') {
       toast.info('A suggestion goes on lines of the new version', { message: 'Pick lines on the right, or the added ones.' });
       return true;
@@ -325,6 +360,7 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
       toast.info('Pick the lines first', { message: 'Click line numbers or select text, then use the action again.' });
       return true;
     }
+    if (refusedWhileComparing(target.path, 'use these lines')) return true;
     const file = columns.find((column) => column.path === target.path);
     const state = availableActions({
       side: target.side,
@@ -340,7 +376,7 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
       if (target.path !== useReviewViewStore.getState().focusedPath) navigation.goToPath(target.path);
       selectionActions.ask(target);
     } else if (action === 'copyLink') {
-      selectionActions.copyLink(target);
+      selectionActions.copyLink(target, file?.oldPath ?? null);
     } else if (review.root !== null) {
       selectionActions.explore(review.root, target);
     }
@@ -349,12 +385,17 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
 
   /** `n` and `p`: the next or previous discussion, across columns, unfolding what holds it. */
   const walk = (direction: 1 | -1): boolean => {
-    const order = discussionOrder(paths, byPath, hideResolved);
+    // A column that shows another round's changes draws none of its discussions, so there is nothing there to walk to.
+    const order = discussionOrder(
+      paths.filter((path) => !comparing(path)),
+      byColumn,
+      hideResolved,
+    );
     const next = neighbour(order, focusedDiscussion, direction, focusedPath, paths);
     if (!next) return false;
     const file = columns.find((column) => column.path === next.path);
     if (file && shownFolded.has(next.path)) toggleFold(file);
-    const target = byPath.get(next.path)?.find((discussion) => discussion.id === next.id);
+    const target = byColumn.get(next.path)?.find((discussion) => discussion.id === next.id);
     if (target && !isOpen(folds, target)) setFold(next.id, true);
     if (next.outdated) setBand(next.path, true);
     setFocusedDiscussion(next.id);
@@ -494,11 +535,11 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
                   options={options}
                   selection={selection}
                   load={!navigation.scrolling}
-                  memory={memories.current.get(path) ?? null}
-                  onMemory={(memory) => memories.current.set(path, memory)}
-                  choices={choices.current.get(choiceKey)}
-                  onChoices={(next) => choices.current.set(choiceKey, next)}
-                  discussions={byPath.get(path)}
+                  memory={memories.get(choiceKey) ?? null}
+                  onMemory={(memory) => memories.set(choiceKey, memory)}
+                  choices={choices.get(choiceKey)}
+                  onChoices={(next) => choices.set(choiceKey, next)}
+                  discussions={byColumn.get(path)}
                   latestRound={latestRound}
                   onSelect={setSelection}
                   onToggleViewed={() => toggleViewed(file, index)}

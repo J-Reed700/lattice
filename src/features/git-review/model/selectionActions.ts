@@ -8,8 +8,9 @@
 
 import type { CodeAnchor } from '@/features/code-tangents';
 import type * as Wire from '@/lib/bindings';
+import { surfaceHref } from '@/shared/surfaces';
 
-import { lastLineOf, quoteLines, type Side } from './anchors';
+import { anchorPath, lastLineOf, quoteLines, type Side } from './anchors';
 import { revisionFor, type RoundRevisions } from './tangents';
 
 import type { LineSelection } from '../stores/reviewViewStore';
@@ -54,18 +55,19 @@ export function availableActions({ side, status, root, round }: ActionContext): 
   };
 }
 
-const MAX_EXCERPT_CHARS = 6000;
-
 /**
  * The anchor of a tangent asked about `selection`: the lines, the version they
  * are of (a commit, or `null` for the files on disk) and their text as the
- * reader saw it.
+ * reader saw it, whole: lines a tangent cannot hold are refused with a reason
+ * (`anchorProblem`) where they are asked, not cut short here.
  */
 export function codeAnchorFor(input: {
   root: string;
   reviewId: string;
   round: RoundRevisions;
   selection: LineSelection;
+  /** The file's name in the old version, when it was renamed: lines of that version are of the file under it. */
+  oldPath: string | null;
   /** The text of the side the selection is on. */
   text: string | null;
 }): CodeAnchor {
@@ -73,11 +75,11 @@ export function codeAnchorFor(input: {
   const lines = quoteLines(text, selection.startLine, selection.lineCount).join('\n');
   return {
     root: input.root,
-    path: selection.path,
+    path: anchorPath({ path: selection.path, oldPath: input.oldPath }, selection.side),
     startLine: selection.startLine,
     lineCount: selection.lineCount,
     revision: revisionFor(selection.side, round),
-    excerpt: lines.length > MAX_EXCERPT_CHARS ? lines.slice(0, MAX_EXCERPT_CHARS) : lines,
+    excerpt: lines,
     surface: 'review',
     reviewId: input.reviewId,
   };
@@ -94,19 +96,16 @@ export function lineReference(path: string, startLine: number, lineCount: number
  * they are of the old version, and where the review lives when it is of a
  * change request that has a page.
  */
-export function selectionLink(selection: LineSelection, changeRequestUrl: string | null): string {
-  const reference = lineReference(selection.path, selection.startLine, selection.lineCount);
+export function selectionLink(selection: LineSelection, oldPath: string | null, changeRequestUrl: string | null): string {
+  // Lines of a renamed file's old version are of the file under the name it had there.
+  const reference = lineReference(anchorPath({ path: selection.path, oldPath }, selection.side), selection.startLine, selection.lineCount);
   const where = selection.side === 'base' ? `${reference} (old version)` : reference;
   return changeRequestUrl ? `${where} · ${changeRequestUrl}` : where;
 }
 
-/** The query Explorer opens a file at a line from (design §12.12); the line is optional. */
-export function explorerPath(root: string, path: string | null, line: number | null): string {
-  const params = new URLSearchParams({ root });
-  if (path !== null) params.set('path', path);
-  if (path !== null && line !== null) params.set('line', String(line));
-  return `/explorer?${params.toString()}`;
-}
+/** The address Explorer opens a file at a line from (design §12.12); the line is optional. */
+export const explorerPath = (root: string, path: string | null, line: number | null): string =>
+  surfaceHref('explorer', { root, path, line });
 
 // The floating bar ---------------------------------------------------------------
 

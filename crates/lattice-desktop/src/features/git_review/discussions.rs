@@ -195,6 +195,8 @@ impl GitReviewService {
         body: Option<CommentBody>,
         suggestion: Option<Option<Suggestion>>,
     ) -> Result<DiscussionDto> {
+        self.ensure_comments_not_publishing(std::slice::from_ref(comment))
+            .await?;
         let now = self.now();
         let kept = repository::edit(
             &self.database,
@@ -215,6 +217,8 @@ impl GitReviewService {
     /// Deletes a comment. The last comment of a discussion takes the
     /// discussion with it.
     pub async fn delete_comment(&self, comment: &CommentId) -> Result<()> {
+        self.ensure_comments_not_publishing(std::slice::from_ref(comment))
+            .await?;
         let now = self.now();
         repository::edit(
             &self.database,
@@ -332,11 +336,10 @@ impl GitReviewService {
         snapshot: &SnapshotRecord,
         place: &AnchorPlace,
     ) -> Result<Anchor> {
-        let files = repository::snapshot_files(&self.database, &snapshot.id).await?;
-        let file = files
-            .into_iter()
-            .find(|file| file.path_on(place.side) == &place.path)
-            .ok_or_else(|| file_not_in_round(&place.path))?;
+        let file =
+            repository::snapshot_file_on(&self.database, &snapshot.id, &place.path, place.side)
+                .await?
+                .ok_or_else(|| file_not_in_round(&place.path))?;
         let Some(blob) = file.blob_on(place.side).map(|blob| blob.id.clone()) else {
             return Err(no_version(&place.path, place.side));
         };
@@ -344,6 +347,10 @@ impl GitReviewService {
             .ok_or_else(|| unreadable("round", "its fingerprint"))?
             .sources();
         let session = self.session_for(review).await?;
+        // The round's own version, even if the file has been edited since.
+        let session = self
+            .session_reading(&session, &review.id, &sources, &file)
+            .await?;
         let (place, round) = (place.clone(), snapshot.id.clone());
         blocking(move || {
             let diff = session.file_diff(

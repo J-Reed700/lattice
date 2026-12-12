@@ -91,6 +91,25 @@ pub struct ListCodeTangentsRequestDto {
     pub path: String,
 }
 
+/// The tangents on every file of a repository, counted.
+#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ListCodeTangentSummariesRequestDto {
+    pub root: String,
+}
+
+/// How many tangents one version of one file has: what a list of files shows
+/// beside a name, without reading the tangents themselves. A version is a
+/// commit (`revision`) or the working tree (`null`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeTangentSummaryDto {
+    /// Relative to the repository's folder.
+    pub path: String,
+    pub revision: Option<String>,
+    pub count: u32,
+}
+
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversationTangentDto {

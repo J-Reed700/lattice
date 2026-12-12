@@ -90,6 +90,12 @@ export interface ReviewViewState {
   zoomBy: (direction: 1 | -1) => void;
   collapsed: Record<string, boolean>;
   toggleCollapsed: (path: string) => void;
+  /**
+   * Viewed columns the reader opened though viewed ones fold by themselves. Here, not in the strip, because the
+   * map takes the strip away and brings it back: what the reader opened stays open.
+   */
+  reopened: Record<string, boolean>;
+  setReopened: (path: string, open: boolean) => void;
   focusedPath: string | null;
   setFocusedPath: (path: string | null) => void;
   selection: LineSelection | null;
@@ -97,7 +103,7 @@ export interface ReviewViewState {
   /** The paths of the columns on screen, which the chat is told about with each turn. Published by the strip. */
   visiblePaths: string[];
   setVisiblePaths: (paths: readonly string[]) => void;
-  /** Forgets what belongs to the review just left: collapsed columns, zoom, focus and selection. */
+  /** Forgets what belongs to the review just left: collapsed and reopened columns, zoom, focus and selection. */
   resetSession: () => void;
 }
 
@@ -224,6 +230,7 @@ export const useReviewViewStore = create<ReviewViewState>()(
       ...DEFAULTS,
       zoom: DEFAULT_ZOOM,
       collapsed: {},
+      reopened: {},
       focusedPath: null,
       selection: null,
       visiblePaths: [],
@@ -280,6 +287,14 @@ export const useReviewViewStore = create<ReviewViewState>()(
           else collapsed[path] = true;
           return { collapsed };
         }),
+      setReopened: (path, open) =>
+        set((state) => {
+          if ((state.reopened[path] === true) === open) return state;
+          const reopened = { ...state.reopened };
+          if (open) reopened[path] = true;
+          else delete reopened[path];
+          return { reopened };
+        }),
       setFocusedPath: (focusedPath) => set({ focusedPath }),
       setSelection: (selection) => set({ selection }),
       setVisiblePaths: (paths) =>
@@ -288,7 +303,8 @@ export const useReviewViewStore = create<ReviewViewState>()(
             ? state
             : { visiblePaths: [...paths] },
         ),
-      resetSession: () => set({ zoom: DEFAULT_ZOOM, collapsed: {}, focusedPath: null, selection: null, visiblePaths: [] }),
+      resetSession: () =>
+        set({ zoom: DEFAULT_ZOOM, collapsed: {}, reopened: {}, focusedPath: null, selection: null, visiblePaths: [] }),
     }),
     {
       name: REVIEW_VIEW_STORAGE_KEY,

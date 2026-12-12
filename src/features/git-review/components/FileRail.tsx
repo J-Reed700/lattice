@@ -10,12 +10,14 @@ import { Minimap } from './Minimap';
 import { NotInRound } from './NotInRound';
 import { StatusBadge } from './StatusBadge';
 import { useDiscussions } from '../api/discussions';
-import { useTangentCount } from '../hooks/useTangentCount';
+import { useTangentCounts } from '../hooks/useTangentCounts';
+import { orderColumns } from '../model/columns';
 import { groupByPath, isFileGone, visibleDiscussions } from '../model/discussions';
 import { describeFile, splitPath } from '../model/fileLabels';
 import { plural } from '../model/format';
 import { biggestChange } from '../model/minimap';
 import { useDiscussionViewStore } from '../stores/discussionViewStore';
+import { useReviewViewStore } from '../stores/reviewViewStore';
 
 import type { RoundRevisions } from '../model/tangents';
 
@@ -24,9 +26,9 @@ export interface FileRailProps {
   /** The round the files are of, for the thumbnails of what each changed and the tangents that belong in it. */
   snapshotId?: string;
   round?: RoundRevisions;
-  /** The repository's folder, which the tangents of its files are listed by. */
+  /** The repository's folder, which the tangents of its files and the files typed in are listed by. */
   root?: string | null;
-  /** The files the backend returned, in tree order: what the strip shows. */
+  /** The files the backend returned, in tree order; the rail lists them in the order the strip shows its columns. */
   files: readonly Wire.FileChangeDto[];
   focusedPath: string | null;
   onSelect: (path: string) => void;
@@ -38,8 +40,8 @@ interface RailItemProps {
   file: Wire.FileChangeDto;
   reviewId: string;
   snapshotId: string;
-  root: string | null;
-  round: RoundRevisions | undefined;
+  /** How many tangents of the round the file has. */
+  tangents: number;
   biggest: number;
   current: boolean;
   /** The file has text that is typed in and not saved (design §12.13). */
@@ -48,9 +50,8 @@ interface RailItemProps {
 }
 
 /** One file of the list: its marks, its thumbnail and the way to its column. */
-function RailItem({ file, reviewId, snapshotId, root, round, biggest, current, unsaved, onSelect }: RailItemProps) {
+function RailItem({ file, reviewId, snapshotId, tangents, biggest, current, unsaved, onSelect }: RailItemProps) {
   const { directory, name } = splitPath(file.path);
-  const tangents = useTangentCount(root, file.path, round);
   return (
     <li className="review-rail-item">
       <button
@@ -110,22 +111,27 @@ function pathAt(x: number, y: number): string | null {
 }
 
 /**
- * The files as a filmstrip (design §12.12): each a small tile with its status,
- * its name, a thumbnail of where it changed, dots for its open discussions and
- * tangents, and a check once it is viewed. Pressing one scrolls the strip to
- * its column; dragging down the list scrubs through them; the focused column
- * stays lit and in view. Under it, "Not in this round" lists the discussions
- * on files the round no longer has, which no column shows, so it is there even
- * when the round has no files left.
+ * The files as a filmstrip (design §12.12), in the order the strip shows its
+ * columns: each a small tile with its status, its name, a thumbnail of where
+ * it changed, dots for its open discussions and tangents, and a check once it
+ * is viewed. Pressing one scrolls the strip to its column; dragging down the
+ * list scrubs through them; the focused column stays lit and in view. Under
+ * it, "Not in this round" lists the discussions on files the round no longer
+ * has, which no column shows, so it is there even when the round has no files
+ * left.
  */
 export function FileRail({ reviewId, snapshotId = '', round, root = null, files, focusedPath, onSelect, onScrub }: FileRailProps) {
   const list = useRef<HTMLUListElement>(null);
+  const order = useReviewViewStore((state) => state.columnOrder);
+  const columns = useMemo(() => orderColumns(files, order), [files, order]);
   const scrub = useRef<{ last: string; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
   const discussions = useDiscussions(reviewId);
   const unsaved = useDirtyPaths(root);
   const hideResolved = useDiscussionViewStore((state) => state.hideResolved);
   const biggest = useMemo(() => biggestChange(files), [files]);
+  // One read for every file of the list, not one per file.
+  const tangentsOf = useTangentCounts(root, round);
   const gone = useMemo(() => {
     const byPath = groupByPath(visibleDiscussions((discussions.data ?? []).filter(isFileGone), hideResolved));
     return [...byPath].sort(([a], [b]) => a.localeCompare(b)).flatMap(([, discussionsOfFile]) => discussionsOfFile);
@@ -153,6 +159,9 @@ export function FileRail({ reviewId, snapshotId = '', round, root = null, files,
     const over = pathAt(event.clientX, event.clientY);
     if (over === null || over === current.last) return;
     current.last = over;
+    // Once the drag leaves the file it started on, the list keeps the pointer even when it leaves the list. It is not
+    // taken on pointer down: a captured pointer sends the click to the list instead of the row's button.
+    if (!current.moved) event.currentTarget.setPointerCapture?.(event.pointerId);
     current.moved = true;
     onScrub(over);
   };
@@ -180,14 +189,13 @@ export function FileRail({ reviewId, snapshotId = '', round, root = null, files,
         onPointerUp={endScrub}
         onPointerCancel={endScrub}
       >
-        {files.map((file) => (
+        {columns.map((file) => (
           <RailItem
             key={file.path}
             file={file}
             reviewId={reviewId}
             snapshotId={snapshotId}
-            root={root}
-            round={round}
+            tangents={tangentsOf(file)}
             biggest={biggest}
             current={file.path === focusedPath}
             unsaved={unsaved.includes(file.path)}

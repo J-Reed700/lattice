@@ -12,6 +12,7 @@ import {
   opensUnchangedLines,
   PINCH_QUIET_MS,
   PINCH_STEP_DELTA,
+  readGesture,
   readPinch,
   stepCodePx,
   stepZoom,
@@ -110,6 +111,21 @@ describe('a pinch', () => {
     expect(wheelPixels(3, 0)).toBe(3);
     expect(wheelPixels(3, 1)).toBe(48);
     expect(wheelPixels(1, 2)).toBe(400);
+  });
+});
+
+describe('readGesture', () => {
+  it('is a step in once the fingers have spread far enough, and a step out once they have closed as far', () => {
+    expect(readGesture(false, 1.1)).toEqual({ stepped: false, step: 0 });
+    expect(readGesture(false, 1.3)).toEqual({ stepped: true, step: 1 });
+    expect(readGesture(false, 0.9)).toEqual({ stepped: false, step: 0 });
+    expect(readGesture(false, 0.7)).toEqual({ stepped: true, step: -1 });
+  });
+
+  it('steps once for the whole gesture, and takes no scale that is not a number above zero', () => {
+    expect(readGesture(true, 3)).toEqual({ stepped: true, step: 0 });
+    expect(readGesture(false, Number.NaN).step).toBe(0);
+    expect(readGesture(false, 0).step).toBe(0);
   });
 });
 

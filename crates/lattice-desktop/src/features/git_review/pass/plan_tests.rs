@@ -268,3 +268,16 @@ fn a_call_reads_at_most_so_many_pieces() {
 
     assert_eq!(full.len(), UNIT_MAX_PIECES);
 }
+
+#[test]
+fn drafts_are_checked_in_runs_that_fit_the_budget_and_the_count() {
+    assert_eq!(verify_batches(&[], 100), Vec::<usize>::new());
+    assert_eq!(verify_batches(&[40, 40, 40], 100), [2, 1]);
+    // A draft past the budget is checked alone, and the ones around it are not held up.
+    assert_eq!(verify_batches(&[10, 500, 10], 100), [1, 1, 1]);
+    let many = vec![1; VERIFY_MAX_DRAFTS * 2 + 1];
+    assert_eq!(
+        verify_batches(&many, 10_000),
+        [VERIFY_MAX_DRAFTS, VERIFY_MAX_DRAFTS, 1]
+    );
+}

@@ -10,15 +10,17 @@ import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import { unwrapApiResult } from '@/types/api/result';
 
-import { toCodeTangent, toWireAnchor, type CodeAnchor, type CodeTangent } from '../model/anchor';
+import { toCodeTangent, toWireAnchor, type CodeAnchor, type CodeTangent, type CodeTangentSummary } from '../model/anchor';
 import { surfaceFor } from '../model/surfaces';
 
 /** Under the conversations' keys, so deleting a conversation reaches them (see `conversationKeys.codeTangents`). */
 export const codeTangentKeys = {
   file: conversationKeys.codeTangentsOf,
+  summaries: conversationKeys.codeTangentSummariesOf,
 };
 
 const NONE: readonly CodeTangent[] = [];
+const NO_SUMMARIES: readonly CodeTangentSummary[] = [];
 
 function tangentsOf(dtos: readonly Wire.ConversationTangentDto[]): CodeTangent[] {
   return dtos.flatMap((dto) => toCodeTangent(dto) ?? []);
@@ -44,9 +46,24 @@ export function useCodeTangents(
   return { tangents, isPending: Boolean(root && path) && query.isPending };
 }
 
-/** Refreshes what a tangent's answers change: its file's list, and the list its parent holds. */
+/**
+ * How many tangents each file of a repository has, for the lists of files, in
+ * one read instead of one per file. Nothing is read while there is no folder.
+ */
+export function useCodeTangentSummaries(root: string | null): { summaries: readonly CodeTangentSummary[]; isPending: boolean } {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: codeTangentKeys.summaries(root ?? ''),
+    queryFn: root ? async () => unwrapApiResult(await api.listCodeTangentSummaries(root)) : skipToken,
+    staleTime: 10_000,
+  });
+  return { summaries: query.data ?? NO_SUMMARIES, isPending: Boolean(root) && query.isPending };
+}
+
+/** Refreshes what a tangent's answers change: its file's list, the counts of the lists of files, and the list its parent holds. */
 export function refreshCodeTangent(queryClient: QueryClient, tangent: Pick<CodeTangent, 'anchor' | 'parentId'>): void {
   void queryClient.invalidateQueries({ queryKey: codeTangentKeys.file(tangent.anchor.root, tangent.anchor.path) });
+  void queryClient.invalidateQueries({ queryKey: codeTangentKeys.summaries(tangent.anchor.root) });
   void queryClient.invalidateQueries({ queryKey: conversationKeys.tangents(tangent.parentId) });
 }
 
@@ -85,6 +102,8 @@ function recordTangent(queryClient: QueryClient, dto: Wire.ConversationTangentDt
   } else {
     void queryClient.invalidateQueries({ queryKey: fileKey });
   }
+  // The counts are rows per file and version, not a list to put the tangent in.
+  void queryClient.invalidateQueries({ queryKey: codeTangentKeys.summaries(tangent.anchor.root) });
 }
 
 /**

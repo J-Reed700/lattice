@@ -83,6 +83,30 @@ describe('CodeViewer', () => {
     await waitFor(() => expect(view().state.facet(language)?.name).toBe('shell'));
   });
 
+  it('recolors the open editor when only the language changes, keeping its marks', async () => {
+    const { rerender } = showViewer({
+      path: 'scripts/bootstrap',
+      text: 'echo "$HOME"\nexit 0\n',
+      language: null,
+      selection: { startLine: 2, endLine: 2 },
+      highlight: { startLine: 1, endLine: 1 },
+      highlightNonce: 1,
+    });
+    const mounted = editor();
+    expect(view().state.facet(language)).toBeNull();
+
+    rerender({ language: 'shell' });
+    await waitFor(() => expect(view().state.facet(language)?.name).toBe('shell'));
+    expect(editor()).toBe(mounted);
+    expect(lineClass(2)).toContain('cm-explorer-selected');
+    expect(lineClass(1)).toContain('cm-explorer-highlight');
+
+    rerender({ language: null });
+    expect(editor()).toBe(mounted);
+    expect(view().state.facet(language)).toBeNull();
+    expect(lineClass(2)).toContain('cm-explorer-selected');
+  });
+
   it('marks picked and referenced lines, the reference winning where they overlap', () => {
     showViewer({ selection: { startLine: 3, endLine: 5 }, highlight: { startLine: 5, endLine: 6 }, highlightNonce: 1 });
     expect(lineClass(3)).toContain('cm-explorer-selected');
@@ -159,6 +183,22 @@ describe('CodeViewer', () => {
     fireEvent.click(mark);
 
     expect(onPressMark).toHaveBeenCalledExactlyOnceWith('m1');
+  });
+
+  it('keeps the pick, the marks and the blocks when the language changes', async () => {
+    const { rerender } = showViewer({
+      selection: { startLine: 4, endLine: 4 },
+      marks: [{ id: 'm1', line: 4, label: 'Tangent: why the loop' }],
+      inlines: [{ id: 'card', afterLine: 4 }],
+      renderInline: () => <p>a card</p>,
+    });
+    await screen.findByText('a card');
+
+    rerender({ language: 'c' });
+
+    expect(lineClass(4)).toContain('cm-explorer-selected');
+    expect(document.querySelector('button.cm-gutter-mark[data-mark-id="m1"]')).not.toBeNull();
+    expect(await screen.findByText('a card')).toBeInTheDocument();
   });
 
   it('fills a block under a line with what the owner renders for it', async () => {

@@ -1,11 +1,26 @@
 import { useMutation } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
+import { jobKeys, useJobs } from '@/features/jobs/api';
 import type * as Wire from '@/lib/bindings';
 import { unwrapApiResult, type ApiError } from '@/types/api/result';
 
 /** The jobs runtime's name for the background pass: what its `jobs://status` events carry as `kind`. */
 export const PASS_JOB_KIND = 'git_review.pass';
+
+const PASS_JOBS = [PASS_JOB_KIND] as const;
+
+/** Where the jobs list of the passes is cached. */
+export const passJobsKey = jobKeys.list(PASS_JOBS);
+
+/**
+ * The passes that were queued or reading when the page opened, and every
+ * status the jobs runtime has published for one since, ended ones included: the
+ * one record of whether a pass is reading, how far it has got and how it ended.
+ */
+export function usePassJobs() {
+  return useJobs(PASS_JOBS);
+}
 
 /**
  * Review with AI on a change too large for one turn (design §10.9, §12.7): the

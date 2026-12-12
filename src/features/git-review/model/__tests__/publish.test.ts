@@ -4,14 +4,16 @@ import type * as Wire from '@/lib/bindings';
 
 import { anchorFixture, commentFixture, discussionFixture, draftFixture } from '../../__tests__/discussionFixtures';
 import { forgeCommentFixture, forgeThreadFixture, ownCommentFixture } from '../../components/forge/__tests__/forgeFixtures';
+import { forgeLabels } from '../forgeLabels';
 import {
   describeOutgoing,
   describePublishState,
   describeSubmit,
   describeTarget,
-  failedComments,
+  hasFailed,
+  isIncomplete,
   newestLocalComment,
-  pendingEntries,
+  queuedEntries,
   unplaceable,
   VERDICT_HINTS,
   type PendingEntry,
@@ -33,6 +35,11 @@ describe('the comment to gather into the review', () => {
     expect(newestLocalComment(discussion)?.id).toBe('new');
   });
 
+  it('is a draft of the model’s once the reader has accepted it, as it is for the backend', () => {
+    const accepted = own('accepted', 'local', { author: 'assistant', status: 'posted' });
+    expect(newestLocalComment(discussionFixture({ comments: [accepted] }))?.id).toBe('accepted');
+  });
+
   it('is none when the discussion holds only the host’s comments, a draft, or comments already gathered', () => {
     expect(newestLocalComment(forgeThreadFixture())).toBeNull();
     expect(newestLocalComment(discussionFixture({ comments: [draftFixture({ publishState: 'local' })] }))).toBeNull();
@@ -42,7 +49,7 @@ describe('the comment to gather into the review', () => {
 
 describe('what a review will publish', () => {
   it('lists the reader’s pending comments in reading order, and nothing the reader has not kept', () => {
-    const entries = pendingEntries([
+    const entries = queuedEntries([
       discussionFixture({ id: 'd2', anchor: anchorFixture({ path: 'src/b.rs', startLine: 3 }), comments: [own('b', 'pending')] }),
       discussionFixture({
         id: 'd1',
@@ -56,12 +63,21 @@ describe('what a review will publish', () => {
     expect(entries.map((entry) => entry.comment.id)).toEqual(['first', 'a1', 'a2', 'b']);
   });
 
-  it('finds what failed to go, for a retry', () => {
-    const failed = failedComments([
-      discussionFixture({ comments: [own('a', 'failed', { publishError: 'Not allowed' }), own('b', 'published')] }),
-      forgeThreadFixture({ id: 'x', comments: [forgeCommentFixture(), own('c', 'failed')] }),
+  it('includes a draft of the model’s the reader accepted, which the backend publishes like their own', () => {
+    const entries = queuedEntries([
+      discussionFixture({ comments: [own('accepted', 'pending', { author: 'assistant', status: 'posted' })] }),
     ]);
-    expect(failed.map((entry) => entry.comment.id)).toEqual(['a', 'c']);
+    expect(entries.map((entry) => entry.comment.id)).toEqual(['accepted']);
+  });
+
+  it('includes what failed to go, which a retry sends again, and says which it is', () => {
+    const entries = queuedEntries([
+      discussionFixture({ comments: [own('a', 'failed', { publishError: 'Not allowed', createdAt: 5 }), own('b', 'published')] }),
+      forgeThreadFixture({ id: 'x', comments: [forgeCommentFixture(), own('c', 'failed', { createdAt: 6 })] }),
+      discussionFixture({ id: 'y', comments: [own('d', 'pending', { createdAt: 7 })] }),
+    ]);
+    expect(entries.map((entry) => entry.comment.id)).toEqual(['a', 'c', 'd']);
+    expect(entries.map(hasFailed)).toEqual([true, true, false]);
   });
 });
 
@@ -104,17 +120,43 @@ describe('words', () => {
     const outcome = (over: Partial<Wire.SubmitOutcomeDto>): Wire.SubmitOutcomeDto => ({
       published: 3,
       failed: [],
+      summaryError: null,
       resolveErrors: [],
       verdictApplied: true,
       verdictError: null,
       webUrl: 'https://git.example.com/review/1',
       ...over,
     });
-    expect(describeSubmit(outcome({}))).toBe('Published 3 comments and your verdict.');
-    expect(describeSubmit(outcome({ published: 1, verdictApplied: false }))).toBe('Published 1 comment.');
-    expect(describeSubmit(outcome({ published: 2, verdictApplied: false, failed: [{ commentId: 'c', error: 'No' }] }))).toBe(
-      "Published 2 comments. 1 comment didn't go.",
+    const github = forgeLabels('github');
+    const gitlab = forgeLabels('gitlab');
+    expect(describeSubmit(outcome({}), github)).toBe('Published 3 comments and your verdict.');
+    expect(describeSubmit(outcome({ published: 1, verdictApplied: false }), github)).toBe('Published 1 comment.');
+    const partial = outcome({ published: 2, verdictApplied: false, failed: [{ commentId: 'c', error: 'No' }] });
+    expect(describeSubmit(partial, github)).toBe("Published 2 comments. 1 comment didn't go.");
+    // Where a host keeps the review to itself until it is whole, nothing is public while part of it failed.
+    expect(describeSubmit(partial, gitlab)).toBe(
+      "2 comments are kept on GitLab as private drafts, and nothing is public yet. 1 comment didn't go.",
     );
+    expect(describeSubmit({ ...partial, published: 1 }, gitlab)).toBe(
+      "1 comment is kept on GitLab as a private draft, and nothing is public yet. 1 comment didn't go.",
+    );
+    const summary = outcome({ published: 3, verdictApplied: false, summaryError: 'No' });
+    expect(describeSubmit(summary, github)).toBe("Published 3 comments. The summary didn't go.");
+  });
+
+  it('counts a summary that did not go as part of the review that did not', () => {
+    const outcome: Wire.SubmitOutcomeDto = {
+      published: 1,
+      failed: [],
+      summaryError: null,
+      resolveErrors: [],
+      verdictApplied: true,
+      verdictError: null,
+      webUrl: null,
+    };
+    expect(isIncomplete(outcome)).toBe(false);
+    expect(isIncomplete({ ...outcome, summaryError: 'No' })).toBe(true);
+    expect(isIncomplete({ ...outcome, failed: [{ commentId: 'c', error: 'No' }] })).toBe(true);
   });
 });
 

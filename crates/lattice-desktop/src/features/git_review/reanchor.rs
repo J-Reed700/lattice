@@ -9,11 +9,39 @@
 use super::fingerprint::Sources;
 use super::repository::{AnchorUpdate, StoredDiscussion};
 use super::session::ReviewSession;
+use lattice_core::application::ports::git_repository::TreeSource;
 use lattice_core::domain::git_review::anchor::{self, NewVersion};
 use lattice_core::domain::git_review::{
-    Anchor, AnchorStatus, FileChange, RepoPath, Side, SnapshotId,
+    Anchor, AnchorStatus, BlobId, CommitId, FileChange, LineMap, RepoPath, Side, SnapshotId,
 };
 use std::collections::HashMap;
+
+/// The round the discussions are being moved from, for a review whose
+/// versions are read by commit and path: a code host gives a file that way,
+/// not by blob id, so without a clone it is how the version an anchor was
+/// made on is found again.
+pub struct Earlier<'a> {
+    pub snapshot: &'a SnapshotId,
+    pub sources: &'a Sources,
+}
+
+impl Earlier<'_> {
+    /// Where the version `anchor` was made on can be read by commit and path:
+    /// when the anchor is still on this round and that side is a commit.
+    fn locate<'b>(&'b self, anchor: &'b Anchor) -> Option<(&'b CommitId, &'b RepoPath)> {
+        if self.snapshot != &anchor.snapshot_id {
+            return None;
+        }
+        let tree = match anchor.side {
+            Side::Base => &self.sources.base,
+            Side::Head => &self.sources.head,
+        };
+        match tree {
+            TreeSource::Commit(commit) => Some((commit, &anchor.path)),
+            _ => None,
+        }
+    }
+}
 
 /// Where a refresh moved the discussions' anchors.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -28,9 +56,17 @@ pub struct Reanchoring {
     pub file_gone: u32,
 }
 
+/// What reading the version an anchor was made on gave, for every discussion
+/// made on it: its text, and the line map from it to the file's new text.
+struct OldVersion {
+    text: Option<String>,
+    map: Option<LineMap>,
+}
+
 /// The new round's file an anchor on `side` of `path` follows to, and the
-/// path it has there. A head anchor follows a rename to the file's new name; a
-/// base anchor stays on the base path.
+/// path it has there. A head anchor follows a rename to the file's new name
+/// (not a copy, whose source is still a file of its own); a base anchor stays
+/// on the base path.
 ///
 /// A rename shows against the base only for a file the base has. A file that is
 /// new in both rounds (an agent wrote it, then moved it) shows as new under
@@ -48,7 +84,7 @@ fn find_file<'a>(
             .or_else(|| {
                 files
                     .iter()
-                    .find(|file| file.old_path.as_ref() == Some(&anchor.path))
+                    .find(|file| file.renamed_from() == Some(&anchor.path))
             })
             .or_else(|| holding_version(files, anchor))
             .map(|file| (file, &file.path)),
@@ -86,10 +122,13 @@ pub fn reanchor_discussions(
     files: &[FileChange],
     sources: &Sources,
     snapshot: &SnapshotId,
+    earlier: Option<&Earlier<'_>>,
 ) -> Reanchoring {
     let mut result = Reanchoring::default();
-    // A file read for one discussion serves the others in it.
+    // A file read for one discussion serves the others in it, and so does an
+    // earlier version of it that several were made on.
     let mut new_texts: HashMap<(RepoPath, Side), Option<String>> = HashMap::new();
+    let mut old_versions: HashMap<(RepoPath, Side, BlobId), OldVersion> = HashMap::new();
     for discussion in stored {
         let old = &discussion.anchor;
         // The file is still a change, but a file deleted in the new round has
@@ -114,26 +153,40 @@ pub fn reanchor_discussions(
                     Side::Base => &sources.base,
                     Side::Head => &sources.head,
                 };
-                let (old_text, new_text) = if same_blob {
-                    (None, None)
+                let (old_text, new_text, map) = if same_blob {
+                    (None, None, None)
                 } else {
                     let new_text = new_texts
                         .entry((path.clone(), old.side))
                         .or_insert_with(|| session.side_text(tree, file, old.side))
                         .as_deref();
-                    let old_text = old.blob.as_ref().and_then(|blob| session.blob_text(blob));
-                    (old_text, new_text)
-                };
-                let map = match (old_text.as_deref(), new_text) {
-                    (Some(old_text), Some(new_text)) => Some(session.line_map(old_text, new_text)),
-                    _ => None,
+                    let (old_text, map) = match old.blob.as_ref() {
+                        None => (None, None),
+                        Some(seen) => {
+                            let version = old_versions
+                                .entry((path.clone(), old.side, seen.clone()))
+                                .or_insert_with(|| {
+                                    let text = session.blob_text(
+                                        seen,
+                                        earlier.and_then(|earlier| earlier.locate(old)),
+                                    );
+                                    let map = text
+                                        .as_deref()
+                                        .zip(new_text)
+                                        .map(|(before, after)| session.line_map(before, after));
+                                    OldVersion { text, map }
+                                });
+                            (version.text.as_deref(), version.map.as_ref())
+                        }
+                    };
+                    (old_text, new_text, map)
                 };
                 let new = NewVersion::Present {
                     path,
                     blob,
                     text: new_text,
                 };
-                let outcome = anchor::reanchor(old, old_text.as_deref(), new, map.as_ref());
+                let outcome = anchor::reanchor(old, old_text, new, map);
                 anchor::apply(old, &outcome, snapshot, new)
             }
         };

@@ -129,3 +129,48 @@ fn a_change_request_must_be_on_the_adapters_host() {
     let error = same_host(&host, &elsewhere).unwrap_err();
     assert!(error.to_string().contains("ghe.example.com"));
 }
+
+// --- Addresses a host sends -------------------------------------------------------
+
+#[test]
+fn only_an_http_or_https_address_with_a_host_is_one_a_link_may_open() {
+    for good in [
+        "https://github.com/o/r/pull/1#issuecomment-2",
+        "http://localhost:3000/x",
+        "  https://a.example/b  ",
+    ] {
+        assert_eq!(web_address(good).as_deref(), Some(good.trim()), "{good}");
+    }
+    for bad in [
+        "javascript:alert(1)",
+        "JAVASCRIPT:alert(1)",
+        "file:///etc/passwd",
+        "data:text/html;base64,AA==",
+        "asset://localhost/x",
+        "//evil.example/x",
+        "mailto:a@b.example",
+        "https://",
+        "not an address",
+        "",
+    ] {
+        assert_eq!(web_address(bad), None, "{bad}");
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Linked {
+    #[serde(default, deserialize_with = "web_address_field")]
+    url: Option<String>,
+}
+
+#[test]
+fn a_field_holding_an_address_reads_as_none_unless_it_is_a_web_address() {
+    let read = |json: &str| serde_json::from_str::<Linked>(json).unwrap().url;
+    assert_eq!(
+        read(r#"{"url":"https://a.example/x"}"#).as_deref(),
+        Some("https://a.example/x")
+    );
+    assert_eq!(read(r#"{"url":"javascript:alert(1)"}"#), None);
+    assert_eq!(read(r#"{"url":null}"#), None);
+    assert_eq!(read("{}"), None);
+}

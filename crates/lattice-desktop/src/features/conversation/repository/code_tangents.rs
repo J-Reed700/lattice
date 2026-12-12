@@ -11,7 +11,7 @@ use super::fork::token_estimate;
 use super::tangents::{ConversationTangentRow, TANGENT_SELECT};
 use super::ConversationRepository;
 use crate::features::conversation::code_tangent::CodeAnchor;
-use crate::features::conversation::tangent_dto::ConversationTangentDto;
+use crate::features::conversation::tangent_dto::{CodeTangentSummaryDto, ConversationTangentDto};
 use chrono::Utc;
 use lattice_core::application::contracts::explorer::{ExplorerFocusDto, ExplorerLineRangeDto};
 use lattice_core::domain::conversation::memory::compute_digest;
@@ -52,15 +52,19 @@ impl ConversationRepository {
         .map_err(|e| AppError::Database(format!("Failed to load the thread to branch: {e}")))?
         .ok_or_else(|| AppError::NotFound(format!("Conversation {parent_id} not found")))?;
         // The tangent reads the folder its thread reads, and no other: lines
-        // from somewhere else would widen what the model may open.
-        let reads_the_folder = parent.explorer_root.as_deref().is_some_and(|bound| {
-            std::path::Path::new(bound) == std::path::Path::new(anchor.root())
-        });
-        if !reads_the_folder {
+        // from somewhere else would widen what the model may open. Paths are
+        // compared by their parts, so `/work/app/` is the folder `/work/app`;
+        // what is stored is the thread's own spelling of it, because every list
+        // finds a tangent by that exact text.
+        let Some(root) = parent
+            .explorer_root
+            .as_deref()
+            .filter(|bound| std::path::Path::new(bound) == std::path::Path::new(anchor.root()))
+        else {
             return Err(AppError::InvalidInput(
                 "Those lines aren't in the folder this thread reads.".to_owned(),
             ));
-        }
+        };
         let holder = parent.tangent_parent_id.as_deref().unwrap_or(parent_id);
 
         let id = uuid::Uuid::new_v4().to_string();
@@ -81,7 +85,7 @@ impl ConversationRepository {
         .bind(&parent.model_choice)
         .bind(&parent.system_prompt)
         .bind(&parent.space_id)
-        .bind(anchor.root())
+        .bind(root)
         .bind(&now)
         .bind(&now)
         .bind(tokens)
@@ -120,7 +124,7 @@ impl ConversationRepository {
             "#,
         )
         .bind(&id)
-        .bind(anchor.root())
+        .bind(root)
         .bind(anchor.path())
         .bind(i64::from(anchor.start_line()))
         .bind(i64::from(anchor.line_count()))
@@ -169,8 +173,46 @@ impl ConversationRepository {
             .collect()
     }
 
+    /// How many tangents each version of each file of a repository has, for the
+    /// counts beside a list of files: one read for the whole list, where asking
+    /// each file for its tangents would read every quoted excerpt. Listed as
+    /// `list_code_tangents` lists, so a tangent made a conversation is not counted.
+    pub async fn code_tangent_summaries(&self, root: &str) -> Result<Vec<CodeTangentSummaryDto>> {
+        #[derive(sqlx::FromRow)]
+        struct SummaryRow {
+            path: String,
+            revision: Option<String>,
+            tangents: i64,
+        }
+
+        let mut read = self.db.begin_read().await?;
+        let rows = sqlx::query_as::<_, SummaryRow>(
+            "SELECT t.path, t.revision, COUNT(*) AS tangents
+             FROM code_tangents t JOIN conversations c ON c.id = t.conversation_id
+             WHERE t.root = ? AND c.tangent_parent_id IS NOT NULL
+             GROUP BY t.path, t.revision
+             ORDER BY t.path, t.revision",
+        )
+        .bind(root)
+        .fetch_all(&mut *read)
+        .await
+        .map_err(|e| {
+            AppError::Database(format!("Failed to count the tangents on a folder: {e}"))
+        })?;
+        read.commit().await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| CodeTangentSummaryDto {
+                path: row.path,
+                revision: row.revision,
+                count: u32::try_from(row.tangents).unwrap_or(u32::MAX),
+            })
+            .collect())
+    }
+
     /// What a turn of this conversation is told the user is looking at, when it
-    /// is a tangent on code; `None` for every other conversation.
+    /// is a tangent on code; `None` for every other conversation, a tangent made
+    /// a conversation included.
     ///
     /// A tangent on the working tree names its file and lines, so the turn
     /// shows the model the file as the folder holds it and answers can point at
@@ -191,9 +233,12 @@ impl ConversationRepository {
         }
 
         let mut read = self.db.begin_read().await?;
+        // Only while it is a tangent: one made a conversation has left the
+        // code, and its turns follow the screen again.
         let row = sqlx::query_as::<_, FocusRow>(
-            "SELECT path, start_line, line_count, revision
-             FROM code_tangents WHERE conversation_id = ?",
+            "SELECT t.path, t.start_line, t.line_count, t.revision
+             FROM code_tangents t JOIN conversations c ON c.id = t.conversation_id
+             WHERE t.conversation_id = ? AND c.tangent_parent_id IS NOT NULL",
         )
         .bind(conversation_id)
         .fetch_optional(&mut *read)

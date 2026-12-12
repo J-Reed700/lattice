@@ -232,6 +232,7 @@ fn main() {
                     "list_conversation_tangents",
                     "create_code_tangent",
                     "list_code_tangents",
+                    "list_code_tangent_summaries",
                     "promote_conversation_tangent",
                     "continue_in_new_conversation",
                     "regenerate_response",

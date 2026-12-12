@@ -1,37 +1,26 @@
 import { X } from 'lucide-react';
 
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
-import { boundReviewKeys, keycaps } from '@/features/git-review/model/keymap';
+import { useShortcutSheetStore, type SheetGroup } from '@/features/palette/stores/shortcutSheetStore';
 
 interface KeyboardShortcutsModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
-interface Shortcut {
-  keys: string[];
-  /** Other ways to press the same thing, each shown after "or". */
-  alternatives?: string[][];
-  description: string;
-}
-
-interface ShortcutGroup {
-  title: string;
-  shortcuts: Shortcut[];
-}
-
 /**
  * KeyboardShortcutsModal — the reference sheet for every shortcut the app
  * actually binds. Keep this in sync with RootLayout, ChatView, and the
- * sidebars; a shortcut listed here that does nothing is a bug. Review's keys
- * are read from its keymap, which its own key listener reads too.
+ * sidebars; a shortcut listed here that does nothing is a bug. A surface whose
+ * keys work only on its own page (Review) adds its group while it is mounted.
  */
 export function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShortcutsModalProps) {
   const isMac = typeof navigator !== 'undefined' && navigator.platform.toUpperCase().includes('MAC');
   const cmd = isMac ? '⌘' : 'Ctrl';
   const shift = isMac ? '⇧' : 'Shift';
+  const registered = useShortcutSheetStore((state) => state.groups);
 
-  const groups: ShortcutGroup[] = [
+  const groups: Array<Omit<SheetGroup, 'id'>> = [
     {
       title: 'Everywhere',
       shortcuts: [
@@ -78,14 +67,7 @@ export function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShortcutsMod
         { keys: ['T'], description: 'Ask a tangent about the lines you picked' },
       ],
     },
-    {
-      title: 'Review',
-      shortcuts: boundReviewKeys().map(({ keys, label }) => ({
-        keys: keycaps(keys[0], isMac),
-        alternatives: keys.slice(1).map((alternative) => keycaps(alternative, isMac)),
-        description: label,
-      })),
-    },
+    ...registered.values(),
   ];
 
   return (

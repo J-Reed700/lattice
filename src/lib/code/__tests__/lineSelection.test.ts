@@ -3,8 +3,8 @@ import { EditorView, lineNumbers } from '@codemirror/view';
 import { fireEvent } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { lineSelection, selectedLines, setLineSelection } from '../lineSelection';
-import { rangeHighlight, setRangeHighlight } from '../rangeHighlight';
+import { lineSelection, selectedLines, setLineSelection, type LineSelectionOptions } from '../lineSelection';
+import { rangeHighlight, rangeHighlightField, setRangeHighlight } from '../rangeHighlight';
 
 const DOC = ['one', 'two', 'three', 'four', 'five', 'six'].join('\n');
 
@@ -15,11 +15,11 @@ const views = new Set<EditorView>();
  * with the pointer. jsdom has no layout, so the line under the pointer is
  * given: `press` and `dragTo` say which line it is over.
  */
-function openEditor(extensions: Extension[] = []) {
+function openEditor(extensions: Extension[] = [], options: Partial<LineSelectionOptions> = {}) {
   const onSelect = vi.fn();
   const view = new EditorView({
     parent: document.body,
-    state: EditorState.create({ doc: DOC, extensions: [lineSelection({ onSelect, className: 'picked' }), ...extensions] }),
+    state: EditorState.create({ doc: DOC, extensions: [lineSelection({ onSelect, className: 'picked', ...options }), ...extensions] }),
   });
   views.add(view);
 
@@ -48,6 +48,8 @@ function openEditor(extensions: Extension[] = []) {
       fireEvent.mouseMove(window);
     },
     release: () => fireEvent.mouseUp(window),
+    /** The window loses focus, as when the reader switches to another app mid-drag. */
+    blur: () => fireEvent.blur(window),
     select: (startLine: number, endLine: number) => view.dispatch({ effects: setLineSelection.of({ startLine, endLine }) }),
   };
 }
@@ -175,6 +177,41 @@ describe('lineSelection: dragging', () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
+  it('reports a move only when the pointer reaches another line', () => {
+    const { press, dragTo, onSelect, release } = openEditor();
+    press(3);
+    dragTo(3);
+    dragTo(3);
+    expect(onSelect).toHaveBeenCalledOnce();
+
+    dragTo(4);
+    dragTo(4);
+    expect(onSelect).toHaveBeenCalledTimes(2);
+    expect(onSelect).toHaveBeenLastCalledWith({ startLine: 3, endLine: 4 });
+    release();
+  });
+
+  it('stops following the pointer when the window loses focus mid-drag', () => {
+    const { press, dragTo, onSelect, blur } = openEditor();
+    press(2);
+    blur();
+    onSelect.mockClear();
+    dragTo(5);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('ends a drag whose release went missing when the next press only clears the pick', () => {
+    const { press, dragTo, onSelect, select } = openEditor();
+    press(2);
+    select(2, 2);
+    press(2);
+    expect(onSelect).toHaveBeenLastCalledWith(null);
+
+    onSelect.mockClear();
+    dragTo(5);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it('follows only the latest press when a release went missing', () => {
     const { press, dragTo, onSelect, release } = openEditor();
     press(2);
@@ -242,8 +279,8 @@ describe('lineSelection: set from outside', () => {
 });
 
 describe('lineSelection: with other extensions', () => {
-  it('gives the line to a range highlight that covers it, and takes it back when that clears', () => {
-    const { view, select } = openEditor([rangeHighlight({ className: 'referenced' })]);
+  it('gives the line to an excluded range that covers it, and takes it back when that clears', () => {
+    const { view, select } = openEditor([rangeHighlight({ className: 'referenced' })], { exclude: rangeHighlightField });
     select(2, 4);
     view.dispatch({ effects: setRangeHighlight.of({ startLine: 4, endLine: 5 }) });
     expect(marked(view, 'picked')).toEqual([2, 3]);
@@ -252,6 +289,14 @@ describe('lineSelection: with other extensions', () => {
     view.dispatch({ effects: setRangeHighlight.of(null) });
     expect(marked(view, 'picked')).toEqual([2, 3, 4]);
     expect(marked(view, 'referenced')).toEqual([]);
+  });
+
+  it('marks a line a range highlight covers too, when no range is excluded', () => {
+    const { view, select } = openEditor([rangeHighlight({ className: 'referenced' })]);
+    select(2, 4);
+    view.dispatch({ effects: setRangeHighlight.of({ startLine: 4, endLine: 5 }) });
+    expect(marked(view, 'picked')).toEqual([2, 3, 4]);
+    expect(marked(view, 'referenced')).toEqual([4, 5]);
   });
 
   it('still hears the gutter when the editor sets up its own line numbers', () => {

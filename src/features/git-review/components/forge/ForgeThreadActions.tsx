@@ -30,16 +30,22 @@ export function ForgeThreadResolve({ discussion, reviewId }: ThreadActionProps) 
   if (!capabilities || capabilities.readOnly || !capabilities.resolveThreads) return null;
   const resolved = isResolved(discussion);
   return (
-    <Button
-      type="button"
-      size="sm"
-      variant="ghost"
-      disabled={resolve.isPending}
-      title={resolve.error?.message}
-      onClick={() => resolve.mutate({ reviewId, discussionId: discussion.id, resolved: !resolved })}
-    >
-      {resolved ? 'Reopen' : 'Resolve'}
-    </Button>
+    <div className="flex flex-col items-end gap-0.5">
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        disabled={resolve.isPending}
+        onClick={() => resolve.mutate({ reviewId, discussionId: discussion.id, resolved: !resolved })}
+      >
+        {resolved ? 'Reopen' : 'Resolve'}
+      </Button>
+      {resolve.error && (
+        <span role="alert" className="max-w-64 break-words text-right text-xs text-danger-fg">
+          {resolve.error.message}
+        </span>
+      )}
+    </div>
   );
 }
 

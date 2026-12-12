@@ -3,7 +3,7 @@
 //! resumes. The model is a script; the database, the repository and the job
 //! runtime are the real ones.
 
-use super::support::{ids, Harness};
+use super::support::{ids, Harness, RecordedThreads};
 use super::watcher::RecordedEvents;
 use crate::features::git_review::pass::job::KIND;
 use crate::features::git_review::pass::plan::{ONE_TURN_MAX_FILES, PASS_MAX_CALLS, PASS_MAX_FILES};
@@ -27,6 +27,7 @@ use lattice_core::domain::models::model_ref::ModelRef;
 use lattice_core::shared::runtime::jobs::{JobRecord, JobRuntime, JobStatus};
 use lattice_core::shared::{AppError, Result};
 use parking_lot::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
@@ -656,6 +657,25 @@ async fn a_second_pass_on_a_review_being_read_is_refused() {
 }
 
 #[tokio::test]
+async fn two_asks_at_the_same_moment_queue_one_pass() {
+    let run = running(
+        12,
+        FakeModel::slow(reviewer(keep_all), Duration::from_millis(200)),
+    )
+    .await;
+    let filter = Filter::default();
+    let ask = || run.h.service.start_ai_pass(&run.id, &filter, CHAT, true);
+
+    let (first, second) = tokio::join!(ask(), ask());
+
+    let (started, refused): (Vec<_>, Vec<_>) = [first, second].into_iter().partition(Result::is_ok);
+    assert_eq!((started.len(), refused.len()), (1, 1));
+    assert_eq!(run.jobs.store().live(KIND).await.unwrap().len(), 1);
+    let job_id = started[0].as_ref().unwrap().job_id.clone().unwrap();
+    run.h.service.cancel_ai_pass(&job_id).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_chat_that_is_not_about_the_review_is_refused() {
     let run = running(12, FakeModel::new(reviewer(keep_all))).await;
     sqlx::query("INSERT INTO conversations (id, title) VALUES ('other', 'other')")
@@ -746,6 +766,30 @@ async fn a_pass_that_is_cancelled_ends_where_it_is_and_what_it_wrote_stays() {
     assert_eq!(job.status, JobStatus::Cancelled);
     let written = run.drafts().await.len();
     assert!((1..12).contains(&written), "{written}");
+}
+
+#[tokio::test]
+async fn deleting_a_review_cancels_the_pass_that_is_reading_it() {
+    let run = running(
+        12,
+        FakeModel::slow(reviewer(keep_all), Duration::from_millis(150)),
+    )
+    .await;
+    let answer = run.start(false).await;
+    let job_id = answer.job_id.unwrap();
+    until("the first draft", || async {
+        !run.drafts().await.is_empty()
+    })
+    .await;
+
+    run.h
+        .service
+        .delete(&RecordedThreads::default(), &run.id, false)
+        .await
+        .unwrap();
+    let job = run.finished(&job_id).await;
+
+    assert_eq!(job.status, JobStatus::Cancelled);
 }
 
 #[tokio::test]
@@ -1015,4 +1059,139 @@ async fn a_comment_on_a_file_that_was_not_in_the_call_is_refused() {
         "{:?}",
         summary.refusals
     );
+}
+
+/// A review of one file, `big.rs`, whose changes are too many for one call: 600
+/// lines with every tenth changed, which the pass reads in two pieces.
+async fn a_file_read_in_pieces(model: &Arc<FakeModel>) -> (Harness, PassRun) {
+    let line =
+        |n: usize, changed: bool| format!("let value_{n} = {};\n", if changed { n + 1 } else { n });
+    let base: String = (0..600).map(|n| line(n, false)).collect();
+    let head: String = (0..600).map(|n| line(n, n % 10 == 0)).collect();
+    let h = Harness::new().await;
+    let c1 = h.repo.add_commit(None, &[("big.rs", base.as_str())]);
+    let c2 = h.repo.add_commit(Some(&c1), &[("big.rs", head.as_str())]);
+    h.repo.set_branch("main", &c1);
+    h.repo.set_branch("feat", &c2);
+    let review = h.service.create(&h.root, feat(), None).await.unwrap();
+    bind_chat(&h, &review).await;
+    let (id, round) = ids(&review);
+    let run = PassRun::open(
+        Arc::clone(&h.service),
+        Arc::clone(model) as Arc<dyn LLMPort>,
+        params(&id, round.as_str(), &["big.rs"], false),
+        CancellationToken::new(),
+        PassSummary::default(),
+    )
+    .await
+    .unwrap();
+    (h, run)
+}
+
+#[tokio::test]
+async fn a_file_read_in_pieces_is_unanswered_when_any_piece_was() {
+    let answers = Arc::new(AtomicUsize::new(0));
+    let model = FakeModel::new({
+        let answers = Arc::clone(&answers);
+        // The first piece's answer cannot be read, even asked again; the second's can.
+        move |_| {
+            if answers.fetch_add(1, Ordering::SeqCst) < 2 {
+                "I could not say.".to_owned()
+            } else {
+                "[]".to_owned()
+            }
+        }
+    });
+    let (_h, mut run) = a_file_read_in_pieces(&model).await;
+
+    run.run_to_end().await.unwrap();
+
+    let summary = run.summary();
+    assert_eq!(model.reads(), 3, "the first piece twice, the second once");
+    assert_eq!((summary.reviewed, summary.unanswered_files), (0, 1));
+}
+
+#[tokio::test]
+async fn a_finished_file_is_not_held_by_the_run() {
+    let model = FakeModel::new(|_| "[]".to_owned());
+    let (_h, mut run) = a_file_read_in_pieces(&model).await;
+
+    let first = run.next_unit().await.unwrap().unwrap();
+    assert!(first.finished.is_empty(), "the file has a piece to come");
+    assert_eq!(run.held(), 1);
+    run.run_to_end().await.unwrap();
+
+    assert_eq!(run.summary().reviewed, 1);
+    assert_eq!(run.held(), 0);
+}
+
+#[tokio::test]
+async fn a_finding_the_model_lists_twice_is_drafted_once() {
+    let model = FakeModel::new(|ask| {
+        let path = files_asked(&ask.question).remove(0);
+        let one = format!(
+            r#"{{"path": "{path}", "side": "head", "start_line": 2, "end_line": 2, "kind": "must_fix", "comment": "`let x = 0;` is never used."}}"#
+        );
+        format!("[{one},{one}]")
+    });
+    let (h, id, mut run) = stepping(1, &model, false, PassSummary::default()).await;
+
+    run.run_to_end().await.unwrap();
+
+    assert_eq!((run.summary().drafted, run.summary().duplicates), (1, 1));
+    assert_eq!(h.service.discussions(&id, None).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn many_drafts_are_checked_a_few_at_a_time() {
+    let model = FakeModel::new(|ask| {
+        if ask.is_a_check() {
+            let drafts = ask.question.matches("\n[").count();
+            let verdicts: Vec<String> = (1..=drafts)
+                .map(|n| format!(r#"{{"n": {n}, "keep": true}}"#))
+                .collect();
+            format!("[{}]", verdicts.join(","))
+        } else {
+            let comments: Vec<String> = (0..10)
+                .map(|n| {
+                    format!(
+                        r#"{{"path": "f0.rs", "side": "head", "start_line": 2, "end_line": 2, "comment": "`let x = 0;` is never used ({n})."}}"#
+                    )
+                })
+                .collect();
+            format!("[{}]", comments.join(","))
+        }
+    });
+    let (_h, _id, mut run) = stepping(1, &model, true, PassSummary::default()).await;
+
+    run.run_to_end().await.unwrap();
+
+    assert_eq!(run.summary().drafted, 10);
+    assert_eq!(model.checks(), 2, "eight drafts, then the two left");
+}
+
+#[tokio::test]
+async fn a_cancelled_run_takes_no_further_step() {
+    let model = FakeModel::new(reviewer(keep_all));
+    let (h, id, _) = stepping(2, &model, false, PassSummary::default()).await;
+    let review = h.service.get(&id).await.unwrap();
+    let cancel = CancellationToken::new();
+    let mut run = PassRun::open(
+        Arc::clone(&h.service),
+        Arc::clone(&model) as Arc<dyn LLMPort>,
+        params(&id, &review.snapshot.id, &["f0.rs", "f1.rs"], false),
+        cancel.clone(),
+        PassSummary::default(),
+    )
+    .await
+    .unwrap();
+    cancel.cancel();
+
+    let stopped = run.next_unit().await;
+
+    assert!(
+        matches!(stopped, Err(AppError::Cancelled(_))),
+        "{stopped:?}"
+    );
+    assert!(model.asked().is_empty());
 }

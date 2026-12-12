@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { renderWithApi } from '@/tests/renderWithApi';
@@ -153,6 +153,42 @@ describe('the keys on the map', () => {
     expect(tile('src/b.rs')).toHaveFocus();
     await user.keyboard('{ArrowUp}');
     expect(tile('src/a.rs')).toHaveFocus();
+  });
+
+  describe('by where the tiles are', () => {
+    // Three columns and a heading above each directory: a row up or down is not a fixed count of tiles away.
+    const PLACES: Record<string, [top: number, left: number]> = {
+      'docs/guide.md': [40, 0],
+      'src/a.rs': [240, 0],
+      'src/b.rs': [240, 200],
+      'README.md': [440, 0],
+    };
+    let layout: { mockRestore: () => void } | undefined;
+
+    beforeEach(() => {
+      layout = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        const [top, left] = PLACES[this.getAttribute('data-path') ?? ''] ?? [0, 0];
+        return new DOMRect(left, top, 180, 160);
+      });
+    });
+    afterEach(() => {
+      layout?.mockRestore();
+    });
+
+    it('moves to the row above or below across a directory heading, to the tile nearest across', async () => {
+      const { user } = map({ focusedPath: 'src/b.rs' });
+      tile('src/b.rs').focus();
+      await user.keyboard('{ArrowUp}');
+      expect(tile('docs/guide.md')).toHaveFocus();
+      await user.keyboard('{ArrowDown}');
+      expect(tile('src/a.rs')).toHaveFocus();
+      await user.keyboard('{ArrowDown}');
+      expect(tile('README.md')).toHaveFocus();
+      // Its column is the first, so it is src/a.rs and not the tile before README.md in the list.
+      await user.keyboard('{ArrowUp}');
+      expect(tile('src/a.rs')).toHaveFocus();
+      expect(useReviewViewStore.getState().focusedPath).toBe('src/a.rs');
+    });
   });
 
   it('marks the tile viewed on v, and clears it on a second press', async () => {

@@ -9,10 +9,10 @@ use super::{
     carry, carry_offset, diff_parameters, files_parameters, offset_of, rows_within,
     version_parameters, Reply, FRAMING_CHARS, READ_VERSION, REVIEW_DIFF, REVIEW_FILES,
 };
-use crate::features::git_review::notes::clipped;
+use crate::features::git_review::notes::{clipped, one_line, NAME_CHARS};
 use crate::features::git_review::prompt::file_line;
 use crate::features::git_review::turn::ReviewTurn;
-use crate::features::git_review::unified::{self, Hunk};
+use crate::features::git_review::unified::{self, Hunk, LINE_CHARS};
 use lattice_core::application::contracts::git_review::{FileDiffDto, FileSideDto};
 use lattice_core::domain::git_review::filter::{Filter, GlobPattern};
 use lattice_core::domain::git_review::{
@@ -24,10 +24,6 @@ use std::collections::BTreeSet;
 
 /// Lines of one version a single `read_version` call returns at most.
 const VERSION_LINES_PER_CALL: usize = 400;
-
-/// A minified bundle can put a whole file on one line; past this a line is
-/// clipped so one line cannot spend the whole room.
-const LINE_CHARS: usize = 600;
 
 impl ReviewTurn {
     /// `review_files`: the round's files through a kind of change or a path.
@@ -109,8 +105,10 @@ impl ReviewTurn {
             .await?;
         let versions = self.versions_text(&diff, &path)?;
         let heading = format!(
-            "{path}: {versions} · +{} −{}",
-            diff.diff.added, diff.diff.removed
+            "{}: {versions} · +{} −{}",
+            path_line(&path),
+            diff.diff.added,
+            diff.diff.removed
         );
         if let Some(why) = unreadable(&diff, &path) {
             return Ok(Reply::text(format!("{heading}\n{why}")));
@@ -143,28 +141,20 @@ impl ReviewTurn {
         }
         let budget = room.saturating_sub(FRAMING_CHARS + heading.len());
         let mut text = heading;
-        let mut used = 0usize;
-        let mut taken = 0usize;
-        for hunk in &wanted {
-            let hunk_text = hunk.text();
-            if taken > 0 && used + hunk_text.len() + 1 > budget {
-                break;
-            }
-            text.push('\n');
-            text.push_str(&hunk_text);
-            used += hunk_text.len() + 1;
-            taken += 1;
-        }
-        match wanted.get(taken) {
-            Some(next) => {
-                text.push_str(&format!(
-                    "\n[{} more changed blocks not shown.]",
-                    wanted.len() - taken
-                ));
+        let cut = write_hunks(&mut text, &wanted, offset_of(arguments), budget);
+        match cut {
+            Some(cut) => {
+                let next = wanted.get(cut.block).map_or(first, |hunk| hunk.lo);
+                if cut.rows == 0 {
+                    text.push_str(&format!(
+                        "\n[{} more changed blocks not shown.]",
+                        wanted.len().saturating_sub(cut.block)
+                    ));
+                }
                 Ok(Reply::cut(
                     text,
                     REVIEW_DIFF,
-                    carry(arguments, "start_line", json!(next.lo)),
+                    carry_offset(&carry(arguments, "start_line", json!(next)), cut.rows),
                 ))
             }
             None => {
@@ -214,14 +204,18 @@ impl ReviewTurn {
         let name = self.version_name(side, &path)?;
         let Some(text) = version.text.as_deref() else {
             return Ok(Reply::text(format!(
-                "{name} {path} ({word}) has no text to read: {}.",
+                "{name} {} ({word}) has no text to read: {}.",
+                path_line(&path),
                 no_text(&version)
             )));
         };
         let lines: Vec<&str> = text_lines(text).collect();
         let total = lines.len();
         if total == 0 {
-            return Ok(Reply::text(format!("{name} {path} ({word}) is empty.")));
+            return Ok(Reply::text(format!(
+                "{name} {} ({word}) is empty.",
+                path_line(&path)
+            )));
         }
         let first = usize::try_from(start).unwrap_or(usize::MAX).max(1);
         if first > total {
@@ -249,8 +243,10 @@ impl ReviewTurn {
             .collect();
         let (body, taken) = rows_within(&rows, room.saturating_sub(FRAMING_CHARS));
         let shown_last = first + taken - 1;
-        let mut out =
-            format!("{name} {path} ({word}) · lines {first}–{shown_last} of {total}\n{body}");
+        let mut out = format!(
+            "{name} {} ({word}) · lines {first}–{shown_last} of {total}\n{body}",
+            path_line(&path)
+        );
         if shown_last < wanted_last {
             out.push_str(&format!(
                 "[Lines {}–{wanted_last} not shown.]",
@@ -289,6 +285,64 @@ impl ReviewTurn {
             (None, None) => "no versions".to_owned(),
         })
     }
+}
+
+/// A path as a result's heading writes it: one line, whatever the name holds.
+pub(super) fn path_line(path: &RepoPath) -> String {
+    one_line(path.as_str(), NAME_CHARS)
+}
+
+/// Where a run of changed blocks stopped when the room ran out: the block it
+/// was in, and how many of that block's rows were written.
+pub(super) struct HunkCut {
+    pub(super) block: usize,
+    pub(super) rows: usize,
+}
+
+/// `hunks` written into `out` within `budget` characters, `skip_rows` of the
+/// first block's rows being already read. The first block always gets at least
+/// a row, so reading on gets somewhere, and one too long for the room is cut
+/// at a row and says so; a later block is written whole or left for the call
+/// that reads on. `None` when every block is written.
+pub(super) fn write_hunks(
+    out: &mut String,
+    hunks: &[&Hunk],
+    skip_rows: usize,
+    budget: usize,
+) -> Option<HunkCut> {
+    let mut used = 0usize;
+    for (block, hunk) in hunks.iter().enumerate() {
+        let skipped = if block == 0 { skip_rows } else { 0 };
+        let rows = hunk.lines.get(skipped..).unwrap_or_default();
+        let header = if skipped == 0 {
+            hunk.header.clone()
+        } else {
+            format!("{} (continued)", hunk.header)
+        };
+        let whole = header.len() + 1 + rows.iter().map(|row| row.len() + 1).sum::<usize>();
+        if block > 0 && used + whole > budget {
+            return Some(HunkCut { block, rows: 0 });
+        }
+        out.push('\n');
+        out.push_str(&header);
+        used += header.len() + 1;
+        for (at, row) in rows.iter().enumerate() {
+            if block == 0 && at > 0 && used + row.len() + 1 > budget {
+                out.push_str(&format!(
+                    "\n[{} more rows of this changed block not shown.]",
+                    rows.len() - at
+                ));
+                return Some(HunkCut {
+                    block,
+                    rows: skipped + at,
+                });
+            }
+            out.push('\n');
+            out.push_str(row);
+            used += row.len() + 1;
+        }
+    }
+    None
 }
 
 /// The filter a call's arguments ask for.

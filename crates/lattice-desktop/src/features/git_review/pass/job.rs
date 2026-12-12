@@ -157,10 +157,15 @@ impl JobHandler for PassJob {
             return Ok(JobOutcome::Stopped);
         }
         loop {
-            let Some(step) = context.until_cancelled(run.next_unit()).await else {
-                return Ok(JobOutcome::Stopped);
+            // The run drops the model's calls itself when the job is cancelled,
+            // and writes what the model has answered whole, so a step is not
+            // wrapped in `until_cancelled`, which could drop it mid-write.
+            let outcome = match run.next_unit().await {
+                Ok(Some(outcome)) => outcome,
+                Ok(None) => break,
+                Err(_) if context.is_cancelled() => return Ok(JobOutcome::Stopped),
+                Err(error) => return Err(error),
             };
-            let Some(outcome) = step? else { break };
             units = units.saturating_add(1);
             if !save(context, units, &outcome).await? {
                 return Ok(JobOutcome::Stopped);
@@ -178,6 +183,14 @@ impl JobHandler for PassJob {
         if !rest.finished.is_empty() {
             units = units.saturating_add(1);
             if !save(context, units, &rest).await? {
+                return Ok(JobOutcome::Stopped);
+            }
+            done.extend(rest.finished);
+            finished = finished_count(&request, &done);
+            if !context
+                .progress(finished, &format!("Read {finished} of {total} files"), None)
+                .await?
+            {
                 return Ok(JobOutcome::Stopped);
             }
         }

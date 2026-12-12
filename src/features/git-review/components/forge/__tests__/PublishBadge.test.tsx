@@ -38,6 +38,11 @@ describe('where a comment of yours stands', () => {
     expect(screen.queryByRole('button', { name: 'Keep local' })).not.toBeInTheDocument();
   });
 
+  it('stands for a draft of the model’s you have accepted as for any comment of yours', () => {
+    badge(own('pending', { author: 'assistant', status: 'posted' }));
+    expect(screen.getByText('Posts with your review')).toBeInTheDocument();
+  });
+
   it('says a gathered comment posts with the review, and offers to post it now or keep it to Lattice', () => {
     badge(own('pending'));
     expect(screen.getByText('Posts with your review')).toBeInTheDocument();

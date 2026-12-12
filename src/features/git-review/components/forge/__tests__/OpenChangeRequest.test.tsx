@@ -158,6 +158,14 @@ describe('before any host is connected', () => {
   });
 });
 
+describe('before any host has a token', () => {
+  it('says the same of the hosts the backend always lists, which hold no token yet', async () => {
+    const untouched = (host: string, kind: 'github' | 'gitlab') => hostFixture({ host, kind, hasToken: false, username: null, verifiedAt: null });
+    open({}, { projects: [], hosts: [untouched('github.com', 'github'), untouched('gitlab.com', 'gitlab')] });
+    expect(await screen.findByText(/Connect GitHub or GitLab to open its pull requests and merge requests here/)).toBeInTheDocument();
+  });
+});
+
 describe('choosing from a list', () => {
   it('lists what you were asked to review, and opens the one picked by its reference', async () => {
     const picked = summaryFixture({ ref: refFixture({ number: 31 }), reference: '!31', title: 'Fix the parser' });

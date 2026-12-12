@@ -13,7 +13,7 @@
 //! folder has gone.
 
 use super::binding_repository;
-use super::notes;
+use super::notes::{self, one_line, NAME_CHARS};
 use super::prompt::{
     self, CommitLabel, DiscussionNote, Ends, FilterNote, Focus, FocusBody, Header, Sections,
 };
@@ -39,13 +39,14 @@ use lattice_core::application::services::tool_handles::{
 };
 use lattice_core::domain::git_review::filter::Filter;
 use lattice_core::domain::git_review::{
-    ChangeKind, ComparisonSpec, DiffOptions, HeadKind, HeadState, LineSpan, RepoPath, Side,
-    SnapshotId,
+    ChangeKind, CommitId, ComparisonSpec, DiffOptions, HeadKind, HeadState, LineSpan, RepoPath,
+    Side, SnapshotId,
 };
 use lattice_core::shared::{AppError, Result};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 use tracing::{debug, warn};
 
@@ -117,6 +118,9 @@ pub struct ReviewTurn {
     pub(super) snapshot: SnapshotRecord,
     pub(super) session: Arc<ReviewSession>,
     pub(super) names: ReviewNames,
+    /// How many drafts this turn has written, `propose_comment` and
+    /// `reply_to_discussion` together: a turn writes only so many.
+    pub(super) drafted: AtomicUsize,
     focus: Option<PageFocus>,
     /// The folder's turn, when the folder is on disk.
     inner: Option<Arc<dyn TurnSourcePort>>,
@@ -169,6 +173,7 @@ impl ReviewTurn {
             snapshot,
             session,
             names: ReviewNames::new(names),
+            drafted: AtomicUsize::new(0),
             focus,
             inner,
         }))
@@ -238,7 +243,14 @@ impl ReviewTurn {
             named: self.named_versions(),
             folder_tools: self.inner.is_some(),
             tools_offered,
+            history_tools: self.has_repository(),
         })
+    }
+
+    /// Whether the review has a repository to read history from: not a
+    /// change request reviewed without a clone.
+    fn has_repository(&self) -> bool {
+        self.session.root().is_some()
     }
 
     /// The name of the folder the repository is in.
@@ -264,12 +276,29 @@ impl ReviewTurn {
                 .map(|base| base.as_str().to_owned()),
             None => None,
         };
+        let asked = self.review.comparison.clone();
+        // No repository, no subjects or counts to read: the ends are the
+        // commits the round names, and nothing is spent looking.
+        if !self.has_repository() {
+            let bare = |id: &CommitId| CommitLabel {
+                id: id.clone(),
+                subject: None,
+            };
+            return Ends {
+                asked,
+                default_branch,
+                base: self.snapshot.base_commit.as_ref().map(bare),
+                head: (self.snapshot.head_kind == HeadKind::Commit)
+                    .then(|| self.snapshot.head_commit.as_ref().map(bare))
+                    .flatten(),
+                commits: None,
+            };
+        }
         let session = Arc::clone(&self.session);
         let snapshot = self.snapshot.clone();
-        let asked = self.review.comparison.clone();
         let read = blocking(move || {
-            let repository = session.repository();
-            let label = |id: &lattice_core::domain::git_review::CommitId| CommitLabel {
+            let repository = session.git()?;
+            let label = |id: &CommitId| CommitLabel {
                 id: id.clone(),
                 subject: repository
                     .commit(id)
@@ -333,10 +362,14 @@ impl ReviewTurn {
 
     /// Where the folder's files are, in a few words, for the working-tree note.
     async fn checked_out(&self) -> Option<String> {
+        self.session.root()?;
         let session = Arc::clone(&self.session);
-        let head = blocking(move || session.repository().head()).await.ok()?;
+        let head = blocking(move || session.git()?.head()).await.ok()?;
         Some(match head {
-            HeadState::Branch { name, .. } => format!("where `{}` is checked out", name.short()),
+            HeadState::Branch { name, .. } => format!(
+                "where `{}` is checked out",
+                one_line(name.short(), NAME_CHARS)
+            ),
             HeadState::Detached { commit } => {
                 format!("where HEAD is detached at `{}`", commit.short())
             }
@@ -542,7 +575,10 @@ fn why_no_text(file: &FileChangeDto, side: &FileSideDto) -> String {
     } else {
         ""
     };
-    format!("{} is {what}{lfs}, so there is no text diff", file.path)
+    format!(
+        "{} is {what}{lfs}, so there is no text diff",
+        one_line(&file.path, NAME_CHARS)
+    )
 }
 
 /// A version of a file the conversation has named, as the list of names says
@@ -563,11 +599,15 @@ fn version_line(name: &str, version: &RevisionFileRef, latest: &SnapshotId) -> S
             } else {
                 "an earlier round"
             };
-            format!("{name} {path}, {side} version, {round}")
+            format!(
+                "{name} {}, {side} version, {round}",
+                one_line(path, NAME_CHARS)
+            )
         }
         RevisionFileRef::AtCommit { commit, path } => {
             format!(
-                "{name} {path} at commit {}",
+                "{name} {} at commit {}",
+                one_line(path, NAME_CHARS),
                 commit.get(..7).unwrap_or(commit)
             )
         }
@@ -613,7 +653,10 @@ impl TurnSourcePort for ReviewTurn {
         }
         let linked = matches!(self.review.comparison, ComparisonSpec::ChangeRequest(_))
             .then(tools::change_request_definition);
-        for definition in tools::definitions().into_iter().chain(linked) {
+        for definition in tools::definitions(self.has_repository())
+            .into_iter()
+            .chain(linked)
+        {
             if !turn_tools.iter().any(|tool| tool.name == definition.name) {
                 turn_tools.push(definition);
             }
@@ -626,14 +669,18 @@ impl TurnSourcePort for ReviewTurn {
         tools_offered: bool,
         question: Option<&str>,
     ) -> Result<String> {
-        let share = max_chars.saturating_mul(prompt::BLOCK_SHARE_PERCENT) / 100;
+        // With the folder's block to follow, the review keeps most of the room
+        // and the folder's gets the rest; alone, the review has all of it.
+        let share = match &self.inner {
+            Some(_) => max_chars.saturating_mul(prompt::BLOCK_SHARE_PERCENT) / 100,
+            None => max_chars,
+        };
         let block = self.review_block(share, tools_offered).await?;
-        self.names.keep().await?;
         let folder = match &self.inner {
             Some(inner) => {
                 inner
                     .context_block(
-                        max_chars.saturating_sub(block.len()),
+                        max_chars.saturating_sub(block.len() + prompt::FOLDER_NOTE.len() + 2),
                         tools_offered,
                         question,
                     )
@@ -641,10 +688,12 @@ impl TurnSourcePort for ReviewTurn {
             }
             None => String::new(),
         };
+        // The names both blocks gave are kept together, in one write.
+        self.names.keep().await?;
         Ok(if folder.is_empty() {
             block
         } else {
-            format!("{block}\n\n{folder}")
+            format!("{block}\n\n{}\n{folder}", prompt::FOLDER_NOTE)
         })
     }
 

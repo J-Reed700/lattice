@@ -7,11 +7,20 @@
 //!   sent, the merge request is read again; if its head is not the one the
 //!   lines were chosen on, nothing is sent. The positions sent are built
 //!   from that same read, so they name the commits GitLab holds now.
+//! - **Everything is checked before anything is sent.** A review's comments
+//!   are each built as they will be sent (their text, their place) before the
+//!   first draft is made, so one that can't be sent as written fails the
+//!   submission with nothing on GitLab.
 //! - **Nothing is sent twice.** A review is built from draft notes, each
 //!   created once and its id handed to the caller the moment GitLab gives
 //!   it. A comment that already has a forge id is skipped, and nothing is
 //!   published while a draft is missing, so a retry continues from the first
-//!   comment without one.
+//!   comment without one. A request whose answer never came back may or may
+//!   not have been taken, so every draft carries a hidden marker
+//!   (`markers`), and a draft GitLab holds that has the marker of a comment
+//!   (or of the submission, for the summary) is that comment's: the retry
+//!   takes its id instead of making another, or refusing the review for a
+//!   draft it doesn't know.
 //! - **A failed write is told, never retried blindly.** The client sends a
 //!   write again only when GitLab said it was rate-limiting. The one retry
 //!   made here is a comment on several lines GitLab refused, which a 4xx
@@ -25,7 +34,7 @@ use std::sync::atomic::Ordering;
 
 use lattice_core::application::ports::forge::{
     CrRevisions, FailedComment, ForgeThreadId, OutgoingComment, OutgoingReview, OutgoingTarget,
-    PostedComment, PublishProgress, SubmittedReview, TimelineItem, REVIEW_SUMMARY_ID,
+    PostedComment, PublishProgress, SubmittedReview, TimelineItem,
 };
 use lattice_core::domain::git_review::forge::ReviewVerdict;
 use lattice_core::domain::git_review::forge_position::DiffPosition;
@@ -39,6 +48,7 @@ use super::threads::{comment_from, is_resolved, position_of, timeline_comment};
 use super::wire::{Discussion, DraftNote, Note, RefsOnly};
 use super::GitlabForge;
 use crate::common::{same_host, unusable, LIST_PAGES, PER_PAGE};
+use crate::markers::{comment_marker, review_marker, with_marker};
 use crate::positions::{
     append_suggestion, gitlab_position, gitlab_suggestion, last_line_only, quoted_span,
     suggestible_lines,
@@ -77,6 +87,8 @@ impl Placement {
 /// The drafts GitLab holds for the token's user on a merge request.
 struct Drafts {
     ids: Vec<String>,
+    /// What each draft says, in the order of `ids`.
+    notes: Vec<String>,
     /// There were more than were read.
     more: bool,
 }
@@ -324,6 +336,11 @@ impl GitlabForge {
         if review.verdict == ReviewVerdict::RequestChanges {
             return Err(AppError::InvalidInput(NO_REQUEST_CHANGES.to_owned()));
         }
+        if review.submission.trim().is_empty() {
+            return Err(AppError::InvalidInput(
+                "A review needs the identity of its submission".into(),
+            ));
+        }
         let refs = self.guard_head(cr, &review.head).await?;
 
         let held = self.read_drafts(cr).await?;
@@ -333,39 +350,77 @@ impl GitlabForge {
             .filter_map(|comment| comment.forge_id.as_deref())
             .chain(review.body_forge_id.as_deref())
             .collect();
-        if held.more || holds_foreign_draft(&held.ids, &owned) {
+        // Drafts an earlier try made whose answer was lost are the review's
+        // own: told to the caller now, and not made again.
+        let adopted = made_earlier(review, &held, &owned);
+        let known: Vec<&str> = owned.iter().copied().chain(adopted.draft_ids()).collect();
+        if held.more || holds_foreign_draft(&held.ids, &known) {
             return Err(AppError::Conflict(FOREIGN_DRAFTS.to_owned()));
+        }
+        if let Some(draft) = &adopted.summary {
+            progress.summary_landed(draft);
+        }
+        for (local_id, draft) in &adopted.comments {
+            progress.landed(local_id, draft);
         }
         // Drafts the review made and somebody discarded on GitLab are made
         // again; they are not "published" for being gone.
         let discarded = discarded_drafts(&owned, &held.ids);
         let still_held = |id: &str| !discarded.contains(&id);
+        let made = |comment: &OutgoingComment| {
+            comment.forge_id.as_deref().is_some_and(still_held)
+                || adopted.has_comment(&comment.local_id)
+        };
 
-        let drafts_url = self.drafts_url(cr)?;
         let mut published = u32::try_from(
             review
                 .comments
                 .iter()
-                .filter(|comment| comment.forge_id.as_deref().is_some_and(still_held))
+                .filter(|comment| made(comment))
                 .count(),
         )
         .unwrap_or(u32::MAX);
         let mut created: Vec<String> = Vec::new();
         let mut failed: Vec<FailedComment> = Vec::new();
 
-        let summary_made = review.body_forge_id.as_deref().is_some_and(still_held);
+        // Before anything is sent, every comment still to make is built as it
+        // will be sent. One that can't be refuses the submission whole.
+        for comment in review.comments.iter().filter(|comment| !made(comment)) {
+            if let Err(error) = check_draft(comment, &refs) {
+                record_failure(&comment.local_id, &error, progress, &mut failed);
+            }
+        }
+        if !failed.is_empty() {
+            return Ok(SubmittedReview {
+                published,
+                failed,
+                resolve_errors: Vec::new(),
+                summary_error: None,
+                verdict_applied: false,
+                verdict_error: None,
+                url: None,
+            });
+        }
+
+        let drafts_url = self.drafts_url(cr)?;
+        let mut summary_error: Option<String> = None;
+        let summary_made =
+            review.body_forge_id.as_deref().is_some_and(still_held) || adopted.summary.is_some();
         if !summary_made && !review.body.trim().is_empty() {
-            let body = json!({ "note": review.body.trim_end() });
-            match self.post_draft(drafts_url.clone(), &body).await {
+            let note = with_marker(&review.body, &review_marker(&review.submission));
+            match self
+                .post_draft(drafts_url.clone(), &json!({ "note": note }))
+                .await
+            {
                 Ok(id) => {
-                    progress.landed(REVIEW_SUMMARY_ID, &id);
+                    progress.summary_landed(&id);
                     created.push(id);
                 }
-                Err(error) => record_failure(REVIEW_SUMMARY_ID, &error, progress, &mut failed),
+                Err(error) => summary_error = Some(error.to_string()),
             }
         }
         for comment in &review.comments {
-            if comment.forge_id.as_deref().is_some_and(still_held) {
+            if made(comment) {
                 continue;
             }
             match self.create_comment_draft(&drafts_url, comment, &refs).await {
@@ -377,13 +432,14 @@ impl GitlabForge {
                 Err(error) => record_failure(&comment.local_id, &error, progress, &mut failed),
             }
         }
-        if !failed.is_empty() {
+        if !failed.is_empty() || summary_error.is_some() {
             // Nothing a reader sees as a review goes out while a part of it
             // is missing; the retry creates what is missing and publishes.
             return Ok(SubmittedReview {
                 published,
                 failed,
                 resolve_errors: Vec::new(),
+                summary_error,
                 verdict_applied: false,
                 verdict_error: None,
                 url: None,
@@ -399,6 +455,7 @@ impl GitlabForge {
             .iter()
             .copied()
             .filter(|id| still_held(id))
+            .chain(adopted.draft_ids())
             .chain(created.iter().map(String::as_str))
             .collect();
         if held_now.more || holds_foreign_draft(&held_now.ids, &ours) {
@@ -416,6 +473,7 @@ impl GitlabForge {
             published,
             failed,
             resolve_errors: Vec::new(),
+            summary_error: None,
             verdict_applied,
             verdict_error,
             url: Some(self.mr_url(cr)),
@@ -452,6 +510,7 @@ impl GitlabForge {
                 .iter()
                 .map(|draft| draft.id.to_string())
                 .collect(),
+            notes: pages.items.iter().map(|draft| draft.note.clone()).collect(),
             more: pages.more,
         })
     }
@@ -470,17 +529,18 @@ impl GitlabForge {
         comment: &OutgoingComment,
         refs: &CrRevisions,
     ) -> Result<String> {
+        let marker = comment_marker(&comment.local_id);
         match &comment.target {
             OutgoingTarget::Reply {
                 thread,
                 resolve_thread,
             } => {
-                let text = text_of(comment, None)?;
+                let text = with_marker(&text_of(comment, None)?, &marker);
                 let body = reply_draft_body(&text, thread, *resolve_thread);
                 self.post_draft(drafts_url.clone(), &body).await
             }
             OutgoingTarget::Thread { position, .. } => {
-                let text = text_of(comment, Some(position))?;
+                let text = with_marker(&text_of(comment, Some(position))?, &marker);
                 self.send_placed(position, &text, |placement| {
                     let url = drafts_url.clone();
                     async move {
@@ -640,6 +700,79 @@ fn posted_from(discussion: &Discussion, mr_url: &str) -> Result<PostedComment> {
 /// with it.
 fn holds_foreign_draft(held: &[String], owned: &[&str]) -> bool {
     held.iter().any(|id| !owned.contains(&id.as_str()))
+}
+
+/// The drafts GitLab holds that an earlier try of `review` made and whose
+/// answer was lost, so the caller never heard their ids: each says, in the
+/// hidden mark it carries, which comment (or, for the summary, which
+/// submission) it is.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Adopted {
+    /// The summary's draft id.
+    summary: Option<String>,
+    /// Each comment's local id and its draft id.
+    comments: Vec<(String, String)>,
+}
+
+impl Adopted {
+    fn draft_ids(&self) -> impl Iterator<Item = &str> {
+        self.summary
+            .iter()
+            .map(String::as_str)
+            .chain(self.comments.iter().map(|(_, draft)| draft.as_str()))
+    }
+
+    fn has_comment(&self, local_id: &str) -> bool {
+        self.comments
+            .iter()
+            .any(|(made_for, _)| made_for == local_id)
+    }
+}
+
+/// The drafts of [`Adopted`] among `held`; a draft the review already knows
+/// (`owned`) is not one of them.
+fn made_earlier(review: &OutgoingReview, held: &Drafts, owned: &[&str]) -> Adopted {
+    let summary_mark = review_marker(&review.submission);
+    let mut found = Adopted::default();
+    for (id, note) in held.ids.iter().zip(&held.notes) {
+        if owned.contains(&id.as_str()) {
+            continue;
+        }
+        // A second draft with the same mark stays a draft the review doesn't
+        // know, which refuses the review for the person to sort out.
+        if note.contains(&summary_mark) {
+            if found.summary.is_none() {
+                found.summary = Some(id.clone());
+            }
+            continue;
+        }
+        let comment = review
+            .comments
+            .iter()
+            .find(|comment| note.contains(&comment_marker(&comment.local_id)));
+        if let Some(comment) = comment {
+            if !found.has_comment(&comment.local_id) {
+                found.comments.push((comment.local_id.clone(), id.clone()));
+            }
+        }
+    }
+    found
+}
+
+/// Whether `comment` can be sent as a draft as written: its text, and the
+/// place it names, are built as they will go, and thrown away.
+fn check_draft(comment: &OutgoingComment, refs: &CrRevisions) -> Result<()> {
+    match &comment.target {
+        OutgoingTarget::Reply { .. } => text_of(comment, None).map(|_| ()),
+        OutgoingTarget::Thread { position, .. } => {
+            let text = text_of(comment, Some(position))?;
+            let placement = Placement {
+                position: position.clone(),
+                text,
+            };
+            thread_body("note", &placement, refs).map(|_| ())
+        }
+    }
 }
 
 /// Which of the drafts a review holds ids for were discarded on GitLab.

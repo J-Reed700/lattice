@@ -33,8 +33,8 @@ use crate::features::conversation::space_dto::{
 };
 use crate::features::conversation::starters_dto::ChatStartersDto;
 use crate::features::conversation::tangent_dto::{
-    ConversationTangentDto, CreateCodeTangentRequestDto, CreateTangentRequestDto,
-    ListCodeTangentsRequestDto,
+    CodeTangentSummaryDto, ConversationTangentDto, CreateCodeTangentRequestDto,
+    CreateTangentRequestDto, ListCodeTangentSummariesRequestDto, ListCodeTangentsRequestDto,
 };
 use crate::interfaces::di::Container;
 use lattice_core::domain::conversation::ChatModelChoice;
@@ -652,6 +652,16 @@ pub async fn list_code_tangents(
     container: State<'_, Container>,
 ) -> Result<Vec<ConversationTangentDto>, ApiError> {
     conversation_impl::list_code_tangents_impl(request, container.inner()).await
+}
+
+/// How many tangents each file of a repository has, for the counts in its file lists.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_code_tangent_summaries(
+    request: ListCodeTangentSummariesRequestDto,
+    container: State<'_, Container>,
+) -> Result<Vec<CodeTangentSummaryDto>, ApiError> {
+    conversation_impl::list_code_tangent_summaries_impl(request, container.inner()).await
 }
 
 #[tauri::command]

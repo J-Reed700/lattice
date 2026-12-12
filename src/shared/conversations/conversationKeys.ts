@@ -17,6 +17,11 @@ export const conversationKeys = {
    */
   codeTangents: ['conversations', 'code-tangents'] as const,
   codeTangentsOf: (root: string, path: string) => ['conversations', 'code-tangents', root, path] as const,
+  /**
+   * How many tangents each file of a repository has, for the lists of files.
+   * Under `codeTangents`, so whatever refreshes a file's list refreshes these.
+   */
+  codeTangentSummariesOf: (root: string) => ['conversations', 'code-tangents', 'summaries', root] as const,
   list: (params: ConversationListParams) => ['conversations', 'list', params] as const,
   detail: (id: string) => ['conversations', 'detail', id] as const,
   messages: (id: string) => ['conversations', 'messages', id] as const,

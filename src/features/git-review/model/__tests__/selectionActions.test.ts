@@ -61,6 +61,7 @@ describe('codeAnchorFor', () => {
       reviewId: 'r1',
       round: WORKTREE,
       selection: { path: 'src/a.rs', side: 'head', startLine: 2, lineCount: 2 },
+      oldPath: null,
       text,
     });
     expect(anchor).toEqual({
@@ -76,16 +77,23 @@ describe('codeAnchorFor', () => {
   });
 
   it('anchors them to the head’s commit when it is one, and the old version to the base’s', () => {
-    const head = codeAnchorFor({ root: ROOT, reviewId: 'r1', round: COMMITS, selection: { path: 'a', side: 'head', startLine: 1, lineCount: 1 }, text });
-    const base = codeAnchorFor({ root: ROOT, reviewId: 'r1', round: COMMITS, selection: { path: 'a', side: 'base', startLine: 1, lineCount: 1 }, text });
+    const head = codeAnchorFor({ root: ROOT, reviewId: 'r1', round: COMMITS, selection: { path: 'a', side: 'head', startLine: 1, lineCount: 1 }, oldPath: null, text });
+    const base = codeAnchorFor({ root: ROOT, reviewId: 'r1', round: COMMITS, selection: { path: 'a', side: 'base', startLine: 1, lineCount: 1 }, oldPath: null, text });
     expect(head.revision).toBe('h'.repeat(40));
     expect(base.revision).toBe('b'.repeat(40));
   });
 
-  it('cuts a very long excerpt short', () => {
+  it('names a renamed file’s old lines by the name the file had in that version', () => {
+    const asked = (side: 'base' | 'head') =>
+      codeAnchorFor({ root: ROOT, reviewId: 'r1', round: COMMITS, selection: { path: 'src/new.rs', side, startLine: 1, lineCount: 1 }, oldPath: 'src/old.rs', text });
+    expect(asked('base').path).toBe('src/old.rs');
+    expect(asked('head').path).toBe('src/new.rs');
+  });
+
+  it('keeps a long excerpt whole: lines a tangent cannot hold are refused where they are asked, not cut short', () => {
     const long = `${'x'.repeat(10_000)}\n`;
-    const anchor = codeAnchorFor({ root: ROOT, reviewId: 'r1', round: WORKTREE, selection: { path: 'a', side: 'head', startLine: 1, lineCount: 1 }, text: long });
-    expect(anchor.excerpt).toHaveLength(6000);
+    const anchor = codeAnchorFor({ root: ROOT, reviewId: 'r1', round: WORKTREE, selection: { path: 'a', side: 'head', startLine: 1, lineCount: 1 }, oldPath: null, text: long });
+    expect(anchor.excerpt).toHaveLength(10_000);
   });
 });
 
@@ -97,9 +105,15 @@ describe('links', () => {
 
   it('marks lines of the old version, and carries the change request’s page when there is one', () => {
     const head = { path: 'src/a.rs', side: 'head' as const, startLine: 3, lineCount: 2 };
-    expect(selectionLink(head, null)).toBe('src/a.rs#L3-L4');
-    expect(selectionLink({ ...head, side: 'base' }, null)).toBe('src/a.rs#L3-L4 (old version)');
-    expect(selectionLink(head, 'https://host.example/p/12')).toBe('src/a.rs#L3-L4 · https://host.example/p/12');
+    expect(selectionLink(head, null, null)).toBe('src/a.rs#L3-L4');
+    expect(selectionLink({ ...head, side: 'base' }, null, null)).toBe('src/a.rs#L3-L4 (old version)');
+    expect(selectionLink(head, null, 'https://host.example/p/12')).toBe('src/a.rs#L3-L4 · https://host.example/p/12');
+  });
+
+  it('names a renamed file’s old lines by the name it had then', () => {
+    const renamed = { path: 'src/new.rs', side: 'base' as const, startLine: 3, lineCount: 1 };
+    expect(selectionLink(renamed, 'src/old.rs', null)).toBe('src/old.rs#L3 (old version)');
+    expect(selectionLink({ ...renamed, side: 'head' }, 'src/old.rs', null)).toBe('src/new.rs#L3');
   });
 
   it('opens Explorer at the folder, the file and the line, each only with what it needs', () => {

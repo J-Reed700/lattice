@@ -117,6 +117,28 @@ describe('asking a tangent', () => {
     expect(useDiscussionViewStore.getState().asking).toBeNull();
   });
 
+  it('and the composer take each other’s place, since both float against the same lines', () => {
+    const state = useDiscussionViewStore.getState();
+    state.openComposer(target);
+    state.openAsk(target);
+    expect(useDiscussionViewStore.getState()).toMatchObject({ asking: target, composer: null, composerSuggests: false });
+    state.openComposer(target, true);
+    expect(useDiscussionViewStore.getState()).toMatchObject({ asking: null, composer: target, composerSuggests: true });
+  });
+
+  it('keeps the question typed so far when asked again on the same lines, and starts afresh on others or once closed', () => {
+    const state = useDiscussionViewStore.getState();
+    state.openAsk(target);
+    state.setAskDraft('Why is this here?');
+    state.openAsk({ ...target });
+    expect(useDiscussionViewStore.getState().askDraft).toBe('Why is this here?');
+    state.openAsk({ ...target, startLine: 9 });
+    expect(useDiscussionViewStore.getState().askDraft).toBe('');
+    state.setAskDraft('Another question');
+    state.closeAsk();
+    expect(useDiscussionViewStore.getState()).toMatchObject({ asking: null, askDraft: '' });
+  });
+
   it('remembers the tangent that was just asked, for its card to take the focus', () => {
     useDiscussionViewStore.getState().setFocusedTangent('t1');
     expect(useDiscussionViewStore.getState().focusedTangent).toBe('t1');

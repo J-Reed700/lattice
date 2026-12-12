@@ -15,14 +15,15 @@
 use super::open::snapshot_record;
 use super::refusals::not_linked;
 use crate::features::git_review::errors::review_not_found;
+use crate::features::git_review::fingerprint::SnapshotFingerprint;
 use crate::features::git_review::kept::Keep;
-use crate::features::git_review::reanchor::reanchor_discussions;
+use crate::features::git_review::reanchor::{reanchor_discussions, Earlier};
 use crate::features::git_review::repository::{
     self, LinkState, ReviewRecord, SnapshotAppend, SnapshotRecord, StoredValidators,
 };
 use crate::features::git_review::service::{blocking, fresh_id, GitReviewService};
 use lattice_core::application::contracts::git_review::{RefreshOutcomeDto, StalenessDto};
-use lattice_core::application::ports::forge::Fetched;
+use lattice_core::application::ports::forge::{Fetched, Validators};
 use lattice_core::domain::git_review::{
     ChangeRequestRef, ComparisonSpec, DiscussionId, ReviewId, SnapshotId,
 };
@@ -60,7 +61,7 @@ impl GitReviewService {
             Fetched::NotModified => (link.last_seen.clone(), link.validators.request.clone()),
         };
         let now = self.now();
-        let validators = StoredValidators {
+        let mut validators = StoredValidators {
             request: request_validators,
             threads: link.validators.threads.clone(),
         };
@@ -100,14 +101,39 @@ impl GitReviewService {
                 round.fingerprint.sources(),
                 next.clone(),
             );
+            // The round the discussions leave, so a version the clone doesn't
+            // hold is read from the host by its commit.
+            let from = (
+                latest.id.clone(),
+                SnapshotFingerprint::parse(&latest.fingerprint),
+            );
             blocking(move || {
+                let earlier = from.1.as_ref().map(SnapshotFingerprint::sources);
+                let earlier = earlier.as_ref().map(|sources| Earlier {
+                    snapshot: &from.0,
+                    sources,
+                });
                 Ok(reanchor_discussions(
-                    &session, &stored, &files, &sources, &next,
+                    &session,
+                    &stored,
+                    &files,
+                    &sources,
+                    &next,
+                    earlier.as_ref(),
                 ))
             })
             .await?
         };
         let snapshot = snapshot_record(next, &id, latest.sequence.saturating_add(1), &round, now);
+        // The sync that follows places the threads again in the new round,
+        // which a host that answers "not modified" to the old round's
+        // validator would have it skip.
+        validators.threads = Validators::new();
+        let state = LinkState {
+            last_seen: &request,
+            validators: &validators,
+            synced_at: now,
+        };
         repository::append_linked_snapshot(
             &self.database,
             &SnapshotAppend {

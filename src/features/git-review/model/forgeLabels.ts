@@ -47,6 +47,12 @@ export interface ForgeLabels {
   checks: string;
   /** What the person picks when they submit a review. */
   verdicts: Record<SubmitVerdict, string>;
+  /**
+   * The host keeps every comment of a review to itself, as private drafts, until the whole review is sent. Where it
+   * doesn't, replies and comments on files go public one by one before the rest of the review, and a review that
+   * stops half way has published those.
+   */
+  privateUntilSent: boolean;
   /** What a reviewer's standing is called. */
   reviewerVerdicts: Record<Wire.ReviewerVerdictDto, string>;
   token: TokenGuide | null;
@@ -61,6 +67,7 @@ const GITHUB: ForgeLabels = {
   Icon: GitPullRequest,
   checks: 'Checks',
   verdicts: { comment: 'Comment', approve: 'Approve', requestChanges: 'Request changes' },
+  privateUntilSent: false,
   reviewerVerdicts: {
     approved: 'Approved',
     changesRequested: 'Requested changes',
@@ -84,6 +91,7 @@ const GITLAB: ForgeLabels = {
   Icon: GitMerge,
   checks: 'Pipeline',
   verdicts: { comment: 'Comment', approve: 'Approve', requestChanges: 'Request changes' },
+  privateUntilSent: true,
   reviewerVerdicts: {
     approved: 'Approved',
     changesRequested: 'Requested changes',
@@ -107,6 +115,7 @@ const NEUTRAL: ForgeLabels = {
   Icon: GitPullRequest,
   checks: 'Checks',
   verdicts: { comment: 'Comment', approve: 'Approve', requestChanges: 'Request changes' },
+  privateUntilSent: false,
   reviewerVerdicts: {
     approved: 'Approved',
     changesRequested: 'Requested changes',

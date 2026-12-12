@@ -30,8 +30,8 @@ use lattice_core::domain::git_review::filter::Filter;
 use lattice_core::domain::git_review::{
     ChangeKind, DiffOptions, RepoPath, ReviewId, Side, SnapshotId,
 };
-use lattice_core::shared::Result;
-use std::collections::{HashMap, VecDeque};
+use lattice_core::shared::{AppError, Result};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -88,7 +88,11 @@ pub struct PassRun {
     budget: usize,
     grouper: Grouper,
     ready: VecDeque<Vec<Piece>>,
+    /// The versions of the files being read, until each is finished: the
+    /// checks of what the model said about it are made against them.
     versions: HashMap<String, Arc<Versions>>,
+    /// Files with a piece nobody could read the answer for, so far.
+    unanswered: HashSet<String>,
     /// Files finished since the last step reported: those with nothing to read.
     finished: Vec<String>,
     /// What was counted since the last step reported, for those files.
@@ -137,6 +141,7 @@ impl PassRun {
             grouper: Grouper::new(budget),
             ready: VecDeque::new(),
             versions: HashMap::new(),
+            unanswered: HashSet::new(),
             finished: Vec::new(),
             pending: PassSummary::default(),
             summary: resumed,
@@ -154,6 +159,12 @@ impl PassRun {
         self.stop
     }
 
+    /// How many files' versions the run still holds.
+    #[cfg(test)]
+    pub fn held(&self) -> usize {
+        self.versions.len()
+    }
+
     /// What was finished after the last step: the last files may have had
     /// nothing to read, and so no step of their own.
     pub fn rest(&mut self) -> UnitOutcome {
@@ -165,18 +176,25 @@ impl PassRun {
         }
     }
 
-    /// Runs the pass to its end.
+    /// Runs the pass to its end, counting what its last files left (those with
+    /// nothing to read, which no call followed).
     pub async fn run_to_end(&mut self) -> Result<()> {
         while self.next_unit().await?.is_some() {}
+        self.rest();
         Ok(())
     }
 
     /// Reads and answers for the next call's worth of files. `None` when there
-    /// is nothing left to read, or the pass has stopped.
+    /// is nothing left to read, or the pass has stopped. `Cancelled` once the
+    /// pass's token is: a call waiting on the model ends then, and what the
+    /// model has answered is written whole before the step returns.
     pub async fn next_unit(&mut self) -> Result<Option<UnitOutcome>> {
         loop {
             if self.stop.is_some() {
                 return Ok(None);
+            }
+            if self.cancel.is_cancelled() {
+                return Err(stopped());
             }
             if let Some(unit) = self.ready.pop_front() {
                 return self.run_unit(unit).await.map(Some);
@@ -296,32 +314,54 @@ impl PassRun {
                 &mut delta,
             )
             .await?;
+        if answered.is_none() {
+            // Whichever piece of a file this was, part of the file was not read.
+            self.unanswered
+                .extend(unit.iter().map(|piece| piece.path.clone()));
+        }
+        // A file is finished with its last piece, and was read if every piece
+        // of it was answered.
         let last: Vec<String> = unit
             .iter()
             .filter(|piece| piece.last)
             .map(|piece| piece.path.clone())
             .collect();
-        let count = u32::try_from(last.len()).unwrap_or(u32::MAX);
+        for path in &last {
+            let counter = if self.unanswered.remove(path) {
+                &mut delta.unanswered_files
+            } else {
+                &mut delta.reviewed
+            };
+            *counter = counter.saturating_add(1);
+        }
+        finished.extend(last.iter().cloned());
         let Some(answer) = answered else {
-            delta.unanswered_files = delta.unanswered_files.saturating_add(count);
-            finished.extend(last);
+            self.forget(&last);
             return Ok(self.settled(finished, delta));
         };
-        delta.reviewed = delta.reviewed.saturating_add(count);
-        finished.extend(last);
 
-        let mut drafts = self.checked(&unit, answer, &mut delta);
+        let drafts = self.checked(&unit, answer, &mut delta);
+        self.forget(&last);
         let existing = self.service.discussions(&self.review, None).await?;
-        drafts.retain(|draft| {
-            let duplicate = draft::is_duplicate(&existing, draft);
-            if duplicate {
+        let mut fresh: Vec<Prepared> = Vec::new();
+        for draft in drafts {
+            if draft::is_duplicate(&existing, &draft)
+                || fresh
+                    .iter()
+                    .any(|earlier| draft::says_the_same(earlier, &draft))
+            {
                 delta.duplicates = delta.duplicates.saturating_add(1);
+            } else {
+                fresh.push(draft);
             }
-            !duplicate
-        });
+        }
+        let mut drafts = fresh;
         if self.verify && !drafts.is_empty() {
             drafts = self.second_look(drafts, &mut delta).await?;
         }
+        // Once the model has answered, what it said is written whole and the
+        // call's checkpoint saved, even when the pass is cancelled meanwhile:
+        // the job stops at the next step.
         for draft in &drafts {
             match self
                 .service
@@ -333,6 +373,15 @@ impl PassRun {
             }
         }
         Ok(self.settled(finished, delta))
+    }
+
+    /// Lets go of the versions of files that are finished: nothing is asked of
+    /// them again, and a pass of a few hundred files would otherwise hold every
+    /// one it read, both sides, until it ended.
+    fn forget(&mut self, paths: &[String]) {
+        for path in paths {
+            self.versions.remove(path);
+        }
     }
 
     /// A step's outcome, added to what the pass has done.
@@ -394,14 +443,38 @@ impl PassRun {
     }
 
     /// Asks the model whether each draft is true of its lines, and keeps those
-    /// it says to keep. A draft it did not decide, or all of them when it could
-    /// not be read, is not written.
+    /// it says to keep. The drafts are asked about a few at a time, so a check
+    /// is no larger than a call to read changes. A draft it did not decide, or
+    /// all of a batch when it could not be read, is not written.
     async fn second_look(
         &self,
         drafts: Vec<Prepared>,
         delta: &mut PassSummary,
     ) -> Result<Vec<Prepared>> {
+        let sizes: Vec<usize> = drafts.iter().map(Prepared::size).collect();
+        let mut waiting = drafts.into_iter();
+        let mut kept = Vec::new();
+        for count in plan::verify_batches(&sizes, self.budget) {
+            let batch: Vec<Prepared> = waiting.by_ref().take(count).collect();
+            kept.extend(self.check_drafts(batch, delta).await?);
+        }
+        Ok(kept)
+    }
+
+    /// One check: the model's verdict on each of `drafts`.
+    async fn check_drafts(
+        &self,
+        drafts: Vec<Prepared>,
+        delta: &mut PassSummary,
+    ) -> Result<Vec<Prepared>> {
         let asked = drafts.len();
+        let count = u32::try_from(asked).unwrap_or(u32::MAX);
+        // A pass that has made its calls asks no more: what is left unchecked
+        // is not written, and says so.
+        if self.summary.calls.saturating_add(delta.calls) >= PASS_MAX_CALLS {
+            delta.unverified = delta.unverified.saturating_add(count);
+            return Ok(Vec::new());
+        }
         let question = prompt::verify(&self.title, self.round, &drafts);
         let answer = self
             .ask(
@@ -411,7 +484,6 @@ impl PassRun {
                 delta,
             )
             .await?;
-        let count = u32::try_from(asked).unwrap_or(u32::MAX);
         let Some(verdicts) = answer else {
             delta.unverified = delta.unverified.saturating_add(count);
             return Ok(Vec::new());
@@ -432,7 +504,8 @@ impl PassRun {
     /// Asks `question` under `system` and reads the answer with `parse`; once
     /// more, with a correction, when it cannot be read. `None` when it cannot
     /// be read the second time either, or the pass has no calls left to ask it
-    /// again with.
+    /// again with. A call that is waiting on the model is dropped the moment
+    /// the pass is cancelled: it has written nothing.
     async fn ask<T>(
         &self,
         system: &str,
@@ -440,16 +513,17 @@ impl PassRun {
         parse: impl Fn(&str) -> std::result::Result<T, Unreadable>,
         delta: &mut PassSummary,
     ) -> Result<Option<T>> {
+        let context = [format!("system: {system}")];
         for attempt in 0..2 {
             let asked = if attempt == 0 {
                 question.to_owned()
             } else {
                 format!("{question}{}", prompt::CORRECTION)
             };
-            let answer = complete_text(
+            let call = complete_text(
                 self.llm.as_ref(),
                 &asked,
-                &[format!("system: {system}")],
+                &context,
                 TextCall {
                     // Batch reading nobody watches token by token: a chat turn
                     // waiting on the same model goes first.
@@ -458,8 +532,12 @@ impl PassRun {
                     cache_key: None,
                     no_time_limit: true,
                 },
-            )
-            .await?;
+            );
+            let answer = tokio::select! {
+                biased;
+                _ = self.cancel.cancelled() => return Err(stopped()),
+                answer = call => answer?,
+            };
             delta.calls = delta.calls.saturating_add(1);
             if let Ok(parsed) = parse(&answer) {
                 return Ok(Some(parsed));
@@ -470,6 +548,12 @@ impl PassRun {
         }
         Ok(None)
     }
+}
+
+/// What a step says when the pass was cancelled before it could finish: the
+/// job that holds the token ends as stopped, whatever the step says.
+fn stopped() -> AppError {
+    AppError::Cancelled("The review was stopped.".to_owned())
 }
 
 /// A file as the model's question names it: `M src/a.rs +12 −3`.

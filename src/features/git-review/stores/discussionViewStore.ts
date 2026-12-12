@@ -13,6 +13,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
+import { sameSelection } from '../model/anchors';
+
 import type { LineSelection } from './reviewViewStore';
 
 export const DISCUSSION_VIEW_STORAGE_KEY = 'review.discussions';
@@ -28,14 +30,17 @@ export interface DiscussionViewState {
   /** Columns whose "Outdated" band is open, by path. */
   bands: Record<string, boolean>;
   setBand: (path: string, open: boolean) => void;
-  /** The lines a new discussion is being written on. One composer is open at a time. */
+  /** The lines a new discussion is being written on. One composer is open at a time, and never together with the question box. */
   composer: LineSelection | null;
   /** The composer opens with the lines as a suggested replacement already in it. */
   composerSuggests: boolean;
   openComposer: (target: LineSelection, suggest?: boolean) => void;
   closeComposer: () => void;
-  /** The lines a tangent is being asked about: the question box is open on them (design §12.12). */
+  /** The lines a tangent is being asked about: the question box is open on them (design §12.12). It and the composer take each other's place. */
   asking: LineSelection | null;
+  /** What has been typed in the question box, kept here so it survives the column scrolling away or the map. */
+  askDraft: string;
+  setAskDraft: (question: string) => void;
   openAsk: (target: LineSelection) => void;
   closeAsk: () => void;
   /** The tangent that was just asked or walked to: its card takes the focus. */
@@ -58,6 +63,7 @@ const SESSION = {
   composer: null as LineSelection | null,
   composerSuggests: false,
   asking: null as LineSelection | null,
+  askDraft: '',
   focusedTangent: null as string | null,
   focusedDiscussion: null as string | null,
   reveal: null as string | null,
@@ -72,10 +78,19 @@ export const useDiscussionViewStore = create<DiscussionViewState>()(
       toggleHideResolved: () => set((state) => ({ hideResolved: !state.hideResolved })),
       setFold: (id, open) => set((state) => (state.folds[id] === open ? state : { folds: { ...state.folds, [id]: open } })),
       setBand: (path, open) => set((state) => (state.bands[path] === open ? state : { bands: { ...state.bands, [path]: open } })),
-      openComposer: (composer, suggest = false) => set({ composer, composerSuggests: suggest }),
+      // The box and the composer both float against the same lines: opening one puts the other away.
+      openComposer: (composer, suggest = false) => set({ composer, composerSuggests: suggest, asking: null }),
       closeComposer: () => set({ composer: null, composerSuggests: false }),
-      openAsk: (asking) => set({ asking }),
-      closeAsk: () => set({ asking: null }),
+      // Asked again on the same lines, the question typed so far stays; other lines start it afresh.
+      openAsk: (asking) =>
+        set((state) => ({
+          asking,
+          composer: null,
+          composerSuggests: false,
+          askDraft: sameSelection(state.asking, asking) ? state.askDraft : '',
+        })),
+      closeAsk: () => set({ asking: null, askDraft: '' }),
+      setAskDraft: (askDraft) => set({ askDraft }),
       setFocusedTangent: (focusedTangent) => set({ focusedTangent }),
       setFocusedDiscussion: (focusedDiscussion) => set({ focusedDiscussion }),
       requestReveal: (reveal) => set({ reveal }),

@@ -98,6 +98,14 @@ describe('the button in the toolbar', () => {
     expect(await screen.findByRole('button', { name: 'Submit review' })).toBeInTheDocument();
   });
 
+  it('counts a comment that failed, which the next submit sends again', async () => {
+    button({}, [
+      ...waiting('a'),
+      discussionFixture({ id: 'bad', comments: [ownCommentFixture({ id: 'f', publishState: 'failed', publishError: 'No' })] }),
+    ]);
+    expect(await screen.findByRole('button', { name: 'Submit review (2)' })).toBeInTheDocument();
+  });
+
   it('counts only the comments the reader has kept for the review', async () => {
     button({}, [
       ...waiting('a'),

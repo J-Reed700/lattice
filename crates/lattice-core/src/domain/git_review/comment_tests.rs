@@ -315,6 +315,17 @@ fn a_comment_that_contradicts_itself_does_not_validate() {
     forge_draft.status = CommentStatus::Draft;
     assert!(forge_draft.validate().is_err());
 
+    let mut unidentified_forge = from_forge("f1", "1", 1);
+    unidentified_forge.forge_comment_id = None;
+    assert!(unidentified_forge.validate().is_err());
+
+    let mut users_draft = by_user("c1", 1);
+    users_draft.status = CommentStatus::Draft;
+    assert!(
+        users_draft.validate().is_err(),
+        "the user's own comment is never a draft"
+    );
+
     let mut failed_without_reason = by_user("c1", 1);
     failed_without_reason.publish = PublishState::Failed;
     assert!(failed_without_reason.validate().is_err());
@@ -1189,6 +1200,29 @@ fn a_comment_the_host_holds_a_copy_of_cannot_be_changed_here() {
         .is_err());
     assert!(discussion.remove_comment(&id, 2_200).is_err());
     assert_eq!(find(&discussion, "c1").body, body("before the id"));
+    // Nor taken out of the review: the host's copy would be published with it.
+    assert!(discussion
+        .publish_via(&id, PublishState::Local, None, 2_300)
+        .is_err());
+    assert_eq!(find(&discussion, "c1").publish, PublishState::Pending);
+}
+
+#[test]
+fn a_comment_that_fails_again_takes_the_new_reason() {
+    let mut discussion = discussion();
+    let id = cid("c1");
+    discussion
+        .publish_via(&id, PublishState::Failed, Some("line gone"), 2_000)
+        .unwrap();
+    discussion
+        .publish_via(&id, PublishState::Failed, Some("host is down"), 2_100)
+        .unwrap();
+    assert_eq!(find(&discussion, "c1").publish, PublishState::Failed);
+    assert_eq!(
+        find(&discussion, "c1").publish_error.as_deref(),
+        Some("host is down")
+    );
+    assert_eq!(discussion.validate(), Ok(()));
 }
 
 #[test]

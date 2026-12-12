@@ -3,12 +3,15 @@
 //! For the head of a comparison that is not a commit (the files on disk, the
 //! staged files) the lines the change touched are not committed, which the
 //! answer says; the others are blamed in the base commit, at the lines they
-//! were before the changes above them moved them.
+//! were before the changes above them moved them. A side the file does not
+//! have, and lines past the end of the file, are refused or left out, never
+//! blamed in a commit that holds no such file.
 
-use super::reading::side_word;
-use super::{blame_parameters, date_of, rows_within, Reply, FRAMING_CHARS};
+use super::reading::{no_text, path_line, side_word};
+use super::{blame_parameters, carry, date_of, rows_within, Reply, BLAME_LINES, FRAMING_CHARS};
 use crate::features::git_review::errors::file_not_in_round;
 use crate::features::git_review::fingerprint::SnapshotFingerprint;
+use crate::features::git_review::notes::{one_line, NAME_CHARS};
 use crate::features::git_review::references::ReviewNames;
 use crate::features::git_review::repository;
 use crate::features::git_review::service::blocking;
@@ -17,10 +20,10 @@ use crate::features::git_review::turn::ReviewTurn;
 use lattice_core::application::contracts::git_review::LineChangeDto;
 use lattice_core::application::ports::git_repository::{BlameSpan, TreeSource};
 use lattice_core::domain::git_review::{
-    CommitId, DiffOptions, FileChange, HeadKind, LineSpan, RepoPath, Side,
+    text_lines, CommitId, DiffOptions, FileChange, HeadKind, LineSpan, RepoPath, Side,
 };
 use lattice_core::shared::{AppError, Result};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::sync::Arc;
 
 /// Lines `blame_lines` follows in one call, and its default stretch.
@@ -50,16 +53,45 @@ impl ReviewTurn {
                 "end_line {end} comes before start_line {start}."
             )));
         }
-        let last = wanted_last.min(start.saturating_add(BLAME_LINES_MOST - 1));
-        let clipped_to = (last < wanted_last).then_some(last);
+        let capped = wanted_last.min(start.saturating_add(BLAME_LINES_MOST - 1));
         let file = repository::snapshot_file(&self.service.database, &self.snapshot.id, &path)
             .await?
             .ok_or_else(|| file_not_in_round(&path))?;
-        let (at, diff) = self.blame_basis(&file, side).await?;
+        // Only a side the file has can be blamed: an added file has no base,
+        // and a deleted one no head, whatever commit holds its other life.
+        if file.blob_on(side).is_none() {
+            return Err(AppError::InvalidInput(format!(
+                "{} has no {} version in this review: it was {}. Blame the {} version instead.",
+                path_line(&path),
+                side_word(side),
+                if side == Side::Base {
+                    "added"
+                } else {
+                    "deleted"
+                },
+                if side == Side::Base { "head" } else { "base" },
+            )));
+        }
+        let basis = self.blame_basis(&file, side).await?;
+        // Lines past the end of a head that is not a commit have no base line
+        // to be mapped to, so they are cut off before the plan reads them.
+        let last = match basis.head_lines {
+            Some(lines) if start > lines => {
+                return Err(AppError::InvalidInput(format!(
+                    "{} has {lines} lines; start_line {start} is past the end.",
+                    path_line(&path)
+                )));
+            }
+            Some(lines) => capped.min(lines),
+            None => capped,
+        };
+        let clipped_to = (capped < wanted_last && last == capped).then_some(last);
         let session = Arc::clone(&self.session);
-        let found =
-            blocking(move || blame_spans(&session, &at, &file, side, start, last, diff.as_deref()))
-                .await?;
+        let Basis { at, changes, .. } = basis;
+        let found = blocking(move || {
+            blame_spans(&session, &at, &file, side, start, last, changes.as_deref())
+        })
+        .await?;
         let rows = found
             .iter()
             .map(|span| {
@@ -69,9 +101,9 @@ impl ReviewTurn {
                     Some(blame) => format!(
                         "{place} {} {} {} {}",
                         blame.commit.short(),
-                        blame.author.name,
+                        one_line(&blame.author.name, NAME_CHARS),
                         date_of(blame.author.at),
-                        blame.subject
+                        one_line(&blame.subject, NAME_CHARS)
                     ),
                     None => format!("{place} uncommitted"),
                 })
@@ -79,18 +111,20 @@ impl ReviewTurn {
             .collect::<Result<Vec<String>>>()?;
         if rows.is_empty() {
             return Ok(Reply::text(format!(
-                "No blame information for {path} lines {start}–{last} ({} version).",
+                "No blame information for {} lines {start}–{last} ({} version).",
+                path_line(&path),
                 side_word(side)
             )));
         }
         let (body, taken) = rows_within(&rows, room.saturating_sub(FRAMING_CHARS));
         let mut out = format!(
-            "Blame of {path} lines {start}–{last} ({} version):\n{body}",
+            "Blame of {} lines {start}–{last} ({} version):\n{body}",
+            path_line(&path),
             side_word(side)
         );
         if taken < rows.len() {
             out.push_str(&format!(
-                "[{} more stretches not shown; ask for fewer lines.]",
+                "[{} more stretches not shown.]",
                 rows.len() - taken
             ));
         }
@@ -99,18 +133,34 @@ impl ReviewTurn {
                 "[Blame follows at most {BLAME_LINES_MOST} lines at a time; it stopped at line {last}.]"
             ));
         }
-        Ok(Reply::text(out.trim_end().to_owned()))
+        // Reading on starts at the first stretch not shown, or past the lines
+        // the limit cut off.
+        let read_on = if taken < rows.len() {
+            found.get(taken).map(|row| row.first)
+        } else {
+            clipped_to.map(|last| last.saturating_add(1))
+        };
+        let out = out.trim_end().to_owned();
+        Ok(match read_on {
+            Some(from) => Reply::cut(
+                out,
+                BLAME_LINES,
+                carry(arguments, "start_line", json!(from)),
+            ),
+            None => Reply::text(out),
+        })
     }
 
     /// The commit to blame at and, for a head that is not a commit, the
-    /// changes that say which head lines are not committed.
-    async fn blame_basis(
-        &self,
-        file: &FileChange,
-        side: Side,
-    ) -> Result<(Option<CommitId>, Option<Vec<LineChangeDto>>)> {
+    /// changes that say which head lines are not committed, and how many
+    /// lines the head has.
+    async fn blame_basis(&self, file: &FileChange, side: Side) -> Result<Basis> {
         match (side, self.snapshot.head_kind) {
-            (Side::Head, HeadKind::Commit) => Ok((self.snapshot.head_commit.clone(), None)),
+            (Side::Head, HeadKind::Commit) => Ok(Basis {
+                at: self.snapshot.head_commit.clone(),
+                changes: None,
+                head_lines: None,
+            }),
             (Side::Base, _) => {
                 let base = self.base_commit()?.ok_or_else(|| {
                     AppError::InvalidInput(
@@ -118,7 +168,11 @@ impl ReviewTurn {
                             .to_owned(),
                     )
                 })?;
-                Ok((Some(base), None))
+                Ok(Basis {
+                    at: Some(base),
+                    changes: None,
+                    head_lines: None,
+                })
             }
             (Side::Head, _) => {
                 let base = self.base_commit()?;
@@ -132,7 +186,25 @@ impl ReviewTurn {
                         false,
                     )
                     .await?;
-                Ok((base, Some(diff.diff.changes)))
+                let head = diff.head.as_ref().ok_or_else(|| {
+                    AppError::InvalidInput(format!(
+                        "{} has no head version in this review: it was deleted.",
+                        path_line(&file.path)
+                    ))
+                })?;
+                let text = head.text.as_deref().ok_or_else(|| {
+                    AppError::InvalidInput(format!(
+                        "{} has no text to blame: {}.",
+                        path_line(&file.path),
+                        no_text(head)
+                    ))
+                })?;
+                let lines = u32::try_from(text_lines(text).count()).unwrap_or(u32::MAX);
+                Ok(Basis {
+                    at: base,
+                    changes: Some(diff.diff.changes),
+                    head_lines: Some(lines),
+                })
             }
         }
     }
@@ -151,11 +223,22 @@ impl ReviewTurn {
             TreeSource::Empty => Ok(None),
             TreeSource::Index | TreeSource::Worktree { .. } => Err(AppError::InvalidInput(
                 "This review starts from the staged files, which have no history to blame. \
-                 Blame the head version of a file instead."
+                 Neither of its versions is a commit, so there is nothing to follow; \
+                 review_history with the file's path lists the commits that touched it."
                     .to_owned(),
             )),
         }
     }
+}
+
+/// What `blame_lines` blames in.
+struct Basis {
+    /// The commit to blame at.
+    at: Option<CommitId>,
+    /// For a head that is not a commit, its changes against the base.
+    changes: Option<Vec<LineChangeDto>>,
+    /// For a head that is not a commit, how many lines it has.
+    head_lines: Option<u32>,
 }
 
 /// A stretch of lines and who last changed it.
@@ -179,7 +262,7 @@ fn blame_spans(
     last: u32,
     changes: Option<&[LineChangeDto]>,
 ) -> Result<Vec<BlameRow>> {
-    let repository = session.repository();
+    let repository = session.git()?;
     // The commit is read at the path the base had, unless the lines are the
     // head's of a commit.
     let path_at = file.path_on(if changes.is_some() || side == Side::Base {

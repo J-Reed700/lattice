@@ -55,6 +55,14 @@ export const chatApi = {
   listCodeTangents: (root: string, path: string): Promise<ApiResult<Wire.ConversationTangentDto[]>> =>
     apiCall('list_code_tangents', { request: { root, path } }),
 
+  /**
+   * How many tangents each file of a repository has, one row per file and
+   * version of it (a commit, or `null` for the files on disk), so a list of
+   * files can show its counts without reading every file's tangents.
+   */
+  listCodeTangentSummaries: (root: string): Promise<ApiResult<Wire.CodeTangentSummaryDto[]>> =>
+    apiCall('list_code_tangent_summaries', { request: { root } }),
+
   promoteConversationTangent: (conversationId: string): Promise<ApiResult<Wire.ConversationDto>> =>
     apiCall('promote_conversation_tangent', { request: { conversationId } }),
 

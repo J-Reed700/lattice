@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 import type * as Wire from '@/lib/bindings';
 
 import { DiscussionWidget } from '../components/DiscussionWidget';
-import { NewDiscussion } from '../components/NewDiscussion';
+import { NewDiscussion, newDiscussionDraftKey } from '../components/NewDiscussion';
 import { lastLineOf, quoteLines, sameSelection } from '../model/anchors';
 import { isOpen, noteOf, splitOutdated, visibleDiscussions } from '../model/discussions';
 import { useDiscussionViewStore } from '../stores/discussionViewStore';
@@ -16,6 +16,8 @@ export const COMPOSER_BLOCK = 'composer';
 
 export interface ColumnDiscussionsInput {
   path: string;
+  /** The name the file had before a rename or copy, which its base lines are anchored under. */
+  oldPath: string | null;
   reviewId: string;
   snapshotId: string;
   /** This file's discussions, in reading order. */
@@ -54,6 +56,7 @@ export interface ColumnDiscussions {
  */
 export function useColumnDiscussions({
   path,
+  oldPath,
   reviewId,
   snapshotId,
   discussions,
@@ -114,9 +117,13 @@ export function useColumnDiscussions({
         note: null,
         content: (
           <NewDiscussion
+            // The composer is one block whatever lines it is on: each lines' own, so what was begun for the
+            // last ones (the kind, a suggestion, a refusal) is not carried to these.
+            key={newDiscussionDraftKey(reviewId, composer)}
             reviewId={reviewId}
             snapshotId={snapshotId}
             target={composer}
+            oldPath={oldPath}
             suggest={composerSuggests}
             quoted={quoteLines(composer.side === 'base' ? baseText : headText, composer.startLine, composer.lineCount)}
             onPosted={(discussion) => {
@@ -141,6 +148,7 @@ export function useColumnDiscussions({
     focusedDiscussion,
     folds,
     headText,
+    oldPath,
     path,
     reviewId,
     setFocusedDiscussion,

@@ -52,8 +52,8 @@ async function run<Variables>(result: { current: { mutateAsync: (variables: Vari
   });
 }
 
-/** Every list the writes change: the whole review's and one file's. */
-const EFFECTS = [discussionKeys.of('r1'), gitReviewKeys.filesOf('r1'), gitReviewKeys.review('r1')];
+/** What the writes change: the discussion lists (the whole review's and each file's), the files' counts and the totals of the review and of the review lists. */
+const EFFECTS = [discussionKeys.of('r1'), gitReviewKeys.filesOf('r1'), gitReviewKeys.review('r1'), gitReviewKeys.reviewLists];
 
 describe('the keys', () => {
   it('nest, so a write can name all the lists it makes stale', () => {
@@ -192,7 +192,7 @@ describe('replying and editing', () => {
 });
 
 describe('deleting a comment', () => {
-  it('makes the lists, the file counts and the review’s totals stale, and says if it was refused', async () => {
+  it('makes the lists, the file counts and the totals stale, and says if it was refused', async () => {
     const gitReviewDeleteComment = vi.fn().mockResolvedValue(ok(null));
     api = createTestApi({ gitReviewDeleteComment });
     const { result } = renderHook(() => useDeleteComment(), { wrapper });

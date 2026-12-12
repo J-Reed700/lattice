@@ -342,18 +342,25 @@ impl Comment {
         self.status == CommentStatus::Draft
     }
 
-    /// Whether the comment holds together: a draft is not published, a
-    /// comment from the code host is published, and the error is there
-    /// exactly when publishing failed.
+    /// Whether the comment holds together: only the assistant writes drafts,
+    /// a draft is not published, a comment from the code host is published
+    /// and has the host's id for it, and the error is there exactly when
+    /// publishing failed.
     pub fn validate(&self) -> DomainResult<()> {
         let refuse = |reason: &str| Err(GitReviewError::Refused(reason.to_owned()));
         if self.is_draft() && self.publish != PublishState::Local {
             return refuse("A draft can't be published until it is accepted.");
         }
+        if self.is_draft() && self.author == Author::User {
+            return refuse("Only the assistant's comments are drafts.");
+        }
         if self.author == Author::Forge
             && (self.status != CommentStatus::Posted || self.publish != PublishState::Published)
         {
             return refuse("A comment from the code host is on the code host already.");
+        }
+        if self.author == Author::Forge && self.forge_comment_id.is_none() {
+            return refuse("A comment from the code host has the host's id for it.");
         }
         if (self.publish == PublishState::Failed) != self.publish_error.is_some() {
             return refuse("A comment has a publishing error exactly when publishing failed.");
@@ -590,7 +597,9 @@ impl Discussion {
     /// [`PublishState::can_become`] for the moves. Only a posted comment by
     /// the user or an accepted one by the assistant can leave `Local`; a draft
     /// must be accepted first. A comment from the code host is published and
-    /// final. Every refusal is an `InvalidTransition`.
+    /// final. Every refusal is an `InvalidTransition`, except that a comment
+    /// the host already holds a copy of can't be taken back to `Local`
+    /// (`Refused`).
     ///
     /// `error` is why publishing failed and is kept only for `Failed` (a
     /// default text stands in when none is given); it is cleared when the
@@ -618,6 +627,17 @@ impl Discussion {
                 to: to.as_str(),
             });
         }
+        // Taking a comment out of the review being built is the person's
+        // undoing of "Add to review". Once the host holds a copy (a draft in
+        // the review, or a comment posted before a failure) that copy is
+        // out of reach from here, and a review that leaves it out would
+        // publish it all the same.
+        if to == PublishState::Local && comment.forge_comment_id.is_some() {
+            return Err(GitReviewError::Refused(
+                "That comment is already on the code host, so it can't be taken out of the review."
+                    .to_owned(),
+            ));
+        }
         comment.publish = to;
         comment.publish_error = (to == PublishState::Failed).then(|| {
             error
@@ -634,7 +654,9 @@ impl Discussion {
     /// that is `Local` gets to `Published` or `Failed` through `Pending`
     /// (it was on its way before it got there), and a `Failed` one gets to
     /// `Local` or `Published` through `Pending` too. Already there is no
-    /// move. Every other refusal is `set_publish`'s.
+    /// move, except that a comment that fails again takes the new reason: it
+    /// goes back to `Pending`, which is what a retry is, and fails once more.
+    /// Every other refusal is `set_publish`'s.
     pub fn publish_via(
         &mut self,
         id: &CommentId,
@@ -643,7 +665,7 @@ impl Discussion {
         now: i64,
     ) -> DomainResult<()> {
         let from = self.comment_ref(id)?.publish;
-        if from == to {
+        if from == to && to != PublishState::Failed {
             return Ok(());
         }
         if !from.can_become(to) && from.can_become(PublishState::Pending) {

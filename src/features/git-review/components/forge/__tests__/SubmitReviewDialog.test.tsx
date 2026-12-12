@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as Wire from '@/lib/bindings';
-import { setDraft } from '@/shared/drafts/drafts';
+import { readDraft, setDraft } from '@/shared/drafts/drafts';
 import { ErrorCode } from '@/types/api/errorCodes';
 
 import '@/tests/interactionDom';
@@ -20,7 +20,8 @@ import {
   syncFixture,
 } from './forgeFixtures';
 import { anchorFixture, discussionFixture, draftFixture } from '../../../__tests__/discussionFixtures';
-import { ok, reviewFixture } from '../../../__tests__/fixtures';
+import { failed as refused, ok, reviewFixture } from '../../../__tests__/fixtures';
+import { forgeLabels } from '../../../model/forgeLabels';
 import { SubmitReviewDialog } from '../SubmitReviewDialog';
 
 const review = linkedReviewFixture();
@@ -46,6 +47,7 @@ const discussions = (): Wire.DiscussionDto[] => [
 const outcome = (over: Partial<Wire.SubmitOutcomeDto> = {}): Wire.SubmitOutcomeDto => ({
   published: 3,
   failed: [],
+  summaryError: null,
   resolveErrors: [],
   verdictApplied: true,
   verdictError: null,
@@ -95,9 +97,15 @@ describe('what will be published', () => {
     expect(await screen.findByText('No comments are waiting. The review will carry only its summary and verdict.')).toBeInTheDocument();
   });
 
-  it('says replies go first when there is one', async () => {
-    open();
+  it('says replies go first when there is one, on a host that posts them before the rest', async () => {
+    open({ linked: linkedFixture({ labels: forgeLabels('github') }) });
     expect(await screen.findByText('Replies post first, one by one, and then the review with the rest.')).toBeInTheDocument();
+  });
+
+  it('does not say so on a host that holds every comment as a draft until the review is sent', async () => {
+    open();
+    await screen.findByText('3 comments will be published');
+    expect(screen.queryByText(/Replies post first/)).not.toBeInTheDocument();
   });
 
   it('flags a comment that cannot be placed and offers to leave it out of the review', async () => {
@@ -235,25 +243,122 @@ describe('submitting', () => {
     });
   });
 
-  it('says what posted and what did not when part of it failed, and a retry sends the review again for the rest', async () => {
+  /** What the list is once the backend has marked `c3` as failed. */
+  const afterFailure = (): Wire.DiscussionDto[] =>
+    discussions().map((discussion) =>
+      discussion.id === 'd3'
+        ? { ...discussion, comments: [pending('c3', 'Old remark', { publishState: 'failed', publishError: 'The lines are not in the diff' })] }
+        : discussion,
+    );
+
+  it('says what went and what did not when part of it failed, lists what failed with why, and a retry sends it again with the rest', async () => {
     const gitReviewSubmitForgeReview = vi
       .fn()
       .mockResolvedValueOnce(ok(outcome({ published: 2, verdictApplied: false, failed: [{ commentId: 'c3', error: 'The lines are not in the diff' }] })))
-      .mockResolvedValueOnce(ok(outcome({ published: 1 })));
-    const { user } = open({ api: { gitReviewSubmitForgeReview } });
+      .mockResolvedValueOnce(ok(outcome({ published: 3 })));
+    const gitReviewDiscussions = vi.fn().mockResolvedValueOnce(ok(discussions())).mockResolvedValue(ok(afterFailure()));
+    const { user } = open({ api: { gitReviewSubmitForgeReview, gitReviewDiscussions } });
     await screen.findByText('3 comments will be published');
     await user.click(screen.getByRole('button', { name: 'Submit review' }));
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent("Published 2 comments. 1 comment didn't go.");
-    expect(alert).toHaveTextContent('src/c.rs, line 1 (head): The lines are not in the diff');
-    expect(alert).toHaveTextContent('What posted stays posted. Retry sends only the rest.');
+    expect(alert).toHaveTextContent("2 comments are kept on GitLab as private drafts, and nothing is public yet. 1 comment didn't go.");
+    expect(alert).toHaveTextContent('What is saved stays saved. Retry sends the rest again.');
+    const failedItem = await waitFor(() => {
+      const item = listed()[2] as HTMLElement;
+      expect(item).toHaveTextContent("Didn't go: The lines are not in the diff");
+      return item;
+    });
+    expect(failedItem).toHaveTextContent('src/c.rs, line 1 (head)');
 
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     expect(gitReviewSubmitForgeReview).toHaveBeenCalledTimes(2);
     expect(gitReviewSubmitForgeReview).toHaveBeenLastCalledWith('r1', '', 'comment', []);
-    expect(await screen.findByText('Published 1 comment and your verdict.')).toBeInTheDocument();
+    expect(await screen.findByText('Published 3 comments and your verdict.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+
+  it('says only what posted, not that it is private, on a host that posts replies as they go', async () => {
+    const gitReviewSubmitForgeReview = vi
+      .fn()
+      .mockResolvedValue(ok(outcome({ published: 2, verdictApplied: false, failed: [{ commentId: 'c3', error: 'No' }] })));
+    const { user } = open({ linked: linkedFixture({ labels: forgeLabels('github') }), api: { gitReviewSubmitForgeReview } });
+    await screen.findByText('3 comments will be published');
+    await user.click(screen.getByRole('button', { name: 'Submit review' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent("Published 2 comments. 1 comment didn't go.");
+    expect(alert).toHaveTextContent('What posted stays posted.');
+  });
+
+  it('keeps what failed in the list when every comment did, so it can be retried, left out or posted on its file', async () => {
+    const everything = [
+      discussionFixture({
+        id: 'd1',
+        anchor: anchorFixture({ path: 'src/a.rs', startLine: 4, lineCount: 2 }),
+        comments: [pending('c1', 'Fix the loop', { publishState: 'failed', publishError: 'The lines are not in the diff' })],
+      }),
+    ];
+    const gitReviewSubmitForgeReview = vi.fn().mockResolvedValue(ok(outcome({ published: 1 })));
+    const gitReviewSetPublishMode = vi.fn().mockResolvedValue(ok(null));
+    const { user } = open({ api: { gitReviewSubmitForgeReview, gitReviewSetPublishMode } }, everything);
+    expect(await screen.findByText('1 comment will be published')).toBeInTheDocument();
+    const item = listed()[0] as HTMLElement;
+    expect(item).toHaveTextContent("Didn't go: The lines are not in the diff");
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    expect(retry).toBeEnabled();
+
+    await user.click(within(item).getByRole('button', { name: 'Post as file comment' }));
+    await user.click(retry);
+    expect(gitReviewSubmitForgeReview).toHaveBeenCalledWith('r1', '', 'comment', ['c1']);
+
+    await screen.findByText('Published 1 comment and your verdict.');
+  });
+
+  it('leaves out a comment that failed, as it does one that cannot be placed', async () => {
+    const gitReviewSetPublishMode = vi.fn().mockResolvedValue(ok(null));
+    const list = [discussionFixture({ id: 'd1', comments: [pending('c1', 'Fix the loop', { publishState: 'failed', publishError: 'No' })] })];
+    const { user } = open({ api: { gitReviewSetPublishMode } }, list);
+    await screen.findByText('1 comment will be published');
+    await user.click(within(listed()[0] as HTMLElement).getByRole('button', { name: 'Leave out' }));
+    expect(gitReviewSetPublishMode).toHaveBeenCalledWith(['c1'], 'local');
+  });
+
+  it('says why a comment could not be left out, in the backend’s words', async () => {
+    const gitReviewSetPublishMode = vi.fn().mockResolvedValue(refused('That comment is already on the code host, so it can’t be taken out of the review.'));
+    const { user } = open({ api: { gitReviewSetPublishMode } });
+    await screen.findByText('3 comments will be published');
+    await user.click(within(listed()[2] as HTMLElement).getByRole('button', { name: 'Leave out' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('already on the code host');
+  });
+
+  it('says when only the summary did not go, and a retry sends it again', async () => {
+    const gitReviewSubmitForgeReview = vi
+      .fn()
+      .mockResolvedValueOnce(ok(outcome({ published: 3, verdictApplied: false, summaryError: 'The summary was refused.' })))
+      .mockResolvedValueOnce(ok(outcome()));
+    const { user } = open({ api: { gitReviewSubmitForgeReview } });
+    await screen.findByText('3 comments will be published');
+    await user.type(screen.getByRole('textbox', { name: 'Summary' }), 'Looks good');
+    await user.click(screen.getByRole('button', { name: 'Submit review' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent("The summary didn't go.");
+    expect(alert).toHaveTextContent("Your summary didn't go: The summary was refused.");
+    expect(screen.queryByRole('button', { name: 'Done' })).not.toBeInTheDocument();
+    expect(readDraft('git-review:submit:r1')).toBe('Looks good');
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(gitReviewSubmitForgeReview).toHaveBeenLastCalledWith('r1', 'Looks good', 'comment', []);
+    expect(await screen.findByText('Published 3 comments and your verdict.')).toBeInTheDocument();
+  });
+
+  it('forgets the summary once the review is sent, so the next one starts empty', async () => {
+    const { user } = open({ api: { gitReviewSubmitForgeReview: vi.fn().mockResolvedValue(ok(outcome())) } });
+    await screen.findByText('3 comments will be published');
+    await user.type(screen.getByRole('textbox', { name: 'Summary' }), 'Mostly good');
+    expect(readDraft('git-review:submit:r1')).toBe('Mostly good');
+    await user.click(screen.getByRole('button', { name: 'Submit review' }));
+    await screen.findByText('Published 3 comments and your verdict.');
+    expect(readDraft('git-review:submit:r1')).toBe('');
   });
 
   it('shows what the host refused with, and can be tried again', async () => {
@@ -297,11 +402,11 @@ describe('when the change request has new commits', () => {
     await waitFor(() => expect(syncNow).toHaveBeenCalledTimes(1));
   });
 
-  it('stops after the host refused for it, with the host’s words, and asks for the refresh', async () => {
+  it('stops when the host says the head moved under it, and asks for the refresh', async () => {
     const gitReviewSubmitForgeReview = vi.fn().mockResolvedValue({
       ok: false,
       error: 'New commits since this round · Refresh, then submit',
-      details: { code: ErrorCode.CONFLICT, message: 'New commits since this round · Refresh, then submit', details: null },
+      details: { code: ErrorCode.CONCURRENT_MODIFICATION, message: 'Concurrent modification: the change request', details: null },
     });
     const { user } = open({ api: { gitReviewSubmitForgeReview } });
     await screen.findByText('3 comments will be published');
@@ -309,6 +414,22 @@ describe('when the change request has new commits', () => {
     expect(await screen.findByText('Refresh, then submit: comments would land on the old lines.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Submit review' })).toBeDisabled();
+  });
+
+  it('does not ask for a refresh for another conflict, such as drafts of someone else’s on the host', async () => {
+    const message = 'There are drafts on this merge request that Lattice did not make. Publish or discard them on GitLab first.';
+    const gitReviewSubmitForgeReview = vi.fn().mockResolvedValue({
+      ok: false,
+      error: message,
+      details: { code: ErrorCode.CONFLICT, message, details: null },
+    });
+    const { user } = open({ api: { gitReviewSubmitForgeReview } });
+    await screen.findByText('3 comments will be published');
+    await user.click(screen.getByRole('button', { name: 'Submit review' }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByText('New commits since this round')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Refresh' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Submit review' })).toBeEnabled();
   });
 });
 

@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use lattice_core::application::ports::forge::{
     ChangeRequest, ChangeRequestQuery, CrRevisions, Fetched, ForgeThread, OutgoingTarget,
-    TimelineItem, Validators, REVIEW_SUMMARY_ID,
+    TimelineItem, Validators,
 };
 use lattice_core::application::ports::git_repository::{LineEnding, ReadLimits};
 use lattice_core::domain::git_review::forge::{ChangeRequestState, ChecksState, ReviewerVerdict};
@@ -616,7 +616,12 @@ async fn publishes_a_review_with_new_threads_and_replies(which: Which) {
     assert!(outcome.verdict_applied && outcome.verdict_error.is_none());
     let mut landed = progress.landed_ids();
     landed.sort();
-    assert_eq!(landed, ["c1", "c2", "c3", "c4", REVIEW_SUMMARY_ID]);
+    assert_eq!(landed, ["c1", "c2", "c3", "c4"]);
+    assert!(
+        progress.summary_forge_id().is_some(),
+        "the summary is told apart from the comments"
+    );
+    assert_eq!(outcome.summary_error, None);
     assert!(progress.failed_ids().is_empty());
 
     for text in [
@@ -755,7 +760,7 @@ async fn finishes_a_partly_failed_review_without_posting_anything_twice(which: W
     for comment in &mut retry.comments {
         comment.forge_id = first.forge_id_of(&comment.local_id);
     }
-    retry.body_forge_id = first.forge_id_of(REVIEW_SUMMARY_ID);
+    retry.body_forge_id = first.summary_forge_id();
     assert!(
         retry
             .comments
@@ -786,10 +791,7 @@ async fn finishes_a_partly_failed_review_without_posting_anything_twice(which: W
     }
     // Only what was still missing was reported this time.
     for local in second.landed_ids() {
-        assert!(
-            local == REVIEW_SUMMARY_ID || retry_needed(&retry, &local),
-            "{local} had landed already"
-        );
+        assert!(retry_needed(&retry, &local), "{local} had landed already");
     }
 }
 scenario!(finishes_a_partly_failed_review_without_posting_anything_twice);
@@ -837,7 +839,7 @@ async fn does_not_post_a_review_again_when_the_answer_was_lost(which: Which) {
         }
     }
     retry.body_forge_id = progress
-        .forge_id_of(REVIEW_SUMMARY_ID)
+        .summary_forge_id()
         .filter(|_| which == Which::GitLab);
     let outcome = rig
         .forge
@@ -1042,7 +1044,7 @@ async fn a_draft_discarded_on_gitlab_is_made_again_not_counted_as_published() {
     for comment in &mut retry.comments {
         comment.forge_id = first.forge_id_of(&comment.local_id);
     }
-    retry.body_forge_id = first.forge_id_of(REVIEW_SUMMARY_ID);
+    retry.body_forge_id = first.summary_forge_id();
     let second = Recorder::default();
     let outcome = rig
         .forge
@@ -1062,6 +1064,59 @@ async fn a_draft_discarded_on_gitlab_is_made_again_not_counted_as_published() {
         second.landed_ids().contains(&"c1".to_owned()),
         "the new draft's id is reported: {:?}",
         second.landed_ids()
+    );
+}
+
+#[tokio::test]
+async fn a_summary_gitlab_refused_is_told_apart_from_the_comments_and_made_again_by_the_retry() {
+    let rig = Rig::new(Which::GitLab).await;
+    support::gitlab::publishing_with(
+        &rig.server,
+        Flaky::SummaryOnce,
+        support::gitlab::Quirk::None,
+    )
+    .await;
+    let review = rig.standard_review();
+    let first = Recorder::default();
+    let outcome = rig
+        .forge
+        .submit_review(&rig.cr, &review, &first)
+        .await
+        .unwrap();
+    assert!(
+        outcome.failed.is_empty(),
+        "no comment failed: {:?}",
+        outcome.failed
+    );
+    assert!(outcome.summary_error.is_some());
+    assert!(first.failed_ids().is_empty(), "the summary is no comment");
+    assert_eq!(first.summary_forge_id(), None);
+    assert!(!outcome.verdict_applied);
+    assert_eq!(
+        rig.reviews_published().await,
+        0,
+        "an incomplete review is not published"
+    );
+
+    let mut retry = review.clone();
+    for comment in &mut retry.comments {
+        comment.forge_id = first.forge_id_of(&comment.local_id);
+    }
+    let second = Recorder::default();
+    let outcome = rig
+        .forge
+        .submit_review(&rig.cr, &retry, &second)
+        .await
+        .unwrap();
+    assert_eq!(outcome.summary_error, None);
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert!(second.summary_forge_id().is_some());
+    assert_eq!(rig.reviews_published().await, 1);
+    assert_eq!(rig.times_sent_as_json("Overall: good.").await, 2);
+    assert_eq!(
+        rig.times_sent_as_json("Thread comment A").await,
+        1,
+        "what landed the first time was not made again"
     );
 }
 

@@ -16,6 +16,7 @@ import {
   discussionOrder,
   draftIdsOf,
   excerpt,
+  groupByColumn,
   groupByPath,
   isFileGone,
   isOpen,
@@ -156,6 +157,35 @@ describe('groupByPath', () => {
     ]);
     expect([...grouped.keys()]).toEqual(['a.rs', 'b.rs']);
     expect(grouped.get('a.rs')?.map((d) => d.id)).toEqual(['early', 'same-line-later', 'late']);
+  });
+});
+
+describe('groupByColumn', () => {
+  const column = (path: string, over: Partial<Wire.FileChangeDto> = {}) => ({ path, oldPath: null, status: 'modified' as const, ...over });
+  const onSide = (id: string, path: string, side: 'base' | 'head', startLine: number) =>
+    discussionFixture({ id, anchor: anchorFixture({ path, side, startLine, lineCount: 1 }) });
+
+  it('holds a renamed file’s base lines under the name it had and its head lines under the name it has', () => {
+    const renamed = column('new.rs', { oldPath: 'old.rs', status: 'renamed' });
+    const grouped = groupByColumn(
+      [column('a.rs'), renamed],
+      [onSide('head', 'new.rs', 'head', 9), onSide('base', 'old.rs', 'base', 2), onSide('plain', 'a.rs', 'base', 1)],
+    );
+    expect(grouped.get('new.rs')?.map((d) => d.id)).toEqual(['base', 'head']);
+    expect(grouped.get('a.rs')?.map((d) => d.id)).toEqual(['plain']);
+    expect(grouped.has('old.rs')).toBe(false);
+  });
+
+  it('does not give a base discussion to a file the round added: it has no base lines', () => {
+    const grouped = groupByColumn(
+      [column('a.rs', { status: 'added' })],
+      [onSide('was-base', 'a.rs', 'base', 3), onSide('on-head', 'a.rs', 'head', 3)],
+    );
+    expect(grouped.get('a.rs')?.map((d) => d.id)).toEqual(['on-head']);
+  });
+
+  it('has no entry for a column without discussions', () => {
+    expect(groupByColumn([column('a.rs')], []).size).toBe(0);
   });
 });
 

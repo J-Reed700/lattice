@@ -44,3 +44,7 @@ ALTER TABLE git_review_comments ADD COLUMN forge_url TEXT;          -- the comme
 ALTER TABLE git_review_comments ADD COLUMN publish_state TEXT NOT NULL DEFAULT 'local'
     CHECK (publish_state IN ('local', 'pending', 'published', 'failed'));
 ALTER TABLE git_review_comments ADD COLUMN publish_error TEXT;
+-- The host's comment is in a discussion once. A sync that matched one wrongly
+-- fails here instead of showing it twice.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_git_review_comments_forge
+    ON git_review_comments(discussion_id, forge_comment_id) WHERE forge_comment_id IS NOT NULL;

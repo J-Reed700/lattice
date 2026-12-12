@@ -68,6 +68,7 @@ vi.mock('../DiffView', () => ({
       data-base={props.base ?? ''}
       data-head={props.head ?? ''}
       data-blocks={(props.blocks ?? []).map((block) => block.key).join(',')}
+      data-composer={String((props.blocks?.find((block) => block.key === 'composer')?.content as { key?: string } | undefined)?.key ?? '')}
       data-picked={props.selection === null ? 'no' : 'yes'}
       data-reveal={props.reveal ?? ''}
       data-editable={props.edit ? 'yes' : 'no'}
@@ -394,6 +395,21 @@ describe('what the reader chose in a FileColumn', () => {
     expect(screen.queryByRole('button', { name: 'Load anyway' })).toBeNull();
   });
 
+  it('is about one round’s text: a column that outlives a refresh starts the next round without it', async () => {
+    loaded({ head: side({ text: null, tooLarge: true, size: 3_000_000 }) });
+    const { user, rerender, props } = column();
+    await user.click(screen.getByRole('button', { name: 'Load anyway' }));
+    expect(state.calls.at(-1)).toMatchObject({ snapshotId: 's1', extended: true });
+
+    rerender(
+      <TooltipProvider>
+        <FileColumn {...props} snapshotId="s2" />
+      </TooltipProvider>,
+    );
+    expect(state.calls.at(-1)).toMatchObject({ snapshotId: 's2', extended: false });
+    expect(screen.getByRole('button', { name: 'Load anyway' })).toBeInTheDocument();
+  });
+
   it('includes showing the whole file and an LFS file’s pointer text', async () => {
     loaded({ base: side({ lfs: true }), head: side({ lfs: true }) });
     column({ choices: { extended: false, wholeFile: true, pointer: true, since: null } });
@@ -418,6 +434,15 @@ describe('a collapsed FileColumn', () => {
     expect(screen.getByRole('group', { name: 'src/a.rs, modified' })).toHaveStyle({ width: '36px' });
     await user.click(tab);
     expect(props.onToggleCollapse).toHaveBeenCalledTimes(1);
+  });
+
+  it('is marked when it is the current column, and tells the strip when focus reaches it', async () => {
+    const { props, user } = column({ collapsed: true, width: 36, focused: true });
+    const group = screen.getByRole('group', { name: 'src/a.rs, modified' });
+    expect(group).toHaveAttribute('data-path', 'src/a.rs');
+    expect(group).toHaveAttribute('data-focused', 'true');
+    await user.tab();
+    expect(props.onFocus).toHaveBeenCalled();
   });
 });
 
@@ -479,6 +504,18 @@ describe('FileColumn’s discussions', () => {
     useDiscussionViewStore.setState({ composer: { path: 'src/a.rs', side: 'head', startLine: 3, lineCount: 1 } });
     column({ discussions: [discussionFixture({ id: 'd1' })] });
     expect(blocks()).toBe('d1,composer');
+  });
+
+  it('gives the composer of other lines a new start, so what was begun for the last ones is not carried to them', () => {
+    const lines = (startLine: number) => ({ path: 'src/a.rs', side: 'head' as const, startLine, lineCount: 1 });
+    useDiscussionViewStore.setState({ composer: lines(3) });
+    column();
+    const first = screen.getByTestId('diff').getAttribute('data-composer');
+    expect(first).not.toBe('');
+    act(() => useDiscussionViewStore.setState({ composer: lines(9) }));
+    const second = screen.getByTestId('diff').getAttribute('data-composer');
+    expect(second).not.toBe('');
+    expect(second).not.toBe(first);
   });
 
   it('counts the open discussions in the header', () => {
@@ -737,6 +774,12 @@ describe('FileColumn’s bar on picked lines', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel question' }));
     expect(useDiscussionViewStore.getState().asking).toBeNull();
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('is not the question box once other lines are picked, which it would float against but ask nothing about', () => {
+    useDiscussionViewStore.setState({ asking: picked });
+    column({ selection: { ...picked, startLine: 5 }, onAction: vi.fn() });
+    expect(screen.queryByRole('dialog', { name: 'Ask a tangent' })).toBeNull();
   });
 
   it('asks no question where there is no folder to ask in', () => {

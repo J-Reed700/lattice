@@ -2,13 +2,7 @@ import { createContext, useContext, useMemo, type ReactNode } from 'react';
 
 import type * as Wire from '@/lib/bindings';
 
-import {
-  useChangeRequest,
-  useForgeEvents,
-  useForgeHosts,
-  useForgeSync,
-  type ForgeSync,
-} from '../../api/forge';
+import { useChangeRequest, useForgeHosts, useForgeSync, type ForgeSync } from '../../api/forge';
 import { forgeLabels, type ForgeLabels } from '../../model/forgeLabels';
 
 /**
@@ -46,9 +40,9 @@ export function useForgeWords(): ForgeLabels {
 
 /**
  * Wraps a review's page. For a review linked to a change request it reads the
- * change request, keeps it in step with its host and listens for what the
- * backend imports on its own; for any other review it provides nothing, and
- * asks for nothing.
+ * change request and keeps it in step with its host (what the backend imports
+ * on its own arrives with the page's other events, `useReviewEvents`); for any
+ * other review it provides nothing, and asks for nothing.
  */
 export function ForgeReviewProvider({ review, children }: { review: Wire.GitReviewDto | undefined; children: ReactNode }) {
   // A review that carries no change request is a review of local changes, and so is one that has not loaded yet.
@@ -58,7 +52,6 @@ export function ForgeReviewProvider({ review, children }: { review: Wire.GitRevi
   const hosts = useForgeHosts(linked);
   const changeRequest = useChangeRequest(reviewId, linked);
   const sync = useForgeSync(reviewId, linked);
-  useForgeEvents(reviewId, linked);
 
   const kind = summary ? hosts.data?.find((host) => host.host === summary.ref.host)?.kind : undefined;
   const source = review?.source ?? 'local';

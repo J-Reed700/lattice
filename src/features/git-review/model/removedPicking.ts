@@ -11,6 +11,8 @@ import { ViewPlugin, type EditorView, type ViewUpdate } from '@codemirror/view';
 
 import type { LineRange } from '@/lib/code/lineSelection';
 
+import { headPositionOf } from './anchors';
+
 /** The class a picked line or row carries. */
 export const SELECTED = 'cm-review-selected';
 
@@ -112,4 +114,17 @@ export function removedPicking(pick: (range: LineRange | null) => void): Extensi
     },
   );
   return [removedLines, plugin];
+}
+
+/**
+ * The line of a unified view's editor that a line of the old text is shown at. The editor holds the new text alone,
+ * with the old text's lines as removed lines above the new ones they were changed into, so the old line is found by
+ * where it sits among them.
+ */
+export function lineOfOld(view: EditorView, line: number): number {
+  const original = getOriginalDoc(view.state);
+  const chunks = getChunks(view.state)?.chunks ?? [];
+  const posA = original.line(Math.min(Math.max(line, 1), original.lines)).from;
+  const posB = Math.min(headPositionOf(chunks, posA), view.state.doc.length);
+  return view.state.doc.lineAt(posB).number;
 }

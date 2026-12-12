@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type * as Wire from '@/lib/bindings';
 import { ErrorCode } from '@/types/api/errorCodes';
 
-import { userFixture } from '../../components/forge/__tests__/forgeFixtures';
+import { hostFixture, userFixture } from '../../components/forge/__tests__/forgeFixtures';
 import {
   classifyOpenFailure,
   countApprovals,
@@ -16,11 +16,13 @@ import {
   initialsOf,
   isLive,
   linkIn,
+  noHostConnected,
   normalizeHost,
   oldestFirst,
   parseAliases,
   parseOpenInput,
   verdictTone,
+  webAddress,
 } from '../forge';
 import { forgeLabels } from '../forgeLabels';
 
@@ -194,5 +196,28 @@ describe('hosts as people write them', () => {
   it('reads the names a host is also known by, once each', () => {
     expect(parseAliases('git-work, git.internal\ngit-work')).toEqual(['git-work', 'git.internal']);
     expect(parseAliases('  ')).toEqual([]);
+  });
+});
+
+describe('which hosts are connected', () => {
+  it('is nothing until a host holds a token, though the backend always lists github.com and gitlab.com', () => {
+    const idle = (host: string) => hostFixture({ host, hasToken: false, username: null });
+    expect(noHostConnected([idle('github.com'), idle('gitlab.com')])).toBe(true);
+    expect(noHostConnected([idle('github.com'), hostFixture({ host: 'gitlab.com' })])).toBe(false);
+    expect(noHostConnected([])).toBe(true);
+  });
+
+  it('is not known while the hosts are still being read', () => {
+    expect(noHostConnected(undefined)).toBe(false);
+  });
+});
+
+describe('an address the host sent', () => {
+  it('is linked only when it is http or https', () => {
+    expect(webAddress('https://git.example.com/team/app/-/merge_requests/12#note_1')).toBe('https://git.example.com/team/app/-/merge_requests/12#note_1');
+    expect(webAddress('http://git.internal/a')).toBe('http://git.internal/a');
+    for (const bad of ['javascript:alert(1)', 'file:///etc/passwd', 'data:text/html,x', 'lattice://open', '/relative', 'not an address', '', null, undefined]) {
+      expect(webAddress(bad)).toBeNull();
+    }
   });
 });

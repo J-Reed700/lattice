@@ -96,8 +96,14 @@ fn read_object(
 ) -> Result<FileText> {
     // The empty file is the one blob whose content is known without the
     // store: nothing may have written it, and an empty file on disk has this id.
+    // A `-diff` attribute still makes it binary, as it does for any path.
     if id.is_empty_blob() {
-        return Ok(describe(Vec::new(), blob_id(&id)?));
+        let version = blob_id(&id)?;
+        return Ok(if marked_binary {
+            binary(0, version)
+        } else {
+            describe(Vec::new(), version)
+        });
     }
     let header = handle.find_header(id).map_err(|err| {
         if handle.has_object(id) {
@@ -135,7 +141,7 @@ fn read_worktree(
     limits: &ReadLimits,
 ) -> Result<FileText> {
     let files = Files::new(&repo.root, handle)?;
-    match files.probe(path.as_str(), None) {
+    match files.probe(path, None) {
         Probe::Absent => Err(no_file(path.as_str())),
         Probe::Outside => Err(outside_folder(path.as_str())),
         // A symlink as git has it: its target path, as text. The link is
@@ -143,6 +149,11 @@ fn read_worktree(
         Probe::Present(present) if present.symlink => {
             let text = link_text(&present.read_from)?;
             let id = blob_id(&hash_bytes(handle, &text)?)?;
+            // A `-diff` attribute reads a link as it reads a file, and the
+            // staged link was read that way (`read_object`).
+            if marked_binary(handle, path) {
+                return Ok(binary(u64::try_from(text.len()).unwrap_or(u64::MAX), id));
+            }
             Ok(describe(text, id))
         }
         Probe::Present(present) => read_file(
@@ -197,7 +208,10 @@ fn read_file(
         .map_err(|err| read_failed("a file", err))?;
     let read = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     if read > limits.max_bytes {
-        return Ok(too_large(read, blob_id(&files.id_of(handle, present)?)?));
+        // Only one byte past the limit was read; the file's size now is what
+        // the column says it is.
+        let grown = file.metadata().map_or(read, |found| found.len().max(read));
+        return Ok(too_large(grown, blob_id(&files.id_of(handle, present)?)?));
     }
     let id = worktree_id(handle, present, &bytes)?;
     Ok(describe(bytes, id))

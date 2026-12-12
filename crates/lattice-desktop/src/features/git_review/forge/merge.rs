@@ -59,7 +59,7 @@ pub fn merge(
     let mut writes = ThreadWrites::default();
     let mut matched: HashSet<&DiscussionId> = HashSet::new();
     for item in imported {
-        match existing_for(stored, &item.thread, me) {
+        match existing_for(stored, item, me, &matched) {
             Some(before) => {
                 if !matched.insert(&before.id) {
                     continue;
@@ -89,14 +89,21 @@ pub fn merge(
     writes
 }
 
-/// The stored discussion `thread` is: the one that has its id, or else a
-/// discussion started here, published as a new thread, that has one of the
+/// The stored discussion `item`'s thread is: the one that has its id, or else
+/// a discussion started here, published as a new thread, that has one of the
 /// comments the thread holds (the host did not say which thread it made).
+///
+/// The second kind of match is a guess, so it is held to what rules a wrong
+/// one out: the discussion is on the file the thread is on, and no other
+/// thread has taken it already. Two threads that each hold the person's "Done"
+/// are two threads, and each is the discussion that is on its own file.
 fn existing_for<'a>(
     stored: &'a [Discussion],
-    thread: &ForgeThread,
+    item: &Imported,
     me: Option<&str>,
+    matched: &HashSet<&DiscussionId>,
 ) -> Option<&'a Discussion> {
+    let thread = &item.thread;
     stored
         .iter()
         .find(|found| found.forge_thread_id.as_deref() == Some(thread.id.as_str()))
@@ -104,6 +111,8 @@ fn existing_for<'a>(
             stored.iter().find(|found| {
                 found.origin == Origin::Local
                     && found.forge_thread_id.is_none()
+                    && !matched.contains(&found.id)
+                    && is_on_the_file_of(found, item)
                     && found.comments.iter().any(|comment| {
                         comment
                             .forge_comment_id
@@ -116,6 +125,16 @@ fn existing_for<'a>(
                     })
             })
         })
+}
+
+/// Whether `found` is on a file the thread of `item` could be on: the one the
+/// host names (as it is now, or as it was) or the one the round put it on.
+fn is_on_the_file_of(found: &Discussion, item: &Imported) -> bool {
+    let path = &found.anchor.path;
+    let position = &item.thread.position;
+    path == &item.placed.anchor.path
+        || path == &position.path
+        || position.old_path.as_ref() == Some(path)
 }
 
 /// Whether the host's `theirs` is the person's own published `comment`, read
@@ -186,7 +205,7 @@ fn updated(
     }
     after.state = state_of(thread);
 
-    let on_the_host: HashSet<&str> = thread
+    let host_ids: HashSet<&str> = thread
         .comments
         .iter()
         .map(|theirs| theirs.id.as_str())
@@ -196,7 +215,7 @@ fn updated(
             || comment
                 .forge_comment_id
                 .as_deref()
-                .is_some_and(|id| on_the_host.contains(id))
+                .is_some_and(|id| host_ids.contains(id))
     });
     for theirs in &thread.comments {
         let held = after
@@ -207,21 +226,19 @@ fn updated(
             Some(comment) if comment.author == Author::Forge => as_the_host_has_it(comment, theirs),
             // The person's own comment, which the host now has: it stays as
             // they wrote it, theirs.
-            Some(_) => {}
+            Some(comment) => on_the_host(comment, theirs),
             None => {
                 let ours = after.comments.iter_mut().find(|comment| {
                     is_ours(comment, theirs, me)
                         && comment
                             .forge_comment_id
                             .as_deref()
-                            .is_none_or(|id| !on_the_host.contains(id))
+                            .is_none_or(|id| !host_ids.contains(id))
                 });
                 match ours {
                     Some(comment) => {
                         comment.forge_comment_id = Some(theirs.id.clone());
-                        if theirs.url.is_some() {
-                            comment.forge_url = theirs.url.clone();
-                        }
+                        on_the_host(comment, theirs);
                     }
                     None => {
                         if let Some(comment) = imported_comment(theirs, &mut *ids) {
@@ -315,6 +332,23 @@ fn imported_comment(theirs: &ForgeComment, ids: &mut dyn FnMut() -> String) -> O
         edited_at(theirs),
     );
     Some(comment.with_forge_origin(author_of(theirs)?, theirs.url.clone()))
+}
+
+/// A comment of the person's own that the host holds as a comment now: it is
+/// published, whatever it was before (a review whose answer was lost leaves
+/// its comments pending, though the host has them), and it is where the host
+/// says it is.
+fn on_the_host(comment: &mut Comment, theirs: &ForgeComment) {
+    if theirs.url.is_some() {
+        comment.forge_url = theirs.url.clone();
+    }
+    if matches!(
+        comment.publish,
+        PublishState::Pending | PublishState::Failed
+    ) {
+        comment.publish = PublishState::Published;
+        comment.publish_error = None;
+    }
 }
 
 /// What the host says now about a comment it already had.
@@ -639,7 +673,126 @@ mod tests {
             ],
         );
         let writes = run(&[stored], &[imported(now, 2)], false);
-        assert!(writes.is_empty(), "nothing is new: {writes:?}");
+        let after = &writes.updates[0].after;
+        assert_eq!(after.comments.len(), 2, "not copied back: {writes:?}");
+        let mine = after.comment(&CommentId::parse("mine").unwrap()).unwrap();
+        assert_eq!(mine.author, Author::User);
+        assert_eq!(
+            mine.forge_url.as_deref(),
+            Some("https://host.example/c/c2"),
+            "it links to where the host has it"
+        );
+
+        // With the link already kept, there is nothing to write.
+        let mut linked = stored_thread(&held, 2);
+        let mut own = local_reply("mine", Some("c2"), 20);
+        own.forge_url = Some("https://host.example/c/c2".to_owned());
+        linked.comments.push(own);
+        let now = thread(
+            "T1",
+            vec![
+                theirs("c1", "bob", "Hi", 10),
+                theirs("c2", "me", "Good point", 20),
+            ],
+        );
+        assert!(run(&[linked], &[imported(now, 2)], false).is_empty());
+    }
+
+    #[test]
+    fn a_comment_of_the_persons_that_the_host_holds_is_published_whatever_it_was_before() {
+        // A review whose answer was lost leaves its comments pending, though
+        // the host has them.
+        let held = thread("T1", vec![theirs("c1", "bob", "Hi", 10)]);
+        let mut stored = stored_thread(&held, 2);
+        let mut waiting = local_reply("mine", Some("c2"), 20);
+        waiting.publish = PublishState::Pending;
+        stored.comments.push(waiting);
+        let now = thread(
+            "T1",
+            vec![
+                theirs("c1", "bob", "Hi", 10),
+                theirs("c2", "me", "Good point", 20),
+            ],
+        );
+        let writes = run(&[stored], &[imported(now, 2)], false);
+        let after = &writes.updates[0].after;
+        let mine = after.comment(&CommentId::parse("mine").unwrap()).unwrap();
+        assert_eq!(mine.publish, PublishState::Published);
+        assert_eq!(after.validate(), Ok(()));
+    }
+
+    /// A place on `path` for the discussion and thread that are there.
+    fn on_file(path: &str, mut thread: ForgeThread, line: u32) -> Imported {
+        thread.position = DiffPosition::file(RepoPath::parse(path).unwrap(), None);
+        let mut made = imported(thread, line);
+        made.placed.anchor = capture(
+            SnapshotId::parse("s1").unwrap(),
+            Side::Head,
+            RepoPath::parse(path).unwrap(),
+            LineSpan::new(line, 1).unwrap(),
+            None,
+            "one\ntwo\nthree\nfour\n",
+        )
+        .unwrap();
+        made
+    }
+
+    fn started_on(path: &str, id: &str, comment: Comment) -> Discussion {
+        let mut anchor = placed(2).anchor;
+        anchor.path = RepoPath::parse(path).unwrap();
+        Discussion::start(
+            DiscussionId::parse(id).unwrap(),
+            review(),
+            anchor,
+            comment,
+            10,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn two_threads_that_hold_the_same_words_of_the_persons_are_each_their_own_discussions() {
+        // GitLab reads a published comment back under another id, so it is
+        // found by who wrote it and what it says; "Good point" on two files is
+        // two comments.
+        let a = started_on("src/a.rs", "d-a", local_reply("on-a", Some("draft-1"), 10));
+        let b = started_on("src/b.rs", "d-b", local_reply("on-b", Some("draft-2"), 10));
+        let thread_a = on_file(
+            "src/a.rs",
+            thread("T1", vec![theirs("n1", "me", "Good point", 10)]),
+            2,
+        );
+        let thread_b = on_file(
+            "src/b.rs",
+            thread("T2", vec![theirs("n2", "me", "Good point", 10)]),
+            2,
+        );
+        let writes = run(&[a, b], &[thread_a, thread_b], false);
+        assert!(writes.inserts.is_empty(), "both are paired: {writes:?}");
+        let paired: Vec<(&str, Option<&str>)> = writes
+            .updates
+            .iter()
+            .map(|update| {
+                (
+                    update.after.id.as_str(),
+                    update.after.forge_thread_id.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(paired, vec![("d-a", Some("T1")), ("d-b", Some("T2"))]);
+    }
+
+    #[test]
+    fn a_thread_on_another_file_is_not_the_discussion_that_says_the_same_thing() {
+        let a = started_on("src/a.rs", "d-a", local_reply("on-a", Some("draft-1"), 10));
+        let thread_b = on_file(
+            "src/b.rs",
+            thread("T2", vec![theirs("n2", "me", "Good point", 10)]),
+            2,
+        );
+        let writes = run(&[a], &[thread_b], false);
+        assert_eq!(writes.inserts.len(), 1, "a new thread, not a's");
+        assert!(writes.updates.is_empty());
     }
 
     #[test]

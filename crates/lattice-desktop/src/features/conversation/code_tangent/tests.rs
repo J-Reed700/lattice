@@ -38,6 +38,8 @@ fn a_path_outside_the_folder_is_refused() {
         "../secret",
         "src/../../secret",
         "a\0b",
+        "C:foo",
+        "src//app.rs",
     ] {
         assert_eq!(
             refused(|p| p.path = path.into()),
@@ -50,6 +52,17 @@ fn a_path_outside_the_folder_is_refused() {
         ..parts()
     })
     .unwrap();
+}
+
+#[test]
+fn a_path_that_could_end_the_quotation_early_is_refused() {
+    for path in ["src/a`b.rs", "src/a\nb.rs", "src/a\rb.rs", "src/a\tb.rs"] {
+        assert_eq!(
+            refused(|p| p.path = path.into()),
+            CodeAnchorError::UnquotablePath,
+            "{path:?}"
+        );
+    }
 }
 
 #[test]
@@ -81,13 +94,16 @@ fn the_last_line_of_the_last_possible_range_does_not_overflow() {
 }
 
 #[test]
-fn a_revision_is_a_commit_name_or_nothing() {
+fn a_revision_is_a_full_commit_id_or_nothing() {
     let named = CodeAnchor::new(CodeAnchorParts {
-        revision: Some("  3FA9C1D0e7  ".into()),
+        revision: Some("  3FA9C1D0E7B2A8C4D5E6F7A8B9C0D1E2F3A4B5C6  ".into()),
         ..parts()
     })
     .unwrap();
-    assert_eq!(named.revision(), Some("3fa9c1d0e7"));
+    assert_eq!(
+        named.revision(),
+        Some("3fa9c1d0e7b2a8c4d5e6f7a8b9c0d1e2f3a4b5c6")
+    );
     let working_tree = CodeAnchor::new(CodeAnchorParts {
         revision: Some("  ".into()),
         ..parts()
@@ -95,7 +111,7 @@ fn a_revision_is_a_commit_name_or_nothing() {
     .unwrap();
     assert_eq!(working_tree.revision(), None);
     let too_long = "a".repeat(65);
-    for name in ["main", "abc12", "g3fa9c1d", too_long.as_str()] {
+    for name in ["main", "abc12", "3fa9c1d0e7", "g3fa9c1d", too_long.as_str()] {
         assert_eq!(
             refused(|p| p.revision = Some(name.into())),
             CodeAnchorError::BadRevision,

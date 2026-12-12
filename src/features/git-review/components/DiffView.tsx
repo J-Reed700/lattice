@@ -42,7 +42,7 @@ import {
 import { makeOverride, withFinalNewline } from '../model/changesToCm';
 import { headEditing, type DiffEdit, type HeadEditing } from '../model/headEditing';
 import { blockPosition, BlockHost, inlineBlocks, setInlineBlocks, unfoldAround } from '../model/inlineBlocks';
-import { removedLines, removedPicking, SELECTED, setRemovedLines } from '../model/removedPicking';
+import { lineOfOld, removedLines, removedPicking, SELECTED, setRemovedLines } from '../model/removedPicking';
 import { placeFloating, type FloatingPlace } from '../model/selectionActions';
 import { sameGeometry, selectionGeometry, type SelectionGeometry } from '../model/selectionSpan';
 import { useReviewViewStore, type DiffMode, type LineSelection } from '../stores/reviewViewStore';
@@ -158,13 +158,21 @@ interface Built {
   expanded: Array<Set<number>>;
   /** The version an added or deleted file shows; `null` when both are shown. */
   sided: Side | null;
-  /** Every run of unchanged lines is open, so there is none to open for a block. */
+  /** Every run of unchanged lines is open, so there is none to open for a block. Changed in place by `setWholeFile`. */
   wholeFile: boolean;
+  /**
+   * Opens every run of unchanged lines, or folds them again, without building the editors again: what is drawn
+   * into them (a comment being written, a tangent's conversation) and where the reader is must survive it.
+   * An added or deleted file has no runs to fold.
+   */
+  setWholeFile: (whole: boolean) => void;
   host: BlockHost;
   /** What each editor was last given, so a block whose content alone changed does not touch the editor. */
   signatures: Map<EditorView, string>;
   /** The last place the primary editor was scrolled to, kept because its element may be gone by teardown. */
   scrollTop: () => number;
+  /** Scrolls the primary editor, and counts it as the last place at once: its scroll event comes a frame later. */
+  scrollTo: (px: number) => void;
   /** The head's editor, when the reader may type in it: the lens between the round's lines and the editor's. */
   editing: HeadEditing | null;
   destroy: () => void;
@@ -252,14 +260,26 @@ function build(input: BuildInput): Built {
     ];
   };
 
-  const finish = (editors: Built['editors'], primary: EditorView, unified: boolean, stop: () => void): Built => {
+  const finish = (
+    editors: Built['editors'],
+    primary: EditorView,
+    unified: boolean,
+    stop: () => void,
+    fold: (whole: boolean) => void = () => undefined,
+  ): Built => {
     let top = 0;
-    const track = () => {
-      top = primary.scrollDOM.scrollTop;
-    };
-    primary.scrollDOM.addEventListener('scroll', track, { passive: true });
+    const tracking = new AbortController();
+    primary.scrollDOM.addEventListener(
+      'scroll',
+      () => {
+        top = primary.scrollDOM.scrollTop;
+      },
+      { passive: true, signal: tracking.signal },
+    );
     const scrolled = () => input.moved(true);
-    for (const { view } of editors) view.scrollDOM.addEventListener('scroll', scrolled, { passive: true });
+    for (const { view } of editors) {
+      view.scrollDOM.addEventListener('scroll', scrolled, { passive: true, signal: tracking.signal });
+    }
     for (const { view } of editors) fillLanguageSlot(view, codeLanguage, input.wanted);
     return {
       editors,
@@ -268,12 +288,23 @@ function build(input: BuildInput): Built {
       expanded,
       sided: base !== null && head !== null ? null : head === null ? 'base' : 'head',
       wholeFile,
+      setWholeFile(whole) {
+        if (this.wholeFile === whole) return;
+        this.wholeFile = whole;
+        fold(whole);
+        // The runs the reader had opened were of the folds that are gone; folded again, every run is folded.
+        for (const opened of expanded) opened.clear();
+      },
       host: input.blockHost,
       signatures: new Map(),
       scrollTop: () => top,
+      scrollTo: (px) => {
+        top = px;
+        primary.scrollDOM.scrollTop = px;
+      },
       editing,
       destroy: () => {
-        for (const { view } of editors) view.scrollDOM.removeEventListener('scroll', scrolled);
+        tracking.abort();
         stop();
         input.blockHost.destroy();
       },
@@ -302,29 +333,36 @@ function build(input: BuildInput): Built {
         level();
         merge.destroy();
       },
+      (whole) => merge.reconfigure({ collapseUnchanged: whole ? undefined : COLLAPSE }),
     );
   }
 
   if (base !== null && head !== null) {
+    const original = Text.of(base.split('\n'));
+    const diffConfig = { override: makeOverride(diff, base, head, editing !== null) };
+    // The merge view's own extensions are one compartment: the package folds the runs where it is made, so opening them
+    // again, or folding them, is made by giving the compartment a merge view of the other kind. The fields it keeps
+    // (the chunks, the original text) are made afresh from the same text, so what is shown is the same.
+    const merging = new Compartment();
+    const merged = (whole: boolean): Extension =>
+      unifiedMergeView({
+        original,
+        highlightChanges: true,
+        gutter: true,
+        mergeControls: false,
+        ...(whole ? {} : { collapseUnchanged: COLLAPSE }),
+        diffConfig,
+      });
     const view = new EditorView({
       parent: host,
       state: EditorState.create({
         doc: editing?.doc ?? head,
-        extensions: [
-          extensions('head', `Contents of ${path}`),
-          removedPicking(input.pickRemoved),
-          unifiedMergeView({
-            original: Text.of(base.split('\n')),
-            highlightChanges: true,
-            gutter: true,
-            mergeControls: false,
-            ...(wholeFile ? {} : { collapseUnchanged: COLLAPSE }),
-            diffConfig: { override: makeOverride(diff, base, head, editing !== null) },
-          }),
-        ],
+        extensions: [extensions('head', `Contents of ${path}`), removedPicking(input.pickRemoved), merging.of(merged(wholeFile))],
       }),
     });
-    return finish([{ view, side: 'head' }], view, true, () => view.destroy());
+    return finish([{ view, side: 'head' }], view, true, () => view.destroy(), (whole) =>
+      view.dispatch({ effects: merging.reconfigure(merged(whole)) }),
+    );
   }
 
   // An added or deleted file: its one version, every line of it a change.
@@ -393,7 +431,14 @@ const signatureOf = (blocks: readonly PlacedBlock[]): string =>
  * Gives the editors the blocks that go in each (design §12.4), and opens the folded runs of unchanged lines
  * that hold any of their lines. An editor whose blocks are the same as last time is left alone.
  */
-function applyBlocks(built: Built, blocks: readonly InlineBlock[], diff: Wire.TextDiffDto, mode: DiffMode): void {
+function applyBlocks(
+  built: Built,
+  blocks: readonly InlineBlock[],
+  diff: Wire.TextDiffDto,
+  mode: DiffMode,
+  /** The runs were folded again: the blocks are opened up, though the editors were given them before. */
+  refold = false,
+): void {
   const placed = placeBlocks(blocks, { diff, mode, sided: built.sided });
   // The blocks are placed by the round's lines, which the head's editor numbers otherwise once it has been typed in.
   const held = (view: EditorView, side: Side): PlacedBlock[] =>
@@ -406,7 +451,7 @@ function applyBlocks(built: Built, blocks: readonly InlineBlock[], diff: Wire.Te
     view.dispatch({ effects: setInlineBlocks.of(held(view, side)) });
     changed = true;
   }
-  if (!changed || built.wholeFile) return;
+  if ((!changed && !refold) || built.wholeFile) return;
   unfoldAround(
     built.editors.map(({ view, side }) => ({
       view,
@@ -417,6 +462,18 @@ function applyBlocks(built: Built, blocks: readonly InlineBlock[], diff: Wire.Te
     COLLAPSE.margin,
     COLLAPSE.minSize,
   );
+}
+
+/**
+ * The editor that shows a line of one version, and the line in it as that editor numbers it. A split view has an
+ * editor for each version; a unified one has the head's alone, which shows the old text's lines among its own. The
+ * line is the round's: the head's editor numbers its lines otherwise once the reader has typed in it.
+ */
+function locateLine(built: Built, side: Side, line: number): { view: EditorView; line: number } | null {
+  const own = built.editors.find((candidate) => candidate.side === side);
+  if (own) return { view: own.view, line: side === 'head' && built.editing ? built.editing.lens.toEditor(own.view.state, line) : line };
+  if (!built.unified || side !== 'base') return null;
+  return { view: built.primary, line: lineOfOld(built.primary, line) };
 }
 
 /** Scrolls the editor that has the block to it; `false` while no editor has. */
@@ -494,9 +551,9 @@ export function DiffView({
     [base, head],
   );
   // What the editors' handlers and teardown read, kept current without rebuilding them.
-  const latest = useRef({ onSelect, counts, selection, wrap, memoryKey, memory, onMemory, blocks, onToggleBlock, onAdd, onRevealed, edit });
+  const latest = useRef({ onSelect, counts, selection, wrap, wholeFile, memoryKey, memory, onMemory, blocks, onToggleBlock, onAdd, onRevealed, edit });
   useLayoutEffect(() => {
-    latest.current = { onSelect, counts, selection, wrap, memoryKey, memory, onMemory, blocks, onToggleBlock, onAdd, onRevealed, edit };
+    latest.current = { onSelect, counts, selection, wrap, wholeFile, memoryKey, memory, onMemory, blocks, onToggleBlock, onAdd, onRevealed, edit };
   });
   // Typing in the head is a build of the editors, not a change inside them; `revision` asks for another build from the owner's text.
   const editable = edit !== null;
@@ -570,7 +627,7 @@ export function DiffView({
       base: shown.base,
       head: shown.head,
       diff,
-      wholeFile,
+      wholeFile: latest.current.wholeFile,
       pick: (side, picked) => {
         if (!picked) {
           choose(null);
@@ -603,7 +660,7 @@ export function DiffView({
         const opened = kept.expanded[index] ?? [];
         if (opened.length > 0) view.dispatch({ effects: opened.map((position) => uncollapseUnchanged.of(position)) });
       });
-      built.primary.scrollDOM.scrollTop = kept.scrollTop;
+      built.scrollTo(kept.scrollTop);
     }
     paintSelection(built, path, latest.current.selection);
     applyBlocks(built, latest.current.blocks, diff, mode);
@@ -619,9 +676,20 @@ export function DiffView({
       setContainers(NO_CONTAINERS);
       setPreview(null);
     };
-  }, [path, language, mode, shown.base, shown.head, diff, wholeFile, editable, revision, measureSpan, moved]);
+  }, [path, language, mode, shown.base, shown.head, diff, editable, revision, measureSpan, moved]);
 
-  useEffect(() => {
+  // Opening the unchanged lines, or folding them, keeps the editors: what is drawn in them and where the reader is stay.
+  useLayoutEffect(() => {
+    const built = builtRef.current;
+    if (!built || built.wholeFile === wholeFile) return;
+    built.setWholeFile(wholeFile);
+    if (!wholeFile) applyBlocks(built, latest.current.blocks, diff, mode, true);
+    measureSpan();
+  }, [diff, measureSpan, mode, wholeFile]);
+
+  // Before the frame is drawn, as the editors' own build is: a block the render adds or moves is placed in the
+  // frame its content is drawn in, not the one after.
+  useLayoutEffect(() => {
     if (builtRef.current) applyBlocks(builtRef.current, blocks, diff, mode);
   }, [blocks, diff, mode]);
 
@@ -668,13 +736,13 @@ export function DiffView({
     },
     revealLines: (side, startLine) => {
       const built = builtRef.current;
-      const editor = built?.editors.find((candidate) => candidate.side === side);
-      if (!built || !editor) return;
-      const { view } = editor;
-      const line = side === 'head' && built.editing ? built.editing.lens.toEditor(view.state, startLine) : startLine;
+      if (!built) return;
+      const found = locateLine(built, side, startLine);
+      if (!found) return;
+      const { view, line } = found;
       if (!built.wholeFile) {
         // The panes of a split view fold the same runs, so every editor is given: the one with the line, and the others with none.
-        const given = built.editors.map((other) => ({ view: other.view, lines: other === editor ? [line] : [] }));
+        const given = built.editors.map((other) => ({ view: other.view, lines: other.view === view ? [line] : [] }));
         unfoldAround(given, COLLAPSE.margin, COLLAPSE.minSize);
       }
       const at = view.state.doc.line(Math.min(Math.max(line, 1), view.state.doc.lines)).from;

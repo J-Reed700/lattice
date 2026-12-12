@@ -9,7 +9,7 @@ use lattice_core::application::ports::forge::ForgeUser;
 use lattice_core::domain::git_review::forge::ChangeRequestState;
 use serde::{Deserialize, Deserializer};
 
-use crate::common::ghost;
+use crate::common::{ghost, web_address_field};
 
 /// For a field GitLab may send as `null` where this adapter wants an empty
 /// list, an empty string or `false`. `#[serde(default)]` alone covers only a
@@ -31,7 +31,7 @@ pub(super) struct User {
     pub name: Option<String>,
     #[serde(default)]
     pub avatar_url: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "web_address_field")]
     pub web_url: Option<String>,
 }
 
@@ -76,7 +76,7 @@ pub(super) struct Pipeline {
     pub id: u64,
     #[serde(default, deserialize_with = "or_default")]
     pub status: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "web_address_field")]
     pub web_url: Option<String>,
 }
 
@@ -114,7 +114,7 @@ pub(super) struct MergeRequest {
     pub source_branch: String,
     #[serde(default, deserialize_with = "or_default")]
     pub target_branch: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "web_address_field")]
     pub web_url: Option<String>,
     #[serde(default, deserialize_with = "or_default")]
     pub labels: Vec<String>,
@@ -309,6 +309,9 @@ pub(super) struct RangeEnd {
 #[derive(Debug, Deserialize)]
 pub(super) struct DraftNote {
     pub id: u64,
+    /// What the draft says, where Lattice's hidden marks are looked for.
+    #[serde(default, deserialize_with = "or_default")]
+    pub note: String,
 }
 
 #[cfg(test)]

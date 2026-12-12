@@ -18,11 +18,6 @@ pub fn no_hosts_in_this_build() -> AppError {
     AppError::InvalidState("Code hosts aren't available here.".to_owned())
 }
 
-/// The review has no folder on disk to read.
-pub fn no_folder() -> AppError {
-    AppError::InvalidState("This review has no folder on disk to read.".to_owned())
-}
-
 /// The review is not of a pull or merge request.
 pub fn not_linked() -> AppError {
     AppError::InvalidState("This review isn't of a pull or merge request.".to_owned())
@@ -37,6 +32,13 @@ pub fn no_change_request_in(address: &str) -> AppError {
 }
 
 /// What the person must do after the host's head moved before a write.
+///
+/// Its own kind of error, not a `Conflict`: the host answers other writes with
+/// conflicts too (a review of someone else's drafts, a 409), and the page
+/// offers "Refresh" only for this one.
 pub fn head_moved() -> AppError {
-    AppError::Conflict("New commits since this round. Refresh, then submit.".to_owned())
+    AppError::ConcurrentModification {
+        resource: "the change request".to_owned(),
+        details: "New commits since this round. Refresh, then submit.".to_owned(),
+    }
 }

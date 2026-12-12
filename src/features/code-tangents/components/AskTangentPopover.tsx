@@ -6,30 +6,42 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 
 import { useAskCodeTangent } from '../api/queries';
-import { describeAnchor, type CodeAnchor, type CodeTangent } from '../model/anchor';
+import { anchorProblem, describeAnchor, type CodeAnchor, type CodeTangent } from '../model/anchor';
 
 /**
  * The question box that opens right after "Ask" on a fresh selection, before a
  * tangent exists. Enter asks and creates the tangent; Escape puts the box away.
  * A failure stays in the box, with the question, so nothing typed is lost.
+ * Lines a tangent cannot hold are said so before anything is asked. The owner
+ * may keep the question (`draft`, `onDraftChange`) so it outlives the box: a
+ * column scrolling out of the strip takes its box with it.
  */
-export function AskTangentPopover({ anchor, onAsked, onCancel }: {
+export function AskTangentPopover({ anchor, onAsked, onCancel, draft, onDraftChange }: {
   anchor: CodeAnchor;
   onAsked: (tangent: CodeTangent) => void;
   onCancel: () => void;
+  draft?: string;
+  onDraftChange?: (question: string) => void;
 }) {
   const { ask, asking } = useAskCodeTangent();
-  const [question, setQuestion] = useState('');
-  const [error, setError] = useState<string | undefined>();
-  const ready = question.trim().length > 0 && !asking;
+  const [typed, setTyped] = useState('');
+  const question = draft ?? typed;
+  const setQuestion = (text: string) => {
+    setTyped(text);
+    onDraftChange?.(text);
+  };
+  const [failure, setFailure] = useState<string | undefined>();
+  const problem = anchorProblem(anchor);
+  const error = problem ?? failure;
+  const ready = question.trim().length > 0 && !asking && problem === null;
 
   const submit = async () => {
     if (!ready) return;
-    setError(undefined);
+    setFailure(undefined);
     try {
       onAsked(await ask(anchor, question));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setFailure(cause instanceof Error ? cause.message : String(cause));
     }
   };
 

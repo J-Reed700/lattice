@@ -8,6 +8,7 @@ import {
   endLine,
   linesOf,
   locateAnchor,
+  MAX_ANCHOR_BYTES,
   MAX_ANCHOR_LINES,
   toCodeTangent,
   toWireAnchor,
@@ -61,6 +62,11 @@ describe('anchorProblem', () => {
   it('says why a range is too long or blank', () => {
     expect(anchorProblem({ ...anchor, lineCount: MAX_ANCHOR_LINES + 1 })).toBe('Select 500 lines or fewer for a tangent.');
     expect(anchorProblem({ ...anchor, excerpt: ' \n\t' })).toBe('The selected lines are blank.');
+    // The limit is the backend's, which counts bytes.
+    expect(anchorProblem({ ...anchor, excerpt: 'x'.repeat(MAX_ANCHOR_BYTES) })).toBeNull();
+    expect(anchorProblem({ ...anchor, excerpt: 'é'.repeat(MAX_ANCHOR_BYTES / 2 + 1) })).toBe(
+      'The selected lines are too long for a tangent. Select a smaller part of the file.',
+    );
   });
 });
 
