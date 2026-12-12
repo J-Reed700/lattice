@@ -4089,6 +4089,12 @@
           "markdownDescription": "Enables the explorer_resolve_root command without any pre-configured scope."
         },
         {
+          "description": "Enables the explorer_save_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "explorer:allow-explorer-save-file",
+          "markdownDescription": "Enables the explorer_save_file command without any pre-configured scope."
+        },
+        {
           "description": "Enables the explorer_search command without any pre-configured scope.",
           "type": "string",
           "const": "explorer:allow-explorer-search",
@@ -4189,6 +4195,12 @@
           "type": "string",
           "const": "explorer:deny-explorer-resolve-root",
           "markdownDescription": "Denies the explorer_resolve_root command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the explorer_save_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "explorer:deny-explorer-save-file",
+          "markdownDescription": "Denies the explorer_save_file command without any pre-configured scope."
         },
         {
           "description": "Denies the explorer_search command without any pre-configured scope.",

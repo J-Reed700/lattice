@@ -10,18 +10,10 @@ import {
   type Ref,
 } from 'react';
 
-import {
-  getChunks,
-  getOriginalDoc,
-  goToNextChunk,
-  goToPreviousChunk,
-  MergeView,
-  uncollapseUnchanged,
-  unifiedMergeView,
-} from '@codemirror/merge';
+import { goToNextChunk, goToPreviousChunk, MergeView, uncollapseUnchanged, unifiedMergeView } from '@codemirror/merge';
 import { openSearchPanel } from '@codemirror/search';
-import { Compartment, EditorState, StateEffect, StateField, Text, type Extension } from '@codemirror/state';
-import { EditorView, highlightActiveLine, ViewPlugin, type ViewUpdate } from '@codemirror/view';
+import { Compartment, EditorState, Text, type Extension } from '@codemirror/state';
+import { EditorView, highlightActiveLine } from '@codemirror/view';
 import { createPortal } from 'react-dom';
 
 import type * as Wire from '@/lib/bindings';
@@ -36,6 +28,7 @@ import './discussions.css';
 import { NotePreview } from './NotePreview';
 import {
   changeNear,
+  lastLineOf,
   pickedToSelection,
   placeBlocks,
   sameRange,
@@ -47,10 +40,14 @@ import {
   type Side,
 } from '../model/anchors';
 import { makeOverride, withFinalNewline } from '../model/changesToCm';
+import { headEditing, type DiffEdit, type HeadEditing } from '../model/headEditing';
 import { blockPosition, BlockHost, inlineBlocks, setInlineBlocks, unfoldAround } from '../model/inlineBlocks';
+import { removedLines, removedPicking, SELECTED, setRemovedLines } from '../model/removedPicking';
 import { placeFloating, type FloatingPlace } from '../model/selectionActions';
 import { sameGeometry, selectionGeometry, type SelectionGeometry } from '../model/selectionSpan';
 import { useReviewViewStore, type DiffMode, type LineSelection } from '../stores/reviewViewStore';
+
+export type { DiffEdit } from '../model/headEditing';
 
 /** What a column does for the keys that read its diff (design §12.8). */
 export interface DiffViewHandle {
@@ -67,6 +64,10 @@ export interface DiffViewHandle {
   currentChange: () => LineSelection | null;
   /** Scrolls lines of one version to the middle, opening the run of unchanged lines that holds them. */
   revealLines: (side: Side, startLine: number) => void;
+  /** What the head's editor holds, as the file's text; `null` when this diff is not being edited. */
+  text: () => string | null;
+  /** Saves what the head's editor holds, as ⌘S does there; `false` when this diff is not being edited. */
+  save: () => boolean;
 }
 
 /** A block between the lines (design §12.4): a discussion's thread, or the composer, drawn under its last line. */
@@ -122,10 +123,15 @@ export interface DiffViewProps {
    * above them when there is room, else below, else docked at the corner. `room` is the height it needs.
    */
   floating?: { node: ReactNode; room: number } | null;
+  /**
+   * What makes the head's editor typeable (design §12.13), when the column is in Edit mode and the file can be
+   * edited. The diff is then drawn live from what is typed, and the page's line numbers (blocks, picks) are
+   * followed through the edits.
+   */
+  edit?: DiffEdit | null;
   ref?: Ref<DiffViewHandle>;
 }
 
-const SELECTED = 'cm-review-selected';
 const COLLAPSE = { margin: 3, minSize: 4 };
 /** The scrolling has been quiet this long: the floating bar comes back at the lines' new place. */
 const SCROLL_SETTLE_MS = 140;
@@ -138,108 +144,6 @@ const PAGE_OVERLAP_PX = 48;
 
 const wrapSlot = new Compartment();
 const wrapping = (wrap: boolean): Extension => (wrap ? EditorView.lineWrapping : []);
-
-// Removed lines of a unified view -----------------------------------------------
-
-/** Sets the removed lines picked (by line of the old text) in a unified view, or clears them. */
-const setRemovedLines = StateEffect.define<LineRange | null>();
-
-const removedLines = StateField.define<LineRange | null>({
-  create: () => null,
-  update(range, transaction) {
-    let next = range;
-    for (const effect of transaction.effects) if (effect.is(setRemovedLines)) next = effect.value;
-    return next;
-  },
-});
-
-/**
- * The rows of a removed chunk's widget, each with the line of the old text it
- * shows. The package draws a block of more than 2,000 lines as its first 1,000,
- * a "more lines" button and its last 1,000 (until the button is pressed), so
- * rows before the button count up from the chunk's first line and the rows
- * after it count down from its last. A row that does not show the line it comes
- * to (the package builds that gap wrongly for a chunk that is not at the top of
- * the file) is left out, and so is never picked.
- */
-function removedRows(view: EditorView, widget: Element): Array<{ row: Element; line: number }> {
-  const at = view.posAtDOM(widget);
-  const chunk = getChunks(view.state)?.chunks.find((candidate) => candidate.fromB === at && candidate.fromA < candidate.toA);
-  if (!chunk) return [];
-  const original = getOriginalDoc(view.state);
-  const first = original.lineAt(chunk.fromA).number;
-  const last = original.lineAt(chunk.endA).number;
-  const parts = Array.from(widget.querySelectorAll('.cm-deletedLine, .cm-collapsedLines'));
-  const rows = parts.filter((part) => part.classList.contains('cm-deletedLine'));
-  const gap = parts.findIndex((part) => part.classList.contains('cm-collapsedLines'));
-  const before = gap < 0 ? rows.length : gap;
-  return rows.flatMap((row, index) => {
-    const line = index < before ? first + index : last - (rows.length - 1 - index);
-    return line >= first && line <= last && original.line(line).text === row.textContent ? [{ row, line }] : [];
-  });
-}
-
-/**
- * Picking removed lines in a unified view, where they are widgets between the
- * head's lines and have no line numbers: a click on one picks its line,
- * shift-click extends from the one picked, and a click on the one picked clears
- * it. Like the line-number gutter it only reports; the owner paints the pick
- * back with `setRemovedLines`. A drag across text is a copy, not a pick.
- */
-function removedPicking(pick: (range: LineRange | null) => void): Extension {
-  const plugin = ViewPlugin.fromClass(
-    class {
-      private readonly controller = new AbortController();
-
-      constructor(private readonly view: EditorView) {
-        view.contentDOM.addEventListener('click', (event) => this.click(event), { signal: this.controller.signal });
-        this.schedulePaint();
-      }
-
-      update(update: ViewUpdate) {
-        // Widgets are built as they scroll into view or a folded run opens, and the pick changes by effect.
-        if (update.docChanged || update.viewportChanged || update.transactions.some((tr) => tr.effects.length > 0)) {
-          this.schedulePaint();
-        }
-      }
-
-      destroy() {
-        this.controller.abort();
-      }
-
-      /** After the update, when the widgets it makes are in the page. */
-      private schedulePaint() {
-        this.view.requestMeasure({ key: this, read: () => null, write: () => this.paint() });
-      }
-
-      private paint() {
-        const range = this.view.state.field(removedLines);
-        for (const widget of this.view.contentDOM.querySelectorAll('.cm-deletedChunk')) {
-          for (const { row, line } of removedRows(this.view, widget)) {
-            row.classList.toggle(SELECTED, Boolean(range && line >= range.startLine && line <= range.endLine));
-          }
-        }
-      }
-
-      private click(event: MouseEvent) {
-        const target = event.target instanceof Element ? event.target.closest('.cm-deletedLine') : null;
-        const widget = target?.closest('.cm-deletedChunk');
-        const text = this.view.contentDOM.ownerDocument.getSelection();
-        if (!target || !widget || event.button !== 0 || (text && !text.isCollapsed)) return;
-        const line = removedRows(this.view, widget).find(({ row }) => row === target)?.line;
-        if (line === undefined) return;
-        const current = this.view.state.field(removedLines);
-        if (!event.shiftKey && current?.startLine === line && current.endLine === line) {
-          pick(null);
-          return;
-        }
-        const anchor = event.shiftKey && current ? current.startLine : line;
-        pick({ startLine: Math.min(anchor, line), endLine: Math.max(anchor, line) });
-      }
-    },
-  );
-  return [removedLines, plugin];
-}
 
 // Building the editors ----------------------------------------------------------
 
@@ -261,6 +165,8 @@ interface Built {
   signatures: Map<EditorView, string>;
   /** The last place the primary editor was scrolled to, kept because its element may be gone by teardown. */
   scrollTop: () => number;
+  /** The head's editor, when the reader may type in it: the lens between the round's lines and the editor's. */
+  editing: HeadEditing | null;
   destroy: () => void;
 }
 
@@ -282,7 +188,12 @@ interface BuildInput {
   wanted: () => boolean;
   /** An editor scrolled (`true`) or changed its geometry (`false`): where the picked lines are on screen has moved. */
   moved: (scrolled: boolean) => void;
+  /** What the head's editor is typed in through; `null` for a diff that is only read. */
+  edit: DiffEdit | null;
 }
+
+/** An editor the reader cannot type in. */
+const READ_ONLY: Extension = [EditorState.readOnly.of(true), EditorView.editable.of(false)];
 
 /** Keeps the two panes of a split view level: only the vertical scroll is shared. */
 function keepLevel(a: HTMLElement, b: HTMLElement): () => void {
@@ -299,6 +210,8 @@ function build(input: BuildInput): Built {
   const { host, path, mode, wrap, base, head, diff, wholeFile } = input;
   const codeLanguage = resolveLanguage(path, input.language);
   const expanded: Array<Set<number>> = [];
+  // Only the head can be typed in, and only where there is a head: the round's text is what its lines are numbered by.
+  const editing = input.edit && head !== null ? headEditing(head, input.edit, base !== null) : null;
 
   const extensions = (side: Side, label: string): Extension[] => {
     const opened = new Set<number>();
@@ -315,15 +228,14 @@ function build(input: BuildInput): Built {
       wrapSlot.of(wrapping(wrap)),
       // Lines are the backend's: split at `\n` only, so its offsets are the editor's.
       EditorState.lineSeparator.of('\n'),
-      EditorState.readOnly.of(true),
-      EditorView.editable.of(false),
+      editing && side === 'head' ? editing.extension : READ_ONLY,
       // Focusable, so find and the column keys reach it after a click.
       EditorView.contentAttributes.of({ 'aria-label': label, tabindex: '0' }),
       EditorView.updateListener.of((update) => {
         for (const transaction of update.transactions) {
           for (const effect of transaction.effects) if (effect.is(uncollapseUnchanged)) opened.add(effect.value);
         }
-        if (update.geometryChanged || update.viewportChanged || update.heightChanged) input.moved(false);
+        if (update.docChanged || update.geometryChanged || update.viewportChanged || update.heightChanged) input.moved(false);
       }),
       // Text picked with the pointer picks its lines, as the line numbers do.
       EditorView.domEventHandlers({
@@ -359,6 +271,7 @@ function build(input: BuildInput): Built {
       host: input.blockHost,
       signatures: new Map(),
       scrollTop: () => top,
+      editing,
       destroy: () => {
         for (const { view } of editors) view.scrollDOM.removeEventListener('scroll', scrolled);
         stop();
@@ -371,11 +284,11 @@ function build(input: BuildInput): Built {
     const merge = new MergeView({
       parent: host,
       a: { doc: base, extensions: extensions('base', `Old version of ${path}`) },
-      b: { doc: head, extensions: extensions('head', `New version of ${path}`) },
+      b: { doc: editing?.doc ?? head, extensions: extensions('head', `New version of ${path}`) },
       highlightChanges: true,
       gutter: true,
       ...(wholeFile ? {} : { collapseUnchanged: COLLAPSE }),
-      diffConfig: { override: makeOverride(diff, base, head) },
+      diffConfig: { override: makeOverride(diff, base, head, editing !== null) },
     });
     const level = keepLevel(merge.a.scrollDOM, merge.b.scrollDOM);
     return finish(
@@ -396,7 +309,7 @@ function build(input: BuildInput): Built {
     const view = new EditorView({
       parent: host,
       state: EditorState.create({
-        doc: head,
+        doc: editing?.doc ?? head,
         extensions: [
           extensions('head', `Contents of ${path}`),
           removedPicking(input.pickRemoved),
@@ -406,7 +319,7 @@ function build(input: BuildInput): Built {
             gutter: true,
             mergeControls: false,
             ...(wholeFile ? {} : { collapseUnchanged: COLLAPSE }),
-            diffConfig: { override: makeOverride(diff, base, head) },
+            diffConfig: { override: makeOverride(diff, base, head, editing !== null) },
           }),
         ],
       }),
@@ -419,7 +332,7 @@ function build(input: BuildInput): Built {
   const view = new EditorView({
     parent: host,
     state: EditorState.create({
-      doc: head ?? base ?? '',
+      doc: editing?.doc ?? head ?? base ?? '',
       extensions: [
         extensions(side, `Contents of ${path}`),
         EditorView.editorAttributes.of({ class: `cm-review-whole cm-review-whole-${side === 'head' ? 'added' : 'removed'}` }),
@@ -429,10 +342,28 @@ function build(input: BuildInput): Built {
   return finish([{ view, side }], view, false, () => view.destroy());
 }
 
+/**
+ * Lines of the round's head as the head's editor numbers them, which is the same until the reader has typed in it.
+ * The page keeps every line number of the head in the round's terms; only the editor's own are another.
+ */
+function inEditor(built: Built, view: EditorView, side: Side, range: LineRange | null): LineRange | null {
+  return range && side === 'head' && built.editing ? built.editing.lens.rangeToEditor(view.state, range) : range;
+}
+
+/** A pick as the editor that holds it numbers its lines, for finding where they are on screen. */
+function inEditorLines(built: Built, selection: LineSelection): LineSelection {
+  if (selection.side !== 'head' || !built.editing) return selection;
+  const { startLine, endLine } = built.editing.lens.rangeToEditor(built.primary.state, {
+    startLine: selection.startLine,
+    endLine: lastLineOf(selection),
+  });
+  return { ...selection, startLine, lineCount: endLine - startLine + 1 };
+}
+
 /** Shows the reader's pick in the editors it belongs in, and clears it from the others. */
 function paintSelection(built: Built, path: string, selection: LineSelection | null): void {
   for (const { view, side } of built.editors) {
-    const range = selectedRange(selection, path, side);
+    const range = inEditor(built, view, side, selectedRange(selection, path, side));
     if (!sameRange(range, selectedLines(view.state))) view.dispatch({ effects: setLineSelection.of(range) });
   }
   if (built.unified) {
@@ -464,20 +395,24 @@ const signatureOf = (blocks: readonly PlacedBlock[]): string =>
  */
 function applyBlocks(built: Built, blocks: readonly InlineBlock[], diff: Wire.TextDiffDto, mode: DiffMode): void {
   const placed = placeBlocks(blocks, { diff, mode, sided: built.sided });
+  // The blocks are placed by the round's lines, which the head's editor numbers otherwise once it has been typed in.
+  const held = (view: EditorView, side: Side): PlacedBlock[] =>
+    side === 'head' && built.editing ? built.editing.lens.blocks(view.state, placed[side]) : placed[side];
   let changed = false;
   for (const { view, side } of built.editors) {
-    const own = placed[side];
-    const signature = signatureOf(own);
+    const signature = signatureOf(placed[side]);
     if (built.signatures.get(view) === signature) continue;
     built.signatures.set(view, signature);
-    view.dispatch({ effects: setInlineBlocks.of(own) });
+    view.dispatch({ effects: setInlineBlocks.of(held(view, side)) });
     changed = true;
   }
   if (!changed || built.wholeFile) return;
   unfoldAround(
     built.editors.map(({ view, side }) => ({
       view,
-      lines: placed[side].filter((block) => !block.ghost).flatMap((block) => [block.line, ...block.marks.slice(0, 1)]),
+      lines: held(view, side)
+        .filter((block) => !block.ghost)
+        .flatMap((block) => [block.line, ...block.marks.slice(0, 1)]),
     })),
     COLLAPSE.margin,
     COLLAPSE.minSize,
@@ -506,6 +441,11 @@ function revealBlock(built: Built, key: string): boolean {
  * `memory`. Wrap goes in through a compartment, and the pick is the owner's: an
  * editor reports it, and shows what the owner gives back.
  *
+ * With `edit` the head's editor is typed in (design §12.13), and the merge view
+ * draws its diff from what is typed. The page keeps the head's lines in the
+ * round's numbering (blocks, the pick, what the keys reach); the editor's
+ * `EditLens` turns them into its own, which the reader's edits have moved.
+ *
  * `blocks` are drawn between the lines, under the last line they are about:
  * the editor makes an element for each as it scrolls into view, and the
  * content is drawn into it through a portal, so it is ordinary React, with
@@ -532,6 +472,7 @@ export function DiffView({
   reveal = null,
   onRevealed,
   floating = null,
+  edit = null,
   ref,
 }: DiffViewProps) {
   const frameRef = useRef<HTMLDivElement>(null);
@@ -553,17 +494,22 @@ export function DiffView({
     [base, head],
   );
   // What the editors' handlers and teardown read, kept current without rebuilding them.
-  const latest = useRef({ onSelect, counts, selection, wrap, memoryKey, memory, onMemory, blocks, onToggleBlock, onAdd, onRevealed });
+  const latest = useRef({ onSelect, counts, selection, wrap, memoryKey, memory, onMemory, blocks, onToggleBlock, onAdd, onRevealed, edit });
   useLayoutEffect(() => {
-    latest.current = { onSelect, counts, selection, wrap, memoryKey, memory, onMemory, blocks, onToggleBlock, onAdd, onRevealed };
+    latest.current = { onSelect, counts, selection, wrap, memoryKey, memory, onMemory, blocks, onToggleBlock, onAdd, onRevealed, edit };
   });
+  // Typing in the head is a build of the editors, not a change inside them; `revision` asks for another build from the owner's text.
+  const editable = edit !== null;
+  const revision = edit?.revision ?? 0;
+  // What the last build of these editors left, for the next one: `memory` is only what the owner last handed down.
+  const left = useRef<DiffViewMemory | null>(null);
 
   /** Reads where the picked lines are now; the same geometry is not stored again. */
   const measureSpan = useCallback(() => {
     const built = builtRef.current;
     const frame = frameRef.current;
     const picked = latest.current.selection;
-    const next = built && frame && picked?.path === path ? selectionGeometry(built.editors, picked, frame) : null;
+    const next = built && frame && picked?.path === path ? selectionGeometry(built.editors, inEditorLines(built, picked), frame) : null;
     setSpan((current) => (sameGeometry(current, next) ? current : next));
   }, [path]);
 
@@ -593,12 +539,18 @@ export function DiffView({
     const choose = (picked: Picked | null) =>
       latest.current.onSelect(picked && pickedToSelection(path, picked, latest.current.counts));
     const sided = shown.base === null || shown.head === null;
+    // Lines the editors report are theirs; the page's are the round's, which the reader's typing has moved the head's from.
+    const inRound = (side: Side, range: LineRange): LineRange => {
+      const built = builtRef.current;
+      return side === 'head' && built?.editing ? built.editing.lens.rangeToRound(built.primary.state, range) : range;
+    };
     const blockHost = new BlockHost({
       onContainers: setContainers,
       onToggle: (keys) => latest.current.onToggleBlock?.(keys),
       onPreview: setPreview,
-      onAdd: (side, line) => {
+      onAdd: (side, at) => {
         const { counts: lines, selection: picked, onAdd: add } = latest.current;
+        const line = inRound(side, { startLine: at, endLine: at }).startLine;
         if (!add || line < 1 || line > lines[side]) return;
         // A "+" on a line inside the pick comments on the whole pick.
         const range = selectedRange(picked, path, side);
@@ -619,19 +571,34 @@ export function DiffView({
       head: shown.head,
       diff,
       wholeFile,
-      pick: (side, range) => {
-        if (!range) choose(null);
-        else choose(mode === 'unified' && !sided ? { kind: 'unified', head: range, removed: null } : { kind: 'editor', side, range });
+      pick: (side, picked) => {
+        if (!picked) {
+          choose(null);
+          return;
+        }
+        const range = inRound(side, picked);
+        choose(mode === 'unified' && !sided ? { kind: 'unified', head: range, removed: null } : { kind: 'editor', side, range });
       },
       pickRemoved: (range) => choose(range ? { kind: 'unified', head: null, removed: range } : null),
       blockHost,
       wanted: () => wanted,
       moved,
+      // The owner's functions are the latest render's, whenever the editor calls them.
+      edit:
+        editable && latest.current.edit
+          ? {
+              text: () => latest.current.edit?.text() ?? '',
+              revision,
+              onChange: (text) => latest.current.edit?.onChange(text),
+              onSave: (text) => latest.current.edit?.onSave(text),
+            }
+          : null,
     });
     builtRef.current = built;
 
-    const { memory: kept, memoryKey: key } = latest.current;
-    if (kept?.key === key) {
+    const { memory: given, memoryKey: key } = latest.current;
+    const kept = left.current?.key === key ? left.current : given?.key === key ? given : null;
+    if (kept) {
       built.editors.forEach(({ view }, index) => {
         const opened = kept.expanded[index] ?? [];
         if (opened.length > 0) view.dispatch({ effects: opened.map((position) => uncollapseUnchanged.of(position)) });
@@ -644,13 +611,15 @@ export function DiffView({
 
     return () => {
       wanted = false;
-      latest.current.onMemory?.({ key, scrollTop: built.scrollTop(), expanded: built.expanded.map((opened) => [...opened]) });
+      const memory = { key, scrollTop: built.scrollTop(), expanded: built.expanded.map((opened) => [...opened]) };
+      left.current = memory;
+      latest.current.onMemory?.(memory);
       built.destroy();
       builtRef.current = null;
       setContainers(NO_CONTAINERS);
       setPreview(null);
     };
-  }, [path, language, mode, shown.base, shown.head, diff, wholeFile, measureSpan, moved]);
+  }, [path, language, mode, shown.base, shown.head, diff, wholeFile, editable, revision, measureSpan, moved]);
 
   useEffect(() => {
     if (builtRef.current) applyBlocks(builtRef.current, blocks, diff, mode);
@@ -691,9 +660,10 @@ export function DiffView({
     currentChange: () => {
       const built = builtRef.current;
       if (!built) return null;
-      const { primary, sided } = built;
+      const { primary, sided, editing } = built;
       const line = primary.state.doc.lineAt(primary.state.selection.main.head).number;
-      const change = changeNear(diff, line, sided ?? 'head');
+      // The change is the round's, found by the round's line.
+      const change = changeNear(diff, editing ? editing.lens.toRound(primary.state, line) : line, sided ?? 'head');
       return change && { path, ...change };
     },
     revealLines: (side, startLine) => {
@@ -701,13 +671,20 @@ export function DiffView({
       const editor = built?.editors.find((candidate) => candidate.side === side);
       if (!built || !editor) return;
       const { view } = editor;
+      const line = side === 'head' && built.editing ? built.editing.lens.toEditor(view.state, startLine) : startLine;
       if (!built.wholeFile) {
         // The panes of a split view fold the same runs, so every editor is given: the one with the line, and the others with none.
-        const given = built.editors.map((other) => ({ view: other.view, lines: other === editor ? [startLine] : [] }));
+        const given = built.editors.map((other) => ({ view: other.view, lines: other === editor ? [line] : [] }));
         unfoldAround(given, COLLAPSE.margin, COLLAPSE.minSize);
       }
-      const at = view.state.doc.line(Math.min(Math.max(startLine, 1), view.state.doc.lines)).from;
+      const at = view.state.doc.line(Math.min(Math.max(line, 1), view.state.doc.lines)).from;
       view.dispatch({ effects: EditorView.scrollIntoView(at, { y: 'center' }) });
+    },
+    text: () => builtRef.current?.editing?.text() ?? null,
+    save: () => {
+      const editing = builtRef.current?.editing;
+      editing?.save();
+      return editing !== null && editing !== undefined;
     },
   }));
 

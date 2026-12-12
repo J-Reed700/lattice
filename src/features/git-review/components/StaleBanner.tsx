@@ -12,6 +12,8 @@ export interface StaleBannerProps {
   onRefresh: () => void;
   /** A refresh is under way. */
   refreshing?: boolean;
+  /** What is said in place of "What you are reading stays as it is until you refresh." */
+  note?: string;
   className?: string;
 }
 
@@ -20,7 +22,7 @@ export interface StaleBannerProps {
  * page does when the repository changes under a round. The round on screen
  * stays as it is until the reader asks for the next one.
  */
-export function StaleBanner({ review, onRefresh, refreshing = false, className }: StaleBannerProps) {
+export function StaleBanner({ review, onRefresh, refreshing = false, note, className }: StaleBannerProps) {
   const reason = describeStaleness(review.staleness);
   if (reason === null) return null;
   const key = shortcutFor('refresh');
@@ -35,7 +37,7 @@ export function StaleBanner({ review, onRefresh, refreshing = false, className }
     >
       <span className="font-medium">{reason}</span>
       <span className="hidden min-w-0 truncate text-xs text-text-secondary sm:inline">
-        What you are reading stays as it is until you refresh.
+        {note ?? 'What you are reading stays as it is until you refresh.'}
       </span>
       <span className="flex-1" />
       <Button

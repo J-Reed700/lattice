@@ -37,8 +37,17 @@ const READS_ITS_OWN_KEYS = [
   '[role="alertdialog"]',
 ].join(', ');
 
-const readsItsOwnKeys = (target: EventTarget | null): boolean =>
-  target instanceof Element && target.closest(READS_ITS_OWN_KEYS) !== null;
+/**
+ * A code editor being typed in (Edit mode) reads its own keys, but a command chord pressed there is not text: ⌘E
+ * and ⌘\ still reach the page, and the editor's own keys (⌘S, ⌘F) have already been taken by it.
+ */
+const CODE_EDITOR = '.cm-content';
+
+const readsItsOwnKeys = (event: KeyboardEvent): boolean => {
+  const { target } = event;
+  if (!(target instanceof Element) || target.closest(READS_ITS_OWN_KEYS) === null) return false;
+  return !((event.metaKey || event.ctrlKey) && target.closest(CODE_EDITOR) !== null);
+};
 
 interface UseReviewKeysOptions {
   /** Off while there is no review to read. */
@@ -59,7 +68,7 @@ export function useReviewKeys({ enabled, stripRef, handlers }: UseReviewKeysOpti
   const lapse = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || readsItsOwnKeys(event.target)) return;
+    if (event.defaultPrevented || event.isComposing || readsItsOwnKeys(event)) return;
     const match = matchReviewKey(event, pending.current);
     // A held key repeats: scrolling should, a toggle that fires again and again is a mistake.
     if (event.repeat && !(match.action && REPEATING_ACTIONS.has(match.action))) return;

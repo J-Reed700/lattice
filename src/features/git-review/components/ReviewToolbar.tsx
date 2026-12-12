@@ -6,6 +6,7 @@ import { SurfaceSwitch } from '@/components/SurfaceSwitch';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/IconButton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { EditToggle } from '@/features/file-edit';
 import type * as Wire from '@/lib/bindings';
 import { cn } from '@/lib/utils';
 
@@ -46,6 +47,13 @@ export interface ReviewToolbarProps {
   onToggleChat?: () => void;
   /** "Review with AI" (design §10.9). Without it, no button. */
   onReviewWithAi?: () => void;
+  /** Edit mode is on (design §12.13). With `onToggleEdit`, the toolbar has the Review | Edit toggle; without, none. */
+  editing?: boolean;
+  onToggleEdit?: () => void;
+  /** Why Edit can't be turned on, in words; `null` when it can. */
+  editBlocked?: string | null;
+  /** Some file has text that is not saved. */
+  editDirty?: boolean;
 }
 
 function Totals({ review, truncated }: { review: Wire.GitReviewDto; truncated: boolean }) {
@@ -107,6 +115,10 @@ export function ReviewToolbar({
   chatOpen = false,
   onToggleChat,
   onReviewWithAi,
+  editing = false,
+  onToggleEdit,
+  editBlocked = null,
+  editDirty = false,
 }: ReviewToolbarProps) {
   const toolbar = useReviewViewStore((state) => state.toolbar);
   const hideResolved = useDiscussionViewStore((state) => state.hideResolved);
@@ -163,6 +175,7 @@ export function ReviewToolbar({
   const rowOne = (
     <div className="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1">
       <SurfaceSwitch current="reviewer" target={{ root: review.root, path: flipPath, line: flipLine }} className="shrink-0" />
+      {onToggleEdit && <EditToggle editing={editing} onToggle={onToggleEdit} disabledReason={editBlocked} dirty={editDirty} />}
       <span
         className="max-w-[160px] shrink-0 truncate text-ui font-medium text-text-secondary"
         title={review.root ?? undefined}

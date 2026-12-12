@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,6 +9,7 @@ import '@/tests/interactionDom';
 
 import { codeTangentState, resetCodeTangents, tangentFixture } from '../../__tests__/codeTangentsMock';
 import { anchorFixture, commentFixture, discussionFixture } from '../../__tests__/discussionFixtures';
+import { fileOnDisk, resetFileEdit, typedInto } from '../../__tests__/fileEditMock';
 import { fileFixture, ok, ROOT } from '../../__tests__/fixtures';
 import { useDiscussionViewStore } from '../../stores/discussionViewStore';
 import { FileRail, type FileRailProps } from '../FileRail';
@@ -17,6 +18,7 @@ vi.mock('@/components/TiptapEditor', () => ({
   TiptapViewer: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 vi.mock('@/features/code-tangents', async () => (await import('../../__tests__/codeTangentsMock')).codeTangentsModule());
+vi.mock('@/features/file-edit', async () => (await import('../../__tests__/fileEditMock')).fileEditModule());
 
 type Api = Parameters<typeof renderWithApi>[1];
 
@@ -31,6 +33,7 @@ const initialDiscussions = useDiscussionViewStore.getInitialState();
 beforeEach(() => {
   useDiscussionViewStore.setState(initialDiscussions, true);
   resetCodeTangents();
+  resetFileEdit();
 });
 
 const FILES = [
@@ -65,6 +68,16 @@ describe('the file list', () => {
     expect(screen.getByRole('button', { name: 'src/main.rs, modified, viewed' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'docs/guide.md, renamed, changed since viewed' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'src/new.rs, added' })).toBeInTheDocument();
+  });
+
+  it('marks a file that has text typed in and not saved, in words as well as with a dot', () => {
+    fileOnDisk(ROOT, 'src/new.rs', 'one\n');
+    render(railOf({ files: FILES, focusedPath: null, onSelect: vi.fn(), root: ROOT }));
+    expect(screen.getByRole('button', { name: 'src/new.rs, added' }).querySelector('[title="Unsaved changes"]')).toBeNull();
+    act(() => typedInto(ROOT, 'src/new.rs', 'two\n'));
+    const unsaved = screen.getByRole('button', { name: 'src/new.rs, added, unsaved edits' });
+    expect(unsaved.querySelector('[title="Unsaved changes"]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'src/main.rs, modified, viewed' })).toBeInTheDocument();
   });
 
   it('shows a file at the top level by its name alone', () => {

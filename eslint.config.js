@@ -330,6 +330,17 @@ export default [
             message: 'Code tangents reach Chat through its public surface only (src/features/chat/index.ts).',
           },
           {
+            target: './src/features/file-edit',
+            from: ['./src/features/explorer', './src/features/git-review'],
+            message: 'Explorer and Review use the file editor, so it cannot import either. Take what it needs as props, or from the cache keys in src/shared/files.',
+          },
+          {
+            target: ['./src/features/explorer', './src/features/git-review'],
+            from: './src/features/file-edit',
+            except: ['./index.ts'],
+            message: 'Explorer and Review reach the file editor through its public surface only (src/features/file-edit/index.ts).',
+          },
+          {
             target: './src/features/reading',
             from: './src/features',
             except: ['./reading'],

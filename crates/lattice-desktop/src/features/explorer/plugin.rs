@@ -3,7 +3,7 @@
 
 use super::index::dto::FolderIndexStatusDto;
 use super::index::manager::FolderIndexManager;
-use super::{dto::*, folders, fs};
+use super::{dto::*, edit, folders, fs};
 use crate::interfaces::di::Container;
 use lattice_core::shared::fs::scope::Scope;
 use lattice_core::shared::{ipc::ApiError, AppError};
@@ -57,6 +57,26 @@ pub async fn explorer_list_dir(root: String, path: String) -> Result<ExplorerLis
 #[specta::specta]
 pub async fn explorer_read_file(root: String, path: String) -> Result<ExplorerFileDto, ApiError> {
     blocking(move || fs::read_file(&Scope::open(&root)?, &path)).await
+}
+
+/// Saves the text of an edited file, if the file is still the version the
+/// editor started from (`expected_fingerprint`); otherwise writes nothing and
+/// returns the disk's version. Only a folder in the Explorer's list can be
+/// written to.
+#[tauri::command]
+#[specta::specta]
+pub async fn explorer_save_file(
+    root: String,
+    path: String,
+    expected_fingerprint: String,
+    text: String,
+    container: State<'_, Container>,
+) -> Result<SaveOutcomeDto, ApiError> {
+    let scope = blocking(move || Scope::open(&root)).await?;
+    let known = folders::is_known(container.database(), &scope.root_string())
+        .await
+        .map_err(ApiError::from)?;
+    blocking(move || edit::save_file(&scope, known, &path, &expected_fingerprint, &text)).await
 }
 
 /// The files in the folder a path from an answer most likely means: the path
@@ -302,6 +322,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             explorer_resolve_root,
             explorer_list_dir,
             explorer_read_file,
+            explorer_save_file,
             explorer_locate_file,
             explorer_search,
             set_conversation_explorer_root,

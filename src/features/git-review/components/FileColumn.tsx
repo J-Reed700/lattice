@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref } from 'react';
 
-import { ChevronsLeftRight, Copy, FolderOpen, GitBranch, History, MessageSquare, MoreHorizontal, UnfoldVertical } from 'lucide-react';
+import { ChevronsLeftRight, Copy, FolderOpen, GitBranch, History, MessageSquare, MoreHorizontal, Save, UnfoldVertical } from 'lucide-react';
 import { useNavigate } from 'react-router';
 
 import { IconButton } from '@/components/ui/IconButton';
@@ -18,12 +18,15 @@ import { StatusBadge } from './StatusBadge';
 import { useInterdiff } from '../api/discussions';
 import { useFileDiff } from '../api/queries';
 import { useColumnDiscussions } from '../hooks/useColumnDiscussions';
+import { useColumnEdit } from '../hooks/useColumnEdit';
 import { useColumnTangents } from '../hooks/useColumnTangents';
 import { clampWidth, WIDTH_STEP_PX } from '../model/columns';
+import { columnEditBlock } from '../model/editability';
 import { statusLabel } from '../model/filter';
 import { lineStats, plural } from '../model/format';
 import { availableActions, codeAnchorFor, explorerPath, type SelectionAction } from '../model/selectionActions';
 import { useDiscussionViewStore } from '../stores/discussionViewStore';
+import { useEditViewStore } from '../stores/editViewStore';
 import { MAX_COLUMN_PX, MIN_COLUMN_PX, type DiffMode, type LineSelection } from '../stores/reviewViewStore';
 
 import type { RoundRevisions } from '../model/tangents';
@@ -146,7 +149,7 @@ interface BodyProps extends Pick<FileColumnProps, 'file' | 'mode' | 'wrap' | 'se
   memoryKey: string;
   onChoose: (choice: Partial<ColumnChoices>) => void;
   /** What the diff draws between its lines: the discussions, and the composer. */
-  inline: Pick<DiffViewProps, 'blocks' | 'onToggleBlock' | 'onAdd' | 'reveal' | 'onRevealed' | 'floating'>;
+  inline: Pick<DiffViewProps, 'blocks' | 'onToggleBlock' | 'onAdd' | 'reveal' | 'onRevealed' | 'floating' | 'edit'>;
 }
 
 /** Why a diff has no changes in it, when the file is listed as changed. */
@@ -240,6 +243,10 @@ function Loaded({ data, file, choices, memoryKey, onChoose, diffRef, inline, ...
  * One changed file as a column (design §12.2): a header that stays put, and
  * under it the diff, or a card where there is no text to diff. A collapsed
  * column is a 36 px tab with the file's name down it.
+ *
+ * In Edit mode (design §12.13) a column whose file can be edited gives the diff
+ * something to type in, shows a dot (and a Save button) while the file has text
+ * that is not saved, and says "Read only", with the reason, when it cannot be edited.
  */
 export function FileColumn({
   file,
@@ -302,6 +309,10 @@ export function FileColumn({
   });
   // What the body shows: the round's own diff, or the file's change since another round.
   const view = comparing ? interdiff : query;
+  const editing = useEditViewStore((state) => state.editing);
+  // A suggestion is put in the file on disk, which is the review's head when it is of the working tree; not while a
+  // file is being typed in, where what is on disk is not what the editor holds.
+  const applyRoot = !editing && round.headKind === 'worktree' ? root : null;
   const column = useColumnDiscussions({
     path: file.path,
     reviewId,
@@ -310,9 +321,23 @@ export function FileColumn({
     baseText: query.data?.base?.text ?? null,
     headText: query.data?.head?.text ?? null,
     enabled: !comparing,
+    applyRoot,
   });
   const baseText = query.data?.base?.text ?? null;
   const headText = query.data?.head?.text ?? null;
+  const columnEdit = useColumnEdit({
+    root,
+    path: file.path,
+    editing,
+    // A folded column is not read for editing; what was typed in it waits in the buffer.
+    loaded: query.data !== undefined && !collapsed,
+    blocked: comparing
+      ? `This column shows the changes since round ${since}; go back to this round to edit it`
+      : query.data
+        ? columnEditBlock(file, query.data.base, query.data.head)
+        : null,
+    headText,
+  });
   const tangents = useColumnTangents({ root, path: file.path, round, baseText, headText, enabled: !comparing });
   const blocks = useMemo(() => [...column.blocks, ...tangents], [column.blocks, tangents]);
   // The lines picked here, the question being asked about them and the comment being written on them decide what floats.
@@ -339,6 +364,9 @@ export function FileColumn({
           onClick={onToggleCollapse}
         >
           <span className="review-column__tab-name">{name}</span>
+          {columnEdit.dirty && (
+            <span role="img" aria-label="Unsaved changes" title="Unsaved changes" className="pointer-events-none absolute left-1/2 top-0.5 h-2 w-2 -translate-x-1/2 rounded-full bg-accent" />
+          )}
         </button>
       </div>
     );
@@ -354,6 +382,7 @@ export function FileColumn({
   if (file.binary || sides.some((side) => side?.binary)) flags.push({ text: 'Binary', title: 'A binary file' });
   if (sides.some((side) => side?.lfs)) flags.push({ text: 'LFS', title: 'Stored with Git LFS; the text is its pointer file' });
   if (sides.some((side) => side?.lossy)) flags.push({ text: 'Lossy', title: 'Not valid UTF-8; shown with replacement characters' });
+  if (columnEdit.reason !== null) flags.push({ text: 'Read only', title: columnEdit.reason });
   if (file.viewed === 'changedSince') flags.push({ text: 'Changed since viewed', title: 'You viewed this file before it changed' });
   if (file.oldMode && file.newMode && file.oldMode !== file.newMode) {
     flags.push({ text: `Mode ${file.newMode}`, title: `File mode ${file.oldMode} → ${file.newMode}` });
@@ -477,6 +506,7 @@ export function FileColumn({
                 reveal: column.reveal ?? tangentReveal,
                 onRevealed: column.onRevealed,
                 floating,
+                edit: columnEdit.edit,
               }
         }
       />
@@ -514,6 +544,14 @@ export function FileColumn({
           )}
           <PathLabel path={file.path} />
         </div>
+        {columnEdit.dirty && (
+          <span
+            role="img"
+            aria-label="Unsaved changes"
+            title="Unsaved changes"
+            className="h-2 w-2 shrink-0 rounded-full bg-accent"
+          />
+        )}
         <StatusBadge status={file.status} />
         {file.similarity !== null && <span className="review-column__stat">{file.similarity}%</span>}
         {added !== null && removed !== null && <span className="review-column__stat">{lineStats(added, removed)}</span>}
@@ -538,6 +576,11 @@ export function FileColumn({
             <GitBranch aria-hidden="true" className="h-3 w-3" />
             {tangents.length}
           </span>
+        )}
+        {columnEdit.dirty && (
+          <IconButton label={`Save ${file.path}`} shortcut="⌘S" disabled={columnEdit.saving} onClick={columnEdit.save}>
+            <Save aria-hidden="true" />
+          </IconButton>
         )}
         <Menu
           label={`Actions for ${file.path}`}
@@ -614,6 +657,11 @@ export function FileColumn({
             open={column.bandOpen}
             onToggle={column.onToggleBand}
           />
+        )}
+        {columnEdit.moved && (
+          <p role="status" className="shrink-0 border-b border-border-subtle bg-warning-muted/40 px-3 py-1 text-xs text-text-primary">
+            This file changed on disk after the round was read. Refresh to read it again, so the comments follow its new lines.
+          </p>
         )}
         <div className="relative min-h-0 flex-1">{body}</div>
       </div>

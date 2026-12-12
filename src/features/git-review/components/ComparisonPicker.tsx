@@ -14,6 +14,7 @@ import {
   COMPARISON_MODES,
   draftFromSpec,
   newDraft,
+  offersWorktree,
   type Comparison,
   type ComparisonDraft,
   type ComparisonMode,
@@ -52,7 +53,7 @@ export function ComparisonPicker({ repository, value = null, submitLabel, pendin
   const [draft, setDraft] = useState<ComparisonDraft>(() => (value ? draftFromSpec(value, repository) : newDraft(repository)));
   /** The person has changed something since the last apply, so its error is out of date. */
   const [edited, setEdited] = useState(false);
-  const comparison = buildComparison(draft);
+  const comparison = buildComparison(draft, repository);
   const { root } = repository;
   // A change request is opened from its host: offered where the repository's remotes are on one Lattice is connected to,
   // and where nothing is connected yet, so the way in is there to find.
@@ -105,6 +106,14 @@ export function ComparisonPicker({ repository, value = null, submitLabel, pendin
               unset={DEFAULT_BASE}
               onValueChange={(base) => change({ base })}
             />
+            {offersWorktree(draft, repository) && (
+              <Checkbox
+                label="Include my uncommitted changes"
+                description="Reads the files on disk, not just the last commit, so you can review the branch as it stands and fix what you find before you share it."
+                checked={draft.includeWorktree}
+                onCheckedChange={(includeWorktree) => change({ includeWorktree })}
+              />
+            )}
           </>
         )}
         {tab === 'commit' && (

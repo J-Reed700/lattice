@@ -11,12 +11,14 @@ import {
   type CodeAnchor,
 } from '@/features/code-tangents';
 import { useExplorerStore, type ExplorerLineRange } from '@/features/explorer/stores/explorerStore';
+import { toEditorText } from '@/features/file-edit';
 import type { GutterMark } from '@/lib/code/gutterMarks';
 import type { InlineBlock } from '@/lib/code/inlineBlocks';
 import { describeLineRange } from '@/utils/codeRange';
 
 import { CodeViewer } from './CodeViewer';
 import { SelectionActions } from './SelectionActions';
+import { useExplorerEdit } from '../hooks/useExplorerEdit';
 import { baseName } from '../model/describeLines';
 
 /** Whether a key press belongs to something else: a field being typed in, or a dialog. */
@@ -43,6 +45,10 @@ export interface ExplorerCodeProps {
   path: string;
   text: string;
   language: string | null;
+  /** Edit mode is on for this file: the viewer becomes an editor, once the file has been read afresh to start from. */
+  editing?: boolean;
+  /** Edit mode was asked for, and the fresh read found the file cannot be edited. */
+  onCannotEdit?: (_reason: string) => void;
   /** Puts the cursor in the folder's chat. Absent where there is none. */
   onAskInChat?: () => void;
 }
@@ -53,13 +59,26 @@ export interface ExplorerCodeProps {
  * under them as a card and leaves a mark in the gutter; the file's other
  * tangents are marked too, and a mark opens or puts away its card. One file at
  * a time: opening another starts it afresh.
+ *
+ * In Edit mode the same view takes the editor's extension in place, so the
+ * marks, the cards and the picked lines stay where they are; the lines they are
+ * anchored to are those of what has been typed, so they follow the edits.
  */
-export function ExplorerCode({ root, path, text, language, onAskInChat }: ExplorerCodeProps) {
+export function ExplorerCode({ root, path, text, language, editing = false, onCannotEdit, onAskInChat }: ExplorerCodeProps) {
   const selection = useExplorerStore((state) => state.selection);
   const highlight = useExplorerStore((state) => state.highlight);
   const setSelection = useExplorerStore((state) => state.setSelection);
   const { tangents } = useCodeTangents(root, path);
-  const lines = useMemo(() => linesOf(text), [text]);
+  const edit = useExplorerEdit(root, path, editing);
+  const { phase, reason } = edit;
+  useEffect(() => {
+    if (phase === 'unavailable') onCannotEdit?.(reason ?? 'It cannot be edited.');
+  }, [onCannotEdit, phase, reason]);
+  // The editor holds the text with `\n` breaks, so the read view does too: entering Edit mode then keeps the
+  // view (its scroll and folds) when the file on disk is what is already shown.
+  const readText = useMemo(() => toEditorText(text), [text]);
+  const shownText = edit.startText ?? readText;
+  const lines = useMemo(() => linesOf(edit.liveText ?? readText), [edit.liveText, readText]);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   /** The card just made, which takes the cursor. */
   const [fresh, setFresh] = useState<string | null>(null);
@@ -158,7 +177,8 @@ export function ExplorerCode({ root, path, text, language, onAskInChat }: Explor
   return (
     <CodeViewer
       path={path}
-      text={text}
+      text={shownText}
+      editing={edit.extension}
       language={language}
       selection={selection}
       highlight={highlight?.path === path ? highlight.range : null}

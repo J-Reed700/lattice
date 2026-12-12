@@ -132,3 +132,13 @@ async fn a_thread_unbound_meanwhile_is_not_remembered_as_the_folders() {
             .unwrap();
     assert_eq!(last, None);
 }
+
+#[tokio::test]
+async fn only_a_folder_in_the_list_is_known() {
+    let (_pool, db, _directory) = database().await;
+
+    assert!(folders::is_known(&db, ROOT).await.unwrap());
+    assert!(!folders::is_known(&db, "/w/elsewhere").await.unwrap());
+    // A folder inside a listed one is not itself listed.
+    assert!(!folders::is_known(&db, "/w/a/src").await.unwrap());
+}

@@ -3,13 +3,16 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
+import type * as Wire from '@/lib/bindings';
 import { readDraft, setDraft } from '@/shared/drafts/drafts';
 import { renderWithApi } from '@/tests/renderWithApi';
 
 import { commentFixture, discussionFixture, draftFixture } from '../../__tests__/discussionFixtures';
-import { ok } from '../../__tests__/fixtures';
+import { fileEdit, resetFileEdit } from '../../__tests__/fileEditMock';
+import { explorerFileFixture, ok, ROOT } from '../../__tests__/fixtures';
 import { DiscussionWidget, replyDraftKey, type DiscussionWidgetProps } from '../DiscussionWidget';
 
+vi.mock('@/features/file-edit', async () => (await import('../../__tests__/fileEditMock')).fileEditModule());
 vi.mock('@/components/TiptapEditor', () => ({
   TiptapViewer: ({ content }: { content: string }) => <div data-testid="markdown">{content}</div>,
 }));
@@ -40,6 +43,7 @@ const article = (name: string | RegExp = /^Discussion on/) => screen.getByRole('
 
 beforeEach(() => {
   setDraft(replyDraftKey('d1'), '');
+  resetFileEdit();
 });
 
 describe('an open discussion', () => {
@@ -342,5 +346,62 @@ describe('focus', () => {
       </TooltipProvider>,
     );
     expect(field).toHaveFocus();
+  });
+});
+
+describe('Apply on a suggestion', () => {
+  const FILE = 'a\nb\nc\nlet a = 2;\n}\n';
+  const suggesting = (over: Partial<Wire.DiscussionDto> = {}) =>
+    discussionFixture({ comments: [commentFixture({ suggestion: 'let a = 3;\n}' })], ...over });
+  const apply = () => screen.queryByRole('button', { name: 'Apply' });
+
+  it('is not there unless the page says the suggestion can be put in a file', () => {
+    widget({ discussion: suggesting() });
+    expect(apply()).toBeNull();
+    expect(screen.getByText('Suggested change')).toBeInTheDocument();
+  });
+
+  it('is under a suggestion the page says can, and not under a comment with none', () => {
+    const { unmount } = widget({ discussion: suggesting(), applyRoot: ROOT });
+    expect(apply()).toBeInTheDocument();
+    unmount();
+    widget({ applyRoot: ROOT });
+    expect(apply()).toBeNull();
+  });
+
+  it('is not on lines of the old version, lines that changed since, a file that left, or the code host’s threads', () => {
+    for (const over of [
+      { anchor: { ...suggesting().anchor, side: 'base' as const } },
+      { anchorStatus: 'outdated' as const },
+      { anchorStatus: 'file_gone' as const },
+      { origin: 'forge' as const },
+    ]) {
+      const { unmount } = widget({ discussion: suggesting(over), applyRoot: ROOT });
+      expect(apply(), JSON.stringify(over)).toBeNull();
+      unmount();
+    }
+  });
+
+  it('puts the suggestion in the file on disk, in place of the lines it is on', async () => {
+    const explorerReadFile = vi.fn().mockResolvedValue(ok(explorerFileFixture(FILE)));
+    const { user } = widget({ discussion: suggesting(), applyRoot: ROOT }, { explorerReadFile });
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(fileEdit.saves).toEqual([{ root: ROOT, path: 'src/a.rs', text: 'a\nb\nc\nlet a = 3;\n}\n' }]));
+  });
+
+  it('is under the model’s draft too, which Apply accepts first', async () => {
+    const gitReviewAcceptDrafts = vi.fn().mockResolvedValue(ok(null));
+    const explorerReadFile = vi.fn().mockResolvedValue(ok(explorerFileFixture(FILE)));
+    const drafted = discussionFixture({ comments: [draftFixture({ suggestion: 'let a = 3;\n}' })] });
+    const { user } = widget({ discussion: drafted, applyRoot: ROOT }, { gitReviewAcceptDrafts, explorerReadFile });
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(fileEdit.saves).toHaveLength(1));
+    expect(gitReviewAcceptDrafts).toHaveBeenCalledWith(['c-draft']);
+  });
+
+  it('is not under a draft that suggests nothing', () => {
+    widget({ discussion: discussionFixture({ comments: [draftFixture()] }), applyRoot: ROOT });
+    expect(apply()).toBeNull();
   });
 });

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, type PointerEvent } from 'react';
 
 import { Check, GitBranch, MessageSquare } from 'lucide-react';
 
+import { useDirtyPaths } from '@/features/file-edit';
 import type * as Wire from '@/lib/bindings';
 import { cn } from '@/lib/utils';
 
@@ -41,11 +42,13 @@ interface RailItemProps {
   round: RoundRevisions | undefined;
   biggest: number;
   current: boolean;
+  /** The file has text that is typed in and not saved (design §12.13). */
+  unsaved: boolean;
   onSelect: () => void;
 }
 
 /** One file of the list: its marks, its thumbnail and the way to its column. */
-function RailItem({ file, reviewId, snapshotId, root, round, biggest, current, onSelect }: RailItemProps) {
+function RailItem({ file, reviewId, snapshotId, root, round, biggest, current, unsaved, onSelect }: RailItemProps) {
   const { directory, name } = splitPath(file.path);
   const tangents = useTangentCount(root, file.path, round);
   return (
@@ -54,7 +57,7 @@ function RailItem({ file, reviewId, snapshotId, root, round, biggest, current, o
         type="button"
         data-rail-path={file.path}
         aria-current={current ? 'true' : undefined}
-        aria-label={describeFile(file, tangents)}
+        aria-label={describeFile(file, tangents, unsaved)}
         title={file.path}
         onClick={onSelect}
         className={cn(
@@ -89,6 +92,7 @@ function RailItem({ file, reviewId, snapshotId, root, round, biggest, current, o
             {tangents}
           </span>
         )}
+        {unsaved && <span aria-hidden="true" title="Unsaved changes" className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
         {file.viewed === 'yes' && <Check className="h-3.5 w-3.5 shrink-0 text-success-fg" strokeWidth={2} aria-hidden="true" />}
         {file.viewed === 'changedSince' && (
           <span aria-hidden="true" title="Changed since you viewed it" className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning-fg" />
@@ -119,6 +123,7 @@ export function FileRail({ reviewId, snapshotId = '', round, root = null, files,
   const scrub = useRef<{ last: string; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
   const discussions = useDiscussions(reviewId);
+  const unsaved = useDirtyPaths(root);
   const hideResolved = useDiscussionViewStore((state) => state.hideResolved);
   const biggest = useMemo(() => biggestChange(files), [files]);
   const gone = useMemo(() => {
@@ -185,6 +190,7 @@ export function FileRail({ reviewId, snapshotId = '', round, root = null, files,
             round={round}
             biggest={biggest}
             current={file.path === focusedPath}
+            unsaved={unsaved.includes(file.path)}
             onSelect={() => {
               if (!suppressClick.current) onSelect(file.path);
             }}

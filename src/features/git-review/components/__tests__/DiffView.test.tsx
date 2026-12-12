@@ -7,7 +7,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { backendLines, blockSpans, chunkSpans, docOf, lineDiff } from '../../model/__tests__/diffFixtures';
 import { useReviewViewStore } from '../../stores/reviewViewStore';
-import { DiffView, type DiffViewHandle, type DiffViewProps, type InlineBlock } from '../DiffView';
+import { DiffView, type DiffEdit, type DiffViewHandle, type DiffViewProps, type InlineBlock } from '../DiffView';
+
+vi.mock('@/features/file-edit', async () => (await import('../../__tests__/fileEditMock')).fileEditModule());
 
 const PATH = 'notes.txt';
 const numbered = (count: number, replaced: Record<number, string> = {}, dropped: number[] = []) =>
@@ -717,5 +719,188 @@ describe('DiffView’s gutter markers', () => {
     expect(screen.getByRole('tooltip')).toBeInTheDocument();
     fireEvent.scroll(window);
     expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+});
+
+// Typing in the head (design §12.13) -----------------------------------------------
+
+const typable = (text: string, over: Partial<DiffEdit> = {}): DiffEdit => ({
+  text: () => text,
+  revision: 0,
+  onChange: vi.fn(),
+  onSave: vi.fn(),
+  ...over,
+});
+
+describe('DiffView while the reader types in the head', () => {
+  it('lets them type in the head of a unified view, and not in the old text', () => {
+    mount({ edit: typable(HEAD) });
+    const [view] = editors();
+    expect(view!.state.readOnly).toBe(false);
+    expect(view!.contentDOM.getAttribute('contenteditable')).toBe('true');
+    expect(view!.state.doc.toString()).toBe(HEAD);
+    expect(getOriginalDoc(view!.state).toString()).toBe(BASE);
+  });
+
+  it('lets them type in the new version of a split view, and not the old', () => {
+    mount({ mode: 'split', edit: typable(HEAD) });
+    const [a, b] = editors();
+    expect(a!.state.readOnly).toBe(true);
+    expect(a!.contentDOM.getAttribute('contenteditable')).toBe('false');
+    expect(b!.state.readOnly).toBe(false);
+    expect(b!.contentDOM.getAttribute('contenteditable')).toBe('true');
+  });
+
+  it('lets them type in an added file, but there is nothing to type in for a deleted one', () => {
+    const { unmount } = mount({ base: null, head: 'one\n', edit: typable('one\n') });
+    expect(editors()[0]!.contentDOM.getAttribute('contenteditable')).toBe('true');
+    unmount();
+    mount({ base: 'one\n', head: null, edit: typable('one\n') });
+    expect(editors()[0]!.contentDOM.getAttribute('contenteditable')).toBe('false');
+  });
+
+  it('starts from the text it is given, a draft, and draws the changes from that text', () => {
+    const draft = HEAD.replace('statement_05', 'drafted_05');
+    const { props: shown } = mount({ edit: typable(draft) });
+    const view = editors()[0]!;
+    expect(view.state.doc.toString()).toBe(draft);
+    // The backend's diff is of the round's head; the draft has one more change in it.
+    expect(getChunks(view.state)!.chunks).toHaveLength(blockSpans(shown.diff).length + 1);
+  });
+
+  it('draws the changes from what is typed, and takes one back when it is typed away', () => {
+    mount({ edit: typable(HEAD) });
+    const view = editors()[0]!;
+    const before = getChunks(view.state)!.chunks.length;
+    const line = view.state.doc.line(6);
+    view.dispatch({ changes: { from: line.from, to: line.to, insert: 'typed_06' } });
+    expect(getChunks(view.state)!.chunks.length).toBeGreaterThan(before);
+    view.dispatch({ changes: { from: line.from, to: line.from + 'typed_06'.length, insert: line.text } });
+    expect(getChunks(view.state)!.chunks).toHaveLength(before);
+  });
+
+  it('reports each change, as the file’s text', () => {
+    const edit = typable(HEAD);
+    mount({ edit });
+    editors()[0]!.dispatch({ changes: { from: 0, insert: 'zero\n' } });
+    expect(edit.onChange).toHaveBeenLastCalledWith(`zero\n${HEAD}`);
+  });
+
+  it('keeps a file’s missing last line break missing, though a merge view draws one there', () => {
+    const edit = typable('a\nb');
+    mount({ base: 'a\nb', head: 'a\nb', edit });
+    const view = editors()[0]!;
+    expect(view.state.doc.toString()).toBe('a\nb\n');
+    view.dispatch({ changes: { from: 3, insert: 'c' } });
+    expect(edit.onChange).toHaveBeenLastCalledWith('a\nbc');
+  });
+
+  it('keeps its editors for a new set of callbacks, and builds them again when asked to start over', () => {
+    const edit = typable(HEAD);
+    const { update } = mount({ edit });
+    const first = editors()[0]!;
+    update({ edit: { ...edit, onChange: vi.fn() } });
+    expect(editors()[0]).toBe(first);
+    update({ edit: { ...edit, text: () => 'replaced\n', revision: 1 } });
+    expect(first.dom.isConnected).toBe(false);
+    expect(editors()[0]!.state.doc.toString()).toBe('replaced\n');
+  });
+
+  it('is only read again when it is no longer given anything to type in, and shows the round’s text', () => {
+    const { update } = mount({ edit: typable(HEAD.replace('statement_05', 'drafted_05')) });
+    update({ edit: null });
+    const view = editors()[0]!;
+    expect(view.contentDOM.getAttribute('contenteditable')).toBe('false');
+    expect(view.state.doc.toString()).toBe(HEAD);
+  });
+
+  it('keeps how far it was scrolled and which runs were opened through the switch to typing', () => {
+    const { update } = mount({ base: LONG_BASE, head: LONG_HEAD });
+    const view = editors()[0]!;
+    view.dispatch({ effects: uncollapseUnchanged.of(view.state.doc.line(5).from) });
+    expect(document.querySelector('.cm-collapsedLines')).toBeNull();
+    update({ edit: typable(LONG_HEAD) });
+    expect(document.querySelector('.cm-collapsedLines')).toBeNull();
+  });
+
+  it('hands the page the text it holds, and a save', () => {
+    const ref = createRef<DiffViewHandle>();
+    const edit = typable('one\ntwo\n');
+    mount({ base: 'one\ntwo\n', head: 'one\ntwo\n', edit, ref });
+    expect(ref.current!.text()).toBe('one\ntwo\n');
+    editors()[0]!.dispatch({ changes: { from: 0, insert: 'zero\n' } });
+    expect(ref.current!.text()).toBe('zero\none\ntwo\n');
+    expect(ref.current!.save()).toBe(true);
+    expect(edit.onSave).toHaveBeenCalledWith('zero\none\ntwo\n');
+  });
+
+  it('has no text and no save while it is only read', () => {
+    const ref = createRef<DiffViewHandle>();
+    mount({ ref });
+    expect(ref.current!.text()).toBeNull();
+    expect(ref.current!.save()).toBe(false);
+  });
+});
+
+describe('DiffView keeps the page’s lines true while the reader types', () => {
+  it('keeps a block under its lines, and its gutter marks, when a line is inserted above', () => {
+    mount({ edit: typable(HEAD), blocks: [block('d1', 'head', 4, 5)] });
+    const view = editors()[0]!;
+    view.dispatch({ changes: { from: 0, insert: 'zero\n' } });
+    expect(blockEl('d1')?.previousElementSibling).toHaveTextContent('statement_05');
+    expect(blockEl('d1')?.nextElementSibling).toHaveTextContent('statement_06');
+    expect(notes()).toHaveLength(2);
+  });
+
+  it('places the blocks it is given afterwards by the round’s lines, as the editor now numbers them', () => {
+    const { update } = mount({ edit: typable(HEAD), blocks: [block('d1', 'head', 4, 5)] });
+    editors()[0]!.dispatch({ changes: { from: 0, insert: 'zero\n' } });
+    update({ blocks: [block('d1', 'head', 4, 5), block('d2', 'head', 7)] });
+    expect(blockEl('d2')?.previousElementSibling).toHaveTextContent('statement_07');
+    expect(blockEl('d1')?.previousElementSibling).toHaveTextContent('statement_05');
+  });
+
+  it('keeps the picked lines on their text', () => {
+    mount({ edit: typable(HEAD), selection: { path: PATH, side: 'head', startLine: 5, lineCount: 1 } });
+    const view = editors()[0]!;
+    expect(lineClass(view, 5)).toContain('cm-review-selected');
+    view.dispatch({ changes: { from: 0, insert: 'zero\n' } });
+    expect(lineClass(view, 6)).toContain('cm-review-selected');
+    expect(lineClass(view, 5)).not.toContain('cm-review-selected');
+  });
+
+  it('paints a pick it is given by the round’s lines on the lines they are now', () => {
+    const { update } = mount({ edit: typable(HEAD) });
+    editors()[0]!.dispatch({ changes: { from: 0, insert: 'zero\n' } });
+    update({ selection: { path: PATH, side: 'head', startLine: 5, lineCount: 1 } });
+    expect(lineClass(editors()[0]!, 6)).toContain('cm-review-selected');
+    expect(lineClass(editors()[0]!, 5)).not.toContain('cm-review-selected');
+  });
+
+  it('reports a pick by the round’s lines, not the editor’s', () => {
+    const { props: shown } = mount({ edit: typable(HEAD) });
+    const view = editors()[0]!;
+    view.dispatch({ changes: { from: 0, insert: 'zero\n' } });
+    pressNumber(view, 6);
+    expect(shown.onSelect).toHaveBeenLastCalledWith({ path: PATH, side: 'head', startLine: 5, lineCount: 1 });
+  });
+
+  it('reports the line a “+” was pressed beside by the round’s lines too', () => {
+    const onAdd = vi.fn();
+    mount({ edit: typable(HEAD), onAdd });
+    const view = editors()[0]!;
+    view.dispatch({ changes: { from: 0, insert: 'zero\n' } });
+    pressGutter(view, 6);
+    expect(onAdd).toHaveBeenCalledWith({ path: PATH, side: 'head', startLine: 5, lineCount: 1 });
+  });
+
+  it('reports lines as the round has them for a split view’s new version, and the old version as it is', () => {
+    const { props: shown } = mount({ mode: 'split', edit: typable(HEAD) });
+    const [a, b] = editors();
+    b!.dispatch({ changes: { from: 0, insert: 'zero\n' } });
+    pressNumber(b!, 6);
+    expect(shown.onSelect).toHaveBeenLastCalledWith({ path: PATH, side: 'head', startLine: 5, lineCount: 1 });
+    pressNumber(a!, 5);
+    expect(shown.onSelect).toHaveBeenLastCalledWith({ path: PATH, side: 'base', startLine: 5, lineCount: 1 });
   });
 });

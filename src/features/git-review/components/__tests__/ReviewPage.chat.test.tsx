@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/features/code-tangents', async () => (await import('../../__tests__/codeTangentsMock')).codeTangentsModule());
+vi.mock('@/features/file-edit', async () => (await import('../../__tests__/fileEditMock')).fileEditModule());
 vi.mock('@/features/explorer', () => ({
   useExplorerFolders: () => ({ folders: [] }),
   useExplorerIndexCommands: () => mocks.index,

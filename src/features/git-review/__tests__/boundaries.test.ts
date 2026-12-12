@@ -58,6 +58,26 @@ describe('the folders that Review sits between', () => {
   });
 });
 
+describe('the file editor that Explorer and Review share', () => {
+  it('Review reaches it through its public surface only', () => {
+    const reached = reaching('git-review', /(^|\/)file-edit(\/|$)/);
+    expect(reached.filter((found) => !found.endsWith(' imports @/features/file-edit'))).toEqual([]);
+    // The test would pass for the wrong reason if nothing reached it at all.
+    expect(reached.length).toBeGreaterThan(0);
+  });
+
+  it('imports neither Review nor Explorer', () => {
+    expect(reaching('file-edit', /git-review|(^|\/)explorer(\/|$)/)).toEqual([]);
+  });
+
+  it('still gives Review what it uses, from that surface', () => {
+    const surface = readFileSync(join(FEATURES, 'file-edit', 'index.ts'), 'utf8');
+    for (const name of ['useFileForEdit', 'useFileBuffer', 'useSaveFile', 'useDirtyPaths', 'useUnsavedGuard', 'editingExtension', 'EditToggle', 'replaceLines', 'whyNotEditable', 'isEditable']) {
+      expect(surface, name).toContain(name);
+    }
+  });
+});
+
 describe('the lint rule that keeps them so', () => {
   const config = readFileSync(join(ROOT, 'eslint.config.js'), 'utf8');
   const zone = (target: string, from: string) =>
@@ -66,6 +86,11 @@ describe('the lint rule that keeps them so', () => {
   it('closes Chat to Review, and Explorer to Review', () => {
     expect(config).toMatch(zone('chat', 'git-review'));
     expect(config).toMatch(zone('explorer', 'git-review'));
+  });
+
+  it('closes the file editor to Review and Explorer, and opens it to its index file alone', () => {
+    expect(config).toMatch(/target:\s*'\.\/src\/features\/file-edit',\s*from:\s*\['\.\/src\/features\/explorer',\s*'\.\/src\/features\/git-review'\]/);
+    expect(config).toMatch(/target:\s*\['\.\/src\/features\/explorer',\s*'\.\/src\/features\/git-review'\],\s*from:\s*'\.\/src\/features\/file-edit',\s*except:\s*\['\.\/index\.ts'\]/);
   });
 
   it('opens Review to Explorer\'s index file alone', () => {

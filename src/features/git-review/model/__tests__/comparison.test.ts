@@ -6,9 +6,11 @@ import {
   baseName,
   buildComparison,
   currentHead,
+  defaultBranchOf,
   describeNoChanges,
   draftFromSpec,
   newDraft,
+  offersWorktree,
   shortRefName,
   type Comparison,
   type ComparisonDraft,
@@ -63,6 +65,47 @@ describe('building the comparison a mode asks for', () => {
   });
 });
 
+describe('a branch with the work not yet committed to it', () => {
+  const onBranch = (patch: Partial<ComparisonDraft> = {}) => draft({ mode: 'branch', head: 'feat/review', includeWorktree: true, ...patch });
+
+  it('is a range from the default branch to the files on disk, from where they meet', () => {
+    expect(buildComparison(onBranch(), ON_FEATURE)).toEqual({ mode: 'range', base: 'main', head: 'worktree', threeDot: true });
+  });
+
+  it('is compared against the branch chosen, instead of the default', () => {
+    expect(buildComparison(onBranch({ base: ' develop ' }), ON_FEATURE)).toEqual({
+      mode: 'range',
+      base: 'develop',
+      head: 'worktree',
+      threeDot: true,
+    });
+  });
+
+  it('falls back to the branch the repository found when it has none set', () => {
+    const found = { ...ON_FEATURE, defaultBranch: null, detectedDefaultBranch: 'master' };
+    expect(defaultBranchOf(found)).toBe('master');
+    expect(buildComparison(onBranch(), found)).toMatchObject({ base: 'master' });
+  });
+
+  it('asks for nothing while there is no branch to compare against', () => {
+    const none = { ...ON_FEATURE, defaultBranch: null, detectedDefaultBranch: null };
+    expect(buildComparison(onBranch(), none)).toBeNull();
+    expect(buildComparison(onBranch({ base: 'develop' }), none)).toMatchObject({ base: 'develop' });
+  });
+
+  it('is only for the branch that is checked out: another branch has no files on disk of its own', () => {
+    expect(offersWorktree(onBranch(), ON_FEATURE)).toBe(true);
+    expect(offersWorktree(onBranch({ head: 'main' }), ON_FEATURE)).toBe(false);
+    expect(buildComparison(onBranch({ head: 'main' }), ON_FEATURE)).toEqual({ mode: 'branch', head: 'main', base: null });
+    expect(offersWorktree(onBranch({ head: '' }), repository({ kind: 'unborn', name: 'main' }))).toBe(false);
+  });
+
+  it('is an ordinary branch review when the box is not ticked, or the repository is not known', () => {
+    expect(buildComparison(onBranch({ includeWorktree: false }), ON_FEATURE)).toEqual({ mode: 'branch', head: 'feat/review', base: null });
+    expect(buildComparison(onBranch())).toEqual({ mode: 'branch', head: 'feat/review', base: null });
+  });
+});
+
 describe('starting a draft', () => {
   it('opens on uncommitted changes with the checked-out branch ready for the other modes', () => {
     expect(newDraft(ON_FEATURE)).toEqual({
@@ -73,6 +116,7 @@ describe('starting a draft', () => {
       commitsOn: 'feat/review',
       commit: '',
       threeDot: true,
+      includeWorktree: false,
     });
   });
 
@@ -90,10 +134,17 @@ describe('starting a draft', () => {
     [{ mode: 'branch', head: 'feat/x', base: null }, { mode: 'branch', head: 'feat/x', base: '' }],
     [{ mode: 'commit', commit: 'abc1234' }, { mode: 'commit', commit: 'abc1234' }],
     [{ mode: 'range', base: 'v1', head: 'v2', threeDot: false }, { mode: 'range', base: 'v1', head: 'v2', threeDot: false }],
+    [{ mode: 'range', base: 'main', head: 'worktree', threeDot: true }, { mode: 'branch', head: 'feat/review', base: '', includeWorktree: true }],
+    [{ mode: 'range', base: 'develop', head: 'worktree', threeDot: true }, { mode: 'branch', head: 'feat/review', base: 'develop', includeWorktree: true }],
   ])('edits %j as the same comparison', (spec, expected) => {
     expect(draftFromSpec(spec, ON_FEATURE)).toMatchObject(expected);
     // Asking for what was opened gives back what it was, bar a mode the picker does not offer.
-    if (spec.mode !== 'unstaged') expect(buildComparison(draftFromSpec(spec, ON_FEATURE))).toEqual(spec);
+    if (spec.mode !== 'unstaged') expect(buildComparison(draftFromSpec(spec, ON_FEATURE), ON_FEATURE)).toEqual(spec);
+  });
+
+  it('keeps a range to the files on disk that does not start where the two meet as a range', () => {
+    const spec: Comparison = { mode: 'range', base: 'main', head: 'worktree', threeDot: false };
+    expect(draftFromSpec(spec, ON_FEATURE)).toMatchObject({ mode: 'range', head: 'worktree', includeWorktree: false });
   });
 
   it('opens a change request as a fresh draft: the picker cannot edit one', () => {
