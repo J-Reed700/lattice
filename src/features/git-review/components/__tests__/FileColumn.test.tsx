@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { act, screen } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,10 +9,12 @@ import type * as Wire from '@/lib/bindings';
 import { renderWithApi } from '@/tests/renderWithApi';
 
 import { codeTangentState, resetCodeTangents, tangentFixture } from '../../__tests__/codeTangentsMock';
-import { anchorFixture, discussionFixture } from '../../__tests__/discussionFixtures';
+import { anchorFixture, commentFixture, discussionFixture } from '../../__tests__/discussionFixtures';
+import { fileEdit, fileOnDisk, fileRefused, resetFileEdit, typedInto } from '../../__tests__/fileEditMock';
 import { fileFixture, ROOT } from '../../__tests__/fixtures';
 import { lineStats } from '../../model/format';
 import { useDiscussionViewStore } from '../../stores/discussionViewStore';
+import { useEditViewStore } from '../../stores/editViewStore';
 import { explorerLink, FileColumn, type FileColumnProps } from '../FileColumn';
 
 const state = vi.hoisted(() => ({
@@ -23,6 +25,8 @@ const state = vi.hoisted(() => ({
   interdiffCalls: [] as Array<Record<string, unknown>>,
   navigate: vi.fn(),
   refetch: vi.fn(),
+  /** Draw the content of the blocks the diff is given, as the diff view does. */
+  renderBlocks: false,
 }));
 
 vi.mock('../../api/queries', async (importOriginal) => ({
@@ -51,9 +55,10 @@ vi.mock('../DiffView', () => ({
     base: string | null;
     head: string | null;
     selection: unknown;
-    blocks?: Array<{ key: string; content?: unknown }>;
+    blocks?: Array<{ key: string; content: ReactNode }>;
     reveal?: string | null;
     floating?: { node: ReactNode } | null;
+    edit?: unknown;
   }) => (
     <div
       data-testid="diff"
@@ -66,13 +71,16 @@ vi.mock('../DiffView', () => ({
       data-composer={String((props.blocks?.find((block) => block.key === 'composer')?.content as { key?: string } | undefined)?.key ?? '')}
       data-picked={props.selection === null ? 'no' : 'yes'}
       data-reveal={props.reveal ?? ''}
+      data-editable={props.edit ? 'yes' : 'no'}
     >
       {props.floating?.node}
+      {state.renderBlocks && props.blocks?.map((block) => <div key={block.key}>{block.content}</div>)}
     </div>
   ),
 }));
 
 vi.mock('@/features/code-tangents', async () => (await import('../../__tests__/codeTangentsMock')).codeTangentsModule());
+vi.mock('@/features/file-edit', async () => (await import('../../__tests__/fileEditMock')).fileEditModule());
 
 vi.mock('@/components/TiptapEditor', () => ({
   TiptapViewer: ({ content }: { content: string }) => <div>{content}</div>,
@@ -147,8 +155,12 @@ function column(over: Partial<FileColumnProps> = {}) {
 }
 
 const initialDiscussions = useDiscussionViewStore.getInitialState();
+const initialEdit = useEditViewStore.getInitialState();
 
 beforeEach(() => {
+  state.renderBlocks = false;
+  resetFileEdit();
+  useEditViewStore.setState(initialEdit, true);
   state.calls.length = 0;
   state.interdiffCalls.length = 0;
   state.navigate.mockClear();
@@ -794,5 +806,138 @@ describe('FileColumn’s link to Explorer with a line', () => {
     const file = fileFixture('src/a.rs');
     expect(explorerLink(ROOT, file, 12)).toBe(`/explorer?root=${encodeURIComponent(ROOT)}&path=src%2Fa.rs&line=12`);
     expect(explorerLink(ROOT, fileFixture('src/gone.rs', { status: 'deleted' }), 12)).toBe(`/explorer?root=${encodeURIComponent(ROOT)}`);
+  });
+});
+
+describe('FileColumn in Edit mode', () => {
+  const PATH = 'src/a.rs';
+  // What `loaded()` gives as the round's head, so the file on disk is the round's version unless a test says it moved.
+  const ON_DISK = 'one\n2\n';
+  const edit = () => screen.getByTestId('diff').getAttribute('data-editable');
+
+  beforeEach(() => {
+    fileOnDisk(ROOT, PATH, ON_DISK);
+  });
+
+  it('gives the diff nothing to type in while the page is only reviewing', () => {
+    column();
+    expect(edit()).toBe('no');
+    expect(screen.queryByText('Read only')).toBeNull();
+  });
+
+  it('gives the diff something to type in once the file is read, when the page is in Edit mode', () => {
+    useEditViewStore.getState().begin();
+    column();
+    expect(edit()).toBe('yes');
+    expect(screen.queryByText('Read only')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('is read-only over a comparison with an earlier round, and says why', () => {
+    useEditViewStore.getState().begin();
+    state.interdiff = { data: undefined, isPending: true, isError: false, error: null, refetch: state.refetch };
+    column({ latestRound: 3, choices: { extended: false, wholeFile: false, pointer: false, since: 1 } });
+    expect(screen.getByText('Read only')).toHaveAttribute('title', expect.stringContaining('go back to this round to edit it'));
+  });
+
+  it.each([
+    ['a binary file', { head: side({ binary: true }) }, 'Binary files are not edited here'],
+    ['a file too large to read', { head: side({ tooLarge: true }) }, 'This file is too large to edit'],
+    ['a file stored with Git LFS', { head: side({ lfs: true }) }, 'This file is stored with Git LFS; the file on disk is its pointer'],
+  ])('is read-only for %s, and says why in its header', (_name, over, reason) => {
+    useEditViewStore.getState().begin();
+    loaded(over);
+    column();
+    expect(screen.getByText('Read only')).toHaveAttribute('title', reason);
+  });
+
+  it('is read-only for a deleted file', () => {
+    useEditViewStore.getState().begin();
+    column({ file: fileFixture(PATH, { status: 'deleted' }) });
+    expect(screen.getByText('Read only')).toHaveAttribute('title', 'The file is deleted in this review');
+    expect(edit()).toBe('no');
+  });
+
+  it('is read-only when reading the file for editing is refused, with the reason given', () => {
+    useEditViewStore.getState().begin();
+    fileRefused(ROOT, PATH, 'Lattice only edits files in folders you have opened in Explorer');
+    column();
+    expect(edit()).toBe('no');
+    expect(screen.getByText('Read only')).toHaveAttribute('title', 'Lattice only edits files in folders you have opened in Explorer');
+  });
+
+  it('is read-only without a folder to save to', () => {
+    useEditViewStore.getState().begin();
+    column({ root: null });
+    expect(edit()).toBe('no');
+  });
+
+  it('has a dot and a Save button in its header while it holds text that is not saved', async () => {
+    useEditViewStore.getState().begin();
+    const { user } = column();
+    expect(screen.queryByRole('img', { name: 'Unsaved changes' })).toBeNull();
+    expect(screen.queryByRole('button', { name: `Save ${PATH}` })).toBeNull();
+    act(() => typedInto(ROOT, PATH, 'one\nthree\n'));
+    expect(screen.getByRole('img', { name: 'Unsaved changes' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: `Save ${PATH}` }));
+    await waitFor(() => expect(fileEdit.saves).toEqual([{ root: ROOT, path: PATH, text: 'one\nthree\n' }]));
+    await waitFor(() => expect(useEditViewStore.getState().saved).toEqual([PATH]));
+    await waitFor(() => expect(screen.queryByRole('img', { name: 'Unsaved changes' })).toBeNull());
+  });
+
+  it('keeps its dot on the tab of a folded column, and does not read the file for editing there', () => {
+    useEditViewStore.getState().begin();
+    act(() => typedInto(ROOT, PATH, 'one\nthree\n'));
+    column({ collapsed: true });
+    expect(screen.getByRole('img', { name: 'Unsaved changes' })).toBeInTheDocument();
+    expect(screen.queryByTestId('diff')).toBeNull();
+  });
+
+  it('says so when the file on disk is not the round’s version, which the saved file is not either', () => {
+    useEditViewStore.getState().begin();
+    fileOnDisk(ROOT, PATH, 'changed on disk\n');
+    column();
+    expect(screen.getByRole('status')).toHaveTextContent('This file changed on disk after the round was read');
+    expect(useEditViewStore.getState().moved).toEqual([PATH]);
+  });
+
+  it('does not say so for a file it saved itself', () => {
+    useEditViewStore.getState().begin();
+    useEditViewStore.getState().noteSaved(PATH);
+    fileOnDisk(ROOT, PATH, 'saved by this column\n');
+    column();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(useEditViewStore.getState().moved).toEqual([]);
+  });
+});
+
+describe('FileColumn’s Apply on a suggestion', () => {
+  const suggestion = (over: Partial<Wire.DiscussionDto> = {}) =>
+    discussionFixture({ id: 'd1', comments: [commentFixture({ suggestion: 'let a = 2;' })], ...over });
+
+  beforeEach(() => {
+    state.renderBlocks = true;
+  });
+
+  it('is on a suggestion in a review of the files on disk', () => {
+    column({ discussions: [suggestion()] });
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeInTheDocument();
+  });
+
+  it('is off in a review of commits, which are history, and without a folder', () => {
+    const { unmount } = column({
+      discussions: [suggestion()],
+      round: { headKind: 'commit', headCommit: 'h'.repeat(40), baseCommit: 'b'.repeat(40) },
+    });
+    expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull();
+    unmount();
+    column({ discussions: [suggestion()], root: null });
+    expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull();
+  });
+
+  it('is off while the page is in Edit mode, where the file on disk is not what the editor holds', () => {
+    useEditViewStore.getState().begin();
+    column({ discussions: [suggestion()] });
+    expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull();
   });
 });

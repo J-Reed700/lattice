@@ -137,6 +137,7 @@ export const COMMAND_PLUGINS = {
   explorer_locate_file: 'explorer',
   explorer_read_file: 'explorer',
   explorer_resolve_root: 'explorer',
+  explorer_save_file: 'explorer',
   explorer_search: 'explorer',
   export_all_learning_packs: 'learning',
   export_learning_checker_examples: 'learning',

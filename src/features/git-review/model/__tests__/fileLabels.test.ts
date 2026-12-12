@@ -14,6 +14,11 @@ describe('describeFile', () => {
     expect(describeFile(file, 1)).toBe('src/a.rs, added, viewed, 2 open discussions, 1 tangent');
     expect(describeFile(fileFixture('a.rs', { viewed: 'changedSince' }), 3)).toBe('a.rs, modified, changed since viewed, 3 tangents');
   });
+
+  it('says when the file has edits that are not saved, after the rest', () => {
+    expect(describeFile(fileFixture('src/a.rs'), 0, true)).toBe('src/a.rs, modified, unsaved edits');
+    expect(describeFile(fileFixture('src/a.rs', { openDiscussions: 1 }), 2, true)).toBe('src/a.rs, modified, 1 open discussion, 2 tangents, unsaved edits');
+  });
 });
 
 describe('splitPath', () => {

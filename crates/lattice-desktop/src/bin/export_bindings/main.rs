@@ -110,6 +110,7 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             lattice::features::explorer::plugin::explorer_resolve_root,
             lattice::features::explorer::plugin::explorer_list_dir,
             lattice::features::explorer::plugin::explorer_read_file,
+            lattice::features::explorer::plugin::explorer_save_file,
             lattice::features::explorer::plugin::explorer_locate_file,
             lattice::features::explorer::plugin::explorer_search,
             lattice::features::explorer::plugin::set_conversation_explorer_root,

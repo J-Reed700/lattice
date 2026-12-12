@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 
 import { bracketMatching, codeFolding, foldGutter, foldKeymap } from '@codemirror/language';
 import { openSearchPanel } from '@codemirror/search';
-import { EditorState, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { createPortal } from 'react-dom';
 
@@ -39,6 +39,13 @@ export interface CodeViewerProps {
   /** Where content sits under a line; `renderInline` says what the content of each is. Keep the list as it is until a block comes or goes. */
   inlines?: readonly InlineBlock[];
   renderInline?: (_id: string) => ReactNode;
+  /**
+   * What makes the file editable (the file editor's extension): the viewer is read-only without it,
+   * and gains or loses it in place, so its scroll, folds and marks stay. While it is set `text` is
+   * only where the document starts, and what is typed is the editor's own: keep `text` as it is
+   * until the document is to be replaced.
+   */
+  editing?: Extension | null;
 }
 
 function foldMarker(open: boolean): HTMLElement {
@@ -55,6 +62,11 @@ const folding: Extension = [
   foldGutter({ markerDOM: foldMarker }),
   keymap.of(foldKeymap),
 ];
+
+/** The part of the editor that is editable or not, swapped without rebuilding the view. */
+const editableSlot = new Compartment();
+/** What a file is without an editor: read, not typed in. */
+const readOnly: Extension = [EditorState.readOnly.of(true), EditorView.editable.of(false)];
 
 /** Whether a key press belongs to something else: a field being typed in, or a dialog. */
 const ownedElsewhere = (target: EventTarget | null) =>
@@ -78,22 +90,25 @@ export function CodeViewer({
   onPressMark,
   inlines,
   renderInline,
+  editing,
 }: CodeViewerProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   // The editor that is showing now, which what the owner gives the viewer (marks, blocks, the pick) is put into: it
   // follows every editor there is, whatever made a new one, so none is left without them.
   const [editor, setEditor] = useState<EditorView | null>(null);
-  // The gutter reads the latest callbacks without rebuilding the editor.
+  // The gutter reads the latest callbacks, and a rebuilt view the latest editing, without rebuilding the editor.
   const onSelectRef = useRef(onSelectLines);
   // A new editor starts from the latest language; a change of it alone is
   // applied to the open editor, below.
   const languageRef = useRef(language);
   const onPressMarkRef = useRef(onPressMark);
+  const editingRef = useRef(editing);
   useLayoutEffect(() => {
     onSelectRef.current = onSelectLines;
     languageRef.current = language;
     onPressMarkRef.current = onPressMark;
+    editingRef.current = editing;
   });
   // The elements the editor draws for the blocks under lines, which `renderInline` fills, and the one the actions sit in.
   const [blockHosts, setBlockHosts] = useState<ReadonlyMap<string, HTMLElement>>(() => new Map());
@@ -133,8 +148,7 @@ export function CodeViewer({
           rangeHighlight({ className: 'cm-explorer-highlight' }),
           inlineBlocks({ onHost: hostBlock }),
           lineTooltip(actionsHost),
-          EditorState.readOnly.of(true),
-          EditorView.editable.of(false),
+          editableSlot.of(editingRef.current ?? readOnly),
           // Focusable, so ⌘F and the fold keys reach it after a click.
           EditorView.contentAttributes.of({ 'aria-label': `Contents of ${path}`, tabindex: '0' }),
         ],
@@ -148,6 +162,21 @@ export function CodeViewer({
       setEditor(null);
     };
   }, [actionsHost, hostBlock, path, text]);
+
+  // Editing begins and ends in the view that is there. A viewer shows `text`, so what was typed
+  // and not kept does not stay on screen once editing ends.
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const ending = wasEditing.current && !editing;
+    wasEditing.current = Boolean(editing);
+    const effects = editableSlot.reconfigure(editing ?? readOnly);
+    const shown = view.state.doc;
+    const wanted = view.state.toText(text);
+    if (ending && !shown.eq(wanted)) view.dispatch({ effects, changes: { from: 0, to: shown.length, insert: wanted } });
+    else view.dispatch({ effects });
+  }, [editing, text]);
 
   // The grammar loads after the text shows, and a new language for the same
   // file recolors the open editor: its marks, folds and scroll stay put.
@@ -190,7 +219,10 @@ export function CodeViewer({
     const onKeyDown = (event: KeyboardEvent) => {
       const view = viewRef.current;
       if (!view || event.defaultPrevented || event.altKey || event.shiftKey) return;
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'f' || ownedElsewhere(event.target)) return;
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'f') return;
+      // The editor itself is a field being typed in, and finding in it is what ⌘F is for.
+      const inEditor = event.target instanceof Node && view.dom.contains(event.target);
+      if (ownedElsewhere(event.target) && !inEditor) return;
       event.preventDefault();
       openSearchPanel(view);
     };

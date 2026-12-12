@@ -62,6 +62,8 @@ export function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShortcutsMod
         { keys: [cmd, '['], description: 'Back to the previous file' },
         { keys: [cmd, ']'], description: 'Forward to the next file' },
         { keys: [cmd, '\\'], description: 'Hide or show the folder tree' },
+        { keys: [cmd, 'E'], description: 'Edit the open file, or go back to reading it' },
+        { keys: [cmd, 'S'], description: 'Save the file you are editing' },
         { keys: ['T'], description: 'Ask a tangent about the lines you picked' },
       ],
     },

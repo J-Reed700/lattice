@@ -1,5 +1,5 @@
 //! Read-only filesystem work inside a scope: listing, reading, searching and
-//! finding files. Nothing here writes to the folder.
+//! finding files. Nothing here writes to the folder; saving a file is `edit`.
 //!
 //! Walking honours `.gitignore` (inside a git repository or not) and always
 //! skips `.git`. Symlinks are never followed by a walk; a listing shows one
@@ -10,11 +10,13 @@ use super::dto::{
     ExplorerSearchMatchDto, ExplorerSearchResultDto,
 };
 use ignore::WalkBuilder;
+use lattice_core::domain::file_edit::{split_bom, DiskText, Fingerprint};
 use lattice_core::shared::fs::language::language_for;
 use lattice_core::shared::fs::scope::{Scope, ScopedPath};
 use lattice_core::shared::path_safety::reject_parent_components;
 use lattice_core::shared::{AppError, Result};
 use regex::{Regex, RegexBuilder};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io::Read;
@@ -302,7 +304,11 @@ pub fn read_file(scope: &Scope, path: &str) -> Result<ExplorerFileDto> {
     };
     let (bytes, _) = read_prefix(&file.canonical, limit).map_err(read_error)?;
     let binary = looks_binary(&bytes);
-    let text = (!too_large && !binary).then(|| String::from_utf8_lossy(&bytes).into_owned());
+    let (text, fingerprint) = if too_large || binary {
+        (None, None)
+    } else {
+        text_and_fingerprint(&bytes)
+    };
     let line_count = text
         .as_deref()
         .map_or(0, |text| text.lines().count() as u32);
@@ -316,7 +322,33 @@ pub fn read_file(scope: &Scope, path: &str) -> Result<ExplorerFileDto> {
         language,
         binary,
         too_large,
+        fingerprint,
     })
+}
+
+/// The fingerprint of a file's bytes: the name of that version of the file,
+/// which a save carries back to say what the editor started from.
+pub(super) fn fingerprint_of(bytes: &[u8]) -> Fingerprint {
+    Fingerprint::from_digest(Sha256::digest(bytes).into())
+}
+
+/// The text of a file that was read whole, and its fingerprint when it is
+/// plain UTF-8 text, the only kind an edit can save back unchanged. Any
+/// other file is shown with its invalid bytes replaced, as the viewer always
+/// has, and has no fingerprint, so nothing offers to save it. The
+/// byte-order mark is left off the text either way: the editor cannot show
+/// it, and a save puts it back.
+fn text_and_fingerprint(bytes: &[u8]) -> (Option<String>, Option<String>) {
+    match DiskText::read(bytes) {
+        Ok(disk) => (
+            Some(disk.into_text()),
+            Some(fingerprint_of(bytes).to_string()),
+        ),
+        Err(_) => {
+            let (_, body) = split_bom(bytes);
+            (Some(String::from_utf8_lossy(body).into_owned()), None)
+        }
+    }
 }
 
 /// A search over the scope's text files.

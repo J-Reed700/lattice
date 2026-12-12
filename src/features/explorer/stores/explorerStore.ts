@@ -80,6 +80,8 @@ export interface ExplorerState {
    * for again. Kept for the open folder only.
    */
   aliases: Readonly<Record<string, string>>;
+  /** Edit mode: the open file can be changed and saved. It stays on from file to file until it is turned off or the folder changes. */
+  editing: boolean;
 
   setRoot: (_root: ExplorerRoot | null) => void;
   toggleExpanded: (_path: string) => void;
@@ -98,6 +100,7 @@ export interface ExplorerState {
    */
   retarget: (_from: string, _to: string) => void;
   setSelection: (_range: ExplorerLineRange | null) => void;
+  setEditing: (_editing: boolean) => void;
   /** Open a file and light up the lines a line reference names. */
   reveal: (_path: string, _range: ExplorerLineRange) => void;
 }
@@ -145,6 +148,67 @@ function leaving(state: ExplorerState): Pick<ExplorerState, 'back' | 'forward'> 
 
 let nonce = 0;
 
+let flushEdit: (() => void) | null = null;
+
+/**
+ * The open file's editor says how to hand over what it holds that the file's
+ * buffer has not heard yet (the editor reports a beat after typing), so a
+ * change of file or folder asks about the work the person really has. Returns
+ * how to take it back.
+ */
+export function registerEditFlush(flush: () => void): () => void {
+  flushEdit = flush;
+  return () => {
+    if (flushEdit === flush) flushEdit = null;
+  };
+}
+
+/** Hands the open editor's latest text to its buffer; nothing when none is open. */
+export function flushPendingEdit(): void {
+  flushEdit?.();
+}
+
+/**
+ * What the store needs to know about unsaved edits, which the file view hands
+ * over while it is on screen. The store is read by screens that never edit, so
+ * it does not import the file editor; nothing is edited while no file view
+ * is there to say so.
+ */
+export interface UnsavedWork {
+  /** The files of the folder with changes that are not saved. */
+  paths: (_root: string) => readonly string[];
+  /** Asks what becomes of them; `true` when it is fine to go on. */
+  confirm: (_root: string, _paths: readonly string[]) => Promise<boolean>;
+}
+
+let unsavedWork: UnsavedWork | null = null;
+
+/** The file view says where unsaved edits are and how to ask about them. Returns how to take it back. */
+export function registerUnsavedWork(work: UnsavedWork): () => void {
+  unsavedWork = work;
+  return () => {
+    if (unsavedWork === work) unsavedWork = null;
+  };
+}
+
+/**
+ * Runs `change` at once when it drops no work: the open file is clean or was
+ * not being edited. Otherwise the person is asked what becomes of their unsaved
+ * edits first (save, discard, or stay), and `change` runs only if they go on.
+ */
+function afterUnsaved(state: ExplorerState, change: () => void): void {
+  flushPendingEdit();
+  const { root, openPath } = state;
+  const work = unsavedWork;
+  if (!work || !root || !openPath || !work.paths(root.root).includes(openPath)) {
+    change();
+    return;
+  }
+  void work.confirm(root.root, [openPath]).then((proceed) => {
+    if (proceed) change();
+  });
+}
+
 export const useExplorerStore = create<ExplorerState>((set, get) => ({
   root: read<ExplorerRoot | null>(ROOT_KEY, null),
   expanded: new Set<string>(),
@@ -154,12 +218,15 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
   selection: null,
   highlight: null,
   aliases: {},
+  editing: false,
 
   setRoot: (root) => {
     if (root?.root === get().root?.root) return;
-    write(ROOT_KEY, root);
-    // Paths are relative to the root, so nothing about the old view carries over.
-    set({ root, expanded: new Set(), openPath: null, back: [], forward: [], selection: null, highlight: null, aliases: {} });
+    afterUnsaved(get(), () => {
+      write(ROOT_KEY, root);
+      // Paths are relative to the root, so nothing about the old view carries over.
+      set({ root, expanded: new Set(), openPath: null, back: [], forward: [], selection: null, highlight: null, aliases: {}, editing: false });
+    });
   },
 
   toggleExpanded: (path) => {
@@ -180,7 +247,7 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
   openFile: (cited) => {
     const path = get().aliases[cited] ?? cited;
     if (get().openPath === path) return;
-    set({ ...leaving(get()), openPath: path, selection: null, highlight: null });
+    afterUnsaved(get(), () => set({ ...leaving(get()), openPath: path, selection: null, highlight: null }));
   },
 
   showFile: (cited) => {
@@ -190,34 +257,42 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
       if (expanded !== get().expanded) set({ expanded });
       return;
     }
-    set({ ...leaving(get()), expanded, openPath: path, selection: null, highlight: null });
+    afterUnsaved(get(), () =>
+      set({ ...leaving(get()), expanded: withAncestors(get().expanded, path), openPath: path, selection: null, highlight: null }),
+    );
   },
 
   goBack: () => {
-    const { back, forward, openPath, expanded } = get();
-    const path = back[back.length - 1];
-    if (!path) return;
-    set({
-      back: back.slice(0, -1),
-      forward: openPath ? [...forward, openPath] : forward,
-      openPath: path,
-      expanded: withAncestors(expanded, path),
-      selection: null,
-      highlight: null,
+    if (!get().back[get().back.length - 1]) return;
+    afterUnsaved(get(), () => {
+      const { back, forward, openPath, expanded } = get();
+      const path = back[back.length - 1];
+      if (!path) return;
+      set({
+        back: back.slice(0, -1),
+        forward: openPath ? [...forward, openPath] : forward,
+        openPath: path,
+        expanded: withAncestors(expanded, path),
+        selection: null,
+        highlight: null,
+      });
     });
   },
 
   goForward: () => {
-    const { back, forward, openPath, expanded } = get();
-    const path = forward[forward.length - 1];
-    if (!path) return;
-    set({
-      back: openPath ? [...back, openPath] : back,
-      forward: forward.slice(0, -1),
-      openPath: path,
-      expanded: withAncestors(expanded, path),
-      selection: null,
-      highlight: null,
+    if (!get().forward[get().forward.length - 1]) return;
+    afterUnsaved(get(), () => {
+      const { back, forward, openPath, expanded } = get();
+      const path = forward[forward.length - 1];
+      if (!path) return;
+      set({
+        back: openPath ? [...back, openPath] : back,
+        forward: forward.slice(0, -1),
+        openPath: path,
+        expanded: withAncestors(expanded, path),
+        selection: null,
+        highlight: null,
+      });
     });
   },
 
@@ -238,17 +313,24 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
 
   setSelection: (selection) => set({ selection }),
 
+  setEditing: (editing) => set({ editing }),
+
   reveal: (cited, range) => {
     const path = get().aliases[cited] ?? cited;
-    const expanded = new Set(get().expanded);
-    for (const dir of ancestors(path)) expanded.add(dir);
-    nonce += 1;
-    set({
-      expanded,
-      // A selection belongs to the file it was made in.
-      ...(get().openPath === path ? {} : { ...leaving(get()), openPath: path, selection: null }),
-      highlight: { path, range, nonce },
-    });
+    const apply = () => {
+      const expanded = new Set(get().expanded);
+      for (const dir of ancestors(path)) expanded.add(dir);
+      nonce += 1;
+      set({
+        expanded,
+        // A selection belongs to the file it was made in.
+        ...(get().openPath === path ? {} : { ...leaving(get()), openPath: path, selection: null }),
+        highlight: { path, range, nonce },
+      });
+    };
+    // Lines of the file already open light up in place; another file replaces it.
+    if (get().openPath === path) apply();
+    else afterUnsaved(get(), apply);
   },
 }));
 

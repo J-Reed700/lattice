@@ -12,6 +12,7 @@ import type * as Wire from '@/lib/bindings';
 import { useToastStore } from '@/stores/toastStore';
 
 import { anchorFixture, commentFixture, discussionFixture, draftFixture } from '../../__tests__/discussionFixtures';
+import { resetFileEdit } from '../../__tests__/fileEditMock';
 import { fileFixture, reviewFixture } from '../../__tests__/fixtures';
 import { useDiscussionViewStore } from '../../stores/discussionViewStore';
 import { useReviewViewStore, type LineSelection } from '../../stores/reviewViewStore';
@@ -21,7 +22,7 @@ import { ColumnStrip, type ColumnStripHandle, type ColumnStripProps } from '../C
 import type { DiffViewHandle } from '../DiffView';
 
 const mocks = vi.hoisted(() => {
-  const handles = new Map<string, { goToChange: Mock; scrollPage: Mock; openSearch: Mock; currentChange: Mock; revealLines: Mock }>();
+  const handles = new Map<string, { goToChange: Mock; scrollPage: Mock; openSearch: Mock; currentChange: Mock; revealLines: Mock; text: Mock; save: Mock }>();
   const side = { text: 'x\n', binary: false, tooLarge: false, lossy: false, lfs: false, lineEnding: 'lf', lineCount: 1, size: 2 };
   return {
     handles,
@@ -48,6 +49,8 @@ const mocks = vi.hoisted(() => {
           openSearch: vi.fn(),
           currentChange: vi.fn(() => null),
           revealLines: vi.fn(),
+          text: vi.fn(() => null),
+          save: vi.fn(() => false),
         };
         handles.set(path, handle);
       }
@@ -78,6 +81,7 @@ vi.mock('@/components/TiptapEditor', () => ({
   TiptapViewer: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 vi.mock('@/features/code-tangents', async () => (await import('../../__tests__/codeTangentsMock')).codeTangentsModule());
+vi.mock('@/features/file-edit', async () => (await import('../../__tests__/fileEditMock')).fileEditModule());
 vi.mock('@/hooks/useAppNavigate', () => ({ useAppNavigate: () => mocks.navigate }));
 
 // The discussions are read and written through the backend, which the hooks' own tests cover.
@@ -169,6 +173,7 @@ const THREE = () => [fileFixture('src/a.rs'), fileFixture('src/b.rs'), fileFixtu
 const region = () => screen.getByRole('region', { name: 'Changed files' });
 
 beforeEach(() => {
+  resetFileEdit();
   useReviewViewStore.setState(initial, true);
   useDiscussionViewStore.setState(initialDiscussions, true);
   useToastStore.setState({ toasts: [] });
@@ -224,6 +229,19 @@ describe('ColumnStrip', () => {
     expect(focused()).toBe('src/a.rs');
     rerenderWith([fileFixture('src/b.rs'), fileFixture('docs/c.md')]);
     expect(focused()).toBe('src/b.rs');
+  });
+});
+
+describe('saving the file in a column (Edit mode)', () => {
+  it('asks the focused column’s diff to save, and takes the key only when it had something to save', () => {
+    const { handle } = show(THREE());
+    expect(handle('saveFile')).toBe(false);
+    expect(mocks.handleFor('src/a.rs').save).toHaveBeenCalledOnce();
+    handle('nextColumn');
+    mocks.handleFor('src/b.rs').save.mockReturnValue(true);
+    expect(handle('saveFile')).toBe(true);
+    expect(mocks.handleFor('src/b.rs').save).toHaveBeenCalledOnce();
+    expect(mocks.handleFor('src/a.rs').save).toHaveBeenCalledOnce();
   });
 });
 

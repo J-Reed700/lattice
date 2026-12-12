@@ -95,6 +95,8 @@ typed anything, Quick capture offers to import that page instead.
 | ⌘F | Find in the open file (in Explorer) |
 | ⌘[ / ⌘] | Back to the previous file / forward to the next (in Explorer) |
 | T | Ask a tangent about the lines you picked (in Explorer) |
+| ⌘E | Edit the open file, or go back to reading it (in Explorer; also in Review) |
+| ⌘S | Save the file you are editing (in Explorer or Review) |
 | `l`, `h`, `j`, `k` and more | Move around the columns (in Review; see [Review](#review)) |
 
 The same list is available from the command palette under **Keyboard
@@ -323,11 +325,12 @@ Explorer (⌘6) puts a folder from your disk on the left and a chat on the right
 
 1. Click **Choose a folder…** and pick a folder, or open one from **Your
    folders** on the start screen.
-2. Browse the tree and open files in a read-only viewer. It colours the syntax
+2. Browse the tree and open files in a viewer. It colours the syntax
    of about 45 languages (C and C++, Rust, TypeScript, Python, Markdown,
    CMake, shell and more), folds blocks from the gutter, and finds text in the
    open file with ⌘F. The ‹ › buttons above the file (or ⌘[ and ⌘]) step back
-   and forward through the files you've opened, line links included.
+   and forward through the files you've opened, line links included. The
+   viewer is read-only until you press **Edit** (see below).
 3. Ask about the folder in the chat. The chat can list, read and search files
    inside the folder, and when it mentions lines (for example
    `src/main.rs:10-24`) they appear as links that open the file and highlight
@@ -345,6 +348,31 @@ Explorer (⌘6) puts a folder from your disk on the left and a chat on the right
 4. Click line numbers in the viewer to pick lines (drag, or shift-click, for
    several). They go with your next message to the chat, and a small bar
    under them offers **Ask a tangent** (or press **T**) and **Ask in the chat**.
+
+**Editing a file.** Press **Edit** above the file, or ⌘E, to change it in
+place: the viewer becomes an editor, with undo and redo (⌘Z, ⌘⇧Z) and Tab to
+indent (press Esc to leave the editor with the keyboard), and the lines you
+picked and the tangent marks stay where they are. A dot on the button says the
+file has changes that aren't saved; ⌘S saves them. Edit mode stays on as you
+open other files, and ⌘E turns it off; if a file has unsaved changes, Lattice
+asks whether to save them, discard them or stay before you turn it off, open
+another file, change folder or leave Explorer.
+
+Saving changes only that file's text. Lattice never creates, renames, deletes,
+stages or commits files, and doesn't edit anything inside a `.git` folder.
+Only a text file that opened whole (UTF-8, no NUL bytes, not too large to show)
+can be edited, and the **Edit** button says why when it can't. A file can be at
+most 8 MiB after saving. The file keeps its own line endings (CRLF or LF),
+byte-order mark, permissions, and, if it is a link, stays a link. A save writes
+to a temporary file beside it and then swaps it in, so a failed save never
+leaves half a file.
+
+If the file changed on disk after you began editing it (another program, a
+branch switch, a formatter), Lattice writes nothing and shows **This file changed
+on disk**: **Compare** puts the disk's version beside yours so you can edit yours
+into what you want to keep and **Save this**; **Keep mine** overwrites the file
+with your version; **Use the disk version** drops your changes; **Cancel** leaves
+everything as it is. Lattice only saves in folders you have opened in Explorer.
 
 **Tangents on code.** A tangent is a side conversation about just the lines
 you picked. **Ask a tangent** opens a box for your question; the answer comes as
@@ -365,7 +393,8 @@ flips to Reviewer on the same repository, taking the file you have open and the
 first line you picked with it. Reviewer's switch brings you back to that file and
 line.
 
-The folder is locked once it's open: the chat can't read outside it. To work
+The folder is locked once it's open: the chat can't read outside it, and it can
+read but not change files; only you change them, by editing. To work
 somewhere else, choose **Close folder** and pick another one.
 
 Each folder has its own threads, listed in Explorer's thread switcher. Explorer
@@ -395,7 +424,7 @@ it has, the index's size and when you last opened it. Pin a folder to keep it
 at the top; the **⋯** menu has **Rename**, **Settings…**, **Delete index**
 (frees the space; the next open builds it again) and **Remove…**, which deletes
 the index and asks whether to delete the folder's threads too. Nothing in the
-folder on disk is changed, and Lattice never deletes an index unless you ask.
+folder on disk is changed by that, and Lattice never deletes an index unless you ask.
 
 **Folder settings.** Each folder has its own **system prompt** and **space**,
 set from **Settings…** in its **⋯** menu or the sliders button beside **Close
@@ -448,9 +477,10 @@ Studio (⌘7) builds learning programs from material you trust.
 ## Review
 
 Review (⌘8) lays a repository's changes out the way a wide screen allows: each
-changed file is a column, and the columns scroll sideways. Lattice only reads
-the repository. It never stages, commits or edits a file, and it never runs
-your git hooks or filters.
+changed file is a column, and the columns scroll sideways. Lattice never stages,
+commits, creates, renames or deletes a file, and it never runs your git hooks or
+filters. It changes the text of a file that is already there only in [Edit
+mode](#edit-mode-in-review), when you turn it on.
 
 1. **Open a review.** The start screen lists the folders you've opened in
    Explorer that are git repositories (a folder that isn't one is left out) and
@@ -464,7 +494,9 @@ your git hooks or filters.
 2. **Choose what to compare.** The review's name at the left of the toolbar
    opens the picker, with a tab for each way to compare: **Uncommitted** (with
    a switch for files git doesn't track yet), **Staged**, **Branch** (against
-   the default branch or another), **Commit** (picked from a branch's history)
+   the default branch or another; for the branch you have checked out,
+   **Include my uncommitted changes** reviews it together with the work not yet
+   committed to it, which you can then edit), **Commit** (picked from a branch's history)
    and **Range** (two branches, tags or commits, by default from where they
    meet). Branches show how far they are ahead of and behind the default
    branch. If a comparison can't be made, such as the default branch against
@@ -641,6 +673,46 @@ getting closer to one, and acting on the lines you are looking at.
   uncommitted changes (the review you already have of them, read again, or a new
   one) with that file in focus and its line in view. If there is nothing to
   review, you get the start screen with the repository chosen.
+
+### Edit mode in Review
+
+Reviewing finds what to fix; Edit mode lets you fix it without leaving. Lattice
+saves only the text of files that already exist, in a folder you have opened in
+Explorer. It never stages or commits, and never creates, renames or deletes a
+file. Explorer has the same Edit button and the same saving.
+
+- **Turn it on.** **Edit** in the toolbar, beside the Explorer | Reviewer
+  switch, or **⌘E** (and the command palette's **Toggle Edit mode**). It works
+  where the review's new version is the files on disk: uncommitted changes, and
+  a branch with its uncommitted changes. A review of commits is history, and
+  staged changes are read from the index, so there the button is off and says
+  why. If the review is out of date, turning Edit on reads it again first, so
+  what you edit is what is on disk. A file that is deleted, binary, too large,
+  stored with Git LFS or not valid UTF-8 stays read-only, and its column says so.
+- **Type in the new version.** In each column the new version (the right pane in
+  Split) is an editor. The changes are drawn again as you type. Comments,
+  tangents and the lines you picked stay with their lines as you add and remove
+  lines above them, and picking lines to comment on still names the lines the
+  review has. A file with no last line break is saved without one.
+- **Save.** **⌘S** saves the file in the column you are in, or the **Save**
+  button in its header. A dot in the column's header and on the file's tile in
+  the file list marks a file with edits that are not saved; they stay while you
+  swipe away or zoom to the map and come back. If the file changed on disk since
+  you started, nothing is written and Lattice asks: **Compare** the two and save
+  what you choose, **Keep mine**, **Use the disk version**, or **Cancel**.
+  Windows line endings and a byte order mark are kept as the file had them.
+- **Leave.** Press **Edit** or **⌘E** again. With unsaved edits Lattice asks
+  first (**Save**, **Discard** or **Cancel**). If you saved anything, the review is
+  refreshed into a new round, so the changes and the comments catch up and each
+  comment follows its lines. Until then the banner says "Your saved edits join
+  the review when you leave Edit or refresh."
+- **Apply a suggestion.** A comment's suggested change has an **Apply** button
+  when the review is of the files on disk and Edit mode is off. It puts the
+  suggestion in the file in place of the lines it is on, and a message offers
+  **Undo**. On a draft from the chat, Apply accepts the draft first. If the file
+  no longer reads that way on those lines, nothing is written: "These lines
+  changed since the suggestion; refresh to re-anchor it." Suggestions on
+  a pull or merge request, which is a review of commits, never have Apply.
 
 ### Chat about a review
 

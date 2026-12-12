@@ -22,6 +22,18 @@ export const explorerApi = {
   ): Promise<ApiResult<Wire.ExplorerFileDto>> =>
     apiCall('explorer_read_file', { root, path }),
 
+  /**
+   * Saves the edited text of a file, if the file is still the version `expectedFingerprint`
+   * names. When the disk's version has moved on nothing is written, and the reply carries it.
+   */
+  explorerSaveFile: (
+    root: string,
+    path: string,
+    expectedFingerprint: string,
+    text: string,
+  ): Promise<ApiResult<Wire.SaveOutcomeDto>> =>
+    apiCall('explorer_save_file', { root, path, expectedFingerprint, text }),
+
   /** Files a path from an answer most likely means: itself, else by path ending, else by name. */
   explorerLocateFile: (
     root: string,

@@ -15,6 +15,7 @@ import { renderWithApi } from '@/tests/renderWithApi';
 import '@/tests/interactionDom';
 
 import { anchorFixture, discussionFixture } from '../../__tests__/discussionFixtures';
+import { fileEdit, fileOnDisk, resetFileEdit, typedInto } from '../../__tests__/fileEditMock';
 import {
   failed,
   fileFixture,
@@ -29,6 +30,7 @@ import {
 } from '../../__tests__/fixtures';
 import { EMPTY_FILTER } from '../../model/filter';
 import { useDiscussionViewStore } from '../../stores/discussionViewStore';
+import { useEditViewStore } from '../../stores/editViewStore';
 import { useReviewViewStore } from '../../stores/reviewViewStore';
 import { ReviewPage } from '../ReviewPage';
 
@@ -47,6 +49,7 @@ const chat = vi.hoisted(() => ({
 }));
 
 vi.mock('@/features/code-tangents', async () => (await import('../../__tests__/codeTangentsMock')).codeTangentsModule());
+vi.mock('@/features/file-edit', async () => (await import('../../__tests__/fileEditMock')).fileEditModule());
 vi.mock('@/features/explorer', () => ({
   useExplorerFolders: () => ({ folders: [] }),
   useExplorerIndexCommands: () => chat.index,
@@ -72,6 +75,7 @@ vi.mock('../ColumnStrip', async () => {
 
 const mod = isMacOS() ? { metaKey: true } : { ctrlKey: true };
 const initialView = useReviewViewStore.getInitialState();
+const initialEdit = useEditViewStore.getInitialState();
 
 function Where() {
   const { pathname, search } = useLocation();
@@ -119,6 +123,8 @@ beforeEach(() => {
   mocks.revealLines.mockReset();
   localStorage.clear();
   useReviewViewStore.setState(initialView, true);
+  useEditViewStore.setState(initialEdit, true);
+  resetFileEdit();
   usePaletteCommandsStore.setState({ commands: new Map() });
   useToastStore.setState({ toasts: [] });
 });
@@ -806,5 +812,147 @@ describe('arriving from Explorer', () => {
     arriving({ gitReviewOpenRepository: vi.fn().mockResolvedValue(failed('This folder is not inside a git repository.')) });
     await waitFor(() => expect(where()).toHaveTextContent(`/review?root=${encodeURIComponent(ROOT)}`));
     expect(screen.queryByTestId('strip')).not.toBeInTheDocument();
+  });
+});
+
+describe('Edit mode', () => {
+  const editToggle = () => within(toolbar()).getByRole('button', { name: /^Edit/ });
+  const staleReview = () => reviewFixture({ staleness: { stale: true, headMoved: false, filesChanged: true, newCommits: null } });
+  const refreshed = (review: Wire.GitReviewDto) => vi.fn().mockResolvedValue(ok({ review, moved: 0, outdated: 0, fileGone: 0 }));
+  const toasts = () => useToastStore.getState().toasts.map(({ title, message }) => ({ title, message }));
+
+  it('has a toggle in the toolbar, and turns on from it', async () => {
+    const { user } = renderPage();
+    await screen.findByTestId('strip');
+    expect(editToggle()).toHaveAttribute('aria-pressed', 'false');
+    await user.click(editToggle());
+    await waitFor(() => expect(useEditViewStore.getState().editing).toBe(true));
+    expect(editToggle()).toHaveAttribute('aria-pressed', 'true');
+    await user.click(editToggle());
+    await waitFor(() => expect(useEditViewStore.getState().editing).toBe(false));
+  });
+
+  it('is off, with the reason, for a review of commits and a review of the index', async () => {
+    const commits = reviewFixture();
+    const { unmount } = renderPage({
+      gitReviewGet: vi.fn().mockResolvedValue(ok({ ...commits, snapshot: { ...commits.snapshot, headKind: 'commit' } })),
+    });
+    await screen.findByTestId('strip');
+    expect(editToggle()).toBeDisabled();
+    expect(editToggle()).toHaveAttribute('title', 'This review compares commits, which are history');
+    unmount();
+    renderPage({
+      gitReviewGet: vi.fn().mockResolvedValue(ok({ ...commits, snapshot: { ...commits.snapshot, headKind: 'index' } })),
+    });
+    await screen.findByTestId('strip');
+    expect(editToggle()).toHaveAttribute('title', 'Staged changes are read from the index');
+  });
+
+  it('turns on and off with ⌘E, and from the palette, which has it', async () => {
+    renderPage();
+    await screen.findByTestId('strip');
+    press('e', mod);
+    await waitFor(() => expect(useEditViewStore.getState().editing).toBe(true));
+    press('e', mod);
+    await waitFor(() => expect(useEditViewStore.getState().editing).toBe(false));
+    const command = [...usePaletteCommandsStore.getState().commands.values()].find((entry) => entry.label === 'Toggle Edit mode');
+    expect(command).toMatchObject({ enabled: true, shortcut: '⌘E' });
+    await act(async () => command?.run());
+    await waitFor(() => expect(useEditViewStore.getState().editing).toBe(true));
+  });
+
+  it('has no palette command to turn on before there is a review to edit', () => {
+    renderPage({}, '/review');
+    const command = [...usePaletteCommandsStore.getState().commands.values()].find((entry) => entry.label === 'Toggle Edit mode');
+    expect(command?.enabled).toBe(false);
+  });
+
+  it('reads the round again first when it is out of date, so what is edited is what is on disk', async () => {
+    const fresh = reviewFixture({ latestSequence: 2, snapshot: { ...reviewFixture().snapshot, id: 's2', sequence: 2 } });
+    const gitReviewGet = vi.fn().mockResolvedValueOnce(ok(staleReview())).mockResolvedValue(ok(fresh));
+    const gitReviewRefresh = refreshed(fresh);
+    // Each round's list names its round, as the backend's does.
+    const gitReviewFiles = vi.fn((_review: string, snapshotId: string) => Promise.resolve(ok(listFixture(['src/a.rs'], { snapshotId }))));
+    const { user } = renderPage({ gitReviewGet, gitReviewRefresh, gitReviewFiles });
+    await screen.findByTestId('strip');
+    await user.click(editToggle());
+    await waitFor(() => expect(useEditViewStore.getState().editing).toBe(true));
+    expect(gitReviewRefresh).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.getByTestId('strip')).toHaveTextContent('s2:'));
+  });
+
+  it('stays out of Edit, and says so, when the round could not be read again', async () => {
+    const { user } = renderPage({
+      gitReviewGet: vi.fn().mockResolvedValue(ok(staleReview())),
+      gitReviewRefresh: vi.fn().mockResolvedValue(failed('The repository is gone.')),
+    });
+    await screen.findByTestId('strip');
+    await user.click(editToggle());
+    await waitFor(() => expect(toasts()).toContainEqual({ title: "Couldn't refresh the review", message: 'The repository is gone.' }));
+    expect(useEditViewStore.getState().editing).toBe(false);
+  });
+
+  it('says what the stale banner means while Edit holds saved work', async () => {
+    const stale = staleReview();
+    const { user } = renderPage({ gitReviewGet: vi.fn().mockResolvedValue(ok(stale)), gitReviewRefresh: refreshed(stale) });
+    await screen.findByTestId('strip');
+    expect(screen.getByText('What you are reading stays as it is until you refresh.')).toBeInTheDocument();
+    await user.click(editToggle());
+    await waitFor(() => expect(useEditViewStore.getState().editing).toBe(true));
+    expect(screen.getByText('What you are reading stays as it is until you refresh.')).toBeInTheDocument();
+    act(() => useEditViewStore.getState().noteSaved('src/a.rs'));
+    expect(screen.getByText('Your saved edits join the review when you leave Edit or refresh.')).toBeInTheDocument();
+  });
+
+  it('reads the round again when it is left after something was saved, so the diff and the comments catch up', async () => {
+    const gitReviewRefresh = refreshed(reviewFixture());
+    const { user } = renderPage({ gitReviewRefresh });
+    await screen.findByTestId('strip');
+    await user.click(editToggle());
+    await waitFor(() => expect(useEditViewStore.getState().editing).toBe(true));
+    act(() => useEditViewStore.getState().noteSaved('src/a.rs'));
+    await user.click(editToggle());
+    await waitFor(() => expect(gitReviewRefresh).toHaveBeenCalledWith('r1'));
+    expect(useEditViewStore.getState()).toMatchObject({ editing: false, saved: [] });
+  });
+
+  it('leaves without a refresh when nothing was saved', async () => {
+    const gitReviewRefresh = refreshed(reviewFixture());
+    const { user } = renderPage({ gitReviewRefresh });
+    await screen.findByTestId('strip');
+    await user.click(editToggle());
+    await waitFor(() => expect(useEditViewStore.getState().editing).toBe(true));
+    await user.click(editToggle());
+    await waitFor(() => expect(useEditViewStore.getState().editing).toBe(false));
+    expect(gitReviewRefresh).not.toHaveBeenCalled();
+  });
+
+  it('asks before unsaved work is lost, and stays in Edit if the reader cancels', async () => {
+    fileOnDisk(ROOT, 'src/a.rs', 'one\n');
+    const { user } = renderPage();
+    await screen.findByTestId('strip');
+    await user.click(editToggle());
+    await waitFor(() => expect(useEditViewStore.getState().editing).toBe(true));
+    fileEdit.guardAnswer = false;
+    act(() => typedInto(ROOT, 'src/a.rs', 'two\n'));
+    expect(editToggle()).toHaveTextContent('(unsaved)');
+    await user.click(editToggle());
+    await waitFor(() => expect(fileEdit.guards).toEqual([{ root: ROOT, paths: ['src/a.rs'] }]));
+    expect(useEditViewStore.getState().editing).toBe(true);
+  });
+
+  it('shows the dot on a file in the list while it has text that is not saved', async () => {
+    fileOnDisk(ROOT, 'src/b.rs', 'one\n');
+    renderPage();
+    const rail = await screen.findByRole('navigation', { name: 'Files in this review' });
+    act(() => typedInto(ROOT, 'src/b.rs', 'two\n'));
+    expect(within(rail).getByRole('button', { name: 'src/b.rs, modified, unsaved edits' })).toBeInTheDocument();
+  });
+
+  it('sets Edit aside with the review: a new review starts in Review', async () => {
+    useEditViewStore.getState().begin();
+    renderPage();
+    await screen.findByTestId('strip');
+    expect(useEditViewStore.getState().editing).toBe(false);
   });
 });

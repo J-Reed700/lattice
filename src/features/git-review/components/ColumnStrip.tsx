@@ -471,6 +471,9 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
         return settleDrafts(dismissDrafts.mutate);
       case 'askChat':
         return ask();
+      case 'saveFile':
+        // The focused column's editor, when it has one: ⌘S saves it from anywhere in the column, not only from inside the editor.
+        return diffs.current.get(useReviewViewStore.getState().focusedPath ?? file.path)?.save() ?? false;
       default:
         return navigation.navigate(action);
     }

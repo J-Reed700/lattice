@@ -7,6 +7,7 @@ import type * as Wire from '@/lib/bindings';
 import { cn } from '@/lib/utils';
 import { clearDraft, readDraft } from '@/shared/drafts/drafts';
 
+import { ApplySuggestion } from './ApplySuggestion';
 import { KindChip } from './CommentBody';
 import { CommentComposer } from './CommentComposer';
 import { CommentItem } from './CommentItem';
@@ -15,6 +16,7 @@ import { ForgeThreadReply, ForgeThreadResolve } from './forge/ForgeThreadActions
 import { useAddComment, useSetDiscussionState } from '../api/discussions';
 import {
   anchorLabel,
+  canApplySuggestion,
   commentCount,
   excerpt,
   hasDrafts,
@@ -32,6 +34,11 @@ export interface DiscussionWidgetProps {
   focused: boolean;
   onToggleFold: () => void;
   onFocusDiscussion: () => void;
+  /**
+   * The repository's folder when a suggestion here can be put in the file on disk (the review's head is the files
+   * there, and Edit mode is off); `null` or left out, no suggestion has an Apply.
+   */
+  applyRoot?: string | null;
 }
 
 /** Where unsent reply text waits. */
@@ -48,7 +55,15 @@ const LINK_BUTTON =
  * the round no longer has, quotes the lines it was written on, since they are
  * no longer on the screen.
  */
-export function DiscussionWidget({ discussion, reviewId, folded, focused, onToggleFold, onFocusDiscussion }: DiscussionWidgetProps) {
+export function DiscussionWidget({
+  discussion,
+  reviewId,
+  folded,
+  focused,
+  onToggleFold,
+  onFocusDiscussion,
+  applyRoot = null,
+}: DiscussionWidgetProps) {
   const root = useRef<HTMLElement>(null);
   const key = replyDraftKey(discussion.id);
   // A reply begun before this was scrolled out of its column and back is still there to finish.
@@ -139,13 +154,19 @@ export function DiscussionWidget({ discussion, reviewId, folded, focused, onTogg
             </div>
           )}
           <div className="flex flex-col gap-2.5">
-            {discussion.comments.map((comment) =>
-              comment.status === 'draft' ? (
-                <DraftComment key={comment.id} reviewId={reviewId} comment={comment} />
-              ) : (
-                <CommentItem key={comment.id} reviewId={reviewId} comment={comment} />
-              ),
-            )}
+            {discussion.comments.map((comment) => (
+              // One element for the comment whichever it is: a draft that is accepted becomes the reader's, and an Apply under it carries on.
+              <div key={comment.id} className="flex flex-col gap-1.5">
+                {comment.status === 'draft' ? (
+                  <DraftComment reviewId={reviewId} comment={comment} />
+                ) : (
+                  <CommentItem reviewId={reviewId} comment={comment} />
+                )}
+                {applyRoot !== null && canApplySuggestion(discussion, comment) && (
+                  <ApplySuggestion root={applyRoot} reviewId={reviewId} discussion={discussion} comment={comment} />
+                )}
+              </div>
+            ))}
           </div>
           {imported ? (
             <ForgeThreadReply discussion={discussion} reviewId={reviewId} />

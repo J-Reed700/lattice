@@ -15,7 +15,8 @@ import {
   useExplorerIndexStatus,
   useExplorerIndexStatusEvents,
 } from '@/features/explorer/api/queries';
-import { useExplorerStore } from '@/features/explorer/stores/explorerStore';
+import { flushPendingEdit, useExplorerStore } from '@/features/explorer/stores/explorerStore';
+import { confirmLeaving } from '@/features/file-edit';
 import { useDownloadedModels } from '@/features/model/hooks/useDownloadedModels';
 import { READER_FOCUSED_CHAT_WIDTH, ReaderPane } from '@/features/reading/components/ReaderPane';
 import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
@@ -30,6 +31,7 @@ import { toast } from '@/stores/toastStore';
 
 import { ExplorerChat } from './ExplorerChat';
 import { ExplorerFileView } from './ExplorerFileView';
+import { ExplorerLeaveGuard } from './ExplorerLeaveGuard';
 import { ExplorerSearch } from './ExplorerSearch';
 import { ExplorerStart } from './ExplorerStart';
 import { ExplorerTree } from './ExplorerTree';
@@ -227,6 +229,10 @@ export function ExplorerPage() {
   const closeFolder = async () => {
     setClosing(true);
     try {
+      // Unsaved edits are asked about before anything is closed, not after.
+      const editedPath = useExplorerStore.getState().openPath;
+      flushPendingEdit();
+      if (rootPath && editedPath && !(await confirmLeaving(rootPath, [editedPath]))) return;
       await index.close(rootPath);
       setRoot(null);
     } finally {
@@ -319,6 +325,7 @@ export function ExplorerPage() {
         // The scope bar heads the folder's two columns; the chat column has
         // its own thread bar at the same height beside it.
         <div ref={rowRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <ExplorerLeaveGuard root={root.root} />
           <div className="flex min-w-0 flex-1 flex-col">
             <ScopeBar
               root={root}

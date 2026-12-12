@@ -11,6 +11,7 @@ import {
 import {
   anchorLabel,
   authorLabel,
+  canApplySuggestion,
   canChangeComment,
   discussionOrder,
   draftIdsOf,
@@ -229,5 +230,38 @@ describe('walking the discussions', () => {
     expect(neighbour(order, null, 1, null, paths)?.id).toBe('a-old');
     expect(neighbour(order, null, -1, null, paths)?.id).toBe('c-done');
     expect(neighbour([], null, 1, 'a.rs', paths)).toBeNull();
+  });
+});
+
+describe('which suggestions can be put in the file', () => {
+  const suggesting = (over: Partial<Wire.CommentDto> = {}) => commentFixture({ suggestion: 'let a = 2;', ...over });
+
+  it('takes the reader’s and the model’s, on lines of the new version that are where they were written', () => {
+    expect(canApplySuggestion(discussionFixture(), suggesting())).toBe(true);
+    expect(canApplySuggestion(discussionFixture(), suggesting({ author: 'assistant' }))).toBe(true);
+    expect(canApplySuggestion(discussionFixture(), draftFixture({ suggestion: 'x' }))).toBe(true);
+    expect(canApplySuggestion(discussionFixture({ anchorStatus: 'moved' }), suggesting())).toBe(true);
+  });
+
+  it('takes an empty suggestion, which asks for the lines to go', () => {
+    expect(canApplySuggestion(discussionFixture(), suggesting({ suggestion: '' }))).toBe(true);
+  });
+
+  it('refuses a comment that suggests nothing', () => {
+    expect(canApplySuggestion(discussionFixture(), commentFixture())).toBe(false);
+  });
+
+  it('refuses lines of the old version, which are not in the file', () => {
+    expect(canApplySuggestion(discussionFixture({ anchor: anchorFixture({ side: 'base' }) }), suggesting())).toBe(false);
+  });
+
+  it('refuses lines that changed since, and a file that left the round', () => {
+    expect(canApplySuggestion(discussionFixture({ anchorStatus: 'outdated' }), suggesting())).toBe(false);
+    expect(canApplySuggestion(discussionFixture({ anchorStatus: 'file_gone' }), suggesting())).toBe(false);
+  });
+
+  it('refuses what is the code host’s: its threads and its comments', () => {
+    expect(canApplySuggestion(discussionFixture({ origin: 'forge' }), suggesting())).toBe(false);
+    expect(canApplySuggestion(discussionFixture(), suggesting({ author: 'forge' }))).toBe(false);
   });
 });

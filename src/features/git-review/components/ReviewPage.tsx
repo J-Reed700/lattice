@@ -30,6 +30,7 @@ import { ReviewUnavailable } from './ReviewUnavailable';
 import { StaleBanner } from './StaleBanner';
 import { useReviewEvents } from '../api/events';
 import { useRefreshReview, useReview, useReviewFiles, useStatsRefresh } from '../api/queries';
+import { useEditMode } from '../hooks/useEditMode';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useOpenAtFile } from '../hooks/useOpenAtFile';
 import { usePasteChangeRequest } from '../hooks/usePasteChangeRequest';
@@ -48,6 +49,7 @@ import { EMPTY_FILTER, type Filter } from '../model/filter';
 import { REVIEW_START_PATH } from '../model/paths';
 import { stepZoom, type ZoomLevel } from '../model/zoom';
 import { useDiscussionViewStore } from '../stores/discussionViewStore';
+import { useEditViewStore } from '../stores/editViewStore';
 import { useForgePublishStore } from '../stores/forgePublishStore';
 import { useForgeViewStore } from '../stores/forgeViewStore';
 import { DEFAULT_CHAT_PX, MAX_CHAT_PX, MIN_CHAT_PX, useReviewViewStore } from '../stores/reviewViewStore';
@@ -126,7 +128,8 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const setChatWidth = useReviewViewStore((state) => state.setChatWidth);
   const toggleChat = useReviewViewStore((state) => state.toggleChat);
   const swapChatSide = useReviewViewStore((state) => state.swapChatSide);
-  const { mutate: refreshReview, isPending: refreshing } = refresh;
+  const { mutate: refreshReview, mutateAsync: readRoundAgain, isPending: refreshing } = refresh;
+  const editSaved = useEditViewStore((state) => state.saved.length > 0);
   useStatsRefresh(reviewId, snapshotId, review.data?.statsComplete);
   // The repository moving on, and discussions the chat writes, arrive as events while the review is open.
   useReviewEvents(reviewId);
@@ -250,14 +253,27 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   // A selection is lines of one round.
   useEffect(() => setSelection(null), [setSelection, snapshotId]);
 
+  // A new round has what Edit saved in it: the banner stops promising that it will.
   const refreshNow = useCallback(
     () =>
       refreshReview(
         { reviewId },
-        { onError: (error) => toast.error("Couldn't refresh the review", { message: error.message }) },
+        {
+          onSuccess: () => useEditViewStore.getState().clearSaved(),
+          onError: (error) => toast.error("Couldn't refresh the review", { message: error.message }),
+        },
       ),
     [refreshReview, reviewId],
   );
+  /** The same, for what must wait for the new round (Edit starting, or ending after a save). */
+  const refreshAndWait = useCallback(
+    () => readRoundAgain({ reviewId }).then(() => useEditViewStore.getState().clearSaved()),
+    [readRoundAgain, reviewId],
+  );
+  const { refetch: readReviewAgain } = review;
+  const recheck = useCallback(() => readReviewAgain().then((read) => read.data), [readReviewAgain]);
+  // Edit mode (design §12.13): the toggle, the keys and the palette turn it on and off, and it reads the round again on the way.
+  const edit = useEditMode({ review: review.data, refresh: refreshAndWait, recheck });
 
   const stale = review.data?.staleness.stale === true;
   const linked = (review.data?.changeRequest ?? null) !== null;
@@ -289,6 +305,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
       cycleToolbar,
       toggleDiffMode,
       toggleWrap,
+      toggleEdit: edit.toggle,
       filterPath: () => {
         // The path filter lives on the toolbar's second row.
         useReviewViewStore.setState({ toolbar: 'full' });
@@ -311,6 +328,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     }),
     [
       cycleToolbar,
+      edit.toggle,
       linked,
       refreshNow,
       refreshing,
@@ -443,8 +461,17 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           onToggleChat={toggleChat}
           onReviewWithAi={() => void chatActions.reviewWithAi()}
           reviewWithAiBusy={chatActions.busy}
+          editing={edit.editing}
+          onToggleEdit={edit.toggle}
+          editBlocked={edit.entering ? 'Reading the round again before Edit starts' : edit.blocked}
+          editDirty={edit.dirty}
         />
-        <StaleBanner review={review.data} onRefresh={refreshNow} refreshing={refreshing} />
+        <StaleBanner
+          review={review.data}
+          onRefresh={refreshNow}
+          refreshing={refreshing}
+          note={edit.editing && editSaved ? 'Your saved edits join the review when you leave Edit or refresh.' : undefined}
+        />
         {/* A row: the chat on its side, the columns, and a read-only column a chat reference opened. */}
         <div ref={setRow} className="flex min-h-0 flex-1">
           {chatSide === 'left' && chatColumn}

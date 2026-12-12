@@ -191,3 +191,35 @@ describe('folded runs of unchanged lines', () => {
     expect(() => unfoldAround([{ view, lines: [1] }], 3, 4)).not.toThrow();
   });
 });
+
+describe('blocks while the text is typed in', () => {
+  it('stay under their lines when a line is inserted above them, and their gutter marks with them', () => {
+    const { view } = editor();
+    view.dispatch({ effects: setInlineBlocks.of([placed({ key: 'd1', line: 2, marks: [2], note })]) });
+    view.dispatch({ changes: { from: 0, insert: 'zero\n' } });
+    expect(blockEl('d1')?.previousElementSibling).toHaveTextContent('two');
+    expect(blockPosition(view.state, 'd1')).toBe(view.state.doc.line(3).to);
+    // The marker moved with its line: the last elements of the notes gutter are the document's lines, in order.
+    const elements = Array.from(view.dom.querySelectorAll('.cm-review-notes .cm-gutterElement'));
+    const lineElements = elements.slice(elements.length - view.state.doc.lines);
+    expect(lineElements.findIndex((element) => element.querySelector('.cm-review-note') !== null) + 1).toBe(3);
+  });
+
+  it('stay with their line when text is typed at its end, and when a line is begun after it', () => {
+    const { view } = editor();
+    view.dispatch({ effects: setInlineBlocks.of([placed({ key: 'd1', line: 2 })]) });
+    view.dispatch({ changes: { from: view.state.doc.line(2).to, insert: ' more' } });
+    expect(blockEl('d1')?.previousElementSibling).toHaveTextContent('two more');
+    view.dispatch({ changes: { from: view.state.doc.line(2).to, insert: '\n' } });
+    expect(blockPosition(view.state, 'd1')).toBe(view.state.doc.line(2).to);
+    expect(blockEl('d1')?.previousElementSibling).toHaveTextContent('two more');
+  });
+
+  it('go up with the line when a line above is removed', () => {
+    const { view } = editor();
+    view.dispatch({ effects: setInlineBlocks.of([placed({ key: 'd1', line: 3 })]) });
+    view.dispatch({ changes: { from: 0, to: view.state.doc.line(2).from } });
+    expect(blockEl('d1')?.previousElementSibling).toHaveTextContent('three');
+    expect(blockPosition(view.state, 'd1')).toBe(view.state.doc.line(2).to);
+  });
+});

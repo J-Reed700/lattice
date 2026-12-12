@@ -19,6 +19,7 @@ vi.mock('../FilterBar', () => ({ FilterBar: () => null }));
 vi.mock('../PresetMenu', () => ({ PresetMenu: () => null, PresetMenuDialogs: () => null }));
 vi.mock('../ReviewMenu', () => ({ ReviewMenu: () => null, ReviewMenuDialogs: () => null }));
 vi.mock('../ViewControls', () => ({ ViewControls: () => null }));
+vi.mock('@/features/file-edit', async () => (await import('../../__tests__/fileEditMock')).fileEditModule());
 
 type Api = Parameters<typeof renderWithApi>[1];
 
@@ -203,5 +204,36 @@ describe('Submit review', () => {
   it('is not in the toolbar: it is in the line under the columns, which a folded toolbar leaves in view', () => {
     toolbar();
     expect(screen.queryByRole('button', { name: /Submit review/ })).toBeNull();
+  });
+});
+
+describe('the Edit toggle', () => {
+  it('is not there until the page gives the toolbar something to do with it', () => {
+    toolbar();
+    expect(screen.queryByRole('button', { name: /^Edit/ })).toBeNull();
+  });
+
+  it('shows whether Edit is on, and turns it on and off', async () => {
+    const onToggleEdit = vi.fn();
+    const { user, unmount } = toolbar({ onToggleEdit, editing: false });
+    const toggle = screen.getByRole('button', { name: 'Edit' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await user.click(toggle);
+    expect(onToggleEdit).toHaveBeenCalledOnce();
+    unmount();
+    toolbar({ onToggleEdit, editing: true });
+    expect(screen.getByRole('button', { name: 'Editing' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('is off, with the reason, when the page says Edit cannot be turned on', () => {
+    toolbar({ onToggleEdit: vi.fn(), editBlocked: 'This review compares commits, which are history' });
+    const toggle = screen.getByRole('button', { name: 'Edit' });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute('title', 'This review compares commits, which are history');
+  });
+
+  it('says when something is not saved', () => {
+    toolbar({ onToggleEdit: vi.fn(), editing: true, editDirty: true });
+    expect(screen.getByRole('button', { name: 'Editing (unsaved)' })).toBeInTheDocument();
   });
 });
