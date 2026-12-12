@@ -70,6 +70,16 @@ describe('typing', () => {
     expect(dirtyPaths(ROOT)).toEqual([]);
   });
 
+  it('takes the text in the editor\'s own line breaks, so a text with the file\'s own is no draft against its base', () => {
+    store().start(ROOT, 'a.rs', version('one\r\ntwo\r\n'));
+
+    store().change(ROOT, 'a.rs', 'one\r\ntwo\r\n');
+    expect(buffer()?.draft).toBeNull();
+
+    store().change(ROOT, 'a.rs', 'one\r\nthree\r\n');
+    expect(buffer()?.draft).toBe('one\nthree\n');
+  });
+
   it('an emptied file is a draft, not no draft', () => {
     store().start(ROOT, 'a.rs', version('one\n'));
 

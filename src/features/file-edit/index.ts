@@ -12,3 +12,6 @@ export { whyNotEditable } from './model/editability';
 export { toEditorText } from './model/lineText';
 export { replaceLines } from './model/replaceLines';
 export { isEditable, type FileVersion, type NotEditable, type SaveResult } from './model/types';
+// The window closing, and the screens' editors that hand over their text before it is asked about.
+export { WindowCloseGuard } from './components/WindowCloseGuard';
+export { registerEditorFlush } from './stores/editorFlush';

@@ -22,6 +22,13 @@
 //! beside Lattice do not take one, so a lock here would protect from nothing.
 //! The window is the time to hash a file of at most a couple of megabytes.
 //!
+//! What is checked about the file and what is read from it come from one open
+//! handle, which refuses a link put in the file's place after its path was
+//! resolved. The rename goes by path and is not guarded further: a program
+//! that can swap folders under a running save can already write whatever the
+//! save could reach, and the links already in the folder were followed when
+//! the path was resolved.
+//!
 //! What a rename does not carry over is the file's identity: its owner, its
 //! extended attributes and any hard links to it are not kept.
 //!
@@ -67,16 +74,17 @@ pub fn save_file(
     let expected = Fingerprint::parse(expected).map_err(refusal)?;
     let file = scope.resolve_exact(path)?;
     check_path(&file.relative).map_err(refusal)?;
-    // A link into `.git` is as much the repository's own as a path there.
-    if let Some(real) = scope.relative_of(&file.canonical) {
-        check_path(&real).map_err(refusal)?;
-    }
+    // Where the file really is, whole: a link into `.git` is as much the
+    // repository's own as a path there, and a folder opened from inside
+    // `.git` has only paths that look harmless beside its own root.
+    check_path(&file.canonical.to_string_lossy()).map_err(refusal)?;
 
     let unreadable = |error: std::io::Error| AppError::FileRead {
         path: file.relative.clone(),
         reason: error.to_string(),
     };
-    let metadata = std::fs::metadata(&file.canonical).map_err(unreadable)?;
+    let mut handle = file.open_file().map_err(unreadable)?;
+    let metadata = handle.metadata().map_err(unreadable)?;
     if !metadata.is_file() {
         return Err(AppError::InvalidInput(format!(
             "Not a file: {}",
@@ -92,7 +100,8 @@ pub fn save_file(
         )));
     }
 
-    let (bytes, too_large) = read_prefix(&file.canonical, MAX_TEXT_BYTES).map_err(unreadable)?;
+    let (bytes, too_large) = read_prefix(&mut handle, MAX_TEXT_BYTES).map_err(unreadable)?;
+    drop(handle);
     if too_large {
         // It is not what the editor started from, which was read whole, but it
         // is too large to show beside the person's changes.
@@ -119,8 +128,8 @@ pub fn save_file(
         });
     }
 
-    let edited = EditedText::new(text, disk.line_ending()).map_err(refusal)?;
-    let new_bytes = edited.into_bytes(disk.has_bom());
+    let edited = EditedText::new(text, disk.line_ending(), disk.has_bom()).map_err(refusal)?;
+    let new_bytes = edited.into_bytes();
     // Nothing changed, so there is nothing to put on disk, and the file's
     // modified time stays what it was.
     if new_bytes == bytes {
@@ -169,13 +178,8 @@ pub(super) fn write_atomically(
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "the file has no folder")
     })?;
     let temp = temp_path(real);
-    // `create_new`: never open a file that is already there, so a clash is an
-    // error and not a write into someone else's file. Nothing exists yet if it
-    // fails, so there is nothing to clean up.
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)?;
+    // Nothing exists yet if this fails, so there is nothing to clean up.
+    let mut file = create_private(&temp)?;
     let written = write_and_flush(&mut file, bytes, permissions);
     drop(file);
     let replaced = written.and_then(|()| std::fs::rename(&temp, real));
@@ -192,6 +196,26 @@ pub(super) fn write_atomically(
     Ok(())
 }
 
+/// Makes the temporary file at `path`, which only its owner can read until
+/// [`write_and_flush`] gives it the original's permissions. A new file is
+/// otherwise made readable by others, and a `0600` file (keys, `.env`) would
+/// sit in that state with its new text in it.
+///
+/// `create_new`: never open a file that is already there, so a clash is an
+/// error and not a write into someone else's file.
+fn create_private(path: &Path) -> std::io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+/// Writes the text while the file is still private, then gives it the
+/// original's permissions: the text is never readable by more than it was.
 fn write_and_flush(file: &mut File, bytes: &[u8], permissions: Permissions) -> std::io::Result<()> {
     file.write_all(bytes)?;
     file.set_permissions(permissions)?;

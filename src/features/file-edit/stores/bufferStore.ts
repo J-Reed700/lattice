@@ -49,7 +49,7 @@ interface BufferState {
    * moved; a clean one takes the version it is given.
    */
   start: (root: string, path: string, version: DiskVersion) => void;
-  /** The editor's text now. */
+  /** The editor's text now. Taken in the editor's own line breaks, whatever it is given. */
   change: (root: string, path: string, text: string) => void;
   /** Drops the draft; the editor starts again from the base. */
   discard: (root: string, path: string) => void;
@@ -106,7 +106,9 @@ export const useBufferStore = create<BufferState>((set, get) => ({
     const key = bufferKey(root, path);
     const existing = get().buffers[key];
     if (!existing) return;
-    const draft = text === existing.baseText ? null : text;
+    // The base has no `\r\n`, so a text that kept the file's would never equal it, and would stay a draft after it was saved.
+    const editorText = toEditorText(text);
+    const draft = editorText === existing.baseText ? null : editorText;
     if (draft === existing.draft) return;
     set((state) => ({ buffers: { ...state.buffers, [key]: { ...existing, draft, touched: tick() } } }));
   },

@@ -24,9 +24,9 @@ export interface MergeCompareProps {
 }
 
 /**
- * The two versions of a file side by side, changes marked: the disk's on the
- * left, the person's on the right, and the right side is theirs to edit into
- * what they want saved.
+ * The two versions of a file side by side, changes marked and each named
+ * above its side: the disk's on the left, the person's on the right, and the
+ * right side is theirs to edit into what they want saved.
  */
 export function MergeCompare({ path, disk, mine, onChange, onSave }: MergeCompareProps) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -73,5 +73,13 @@ export function MergeCompare({ path, disk, mine, onChange, onSave }: MergeCompar
     };
   }, [disk, mine, path]);
 
-  return <div ref={hostRef} className="h-[52vh] overflow-auto rounded-md border border-border-subtle bg-[var(--code-bg)]" />;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="grid grid-cols-2 gap-2 px-1 text-xs font-medium text-text-muted">
+        <span>On disk</span>
+        <span>Your version</span>
+      </div>
+      <div ref={hostRef} className="h-[52vh] overflow-auto rounded-md border border-border-subtle bg-[var(--code-bg)]" />
+    </div>
+  );
 }

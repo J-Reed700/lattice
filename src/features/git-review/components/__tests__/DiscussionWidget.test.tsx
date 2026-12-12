@@ -386,18 +386,20 @@ describe('Apply on a suggestion', () => {
     const explorerReadFile = vi.fn().mockResolvedValue(ok(explorerFileFixture(FILE)));
     const { user } = widget({ discussion: suggesting(), applyRoot: ROOT }, { explorerReadFile });
     await user.click(screen.getByRole('button', { name: 'Apply' }));
-    await waitFor(() => expect(fileEdit.saves).toEqual([{ root: ROOT, path: 'src/a.rs', text: 'a\nb\nc\nlet a = 3;\n}\n' }]));
+    await waitFor(() =>
+      expect(fileEdit.saves).toEqual([{ root: ROOT, path: 'src/a.rs', text: 'a\nb\nc\nlet a = 3;\n}\n', from: 'fp-0' }]),
+    );
   });
 
-  it('is under the model’s draft too, which Apply accepts first', async () => {
+  it('is under the model’s draft too, which Apply accepts once the suggestion is in the file', async () => {
     const gitReviewAcceptDrafts = vi.fn().mockResolvedValue(ok(null));
     const explorerReadFile = vi.fn().mockResolvedValue(ok(explorerFileFixture(FILE)));
     const drafted = discussionFixture({ comments: [draftFixture({ suggestion: 'let a = 3;\n}' })] });
     const { user } = widget({ discussion: drafted, applyRoot: ROOT }, { gitReviewAcceptDrafts, explorerReadFile });
     expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Apply' }));
-    await waitFor(() => expect(fileEdit.saves).toHaveLength(1));
-    expect(gitReviewAcceptDrafts).toHaveBeenCalledWith(['c-draft']);
+    await waitFor(() => expect(gitReviewAcceptDrafts).toHaveBeenCalledWith(['c-draft']));
+    expect(fileEdit.saves).toHaveLength(1);
   });
 
   it('is not under a draft that suggests nothing', () => {

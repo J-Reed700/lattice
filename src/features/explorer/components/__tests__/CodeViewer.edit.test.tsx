@@ -80,6 +80,19 @@ describe('CodeViewer, edited', () => {
     expect(view().state.readOnly).toBe(false);
   });
 
+  it('keeps the same view when the text it is given is what it already holds, as when a saved file is read back', () => {
+    const { rerender } = showViewer({ editing: edits() });
+    const before = editor();
+    view().dispatch({ changes: { from: 0, insert: '// saved\n' } });
+    const saved = `// saved\n${SOURCE}`;
+
+    rerender({ editing: null, text: saved });
+
+    expect(editor()).toBe(before);
+    expect(view().state.doc.toString()).toBe(saved);
+    expect(view().state.readOnly).toBe(true);
+  });
+
   it('finds with ⌘F from inside the editor, where it would otherwise be left to the field typed in', () => {
     showViewer({ editing: edits() });
 

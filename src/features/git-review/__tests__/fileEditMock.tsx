@@ -47,7 +47,7 @@ export const fileEdit = {
   saveAnswer: null as null | SaveAnswer | ((root: string, path: string, text: string) => SaveAnswer),
   /** What the unsaved-work dialog answers: it is fine to go on. */
   guardAnswer: true,
-  saves: [] as Array<{ root: string; path: string; text: string }>,
+  saves: [] as Array<{ root: string; path: string; text: string; from?: string }>,
   guards: [] as Array<{ root: string; paths: readonly string[] }>,
   refetch: vi.fn(),
   written: 0,
@@ -85,7 +85,8 @@ const actions = (root: string, path: string) => ({
   change: (text: string) => {
     const existing = bufferNow(root, path);
     if (!existing) return;
-    const draft = text === existing.baseText ? null : text;
+    const editorText = lineFeeds(text);
+    const draft = editorText === existing.baseText ? null : editorText;
     if (draft !== existing.draft) setBuffer(root, path, { ...existing, draft });
   },
   discard: () => {
@@ -138,6 +139,12 @@ export const typedInto = (root: string, path: string, draft: string): void => {
   buffer.change(draft);
 };
 
+/** A save made outside the editor (a suggestion applied): the file is written, and the buffer starts from it with nothing unsaved. */
+export const writtenOnDisk = (root: string, path: string, text: string, fingerprint: string): void => {
+  fileOnDisk(root, path, text, fingerprint);
+  actions(root, path).saved({ text, fingerprint });
+};
+
 /** What the dialog does when the reader takes the disk's text, or saves a merge of the two. */
 export const adoptedBuffer = (root: string, path: string, text: string, fingerprint: string): void => {
   fileOnDisk(root, path, text, fingerprint);
@@ -163,6 +170,9 @@ export function whyNotEditable(file: Pick<Wire.ExplorerFileDto, 'binary' | 'tooL
   if (!file.fingerprint) return "This file isn't plain UTF-8 text, so Lattice won't edit it.";
   return null;
 }
+
+/** How a file's editor is when it cannot be edited, as the shared extension has it. */
+export const readOnlyExtension: Extension = [EditorState.readOnly.of(true), EditorView.editable.of(false)];
 
 /** Editable, ⌘S, and the text reported with each change, as the shared extension is described to do. */
 export function editingExtension({ onSave, onChange }: { onSave: () => void; onChange: (text: string) => void }): Extension {
@@ -206,8 +216,8 @@ export const fileEditModule = () => ({
     };
   },
   useSaveFile: () => ({
-    save: async (root: string, path: string, text: string): Promise<SaveAnswer> => {
-      fileEdit.saves.push({ root, path, text });
+    save: async (root: string, path: string, text: string, from?: string): Promise<SaveAnswer> => {
+      fileEdit.saves.push({ root, path, text, from });
       const buffer = actions(root, path);
       // A file that is not open for editing is not saved, as in the shared feature.
       if (!bufferNow(root, path)) return { kind: 'cancelled' };
@@ -233,11 +243,20 @@ export const fileEditModule = () => ({
       .map(([key]) => key.slice((root?.length ?? 0) + 1))
       .sort();
   },
+  /** The files under `root` with unsaved work now, for code that is not a component. */
+  dirtyPaths: (root: string): string[] =>
+    Object.entries(useFileEditMock.getState().buffers)
+      .filter(([key, buffer]) => key.startsWith(`${root}\u0000`) && isDirty(buffer))
+      .map(([key]) => key.slice(root.length + 1))
+      .sort(),
+  /** The screens' editors, flushed before a question: the mock has none to hand over. */
+  registerEditorFlush: () => () => undefined,
   useUnsavedGuard: () => async (root: string, paths: readonly string[]) => {
     fileEdit.guards.push({ root, paths });
     return fileEdit.guardAnswer;
   },
   editingExtension,
+  readOnlyExtension,
   EditToggle: ({ editing, onToggle, disabledReason, dirty }: { editing: boolean; onToggle: () => void; disabledReason?: string | null; dirty?: boolean }) => (
     <button type="button" aria-pressed={editing} disabled={Boolean(disabledReason)} title={disabledReason ?? undefined} onClick={onToggle}>
       {editing ? 'Editing' : 'Edit'}

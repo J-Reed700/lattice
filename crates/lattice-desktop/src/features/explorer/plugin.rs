@@ -143,22 +143,28 @@ fn index_manager(container: &Container) -> Result<Arc<FolderIndexManager>, ApiEr
 
 /// Opens the folder's index and starts or resumes indexing it. Any other
 /// open folder is closed first. The folder joins the folders list, or moves
-/// up it.
+/// up it, whether or not its index opens.
+///
+/// The list is also what says a folder's files may be saved, in Explorer and
+/// in Review, which opens its folder here. So the folder is listed first: the
+/// index can take a while (it waits for the folder before it to close) or
+/// fail, and neither should leave a folder the person is editing unable to
+/// save.
 #[tauri::command]
 #[specta::specta]
 pub async fn explorer_index_open(
     root: String,
     container: State<'_, Container>,
 ) -> Result<FolderIndexStatusDto, ApiError> {
-    let status = index_manager(&container)?
-        .open(&root)
-        .await
-        .map_err(ApiError::from)?;
-    // The list is a convenience; the index is what was asked for.
-    if let Err(error) = folders::record_open(container.database(), &status.root).await {
+    let wanted = root.clone();
+    let scope = blocking(move || Scope::open(&wanted)).await?;
+    if let Err(error) = folders::record_open(container.database(), &scope.root_string()).await {
         tracing::warn!(%error, "Could not record the Explorer folder");
     }
-    Ok(status)
+    index_manager(&container)?
+        .open(&root)
+        .await
+        .map_err(ApiError::from)
 }
 
 /// Closes the open folder's index: its watcher, task and database.

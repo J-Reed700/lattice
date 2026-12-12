@@ -41,3 +41,25 @@ export const useEditViewStore = create<EditViewState>()((set) => ({
     }),
   setToggler: (toggler) => set({ toggler }),
 }));
+
+const flushers = new Set<() => void>();
+
+/**
+ * Every column mounted in the strip registers how it hands the editor's latest
+ * text to its buffer; the returned function takes it away again.
+ */
+export function registerColumnFlush(flush: () => void): () => void {
+  flushers.add(flush);
+  return () => {
+    flushers.delete(flush);
+  };
+}
+
+/**
+ * Hands every mounted column editor's pending text to its buffer, now. Typing is
+ * written to the buffer only once it pauses, so whatever asks "is anything
+ * unsaved?" calls this first, and reads the answer after.
+ */
+export function flushColumnEdits(): void {
+  for (const flush of [...flushers]) flush();
+}

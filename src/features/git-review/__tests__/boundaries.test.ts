@@ -89,7 +89,7 @@ describe('the lint rule that keeps them so', () => {
   });
 
   it('closes the file editor to Review and Explorer, and opens it to its index file alone', () => {
-    expect(config).toMatch(/target:\s*'\.\/src\/features\/file-edit',\s*from:\s*\['\.\/src\/features\/explorer',\s*'\.\/src\/features\/git-review'\]/);
+    expect(config).toMatch(/target:\s*'\.\/src\/features\/file-edit',\s*from:\s*'\.\/src\/features',\s*except:\s*\['\.\/file-edit'\]/);
     expect(config).toMatch(/target:\s*\['\.\/src\/features\/explorer',\s*'\.\/src\/features\/git-review'\],\s*from:\s*'\.\/src\/features\/file-edit',\s*except:\s*\['\.\/index\.ts'\]/);
   });
 

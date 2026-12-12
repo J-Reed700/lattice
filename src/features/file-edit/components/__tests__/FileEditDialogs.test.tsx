@@ -39,6 +39,13 @@ const ask = <T,>(question: () => Promise<T>) => {
   return asked;
 };
 
+/** The two sides of the comparison that is open: the disk's, then the person's. */
+const sides = () => {
+  const found = document.querySelectorAll<HTMLElement>('.cm-mergeViewEditor .cm-editor');
+  expect(found).toHaveLength(2);
+  return [...found].map((editor) => EditorView.findFromDOM(editor) as EditorView);
+};
+
 const dirty = (path: string, base: string, draft: string, fingerprint = 'f1') => {
   useBufferStore.getState().start(ROOT, path, { text: base, fingerprint });
   useBufferStore.getState().change(ROOT, path, draft);
@@ -138,6 +145,36 @@ describe('the conflict dialog', () => {
   });
 });
 
+describe('the comparison in the conflict dialog', () => {
+  it('names its two sides', async () => {
+    const user = userEvent.setup();
+    show();
+    void ask(() => conflictQuestion());
+
+    await user.click(await screen.findByRole('button', { name: /^Compare/ }));
+
+    expect(await screen.findByText('On disk')).toBeInTheDocument();
+    expect(screen.getByText('Your version')).toBeInTheDocument();
+  });
+
+  it('opens again, after Back, with what the right side was changed to, which is what Save this saves', async () => {
+    const user = userEvent.setup();
+    show();
+    const asked = ask(() => conflictQuestion());
+    await user.click(await screen.findByRole('button', { name: /^Compare/ }));
+    const [, right] = await waitFor(sides);
+    act(() => right?.dispatch({ changes: { from: 0, to: 4, insert: 'both' } }));
+
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(screen.getByRole('button', { name: /^Compare/ }));
+
+    const [, again] = await waitFor(sides);
+    expect(again?.state.doc.toString()).toBe('both\nline\n');
+    await user.click(screen.getByRole('button', { name: 'Save this' }));
+    await expect(asked).resolves.toEqual({ kind: 'save-merged', text: 'both\nline\n' });
+  });
+});
+
 describe('the unsaved-work dialog', () => {
   it('names the files, and Cancel stays', async () => {
     const user = userEvent.setup();
@@ -229,6 +266,46 @@ describe('the unsaved-work dialog', () => {
 
     await expect(asked).resolves.toBe(true);
     expect(explorerSaveFile).toHaveBeenNthCalledWith(2, ROOT, 'a.rs', 'f9', 'A\n');
+  });
+
+  it('goes on to the other files when one is settled by taking the disk\'s version', async () => {
+    const user = userEvent.setup();
+    explorerSaveFile
+      .mockResolvedValueOnce({ ok: true, data: { kind: 'conflict', fingerprint: 'f9', text: 'elsewhere\n' } })
+      .mockResolvedValueOnce({ ok: true, data: { kind: 'saved', fingerprint: 'g2' } });
+    dirty('a.rs', 'a\n', 'A\n', 'f-a');
+    dirty('b.rs', 'b\n', 'B\n', 'f-b');
+    show();
+    const asked = ask(() => confirmLeaving(ROOT, ['a.rs', 'b.rs']));
+
+    await user.click(await screen.findByRole('button', { name: 'Save' }));
+    await user.click(await screen.findByRole('button', { name: /^Use the disk version/ }));
+
+    await expect(asked).resolves.toBe(true);
+    expect(explorerSaveFile).toHaveBeenCalledTimes(2);
+    expect(explorerSaveFile).toHaveBeenNthCalledWith(2, ROOT, 'b.rs', 'f-b', 'B\n');
+    expect(buffer('a.rs')).toMatchObject({ draft: null, baseText: 'elsewhere\n' });
+    expect(buffer('b.rs')).toMatchObject({ baseFingerprint: 'g2', draft: null });
+  });
+
+  it('stops at a file whose conflict is cancelled, and keeps the person there', async () => {
+    const user = userEvent.setup();
+    explorerSaveFile.mockResolvedValueOnce({ ok: true, data: { kind: 'conflict', fingerprint: 'f9', text: 'elsewhere\n' } });
+    dirty('a.rs', 'a\n', 'A\n', 'f-a');
+    dirty('b.rs', 'b\n', 'B\n', 'f-b');
+    show();
+    let settled = false;
+    void ask(() => confirmLeaving(ROOT, ['a.rs', 'b.rs']).then((proceed) => { settled = true; return proceed; }));
+
+    await user.click(await screen.findByRole('button', { name: 'Save' }));
+    const conflict = await screen.findByRole('dialog', { name: 'This file changed on disk' });
+    await user.click(within(conflict).getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Save your changes?' })).toBeInTheDocument());
+    expect(explorerSaveFile).toHaveBeenCalledTimes(1);
+    expect(settled).toBe(false);
+    expect(buffer('a.rs')?.draft).toBe('A\n');
+    expect(buffer('b.rs')?.draft).toBe('B\n');
   });
 
   it('is settled by the file it was asked about having none left', async () => {

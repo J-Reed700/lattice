@@ -158,6 +158,55 @@ describe('leaving a file with unsaved edits', () => {
 
     expect(store.getState()).toMatchObject({ root: null, openPath: null });
   });
+
+  it('asks about every file of the folder when it changes, not only the open one', async () => {
+    h.dirty.add('src/other.rs');
+    h.dirty.add('src/a.rs');
+
+    store.getState().setRoot(null);
+    expect(h.confirm).toHaveBeenCalledWith(ROOT, ['src/other.rs', 'src/a.rs']);
+    await settled();
+
+    expect(store.getState().root).toBeNull();
+  });
+});
+
+describe('switching the folder', () => {
+  const other = { root: '/work/other', name: 'other' };
+
+  it('resolves once the folder is the open one, after the person has gone on', async () => {
+    h.dirty.add('src/a.rs');
+    let answer!: (proceed: boolean) => void;
+    h.confirm.mockReturnValue(new Promise<boolean>((resolve) => { answer = resolve; }));
+
+    const switched = store.getState().switchRoot(other);
+    expect(store.getState().root).toEqual(root);
+    answer(true);
+
+    await expect(switched).resolves.toBe(true);
+    expect(store.getState().root).toEqual(other);
+    expect(h.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolves false, and keeps the folder, when the person chooses to stay', async () => {
+    h.dirty.add('src/a.rs');
+    h.confirm.mockResolvedValue(false);
+
+    await expect(store.getState().switchRoot(other)).resolves.toBe(false);
+
+    expect(store.getState()).toMatchObject({ root, openPath: 'src/a.rs' });
+  });
+
+  it('resolves at once for a folder that is open already, and for one with nothing unsaved', async () => {
+    h.dirty.add('src/a.rs');
+    await expect(store.getState().switchRoot(root)).resolves.toBe(true);
+    expect(h.confirm).not.toHaveBeenCalled();
+
+    h.dirty.clear();
+    await expect(store.getState().switchRoot(other)).resolves.toBe(true);
+    expect(store.getState().root).toEqual(other);
+    expect(h.confirm).not.toHaveBeenCalled();
+  });
 });
 
 describe('the editor\'s unreported text', () => {

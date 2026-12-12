@@ -590,11 +590,14 @@ pub struct SubmittedReview {
     /// Replies that were to resolve their threads and did not, with why. The
     /// replies themselves are on the forge; these are not failures to retry.
     pub resolve_errors: Vec<FailedComment>,
-    /// Why the summary didn't go, when the forge makes it a thing of its own
-    /// (a GitLab draft note) and it failed. Like a failed comment it stops
-    /// the review from being sent, and the retry makes it again. `None` on
-    /// GitHub, whose summary is the review's own body: when that fails,
-    /// `verdict_error` says so.
+    /// Why the summary didn't go, when it failed. Like a failed comment it
+    /// stops the review from being sent, and the retry makes it again. On
+    /// GitLab the summary is a draft note of its own. On GitHub it is the
+    /// review's own body, sent with the verdict and the comments on lines in
+    /// one request: when that request fails, each of those comments is in
+    /// `failed`, and with none to carry the failure, `summary_error` says so
+    /// (after replies or file comments that did land; with none landed the
+    /// whole submission is an error instead).
     pub summary_error: Option<String>,
     /// The review reached the forge with its verdict.
     pub verdict_applied: bool,

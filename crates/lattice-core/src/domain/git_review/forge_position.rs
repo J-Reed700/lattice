@@ -97,23 +97,27 @@ impl DiffPosition {
     /// The lines of the new version this position covers, when it covers
     /// only lines that exist there: the lines a suggested replacement would
     /// replace. `None` for a file comment, for a range with a removed line at
-    /// either end, and for one that runs over removed or added lines between
-    /// its ends: seen from the base, the new lines between the two ends are
-    /// not the lines the range covers.
+    /// either end, and for a base-side range with a line between its ends:
+    /// the position says only that its ends are unchanged lines, not whether
+    /// the ones between them are, and where they are not (removed, added, or
+    /// replaced one for one) the new lines between the two ends are not the
+    /// lines the range covers. Two adjacent unchanged lines have nothing
+    /// between them, so they are known.
     pub fn head_lines(&self) -> Option<LineSpan> {
         match self.target {
             PositionTarget::File => None,
             PositionTarget::Lines { start, end } => {
                 let (first, last) = (start.new_line?, end.new_line?);
                 // On the head side every line of the range is a new line.
-                if start.side == Side::Base
-                    && start
+                if start.side == Side::Base {
+                    let old_gap = start
                         .old_line
                         .zip(end.old_line)
-                        .map(|(a, b)| b.checked_sub(a))
-                        != Some(last.checked_sub(first))
-                {
-                    return None;
+                        .and_then(|(a, b)| b.checked_sub(a));
+                    let nothing_between = old_gap.is_some_and(|gap| gap <= 1);
+                    if !nothing_between || old_gap != last.checked_sub(first) {
+                        return None;
+                    }
                 }
                 LineSpan::lines(first, last).ok()
             }

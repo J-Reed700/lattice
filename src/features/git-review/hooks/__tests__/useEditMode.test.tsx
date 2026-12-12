@@ -6,7 +6,7 @@ import { useToastStore } from '@/stores/toastStore';
 
 import { fileEdit, fileOnDisk, resetFileEdit, typedInto } from '../../__tests__/fileEditMock';
 import { reviewFixture, ROOT } from '../../__tests__/fixtures';
-import { useEditViewStore } from '../../stores/editViewStore';
+import { registerColumnFlush, useEditViewStore } from '../../stores/editViewStore';
 import { useEditMode, type UseEditModeInput } from '../useEditMode';
 
 vi.mock('@/features/file-edit', async () => (await import('../../__tests__/fileEditMock')).fileEditModule());
@@ -94,6 +94,19 @@ describe('turning Edit on', () => {
     expect(toasts()).toEqual([{ title: "Couldn't refresh the review", message: 'The repository is locked' }]);
   });
 
+  it('does not start again when pressed while it is being turned on', async () => {
+    let finish: () => void = () => undefined;
+    const refresh = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    const { result } = mount({ review: stale(), refresh });
+    act(() => result.current.toggle());
+    act(() => result.current.toggle());
+    expect(refresh).toHaveBeenCalledOnce();
+    await act(async () => finish());
+    await settle();
+    expect(result.current.entering).toBe(false);
+    expect(editing()).toBe(true);
+  });
+
   it('is refused in a review of commits, in words', async () => {
     const { result } = mount({ review: ofCommits() });
     expect(result.current.blocked).toBe('This review compares commits, which are history');
@@ -128,6 +141,19 @@ describe('turning Edit off', () => {
     expect(fileEdit.guards).toEqual([{ root: ROOT, paths: ['a.rs'] }]);
     expect(editing()).toBe(true);
     expect(props.refresh).not.toHaveBeenCalled();
+  });
+
+  it('counts what the columns still hold back, which it asks them for before it reads what is unsaved', async () => {
+    fileOnDisk(ROOT, 'a.rs', 'one\n');
+    fileEdit.guardAnswer = false;
+    const { result } = mountEditing();
+    expect(result.current.dirty).toBe(false);
+    // A column with typing that the buffer has not heard yet: it hands it over when asked.
+    const unregister = registerColumnFlush(() => typedInto(ROOT, 'a.rs', 'two\n'));
+    await press(result);
+    unregister();
+    expect(fileEdit.guards).toEqual([{ root: ROOT, paths: ['a.rs'] }]);
+    expect(editing()).toBe(true);
   });
 
   it('ends once the work is saved or let go, and reads the review again to see whether the dialog saved anything', async () => {

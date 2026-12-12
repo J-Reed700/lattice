@@ -25,6 +25,8 @@ const VIEW_BACKEND_IMPORTS = [
   '@/lib/bindings', '**/lib/bindings',
   '@/shared/ipc/**', '**/shared/ipc/**',
   '**/api/client', '**/files/api/documents', '**/learning/api/lessonReview',
+  // Reading and saving a file for the editor take the backend client: a view uses the hooks over them.
+  '**/api/saveFile', '**/api/readForEdit',
 ];
 
 const VIEW_NATIVE_MESSAGE =
@@ -331,8 +333,9 @@ export default [
           },
           {
             target: './src/features/file-edit',
-            from: ['./src/features/explorer', './src/features/git-review'],
-            message: 'Explorer and Review use the file editor, so it cannot import either. Take what it needs as props, or from the cache keys in src/shared/files.',
+            from: './src/features',
+            except: ['./file-edit'],
+            message: 'The file editor is a leaf that Explorer and Review build on, so it imports no other feature. Take what it needs as props, or from the cache keys in src/shared/files.',
           },
           {
             target: ['./src/features/explorer', './src/features/git-review'],

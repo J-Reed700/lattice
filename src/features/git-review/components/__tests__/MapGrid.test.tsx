@@ -8,11 +8,13 @@ import { renderWithApi } from '@/tests/renderWithApi';
 import '@/tests/interactionDom';
 
 import { codeTangentState, resetCodeTangents, tangentFixture } from '../../__tests__/codeTangentsMock';
+import { fileOnDisk, resetFileEdit, typedInto } from '../../__tests__/fileEditMock';
 import { fileFixture, ok, ROOT } from '../../__tests__/fixtures';
 import { useReviewViewStore } from '../../stores/reviewViewStore';
 import { MapGrid, type MapGridProps } from '../MapGrid';
 
 vi.mock('@/features/code-tangents', async () => (await import('../../__tests__/codeTangentsMock')).codeTangentsModule());
+vi.mock('@/features/file-edit', async () => (await import('../../__tests__/fileEditMock')).fileEditModule());
 
 const round = { headKind: 'worktree' as const, headCommit: 'h'.repeat(40), baseCommit: 'b'.repeat(40) };
 const FILES = [
@@ -49,6 +51,7 @@ const initial = useReviewViewStore.getInitialState();
 beforeEach(() => {
   useReviewViewStore.setState(initial, true);
   resetCodeTangents();
+  resetFileEdit();
 });
 
 describe('the map', () => {
@@ -91,6 +94,15 @@ describe('the map', () => {
     expect(within(tile('src/a.rs')).getByTitle('2 open discussions')).toBeInTheDocument();
     expect(within(tile('src/a.rs')).getByTitle('2 tangents')).toBeInTheDocument();
     expect(within(tile('src/b.rs')).queryByTitle(/tangent/)).toBeNull();
+  });
+
+  it('marks the tile of a file with text typed in and not saved, and says so in its name', () => {
+    fileOnDisk(ROOT, 'src/a.rs', 'one\n');
+    typedInto(ROOT, 'src/a.rs', 'two\n');
+    map();
+    expect(tile('src/a.rs')).toHaveAccessibleName('src/a.rs, modified, 2 open discussions, unsaved edits. Zoom in');
+    expect(within(tile('src/a.rs')).getByTitle('Unsaved changes')).toBeInTheDocument();
+    expect(within(tile('src/b.rs')).queryByTitle('Unsaved changes')).toBeNull();
   });
 
   it('lights the file the reader is in, and puts only that tile in the tab order', () => {
@@ -188,6 +200,16 @@ describe('the keys on the map', () => {
       await user.keyboard('{ArrowUp}');
       expect(tile('src/a.rs')).toHaveFocus();
       expect(useReviewViewStore.getState().focusedPath).toBe('src/a.rs');
+    });
+
+    it('stays on the tile when there is no row above the first or below the last', async () => {
+      const { user } = map({ focusedPath: 'docs/guide.md' });
+      tile('docs/guide.md').focus();
+      await user.keyboard('{ArrowUp}');
+      expect(tile('docs/guide.md')).toHaveFocus();
+      tile('README.md').focus();
+      await user.keyboard('{ArrowDown}');
+      expect(tile('README.md')).toHaveFocus();
     });
   });
 

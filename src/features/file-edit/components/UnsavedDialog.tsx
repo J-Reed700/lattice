@@ -48,7 +48,8 @@ export function UnsavedDialog({ request, open, onChoose }: UnsavedDialogProps) {
         const buffer = bufferOf(request.root, path);
         if (buffer?.draft == null) continue;
         const result = await save(request.root, path, buffer.draft);
-        if (result.kind !== 'saved') break;
+        // A file whose conflict was settled by taking the disk's version has nothing left to save, and the others still do.
+        if (result.kind !== 'saved' && bufferOf(request.root, path)?.draft != null) break;
       }
     } finally {
       setSaving(false);

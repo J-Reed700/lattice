@@ -2,6 +2,7 @@ import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, 
 
 import { Check, GitBranch, MessageSquare } from 'lucide-react';
 
+import { useDirtyPaths } from '@/features/file-edit';
 import type * as Wire from '@/lib/bindings';
 
 import { Minimap } from './Minimap';
@@ -11,7 +12,7 @@ import { useTangentCounts } from '../hooks/useTangentCounts';
 import { directoryOf, dividersBefore, orderColumns } from '../model/columns';
 import { describeFile, splitPath } from '../model/fileLabels';
 import { lineStats, plural } from '../model/format';
-import { nextTileVertically, type TileRect } from '../model/mapNavigation';
+import { isLaidOut, nextTileVertically, type TileRect } from '../model/mapNavigation';
 import { biggestChange } from '../model/minimap';
 import { useReviewViewStore } from '../stores/reviewViewStore';
 
@@ -62,6 +63,8 @@ interface FileTileProps {
   /** How many tangents of the round the file has. */
   tangents: number;
   biggest: number;
+  /** The file has text that is typed in and not saved (design §12.13). */
+  unsaved: boolean;
   /** The file the reader is in. */
   lit: boolean;
   /** The one tile in the tab order. */
@@ -72,7 +75,7 @@ interface FileTileProps {
 }
 
 /** One file of the map: what its column's header says, and a thumbnail of where it changed. */
-function FileTile({ file, reviewId, snapshotId, tangents, biggest, lit, tabbable, onOpen, onFocus, onToggleViewed }: FileTileProps) {
+function FileTile({ file, reviewId, snapshotId, tangents, biggest, unsaved, lit, tabbable, onOpen, onFocus, onToggleViewed }: FileTileProps) {
   const { directory, name } = splitPath(file.path);
   const discussions = file.openDiscussions;
   return (
@@ -81,7 +84,7 @@ function FileTile({ file, reviewId, snapshotId, tangents, biggest, lit, tabbable
         type="button"
         tabIndex={tabbable ? 0 : -1}
         aria-current={lit ? 'true' : undefined}
-        aria-label={`${describeFile(file, tangents)}. Zoom in`}
+        aria-label={`${describeFile(file, tangents, unsaved)}. Zoom in`}
         title={file.path}
         className="review-tile__open"
         onClick={onOpen}
@@ -107,6 +110,7 @@ function FileTile({ file, reviewId, snapshotId, tangents, biggest, lit, tabbable
               {tangents}
             </span>
           )}
+          {unsaved && <span aria-hidden="true" title="Unsaved changes" className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
         </span>
       </button>
       <button
@@ -141,6 +145,8 @@ export function MapGrid({ reviewId, snapshotId, files, focusedPath, root, round,
   const biggest = useMemo(() => biggestChange(files), [files]);
   // One read for every tile of the map, not one per file.
   const tangentsOf = useTangentCounts(root, round);
+  // Edit is typed in the columns, which the map takes away: the files with text not yet saved are marked on their tiles.
+  const unsaved = useDirtyPaths(root);
   const headings = useMemo(() => {
     const paths = tiles.map((file) => file.path);
     // In tree order a heading names each directory as it starts; in any other order it would be on every tile.
@@ -164,11 +170,17 @@ export function MapGrid({ reviewId, snapshotId, files, focusedPath, root, round,
     if (step === undefined) return;
     event.preventDefault();
     const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown';
-    // A heading breaks the rows, so a row up or down is found by where the tiles are, not by counting columns. Where
-    // that finds none (a grid without a layout, or the first or last row) the count is the fallback.
-    const seen = vertical ? nextTileVertically(tileRects(event.currentTarget), file.path, step < 0 ? -1 : 1) : null;
-    const across = vertical ? columnsOf(event.currentTarget) : 1;
-    const next = tiles.find((tile) => tile.path === seen) ?? tiles[Math.min(Math.max(at + step * across, 0), tiles.length - 1)];
+    const rects = vertical ? tileRects(event.currentTarget) : [];
+    let next: Wire.FileChangeDto | undefined;
+    if (vertical && isLaidOut(rects)) {
+      // A heading breaks the rows, so a row up or down is found by where the tiles are, not by counting columns. On
+      // the first or last row there is none, and the focus stays: the count is for a grid without a layout only.
+      const seen = nextTileVertically(rects, file.path, step < 0 ? -1 : 1);
+      next = tiles.find((tile) => tile.path === seen);
+    } else {
+      const across = vertical ? columnsOf(event.currentTarget) : 1;
+      next = tiles[Math.min(Math.max(at + step * across, 0), tiles.length - 1)];
+    }
     if (!next) return;
     setFocusedPath(next.path);
     tileButton(grid.current, next.path)?.focus();
@@ -207,6 +219,7 @@ export function MapGrid({ reviewId, snapshotId, files, focusedPath, root, round,
               snapshotId={snapshotId}
               tangents={tangentsOf(file)}
               biggest={biggest}
+              unsaved={unsaved.includes(file.path)}
               lit={file.path === focusedPath}
               tabbable={file.path === tabbable}
               onOpen={() => onOpen(file.path)}

@@ -4,6 +4,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 
 import { flushPendingSaves } from '@/lib/pendingSaves';
+import { heldForShutdown } from '@/lib/shutdownHolds';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
 /** Install before making the editor available; native quit waits for this reply. */
@@ -41,6 +42,20 @@ export function useNativeShutdown() {
       // the save snapshot, rather than relying on the later inert render to
       // remove focus after we've already acknowledged the quit request.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      // A feature that asks the person first (unsaved file edits) keeps the app open on purpose. It is answered at
+      // once, with no "saving" cover over its question and no error, and nothing is saved: once the question is
+      // settled the close is asked for again.
+      if (heldForShutdown()) {
+        setError(null);
+        try {
+          await emit('lattice:shutdown-response', { requestId, saved: false });
+        } catch {
+          setError('Could not finish quitting. Your work is still open. Try again.');
+        } finally {
+          if (activeRequest.current === attempt) activeRequest.current = null;
+        }
+        return;
+      }
       setIsQuitting(true);
       setCanCancelQuit(true);
       setError(null);

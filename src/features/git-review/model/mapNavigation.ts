@@ -15,6 +15,14 @@ export interface TileRect {
 const SAME_ROW_PX = 1;
 
 /**
+ * Whether the tiles are laid out, which the browser has not done for a grid that
+ * is hidden or has no layout engine (every tile is then in one place), and which
+ * a row of tiles that fits on one line has: its tiles are side by side.
+ */
+export const isLaidOut = (rects: ReadonlyArray<TileRect>): boolean =>
+  rects.some((rect) => rect.top !== rects[0]?.top || rect.left !== rects[0]?.left);
+
+/**
  * The tile one row `direction` of `from` (1 below, -1 above): in the nearest
  * row on that side, the tile whose left edge is closest to `from`'s, the one
  * further left when two are as close. `null` when `from` is not among the

@@ -251,6 +251,137 @@ describe('useSaveFile', () => {
     expect(explorerSaveFile).toHaveBeenLastCalledWith(ROOT, PATH, 'f2', 'ab\n');
   });
 
+  describe('a save asked for while another runs', () => {
+    it('is of what the buffer holds when its turn comes, not of the text it was asked with', async () => {
+      const first = deferred<ReturnType<typeof ok>>();
+      const explorerSaveFile = vi
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValueOnce(ok({ kind: 'saved', fingerprint: 'f3' }));
+      const { wrapper } = setup({ explorerSaveFile });
+      startEditing();
+      const { result } = renderHook(() => useSaveFile(), { wrapper });
+
+      const one = result.current.save(ROOT, PATH, 'v1\n');
+      const two = result.current.save(ROOT, PATH, 'v1\n');
+      // Typing goes on, and reaches the buffer, while the first save is out.
+      useBufferStore.getState().change(ROOT, PATH, 'v2\n');
+      first.resolve(ok({ kind: 'saved', fingerprint: 'f2' }));
+
+      await expect(one).resolves.toEqual({ kind: 'saved', fingerprint: 'f2' });
+      await expect(two).resolves.toEqual({ kind: 'saved', fingerprint: 'f3' });
+      expect(explorerSaveFile).toHaveBeenNthCalledWith(2, ROOT, PATH, 'f2', 'v2\n');
+      expect(buffer()).toMatchObject({ baseFingerprint: 'f3', baseText: 'v2\n', draft: null });
+    });
+
+    it('is one save for however many were asked, and none when nothing was typed since the one before', async () => {
+      const first = deferred<ReturnType<typeof ok>>();
+      const explorerSaveFile = vi.fn().mockReturnValueOnce(first.promise);
+      const { wrapper } = setup({ explorerSaveFile });
+      startEditing();
+      const { result } = renderHook(() => useSaveFile(), { wrapper });
+
+      const one = result.current.save(ROOT, PATH, 'a\n');
+      const two = result.current.save(ROOT, PATH, 'a\n');
+      const three = result.current.save(ROOT, PATH, 'a\n');
+      expect(three).toBe(two);
+      first.resolve(ok({ kind: 'saved', fingerprint: 'f2' }));
+
+      await expect(one).resolves.toEqual({ kind: 'saved', fingerprint: 'f2' });
+      await expect(two).resolves.toEqual({ kind: 'saved', fingerprint: 'f2' });
+      expect(explorerSaveFile).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not made when the one before it was stopped', async () => {
+      const first = deferred<ReturnType<typeof ok>>();
+      const explorerSaveFile = vi.fn().mockReturnValueOnce(first.promise);
+      const { wrapper } = setup({ explorerSaveFile });
+      startEditing();
+      const { result } = renderHook(() => useSaveFile(), { wrapper });
+
+      const one = result.current.save(ROOT, PATH, 'a\n');
+      const two = result.current.save(ROOT, PATH, 'ab\n');
+      first.resolve(ok({ kind: 'conflict', fingerprint: 'f9', text: 'the disk\'s version\n' }));
+      await waitFor(() => expect(requests()).toHaveLength(1));
+      answer({ kind: 'cancel' });
+
+      await expect(one).resolves.toEqual({ kind: 'cancelled' });
+      await expect(two).resolves.toEqual({ kind: 'cancelled' });
+      expect(explorerSaveFile).toHaveBeenCalledTimes(1);
+      expect(buffer()).toMatchObject({ baseFingerprint: 'f1', draft: 'ab\n' });
+    });
+
+    it('is not made when the text under the editor was replaced meanwhile, and does not undo the choice', async () => {
+      const first = deferred<ReturnType<typeof ok>>();
+      const explorerSaveFile = vi
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValueOnce(ok({ kind: 'saved', fingerprint: 'f10' }));
+      const { wrapper } = setup({ explorerSaveFile });
+      startEditing();
+      const { result } = renderHook(() => useSaveFile(), { wrapper });
+
+      const one = result.current.save(ROOT, PATH, 'a\n');
+      const two = result.current.save(ROOT, PATH, 'a\n');
+      first.resolve(ok({ kind: 'conflict', fingerprint: 'f9', text: 'the disk\'s version\n' }));
+      await waitFor(() => expect(requests()).toHaveLength(1));
+      answer({ kind: 'save-merged', text: 'both\n' });
+
+      await expect(one).resolves.toEqual({ kind: 'saved', fingerprint: 'f10' });
+      await expect(two).resolves.toEqual({ kind: 'cancelled' });
+      expect(explorerSaveFile).toHaveBeenCalledTimes(2);
+      expect(buffer()).toMatchObject({ baseFingerprint: 'f10', baseText: 'both\n', draft: null });
+    });
+  });
+
+  describe('a write made from a version it names', () => {
+    it('is against that version, not the buffer\'s', async () => {
+      const explorerSaveFile = vi.fn().mockResolvedValue(ok({ kind: 'saved', fingerprint: 'f3' }));
+      const { wrapper } = setup({ explorerSaveFile });
+      startEditing('one\n', 'f1');
+      const { result } = renderHook(() => useSaveFile(), { wrapper });
+
+      await result.current.save(ROOT, PATH, 'one\ntwo\n', 'f0');
+
+      expect(explorerSaveFile).toHaveBeenCalledWith(ROOT, PATH, 'f0', 'one\ntwo\n');
+    });
+
+    it('is its own text against its own version when another save came first, so it can meet the disk\'s change instead of writing over it', async () => {
+      const first = deferred<ReturnType<typeof ok>>();
+      const explorerSaveFile = vi
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValueOnce(ok({ kind: 'conflict', fingerprint: 'f2', text: 'first applied\n' }));
+      const { wrapper } = setup({ explorerSaveFile });
+      startEditing('one\n', 'f1');
+      const { result } = renderHook(() => useSaveFile(), { wrapper });
+
+      const one = result.current.save(ROOT, PATH, 'first applied\n', 'f1');
+      const two = result.current.save(ROOT, PATH, 'second applied\n', 'f1');
+      first.resolve(ok({ kind: 'saved', fingerprint: 'f2' }));
+      await one;
+      await waitFor(() => expect(requests()).toHaveLength(1));
+
+      // The second was made from f1, and the disk is f2 now: the person is asked, and nothing was written over it.
+      expect(explorerSaveFile).toHaveBeenNthCalledWith(2, ROOT, PATH, 'f1', 'second applied\n');
+      expect(requests()[0]).toMatchObject({ kind: 'conflict', mine: 'second applied\n', disk: { text: 'first applied\n' } });
+      answer({ kind: 'cancel' });
+      await expect(two).resolves.toEqual({ kind: 'cancelled' });
+    });
+  });
+
+  it('takes a text with the file\'s own line endings as the editor\'s, so what it saved is not left unsaved', async () => {
+    const explorerSaveFile = vi.fn().mockResolvedValue(ok({ kind: 'saved', fingerprint: 'f2' }));
+    const { wrapper } = setup({ explorerSaveFile });
+    startEditing('one\r\ntwo\r\n', 'f1');
+    const { result } = renderHook(() => useSaveFile(), { wrapper });
+
+    await result.current.save(ROOT, PATH, 'one\r\nthree\r\n', 'f1');
+
+    expect(explorerSaveFile).toHaveBeenCalledWith(ROOT, PATH, 'f1', 'one\nthree\n');
+    expect(buffer()).toMatchObject({ baseFingerprint: 'f2', baseText: 'one\nthree\n', draft: null });
+  });
+
   describe('when the file changed on disk', () => {
     const conflict = { kind: 'conflict', fingerprint: 'f9', text: 'the disk\'s version\n' };
 

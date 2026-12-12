@@ -190,6 +190,23 @@ describe('where a key is somebody else\'s', () => {
     expect(handle).toHaveBeenCalledWith('saveFile');
   });
 
+  it('leaves a command key to a field drawn inside the code editor, such as a comment being written under a line', () => {
+    const toggleEdit = vi.fn();
+    const { handle } = setup({ handlers: { toggleEdit } });
+    const content = inside(
+      '<div class="cm-content" contenteditable="true"><div class="cm-inline-block" contenteditable="false"><textarea></textarea><button>Reply</button></div></div>',
+    );
+    const field = content.querySelector('textarea') as HTMLElement;
+    press('e', mod, field);
+    press('s', mod, field);
+    press('Enter', { ...mod, shiftKey: true }, field);
+    expect(toggleEdit).not.toHaveBeenCalled();
+    expect(handle).not.toHaveBeenCalled();
+    // A control of that block that takes no typing is the editor's own ground again.
+    press('e', mod, content.querySelector('button') as HTMLElement);
+    expect(toggleEdit).toHaveBeenCalledOnce();
+  });
+
   it('leaves a command key to any other editable element, which is no code editor', () => {
     const toggleEdit = vi.fn();
     setup({ handlers: { toggleEdit } });

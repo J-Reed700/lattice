@@ -160,7 +160,7 @@ export function DiscussionWidget({
                 {comment.status === 'draft' ? (
                   <DraftComment reviewId={reviewId} comment={comment} />
                 ) : (
-                  <CommentItem reviewId={reviewId} comment={comment} />
+                  <CommentItem reviewId={reviewId} discussion={discussion} comment={comment} />
                 )}
                 {applyRoot !== null && canApplySuggestion(discussion, comment) && (
                   <ApplySuggestion root={applyRoot} reviewId={reviewId} discussion={discussion} comment={comment} />

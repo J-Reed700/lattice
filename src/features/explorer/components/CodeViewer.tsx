@@ -7,6 +7,7 @@ import { EditorView, keymap } from '@codemirror/view';
 import { createPortal } from 'react-dom';
 
 import type { ExplorerLineRange } from '@/features/explorer/stores/explorerStore';
+import { readOnlyExtension } from '@/features/file-edit';
 import { findPanel } from '@/lib/code/findPanel';
 import { gutterMarks, setGutterMarks, type GutterMark } from '@/lib/code/gutterMarks';
 import { codeHighlighting } from '@/lib/code/highlight';
@@ -65,8 +66,6 @@ const folding: Extension = [
 
 /** The part of the editor that is editable or not, swapped without rebuilding the view. */
 const editableSlot = new Compartment();
-/** What a file is without an editor: read, not typed in. */
-const readOnly: Extension = [EditorState.readOnly.of(true), EditorView.editable.of(false)];
 
 /** Whether a key press belongs to something else: a field being typed in, or a dialog. */
 const ownedElsewhere = (target: EventTarget | null) =>
@@ -104,12 +103,16 @@ export function CodeViewer({
   const languageRef = useRef(language);
   const onPressMarkRef = useRef(onPressMark);
   const editingRef = useRef(editing);
+  const textRef = useRef(text);
   useLayoutEffect(() => {
     onSelectRef.current = onSelectLines;
     languageRef.current = language;
     onPressMarkRef.current = onPressMark;
     editingRef.current = editing;
+    textRef.current = text;
   });
+  // Counts the times the view is to be made again for a text it does not hold.
+  const [builds, setBuilds] = useState(0);
   // The elements the editor draws for the blocks under lines, which `renderInline` fills, and the one the actions sit in.
   const [blockHosts, setBlockHosts] = useState<ReadonlyMap<string, HTMLElement>>(() => new Map());
   const [actionsHost] = useState(() => document.createElement('div'));
@@ -130,7 +133,7 @@ export function CodeViewer({
     const view = new EditorView({
       parent: host,
       state: EditorState.create({
-        doc: text,
+        doc: textRef.current,
         extensions: [
           gutterMarks({ onPress: (id) => onPressMarkRef.current?.(id), shape: icons.gitBranch }),
           lineSelection({
@@ -148,7 +151,7 @@ export function CodeViewer({
           rangeHighlight({ className: 'cm-explorer-highlight' }),
           inlineBlocks({ onHost: hostBlock }),
           lineTooltip(actionsHost),
-          editableSlot.of(editingRef.current ?? readOnly),
+          editableSlot.of(editingRef.current ?? readOnlyExtension),
           // Focusable, so ⌘F and the fold keys reach it after a click.
           EditorView.contentAttributes.of({ 'aria-label': `Contents of ${path}`, tabindex: '0' }),
         ],
@@ -161,7 +164,14 @@ export function CodeViewer({
       viewRef.current = null;
       setEditor(null);
     };
-  }, [actionsHost, hostBlock, path, text]);
+  }, [actionsHost, hostBlock, path, builds]);
+
+  // A new text makes a new view, unless the view already shows it: a file saved from the editor is read back as
+  // what the editor holds, and the view, with its scroll and folds, stays.
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (view && !view.state.doc.eq(view.state.toText(text))) setBuilds((count) => count + 1);
+  }, [text]);
 
   // Editing begins and ends in the view that is there. A viewer shows `text`, so what was typed
   // and not kept does not stay on screen once editing ends.
@@ -171,7 +181,7 @@ export function CodeViewer({
     if (!view) return;
     const ending = wasEditing.current && !editing;
     wasEditing.current = Boolean(editing);
-    const effects = editableSlot.reconfigure(editing ?? readOnly);
+    const effects = editableSlot.reconfigure(editing ?? readOnlyExtension);
     const shown = view.state.doc;
     const wanted = view.state.toText(text);
     if (ending && !shown.eq(wanted)) view.dispatch({ effects, changes: { from: 0, to: shown.length, insert: wanted } });

@@ -438,6 +438,11 @@ fn a_base_range_over_removed_or_added_lines_has_no_head_lines() {
     // Unchanged lines on both sides of a change that is not between them.
     let beside = position_at(&insertion, Side::Base, lines(5, 6)).unwrap();
     assert_eq!(beside.head_lines(), Some(lines(7, 8)));
+    // A line replaced by another is not what the range covers either, though
+    // the ends are as far apart on both sides.
+    let replaced = one_line_replaced();
+    let over_replaced = position_at(&replaced, Side::Base, lines(9, 11)).unwrap();
+    assert_eq!(over_replaced.head_lines(), None);
 }
 
 #[test]

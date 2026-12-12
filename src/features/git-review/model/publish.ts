@@ -67,6 +67,13 @@ export function queuedEntries(discussions: readonly Wire.DiscussionDto[]): Pendi
 /** Whether the host refused the comment the last time it was sent. */
 export const hasFailed = ({ comment }: PendingEntry): boolean => comment.publishState === 'failed';
 
+/**
+ * Whether a comment can go as a comment on its file when its lines can't hold it: the first comment of a discussion
+ * the host doesn't have. A reply, or a comment in a thread the host has, is posted into that thread, never on a file.
+ */
+export const canBeOnFile = ({ discussion, comment }: PendingEntry): boolean =>
+  discussion.origin !== 'forge' && discussion.comments[0]?.id === comment.id;
+
 /** Where a comment lands, in words: "Reply to Bob · src/a.rs, lines 4–5 (head)" or "src/a.rs, line 9 (head)". */
 export function describeTarget({ discussion, comment }: PendingEntry): string {
   const place = `${discussion.anchor.path}, ${anchorLabel(discussion.anchor)}`;

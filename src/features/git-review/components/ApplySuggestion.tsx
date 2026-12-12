@@ -17,7 +17,8 @@ export interface ApplySuggestionProps {
 /**
  * "Apply" under a suggestion (design §12.13): the lines it is on are replaced in
  * the file on disk, and a toast offers Undo. On the model's draft it accepts the
- * draft first, so the comment is the reader's by the time it changes anything.
+ * draft once the suggestion is in the file: an Apply that changes nothing (the
+ * lines moved, the reader kept the disk's version) leaves the draft a draft.
  */
 export function ApplySuggestion({ root, reviewId, discussion, comment }: ApplySuggestionProps) {
   const { apply, working } = useApplySuggestion({ root, reviewId, discussion, comment });

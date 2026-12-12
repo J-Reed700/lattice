@@ -319,6 +319,7 @@ export function FileColumn({
   const column = useColumnDiscussions({
     path: file.path,
     oldPath: file.oldPath,
+    status: file.status,
     reviewId,
     snapshotId,
     discussions,

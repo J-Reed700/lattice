@@ -28,8 +28,11 @@ const OPTION =
  */
 export function ConflictDialog({ request, open, onChoose }: ConflictDialogProps) {
   const [comparing, setComparing] = useState(false);
-  // What the right side of the comparison reads; it starts as the text being saved.
+  // What the right side of the comparison reads now. A ref, as typing in it is no reason to draw the dialog again.
   const merged = useRef(request.mine);
+  // What the right side begins with each time the comparison is opened: the text being saved, then whatever the
+  // person made of it, so opening it again after Back shows the same text "Save this" would save.
+  const [starting, setStarting] = useState(request.mine);
   const name = fileNameOf(request.path);
 
   return (
@@ -48,7 +51,7 @@ export function ConflictDialog({ request, open, onChoose }: ConflictDialogProps)
             <MergeCompare
               path={request.path}
               disk={request.disk.text}
-              mine={request.mine}
+              mine={starting}
               onChange={(text) => {
                 merged.current = text;
               }}
@@ -66,7 +69,14 @@ export function ConflictDialog({ request, open, onChoose }: ConflictDialogProps)
         ) : (
           <>
             <div className="flex flex-col gap-2">
-              <button type="button" className={OPTION} onClick={() => setComparing(true)}>
+              <button
+                type="button"
+                className={OPTION}
+                onClick={() => {
+                  setStarting(merged.current);
+                  setComparing(true);
+                }}
+              >
                 <span className="text-sm font-medium text-text-primary">Compare</span>
                 <span className="text-xs text-text-muted">
                   See both versions side by side, change yours, and save what you want to keep.

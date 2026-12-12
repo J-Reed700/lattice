@@ -16,7 +16,7 @@ import {
   useExplorerIndexStatusEvents,
 } from '@/features/explorer/api/queries';
 import { flushPendingEdit, useExplorerStore } from '@/features/explorer/stores/explorerStore';
-import { confirmLeaving } from '@/features/file-edit';
+import { confirmLeaving, dirtyPaths, registerEditorFlush } from '@/features/file-edit';
 import { useDownloadedModels } from '@/features/model/hooks/useDownloadedModels';
 import { READER_FOCUSED_CHAT_WIDTH, ReaderPane } from '@/features/reading/components/ReaderPane';
 import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
@@ -93,7 +93,7 @@ function writeFlag(key: string, value: boolean): void {
 export function ExplorerPage() {
   const api = useApi();
   const root = useExplorerStore((state) => state.root);
-  const setRoot = useExplorerStore((state) => state.setRoot);
+  const switchRoot = useExplorerStore((state) => state.switchRoot);
   const queryClient = useQueryClient();
   const index = useExplorerIndexCommands();
   const { setSettings } = useExplorerFolderMutations();
@@ -142,6 +142,9 @@ export function ExplorerPage() {
   useExplorerIndexStatusEvents();
   const indexStatus = useExplorerIndexStatus(rootPath);
 
+  // The window closing asks about unsaved work for the whole app, and first takes what the open editor has not handed over.
+  useEffect(() => registerEditorFlush(flushPendingEdit), []);
+
   useEffect(() => writeWidth(TREE_WIDTH_KEY, treeWidth), [treeWidth]);
   useEffect(() => writeWidth(CHAT_WIDTH_KEY, chatWidth), [chatWidth]);
   useEffect(() => writeFlag(TREE_HIDDEN_KEY, treeHidden), [treeHidden]);
@@ -177,8 +180,8 @@ export function ExplorerPage() {
         toast.error("Couldn't open that folder", { message: result.error });
         return false;
       }
-      setRoot({ ...result.data, name: name ?? result.data.name });
-      return true;
+      // The folder is open once the person has said what becomes of unsaved edits in the one it replaces.
+      return await switchRoot({ ...result.data, name: name ?? result.data.name });
     } finally {
       setOpening(null);
     }
@@ -230,11 +233,11 @@ export function ExplorerPage() {
     setClosing(true);
     try {
       // Unsaved edits are asked about before anything is closed, not after.
-      const editedPath = useExplorerStore.getState().openPath;
       flushPendingEdit();
-      if (rootPath && editedPath && !(await confirmLeaving(rootPath, [editedPath]))) return;
+      const unsaved = rootPath ? dirtyPaths(rootPath) : [];
+      if (rootPath && unsaved.length > 0 && !(await confirmLeaving(rootPath, unsaved))) return;
       await index.close(rootPath);
-      setRoot(null);
+      await switchRoot(null);
     } finally {
       setClosing(false);
     }

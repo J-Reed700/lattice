@@ -26,7 +26,7 @@ describe('replacing the lines a suggestion is on', () => {
     expect(applySuggestion(FILE, lines(9, 1, ['let b = 2;']), 'x')).toBeNull();
   });
 
-  it('keeps the file’s own line endings, which a save is given as they are', () => {
+  it('keeps the file’s own line endings in the text it gives back', () => {
     expect(applySuggestion('a\r\nb\r\n', lines(2, 1, ['b']), 'B')).toBe('a\r\nB\r\n');
   });
 

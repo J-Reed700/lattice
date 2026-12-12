@@ -239,7 +239,7 @@ async fn a_committed_round_is_read_once_and_a_working_folder_is_read_every_time(
 }
 
 #[tokio::test]
-async fn an_earlier_round_of_the_working_folder_cannot_be_read_but_a_committed_one_can() {
+async fn an_earlier_round_of_the_working_folder_is_read_from_what_the_review_kept_of_it() {
     let h = Harness::new().await;
     let base = h.repo.add_commit(None, &[("a.rs", "1\n")]);
     let feat = h.repo.add_commit(Some(&base), &[("a.rs", "1\n2\n")]);
@@ -263,11 +263,22 @@ async fn an_earlier_round_of_the_working_folder_cannot_be_read_but_a_committed_o
     h.repo.set_worktree(&[("a.rs", "1\n2\n3\n4\n")]);
     h.service.refresh(&working_id).await.unwrap();
 
-    // Round 1 of the working-folder review is no longer the latest.
-    let earlier = diff_of(&h, &working, "a.rs", DiffOptions::default(), false).await;
+    // Round 1 of the working-folder review is no longer the latest, and the
+    // file has moved on, but the review kept what the round read.
+    let earlier = diff_of(&h, &working, "a.rs", DiffOptions::default(), false)
+        .await
+        .unwrap();
+    assert_eq!(earlier.head.unwrap().text.as_deref(), Some("1\n2\n3\n"));
+
+    // Without that copy the file on disk is not the round's version.
+    sqlx::query("DELETE FROM git_review_kept_blobs")
+        .execute(&h.pool)
+        .await
+        .unwrap();
+    let refused = diff_of(&h, &working, "a.rs", DiffOptions::default(), false).await;
     assert!(
-        matches!(earlier, Err(AppError::InvalidState(_))),
-        "{earlier:?}"
+        matches!(refused, Err(AppError::InvalidState(_))),
+        "{refused:?}"
     );
 
     // A committed round reads again whatever has happened since.

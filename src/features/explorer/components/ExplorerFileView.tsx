@@ -83,12 +83,14 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
   const goBack = useExplorerStore((state) => state.goBack);
   const goForward = useExplorerStore((state) => state.goForward);
 
-  // ⌘[ and ⌘] step through the files opened, as in a browser or an editor.
+  // ⌘[ and ⌘] step through the files opened, as in a browser or an editor. Pressed in a dialog that is open, they
+  // are not a request to leave the file.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = isMac ? event.metaKey : event.ctrlKey;
       if (!mod || event.altKey || event.shiftKey) return;
       if (event.key !== '[' && event.key !== ']') return;
+      if (event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]')) return;
       event.preventDefault();
       if (event.key === '[') goBack();
       else goForward();

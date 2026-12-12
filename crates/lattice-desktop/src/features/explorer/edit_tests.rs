@@ -1,6 +1,5 @@
 use super::*;
 use crate::features::explorer::fs as explorer_fs;
-use lattice_core::domain::file_edit::MAX_EDIT_BYTES;
 use lattice_core::shared::testing::links;
 use sha2::{Digest, Sha256};
 
@@ -280,6 +279,25 @@ fn a_file_inside_a_git_folder_is_refused() {
 }
 
 #[test]
+fn a_folder_opened_from_inside_a_git_folder_is_refused_whatever_its_files_are_called() {
+    let (_dir, scope) = folder(&[
+        (".git/config", b"[core]\n"),
+        (".git/hooks/pre-commit", b"#!/bin/sh\n"),
+    ]);
+
+    for (opened, path, contents) in [
+        (".git", "config", b"[core]\n".as_slice()),
+        (".git/hooks", "pre-commit", b"#!/bin/sh\n".as_slice()),
+    ] {
+        let inside = Scope::open(scope.root().join(opened).to_str().unwrap()).unwrap();
+        let message = refusal(save(&inside, path, contents, "x"));
+        assert_eq!(message, "Lattice doesn't edit files inside a .git folder.");
+    }
+    assert_eq!(on_disk(&scope, ".git/config"), b"[core]\n");
+    assert_eq!(on_disk(&scope, ".git/hooks/pre-commit"), b"#!/bin/sh\n");
+}
+
+#[test]
 fn a_file_that_is_not_there_or_is_a_folder_is_refused() {
     let (_dir, scope) = folder(&[("src/a.rs", b"x\n")]);
 
@@ -400,37 +418,74 @@ fn text_with_a_nul_character_is_refused() {
     assert_eq!(on_disk(&scope, "a.txt"), b"old\n");
 }
 
+/// The most a file may be to open: the one limit for reading, saving and
+/// the saves that follow.
+fn limit() -> usize {
+    explorer_fs::MAX_TEXT_BYTES as usize
+}
+
 #[test]
 fn text_over_the_limit_is_refused_and_text_at_it_is_saved() {
     let (_dir, scope) = folder(&[("a.txt", b"old\n")]);
 
-    let message = refusal(save(
-        &scope,
-        "a.txt",
-        b"old\n",
-        &"a".repeat(MAX_EDIT_BYTES + 1),
-    ));
+    let message = refusal(save(&scope, "a.txt", b"old\n", &"a".repeat(limit() + 1)));
     assert!(message.contains("MiB"), "{message}");
     assert_eq!(on_disk(&scope, "a.txt"), b"old\n");
 
-    saved(save(&scope, "a.txt", b"old\n", &"a".repeat(MAX_EDIT_BYTES)));
-    assert_eq!(on_disk(&scope, "a.txt").len(), MAX_EDIT_BYTES);
+    saved(save(&scope, "a.txt", b"old\n", &"a".repeat(limit())));
+    assert_eq!(on_disk(&scope, "a.txt").len(), limit());
 }
 
 #[test]
 fn the_limit_counts_the_line_endings_a_save_puts_back() {
     let (_dir, scope) = folder(&[("win.txt", b"a\r\nb\r\n")]);
 
-    // Five MiB of line breaks is ten as a CRLF file.
+    // Three quarters of the limit in line breaks is one and a half times it
+    // as a CRLF file.
     let message = refusal(save(
         &scope,
         "win.txt",
         b"a\r\nb\r\n",
-        &"\n".repeat(5 * 1024 * 1024),
+        &"\n".repeat(limit() * 3 / 4),
     ));
 
     assert!(message.contains("MiB"), "{message}");
     assert_eq!(on_disk(&scope, "win.txt"), b"a\r\nb\r\n");
+}
+
+#[test]
+fn a_file_a_save_writes_is_one_the_read_path_opens_again() {
+    let disk: &[u8] = b"\xEF\xBB\xBFold\r\n";
+    let (_dir, scope) = folder(&[("a.txt", disk)]);
+
+    // The byte-order mark counts: two bytes more than fit leave the file
+    // over what the viewer opens.
+    let message = refusal(save(&scope, "a.txt", disk, &"a".repeat(limit() - 2)));
+    assert!(message.contains("MiB"), "{message}");
+    assert_eq!(on_disk(&scope, "a.txt"), disk);
+
+    let fingerprint = saved(save(&scope, "a.txt", disk, &"a".repeat(limit() - 3)));
+    assert_eq!(on_disk(&scope, "a.txt").len(), limit());
+    let read = explorer_fs::read_file(&scope, "a.txt").unwrap();
+    assert!(!read.too_large);
+    assert_eq!(read.fingerprint.as_deref(), Some(fingerprint.as_str()));
+    // So the next save starts from it, and is not told the file is too large.
+    saved(save_file(&scope, true, "a.txt", &fingerprint, "short\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_read_path_names_the_file_the_save_writes() {
+    let (_dir, scope) = folder(&[("notes.txt", b"plain\n"), ("notes.txt ", b"padded\n")]);
+
+    let read = explorer_fs::read_file(&scope, "notes.txt ").unwrap();
+
+    assert_eq!(read.path, "notes.txt ");
+    assert_eq!(read.text.as_deref(), Some("padded\n"));
+    let fingerprint = read.fingerprint.unwrap();
+    saved(save_file(&scope, true, "notes.txt ", &fingerprint, "new\n"));
+    assert_eq!(on_disk(&scope, "notes.txt "), b"new\n");
+    assert_eq!(on_disk(&scope, "notes.txt"), b"plain\n");
 }
 
 #[test]
@@ -457,20 +512,27 @@ fn a_read_only_file_is_refused() {
 #[test]
 fn the_files_permissions_are_kept() {
     use std::os::unix::fs::PermissionsExt;
-    let (_dir, scope) = folder(&[("run.sh", b"#!/bin/sh\necho old\n")]);
-    let path = scope.root().join("run.sh");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let (_dir, scope) = folder(&[("run.sh", b"#!/bin/sh\necho old\n"), (".env", b"KEY=old\n")]);
 
-    saved(save(
-        &scope,
-        "run.sh",
-        b"#!/bin/sh\necho old\n",
-        "#!/bin/sh\necho new\n",
-    ));
+    // A script others may run, and a secret only its owner may read.
+    for (name, mode, old, new) in [
+        (
+            "run.sh",
+            0o750,
+            &b"#!/bin/sh\necho old\n"[..],
+            "#!/bin/sh\necho new\n",
+        ),
+        (".env", 0o600, &b"KEY=old\n"[..], "KEY=new\n"),
+    ] {
+        let path = scope.root().join(name);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
 
-    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o750);
-    assert_eq!(on_disk(&scope, "run.sh"), b"#!/bin/sh\necho new\n");
+        saved(save(&scope, name, old, new));
+
+        let kept = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(kept & 0o777, mode, "{name}");
+        assert_eq!(on_disk(&scope, name), new.as_bytes(), "{name}");
+    }
 }
 
 #[test]

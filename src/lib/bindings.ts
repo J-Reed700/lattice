@@ -84,7 +84,13 @@ async setConversationExplorerRoot(conversationId: string, root: string | null) :
 /**
  * Opens the folder's index and starts or resumes indexing it. Any other
  * open folder is closed first. The folder joins the folders list, or moves
- * up it.
+ * up it, whether or not its index opens.
+ *
+ * The list is also what says a folder's files may be saved, in Explorer and
+ * in Review, which opens its folder here. So the folder is listed first: the
+ * index can take a while (it waits for the folder before it to close) or
+ * fail, and neither should leave a folder the person is editing unable to
+ * save.
  */
 async explorerIndexOpen(root: string) : Promise<Result<FolderIndexStatusDto, ApiError>> {
     try {

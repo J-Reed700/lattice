@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { registerPendingSave } from '@/lib/pendingSaves';
+import { registerShutdownHold } from '@/lib/shutdownHolds';
 
 import { useNativeShutdown } from '../useNativeShutdown';
 
@@ -101,6 +102,54 @@ describe('native shutdown', () => {
       await act(async () => { second(true); await retry; });
       expect(mocks.emit).toHaveBeenCalledWith('lattice:shutdown-response', { requestId: 9, saved: true });
     } finally { unregister(); unmount(); }
+  });
+  it('keeps the app open with no cover and no error while a hold asks the person first, and saves nothing', async () => {
+    const save = vi.fn(async () => true);
+    const unregisterSave = registerPendingSave(save);
+    const unregisterHold = registerShutdownHold(() => true);
+    const { result, unmount } = renderHook(useNativeShutdown);
+    try {
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      await act(async () => { await request({ payload: 5 }); });
+      expect(mocks.emit).toHaveBeenCalledWith('lattice:shutdown-response', { requestId: 5, saved: false });
+      expect(save).not.toHaveBeenCalled();
+      expect(result.current.isQuitting).toBe(false);
+      expect(result.current.canCancelQuit).toBe(false);
+      expect(result.current.error).toBeNull();
+      // Once the question is settled the close is asked again, and goes through the saves as any close does.
+      unregisterHold();
+      await act(async () => { await request({ payload: 6 }); });
+      expect(save).toHaveBeenCalledOnce();
+      expect(mocks.emit).toHaveBeenCalledWith('lattice:shutdown-response', { requestId: 6, saved: true });
+    } finally { unregisterHold(); unregisterSave(); unmount(); }
+  });
+  it('clears an earlier error when a hold answers', async () => {
+    const unregisterSave = registerPendingSave(vi.fn().mockResolvedValueOnce(false));
+    const { result, unmount } = renderHook(useNativeShutdown);
+    try {
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      await act(async () => { await request({ payload: 1 }); });
+      expect(result.current.error).toContain('still open');
+      const unregisterHold = registerShutdownHold(() => true);
+      try {
+        await act(async () => { await request({ payload: 2 }); });
+        expect(result.current.error).toBeNull();
+        expect(mocks.emit).toHaveBeenCalledWith('lattice:shutdown-response', { requestId: 2, saved: false });
+      } finally { unregisterHold(); }
+    } finally { unregisterSave(); unmount(); }
+  });
+  it('says so when the answer to a hold cannot be sent, and takes a repeated request', async () => {
+    const unregisterHold = registerShutdownHold(() => true);
+    const { result, unmount } = renderHook(useNativeShutdown);
+    try {
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      mocks.emit.mockRejectedValueOnce(new Error('IPC unavailable'));
+      await act(async () => { await request({ payload: 8 }); });
+      expect(result.current.error).toContain('Try again');
+      await act(async () => { await request({ payload: 8 }); });
+      expect(mocks.emit).toHaveBeenLastCalledWith('lattice:shutdown-response', { requestId: 8, saved: false });
+      expect(result.current.error).toBeNull();
+    } finally { unregisterHold(); unmount(); }
   });
   it('does not enable editing if shutdown registration fails', async () => {
     mocks.listen.mockRejectedValue(new Error('IPC unavailable'));

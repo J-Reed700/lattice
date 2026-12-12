@@ -88,17 +88,19 @@ export function useFileForEdit(
  * dialog, mounted once at the app root) and the promise settles when they
  * choose. A save that fails is toasted with the reason and settles as
  * `cancelled`; it never rejects, so a caller has one thing to handle.
- * `saving` says whether a file's save is in flight.
+ * `saving` says whether a file's save is in flight. `from` is the fingerprint of
+ * the disk version a write that is not the buffer's own was made from (a
+ * suggestion applied to the file as it was read): see `saveFile`.
  */
 export function useSaveFile(): {
-  save: (root: string, path: string, text: string) => Promise<SaveResult>;
+  save: (root: string, path: string, text: string, from?: string) => Promise<SaveResult>;
   saving: (root: string, path: string) => boolean;
 } {
   const api = useApi();
   const queryClient = useQueryClient();
   const inFlight = useBufferStore((state) => state.saving);
   const save = useCallback(
-    (root: string, path: string, text: string) => saveFile({ api, queryClient }, root, path, text),
+    (root: string, path: string, text: string, from?: string) => saveFile({ api, queryClient }, root, path, text, from),
     [api, queryClient],
   );
   const saving = useCallback((root: string, path: string) => inFlight[bufferKey(root, path)] === true, [inFlight]);

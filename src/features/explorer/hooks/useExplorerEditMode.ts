@@ -6,11 +6,14 @@ import { flushPendingEdit, registerUnsavedWork, useExplorerStore } from '../stor
 
 const isMac = typeof navigator !== 'undefined' && navigator.platform.toUpperCase().includes('MAC');
 
-/** Whether a key press belongs to a field being typed in or a dialog, which the editor is not. */
-const ownedElsewhere = (target: EventTarget | null) =>
-  target instanceof Element &&
-  target.closest('.cm-editor') === null &&
-  Boolean(target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'));
+/**
+ * Whether a key press belongs to a field being typed in or a dialog, which the editor's own text is not. A field
+ * drawn inside the editor (a tangent being asked under a line, a card with a box) is typed in as any other is.
+ */
+const ownedElsewhere = (target: EventTarget | null) => {
+  const own = target instanceof Element ? target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') : null;
+  return own !== null && !own.matches('.cm-content');
+};
 
 /**
  * Edit mode for the file open in the file view: whether it is on for this file,

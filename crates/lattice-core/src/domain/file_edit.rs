@@ -17,10 +17,11 @@
 
 use std::fmt;
 
-/// The most text one save may carry, once line endings are put back. A file
-/// the viewer opens is far smaller; this only stops a runaway paste from
-/// becoming a file.
-pub const MAX_EDIT_BYTES: usize = 8 * 1024 * 1024;
+/// The most bytes a file may have to be opened as text, and so to be edited
+/// and saved: its byte-order mark and its line endings count. Explorer shows
+/// no text past it, and a save never writes a file past it, because Lattice
+/// could not open that file again to save it a second time.
+pub const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
 
 /// The UTF-8 byte-order mark: some editors on Windows put it first in a file.
 const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
@@ -34,7 +35,8 @@ pub enum FileEditError {
     NotText(NotText),
     /// The edited text holds a NUL character.
     TextHasNul,
-    /// The edited text, with its line endings, is over [`MAX_EDIT_BYTES`].
+    /// The file as it would be saved, with its line endings and byte-order
+    /// mark, is over [`MAX_TEXT_BYTES`].
     TextTooLarge { bytes: usize },
     /// The path is inside a `.git` folder, which holds the repository's own
     /// data and its hooks.
@@ -69,7 +71,7 @@ impl fmt::Display for FileEditError {
                 f,
                 "The file would be {} MiB once saved; Lattice saves files of up to {} MiB.",
                 bytes.div_ceil(1024 * 1024),
-                MAX_EDIT_BYTES / (1024 * 1024),
+                MAX_TEXT_BYTES / (1024 * 1024),
             ),
             Self::InsideGitFolder => {
                 f.write_str("Lattice doesn't edit files inside a .git folder.")
@@ -147,11 +149,12 @@ impl LineEnding {
     }
 
     /// The editor's text, which breaks lines with `\n`, written with this
-    /// ending. A break that already is `\r\n` stays one; it is never doubled.
-    /// LF is the editor's own form, so it leaves the text as it is.
+    /// ending. A break that already is `\r\n` is one break whichever ending
+    /// is asked for: CRLF never doubles it, and LF takes it down to `\n`, so
+    /// a file does not end up with both.
     pub fn apply(self, text_with_lf: &str) -> String {
         match self {
-            Self::Lf => text_with_lf.to_owned(),
+            Self::Lf => text_with_lf.replace("\r\n", "\n"),
             Self::CrLf => {
                 let mut out = String::with_capacity(text_with_lf.len() + text_with_lf.len() / 32);
                 let mut after_cr = false;
@@ -220,45 +223,48 @@ impl DiskText {
     }
 }
 
-/// The text the editor handed back, ready to be written: free of NUL and, with
-/// the disk file's line endings put back, within [`MAX_EDIT_BYTES`].
+/// The text the editor handed back, ready to be written: free of NUL and,
+/// with the disk file's line endings and byte-order mark put back, within
+/// [`MAX_TEXT_BYTES`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EditedText(String);
+pub struct EditedText {
+    text: String,
+    bom: bool,
+}
 
 impl EditedText {
-    /// Puts `line_ending` back on the editor's text and checks the limits on
-    /// what will be written, not on what the editor held: CRLF is a byte more
-    /// per line.
-    pub fn new(text_with_lf: &str, line_ending: LineEnding) -> Result<Self, FileEditError> {
-        // Putting endings back only ever grows the text, so one already over
-        // the limit is refused before it is copied.
-        if text_with_lf.len() > MAX_EDIT_BYTES {
-            return Err(FileEditError::TextTooLarge {
-                bytes: text_with_lf.len(),
-            });
-        }
+    /// Puts the disk file's `line_ending` back on the editor's text and
+    /// checks the limit on what will be written, not on what the editor held:
+    /// CRLF is a byte more per line, and the byte-order mark (`bom`, when the
+    /// disk file had one) is three.
+    pub fn new(
+        text_with_lf: &str,
+        line_ending: LineEnding,
+        bom: bool,
+    ) -> Result<Self, FileEditError> {
         if text_with_lf.contains('\0') {
             return Err(FileEditError::TextHasNul);
         }
         let text = line_ending.apply(text_with_lf);
-        if text.len() > MAX_EDIT_BYTES {
-            return Err(FileEditError::TextTooLarge { bytes: text.len() });
+        let bytes = text.len() + usize::from(bom) * BOM.len();
+        if bytes > MAX_TEXT_BYTES {
+            return Err(FileEditError::TextTooLarge { bytes });
         }
-        Ok(Self(text))
+        Ok(Self { text, bom })
     }
 
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.text
     }
 
     /// The bytes of the file: the byte-order mark first when the disk file
     /// had one.
-    pub fn into_bytes(self, bom: bool) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(self.0.len() + if bom { BOM.len() } else { 0 });
-        if bom {
+    pub fn into_bytes(self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(self.text.len() + usize::from(self.bom) * BOM.len());
+        if self.bom {
             bytes.extend_from_slice(&BOM);
         }
-        bytes.extend_from_slice(self.0.as_bytes());
+        bytes.extend_from_slice(self.text.as_bytes());
         bytes
     }
 }
@@ -285,9 +291,12 @@ pub fn decide(expected: &Fingerprint, on_disk: &Fingerprint) -> SaveDecision {
 /// Refuses a path inside a `.git` folder (or a `.git` file, as a worktree or
 /// submodule has). Its files are the repository's own: a change there is not
 /// editing a file but changing what git does, and Lattice never does that.
-/// The path is relative to the folder, `/`- or `\`-separated.
-pub fn check_path(relative: &str) -> Result<(), FileEditError> {
-    let inside = relative
+/// The path is `/`- or `\`-separated. It may be relative to the folder, or a
+/// whole location: a folder opened from inside `.git` holds only paths that
+/// look harmless relative to it, so the place it really is must be checked
+/// too.
+pub fn check_path(path: &str) -> Result<(), FileEditError> {
+    let inside = path
         .split(['/', '\\'])
         .any(|part| part.eq_ignore_ascii_case(".git"));
     if inside {

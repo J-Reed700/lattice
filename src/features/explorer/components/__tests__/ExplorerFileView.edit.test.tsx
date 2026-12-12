@@ -161,6 +161,35 @@ describe('Edit on the file header', () => {
     composer.remove();
   });
 
+  it('leaves ⌘E to a field drawn inside the editor, such as a tangent being asked under a line', async () => {
+    await startEditing();
+    const field = document.querySelector('.cm-editor')!.appendChild(document.createElement('textarea'));
+
+    fireEvent.keyDown(field, { key: 'e', ctrlKey: true });
+
+    expect(useExplorerStore.getState().editing).toBe(true);
+    field.remove();
+  });
+
+  it('steps back and forward with ⌘[ and ⌘], except in a dialog that is open', async () => {
+    useExplorerStore.setState({ openPath: 'src/b.rs', back: ['src/a.rs'], forward: [] });
+    showView();
+    const dialog = document.body.appendChild(document.createElement('div'));
+    dialog.setAttribute('role', 'dialog');
+    const choice = dialog.appendChild(document.createElement('button'));
+
+    fireEvent.keyDown(choice, { key: '[', ctrlKey: true });
+    expect(useExplorerStore.getState().openPath).toBe('src/b.rs');
+
+    fireEvent.keyDown(document.body, { key: '[', ctrlKey: true });
+    await waitFor(() => expect(useExplorerStore.getState().openPath).toBe('src/a.rs'));
+    fireEvent.keyDown(choice, { key: ']', ctrlKey: true });
+    expect(useExplorerStore.getState().openPath).toBe('src/a.rs');
+    fireEvent.keyDown(document.body, { key: ']', ctrlKey: true });
+    await waitFor(() => expect(useExplorerStore.getState().openPath).toBe('src/b.rs'));
+    dialog.remove();
+  });
+
   it('does nothing for ⌘E when there is no file to edit', () => {
     showView();
 

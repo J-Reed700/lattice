@@ -71,9 +71,9 @@ describe('the folders that the file editor sits between', () => {
 describe('the lint rule that keeps them so', () => {
   const config = readFileSync(join(ROOT, 'eslint.config.js'), 'utf8');
 
-  it('closes the file editor to the screens that use it', () => {
+  it('closes the file editor to every other feature, the screens that use it among them', () => {
     expect(config).toMatch(
-      /target:\s*'\.\/src\/features\/file-edit',\s*from:\s*\['\.\/src\/features\/explorer',\s*'\.\/src\/features\/git-review'\]/,
+      /target:\s*'\.\/src\/features\/file-edit',\s*from:\s*'\.\/src\/features',\s*except:\s*\['\.\/file-edit'\]/,
     );
   });
 

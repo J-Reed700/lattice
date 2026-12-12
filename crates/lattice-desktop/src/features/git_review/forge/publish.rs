@@ -418,7 +418,8 @@ impl GitReviewService {
             .collect();
         self.keep_failed(&comment_failures).await?;
         // A summary that didn't go stops the review as a comment does (a
-        // GitLab draft note): the retry makes it again.
+        // GitLab draft note, or a GitHub review that failed with no comment
+        // of it to say so): the retry makes it again.
         if sent.failed.is_empty() && sent.summary_error.is_none() {
             // The review is on the host (with or without its verdict): its
             // comments are published, and the submission is over.

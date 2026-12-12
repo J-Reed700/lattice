@@ -1,9 +1,9 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { adoptedBuffer, bufferOf, fileEdit, fileOnDisk, fileRefused, resetFileEdit, typedInto } from '../../__tests__/fileEditMock';
+import { adoptedBuffer, bufferOf, fileEdit, fileOnDisk, fileRefused, resetFileEdit, typedInto, writtenOnDisk } from '../../__tests__/fileEditMock';
 import { ROOT } from '../../__tests__/fixtures';
-import { useEditViewStore } from '../../stores/editViewStore';
+import { flushColumnEdits, useEditViewStore } from '../../stores/editViewStore';
 import { useColumnEdit, type ColumnEditInput } from '../useColumnEdit';
 
 vi.mock('@/features/file-edit', async () => (await import('../../__tests__/fileEditMock')).fileEditModule());
@@ -110,6 +110,46 @@ describe('what is typed', () => {
     expect(bufferOf(ROOT, PATH)?.draft).toBe('one\nlast\n');
   });
 
+  it('goes to the buffer when the page asks the columns for it, without waiting for typing to pause', () => {
+    vi.useFakeTimers();
+    const { result } = mount();
+    act(() => result.current.edit?.onChange('one\nasked for\n'));
+    expect(bufferOf(ROOT, PATH)?.draft).toBeNull();
+    act(() => flushColumnEdits());
+    expect(bufferOf(ROOT, PATH)?.draft).toBe('one\nasked for\n');
+  });
+
+  it('goes to the buffer, and is asked about, when Edit ends before typing paused', () => {
+    vi.useFakeTimers();
+    const { result, rerender } = mount();
+    act(() => result.current.edit?.onChange('one\nlast words\n'));
+    rerender(input({ editing: false }));
+    expect(bufferOf(ROOT, PATH)?.draft).toBe('one\nlast words\n');
+    expect(result.current.dirty).toBe(true);
+    // Nothing is left to be written a beat later.
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(bufferOf(ROOT, PATH)?.draft).toBe('one\nlast words\n');
+  });
+
+  it('is not typed in until the buffer is on the file just read, so it never starts from what an earlier session left', () => {
+    // An earlier session's clean buffer, and the disk has moved on since.
+    adoptedBuffer(ROOT, PATH, 'old\n', 'fp-old');
+    fileOnDisk(ROOT, PATH, 'one\n');
+    const seen: Array<string | null> = [];
+    const { result } = renderHook(
+      (props: ColumnEditInput) => {
+        const column = useColumnEdit(props);
+        seen.push(column.edit ? column.edit.text() : null);
+        return column;
+      },
+      { initialProps: input() },
+    );
+    expect(result.current.edit?.text()).toBe('one\n');
+    expect(seen).not.toContain('old\n');
+  });
+
   it('is what the editor starts from when the column comes back, from the buffer', () => {
     const first = mount();
     first.unmount();
@@ -185,6 +225,29 @@ describe('saving', () => {
     expect(result.current.edit?.revision).toBe(1);
     expect(result.current.edit?.text()).toBe('one\nmerged\n');
     expect(useEditViewStore.getState().saved).toEqual([PATH]);
+  });
+
+  it('starts the next Edit from the file as it is then, not from what was typed in the one before', async () => {
+    const { result, rerender } = mount();
+    act(() => result.current.edit?.onSave('v2\n'));
+    await settle();
+    expect(bufferOf(ROOT, PATH)).toMatchObject({ baseText: 'v2\n', draft: null });
+    rerender(input({ editing: false }));
+    // A suggestion applied while the page only reviews writes the file, without an editor to tell.
+    act(() => writtenOnDisk(ROOT, PATH, 'v3\n', 'fp-9'));
+    rerender(input({ editing: true }));
+    expect(result.current.edit?.text()).toBe('v3\n');
+    expect(result.current.dirty).toBe(false);
+  });
+
+  it('does not bring back what it typed once the file was written another way, when the column leaves', async () => {
+    const { result, rerender, unmount } = mount();
+    act(() => result.current.edit?.onSave('v2\n'));
+    await settle();
+    rerender(input({ editing: false }));
+    act(() => writtenOnDisk(ROOT, PATH, 'v3\n', 'fp-9'));
+    unmount();
+    expect(bufferOf(ROOT, PATH)).toMatchObject({ baseText: 'v3\n', draft: null });
   });
 
   it('does not write text typed before the editor was replaced into the buffer it was replaced in', async () => {

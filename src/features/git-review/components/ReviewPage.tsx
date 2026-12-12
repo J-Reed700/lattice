@@ -7,6 +7,7 @@ import { SplitHandle } from '@/components/ui/SplitHandle';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { useCodeTangentSurface } from '@/features/code-tangents';
 import { useExplorerIndexCommands } from '@/features/explorer';
+import { registerEditorFlush } from '@/features/file-edit';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type * as Wire from '@/lib/bindings';
 import { cn } from '@/lib/utils';
@@ -24,6 +25,7 @@ import { MapGrid } from './MapGrid';
 import { ReferenceColumn } from './ReferenceColumn';
 import { ReviewChat } from './ReviewChat';
 import { ReviewFooter } from './ReviewFooter';
+import { ReviewLeaveGuard } from './ReviewLeaveGuard';
 import { ReviewStart } from './ReviewStart';
 import { ReviewToolbar } from './ReviewToolbar';
 import { ReviewUnavailable } from './ReviewUnavailable';
@@ -49,7 +51,7 @@ import { EMPTY_FILTER, type Filter } from '../model/filter';
 import { REVIEW_START_PATH } from '../model/paths';
 import { stepZoom, type ZoomLevel } from '../model/zoom';
 import { useDiscussionViewStore } from '../stores/discussionViewStore';
-import { useEditViewStore } from '../stores/editViewStore';
+import { flushColumnEdits, useEditViewStore } from '../stores/editViewStore';
 import { useForgePublishStore } from '../stores/forgePublishStore';
 import { useForgeViewStore } from '../stores/forgeViewStore';
 import { DEFAULT_CHAT_PX, MAX_CHAT_PX, MIN_CHAT_PX, useReviewViewStore } from '../stores/reviewViewStore';
@@ -352,6 +354,8 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   );
   useReviewKeys({ enabled: review.data !== undefined, stripRef, handlers });
   useReviewShortcutSheet();
+  // The window closing asks about unsaved work for the whole app, and first takes what the columns have not handed over.
+  useEffect(() => registerEditorFlush(flushColumnEdits), []);
 
   if (review.isPending) return <SectionLoading message="Opening the review…" />;
   // Only a review that never loaded is lost: one that failed to refresh keeps what it has.
@@ -507,6 +511,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           onCodeSize={stepCode}
         />
         <SubmitReviewHost review={review.data} />
+        {root !== null && <ReviewLeaveGuard reviewId={reviewId} root={root} />}
       </div>
     </ReviewChatActionsContext.Provider>
   );

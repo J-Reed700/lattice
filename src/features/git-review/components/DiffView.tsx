@@ -16,6 +16,7 @@ import { Compartment, EditorState, Text, type Extension } from '@codemirror/stat
 import { EditorView, highlightActiveLine } from '@codemirror/view';
 import { createPortal } from 'react-dom';
 
+import { readOnlyExtension } from '@/features/file-edit';
 import type * as Wire from '@/lib/bindings';
 import { findPanel } from '@/lib/code/findPanel';
 import { codeHighlighting } from '@/lib/code/highlight';
@@ -45,6 +46,7 @@ import { blockPosition, BlockHost, inlineBlocks, setInlineBlocks, unfoldAround }
 import { lineOfOld, removedLines, removedPicking, SELECTED, setRemovedLines } from '../model/removedPicking';
 import { placeFloating, type FloatingPlace } from '../model/selectionActions';
 import { sameGeometry, selectionGeometry, type SelectionGeometry } from '../model/selectionSpan';
+import { textPicking } from '../model/textPicking';
 import { useReviewViewStore, type DiffMode, type LineSelection } from '../stores/reviewViewStore';
 
 export type { DiffEdit } from '../model/headEditing';
@@ -200,9 +202,6 @@ interface BuildInput {
   edit: DiffEdit | null;
 }
 
-/** An editor the reader cannot type in. */
-const READ_ONLY: Extension = [EditorState.readOnly.of(true), EditorView.editable.of(false)];
-
 /** Keeps the two panes of a split view level: only the vertical scroll is shared. */
 function keepLevel(a: HTMLElement, b: HTMLElement): () => void {
   const controller = new AbortController();
@@ -236,7 +235,7 @@ function build(input: BuildInput): Built {
       wrapSlot.of(wrapping(wrap)),
       // Lines are the backend's: split at `\n` only, so its offsets are the editor's.
       EditorState.lineSeparator.of('\n'),
-      editing && side === 'head' ? editing.extension : READ_ONLY,
+      editing && side === 'head' ? editing.extension : readOnlyExtension,
       // Focusable, so find and the column keys reach it after a click.
       EditorView.contentAttributes.of({ 'aria-label': label, tabindex: '0' }),
       EditorView.updateListener.of((update) => {
@@ -245,18 +244,7 @@ function build(input: BuildInput): Built {
         }
         if (update.docChanged || update.geometryChanged || update.viewportChanged || update.heightChanged) input.moved(false);
       }),
-      // Text picked with the pointer picks its lines, as the line numbers do.
-      EditorView.domEventHandlers({
-        mouseup: (_event, view) => {
-          const { from, to, empty } = view.state.selection.main;
-          if (empty) return false;
-          const startLine = view.state.doc.lineAt(from).number;
-          const endLine = view.state.doc.lineAt(to);
-          // A drag that ends at the very start of a line has not picked that line.
-          input.pick(side, { startLine, endLine: endLine.number > startLine && to === endLine.from ? endLine.number - 1 : endLine.number });
-          return false;
-        },
-      }),
+      textPicking((range) => input.pick(side, range)),
     ];
   };
 

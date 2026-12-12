@@ -18,6 +18,9 @@ const FILE = 'let a = 1;\nlet b = 2;\nlet c = 3;\n';
 const toasts = () => useToastStore.getState().toasts;
 const lastToast = () => toasts()[0];
 
+/** Accepting a draft, for the tests that only ask whether it was. */
+const accepting = vi.fn().mockResolvedValue(ok(null));
+
 const onDisk = (text: string, over: Partial<Wire.ExplorerFileDto> = {}) => explorerFileFixture(text, PATH, over);
 
 const discussion = (over: Partial<Wire.DiscussionDto> = {}) =>
@@ -33,6 +36,7 @@ function mount(comment: Wire.CommentDto = suggesting(), api: Parameters<typeof a
 }
 
 beforeEach(() => {
+  accepting.mockClear();
   resetFileEdit();
   useToastStore.setState({ toasts: [] });
   fileOnDisk(ROOT, PATH, FILE);
@@ -44,7 +48,8 @@ describe('applying a suggestion', () => {
     act(() => result.current.apply());
     await waitFor(() => expect(fileEdit.saves).toHaveLength(1));
     expect(explorerReadFile).toHaveBeenCalledWith(ROOT, PATH);
-    expect(fileEdit.saves[0]).toEqual({ root: ROOT, path: PATH, text: 'let a = 1;\nlet b = 20;\nlet c = 3;\n' });
+    // Against the fingerprint of what was read, so a file that moved since is a conflict and not something written over.
+    expect(fileEdit.saves[0]).toEqual({ root: ROOT, path: PATH, text: 'let a = 1;\nlet b = 20;\nlet c = 3;\n', from: 'fp-0' });
     await waitFor(() => expect(lastToast()).toMatchObject({ type: 'success', title: 'Applied the suggestion', action: { label: 'Undo' } }));
     // Saved: the buffer is the file as it now is, with nothing waiting in it.
     expect(bufferOf(ROOT, PATH)).toMatchObject({ baseFingerprint: 'fp-1', draft: null });
@@ -57,7 +62,7 @@ describe('applying a suggestion', () => {
     await waitFor(() => expect(lastToast()?.title).toBe('Applied the suggestion'));
     await act(async () => lastToast()?.action?.onClick());
     await waitFor(() => expect(fileEdit.saves).toHaveLength(2));
-    expect(fileEdit.saves[1]).toEqual({ root: ROOT, path: PATH, text: FILE });
+    expect(fileEdit.saves[1]).toEqual({ root: ROOT, path: PATH, text: FILE, from: 'fp-1' });
     await waitFor(() => expect(lastToast()).toMatchObject({ type: 'success', title: 'Took the suggestion back' }));
     expect(bufferOf(ROOT, PATH)).toMatchObject({ baseFingerprint: 'fp-2', draft: null });
   });
@@ -118,7 +123,7 @@ describe('applying a suggestion', () => {
 });
 
 describe('applying a draft the model wrote', () => {
-  it('accepts it first, by the path that accepts drafts, and then puts it in the file', async () => {
+  it('puts it in the file first, and then accepts it by the path that accepts drafts', async () => {
     let savedBefore = -1;
     const gitReviewAcceptDrafts = vi.fn(async () => {
       savedBefore = fileEdit.saves.length;
@@ -126,18 +131,62 @@ describe('applying a draft the model wrote', () => {
     });
     const { result } = mount(draftFixture({ suggestion: 'let b = 20;' }), { gitReviewAcceptDrafts });
     act(() => result.current.apply());
-    await waitFor(() => expect(fileEdit.saves).toHaveLength(1));
-    expect(gitReviewAcceptDrafts).toHaveBeenCalledWith(['c-draft']);
-    expect(savedBefore).toBe(0);
+    await waitFor(() => expect(gitReviewAcceptDrafts).toHaveBeenCalledWith(['c-draft']));
+    expect(savedBefore).toBe(1);
+    expect(fileEdit.saves).toHaveLength(1);
+    await waitFor(() => expect(result.current.working).toBe(false));
   });
 
-  it('does nothing more when the draft cannot be accepted', async () => {
+  it('keeps the file as it is written, and tells the reader, when the draft cannot be accepted', async () => {
     const gitReviewAcceptDrafts = vi.fn().mockResolvedValue(failed('No such draft'));
-    const { result, explorerReadFile } = mount(draftFixture({ suggestion: 'let b = 20;' }), { gitReviewAcceptDrafts });
+    const { result } = mount(draftFixture({ suggestion: 'let b = 20;' }), { gitReviewAcceptDrafts });
     act(() => result.current.apply());
     await waitFor(() => expect(gitReviewAcceptDrafts).toHaveBeenCalledOnce());
     await waitFor(() => expect(result.current.working).toBe(false));
-    expect(explorerReadFile).not.toHaveBeenCalled();
-    expect(fileEdit.saves).toEqual([]);
+    expect(fileEdit.saves).toHaveLength(1);
+    expect(toasts().map((toast) => toast.title)).toContain("Couldn't accept the drafts");
+    expect(toasts().map((toast) => toast.title)).toContain('Applied the suggestion');
+  });
+
+  it.each([
+    [
+      'the lines moved',
+      () =>
+        mount(draftFixture({ suggestion: 'let b = 20;' }), {
+          gitReviewAcceptDrafts: accepting,
+          explorerReadFile: vi.fn().mockResolvedValue(ok(onDisk('let a = 1;\nlet b = 9;\n'))),
+        }),
+    ],
+    [
+      'the file already reads that way',
+      () => mount(draftFixture({ suggestion: 'let b = 2;' }), { gitReviewAcceptDrafts: accepting }),
+    ],
+    [
+      'the file cannot be edited',
+      () =>
+        mount(draftFixture({ suggestion: 'let b = 20;' }), {
+          gitReviewAcceptDrafts: accepting,
+          explorerReadFile: vi.fn().mockResolvedValue(ok(onDisk('x', { text: null, binary: true, fingerprint: null }))),
+        }),
+    ],
+    [
+      'the file has unsaved edits',
+      () => {
+        act(() => typedInto(ROOT, PATH, 'typed\n'));
+        return mount(draftFixture({ suggestion: 'let b = 20;' }), { gitReviewAcceptDrafts: accepting });
+      },
+    ],
+    [
+      'the reader cancels the save',
+      () => {
+        fileEdit.saveAnswer = { kind: 'cancelled' };
+        return mount(draftFixture({ suggestion: 'let b = 20;' }), { gitReviewAcceptDrafts: accepting });
+      },
+    ],
+  ])('leaves it a draft when %s', async (_why, start) => {
+    const { result } = start();
+    act(() => result.current.apply());
+    await waitFor(() => expect(result.current.working).toBe(false));
+    expect(accepting).not.toHaveBeenCalled();
   });
 });

@@ -22,7 +22,7 @@ export interface UseApplySuggestionInput {
 }
 
 export interface ApplySuggestion {
-  /** Accepts the comment first when it is the model's draft, reads the file and saves it with the lines replaced. */
+  /** Reads the file and saves it with the lines replaced, then accepts the comment when it is the model's draft. */
   apply: () => void;
   working: boolean;
 }
@@ -33,8 +33,11 @@ const failure = (error: unknown): string => (error instanceof Error ? error.mess
  * Applies a suggestion comment to the file on disk (design §12.13): read the
  * file, replace the comment's lines if they still read as the comment recorded,
  * and save against the fingerprint of what was read. A file that changed since
- * is the shared dialog's conflict, and lines that moved are said so. A toast
- * offers Undo, which saves the text before back against the new fingerprint.
+ * (another suggestion applied meanwhile is one) is the shared dialog's conflict,
+ * and lines that moved are said so. A toast offers Undo, which saves the text
+ * before back against the new fingerprint. The model's draft is accepted only
+ * once the suggestion is in the file: accepting cannot be taken back, and an
+ * apply that finds the file unfit, or that the reader cancels, changes nothing.
  *
  * It goes through the buffer, as an editor does: the save is of the buffer's
  * text, and a save that is not made leaves no unsaved text behind.
@@ -46,9 +49,9 @@ export function useApplySuggestion({ root, reviewId, discussion, comment }: UseA
   const buffer = useFileBuffer(root, path);
   const { save } = useSaveFile();
   const accept = useAcceptDrafts();
-  const latest = useRef({ buffer, save, read, discussion, comment });
+  const latest = useRef({ buffer, save, read, discussion, comment, accept });
   useLayoutEffect(() => {
-    latest.current = { buffer, save, read, discussion, comment };
+    latest.current = { buffer, save, read, discussion, comment, accept };
   });
 
   /** Saves `text` over the file as `from` read it: the new fingerprint once it is saved, `null` when the reader cancelled. */
@@ -56,7 +59,8 @@ export function useApplySuggestion({ root, reviewId, discussion, comment }: UseA
     async (from: FileVersion, text: string): Promise<string | null> => {
       const { buffer: held, save: put } = latest.current;
       held.start(from);
-      const result = await put(root, path, text);
+      // Against the version `text` was made from: a file that is not that any more is a conflict, not something to write over.
+      const result = await put(root, path, text, from.fingerprint);
       if (result.kind === 'saved') return result.fingerprint;
       // Not saved: nothing of this is left to ask about as unsaved work.
       held.discard();
@@ -74,7 +78,7 @@ export function useApplySuggestion({ root, reviewId, discussion, comment }: UseA
   );
 
   const run = useCallback(async () => {
-    const { buffer: held, read: look, comment: given, discussion: on } = latest.current;
+    const { buffer: held, read: look, comment: given, discussion: on, accept: acceptDrafts } = latest.current;
     const version = await look(root, path);
     if (!isEditable(version)) {
       toast.info("This file can't be edited", { message: version.reason });
@@ -100,23 +104,17 @@ export function useApplySuggestion({ root, reviewId, discussion, comment }: UseA
       duration: UNDO_MS,
       action: { label: 'Undo', onClick: () => void undo(next, fingerprint, version.text) },
     });
-  }, [path, root, undo, write]);
+    // The suggestion is in the file, so the model's draft is the reader's comment now, by the path that accepts drafts.
+    // A failure is told to the reader there; the file stays as it is, and the draft can be accepted from where it is.
+    if (given.status === 'draft') await acceptDrafts.mutateAsync({ reviewId, commentIds: [given.id] }).catch(() => undefined);
+  }, [path, reviewId, root, undo, write]);
 
   const apply = useCallback(() => {
     setWorking(true);
-    // The model's draft is accepted first, by the path that accepts drafts: if that fails the reader is told, and nothing else happens.
-    const accepted =
-      comment.status === 'draft'
-        ? accept.mutateAsync({ reviewId, commentIds: [comment.id] }).then(
-            () => true,
-            () => false,
-          )
-        : Promise.resolve(true);
-    void accepted
-      .then((go) => (go ? run() : undefined))
+    void run()
       .catch((error: unknown) => toast.error("Couldn't apply the suggestion", { message: failure(error) }))
       .finally(() => setWorking(false));
-  }, [accept, comment.id, comment.status, reviewId, run]);
+  }, [run]);
 
   return { apply, working };
 }

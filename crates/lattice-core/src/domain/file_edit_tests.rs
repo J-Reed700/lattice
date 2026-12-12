@@ -75,9 +75,11 @@ fn crlf_is_put_back_without_doubling_a_break_that_already_is_one() {
 }
 
 #[test]
-fn lf_is_the_editors_own_form_and_changes_nothing() {
+fn lf_is_the_editors_own_form_and_leaves_one_break_one_break() {
     assert_eq!(LineEnding::Lf.apply("a\nb\n"), "a\nb\n");
     assert_eq!(LineEnding::Lf.apply(""), "");
+    // A `\r\n` that got into the text is a break, not two; a lone `\r` is left.
+    assert_eq!(LineEnding::Lf.apply("a\r\nb\nc\rd"), "a\nb\nc\rd");
 }
 
 #[test]
@@ -134,64 +136,79 @@ fn a_file_that_is_not_plain_utf8_text_is_not_read() {
 
 #[test]
 fn edited_text_takes_the_disk_files_line_ending() {
-    let lf = EditedText::new("a\nb\n", LineEnding::Lf).unwrap();
+    let lf = EditedText::new("a\nb\n", LineEnding::Lf, false).unwrap();
     assert_eq!(lf.as_str(), "a\nb\n");
-    let crlf = EditedText::new("a\nb\n", LineEnding::CrLf).unwrap();
+    let crlf = EditedText::new("a\nb\n", LineEnding::CrLf, false).unwrap();
     assert_eq!(crlf.as_str(), "a\r\nb\r\n");
 }
 
 #[test]
 fn edited_text_may_be_empty() {
-    assert_eq!(EditedText::new("", LineEnding::Lf).unwrap().as_str(), "");
-    assert!(EditedText::new("", LineEnding::CrLf)
+    assert_eq!(
+        EditedText::new("", LineEnding::Lf, false).unwrap().as_str(),
+        ""
+    );
+    assert!(EditedText::new("", LineEnding::CrLf, false)
         .unwrap()
-        .into_bytes(false)
+        .into_bytes()
         .is_empty());
 }
 
 #[test]
 fn edited_text_with_a_nul_is_refused() {
     assert_eq!(
-        EditedText::new("a\0b", LineEnding::Lf),
+        EditedText::new("a\0b", LineEnding::Lf, false),
         Err(FileEditError::TextHasNul)
     );
     assert_eq!(
-        EditedText::new("\0", LineEnding::CrLf),
+        EditedText::new("\0", LineEnding::CrLf, true),
         Err(FileEditError::TextHasNul)
     );
 }
 
 #[test]
-fn edited_text_is_limited_after_its_line_endings_are_put_back() {
-    let at_limit = "a".repeat(MAX_EDIT_BYTES);
-    assert!(EditedText::new(&at_limit, LineEnding::Lf).is_ok());
-    assert!(EditedText::new(&at_limit, LineEnding::CrLf).is_ok());
+fn edited_text_is_limited_after_its_line_endings_and_mark_are_put_back() {
+    let at_limit = "a".repeat(MAX_TEXT_BYTES);
+    assert!(EditedText::new(&at_limit, LineEnding::Lf, false).is_ok());
+    assert!(EditedText::new(&at_limit, LineEnding::CrLf, false).is_ok());
 
-    let over = "a".repeat(MAX_EDIT_BYTES + 1);
+    let over = "a".repeat(MAX_TEXT_BYTES + 1);
     assert_eq!(
-        EditedText::new(&over, LineEnding::Lf),
+        EditedText::new(&over, LineEnding::Lf, false),
         Err(FileEditError::TextTooLarge {
-            bytes: MAX_EDIT_BYTES + 1
+            bytes: MAX_TEXT_BYTES + 1
         })
     );
 
-    // Five MiB of breaks is under the limit as the editor holds it and over
-    // it as the file would be.
-    let breaks = "\n".repeat(5 * 1024 * 1024);
-    assert!(EditedText::new(&breaks, LineEnding::Lf).is_ok());
+    // A file Lattice saved must be one it can open again, mark included.
     assert_eq!(
-        EditedText::new(&breaks, LineEnding::CrLf),
+        EditedText::new(&at_limit, LineEnding::Lf, true),
         Err(FileEditError::TextTooLarge {
-            bytes: 10 * 1024 * 1024
+            bytes: MAX_TEXT_BYTES + 3
+        })
+    );
+    let with_mark = "a".repeat(MAX_TEXT_BYTES - 3);
+    let saved = EditedText::new(&with_mark, LineEnding::Lf, true).unwrap();
+    assert_eq!(saved.into_bytes().len(), MAX_TEXT_BYTES);
+
+    // A million and a half bytes of breaks is under the limit as the editor
+    // holds it and over it as the file would be.
+    let breaks = "\n".repeat(MAX_TEXT_BYTES * 3 / 4);
+    assert!(EditedText::new(&breaks, LineEnding::Lf, false).is_ok());
+    assert_eq!(
+        EditedText::new(&breaks, LineEnding::CrLf, false),
+        Err(FileEditError::TextTooLarge {
+            bytes: MAX_TEXT_BYTES * 3 / 2
         })
     );
 }
 
 #[test]
 fn the_byte_order_mark_goes_first_when_the_disk_file_had_one() {
-    let text = EditedText::new("hi\n", LineEnding::Lf).unwrap();
-    assert_eq!(text.clone().into_bytes(false), b"hi\n");
-    assert_eq!(text.into_bytes(true), b"\xEF\xBB\xBFhi\n");
+    let plain = EditedText::new("hi\n", LineEnding::Lf, false).unwrap();
+    assert_eq!(plain.into_bytes(), b"hi\n");
+    let marked = EditedText::new("hi\n", LineEnding::Lf, true).unwrap();
+    assert_eq!(marked.into_bytes(), b"\xEF\xBB\xBFhi\n");
 }
 
 #[test]
@@ -207,9 +224,9 @@ fn a_file_read_and_written_back_unchanged_is_the_same_bytes() {
         let disk = DiskText::read(original).unwrap();
         // What the editor shows: the text with `\n` breaks.
         let shown = disk.text().replace("\r\n", "\n");
-        let written = EditedText::new(&shown, disk.line_ending())
+        let written = EditedText::new(&shown, disk.line_ending(), disk.has_bom())
             .unwrap()
-            .into_bytes(disk.has_bom());
+            .into_bytes();
         assert_eq!(written, original, "{original:?}");
     }
 }
@@ -243,6 +260,12 @@ fn a_path_inside_a_git_folder_is_refused() {
         ".GIT/config",
         // A worktree or submodule's `.git` is a file; still the repository's own.
         ".git",
+        // The whole location of a file in a folder that was opened from
+        // inside `.git`, which has only harmless relative paths.
+        "/work/repo/.git/config",
+        "/work/repo/.git/hooks/pre-commit",
+        "/work/repo/.GIT/hooks",
+        "\\\\?\\C:\\work\\repo\\.git\\config",
     ] {
         assert_eq!(
             check_path(refused),
@@ -257,6 +280,7 @@ fn a_path_inside_a_git_folder_is_refused() {
         "docs/.gitkeep",
         "git/config",
         "a.git/config",
+        "/work/repo/src/main.rs",
         "",
     ] {
         assert_eq!(check_path(fine), Ok(()), "{fine}");
@@ -270,7 +294,7 @@ fn the_refusals_are_written_for_a_person() {
             bytes: 9 * 1024 * 1024 + 1
         }
         .to_string(),
-        "The file would be 10 MiB once saved; Lattice saves files of up to 8 MiB."
+        "The file would be 10 MiB once saved; Lattice saves files of up to 2 MiB."
     );
     for error in [
         FileEditError::NotAFingerprint,
@@ -311,9 +335,9 @@ proptest! {
 
         let disk = DiskText::read(&original).unwrap();
         let shown = disk.text().replace("\r\n", "\n");
-        let written = EditedText::new(&shown, disk.line_ending())
+        let written = EditedText::new(&shown, disk.line_ending(), disk.has_bom())
             .unwrap()
-            .into_bytes(disk.has_bom());
+            .into_bytes();
         prop_assert_eq!(written, original);
     }
 }

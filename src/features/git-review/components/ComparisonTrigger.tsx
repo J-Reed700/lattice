@@ -8,6 +8,9 @@ import type * as Wire from '@/lib/bindings';
 
 import { ComparisonPicker } from './ComparisonPicker';
 import { useRepository, useSetComparison } from '../api/queries';
+import { useConfirmUnsavedEdits } from '../hooks/useConfirmUnsavedEdits';
+
+import type { Comparison } from '../model/comparison';
 
 /**
  * The review's name, which is also the button that changes what it compares.
@@ -18,8 +21,23 @@ export function ComparisonTrigger({ review }: { review: Wire.GitReviewDto }) {
   const [open, setOpen] = useState(false);
   const repository = useRepository(review.root);
   const { mutate, isPending, error, reset } = useSetComparison();
+  const confirmEdits = useConfirmUnsavedEdits(review.root);
+  /** The unsaved work is being asked about. */
+  const [asking, setAsking] = useState(false);
   // A change request is compared by its host, not picked from refs (a later step).
   const editable = review.root !== null && review.comparison.mode !== 'change_request';
+
+  // A new round may leave Edit, or have no column for a file being typed in: what is unsaved is asked about first.
+  const apply = async (comparison: Comparison) => {
+    setAsking(true);
+    try {
+      if (!(await confirmEdits())) return;
+    } finally {
+      setAsking(false);
+    }
+    // The question may have closed the picker, which is where a refusal is said.
+    mutate({ reviewId: review.id, comparison }, { onSuccess: () => setOpen(false), onError: () => setOpen(true) });
+  };
 
   return (
     <Popover
@@ -50,9 +68,9 @@ export function ComparisonTrigger({ review }: { review: Wire.GitReviewDto }) {
             repository={repository.data}
             value={review.comparison}
             submitLabel="Compare"
-            pending={isPending}
+            pending={isPending || asking}
             error={error?.message ?? null}
-            onApply={(comparison) => mutate({ reviewId: review.id, comparison }, { onSuccess: () => setOpen(false) })}
+            onApply={(comparison) => void apply(comparison)}
           />
         )}
         {repository.isError && (

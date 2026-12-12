@@ -84,6 +84,11 @@ export interface ExplorerState {
   editing: boolean;
 
   setRoot: (_root: ExplorerRoot | null) => void;
+  /**
+   * `setRoot`, for a caller that goes on to use the new folder: resolves `true` once the folder is the open one (it
+   * already was, or the person chose to leave unsaved edits behind), `false` when they chose to stay.
+   */
+  switchRoot: (_root: ExplorerRoot | null) => Promise<boolean>;
   toggleExpanded: (_path: string) => void;
   setExpanded: (_path: string, _open: boolean) => void;
   openFile: (_path: string) => void;
@@ -192,20 +197,23 @@ export function registerUnsavedWork(work: UnsavedWork): () => void {
 }
 
 /**
- * Runs `change` at once when it drops no work: the open file is clean or was
- * not being edited. Otherwise the person is asked what becomes of their unsaved
- * edits first (save, discard, or stay), and `change` runs only if they go on.
+ * Runs `change` at once when it drops no work, and resolves `true`. Otherwise the person is asked what becomes of
+ * their unsaved edits first (save, discard, or stay), and `change` runs, and it resolves `true`, only if they go on.
+ * Leaving the open file is about that file's edits; leaving the folder is about every file of it.
  */
-function afterUnsaved(state: ExplorerState, change: () => void): void {
+function afterUnsaved(state: ExplorerState, change: () => void, leaves: 'file' | 'folder' = 'file'): Promise<boolean> {
   flushPendingEdit();
   const { root, openPath } = state;
   const work = unsavedWork;
-  if (!work || !root || !openPath || !work.paths(root.root).includes(openPath)) {
+  const dirty = work && root ? work.paths(root.root) : [];
+  const unsaved = leaves === 'folder' ? dirty : openPath && dirty.includes(openPath) ? [openPath] : [];
+  if (!work || !root || unsaved.length === 0) {
     change();
-    return;
+    return Promise.resolve(true);
   }
-  void work.confirm(root.root, [openPath]).then((proceed) => {
+  return work.confirm(root.root, unsaved).then((proceed) => {
     if (proceed) change();
+    return proceed;
   });
 }
 
@@ -221,12 +229,20 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
   editing: false,
 
   setRoot: (root) => {
-    if (root?.root === get().root?.root) return;
-    afterUnsaved(get(), () => {
-      write(ROOT_KEY, root);
-      // Paths are relative to the root, so nothing about the old view carries over.
-      set({ root, expanded: new Set(), openPath: null, back: [], forward: [], selection: null, highlight: null, aliases: {}, editing: false });
-    });
+    void get().switchRoot(root);
+  },
+
+  switchRoot: (root) => {
+    if (root?.root === get().root?.root) return Promise.resolve(true);
+    return afterUnsaved(
+      get(),
+      () => {
+        write(ROOT_KEY, root);
+        // Paths are relative to the root, so nothing about the old view carries over.
+        set({ root, expanded: new Set(), openPath: null, back: [], forward: [], selection: null, highlight: null, aliases: {}, editing: false });
+      },
+      'folder',
+    );
   },
 
   toggleExpanded: (path) => {
@@ -247,7 +263,7 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
   openFile: (cited) => {
     const path = get().aliases[cited] ?? cited;
     if (get().openPath === path) return;
-    afterUnsaved(get(), () => set({ ...leaving(get()), openPath: path, selection: null, highlight: null }));
+    void afterUnsaved(get(), () => set({ ...leaving(get()), openPath: path, selection: null, highlight: null }));
   },
 
   showFile: (cited) => {
@@ -257,14 +273,14 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
       if (expanded !== get().expanded) set({ expanded });
       return;
     }
-    afterUnsaved(get(), () =>
+    void afterUnsaved(get(), () =>
       set({ ...leaving(get()), expanded: withAncestors(get().expanded, path), openPath: path, selection: null, highlight: null }),
     );
   },
 
   goBack: () => {
     if (!get().back[get().back.length - 1]) return;
-    afterUnsaved(get(), () => {
+    void afterUnsaved(get(), () => {
       const { back, forward, openPath, expanded } = get();
       const path = back[back.length - 1];
       if (!path) return;
@@ -281,7 +297,7 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
 
   goForward: () => {
     if (!get().forward[get().forward.length - 1]) return;
-    afterUnsaved(get(), () => {
+    void afterUnsaved(get(), () => {
       const { back, forward, openPath, expanded } = get();
       const path = forward[forward.length - 1];
       if (!path) return;
@@ -330,7 +346,7 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
     };
     // Lines of the file already open light up in place; another file replaces it.
     if (get().openPath === path) apply();
-    else afterUnsaved(get(), apply);
+    else void afterUnsaved(get(), apply);
   },
 }));
 

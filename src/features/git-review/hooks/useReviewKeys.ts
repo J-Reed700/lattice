@@ -48,8 +48,11 @@ const CODE_EDITOR = '.cm-content';
 
 const keptFromThePage = (event: KeyboardEvent): boolean => {
   const { target } = event;
-  if (!readsItsOwnKeys(target)) return false;
-  return !((event.metaKey || event.ctrlKey) && target instanceof Element && target.closest(CODE_EDITOR) !== null);
+  const own = target instanceof Element ? target.closest(READS_ITS_OWN_KEYS) : null;
+  if (own === null) return false;
+  // Only the editor's own text passes a chord on. A comment or a card is drawn inside the editor, under a line, and
+  // a chord pressed in its field is that field's.
+  return !((event.metaKey || event.ctrlKey) && own.matches(CODE_EDITOR));
 };
 
 interface UseReviewKeysOptions {

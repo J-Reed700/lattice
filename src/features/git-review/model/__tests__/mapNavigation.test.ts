@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { nextTileVertically, type TileRect } from '../mapNavigation';
+import { isLaidOut, nextTileVertically, type TileRect } from '../mapNavigation';
 
 const tile = (path: string, top: number, left: number): TileRect => ({ path, top, left });
 
@@ -57,5 +57,15 @@ describe('nextTileVertically', () => {
 
   it('is null for a tile that is not there', () => {
     expect(nextTileVertically(GRID, 'missing', 1)).toBeNull();
+  });
+});
+
+describe('isLaidOut', () => {
+  it('is whether the tiles are in different places', () => {
+    expect(isLaidOut(GRID)).toBe(true);
+    expect(isLaidOut([tile('a', 0, 0), tile('b', 0, 200)])).toBe(true);
+    expect(isLaidOut([tile('a', 40, 0), tile('b', 40, 0)])).toBe(false);
+    expect(isLaidOut([tile('a', 0, 0)])).toBe(false);
+    expect(isLaidOut([])).toBe(false);
   });
 });
