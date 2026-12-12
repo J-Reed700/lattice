@@ -44,7 +44,9 @@ export function ScopeBar({
   const openPath = useExplorerStore((state) => state.openPath);
   const line = useExplorerStore((state) => state.selection?.startLine ?? null);
   return (
-    <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface px-3">
+    // A container, so a narrow bar keeps its controls in reach: the folder's name gives way, and the
+    // switch and Close folder show only their icons.
+    <div className="@container flex h-11 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface px-3">
       {onToggleTree && (
         <button
           type="button"
@@ -57,10 +59,10 @@ export function ScopeBar({
           <PanelLeft className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
         </button>
       )}
-      <Folder className="h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
+      <Folder className="h-3.5 w-3.5 shrink-0 text-text-muted @max-xl:hidden" strokeWidth={1.75} aria-hidden="true" />
       <p className="flex min-w-0 items-baseline gap-2 text-ui" title={root.root}>
-        <span className="shrink-0 font-medium text-text-primary">{root.name}</span>
-        <span className="min-w-0 truncate text-xs text-text-muted">{root.root}</span>
+        <span className="min-w-0 truncate font-medium text-text-primary">{root.name}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-text-muted">{root.root}</span>
       </p>
       {indexStatus && (
         <IndexStatusPill status={indexStatus} onRebuild={() => onRebuildIndex?.()} onRetry={() => onRetryIndex?.()} />
@@ -87,9 +89,10 @@ export function ScopeBar({
         onClick={onClose}
         disabled={closing}
         aria-busy={closing || undefined}
+        className="@max-xl:w-7 @max-xl:px-0"
       >
         <X className="h-3.5 w-3.5 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
-        {closing ? 'Closing…' : 'Close folder'}
+        <span className="@max-xl:sr-only">{closing ? 'Closing…' : 'Close folder'}</span>
       </Button>
     </div>
   );

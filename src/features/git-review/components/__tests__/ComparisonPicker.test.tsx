@@ -194,8 +194,10 @@ describe('a repository with more refs than one read returns', () => {
     const trigger = screen.getByRole('combobox', { name: 'Compared against' });
     await waitFor(() => expect(trigger).toBeEnabled());
     await user.click(trigger);
-    expect(screen.queryByRole('option', { name: /^ref-350/ })).not.toBeInTheDocument();
-    await user.type(screen.getByRole('combobox', { name: 'Search compared against' }), 'ref-350');
+    // By text, not role and name, and pasted, not typed: each would go over the 300 refs again.
+    expect(screen.queryByText(/^ref-350/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('combobox', { name: 'Search compared against' }));
+    await user.paste('ref-350');
     await user.click(await screen.findByRole('option', { name: /^ref-350/ }));
     expect(gitReviewListRefs).toHaveBeenCalledWith(ROOT, 'ref-350', 300);
     await apply(user);
@@ -207,7 +209,8 @@ describe('a repository with more refs than one read returns', () => {
     const trigger = screen.getByRole('combobox', { name: 'Compared against' });
     await waitFor(() => expect(trigger).toBeEnabled());
     await user.click(trigger);
-    await user.type(screen.getByRole('combobox', { name: 'Search compared against' }), 'HEAD~3');
+    await user.click(screen.getByRole('combobox', { name: 'Search compared against' }));
+    await user.paste('HEAD~3');
     await user.click(await screen.findByRole('option', { name: /Use “HEAD~3”/ }));
     await apply(user);
     expect(onApply).toHaveBeenLastCalledWith({ mode: 'branch', head: 'main', base: 'HEAD~3' });
