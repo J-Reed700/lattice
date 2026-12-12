@@ -4,6 +4,7 @@
 
 mod branching_port;
 mod chat_port;
+mod code_tangents;
 mod conversations;
 mod document_references;
 mod fork;

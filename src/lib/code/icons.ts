@@ -26,6 +26,12 @@ export const icons = {
   chevronDown: [['path', { d: 'm6 9 6 6 6-6' }]],
   chevronRight: [['path', { d: 'm9 18 6-6-6-6' }]],
   close: [['path', { d: 'M18 6 6 18' }], ['path', { d: 'm6 6 12 12' }]],
+  gitBranch: [
+    ['line', { x1: '6', x2: '6', y1: '3', y2: '15' }],
+    ['circle', { cx: '18', cy: '6', r: '3' }],
+    ['circle', { cx: '6', cy: '18', r: '3' }],
+    ['path', { d: 'M18 9a9 9 0 0 1-9 9' }],
+  ],
 } satisfies Record<string, IconNode>;
 
 const SVG = 'http://www.w3.org/2000/svg';

@@ -6,6 +6,7 @@ pub mod activity;
 mod branching;
 pub mod branching_dto;
 pub mod chat;
+pub mod code_tangent;
 pub mod commands;
 pub mod compaction;
 pub mod context_repository;

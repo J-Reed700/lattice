@@ -6,6 +6,7 @@ import { useSearchParams } from 'react-router';
 
 import { SplitHandle } from '@/components/ui/SplitHandle';
 import { useApi } from '@/contexts/ApiContext';
+import { useCodeTangentSurface } from '@/features/code-tangents';
 import {
   explorerFoldersQueryOptions,
   resolveExplorerRoot,
@@ -106,7 +107,12 @@ export function ExplorerPage() {
   const [treeHidden, setTreeHidden] = useState(() => readFlag(TREE_HIDDEN_KEY));
   const [rowWidth, setRowWidth] = useState(0);
   const rowRef = useRef<HTMLDivElement>(null);
+  const chatRef = useRef<HTMLElement>(null);
   const threads = useExplorerThread(root?.root ?? null, root?.name ?? '');
+  // A tangent on this folder's code hangs from the thread the chat beside it shows.
+  const activeThreadId = threads.activeId;
+  useCodeTangentSurface(root ? { root: root.root, reviewId: null, threadId: () => activeThreadId } : null);
+  const askInChat = () => chatRef.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message composer"]')?.focus();
 
   // The chat column needs what Chat loads on mount: spaces and models.
   const loadChatColumnData = useEffectEvent(() => {
@@ -179,36 +185,43 @@ export function ExplorerPage() {
     await tryOpenRoot(path, name);
   };
 
-  // Another page links here with `?root=` and maybe `?path=` (Review's "Open
-  // in Explorer"): the folder opens, or stays open as it is, with that file
-  // showing. The link leaves the address once read, so Back or a reload does
-  // not follow it again.
+  // Another page links here with `?root=`, maybe `?path=` and `?line=`
+  // (Reviewer's switch, Review's "Open in Explorer"): the folder opens, or
+  // stays open as it is, with that file showing, at that line when there is
+  // one. The link leaves the address once read, so Back or a reload does not
+  // follow it again.
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedRoot = searchParams.get('root');
   const linkedPath = searchParams.get('path');
+  const linkedLine = searchParams.get('line');
   const followedLink = useRef<string | null>(null);
-  const followLink = useEffectEvent(async (target: string, path: string | null) => {
+  const followLink = useEffectEvent(async (target: string, path: string | null, line: number | null) => {
     setSearchParams(
       (params) => {
         params.delete('root');
         params.delete('path');
+        params.delete('line');
         return params;
       },
       { replace: true }
     );
     const opened = useExplorerStore.getState().root?.root === target || (await tryOpenRoot(target));
-    if (opened && path) useExplorerStore.getState().showFile(path);
+    if (!opened || !path) return;
+    // Lights up the line and scrolls to it, as a line reference in an answer does.
+    if (line) useExplorerStore.getState().reveal(path, { startLine: line, endLine: line });
+    else useExplorerStore.getState().showFile(path);
   });
   useEffect(() => {
     if (!linkedRoot) {
       followedLink.current = null;
       return;
     }
-    const link = `${linkedRoot}\n${linkedPath ?? ''}`;
+    const link = `${linkedRoot}\n${linkedPath ?? ''}\n${linkedLine ?? ''}`;
     if (followedLink.current === link) return;
     followedLink.current = link;
-    void followLink(linkedRoot, linkedPath);
-  }, [linkedRoot, linkedPath]);
+    const line = Number(linkedLine);
+    void followLink(linkedRoot, linkedPath, Number.isInteger(line) && line >= 1 ? line : null);
+  }, [linkedRoot, linkedPath, linkedLine]);
 
   // Closing waits for the batch in flight and a save, so it says so.
   const closeFolder = async () => {
@@ -343,7 +356,7 @@ export function ExplorerPage() {
                 />
               )}
               <main aria-label="File" className="h-full min-w-0 flex-1">
-                <ExplorerFileView root={root.root} />
+                <ExplorerFileView root={root.root} onAskInChat={askInChat} />
               </main>
             </div>
           </div>
@@ -356,7 +369,7 @@ export function ExplorerPage() {
             onResize={setChatWidth}
             onReset={() => setChatWidth(CHAT_DEFAULT)}
           />
-          <section aria-label="Chat about this folder" className="h-full shrink-0 border-l border-border-subtle" style={{ width: chat }}>
+          <section ref={chatRef} aria-label="Chat about this folder" className="h-full shrink-0 border-l border-border-subtle" style={{ width: chat }}>
             <ExplorerChat threads={threads} />
           </section>
           <ReaderPane

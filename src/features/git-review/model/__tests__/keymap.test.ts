@@ -50,6 +50,19 @@ const BOUND_KEYS: Array<[string, KeyboardEventInit, ReviewAction]> = [
   // The code host's step.
   ['o', {}, 'overview'],
   ['Enter', { ...mod, shiftKey: true }, 'submitReview'],
+  // Handling the change.
+  ['=', mod, 'zoomIn'],
+  ['+', { ...mod, shiftKey: true }, 'zoomIn'],
+  ['-', mod, 'zoomOut'],
+  ['0', { ...mod, shiftKey: true }, 'zoomReset'],
+  ['z', {}, 'toggleMap'],
+  ['≠', { ...mod, altKey: true, code: 'Equal' }, 'textLarger'],
+  ['–', { ...mod, altKey: true, code: 'Minus' }, 'textSmaller'],
+  ['º', { ...mod, altKey: true, code: 'Digit0' }, 'textReset'],
+  ['C', { shiftKey: true }, 'suggestChange'],
+  ['t', {}, 'askTangent'],
+  ['y', {}, 'copyLink'],
+  ['e', {}, 'exploreLines'],
 ];
 
 describe('the table', () => {
@@ -62,6 +75,9 @@ describe('the table', () => {
       firstColumn: true, lastColumn: true, filterPath: true, refresh: true,
       cycleToolbar: true, toggleChat: true, swapChatSide: true, askChat: true,
       overview: true, submitReview: true,
+      zoomIn: true, zoomOut: true, zoomReset: true, toggleMap: true,
+      textLarger: true, textSmaller: true, textReset: true,
+      suggestChange: true, askTangent: true, copyLink: true, exploreLines: true,
     };
     expect(REVIEW_KEYMAP.map((entry) => entry.action).sort()).toEqual(Object.keys(everyAction).sort());
   });
@@ -69,7 +85,7 @@ describe('the table', () => {
   it('says who runs each action and when it arrives', () => {
     for (const entry of REVIEW_KEYMAP) {
       expect(['strip', 'page']).toContain(entry.scope);
-      expect(['v1', 'discussions', 'chat', 'forge']).toContain(entry.since);
+      expect(['v1', 'discussions', 'chat', 'forge', 'handling']).toContain(entry.since);
       expect(entry.keys.length).toBeGreaterThan(0);
       expect(entry.label).not.toBe('');
     }
@@ -81,14 +97,23 @@ describe('the table', () => {
       'refresh',
       'submitReview',
       'swapChatSide',
+      'textLarger',
+      'textReset',
+      'textSmaller',
       'toggleChat',
       'toggleDiffMode',
+      'toggleMap',
       'toggleWrap',
+      'zoomIn',
+      'zoomOut',
+      'zoomReset',
     ]);
   });
 
-  it('binds the first step, the discussions’, the chat’s and the code host’s', () => {
-    expect(new Set(boundReviewKeys().map((entry) => entry.since))).toEqual(new Set(['v1', 'discussions', 'chat', 'forge']));
+  it('binds the first step, the discussions’, the chat’s, the code host’s and handling the change’s', () => {
+    expect(new Set(boundReviewKeys().map((entry) => entry.since))).toEqual(
+      new Set(['v1', 'discussions', 'chat', 'forge', 'handling']),
+    );
     expect(boundReviewKeys().map((entry) => entry.action).sort()).toEqual(
       [...new Set(BOUND_KEYS.map(([, , action]) => action)), 'firstColumn'].sort(),
     );
@@ -102,6 +127,9 @@ describe('the table', () => {
     expect(shortcutFor('comment')).toBe('c');
     expect(shortcutFor('overview')).toBe('o');
     expect(shortcutFor('submitReview')).toBe('⌘⇧↵');
+    expect(shortcutFor('zoomIn')).toBe('⌘=');
+    expect(shortcutFor('textSmaller')).toBe('⌥⌘-');
+    expect(shortcutFor('suggestChange')).toBe('⇧C');
   });
 });
 
@@ -151,6 +179,51 @@ describe('matching a press', () => {
   });
 });
 
+describe('zoom and code size', () => {
+  it('takes ⌘= and ⌘+ as zoom in, with or without the Shift a layout needs for the plus', () => {
+    expect(actionOf(press('=', mod))).toBe('zoomIn');
+    expect(actionOf(press('+', mod))).toBe('zoomIn');
+    expect(actionOf(press('+', { ...mod, shiftKey: true }))).toBe('zoomIn');
+  });
+
+  it('leaves ⌘0 to the app, whose Home it is, and takes only ⌘⇧0 as the way back to the strip', () => {
+    expect(actionOf(press('0', mod))).toBeNull();
+    expect(actionOf(press('0', { ...mod, code: 'Digit0' }))).toBeNull();
+    expect(actionOf(press(')', { ...mod, shiftKey: true, code: 'Digit0' }))).toBe('zoomReset');
+  });
+
+  it('reads the code size keys by their place, since Option types another symbol on them', () => {
+    expect(actionOf(press('≠', { ...mod, altKey: true, code: 'Equal' }))).toBe('textLarger');
+    expect(actionOf(press('±', { ...mod, altKey: true, shiftKey: true, code: 'Equal' }))).toBe('textLarger');
+    expect(actionOf(press('–', { ...mod, altKey: true, code: 'Minus' }))).toBe('textSmaller');
+    expect(actionOf(press('º', { ...mod, altKey: true, code: 'Digit0' }))).toBe('textReset');
+  });
+
+  it('tells a zoom key from a code size key by Option, whatever the layout types with it', () => {
+    expect(actionOf(press('=', mod))).toBe('zoomIn');
+    expect(actionOf(press('=', { ...mod, altKey: true }))).toBe('textLarger');
+    expect(actionOf(press('-', mod))).toBe('zoomOut');
+    expect(actionOf(press('-', { ...mod, altKey: true, code: 'Minus' }))).toBe('textSmaller');
+  });
+
+  it('wants the command key for all of them', () => {
+    expect(actionOf(press('=', {}))).toBeNull();
+    expect(actionOf(press('-', {}))).toBeNull();
+    expect(actionOf(press('=', { altKey: true, code: 'Equal' }))).toBeNull();
+  });
+});
+
+describe('acting on picked lines', () => {
+  it('keeps Shift+C for a suggestion and plain c for a comment', () => {
+    expect(actionOf(press('C', { shiftKey: true }))).toBe('suggestChange');
+    expect(actionOf(press('c'))).toBe('comment');
+  });
+
+  it('leaves the command key’s versions of these letters to the app', () => {
+    for (const key of ['t', 'y', 'e', 'z']) expect(actionOf(press(key, mod))).toBeNull();
+  });
+});
+
 describe('on other keyboard layouts', () => {
   it('reads a symbol by what it types, whatever Shift, Option or AltGr it takes to type it', () => {
     // German: / is Shift+7; [ and ] are Option+5 and Option+6 on a Mac, AltGr+8 and AltGr+9 elsewhere (AltGr reports as Control with Alt).
@@ -196,6 +269,12 @@ describe('keycaps', () => {
     expect(keycaps('⌘⇧L', true)).toEqual(['⌘', '⇧', 'L']);
     expect(keycaps('⌘⇧L', false)).toEqual(['Ctrl', 'Shift', 'L']);
     expect(keycaps('⌘\\', false)).toEqual(['Ctrl', '\\']);
+  });
+
+  it('shows Option as Alt off a Mac, before the command key as a Mac writes it', () => {
+    expect(keycaps('⌥⌘=', true)).toEqual(['⌥', '⌘', '=']);
+    expect(keycaps('⌥⌘=', false)).toEqual(['Alt', 'Ctrl', '=']);
+    expect(keycaps('⌘⇧0', true)).toEqual(['⌘', '⇧', '0']);
   });
 
   it('shows a chord as its two presses and a plain key as itself', () => {

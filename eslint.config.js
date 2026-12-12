@@ -308,6 +308,28 @@ export default [
             message: 'Review reaches Explorer through its public surface only (src/features/explorer/index.ts): the folders list, and later the folder index and the folder binding.',
           },
           {
+            target: './src/features/chat',
+            from: './src/features/code-tangents',
+            message: 'Code tangents embed Chat, so Chat cannot import them. Pass what a tangent needs into ChatPanel as props, or reach it through a thread host.',
+          },
+          {
+            target: './src/features/code-tangents',
+            from: ['./src/features/explorer', './src/features/git-review'],
+            message: 'Explorer and Review use code tangents, so code tangents cannot import either. Take what they need as props or from the surface registry (model/surfaces.ts).',
+          },
+          {
+            target: ['./src/features/explorer', './src/features/git-review'],
+            from: './src/features/code-tangents',
+            except: ['./index.ts'],
+            message: 'Explorer and Review reach code tangents through their public surface only (src/features/code-tangents/index.ts).',
+          },
+          {
+            target: './src/features/code-tangents',
+            from: './src/features/chat',
+            except: ['./index.ts'],
+            message: 'Code tangents reach Chat through its public surface only (src/features/chat/index.ts).',
+          },
+          {
             target: './src/features/reading',
             from: './src/features',
             except: ['./reading'],

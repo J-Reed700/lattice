@@ -451,7 +451,7 @@ impl ConversationRepository {
 }
 
 /// A stored message's token count where no model counted it.
-fn token_estimate(text: &str) -> i64 {
+pub(super) fn token_estimate(text: &str) -> i64 {
     i64::try_from(lattice_core::application::ports::llm_port::estimate_tokens(
         text,
     ))

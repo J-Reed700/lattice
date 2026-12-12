@@ -1,8 +1,8 @@
-import { Folder, GitCompareArrows, PanelLeft, SlidersHorizontal, X } from 'lucide-react';
+import { Folder, PanelLeft, SlidersHorizontal, X } from 'lucide-react';
 
+import { SurfaceSwitch } from '@/components/SurfaceSwitch';
 import { Button } from '@/components/ui/button';
-import type { ExplorerRoot, FolderIndexStatus } from '@/features/explorer/stores/explorerStore';
-import { useAppNavigate } from '@/hooks/useAppNavigate';
+import { useExplorerStore, type ExplorerRoot, type FolderIndexStatus } from '@/features/explorer/stores/explorerStore';
 
 import { IndexStatusPill } from './IndexStatusPill';
 
@@ -41,9 +41,11 @@ export function ScopeBar({
   treeHidden = false,
   onToggleTree,
 }: ScopeBarProps) {
-  const navigate = useAppNavigate();
+  const openPath = useExplorerStore((state) => state.openPath);
+  const line = useExplorerStore((state) => state.selection?.startLine ?? null);
   return (
-    // A narrow bar keeps its buttons in reach: the folder's name gives way, then the buttons' words.
+    // A container, so a narrow bar keeps its controls in reach: the folder's name gives way, and the
+    // switch and Close folder show only their icons.
     <div className="@container flex h-11 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface px-3">
       {onToggleTree && (
         <button
@@ -57,7 +59,7 @@ export function ScopeBar({
           <PanelLeft className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
         </button>
       )}
-      <Folder className="h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
+      <Folder className="h-3.5 w-3.5 shrink-0 text-text-muted @max-xl:hidden" strokeWidth={1.75} aria-hidden="true" />
       <p className="flex min-w-0 items-baseline gap-2 text-ui" title={root.root}>
         <span className="min-w-0 truncate font-medium text-text-primary">{root.name}</span>
         <span className="min-w-0 flex-1 truncate text-xs text-text-muted">{root.root}</span>
@@ -66,17 +68,7 @@ export function ScopeBar({
         <IndexStatusPill status={indexStatus} onRebuild={() => onRebuildIndex?.()} onRetry={() => onRetryIndex?.()} />
       )}
       <span className="flex-1" aria-hidden="true" />
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={() => navigate(`/review?${new URLSearchParams({ root: root.root }).toString()}`)}
-        title="Read this folder's git changes in Review"
-        className="@max-xl:w-7 @max-xl:px-0"
-      >
-        <GitCompareArrows className="h-3.5 w-3.5 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
-        <span className="@max-xl:sr-only">Review changes</span>
-      </Button>
+      <SurfaceSwitch current="explorer" target={{ root: root.root, path: openPath, line }} />
       {onSettings && (
         <Button
           type="button"

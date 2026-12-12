@@ -92,3 +92,71 @@ describe('Hide resolved', () => {
     expect(useDiscussionViewStore.getState().hideResolved).toBe(true);
   });
 });
+
+describe('the composer that suggests', () => {
+  it('opens with a suggestion only when asked to, and a new composer forgets the last one’s', () => {
+    const { openComposer, closeComposer } = useDiscussionViewStore.getState();
+    openComposer(target, true);
+    expect(useDiscussionViewStore.getState()).toMatchObject({ composer: target, composerSuggests: true });
+    openComposer({ ...target, startLine: 9 });
+    expect(useDiscussionViewStore.getState().composerSuggests).toBe(false);
+    openComposer(target, true);
+    closeComposer();
+    expect(useDiscussionViewStore.getState()).toMatchObject({ composer: null, composerSuggests: false });
+  });
+});
+
+describe('asking a tangent', () => {
+  it('is open on one set of lines at a time, until it is closed', () => {
+    const { openAsk, closeAsk } = useDiscussionViewStore.getState();
+    openAsk(target);
+    expect(useDiscussionViewStore.getState().asking).toEqual(target);
+    openAsk({ ...target, startLine: 7 });
+    expect(useDiscussionViewStore.getState().asking?.startLine).toBe(7);
+    closeAsk();
+    expect(useDiscussionViewStore.getState().asking).toBeNull();
+  });
+
+  it('and the composer take each other’s place, since both float against the same lines', () => {
+    const state = useDiscussionViewStore.getState();
+    state.openComposer(target);
+    state.openAsk(target);
+    expect(useDiscussionViewStore.getState()).toMatchObject({ asking: target, composer: null, composerSuggests: false });
+    state.openComposer(target, true);
+    expect(useDiscussionViewStore.getState()).toMatchObject({ asking: null, composer: target, composerSuggests: true });
+  });
+
+  it('keeps the question typed so far when asked again on the same lines, and starts afresh on others or once closed', () => {
+    const state = useDiscussionViewStore.getState();
+    state.openAsk(target);
+    state.setAskDraft('Why is this here?');
+    state.openAsk({ ...target });
+    expect(useDiscussionViewStore.getState().askDraft).toBe('Why is this here?');
+    state.openAsk({ ...target, startLine: 9 });
+    expect(useDiscussionViewStore.getState().askDraft).toBe('');
+    state.setAskDraft('Another question');
+    state.closeAsk();
+    expect(useDiscussionViewStore.getState()).toMatchObject({ asking: null, askDraft: '' });
+  });
+
+  it('remembers the tangent that was just asked, for its card to take the focus', () => {
+    useDiscussionViewStore.getState().setFocusedTangent('t1');
+    expect(useDiscussionViewStore.getState().focusedTangent).toBe('t1');
+    useDiscussionViewStore.getState().setFocusedTangent(null);
+    expect(useDiscussionViewStore.getState().focusedTangent).toBeNull();
+  });
+
+  it('is forgotten with the review', () => {
+    const state = useDiscussionViewStore.getState();
+    state.openAsk(target);
+    state.setFocusedTangent('t1');
+    state.openComposer(target, true);
+    state.resetSession();
+    expect(useDiscussionViewStore.getState()).toMatchObject({
+      asking: null,
+      focusedTangent: null,
+      composer: null,
+      composerSuggests: false,
+    });
+  });
+});

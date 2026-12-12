@@ -1,21 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import {
-  useMutation,
-  useQueries,
-  useQuery,
-  useQueryClient,
-  type QueryClient,
-  type QueryKey,
-} from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import type * as Wire from '@/lib/bindings';
 import { ErrorCode } from '@/types/api/errorCodes';
 import { unwrapApiResult, type ApiError } from '@/types/api/result';
 
-import { discussionKeys } from './discussions';
-import { gitReviewKeys } from './queries';
+import { forgeSynced, hostChanged, invalidate } from './invalidation';
+import { forgeKeys, gitReviewKeys } from './keys';
 import { isRefreshOutcome } from '../model/staleness';
 
 import type { ChangeRequestQuery, gitReviewForgeApi, OpenTarget } from './forgeClient';
@@ -45,36 +38,7 @@ const WAKE_AFTER_MS = 30_000;
 /** A picture a description points at is fetched once, and an idle one is let go after ten minutes. */
 const IMAGE_GC_MS = 10 * 60_000;
 
-export const forgeKeys = {
-  all: [...gitReviewKeys.all, 'forge'] as const,
-  hosts: [...gitReviewKeys.all, 'forge', 'hosts'] as const,
-  projectsAll: [...gitReviewKeys.all, 'forge', 'projects'] as const,
-  projects: (root: string) => [...gitReviewKeys.all, 'forge', 'projects', root] as const,
-  /** Every change request list: what saving or removing a host makes stale. */
-  listsAll: [...gitReviewKeys.all, 'forge', 'change-requests'] as const,
-  list: (host: string, project: string, query: ChangeRequestQuery) =>
-    [...gitReviewKeys.all, 'forge', 'change-requests', host, project, query] as const,
-  /** Every linked change request: what a host's token decides whether it can be read. */
-  changeRequestsAll: [...gitReviewKeys.all, 'forge', 'change-request'] as const,
-  changeRequest: (reviewId: string) => [...gitReviewKeys.all, 'forge', 'change-request', reviewId] as const,
-  /** Every conversation, for the same reason. */
-  timelinesAll: [...gitReviewKeys.all, 'forge', 'timeline'] as const,
-  timeline: (reviewId: string) => [...gitReviewKeys.all, 'forge', 'timeline', reviewId] as const,
-  image: (reviewId: string, url: string) => [...gitReviewKeys.all, 'forge', 'image', reviewId, url] as const,
-};
-
-const invalidateAll = async (client: QueryClient, keys: readonly QueryKey[]): Promise<void> => {
-  await Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey })));
-};
-
-/** What a host being saved or removed makes stale: the lists, and every change request and conversation a token may now open or close. */
-const HOST_CHANGED = [
-  forgeKeys.hosts,
-  forgeKeys.listsAll,
-  forgeKeys.projectsAll,
-  forgeKeys.changeRequestsAll,
-  forgeKeys.timelinesAll,
-] as const;
+export { forgeKeys };
 
 // Hosts ---------------------------------------------------------------------
 
@@ -103,7 +67,7 @@ export function useSaveForgeHost() {
   const client = useQueryClient();
   return useMutation<Wire.ForgeHostDto, Failure, SaveHostArgs>({
     mutationFn: async (host) => unwrapApiResult(await api.gitReviewSaveForgeHost(host)),
-    onSuccess: () => invalidateAll(client, HOST_CHANGED),
+    onSuccess: () => hostChanged(client),
   });
 }
 
@@ -115,7 +79,7 @@ export function useRemoveForgeHost() {
     mutationFn: async ({ host }) => {
       unwrapApiResult(await api.gitReviewRemoveForgeHost(host));
     },
-    onSuccess: () => invalidateAll(client, HOST_CHANGED),
+    onSuccess: () => hostChanged(client),
   });
 }
 
@@ -125,7 +89,7 @@ export function useTestForgeHost() {
   const client = useQueryClient();
   return useMutation<Wire.ForgeUserDto, Failure, { host: string }>({
     mutationFn: async ({ host }) => unwrapApiResult(await api.gitReviewTestForgeHost(host)),
-    onSettled: () => invalidateAll(client, [forgeKeys.hosts]),
+    onSettled: () => invalidate(client, [forgeKeys.hosts]),
   });
 }
 
@@ -169,7 +133,7 @@ export function useOpenChangeRequest() {
     mutationFn: async ({ target, root }) => unwrapApiResult(await api.gitReviewOpenChangeRequest(target, root)),
     onSuccess: async (review) => {
       client.setQueryData(gitReviewKeys.review(review.id), review);
-      await invalidateAll(client, [gitReviewKeys.reviewLists]);
+      await invalidate(client, [gitReviewKeys.reviewLists]);
     },
   });
 }
@@ -225,17 +189,10 @@ export function useRemoteImages(reviewId: string, urls: readonly string[], enabl
 /**
  * What a sync that found something makes stale: the change request, its
  * conversation and the discussions, and with them the counts the file list and
- * the review's totals show. A new head is not read in: the round is pinned
- * until the reader refreshes (design §4.3).
+ * the review's totals show (`forgeSynced` names them).
  */
 export function applyForgeChanged(client: QueryClient, reviewId: string): Promise<void> {
-  return invalidateAll(client, [
-    forgeKeys.changeRequest(reviewId),
-    forgeKeys.timeline(reviewId),
-    discussionKeys.of(reviewId),
-    gitReviewKeys.filesOf(reviewId),
-    gitReviewKeys.review(reviewId),
-  ]);
+  return forgeSynced(client, reviewId);
 }
 
 /** Asks the host what changed and imports it. */

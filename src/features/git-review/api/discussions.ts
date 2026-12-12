@@ -11,7 +11,10 @@ import type * as Wire from '@/lib/bindings';
 import { toast } from '@/stores/toastStore';
 import { unwrapApiResult, type ApiError } from '@/types/api/result';
 
-import { gitReviewKeys } from './queries';
+import { discussionsChanged } from './invalidation';
+import { discussionKeys } from './keys';
+
+export { discussionKeys };
 
 /**
  * Review's discussions and the rounds' interdiff (design §9.2, §12.7): reads,
@@ -27,20 +30,6 @@ const LOCAL_READ = { retry: false } as const;
 
 /** A snapshot's interdiff never changes; it carries two whole texts, so an idle one goes after ten minutes. */
 const INTERDIFF_GC_MS = 10 * 60_000;
-
-export const discussionKeys = {
-  /** Every discussion list of one review: all of it, and each file's. */
-  of: (reviewId: string) => [...gitReviewKeys.all, 'discussions', reviewId] as const,
-  list: (reviewId: string, path: string | null) => [...gitReviewKeys.all, 'discussions', reviewId, path] as const,
-  interdiff: (
-    reviewId: string,
-    path: string,
-    fromSequence: number,
-    latestSequence: number,
-    options: Wire.DiffOptionsDto,
-    extended: boolean,
-  ) => [...gitReviewKeys.all, 'interdiff', reviewId, path, fromSequence, latestSequence, options, extended] as const,
-};
 
 // Reads ---------------------------------------------------------------------
 
@@ -93,14 +82,8 @@ export function useInterdiff({
 // Writes --------------------------------------------------------------------
 //
 // A write to a discussion changes the lists, the counts the file list shows
-// for each file, and the totals on the review (design §12.7).
-
-const invalidateAll = async (client: QueryClient, keys: readonly QueryKey[]): Promise<void> => {
-  await Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey })));
-};
-
-const discussionEffects = (client: QueryClient, reviewId: string) =>
-  invalidateAll(client, [discussionKeys.of(reviewId), gitReviewKeys.filesOf(reviewId), gitReviewKeys.review(reviewId)]);
+// for each file, and the totals on the review and in the review lists (design
+// §12.7; `discussionsChanged` names them).
 
 /** Whether a list holds the discussions on `path`: one file's does, and so does the whole review's (a `null` path in its key). */
 const listCovers = (key: QueryKey, path: string): boolean => {
@@ -138,7 +121,7 @@ export function useAddDiscussion() {
       unwrapApiResult(await api.gitReviewAddDiscussion(reviewId, anchor, kind, body, suggestion)),
     onSuccess: async (discussion, { reviewId }) => {
       putDiscussion(client, reviewId, discussion);
-      await discussionEffects(client, reviewId);
+      await discussionsChanged(client, reviewId);
     },
   });
 }
@@ -160,7 +143,7 @@ export function useAddComment() {
       unwrapApiResult(await api.gitReviewAddComment(discussionId, kind, body, suggestion)),
     onSuccess: async (discussion, { reviewId }) => {
       putDiscussion(client, reviewId, discussion);
-      await discussionEffects(client, reviewId);
+      await discussionsChanged(client, reviewId);
     },
   });
 }
@@ -182,7 +165,7 @@ export function useEditComment() {
       unwrapApiResult(await api.gitReviewEditComment(commentId, { kind, body, suggestion })),
     onSuccess: async (discussion, { reviewId }) => {
       putDiscussion(client, reviewId, discussion);
-      await discussionEffects(client, reviewId);
+      await discussionsChanged(client, reviewId);
     },
   });
 }
@@ -224,7 +207,7 @@ export function useDeleteComment() {
       unwrapApiResult(await api.gitReviewDeleteComment(commentId));
     },
     onError: (error) => toast.error("Couldn't delete the comment", { message: error.message }),
-    onSettled: (_result, _error, { reviewId }) => discussionEffects(client, reviewId),
+    onSettled: (_result, _error, { reviewId }) => discussionsChanged(client, reviewId),
   });
 }
 
@@ -252,7 +235,7 @@ export function useSetDiscussionState() {
       });
     },
     onSuccess: (discussion, { reviewId }) => putDiscussion(client, reviewId, discussion),
-    onSettled: (_result, _error, { reviewId }) => discussionEffects(client, reviewId),
+    onSettled: (_result, _error, { reviewId }) => discussionsChanged(client, reviewId),
   });
 }
 
@@ -282,7 +265,7 @@ export function useAcceptDrafts() {
       restore(client, before);
       toast.error("Couldn't accept the drafts", { message: error.message });
     },
-    onSettled: (_result, _error, { reviewId }) => discussionEffects(client, reviewId),
+    onSettled: (_result, _error, { reviewId }) => discussionsChanged(client, reviewId),
   });
 }
 
@@ -295,6 +278,6 @@ export function useDismissDrafts() {
       unwrapApiResult(await api.gitReviewDismissDrafts(commentIds));
     },
     onError: (error) => toast.error("Couldn't dismiss the drafts", { message: error.message }),
-    onSettled: (_result, _error, { reviewId }) => discussionEffects(client, reviewId),
+    onSettled: (_result, _error, { reviewId }) => discussionsChanged(client, reviewId),
   });
 }

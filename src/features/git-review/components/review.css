@@ -24,7 +24,7 @@
    layout and paint. */
 .review-rail-item {
   content-visibility: auto;
-  contain-intrinsic-size: auto 28px;
+  contain-intrinsic-size: auto 32px;
 }
 
 /* The layout switch sits in a toolbar row, so it is as tall as the row's

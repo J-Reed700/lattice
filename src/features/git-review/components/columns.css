@@ -235,8 +235,21 @@
 
 .review-diff {
   --code-bg: hsl(var(--bg));
+  /* What a change is tinted with: the line, and the words changed inside it. The tints are tuned per theme, since
+     the same alpha reads weaker on the dark ground than on the light one. */
+  --review-add-line: hsl(var(--success) / 0.11);
+  --review-add-word: hsl(var(--success) / 0.3);
+  --review-del-line: hsl(var(--danger) / 0.1);
+  --review-del-word: hsl(var(--danger) / 0.3);
   height: 100%;
   min-height: 0;
+}
+
+:is(.dark, [data-theme='dark']) .review-diff {
+  --review-add-line: hsl(var(--success) / 0.16);
+  --review-add-word: hsl(var(--success) / 0.38);
+  --review-del-line: hsl(var(--danger) / 0.15);
+  --review-del-word: hsl(var(--danger) / 0.4);
 }
 
 .review-diff .cm-editor {
@@ -276,22 +289,22 @@
    sign in the margin, so the colour is never the only signal. */
 .review-diff .cm-editor.cm-editor.cm-merge-b .cm-changedLine,
 .review-diff .cm-editor.cm-review-whole-added .cm-line {
-  background-color: hsl(var(--success) / 0.1);
+  background-color: var(--review-add-line);
 }
 
 .review-diff .cm-editor.cm-editor.cm-merge-a .cm-changedLine,
 .review-diff .cm-editor.cm-review-whole-removed .cm-line,
 .review-diff .cm-editor.cm-editor .cm-deletedChunk {
-  background-color: hsl(var(--danger) / 0.1);
+  background-color: var(--review-del-line);
 }
 
 .review-diff .cm-editor.cm-editor.cm-merge-b .cm-changedText {
-  background: hsl(var(--success) / 0.28);
+  background: var(--review-add-word);
 }
 
 .review-diff .cm-editor.cm-editor.cm-merge-a .cm-changedText,
 .review-diff .cm-editor.cm-editor .cm-deletedChunk .cm-deletedText {
-  background: hsl(var(--danger) / 0.28);
+  background: var(--review-del-word);
 }
 
 .review-diff .cm-editor.cm-editor .cm-deletedChunk {

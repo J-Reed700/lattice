@@ -442,3 +442,49 @@ describe('where it cannot be used', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
+
+describe('what the submit says it will send', () => {
+  it('names the comments, the files they are on and the verdict, and follows the verdict as it changes', async () => {
+    const { user } = open();
+    await screen.findByText('3 comments will be published');
+    expect(screen.getByText('3 comments on 3 files · Comment')).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: 'Approve' }));
+    expect(screen.getByText('3 comments on 3 files · Approve')).toBeInTheDocument();
+  });
+
+  it('says what a review with no comments is, by its verdict alone', async () => {
+    const { user } = open({}, []);
+    await screen.findByText('No comments are waiting. The review will carry only its summary and verdict.');
+    await user.click(screen.getByRole('radio', { name: 'Approve' }));
+    expect(screen.getByText('No comments · Approve')).toBeInTheDocument();
+  });
+
+  it('says what each verdict means, under the picker, without changing the names of the choices', async () => {
+    const { user } = open();
+    await screen.findByText('3 comments will be published');
+    expect(screen.getByText('Feedback only: it neither approves nor blocks.')).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: 'Approve' }));
+    expect(screen.getByText('Say this is good to go.')).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: 'Request changes' }));
+    expect(screen.getByText('Ask for changes before it goes on.')).toBeInTheDocument();
+  });
+
+  it('sends on ⌘↵ from anywhere in the dialog', async () => {
+    const gitReviewSubmitForgeReview = vi.fn().mockResolvedValue(ok(outcome()));
+    const { user } = open({ api: { gitReviewSubmitForgeReview } });
+    await screen.findByText('3 comments will be published');
+    await user.click(screen.getByRole('textbox', { name: 'Summary' }));
+    await user.keyboard('{Meta>}{Enter}{/Meta}');
+    expect(gitReviewSubmitForgeReview).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Published 3 comments and your verdict.')).toBeInTheDocument();
+  });
+
+  it('does not send on ⌘↵ while there is nothing to send', async () => {
+    const gitReviewSubmitForgeReview = vi.fn().mockResolvedValue(ok(outcome()));
+    const { user } = open({ api: { gitReviewSubmitForgeReview } }, []);
+    await screen.findByText('No comments are waiting. The review will carry only its summary and verdict.');
+    await user.click(screen.getByRole('textbox', { name: 'Summary' }));
+    await user.keyboard('{Meta>}{Enter}{/Meta}');
+    expect(gitReviewSubmitForgeReview).not.toHaveBeenCalled();
+  });
+});

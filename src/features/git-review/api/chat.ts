@@ -1,12 +1,13 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import type * as Wire from '@/lib/bindings';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { unwrapApiResult, type ApiError } from '@/types/api/result';
 
-import { discussionKeys } from './discussions';
-import { gitReviewKeys, useFileDiff } from './queries';
+import { discussionsChanged, invalidate } from './invalidation';
+import { gitReviewKeys } from './keys';
+import { useFileDiff } from './queries';
 import { readableDisk, readableSide, type ReadableText, type ReferenceSource } from '../model/reference';
 
 import type { HandoffScope } from '../model/handoff';
@@ -27,10 +28,6 @@ export const reviewChatKeys = {
   fileAt: (reviewId: string, path: string, commit: string) =>
     [...gitReviewKeys.all, 'file-at', reviewId, path, commit] as const,
   diskFile: (root: string, path: string) => [...gitReviewKeys.all, 'disk-file', root, path] as const,
-};
-
-const invalidate = async (client: QueryClient, keys: readonly QueryKey[]): Promise<void> => {
-  await Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey })));
 };
 
 // Writes ---------------------------------------------------------------------
@@ -66,7 +63,8 @@ export function useComposeHandoff() {
 
 /**
  * Marks comments sent. They leave the "unsent" count of the review and the
- * lists that show it, and their discussions are read again for the mark.
+ * lists that show it, and their discussions are read again for the mark
+ * (`discussionsChanged` names what moves with them).
  */
 export function useMarkSent() {
   const api = useApi();
@@ -75,8 +73,7 @@ export function useMarkSent() {
     mutationFn: async ({ commentIds }) => {
       unwrapApiResult(await api.gitReviewMarkSent(commentIds));
     },
-    onSuccess: (_result, { reviewId }) =>
-      invalidate(client, [discussionKeys.of(reviewId), gitReviewKeys.review(reviewId), gitReviewKeys.reviewLists]),
+    onSuccess: (_result, { reviewId }) => discussionsChanged(client, reviewId),
     ...LOCAL,
   });
 }

@@ -8,9 +8,8 @@ import type * as Wire from '@/lib/bindings';
 import { toast } from '@/stores/toastStore';
 import { logger } from '@/utils/logger';
 
-import { discussionKeys } from './discussions';
-import { applyForgeChanged } from './forge';
-import { gitReviewKeys } from './queries';
+import { discussionsChanged, forgeSynced, refsChanged } from './invalidation';
+import { discussionKeys, gitReviewKeys } from './keys';
 import { describeRefreshOutcome, isRefreshOutcome } from '../model/staleness';
 
 /**
@@ -74,9 +73,10 @@ function withForgeHead(review: Wire.GitReviewDto): Wire.GitReviewDto {
  * Puts one event into the cache. The movement of the repository (the banner,
  * the lit Refresh) is written into the review's data, with no read; refs that
  * moved make the pickers' lists of refs and commits read again; a discussion
- * written elsewhere makes the lists, the files' counts and the review's totals
- * read again. An event that only says a discussion changed says nothing of the
- * repository, so it leaves the staleness as it is.
+ * written elsewhere makes the lists, the files' counts and the totals of the
+ * review and of the review lists read again. An event that only says a
+ * discussion changed says nothing of the repository, so it leaves the
+ * staleness as it is.
  *
  * A sync's event (`forgeChanged`) says what the code host holds, not how the
  * repository stands against the round: it can only add that the request has
@@ -91,7 +91,7 @@ export function applyReviewChanged(client: QueryClient, event: ReviewChanged): v
         (review) => review && withForgeHead(review),
       );
     }
-    void applyForgeChanged(client, event.reviewId);
+    void forgeSynced(client, event.reviewId);
     return;
   }
   const moved = event.headMoved || event.filesChanged;
@@ -101,20 +101,8 @@ export function applyReviewChanged(client: QueryClient, event: ReviewChanged): v
       (review) => review && withStaleness(review, event),
     );
   }
-  if (event.refsChanged) {
-    for (const queryKey of [gitReviewKeys.refsAll, gitReviewKeys.commitsAll]) {
-      void client.invalidateQueries({ queryKey });
-    }
-  }
-  if (event.discussionsChanged) {
-    for (const queryKey of [
-      discussionKeys.of(event.reviewId),
-      gitReviewKeys.filesOf(event.reviewId),
-      gitReviewKeys.review(event.reviewId),
-    ]) {
-      void client.invalidateQueries({ queryKey });
-    }
-  }
+  if (event.refsChanged) void refsChanged(client);
+  if (event.discussionsChanged) void discussionsChanged(client, event.reviewId);
 }
 
 /**
