@@ -11,7 +11,7 @@ use super::repository::{AnchorUpdate, StoredDiscussion};
 use super::session::ReviewSession;
 use lattice_core::domain::git_review::anchor::{self, NewVersion};
 use lattice_core::domain::git_review::{
-    Anchor, AnchorStatus, FileChange, RepoPath, Side, SnapshotId,
+    Anchor, AnchorStatus, BlobId, FileChange, LineMap, RepoPath, Side, SnapshotId,
 };
 use std::collections::HashMap;
 
@@ -28,9 +28,17 @@ pub struct Reanchoring {
     pub file_gone: u32,
 }
 
+/// What reading the version an anchor was made on gave, for every discussion
+/// made on it: its text, and the line map from it to the file's new text.
+struct OldVersion {
+    text: Option<String>,
+    map: Option<LineMap>,
+}
+
 /// The new round's file an anchor on `side` of `path` follows to, and the
-/// path it has there. A head anchor follows a rename to the file's new name; a
-/// base anchor stays on the base path.
+/// path it has there. A head anchor follows a rename to the file's new name
+/// (not a copy, whose source is still a file of its own); a base anchor stays
+/// on the base path.
 fn find_file<'a>(
     files: &'a [FileChange],
     anchor: &Anchor,
@@ -42,7 +50,7 @@ fn find_file<'a>(
             .or_else(|| {
                 files
                     .iter()
-                    .find(|file| file.old_path.as_ref() == Some(&anchor.path))
+                    .find(|file| file.renamed_from() == Some(&anchor.path))
             })
             .map(|file| (file, &file.path)),
         Side::Base => files
@@ -70,8 +78,10 @@ pub fn reanchor_discussions(
     snapshot: &SnapshotId,
 ) -> Reanchoring {
     let mut result = Reanchoring::default();
-    // A file read for one discussion serves the others in it.
+    // A file read for one discussion serves the others in it, and so does an
+    // earlier version of it that several were made on.
     let mut new_texts: HashMap<(RepoPath, Side), Option<String>> = HashMap::new();
+    let mut old_versions: HashMap<(RepoPath, Side, BlobId), OldVersion> = HashMap::new();
     for discussion in stored {
         let old = &discussion.anchor;
         // The file is still a change, but a file deleted in the new round has
@@ -96,26 +106,37 @@ pub fn reanchor_discussions(
                     Side::Base => &sources.base,
                     Side::Head => &sources.head,
                 };
-                let (old_text, new_text) = if same_blob {
-                    (None, None)
+                let (old_text, new_text, map) = if same_blob {
+                    (None, None, None)
                 } else {
                     let new_text = new_texts
                         .entry((path.clone(), old.side))
                         .or_insert_with(|| session.side_text(tree, file, old.side))
                         .as_deref();
-                    let old_text = old.blob.as_ref().and_then(|blob| session.blob_text(blob));
-                    (old_text, new_text)
-                };
-                let map = match (old_text.as_deref(), new_text) {
-                    (Some(old_text), Some(new_text)) => Some(session.line_map(old_text, new_text)),
-                    _ => None,
+                    let (old_text, map) = match old.blob.as_ref() {
+                        None => (None, None),
+                        Some(seen) => {
+                            let version = old_versions
+                                .entry((path.clone(), old.side, seen.clone()))
+                                .or_insert_with(|| {
+                                    let text = session.blob_text(seen);
+                                    let map = text
+                                        .as_deref()
+                                        .zip(new_text)
+                                        .map(|(before, after)| session.line_map(before, after));
+                                    OldVersion { text, map }
+                                });
+                            (version.text.as_deref(), version.map.as_ref())
+                        }
+                    };
+                    (old_text, new_text, map)
                 };
                 let new = NewVersion::Present {
                     path,
                     blob,
                     text: new_text,
                 };
-                let outcome = anchor::reanchor(old, old_text.as_deref(), new, map.as_ref());
+                let outcome = anchor::reanchor(old, old_text, new, map);
                 anchor::apply(old, &outcome, snapshot, new)
             }
         };

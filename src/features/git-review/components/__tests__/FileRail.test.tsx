@@ -1,8 +1,9 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fileFixture } from '../../__tests__/fixtures';
+import { useReviewViewStore } from '../../stores/reviewViewStore';
 import { FileRail } from '../FileRail';
 
 const FILES = [
@@ -11,6 +12,8 @@ const FILES = [
   fileFixture('docs/guide.md', { status: 'renamed', oldPath: 'docs/old.md', viewed: 'changedSince' }),
   fileFixture('README.md', { status: 'deleted' }),
 ];
+
+afterEach(() => useReviewViewStore.setState(useReviewViewStore.getInitialState(), true));
 
 describe('the file list', () => {
   it('lists each file with its status, its name and the folder it is in', () => {
@@ -37,6 +40,14 @@ describe('the file list', () => {
     expect(screen.getByRole('button', { name: 'src/main.rs, modified, viewed' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'docs/guide.md, renamed, changed since viewed' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'src/new.rs, added' })).toBeInTheDocument();
+  });
+
+  it('lists the files in the order the strip shows its columns', () => {
+    render(<FileRail files={FILES} focusedPath={null} onSelect={vi.fn()} />);
+    const order = () => screen.getAllByRole('button').map((button) => button.getAttribute('title'));
+    expect(order()).toEqual(['src/main.rs', 'src/new.rs', 'docs/guide.md', 'README.md']);
+    act(() => useReviewViewStore.getState().setColumnOrder('unviewed'));
+    expect(order()).toEqual(['src/new.rs', 'docs/guide.md', 'README.md', 'src/main.rs']);
   });
 
   it('shows a file at the top level by its name alone', () => {

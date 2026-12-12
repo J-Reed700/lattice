@@ -12,7 +12,7 @@ import { icon, icons } from '@/lib/code/icons';
 import { resolveLanguage } from '@/lib/code/languages';
 import { fillLanguageSlot, languageSlot } from '@/lib/code/languageSlot';
 import { lineSelection, setLineSelection } from '@/lib/code/lineSelection';
-import { rangeHighlight, revealLines, setRangeHighlight } from '@/lib/code/rangeHighlight';
+import { rangeHighlight, rangeHighlightField, revealLines, setRangeHighlight } from '@/lib/code/rangeHighlight';
 import { viewerTheme } from '@/lib/code/viewerTheme';
 
 export interface CodeViewerProps {
@@ -57,20 +57,29 @@ export function CodeViewer({ path, text, language, selection, highlight, highlig
   const viewRef = useRef<EditorView | null>(null);
   // The gutter reads the latest callback without rebuilding the editor.
   const onSelectRef = useRef(onSelectLines);
+  // A new editor starts from the latest language; a change of it alone is
+  // applied to the open editor, below.
+  const languageRef = useRef(language);
   useLayoutEffect(() => {
     onSelectRef.current = onSelectLines;
+    languageRef.current = language;
   });
 
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const codeLanguage = resolveLanguage(path, language);
+    const codeLanguage = resolveLanguage(path, languageRef.current);
     const view = new EditorView({
       parent: host,
       state: EditorState.create({
         doc: text,
         extensions: [
-          lineSelection({ onSelect: (range) => onSelectRef.current(range), className: 'cm-explorer-selected' }),
+          lineSelection({
+            onSelect: (range) => onSelectRef.current(range),
+            className: 'cm-explorer-selected',
+            // A line an answer points at shows as pointed at, not as picked.
+            exclude: rangeHighlightField,
+          }),
           folding,
           languageSlot(codeLanguage),
           codeHighlighting,
@@ -86,10 +95,21 @@ export function CodeViewer({ path, text, language, selection, highlight, highlig
       }),
     });
     viewRef.current = view;
-    fillLanguageSlot(view, codeLanguage, () => viewRef.current === view);
     return () => {
       view.destroy();
       viewRef.current = null;
+    };
+  }, [path, text]);
+
+  // The grammar loads after the text shows, and a new language for the same
+  // file recolors the open editor: its marks, folds and scroll stay put.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    let wanted = true;
+    fillLanguageSlot(view, resolveLanguage(path, language), () => wanted && viewRef.current === view);
+    return () => {
+      wanted = false;
     };
   }, [language, path, text]);
 

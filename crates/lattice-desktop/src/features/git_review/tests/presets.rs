@@ -58,6 +58,23 @@ async fn a_repository_lists_its_own_presets_and_the_shared_ones_in_the_order_the
 }
 
 #[tokio::test]
+async fn a_folder_inside_the_repository_asks_for_the_repositorys_presets() {
+    let h = Harness::new().await;
+    let inside = format!("{}/src", h.root);
+    std::fs::create_dir(&inside).unwrap();
+
+    let saved = save(&h, Some(inside.as_str()), "Mine").await;
+
+    assert_eq!(saved.root.as_deref(), Some(h.root.as_str()));
+    let listed = h.service.presets(Some(h.root.as_str())).await.unwrap();
+    assert_eq!(names(&listed), vec!["Mine"]);
+    assert_eq!(
+        names(&h.service.presets(Some(inside.as_str())).await.unwrap()),
+        vec!["Mine"]
+    );
+}
+
+#[tokio::test]
 async fn saving_under_an_existing_id_changes_the_preset_and_keeps_its_place() {
     let h = Harness::new().await;
     let first = save(&h, Some(h.root.as_str()), "First").await;
@@ -200,6 +217,32 @@ async fn a_repositorys_settings_are_kept_and_the_last_preset_is_forgotten_with_i
     let after = h.service.repository_settings(&h.root).await.unwrap();
     assert_eq!(after.last_preset_id, None);
     assert_eq!(after.default_base.as_deref(), Some("develop"));
+}
+
+#[tokio::test]
+async fn a_preset_moved_to_another_repository_is_forgotten_as_the_last_preset_here() {
+    let h = Harness::new().await;
+    let shared = save(&h, None, "Shared").await;
+    h.service
+        .set_repository_settings(RepositorySettingsDto {
+            last_preset_id: Some(shared.id.clone()),
+            ..settings(&h)
+        })
+        .await
+        .unwrap();
+
+    h.service
+        .save_preset(
+            Some(id(&shared)),
+            Some("/another/repo".to_owned()),
+            "Shared",
+            &generated_hidden(),
+        )
+        .await
+        .unwrap();
+
+    let after = h.service.repository_settings(&h.root).await.unwrap();
+    assert_eq!(after.last_preset_id, None);
 }
 
 #[tokio::test]

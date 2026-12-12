@@ -16,6 +16,7 @@ import { useRefreshReview, useReview, useReviewFiles, useStatsRefresh } from '..
 import { useRepositoryFilter } from '../hooks/useRepositoryFilter';
 import { useReviewKeys } from '../hooks/useReviewKeys';
 import { useReviewPaletteCommands } from '../hooks/useReviewPaletteCommands';
+import { useReviewShortcutSheet } from '../hooks/useReviewShortcutSheet';
 import { describeNoChanges } from '../model/comparison';
 import { EMPTY_FILTER, type Filter } from '../model/filter';
 import { REVIEW_START_PATH } from '../model/paths';
@@ -125,6 +126,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     [remember],
   );
   useReviewKeys({ enabled: review.data !== undefined, stripRef, handlers });
+  useReviewShortcutSheet();
 
   if (review.isPending) return <SectionLoading message="Opening the review…" />;
   // Only a review that never loaded is lost: one that failed to refresh keeps what it has.

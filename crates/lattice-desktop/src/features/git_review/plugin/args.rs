@@ -3,9 +3,10 @@
 //! words. Nothing past a command's edge handles a raw string for a path, an
 //! id or a revision.
 
-use crate::features::git_review::repository::ReviewState;
 use lattice_core::application::contracts::git_review::ReviewStateDto;
-use lattice_core::domain::git_review::{PresetId, RepoPath, RevSpec, ReviewId, SnapshotId};
+use lattice_core::domain::git_review::{
+    PresetId, RepoPath, RevSpec, ReviewId, ReviewState, SnapshotId,
+};
 use lattice_core::shared::Result;
 
 pub(super) fn review_id(value: &str) -> Result<ReviewId> {

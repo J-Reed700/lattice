@@ -92,7 +92,7 @@ impl From<&ComparisonSpec> for ComparisonRecord {
 
 impl ComparisonRecord {
     fn into_spec(self) -> Result<ComparisonSpec> {
-        Ok(match self {
+        let spec = match self {
             Self::Uncommitted { untracked } => ComparisonSpec::Uncommitted { untracked },
             Self::Staged => ComparisonSpec::Staged,
             Self::Unstaged { untracked } => ComparisonSpec::Unstaged { untracked },
@@ -132,7 +132,9 @@ impl ComparisonRecord {
                 )
                 .map_err(bad_comparison)?,
             ),
-        })
+        };
+        spec.validate().map_err(bad_comparison)?;
+        Ok(spec)
     }
 }
 
@@ -193,7 +195,7 @@ impl From<&Anchor> for AnchorRecord {
 
 impl AnchorRecord {
     fn into_anchor(self) -> Result<Anchor> {
-        Ok(Anchor {
+        let anchor = Anchor {
             snapshot_id: SnapshotId::parse(&self.snapshot_id).map_err(bad_anchor)?,
             side: Side::parse(&self.side).map_err(bad_anchor)?,
             path: RepoPath::parse(&self.path).map_err(bad_anchor)?,
@@ -206,7 +208,9 @@ impl AnchorRecord {
             text: self.text,
             before: self.before,
             after: self.after,
-        })
+        };
+        anchor.validate().map_err(bad_anchor)?;
+        Ok(anchor)
     }
 }
 
@@ -272,7 +276,7 @@ impl FilterRecord {
                 .map(|pattern| GlobPattern::parse(pattern))
                 .collect::<std::result::Result<Vec<_>, _>>()
         };
-        Ok(Filter {
+        let filter = Filter {
             statuses: self
                 .statuses
                 .map(|kinds| {
@@ -294,7 +298,9 @@ impl FilterRecord {
             hide_viewed: self.hide_viewed,
             with_discussions_only: self.with_discussions_only,
             with_unresolved_only: self.with_unresolved_only,
-        })
+        };
+        filter.validate().map_err(bad_filter)?;
+        Ok(filter)
     }
 }
 
@@ -391,6 +397,27 @@ mod tests {
             anchor_from_json(
                 r#"{"snapshotId":"s","side":"head","path":"../x","startLine":1,"lineCount":1,"blob":null}"#
             ),
+            Err(AppError::InvalidData(_))
+        ));
+    }
+
+    #[test]
+    fn a_stored_value_the_rules_refuse_is_a_data_error_too() {
+        // Two sides spelled the same: no comparison made it, so none is read.
+        assert!(matches!(
+            comparison_from_json(r#"{"mode":"branch","head":"main","base":"main"}"#),
+            Err(AppError::InvalidData(_))
+        ));
+        // Two lines anchored, one quoted.
+        assert!(matches!(
+            anchor_from_json(
+                r#"{"snapshotId":"s","side":"head","path":"a.rs","startLine":3,"lineCount":2,"blob":null,"text":["x"]}"#
+            ),
+            Err(AppError::InvalidData(_))
+        ));
+        // A list of patterns that only take files back out.
+        assert!(matches!(
+            filter_from_json(r#"{"include":["!src/**"]}"#),
             Err(AppError::InvalidData(_))
         ));
     }

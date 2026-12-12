@@ -235,12 +235,14 @@ export function FileColumn({
   diffRef,
 }: FileColumnProps) {
   const navigate = useNavigate();
-  // "Load anyway" reads past the usual limit, once; "Show whole file" opens the folded runs.
-  const [choices, setChoices] = useState(remembered ?? NO_CHOICES);
+  // "Load anyway" reads past the usual limit, once; "Show whole file" opens the folded runs. They are about
+  // one round's text: a column that outlives a refresh starts the new round with what the strip kept for it.
+  const [held, setHeld] = useState({ snapshotId, choices: remembered ?? NO_CHOICES });
+  const choices = held.snapshotId === snapshotId ? held.choices : (remembered ?? NO_CHOICES);
   const { extended, wholeFile } = choices;
   const choose = (choice: Partial<ColumnChoices>) => {
     const next = { ...choices, ...choice };
-    setChoices(next);
+    setHeld({ snapshotId, choices: next });
     onChoices?.(next);
   };
   const drag = useRef<{ x: number; width: number; moved: boolean } | null>(null);
@@ -258,7 +260,16 @@ export function FileColumn({
 
   if (collapsed) {
     return (
-      <div role="group" aria-label={label} className="review-column review-column--collapsed" style={{ width }} onPointerDownCapture={onFocus}>
+      <div
+        role="group"
+        aria-label={label}
+        data-path={file.path}
+        data-focused={focused || undefined}
+        className="review-column review-column--collapsed"
+        style={{ width }}
+        onPointerDownCapture={onFocus}
+        onFocusCapture={onFocus}
+      >
         <button
           type="button"
           className="review-column__tab"

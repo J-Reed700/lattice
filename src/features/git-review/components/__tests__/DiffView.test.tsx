@@ -358,6 +358,14 @@ describe('DiffView’s memory', () => {
     expect(view.scrollDOM.scrollTop).toBe(120);
   });
 
+  it('keeps the place it was put back at when it goes before the scroll that puts it back is seen', () => {
+    const onMemory = vi.fn();
+    const memory = { key: 'k', scrollTop: 120, expanded: [] };
+    const { unmount } = mount({ base: LONG_BASE, head: LONG_HEAD, memory, onMemory });
+    unmount();
+    expect(onMemory).toHaveBeenCalledWith({ key: 'k', scrollTop: 120, expanded: [[]] });
+  });
+
   it('forgets them for another diff', () => {
     mount({ base: LONG_BASE, head: LONG_HEAD, memory: { key: 'other', scrollTop: 120, expanded: [[docOf(LONG_HEAD).line(5).from]] } });
     expect(document.querySelector('.cm-collapsedLines')).not.toBeNull();

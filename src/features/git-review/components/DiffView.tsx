@@ -202,6 +202,8 @@ interface Built {
   expanded: Array<Set<number>>;
   /** The last place the primary editor was scrolled to, kept because its element may be gone by teardown. */
   scrollTop: () => number;
+  /** Scrolls the primary editor, and counts it as the last place at once: its scroll event comes a frame later. */
+  scrollTo: (px: number) => void;
   destroy: () => void;
 }
 
@@ -264,12 +266,30 @@ function build(input: BuildInput): Built {
 
   const finish = (editors: Built['editors'], primary: EditorView, unified: boolean, stop: () => void): Built => {
     let top = 0;
-    const track = () => {
-      top = primary.scrollDOM.scrollTop;
-    };
-    primary.scrollDOM.addEventListener('scroll', track, { passive: true });
+    const tracking = new AbortController();
+    primary.scrollDOM.addEventListener(
+      'scroll',
+      () => {
+        top = primary.scrollDOM.scrollTop;
+      },
+      { passive: true, signal: tracking.signal },
+    );
     for (const { view } of editors) fillLanguageSlot(view, codeLanguage, input.wanted);
-    return { editors, primary, unified, expanded, scrollTop: () => top, destroy: stop };
+    return {
+      editors,
+      primary,
+      unified,
+      expanded,
+      scrollTop: () => top,
+      scrollTo: (px) => {
+        top = px;
+        primary.scrollDOM.scrollTop = px;
+      },
+      destroy: () => {
+        tracking.abort();
+        stop();
+      },
+    };
   };
 
   if (base !== null && head !== null && mode === 'split') {
@@ -422,7 +442,7 @@ export function DiffView({
         const opened = kept.expanded[index] ?? [];
         if (opened.length > 0) view.dispatch({ effects: opened.map((position) => uncollapseUnchanged.of(position)) });
       });
-      built.primary.scrollDOM.scrollTop = kept.scrollTop;
+      built.scrollTo(kept.scrollTop);
     }
     paintSelection(built, path, latest.current.selection);
 

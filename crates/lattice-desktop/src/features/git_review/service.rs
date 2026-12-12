@@ -14,9 +14,7 @@
 
 use super::diff_cache::DiffCache;
 use super::errors::review_not_found;
-use super::repository::{
-    self, RepositorySettings, ReviewRecord, ReviewState, ReviewSummary, SnapshotRecord,
-};
+use super::repository::{self, RepositorySettings, ReviewRecord, ReviewSummary, SnapshotRecord};
 use super::session::ReviewSession;
 use lattice_core::application::contracts::git_review::{
     CommitSummaryDto, GitRepositoryDto, GitReviewDto, GitReviewSummaryDto, HeadStateDto,
@@ -26,7 +24,9 @@ use lattice_core::application::ports::git_repository::{
     CommitRange, GitOpenerPort, RefFilter, RefKind,
 };
 use lattice_core::application::ports::text_diff::TextDiffPort;
-use lattice_core::domain::git_review::{CommitId, DomainResult, RepoPath, RevSpec, ReviewId};
+use lattice_core::domain::git_review::{
+    CommitId, DomainResult, RepoPath, RevSpec, ReviewId, ReviewState,
+};
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::{AppError, Result};
 use lru::LruCache;
@@ -155,6 +155,30 @@ impl GitReviewService {
         self.session(root).await
     }
 
+    /// The root a repository's reviews and presets are kept under: that of the
+    /// repository containing `path`, as the opener names it. A folder inside
+    /// the repository, or one reached by another spelling of the same place
+    /// (`/tmp` for `/private/tmp`), then finds what was saved under the root.
+    /// A folder that can't be opened (gone, or no longer a repository) stays as
+    /// given, so what was saved under it can still be listed.
+    pub(super) async fn root_of(&self, path: &str) -> String {
+        match self.session(path).await {
+            Ok(session) => root_key(session.root()),
+            Err(error) => {
+                tracing::debug!(%error, "A folder can't be opened, so it is used as it was given");
+                path.trim().to_owned()
+            }
+        }
+    }
+
+    /// [`Self::root_of`] for a root that may be left out.
+    pub(super) async fn optional_root_of(&self, path: Option<&str>) -> Option<String> {
+        match path {
+            Some(path) => Some(self.root_of(path).await),
+            None => None,
+        }
+    }
+
     /// What the repository's settings say, or nothing set.
     pub(super) async fn settings(&self, root: &str) -> Result<RepositorySettings> {
         Ok(repository::read_settings(&self.database, root)
@@ -249,7 +273,8 @@ impl GitReviewService {
     /// Reviews, most recently touched first; those of one repository when
     /// `root` is given.
     pub async fn list(&self, root: Option<&str>) -> Result<Vec<GitReviewSummaryDto>> {
-        Ok(repository::list_reviews(&self.database, root)
+        let root = self.optional_root_of(root).await;
+        Ok(repository::list_reviews(&self.database, root.as_deref())
             .await?
             .iter()
             .map(summary_dto)
@@ -290,6 +315,13 @@ impl GitReviewService {
     /// Deletes a review with its rounds, discussions and marks. Its
     /// conversations are deleted too when asked; otherwise they stay as
     /// ordinary threads of the folder.
+    ///
+    /// Not one unit of work, and it can't be: deleting a conversation cancels
+    /// its turn, deletes its attachments and releases its pictures' files, and
+    /// opens write units of its own, which the review's would block. So the
+    /// conversations go first, one by one, and the review last: a failure
+    /// partway leaves the review with the conversations that remain, and
+    /// deleting again finishes the job.
     pub async fn delete(
         &self,
         threads: &dyn ReviewThreads,

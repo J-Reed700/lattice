@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 
-import { useQueryClient } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
+import { isMacOS } from '@/config/shortcuts';
 import type * as Wire from '@/lib/bindings';
 
 import './columns.css';
 import { FileColumn, type ColumnChoices } from './FileColumn';
-import { prefetchFileDiff, useSetViewed } from '../api/queries';
+import { usePrefetchFileDiff, useSetViewed } from '../api/queries';
 import { useColumnNavigation } from '../hooks/useColumnNavigation';
+import { readsItsOwnKeys } from '../hooks/useReviewKeys';
 import {
   columnWidth,
   defaultColumnPx,
@@ -42,10 +43,6 @@ export interface ColumnStripProps {
 /** How many of the columns after the current one are fetched before they are moved to. */
 const PREFETCH_AHEAD = 2;
 
-/** A key press that belongs to something else: a field being typed in, or a dialog. */
-const ownedElsewhere = (target: EventTarget | null): boolean =>
-  target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') !== null;
-
 /**
  * The column strip (design §12.2): one column per changed file, side by side,
  * scrolling sideways and snapping to a column's start. Only the columns near
@@ -57,7 +54,7 @@ const ownedElsewhere = (target: EventTarget | null): boolean =>
 export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
   const reviewId = review.id;
   const snapshotId = review.snapshot.id;
-  const queryClient = useQueryClient();
+  const prefetch = usePrefetchFileDiff();
   const setViewed = useSetViewed();
 
   const mode = useReviewViewStore((state) => state.diffMode);
@@ -156,16 +153,25 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
   useEffect(() => {
     for (const file of columns.slice(currentIndex + 1, currentIndex + 1 + PREFETCH_AHEAD)) {
       if (!folded.has(file.path) && file.status !== 'submodule') {
-        void prefetchFileDiff(queryClient, { reviewId, snapshotId, path: file.path, options });
+        void prefetch({ reviewId, snapshotId, path: file.path, options });
       }
     }
-  }, [columns, currentIndex, folded, options, queryClient, reviewId, snapshotId]);
+  }, [columns, currentIndex, folded, options, prefetch, reviewId, snapshotId]);
 
-  // Find opens in the current column from anywhere on the page, unless something else is being typed in.
+  // What was kept for a round that has been replaced can never be shown again.
+  useEffect(() => {
+    const current = `${snapshotId}|`;
+    for (const key of choices.current.keys()) if (!key.startsWith(current)) choices.current.delete(key);
+    memories.current.clear();
+  }, [snapshotId]);
+
+  // Find opens in the current column from anywhere on the page, unless something else reads keys itself.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.shiftKey) return;
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'f' || ownedElsewhere(event.target)) return;
+      // The command key alone, as the keymap reads it: ⌘⌃F is the system's.
+      const command = isMacOS() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (!command || event.key.toLowerCase() !== 'f' || readsItsOwnKeys(event.target)) return;
       const path = useReviewViewStore.getState().focusedPath;
       const diff = path === null ? undefined : diffs.current.get(path);
       if (!diff) return;

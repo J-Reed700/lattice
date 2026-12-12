@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { isMacOS } from '@/config/shortcuts';
 import type * as Wire from '@/lib/bindings';
 
 import { fileFixture, reviewFixture } from '../../__tests__/fixtures';
@@ -51,7 +52,7 @@ vi.mock('../../api/queries', () => ({
     mocks.reads.push({ path: args.path, enabled: args.enabled, extended: args.extended });
     return { data: mocks.diff, isPending: false, isError: false, error: null, refetch: vi.fn() };
   },
-  prefetchFileDiff: mocks.prefetch,
+  usePrefetchFileDiff: () => mocks.prefetch,
   useSetViewed: () => ({ mutate: mocks.setViewed }),
 }));
 
@@ -68,6 +69,8 @@ vi.mock('@tanstack/react-virtual', () => ({
 }));
 
 const initial = useReviewViewStore.getInitialState();
+/** The command key as the keymap reads it on this platform. */
+const mod = isMacOS() ? { metaKey: true } : { ctrlKey: true };
 const focused = () => useReviewViewStore.getState().focusedPath;
 const widthOf = (path: string, label = 'modified') =>
   screen.getByRole('group', { name: `${path}, ${label}` }).style.width;
@@ -406,7 +409,7 @@ describe('prefetch', () => {
     const files = ['a.rs', 'b.rs', 'c.rs', 'd.rs'].map((path) => fileFixture(path));
     show(files);
     const options = useReviewViewStore.getState().diffOptions;
-    expect((mocks.prefetch.mock.calls as unknown[][]).map((call) => call[1])).toEqual([
+    expect((mocks.prefetch.mock.calls as unknown[][]).map((call) => call[0])).toEqual([
       { reviewId: 'r1', snapshotId: 's1', path: 'b.rs', options },
       { reviewId: 'r1', snapshotId: 's1', path: 'c.rs', options },
     ]);
@@ -415,7 +418,7 @@ describe('prefetch', () => {
   it('goes on from the current column, and leaves the columns a long jump passes to be fetched where it lands', () => {
     const files = Array.from({ length: 20 }, (_value, index) => fileFixture(`f${String(index).padStart(2, '0')}.rs`));
     const { handle } = show(files);
-    const asked = () => (mocks.prefetch.mock.calls as unknown[][]).map((call) => (call[1] as { path: string }).path);
+    const asked = () => (mocks.prefetch.mock.calls as unknown[][]).map((call) => (call[0] as { path: string }).path);
     expect(asked()).toEqual(['f01.rs', 'f02.rs']);
     handle('nextColumn');
     expect(asked().slice(2)).toEqual(['f02.rs', 'f03.rs']);
@@ -559,15 +562,27 @@ describe('find', () => {
   it('opens in the current column from anywhere on the page', () => {
     const { handle } = show(THREE());
     handle('nextColumn');
-    fireEvent.keyDown(document.body, { key: 'f', metaKey: true });
+    fireEvent.keyDown(document.body, { key: 'f', ...mod });
     expect(mocks.handleFor('src/b.rs').openSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens from a Viewed checkbox, which takes no typing', () => {
+    show(THREE());
+    fireEvent.keyDown(screen.getByRole('checkbox', { name: 'Viewed: src/a.rs' }), { key: 'f', ...mod });
+    expect(mocks.handleFor('src/a.rs').openSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the command key with another modifier to the system', () => {
+    show(THREE());
+    fireEvent.keyDown(document.body, { key: 'f', metaKey: true, ctrlKey: true });
+    expect(mocks.handleFor('src/a.rs').openSearch).not.toHaveBeenCalled();
   });
 
   it('leaves the keys of a field being typed in alone', () => {
     show(THREE());
     const input = document.createElement('input');
     document.body.append(input);
-    fireEvent.keyDown(input, { key: 'f', ctrlKey: true });
+    fireEvent.keyDown(input, { key: 'f', ...mod });
     input.remove();
     expect(mocks.handleFor('src/a.rs').openSearch).not.toHaveBeenCalled();
   });

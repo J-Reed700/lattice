@@ -278,6 +278,10 @@ impl GitRepositoryPort for GixRepository {
         attributes::of(self, path)
     }
 
+    fn attributes_for(&self, paths: &[RepoPath]) -> Vec<Result<PathAttributes>> {
+        attributes::of_all(self, paths)
+    }
+
     fn blame(&self, at: &CommitId, path: &RepoPath, lines: LineSpan) -> Result<Vec<BlameSpan>> {
         blame::blame(self, at, path, lines)
     }

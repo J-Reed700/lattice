@@ -2,9 +2,10 @@
 //! read and diff its file again (design §6.8: 64 MiB, least recently used
 //! out first).
 //!
-//! Keyed by the two blobs and the options, so it holds only what can never go
-//! stale: a blob's text does not change. A side read from the index or the
-//! files on disk has no blob git keeps, and is never cached.
+//! Keyed by the two blobs, the options and what the path's attributes say of
+//! the file (binary, LFS), so it holds only what can never go stale: a blob's
+//! text does not change. A side read from the index or the files on disk has
+//! no blob git keeps, and is never cached.
 
 use lattice_core::application::ports::git_repository::FileText;
 use lattice_core::domain::git_review::{BlobId, DiffOptions, TextDiff};
@@ -53,6 +54,10 @@ pub struct DiffKey {
     /// The file is not text by its path's attributes: the same blobs under
     /// another path may be.
     pub binary: bool,
+    /// The file's path is tracked by Git LFS, which the entry reports: the
+    /// same blobs under another path (or in another repository, the cache
+    /// being shared) may not be.
+    pub lfs: bool,
 }
 
 struct State {
@@ -128,6 +133,7 @@ mod tests {
             options: DiffOptions::default(),
             extended: false,
             binary: false,
+            lfs: false,
         }
     }
 
@@ -210,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn the_extended_read_is_a_different_entry() {
+    fn the_extended_read_and_an_lfs_path_are_different_entries() {
         let cache = DiffCache::new(10_000);
         cache.insert(key('a'), diff_of(10));
         let extended = DiffKey {
@@ -218,5 +224,10 @@ mod tests {
             ..key('a')
         };
         assert!(cache.get(&extended).is_none());
+        let tracked = DiffKey {
+            lfs: true,
+            ..key('a')
+        };
+        assert!(cache.get(&tracked).is_none());
     }
 }

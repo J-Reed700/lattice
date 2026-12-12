@@ -10,7 +10,7 @@ use super::errors::{needs_code_host, review_not_found};
 use super::fingerprint::SnapshotFingerprint;
 use super::globs::GlobSet;
 use super::reanchor::{reanchor_discussions, Reanchoring};
-use super::repository::{self, ReviewRecord, ReviewState, SnapshotAppend, SnapshotRecord};
+use super::repository::{self, ReviewRecord, SnapshotAppend, SnapshotRecord};
 use super::service::{blocking, fresh_id, validated_title, GitReviewService};
 use super::session::{Captured, ReviewSession};
 use lattice_core::application::contracts::git_review::{
@@ -18,7 +18,7 @@ use lattice_core::application::contracts::git_review::{
 };
 use lattice_core::domain::git_review::comparison::default_title;
 use lattice_core::domain::git_review::{
-    ComparisonSpec, DiscussionId, FileChange, ReviewId, SnapshotId,
+    ComparisonSpec, DiscussionId, FileChange, ReviewId, ReviewState, SnapshotId,
 };
 use lattice_core::shared::Result;
 use std::sync::Arc;

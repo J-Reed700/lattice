@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,17 +13,28 @@ import '@/tests/interactionDom';
 
 import { failed, ok, presetFixture, ROOT } from '../../__tests__/fixtures';
 import { EMPTY_FILTER, type Filter } from '../../model/filter';
-import { PresetMenu } from '../PresetMenu';
+import { PresetMenu, PresetMenuDialogs, type PresetDialog } from '../PresetMenu';
 
 const QUIET = presetFixture({ id: 'p1', name: 'Quiet', root: null, filter: { ...EMPTY_FILTER, hideGenerated: true } });
 const MINE = presetFixture({ id: 'p2', name: 'Only here', root: ROOT, filter: { ...EMPTY_FILTER, hideViewed: true }, position: 1 });
+
+/** The menu with its dialogs, kept where the toolbar keeps them. */
+function Harness({ filter, onApply }: { filter: Filter; onApply: (preset: Wire.PresetDto) => void }) {
+  const [dialog, setDialog] = useState<PresetDialog | null>(null);
+  return (
+    <>
+      <PresetMenu root={ROOT} filter={filter} onApply={onApply} onOpen={setDialog} />
+      <PresetMenuDialogs root={ROOT} repositoryName="lattice" filter={filter} dialog={dialog} onClose={() => setDialog(null)} />
+    </>
+  );
+}
 
 function renderMenu(options: { filter?: Filter; presets?: Wire.PresetDto[]; api?: Parameters<typeof renderWithApi>[1] } = {}) {
   const onApply = vi.fn();
   const gitReviewPresets = vi.fn().mockResolvedValue(ok(options.presets ?? [QUIET, MINE]));
   renderWithApi(
     <TooltipProvider delayDuration={0}>
-      <PresetMenu root={ROOT} repositoryName="lattice" filter={options.filter ?? EMPTY_FILTER} onApply={onApply} />
+      <Harness filter={options.filter ?? EMPTY_FILTER} onApply={onApply} />
     </TooltipProvider>,
     { gitReviewPresets, ...options.api },
   );
