@@ -431,9 +431,12 @@ fn validate_says_what_a_discussion_must_hold() {
     broken_anchor.anchor.text.pop();
     assert!(broken_anchor.validate().is_err());
 
-    // A local discussion that has been published has its thread's id.
+    // A local discussion that has been published has its thread's id, and the
+    // host's replies in it.
     let mut published = discussion();
     published.forge_thread_id = Some("PRT_2".to_owned());
+    assert_eq!(published.validate(), Ok(()));
+    published.comments.push(from_forge("f1", "1", 2));
     assert_eq!(published.validate(), Ok(()));
 }
 

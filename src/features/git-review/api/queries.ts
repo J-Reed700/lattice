@@ -12,13 +12,11 @@ import {
 } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { VaultAPI, type ApiClient } from '@/lib/api';
+import type { ApiClient } from '@/lib/api';
 import type * as Wire from '@/lib/bindings';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { toast } from '@/stores/toastStore';
 import { unwrapApiResult, type ApiError } from '@/types/api/result';
-
-import { DEFAULT_DIFF_OPTIONS } from '../model/diffOptions';
 
 const ALL = ['git-review'] as const;
 
@@ -79,7 +77,7 @@ const LOCAL_READ = { retry: false } as const;
  * every refusal is recorded in the diagnostics, so asking again is noise.
  * (Choosing a folder asks again; that is a request, not a visit.)
  */
-export const repositoryQueryOptions = (path: string, api: ApiClient = VaultAPI) =>
+export const repositoryQueryOptions = (path: string, api: ApiClient) =>
   queryOptions<Wire.GitRepositoryDto, Failure>({
     queryKey: gitReviewKeys.repository(path),
     queryFn: async () => unwrapApiResult(await api.gitReviewOpenRepository(path)),
@@ -185,7 +183,7 @@ export interface FileDiffArgs {
 
 export const fileDiffQueryOptions = (
   { reviewId, snapshotId, path, options, extended = false }: FileDiffArgs,
-  api: ApiClient = VaultAPI,
+  api: ApiClient,
 ) =>
   queryOptions<Wire.FileDiffDto, Failure>({
     queryKey: gitReviewKeys.diff(reviewId, snapshotId, path, options, extended),
@@ -205,7 +203,7 @@ export function useFileDiff({ enabled = true, ...args }: FileDiffArgs & { enable
 export function prefetchFileDiff(
   queryClient: QueryClient,
   args: Omit<FileDiffArgs, 'extended'>,
-  api: ApiClient = VaultAPI,
+  api: ApiClient,
 ): Promise<void> {
   return queryClient.prefetchQuery(fileDiffQueryOptions(args, api));
 }
@@ -427,17 +425,13 @@ export function useSetViewed() {
 /** How long diffs go quiet before the totals they taught the backend are read. */
 const STATS_REFRESH_MS = 1000;
 
-/** Whether `key` is a diff of this round read with the options the backend measures lines with. */
-function isMeasuringDiff(key: QueryKey, reviewId: string, snapshotId: string): boolean {
-  const [, kind, keyReview, keySnapshot, , options] = key;
-  const { whitespace, eol } = (options ?? {}) as Partial<Wire.DiffOptionsDto>;
-  return (
-    kind === 'diff' &&
-    keyReview === reviewId &&
-    keySnapshot === snapshotId &&
-    whitespace === DEFAULT_DIFF_OPTIONS.whitespace &&
-    eol === DEFAULT_DIFF_OPTIONS.eol
-  );
+/**
+ * Whether `key` is a diff of this round, under whatever options: the backend
+ * counts a file for the round from any look at it, so each one can teach.
+ */
+function isDiffOfRound(key: QueryKey, reviewId: string, snapshotId: string): boolean {
+  const [, kind, keyReview, keySnapshot] = key;
+  return kind === 'diff' && keyReview === reviewId && keySnapshot === snapshotId;
 }
 
 /**
@@ -454,7 +448,7 @@ export function useStatsRefresh(reviewId: string, snapshotId: string | null, sta
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = client.getQueryCache().subscribe((event) => {
       if (event.type !== 'updated' || event.action.type !== 'success') return;
-      if (!isMeasuringDiff(event.query.queryKey, reviewId, snapshotId)) return;
+      if (!isDiffOfRound(event.query.queryKey, reviewId, snapshotId)) return;
       clearTimeout(timer);
       timer = setTimeout(() => {
         void invalidate(client, [gitReviewKeys.review(reviewId), gitReviewKeys.filesOfSnapshot(reviewId, snapshotId)]);

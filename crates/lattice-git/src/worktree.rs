@@ -408,13 +408,15 @@ impl Files {
     /// Whether the git folder of the repository in `folder` is inside this
     /// one, read from its `.git` before anything is opened: a gitfile names
     /// the git folder, wherever that is, and opening it reads its
-    /// configuration.
+    /// configuration. A `.git` that is a link is judged by what it leads to:
+    /// one that leads to a file inside the folder is a gitfile like any
+    /// other, and opening it goes where that file says.
     fn git_folder_is_inside(&self, folder: &Path) -> bool {
         let dot_git = folder.join(".git");
         match std::fs::symlink_metadata(&dot_git) {
             // Nothing there: the folder is not a checkout, and gix will say so.
             Err(_) => true,
-            Ok(metadata) if metadata.is_file() => {
+            Ok(_) if std::fs::metadata(&dot_git).is_ok_and(|real| real.is_file()) => {
                 gitfile_target(&dot_git).is_some_and(|target| self.is_inside(&folder.join(target)))
             }
             Ok(_) => self.is_inside(&dot_git),
