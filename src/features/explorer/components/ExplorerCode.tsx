@@ -1,0 +1,177 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+
+import {
+  anchorProblem,
+  AskTangentPopover,
+  CodeTangentCard,
+  endLine,
+  linesOf,
+  locateAnchor,
+  useCodeTangents,
+  type CodeAnchor,
+} from '@/features/code-tangents';
+import { useExplorerStore, type ExplorerLineRange } from '@/features/explorer/stores/explorerStore';
+import type { GutterMark } from '@/lib/code/gutterMarks';
+import type { InlineBlock } from '@/lib/code/inlineBlocks';
+import { describeLineRange } from '@/utils/codeRange';
+
+import { CodeViewer } from './CodeViewer';
+import { SelectionActions } from './SelectionActions';
+import { baseName } from '../model/describeLines';
+
+/** Whether a key press belongs to something else: a field being typed in, or a dialog. */
+const ownedElsewhere = (target: EventTarget | null) =>
+  target instanceof Element && Boolean(target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'));
+
+/** The lines picked, as a range of the file's code to ask about. */
+function anchorOf(root: string, path: string, lines: readonly string[], picked: ExplorerLineRange): CodeAnchor {
+  const last = Math.min(picked.endLine, lines.length);
+  return {
+    root,
+    path,
+    startLine: picked.startLine,
+    lineCount: Math.max(1, last - picked.startLine + 1),
+    revision: null,
+    excerpt: lines.slice(picked.startLine - 1, last).join('\n'),
+    surface: 'explorer',
+    reviewId: null,
+  };
+}
+
+export interface ExplorerCodeProps {
+  root: string;
+  path: string;
+  text: string;
+  language: string | null;
+  /** Puts the cursor in the folder's chat. Absent where there is none. */
+  onAskInChat?: () => void;
+}
+
+/**
+ * The open file as code: the viewer, with what Explorer does on top of it. The
+ * lines picked in the gutter can be asked about in a tangent, which then sits
+ * under them as a card and leaves a mark in the gutter; the file's other
+ * tangents are marked too, and a mark opens or puts away its card. One file at
+ * a time: opening another starts it afresh.
+ */
+export function ExplorerCode({ root, path, text, language, onAskInChat }: ExplorerCodeProps) {
+  const selection = useExplorerStore((state) => state.selection);
+  const highlight = useExplorerStore((state) => state.highlight);
+  const setSelection = useExplorerStore((state) => state.setSelection);
+  const { tangents } = useCodeTangents(root, path);
+  const lines = useMemo(() => linesOf(text), [text]);
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  /** The card just made, which takes the cursor. */
+  const [fresh, setFresh] = useState<string | null>(null);
+  const [asking, setAsking] = useState<CodeAnchor | null>(null);
+
+  // Where each tangent's lines are now: the file may have moved under them, or lost them.
+  const placed = useMemo(
+    () => tangents.map((tangent) => ({ tangent, at: locateAnchor(lines, tangent.anchor) })),
+    [lines, tangents],
+  );
+
+  const marks = useMemo<GutterMark[]>(
+    () => placed.map(({ tangent, at }) => ({
+      id: tangent.id,
+      line: at?.startLine ?? tangent.anchor.startLine,
+      label: at ? `Tangent: ${tangent.title}` : `Tangent: ${tangent.title}. The code has changed since it was asked.`,
+      muted: at === null,
+      pressed: open.has(tangent.id),
+    })),
+    [open, placed],
+  );
+  const blocks = useMemo<InlineBlock[]>(
+    () => placed.filter(({ tangent }) => open.has(tangent.id)).map(({ tangent, at }) => ({
+      id: tangent.id,
+      afterLine: (at?.startLine ?? tangent.anchor.startLine) + tangent.anchor.lineCount - 1,
+    })),
+    [open, placed],
+  );
+
+  const toggle = useCallback((id: string) => {
+    setFresh(null);
+    setOpen((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }, []);
+  const close = useCallback((id: string) => {
+    setOpen((current) => {
+      if (!current.has(id)) return current;
+      const next = new Set(current);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+
+  const picked = useMemo(() => (selection ? anchorOf(root, path, lines, selection) : null), [lines, path, root, selection]);
+  const problem = picked ? anchorProblem(picked) : null;
+  // The question box belongs to the lines it was opened on: pick others and it goes.
+  const questionFor =
+    asking && asking.startLine === selection?.startLine && endLine(asking) === selection.endLine ? asking : null;
+
+  /** Opens the question box on the lines picked; false when there are none to ask about. */
+  const startAsking = useCallback((): boolean => {
+    if (!picked || anchorProblem(picked) !== null) return false;
+    setAsking(picked);
+    return true;
+  }, [picked]);
+
+  // T asks a tangent about the lines picked, from anywhere in the file view or with nothing focused.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== 't' || ownedElsewhere(event.target)) return;
+      const target = event.target;
+      const inFile = target === document.body || (target instanceof Element && target.closest('main[aria-label="File"]') !== null);
+      if (!inFile) return;
+      if (startAsking()) event.preventDefault();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [startAsking]);
+
+  const actions = picked && selection && (
+    questionFor ? (
+      <AskTangentPopover
+        anchor={questionFor}
+        onCancel={() => setAsking(null)}
+        onAsked={(tangent) => {
+          setAsking(null);
+          setSelection(null);
+          setFresh(tangent.id);
+          setOpen((current) => new Set(current).add(tangent.id));
+        }}
+      />
+    ) : (
+      <SelectionActions
+        label={`${describeLineRange(picked.startLine, picked.lineCount)} of ${baseName(path)}`}
+        problem={problem}
+        onAskTangent={startAsking}
+        onAskInChat={onAskInChat}
+      />
+    )
+  );
+
+  return (
+    <CodeViewer
+      path={path}
+      text={text}
+      language={language}
+      selection={selection}
+      highlight={highlight?.path === path ? highlight.range : null}
+      highlightNonce={highlight?.path === path ? highlight.nonce : null}
+      onSelectLines={setSelection}
+      selectionActions={actions}
+      marks={marks}
+      onPressMark={toggle}
+      inlines={blocks}
+      renderInline={(id) => {
+        const found = tangents.find((tangent) => tangent.id === id);
+        return found ? <CodeTangentCard tangent={found} autoFocus={id === fresh} onClose={() => close(id)} /> : null;
+      }}
+    />
+  );
+}

@@ -24,6 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Paused folder indexes finish in the background once the open folder's index is done: the most recently opened first, one at a time, without a watcher; opening a folder pauses that until its own run is done
   - **Your folders** on the start screen: every opened folder with its index status, size, threads and last-opened time; pin, rename, delete index, and remove (optionally with the folder's threads). No index is deleted unless you ask
   - Migration `20261002100000_conversation_explorer_root.sql` binds a conversation to its folder through `conversations.explorer_root`; `20261002110000_explorer_folders.sql` keeps the folder list
+- **Tangents on code**: pick lines in Explorer (or Review) and ask a side conversation about just those lines
+  - **Ask a tangent** (or **T**) opens a question box under the lines; the answer is a card under them with the lines quoted, a follow-up box and **Open in panel**. A branch mark in the gutter opens and closes each tangent's card, and goes grey when the file no longer has the quoted lines
+  - It is the same tangent as a tangent of a reply: it lists in the chat's Tangents panel, becomes a conversation with **Make conversation** and leaves with its thread. Its transcript opens with the lines as quoted, so it stays true when the file changes or when a review's commit is not what is on disk
+  - **Explorer | Reviewer** switch in both headers, carrying the folder, the open file and the line (`/review?root=&path=&line=`, `/explorer?root=&path=&line=`)
+  - Migration `20261212000000_code_tangents.sql`; commands `create_code_tangent`, `list_code_tangents` and `list_code_tangent_summaries` (the counts a list of files shows, in one read)
+- **Handling a change in Review**: swipe through the files, zoom, and act on the lines you are reading
+  - Three zoom levels with one gesture: the **map** (every file as a tile with a thumbnail of where it changed), the **strip**, and **focus** (one file across the whole width, its unchanged lines open). Pinch, ⌘= and ⌘-, or the buttons in the line under the columns; **z** toggles the map; a file grows out of its tile instead of jumping. Code size is separate (⌥⌘= and ⌥⌘-) and remembered
+  - Two-finger swipes snap to a file; the file list is a filmstrip with thumbnails, tangent and discussion counts and a check for viewed files, and drag scrubs through it
+  - Pick lines (their numbers, or select text): a bar floats against them with **Comment** (c), **Suggest** (⇧C), **Ask** (t) for a tangent, **Copy link** (y) and **Explore** (e). Tangents sit under their lines with a ring in the gutter; hovering a marker previews it
+  - A progress line under the columns: files viewed, comments waiting, and **Submit review** (moved there from the toolbar) or **Send comments to chat**; the submit dialog says what it will send
+  - `/review?root=&path=&line=` opens the repository's uncommitted changes with that file and line in focus
 - **Learning Studio** (`/studio`, ⌘7): programs built from your sources with curriculum, practice, sandboxed labs, assessment evidence, a canvas, portability packs and Recall
   - Lab edits save durably with revision conflicts and recovery, in a multi-language code editor
   - Studio navigation grouped into five tabs

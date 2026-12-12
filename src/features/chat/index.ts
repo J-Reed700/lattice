@@ -22,3 +22,12 @@ export {
   sourceProvenance,
 } from '@/features/chat/model/sourceProvenance';
 export type { SourceProvenance } from '@/features/chat/model/sourceProvenance';
+
+// What a tangent on code reuses (src/features/code-tangents): the tangent's own conversation, the dock and panel
+// it opens in, the chat inside it, and the list a parent thread is found in.
+export type { ChatPanelProps } from '@/features/chat/components/ChatPanel';
+export { TangentConversation } from '@/features/chat/components/tangents/TangentConversation';
+export { TangentDock, TangentExpandButton } from '@/features/chat/components/tangents/TangentDock';
+export { TangentPanel } from '@/features/chat/components/tangents/TangentPanel';
+export { fetchConversationList } from '@/features/chat/api/conversationQueryData';
+export { conversationUiStore } from '@/features/chat/stores/conversationUiStore';

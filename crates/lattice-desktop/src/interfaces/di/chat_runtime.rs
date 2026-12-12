@@ -131,11 +131,16 @@ impl ChatStorage for Container {
         focus: &TurnFocus,
         names: Arc<TurnNames>,
     ) -> Result<Option<TurnSource>> {
+        // A tangent on code is about the lines it was asked on, whatever file
+        // Explorer has open now, so its own focus replaces the screen's.
+        let anchored = ConversationRepository::new(self.database().clone())
+            .code_tangent_focus(conversation_id)
+            .await?;
         let folder = FolderTurn::resolve(
             self.database(),
             self.folder_index().map(Arc::as_ref),
             conversation_id,
-            focus.explorer.as_ref(),
+            anchored.as_ref().or(focus.explorer.as_ref()),
             Arc::clone(&names),
         )
         .await?;

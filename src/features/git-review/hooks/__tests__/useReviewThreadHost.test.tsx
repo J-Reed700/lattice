@@ -91,10 +91,11 @@ describe('being the review Chat reads', () => {
 });
 
 describe('a reference to a column on screen', () => {
-  it('scrolls to the column and marks the lines on the side named', () => {
+  it('brings the lines into view, column and all, and marks them on the side named', () => {
     const { strip: columns, onReference } = setup();
     revealInReview({ at: 'inSnapshot', snapshotId: 's2', side: 'head', path: 'src/a.rs' }, { first: 11, last: 12 });
-    expect(columns.scrollToPath).toHaveBeenCalledWith('src/a.rs');
+    // Showing lines moves to their column itself: a glide asked first would be cut short by it.
+    expect(columns.scrollToPath).not.toHaveBeenCalled();
     expect(columns.revealLines).toHaveBeenCalledWith('src/a.rs', 'head', 11, 2);
     expect(view()).toMatchObject({
       focusedPath: 'src/a.rs',
@@ -164,7 +165,7 @@ describe('a folder reference in the review\'s chat', () => {
   it('opens the head side of its column when the head is the working tree', () => {
     const { strip: columns } = setup({ headKind: 'worktree' });
     revealOnDiskInReview('src/b.rs', { first: 2, last: 5 });
-    expect(columns.scrollToPath).toHaveBeenCalledWith('src/b.rs');
+    expect(columns.scrollToPath).not.toHaveBeenCalled();
     expect(columns.revealLines).toHaveBeenCalledWith('src/b.rs', 'head', 2, 4);
   });
 

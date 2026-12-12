@@ -47,23 +47,27 @@ async function run<Variables>(result: { current: { mutateAsync: (variables: Vari
   });
 }
 
-/** Every write to the host changes these: its comments, the change request, its conversation, the review's totals and its files' counts. */
+/** Every write to the host changes these: its comments, the change request, its conversation, the files' counts and the totals of the review and of the review lists. */
 const PUBLISHED = [
   discussionKeys.of('r1'),
   forgeKeys.changeRequest('r1'),
   forgeKeys.timeline('r1'),
   gitReviewKeys.review('r1'),
   gitReviewKeys.filesOf('r1'),
+  gitReviewKeys.reviewLists,
 ];
 
+/** A change of publish mode is Lattice's own: the host is not asked, so the change request is left as it is. */
+const GATHERED = [discussionKeys.of('r1'), gitReviewKeys.filesOf('r1'), gitReviewKeys.review('r1'), gitReviewKeys.reviewLists];
+
 describe('gathering comments into the review', () => {
-  it('sends the comments and the mode, and makes the discussions and the review’s totals stale', async () => {
+  it('sends the comments and the mode, and makes the discussions and the counts stale', async () => {
     const gitReviewSetPublishMode = vi.fn().mockResolvedValue(ok(null));
     api = createTestApi({ gitReviewSetPublishMode });
     const { result } = renderHook(() => useSetPublishMode(), { wrapper });
     await run(result, { reviewId: 'r1', commentIds: ['c1', 'c2'], mode: 'pending' });
     expect(gitReviewSetPublishMode).toHaveBeenCalledWith(['c1', 'c2'], 'pending');
-    expect(invalidatedKeys()).toEqual([discussionKeys.of('r1'), gitReviewKeys.review('r1')]);
+    expect(invalidatedKeys()).toEqual(GATHERED);
   });
 
   it('reads them again when it fails too, since the backend may have changed some', async () => {
@@ -72,7 +76,7 @@ describe('gathering comments into the review', () => {
     await act(async () => {
       await expect(result.current.mutateAsync({ reviewId: 'r1', commentIds: ['c1'], mode: 'local' })).rejects.toThrow('gone');
     });
-    expect(invalidatedKeys()).toEqual([discussionKeys.of('r1'), gitReviewKeys.review('r1')]);
+    expect(invalidatedKeys()).toEqual(GATHERED);
   });
 
   it('gathers the newest comment of the reader’s that has not been, after it is written', async () => {

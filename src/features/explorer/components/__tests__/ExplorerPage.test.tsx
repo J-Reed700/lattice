@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
+vi.mock('@/features/code-tangents', () => ({ useCodeTangentSurface: vi.fn() }));
 vi.mock('@/features/explorer/api/queries', () => ({
   explorerFoldersQueryOptions: () => ({ queryKey: ['explorer', 'folders'], queryFn: mocks.foldersList }),
   resolveExplorerRoot: mocks.resolveExplorerRoot,
@@ -92,8 +93,8 @@ function renderPage(entry = '/explorer') {
   );
 }
 
-const link = (root: string, path?: string) =>
-  `/explorer?${new URLSearchParams(path ? { root, path } : { root }).toString()}`;
+const link = (root: string, path?: string, line?: string) =>
+  `/explorer?${new URLSearchParams({ root, ...(path ? { path } : {}), ...(path && line ? { line } : {}) }).toString()}`;
 const address = () => screen.getByRole('status', { name: 'address' }).textContent;
 
 beforeEach(() => {
@@ -152,7 +153,7 @@ describe('ExplorerPage without a folder', () => {
 });
 
 describe('ExplorerPage followed from a link', () => {
-  beforeEach(() => useExplorerStore.setState({ root: null, openPath: null, expanded: new Set(), back: [], forward: [] }));
+  beforeEach(() => useExplorerStore.setState({ root: null, openPath: null, expanded: new Set(), back: [], forward: [], highlight: null }));
 
   it('opens the linked folder with the linked file showing, and drops the link from the address', async () => {
     renderPage(link('/notes/history', 'src/deep/a.rs'));
@@ -171,6 +172,24 @@ describe('ExplorerPage followed from a link', () => {
     expect(mocks.resolveExplorerRoot).not.toHaveBeenCalled();
     expect(useExplorerStore.getState().back).toEqual(['README.md']);
     expect(useExplorerStore.getState().expanded.has('docs')).toBe(true);
+  });
+
+  it('shows the linked file at the linked line, lit up, as a line reference in an answer would', async () => {
+    renderPage(link('/notes/history', 'src/deep/a.rs', '42'));
+    expect(await screen.findByText('file view of /notes/history')).toBeInTheDocument();
+    const state = useExplorerStore.getState();
+    expect(state.openPath).toBe('src/deep/a.rs');
+    expect(state.highlight).toMatchObject({ path: 'src/deep/a.rs', range: { startLine: 42, endLine: 42 } });
+    expect(state.expanded.has('src/deep')).toBe(true);
+    await waitFor(() => expect(address()).toBe('/explorer'));
+  });
+
+  it('opens the file at its top when the line is not a line', async () => {
+    renderPage(link('/notes/history', 'src/a.rs', '0'));
+    expect(await screen.findByText('file view of /notes/history')).toBeInTheDocument();
+    expect(useExplorerStore.getState().openPath).toBe('src/a.rs');
+    expect(useExplorerStore.getState().highlight).toBeNull();
+    await waitFor(() => expect(address()).toBe('/explorer'));
   });
 
   it('opens just the folder when the link names no file', async () => {

@@ -165,6 +165,65 @@ describe('TangentPanel', () => {
     });
   });
 
+  describe('a tangent on code', () => {
+    const codeTangent = {
+      ...(tangent as object),
+      sourceMessageId: null,
+      selectedText: 'fn main() {\n    run();\n}\n',
+      title: 'app.rs · lines 40–42',
+      contextMessageCount: 1,
+      code: {
+        root: '/work/app',
+        path: 'src/app.rs',
+        startLine: 40,
+        lineCount: 3,
+        revision: null,
+        excerpt: 'fn main() {\n    run();\n}\n',
+        surface: 'explorer',
+        reviewId: null,
+      },
+    } as never;
+
+    it('quotes the lines with the file, where in it they are and their numbers, not a passage', async () => {
+      render(<TangentPanel tangent={codeTangent} chat={Chat} onPromoted={vi.fn()} />, { wrapper });
+      await ready();
+
+      expect(screen.getByText('src/app.rs')).toBeInTheDocument();
+      expect(screen.getByText(/lines 40–42/)).toBeInTheDocument();
+      expect(document.querySelector('.cm-content')).toHaveTextContent('fn main() {');
+      expect([...document.querySelectorAll('.cm-lineNumbers .cm-gutterElement:not([style*="visibility"])')].map((element) => element.textContent).filter(Boolean)).toEqual(['40', '41', '42']);
+      expect(document.querySelector('blockquote')).toBeNull();
+    });
+
+    it('names the commit the lines are from', async () => {
+      const atCommit = { ...(codeTangent as object), code: { ...(codeTangent as { code: object }).code, revision: '3fa9c1d0e7b2' } } as never;
+      render(<TangentPanel tangent={atCommit} chat={Chat} onPromoted={vi.fn()} />, { wrapper });
+      await ready();
+
+      expect(screen.getByText(/commit 3fa9c1d/)).toBeInTheDocument();
+    });
+
+    it('invites a question about the lines, not about a passage', async () => {
+      render(<TangentPanel tangent={codeTangent} chat={Chat} onPromoted={vi.fn()} />, { wrapper });
+      await ready();
+
+      expect(h.chatProps).toMatchObject({ startersNote: 'Ask about these lines. You can return to the code whenever you’re ready.' });
+    });
+
+    it('is still the tangent of its thread: it starts after the lines it opened with, and can be made a conversation', async () => {
+      h.fetchMessages.mockResolvedValue([message('c1', 'assistant', 'The lines, quoted')]);
+      const onPromoted = vi.fn();
+      render(<TangentPanel tangent={codeTangent} chat={Chat} onPromoted={onPromoted} />, { wrapper });
+      await ready();
+      expect(screen.queryByText('The lines, quoted')).not.toBeInTheDocument();
+
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Make conversation/ })); });
+
+      expect(h.promote).toHaveBeenCalledWith(codeTangent);
+      expect(onPromoted).toHaveBeenCalled();
+    });
+  });
+
   describe('finishing', () => {
     it('makes the tangent a conversation and drops it from the list', async () => {
       queryClient.setQueryData(conversationKeys.tangents('p1'), [{ conversationId: 't1' }, { conversationId: 't2' }]);

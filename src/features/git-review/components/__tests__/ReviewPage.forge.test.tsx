@@ -44,6 +44,7 @@ const chat = vi.hoisted(() => ({
   threads: { threads: [], activeId: null, preparing: false, error: null, select: vi.fn(), create: vi.fn(), remove: vi.fn(), retry: vi.fn(), ensureActive: vi.fn() },
 }));
 
+vi.mock('@/features/code-tangents', async () => (await import('../../__tests__/codeTangentsMock')).codeTangentsModule());
 vi.mock('@/features/explorer', () => ({
   useExplorerFolders: () => ({ folders: [] }),
   useExplorerIndexCommands: () => chat.index,
@@ -60,7 +61,7 @@ vi.mock('../ColumnStrip', async () => {
   const { useImperativeHandle: imperativeHandle } = await vi.importActual<typeof import('react')>('react');
   return {
     ColumnStrip: ({ review, files, ref }: { review: Wire.GitReviewDto; files: Wire.FileChangeDto[]; ref?: Ref<ColumnStripHandle> }) => {
-      imperativeHandle(ref, () => ({ handle: mocks.handle, scrollToPath: mocks.scrollToPath }), []);
+      imperativeHandle(ref, () => ({ handle: mocks.handle, scrollToPath: mocks.scrollToPath, revealLines: vi.fn() }), []);
       return (
         <div data-testid="strip" role="region" aria-label="Changed files">
           {review.snapshot.id}: {files.map((file) => file.path).join(', ')}
@@ -142,7 +143,13 @@ describe('a review linked to a change request', () => {
     expect(within(toolbar).getByText('!12')).toBeInTheDocument();
     expect(within(toolbar).getByText('Reading from GitLab')).toBeInTheDocument();
     expect(within(toolbar).getByRole('button', { name: 'Overview' })).toHaveAttribute('aria-pressed', 'true');
-    expect(await within(toolbar).findByRole('button', { name: 'Submit review' })).toBeInTheDocument();
+  });
+
+  it('puts Submit review in the line under the columns, which stays when the toolbar is folded away', async () => {
+    renderPage(linked());
+    const footer = await screen.findByLabelText('Review progress');
+    expect(await within(footer).findByRole('button', { name: 'Submit review' })).toBeInTheDocument();
+    expect(within(screen.getByRole('banner', { name: 'Review toolbar' })).queryByRole('button', { name: /Submit review/ })).not.toBeInTheDocument();
   });
 
   it('hides the Overview from the toolbar, and shows it there again', async () => {

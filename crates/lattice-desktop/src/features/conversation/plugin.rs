@@ -32,7 +32,10 @@ use crate::features::conversation::space_dto::{
     UpdateConversationSpaceRequestDto, UpsertConversationSpaceMemberRequestDto,
 };
 use crate::features::conversation::starters_dto::ChatStartersDto;
-use crate::features::conversation::tangent_dto::{ConversationTangentDto, CreateTangentRequestDto};
+use crate::features::conversation::tangent_dto::{
+    CodeTangentSummaryDto, ConversationTangentDto, CreateCodeTangentRequestDto,
+    CreateTangentRequestDto, ListCodeTangentSummariesRequestDto, ListCodeTangentsRequestDto,
+};
 use crate::interfaces::di::Container;
 use lattice_core::domain::conversation::ChatModelChoice;
 use lattice_core::domain::models::model_ref::ModelRef;
@@ -629,6 +632,36 @@ pub async fn list_conversation_tangents(
 ) -> Result<Vec<ConversationTangentDto>, ApiError> {
     conversation_impl::list_conversation_tangents_impl(request.conversation_id, container.inner())
         .await
+}
+
+/// Opens a tangent on a range of code, from the thread it was asked in.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_code_tangent(
+    request: CreateCodeTangentRequestDto,
+    container: State<'_, Container>,
+) -> Result<ConversationTangentDto, ApiError> {
+    conversation_impl::create_conversation_code_tangent_impl(request, container.inner()).await
+}
+
+/// The tangents on one file of a repository, for the marks in its gutter.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_code_tangents(
+    request: ListCodeTangentsRequestDto,
+    container: State<'_, Container>,
+) -> Result<Vec<ConversationTangentDto>, ApiError> {
+    conversation_impl::list_code_tangents_impl(request, container.inner()).await
+}
+
+/// How many tangents each file of a repository has, for the counts in its file lists.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_code_tangent_summaries(
+    request: ListCodeTangentSummariesRequestDto,
+    container: State<'_, Container>,
+) -> Result<Vec<CodeTangentSummaryDto>, ApiError> {
+    conversation_impl::list_code_tangent_summaries_impl(request, container.inner()).await
 }
 
 #[tauri::command]

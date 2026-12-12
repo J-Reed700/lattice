@@ -8,6 +8,7 @@ import { useConversationTangentsQuery, useCreateTangentMutation } from '@/featur
 import { conversationUiStore, useConversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { CitationVisibilityToggle } from '@/features/reading/components/CitationVisibilityToggle';
 import { toast } from '@/stores/toastStore';
+import { quotedLines } from '@/utils/codeRange';
 
 import { TangentDock, TangentExpandButton } from './TangentDock';
 import { TangentPanel } from './TangentPanel';
@@ -96,7 +97,9 @@ export function ConversationTangents({ conversationId, chat, children }: {
                 className="w-full rounded-lg border border-border-subtle p-3 text-left hover:bg-surface focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => setSelectedId(tangent.conversationId)}>
                 <span className="block truncate text-sm font-medium">{tangent.title}</span>
-                <span className="mt-1 line-clamp-2 text-xs leading-relaxed text-text-muted">{tangent.selectedText}</span>
+                {tangent.code
+                  ? <span className="mt-1 line-clamp-2 whitespace-pre-wrap font-mono text-[11.5px] leading-relaxed text-text-muted">{quotedLines(tangent.code.excerpt)}</span>
+                  : <span className="mt-1 line-clamp-2 text-xs leading-relaxed text-text-muted">{tangent.selectedText}</span>}
               </button>)}</div>
             </div>
           )}

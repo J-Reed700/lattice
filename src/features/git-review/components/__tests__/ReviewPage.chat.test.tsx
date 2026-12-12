@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { isMacOS } from '@/config/shortcuts';
 import { revealInReview, revealOnDiskInReview, reviewFocusFor } from '@/features/chat/model/reviewThreadHost';
+import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { usePaletteCommandsStore } from '@/features/palette/stores/paletteCommandsStore';
 import type * as Wire from '@/lib/bindings';
 import { conversationDraftKey, readDraft, setDraft } from '@/shared/drafts/drafts';
@@ -24,6 +25,7 @@ import type { ReviewToolbarProps } from '../ReviewToolbar';
 
 const mocks = vi.hoisted(() => ({
   scrollToPath: vi.fn(),
+  revealLines: vi.fn(),
   askChat: undefined as undefined | ((focus: AskFocus) => void),
   index: { open: vi.fn() },
   threadOptions: vi.fn(),
@@ -42,6 +44,7 @@ const mocks = vi.hoisted(() => ({
   chatProps: vi.fn(),
 }));
 
+vi.mock('@/features/code-tangents', async () => (await import('../../__tests__/codeTangentsMock')).codeTangentsModule());
 vi.mock('@/features/explorer', () => ({
   useExplorerFolders: () => ({ folders: [] }),
   useExplorerIndexCommands: () => mocks.index,
@@ -73,7 +76,7 @@ vi.mock('../ColumnStrip', async () => {
   const { useImperativeHandle: imperativeHandle } = await vi.importActual<typeof import('react')>('react');
   return {
     ColumnStrip: ({ files, ref, onAskChat }: { files: Wire.FileChangeDto[]; ref?: Ref<unknown>; onAskChat?: (focus: AskFocus) => void }) => {
-      imperativeHandle(ref, () => ({ handle: vi.fn(), scrollToPath: mocks.scrollToPath }), []);
+      imperativeHandle(ref, () => ({ handle: vi.fn(), scrollToPath: mocks.scrollToPath, revealLines: mocks.revealLines }), []);
       mocks.askChat = onAskChat;
       return <div data-testid="strip">{files.map((file) => file.path).join(', ')}</div>;
     },
@@ -205,6 +208,21 @@ describe('the chat column', () => {
     await waitFor(() => expect(mocks.threadOptions).toHaveBeenLastCalledWith(expect.objectContaining({ autoCreate: false })));
   });
 
+  it('opens for a tangent of one of its threads put in the panel, and for no other thread’s', async () => {
+    mocks.threads.threads = [{ id: 'c1' }];
+    renderPage();
+    await screen.findByTestId('strip');
+    press('j', mod);
+    expect(view().chatOpen).toBe(false);
+
+    act(() => conversationUiStore.setState({ requestedTangent: { parentId: 'another-review-thread', tangentId: 't9' } }));
+    expect(view().chatOpen).toBe(false);
+    act(() => conversationUiStore.setState({ requestedTangent: { parentId: 'c1', tangentId: 't1' } }));
+    expect(view().chatOpen).toBe(true);
+    act(() => conversationUiStore.setState({ requestedTangent: null }));
+    mocks.threads.threads = [];
+  });
+
   it('starts none for a review that has not loaded', () => {
     renderPage({ gitReviewGet: vi.fn().mockReturnValue(new Promise(() => undefined)) });
     expect(mocks.threadOptions).not.toHaveBeenCalledWith(expect.objectContaining({ autoCreate: true }));
@@ -262,11 +280,11 @@ describe('asking the chat', () => {
 });
 
 describe('where the chat\'s references open', () => {
-  it('scrolls to the column when it is on screen, marking the lines on their side', async () => {
+  it('shows the lines in their column when it is on screen, marking them on their side', async () => {
     renderPage();
     await screen.findByTestId('strip');
     act(() => revealInReview({ at: 'inSnapshot', snapshotId: 's1', side: 'base', path: 'src/a.rs' }, { first: 7, last: 8 }));
-    expect(mocks.scrollToPath).toHaveBeenCalledWith('src/a.rs');
+    expect(mocks.revealLines).toHaveBeenCalledWith('src/a.rs', 'base', 7, 2);
     expect(view().selection).toEqual({ path: 'src/a.rs', side: 'base', startLine: 7, lineCount: 2 });
     expect(screen.queryByRole('region', { name: 'Reference' })).not.toBeInTheDocument();
   });
@@ -295,8 +313,19 @@ describe('where the chat\'s references open', () => {
     renderPage();
     await screen.findByTestId('strip');
     act(() => revealOnDiskInReview('src/b.rs', { first: 2, last: 2 }));
-    expect(mocks.scrollToPath).toHaveBeenCalledWith('src/b.rs');
+    expect(mocks.revealLines).toHaveBeenCalledWith('src/b.rs', 'head', 2, 1);
     expect(view().selection).toEqual({ path: 'src/b.rs', side: 'head', startLine: 2, lineCount: 1 });
+  });
+
+  it('brings the strip back from the map at that file, and shows the lines once it is there', async () => {
+    renderPage();
+    await screen.findByTestId('strip');
+    act(() => view().setZoom('map'));
+    await waitFor(() => expect(screen.queryByTestId('strip')).not.toBeInTheDocument());
+    act(() => revealInReview({ at: 'inSnapshot', snapshotId: 's1', side: 'head', path: 'src/b.rs' }, { first: 4, last: 4 }));
+    await screen.findByTestId('strip');
+    expect(view()).toMatchObject({ zoom: 'strip', focusedPath: 'src/b.rs' });
+    expect(mocks.revealLines).toHaveBeenCalledExactlyOnceWith('src/b.rs', 'head', 4, 1);
   });
 
   it('tells each turn what the page shows', async () => {

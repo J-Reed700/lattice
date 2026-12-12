@@ -1,0 +1,431 @@
+/* Handling the change (design §12.12): the map of every file, the footer with
+   its progress and zoom, the bar that floats against picked lines, tangents
+   between the lines, and the file list as a filmstrip. Colours are the app's
+   tokens, so both themes read; every motion is a short ease-out that the app's
+   reduced-motion rule shortens to nothing. */
+
+/* The code's size is the reader's: the diff view sets --review-code-px on its
+   host. A doubled class outranks the viewer theme's own size. */
+.review-diff .cm-editor.cm-editor {
+  font-size: var(--review-code-px, 12.5px);
+}
+
+/* The diff's frame, which what floats against the lines is placed in. */
+.review-diff-frame {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+}
+
+/* Focus ------------------------------------------------------------------------ */
+
+/* One file at a time, a whole strip wide: a swipe lands on the next, never between. */
+.review-strip[data-zoom='focus'] .review-strip__scroller {
+  scroll-snap-type: x mandatory;
+}
+
+.review-strip[data-zoom='focus'] .review-slot {
+  scroll-snap-stop: always;
+}
+
+.review-strip[data-zoom='focus'] .review-column {
+  border-right: 0;
+}
+
+.review-strip[data-zoom='focus'] .review-column__resize {
+  display: none;
+}
+
+/* What floats against the picked lines ------------------------------------------- */
+
+.review-floating {
+  position: absolute;
+  z-index: 6;
+  max-width: calc(100% - 16px);
+  animation: review-float-in var(--duration-base) var(--ease-out);
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+/* While the code scrolls it would chase the lines: it waits, and comes back where they stopped. */
+.review-floating[data-moving] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@keyframes review-float-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.review-selection-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid hsl(var(--border-default));
+  border-radius: 10px;
+  background: hsl(var(--surface-raised));
+  box-shadow: var(--shadow-md);
+  font-family: var(--font-sans);
+}
+
+.review-selection-bar__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  color: hsl(var(--text-secondary));
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.review-selection-bar__button svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+/* The first is what most picks are for. */
+.review-selection-bar__button:first-child {
+  color: hsl(var(--accent));
+}
+
+.review-selection-bar__button:hover:not(:disabled) {
+  background: hsl(var(--text-primary) / 0.07);
+  color: hsl(var(--text-primary));
+}
+
+.review-selection-bar__button:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -1px;
+}
+
+.review-selection-bar__button:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+/* What a gutter marker says, beside the marker. */
+.review-note-preview {
+  position: fixed;
+  z-index: 60;
+  max-width: 320px;
+  padding: 6px 9px;
+  border: 1px solid hsl(var(--border-default));
+  border-radius: 8px;
+  background: hsl(var(--surface-overlay));
+  box-shadow: var(--shadow-md);
+  color: hsl(var(--text-primary));
+  font: 12px/1.45 var(--font-sans);
+  pointer-events: none;
+}
+
+.review-note-preview p {
+  margin: 0;
+}
+
+/* Tangents between the lines ------------------------------------------------------- */
+
+/* A tangent's marker is a ring, not the filled square of a discussion's. */
+.cm-review-note--tangent {
+  border-radius: 7px;
+  background: hsl(var(--surface));
+  box-shadow: inset 0 0 0 1.5px hsl(var(--accent));
+  color: hsl(var(--accent));
+}
+
+.cm-review-note--tangent:not(.cm-review-note--first) {
+  border-radius: 0;
+  box-shadow: inset 1.5px 0 0 hsl(var(--accent));
+  background: transparent;
+}
+
+.review-tangent--folded {
+  padding: 3px 8px 3px 4px;
+  border: 1px dashed hsl(var(--accent) / 0.45);
+  border-radius: 8px;
+  background: hsl(var(--accent-muted) / 0.35);
+}
+
+/* The file list as a filmstrip ------------------------------------------------------ */
+
+.review-minimap {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background-color: hsl(var(--text-primary) / 0.06);
+  background-image: var(--review-minimap, none);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+
+.review-rail-item__minimap {
+  position: absolute;
+  right: 10px;
+  bottom: 4px;
+  left: 10px;
+  height: 3px;
+  pointer-events: none;
+}
+
+/* The map ---------------------------------------------------------------------------- */
+
+.review-map {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  padding: 16px 20px 32px;
+  background: hsl(var(--bg));
+}
+
+.review-map__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-map__heading {
+  grid-column: 1 / -1;
+  padding: 14px 2px 0;
+  color: hsl(var(--text-muted));
+  font: 600 11px/16px var(--font-mono);
+  letter-spacing: 0.02em;
+}
+
+.review-map__heading:first-child {
+  padding-top: 0;
+}
+
+.review-tile {
+  position: relative;
+  border: 1px solid hsl(var(--border-subtle));
+  border-radius: 10px;
+  background: hsl(var(--surface));
+  content-visibility: auto;
+  contain-intrinsic-size: auto 124px;
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
+}
+
+.review-tile:hover {
+  border-color: hsl(var(--border-default));
+  box-shadow: var(--shadow-sm);
+}
+
+/* The file the reader is in. */
+.review-tile[data-lit] {
+  border-color: hsl(var(--accent));
+  box-shadow: 0 0 0 1px hsl(var(--accent) / 0.5);
+}
+
+.review-tile__open {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 10px 12px 9px;
+  border-radius: inherit;
+  text-align: left;
+}
+
+.review-tile__open:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 1px;
+}
+
+.review-tile__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding-right: 24px;
+}
+
+.review-tile__name {
+  min-width: 0;
+  overflow: hidden;
+  color: hsl(var(--text-primary));
+  font: 500 12.5px/18px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-tile[data-viewed] .review-tile__name {
+  color: hsl(var(--text-muted));
+}
+
+.review-tile__directory {
+  min-height: 16px;
+  margin-top: 1px;
+  overflow: hidden;
+  color: hsl(var(--text-muted));
+  font: 11px/16px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-tile__minimap {
+  height: 34px;
+  margin: 8px 0 7px;
+  border-radius: 6px;
+}
+
+.review-tile__facts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: hsl(var(--text-secondary));
+  font: 11px/16px var(--font-mono);
+}
+
+.review-tile__count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: hsl(var(--text-muted));
+}
+
+.review-tile__viewed {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid hsl(var(--border-default));
+  border-radius: 6px;
+  background: hsl(var(--surface));
+  color: transparent;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.review-tile__viewed:hover {
+  color: hsl(var(--text-muted));
+}
+
+.review-tile__viewed[aria-pressed='true'] {
+  border-color: hsl(var(--success));
+  background: hsl(var(--success-muted));
+  color: hsl(var(--success-fg));
+}
+
+.review-tile__viewed:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 1px;
+}
+
+/* The line under the columns -------------------------------------------------------------- */
+
+.review-footer {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 38px;
+  padding: 3px 12px;
+  border-top: 1px solid hsl(var(--border-subtle));
+  background: hsl(var(--surface));
+}
+
+/* How far through the change the reader is: a hairline along the footer's top edge. */
+.review-footer__progress {
+  position: absolute;
+  top: -1px;
+  right: 0;
+  left: 0;
+  height: 2px;
+  overflow: hidden;
+  background: hsl(var(--text-primary) / 0.05);
+}
+
+.review-footer__fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: hsl(var(--accent));
+  transform-origin: left center;
+  transition:
+    transform var(--duration-slow) var(--ease-out),
+    background-color var(--duration-base) var(--ease-out);
+}
+
+.review-footer__fill--done {
+  background: hsl(var(--success));
+}
+
+.review-footer__text {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  color: hsl(var(--text-secondary));
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-zoom {
+  display: inline-flex;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 8px;
+  background: hsl(var(--text-primary) / 0.06);
+}
+
+.review-zoom__level {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: hsl(var(--text-secondary));
+  font-size: 12px;
+  font-weight: 500;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.review-zoom__level:hover {
+  color: hsl(var(--text-primary));
+}
+
+.review-zoom__level[aria-pressed='true'] {
+  background: hsl(var(--surface));
+  box-shadow: var(--shadow-control);
+  color: hsl(var(--text-primary));
+}
+
+.review-zoom__level:focus-visible,
+.review-zoom__size:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 1px;
+}
+
+.review-zoom__size {
+  min-width: 52px;
+  height: 24px;
+  border-radius: 6px;
+  color: hsl(var(--text-muted));
+  font: 11px/16px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.review-zoom__size:hover {
+  color: hsl(var(--text-primary));
+}

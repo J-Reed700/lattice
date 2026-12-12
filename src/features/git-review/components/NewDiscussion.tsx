@@ -19,6 +19,8 @@ export interface NewDiscussionProps {
   oldPath?: string | null;
   /** Their text, which a suggestion starts from. */
   quoted: readonly string[];
+  /** Opens with the lines as a suggested replacement, to be edited. */
+  suggest?: boolean;
   /** The discussion was posted. */
   onPosted: (discussion: Wire.DiscussionDto) => void;
   onCancel: () => void;
@@ -32,7 +34,7 @@ export const newDiscussionDraftKey = (reviewId: string, { path, side, startLine,
  * A discussion being started on some lines (design §12.4): the composer, in
  * the place the discussion will be, with what it is about said above it.
  */
-export function NewDiscussion({ reviewId, snapshotId, target, oldPath = null, quoted, onPosted, onCancel }: NewDiscussionProps) {
+export function NewDiscussion({ reviewId, snapshotId, target, oldPath = null, quoted, suggest = false, onPosted, onCancel }: NewDiscussionProps) {
   const add = useAddDiscussion();
   // In a review linked to a change request, a new thread goes into the review being built (design §11.2).
   const queue = useQueueNewComment(reviewId);
@@ -49,6 +51,7 @@ export function NewDiscussion({ reviewId, snapshotId, target, oldPath = null, qu
         mode="new"
         label="Comment"
         draftKey={key}
+        initial={suggest ? { suggestion: quoted.join('\n') } : undefined}
         quoted={quoted}
         submitting={add.isPending}
         error={add.error?.message ?? null}

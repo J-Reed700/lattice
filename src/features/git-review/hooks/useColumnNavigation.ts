@@ -43,9 +43,9 @@ export interface ColumnNavigation {
   announcement: string;
   /** The strip is moving: from the first scroll event until it has been quiet for a moment. */
   scrolling: boolean;
-  /** Makes column `index` the current one and scrolls it to the strip's start. */
-  goTo: (index: number) => void;
-  goToPath: (path: string) => void;
+  /** Makes column `index` the current one and scrolls it to the strip's start: gliding, unless `smooth` is `false`. */
+  goTo: (index: number, smooth?: boolean) => void;
+  goToPath: (path: string, smooth?: boolean) => void;
   /** The current column: the focused one, else the one at the strip's left edge. */
   currentIndex: () => number;
   /** Runs a keyboard action that moves around; `false` for any other. */
@@ -110,13 +110,13 @@ export function useColumnNavigation({ scrollerRef, files, offsets, total, diffOf
     scrollStripTo(strip, left, smooth);
   };
 
-  const goTo = (index: number) => {
+  const goTo = (index: number, smooth = true) => {
     const file = files[index];
     if (!file) return;
     setFocusedPath(file.path);
     announce(index);
     landing.current = true;
-    moveTo(index, true);
+    moveTo(index, smooth);
   };
 
   const settle = () => {
@@ -226,7 +226,7 @@ export function useColumnNavigation({ scrollerRef, files, offsets, total, diffOf
     }
   };
 
-  const goToPath = (path: string) => goTo(files.findIndex((file) => file.path === path));
+  const goToPath = (path: string, smooth = true) => goTo(files.findIndex((file) => file.path === path), smooth);
 
   return { announcement, scrolling, goTo, goToPath, currentIndex, navigate, onScroll, onUserScroll };
 }

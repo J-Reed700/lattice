@@ -108,6 +108,25 @@ export const sameSelection = (a: LineSelection | null, b: LineSelection | null):
     a.startLine === b.startLine &&
     a.lineCount === b.lineCount);
 
+/**
+ * Where a position of the old text is in the new text of a unified view. Lines the change touched are drawn above
+ * the new lines that took their place, so a position inside one is where those start; a position past a change is
+ * moved by how much longer or shorter the new text came out. `chunks` are the changed runs, in order, as the merge
+ * view keeps them (`toA`/`toB` are one past their last line).
+ */
+export function headPositionOf(
+  chunks: ReadonlyArray<{ fromA: number; toA: number; fromB: number; toB: number }>,
+  posA: number,
+): number {
+  let shift = 0;
+  for (const chunk of chunks) {
+    if (posA < chunk.fromA) break;
+    if (posA < chunk.toA) return chunk.fromB;
+    shift += chunk.toB - chunk.fromB - (chunk.toA - chunk.fromA);
+  }
+  return posA + shift;
+}
+
 /** A text's lines as the backend counts them: a line ends at `\n`, and a final `\n` starts no line. */
 export function textLines(text: string | null): string[] {
   if (text === null || text === '') return [];
@@ -160,7 +179,7 @@ export function changeNear(
   return { side: opposite(side), startLine: other.start, lineCount: other.count };
 }
 
-export type NoteTone = 'open' | 'resolved' | 'draft';
+export type NoteTone = 'open' | 'resolved' | 'draft' | 'tangent';
 
 /** What the gutter says for the lines a block is about. */
 export interface NoteInfo {
@@ -170,6 +189,8 @@ export interface NoteInfo {
   count: number;
   /** The block is folded to a line, so the marker would unfold it. */
   folded: boolean;
+  /** What hovering the marker shows of the block: its words, a line or two. */
+  preview?: string;
 }
 
 /** A block as a column asks for it: under `endLine` of one version, with a marker on its lines. */
