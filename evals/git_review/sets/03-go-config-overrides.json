@@ -1,0 +1,36 @@
+{
+  "name": "go-config-overrides",
+  "language": "go",
+  "about": "a feature that adds a second way to read settings",
+  "title": "Read overrides from a file",
+  "base": [
+    {
+      "path": "config/config.go",
+      "text": "package config\n\nimport (\n\t\"encoding/json\"\n\t\"os\"\n)\n\ntype Config struct {\n\tAddr    string `json:\"addr\"`\n\tWorkers int    `json:\"workers\"`\n}\n\nfunc Load(path string) (*Config, error) {\n\tdata, err := os.ReadFile(path)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tvar c Config\n\tif err := json.Unmarshal(data, &c); err != nil {\n\t\treturn nil, err\n\t}\n\treturn &c, nil\n}\n"
+    }
+  ],
+  "head": [
+    {
+      "path": "config/config.go",
+      "text": "package config\n\nimport (\n\t\"bufio\"\n\t\"encoding/json\"\n\t\"os\"\n\t\"strings\"\n)\n\ntype Config struct {\n\tAddr    string `json:\"addr\"`\n\tWorkers int    `json:\"workers\"`\n}\n\nfunc Load(path string) (*Config, error) {\n\tdata, err := os.ReadFile(path)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tvar c Config\n\tif err := json.Unmarshal(data, &c); err != nil {\n\t\treturn nil, err\n\t}\n\treturn &c, nil\n}\n\n// Overrides reads KEY=VALUE lines from a file.\nfunc Overrides(path string) map[string]string {\n\tfile, _ := os.Open(path)\n\tout := map[string]string{}\n\tscanner := bufio.NewScanner(file)\n\tfor scanner.Scan() {\n\t\tkey, value, ok := strings.Cut(scanner.Text(), \"=\")\n\t\tif ok {\n\t\t\tout[key] = value\n\t\t}\n\t}\n\treturn out\n}\n\n// Count says how many lines a file has.\nfunc Count(path string) (int, error) {\n\tfile, err := os.Open(path)\n\tif err != nil {\n\t\treturn 0, err\n\t}\n\tn := 0\n\tscanner := bufio.NewScanner(file)\n\tfor scanner.Scan() {\n\t\tn++\n\t}\n\treturn n, scanner.Err()\n}\n"
+    }
+  ],
+  "defects": [
+    {
+      "id": "config-swallowed-open-error",
+      "pattern": "errors.unchecked_return_value",
+      "path": "config/config.go",
+      "start": 29,
+      "end": 29,
+      "kind": "must_fix"
+    },
+    {
+      "id": "config-leaked-handle",
+      "pattern": "resources.leaked_handle",
+      "path": "config/config.go",
+      "start": 43,
+      "end": 52,
+      "kind": "must_fix"
+    }
+  ]
+}

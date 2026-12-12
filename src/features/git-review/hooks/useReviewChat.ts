@@ -1,6 +1,9 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+
+import { useQueryClient } from '@tanstack/react-query';
 
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
+import { isJobFinished, useJobStatus } from '@/features/jobs/api';
 import type * as Wire from '@/lib/bindings';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import { conversationDraftKey, readDraft, setDraft } from '@/shared/drafts/drafts';
@@ -8,6 +11,9 @@ import { toast } from '@/stores/toastStore';
 
 import { useHandoffTracker } from './useHandoffTracker';
 import { useComposeAiPass, useComposeHandoff, useMarkSent } from '../api/chat';
+import { discussionKeys } from '../api/discussions';
+import { PASS_JOB_KIND, useCancelAiPass, useStartAiPass } from '../api/pass';
+import { gitReviewKeys } from '../api/queries';
 import { selectionOf, type AskFocus } from '../model/chatFocus';
 import { withHandoff, type HandoffScope, type PendingHandoff } from '../model/handoff';
 import { useReviewViewStore } from '../stores/reviewViewStore';
@@ -27,9 +33,14 @@ const message = (cause: unknown) => (cause instanceof Error ? cause.message : St
 /**
  * What the page does with its chat (design §10.8, §10.9): sends the comments
  * into the composer and notes them sent when the message goes, starts the AI
- * pass, and answers the strip's ask. The chat column itself only shows the
+ * review, and answers the strip's ask. The chat column itself only shows the
  * thread; everything that composes or sends lives here, so the controls that
  * trigger it (the review menu, the toolbar, a discussion) need no chat of their own.
+ *
+ * A review with AI of a change that fits one turn is a message in the chat. One
+ * that does not is read by a background pass, which the backend starts: its
+ * drafts come into the columns as they are written, and this hook says when it
+ * has ended and how.
  */
 export function useReviewChat({ review, filter, threads }: UseReviewChatOptions): {
   actions: ReviewChatActions;
@@ -40,7 +51,12 @@ export function useReviewChat({ review, filter, threads }: UseReviewChatOptions)
   const sendMessage = useConversationsStore((state) => state.sendMessage);
   const { mutateAsync: composeHandoff, isPending: composingHandoff } = useComposeHandoff();
   const { mutateAsync: composeAiPass, isPending: composingPass } = useComposeAiPass();
+  const { mutateAsync: startAiPass, isPending: startingPass } = useStartAiPass();
+  const { mutate: cancelAiPass } = useCancelAiPass();
   const { mutate: markSent } = useMarkSent();
+  const client = useQueryClient();
+  /** The background reviews this page started and has not seen end: how one ended is for this page to say. */
+  const passes = useRef(new Set<string>());
   const [pending, setPending] = useState<PendingHandoff | null>(null);
   const [focusRequest, setFocusRequest] = useState(0);
   const { ensureActive } = threads;
@@ -52,6 +68,24 @@ export function useReviewChat({ review, filter, threads }: UseReviewChatOptions)
       { reviewId, commentIds: sent.commentIds },
       { onError: (error) => toast.error("Couldn't mark the comments as sent", { message: error.message }) },
     );
+  });
+
+  useJobStatus((job) => {
+    if (job.kind !== PASS_JOB_KIND || !passes.current.has(job.id) || !isJobFinished(job)) return;
+    passes.current.delete(job.id);
+    if (reviewId !== null) {
+      // The drafts told the columns one by one; the counts in the review's own record are read again once.
+      void Promise.all(
+        [discussionKeys.of(reviewId), gitReviewKeys.review(reviewId), gitReviewKeys.reviewLists].map((queryKey) =>
+          client.invalidateQueries({ queryKey }),
+        ),
+      );
+    }
+    if (job.status === 'completed') {
+      toast.success('Review with AI finished', { message: job.progressMessage });
+    } else if (job.status !== 'cancelled') {
+      toast.error('Review with AI stopped', { message: job.error ?? job.progressMessage });
+    }
   });
 
   const sendToChat = useCallback(
@@ -88,16 +122,34 @@ export function useReviewChat({ review, filter, threads }: UseReviewChatOptions)
   const reviewWithAi = useCallback(async () => {
     if (reviewId === null) return;
     useReviewViewStore.getState().setChatOpen(true);
-    let text: string;
-    try {
-      text = await composeAiPass({ reviewId, filter });
-    } catch (cause) {
-      toast.error("Couldn't prepare the review", { message: message(cause) });
-      return;
-    }
+    // The chat comes first: a background review writes its drafts for it.
     const conversationId = await ensureActive();
     if (conversationId === null) {
       toast.error("Couldn't open a chat for this review");
+      return;
+    }
+    let text: string;
+    try {
+      const started = await startAiPass({ reviewId, filter, conversationId });
+      if (started.mode === 'job' && started.jobId !== null) {
+        const jobId = started.jobId;
+        passes.current.add(jobId);
+        const files = started.files === 1 ? '1 file' : `${started.files} files`;
+        const left = started.notCovered > 0 ? ` ${started.notCovered} more are binary, generated or past the limit, and are not read.` : '';
+        toast.info(`Reading ${files} with AI`, {
+          message: `The change is too large for one chat turn, so it is read in the background. Drafts appear in the columns as they are written.${left}`,
+          duration: 8000,
+          action: {
+            label: 'Cancel',
+            onClick: () =>
+              cancelAiPass(jobId, { onError: (error) => toast.error("Couldn't cancel the review", { message: error.message }) }),
+          },
+        });
+        return;
+      }
+      text = await composeAiPass({ reviewId, filter });
+    } catch (cause) {
+      toast.error("Couldn't prepare the review", { message: message(cause) });
       return;
     }
     // A second turn on a thread that is answering would be refused; say so rather than drop it.
@@ -107,7 +159,7 @@ export function useReviewChat({ review, filter, threads }: UseReviewChatOptions)
     }
     // The chat shows the turn, its drafts as they are written, and any failure.
     void sendMessage(text, conversationId);
-  }, [composeAiPass, ensureActive, filter, reviewId, sendMessage]);
+  }, [cancelAiPass, composeAiPass, ensureActive, filter, reviewId, sendMessage, startAiPass]);
 
   const askChat = useCallback((focus: AskFocus) => {
     const view = useReviewViewStore.getState();
@@ -118,8 +170,8 @@ export function useReviewChat({ review, filter, threads }: UseReviewChatOptions)
   }, []);
 
   const actions = useMemo<ReviewChatActions>(
-    () => ({ sendToChat, reviewWithAi, askChat, busy: composingHandoff || composingPass }),
-    [askChat, composingHandoff, composingPass, reviewWithAi, sendToChat],
+    () => ({ sendToChat, reviewWithAi, askChat, busy: composingHandoff || composingPass || startingPass }),
+    [askChat, composingHandoff, composingPass, reviewWithAi, sendToChat, startingPass],
   );
   return { actions, focusRequest };
 }

@@ -4755,6 +4755,12 @@
           "markdownDescription": "Enables the git_review_bind_conversation command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_cancel_ai_pass command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-cancel-ai-pass",
+          "markdownDescription": "Enables the git_review_cancel_ai_pass command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_compose_ai_pass command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-compose-ai-pass",
@@ -4941,6 +4947,12 @@
           "markdownDescription": "Enables the git_review_set_viewed command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_start_ai_pass command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-start-ai-pass",
+          "markdownDescription": "Enables the git_review_start_ai_pass command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_unwatch command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-unwatch",
@@ -4975,6 +4987,12 @@
           "type": "string",
           "const": "git-review:deny-git-review-bind-conversation",
           "markdownDescription": "Denies the git_review_bind_conversation command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_cancel_ai_pass command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-cancel-ai-pass",
+          "markdownDescription": "Denies the git_review_cancel_ai_pass command without any pre-configured scope."
         },
         {
           "description": "Denies the git_review_compose_ai_pass command without any pre-configured scope.",
@@ -5161,6 +5179,12 @@
           "type": "string",
           "const": "git-review:deny-git-review-set-viewed",
           "markdownDescription": "Denies the git_review_set_viewed command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_start_ai_pass command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-start-ai-pass",
+          "markdownDescription": "Denies the git_review_start_ai_pass command without any pre-configured scope."
         },
         {
           "description": "Denies the git_review_unwatch command without any pre-configured scope.",

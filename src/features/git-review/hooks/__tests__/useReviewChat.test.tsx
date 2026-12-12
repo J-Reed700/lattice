@@ -6,11 +6,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider, type ApiClient } from '@/contexts/ApiContext';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
+import { JOB_STATUS_EVENT } from '@/features/jobs/api';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { conversationDraftKey, readDraft, setDraft } from '@/shared/drafts/drafts';
 import { useToastStore } from '@/stores/toastStore';
 import { createTestApi } from '@/tests/apiClient';
 import { deferred } from '@/tests/deferred';
+import { jobFixture } from '@/tests/fixtures/jobs';
 
 import { failed, ok, reviewFixture } from '../../__tests__/fixtures';
 import { EMPTY_FILTER } from '../../model/filter';
@@ -19,9 +21,20 @@ import { useReviewChat } from '../useReviewChat';
 
 import type { ReviewThreads } from '../useReviewThread';
 
-const mocks = vi.hoisted(() => ({ store: { sendMessage: vi.fn() } }));
+const mocks = vi.hoisted(() => ({
+  store: { sendMessage: vi.fn() },
+  listeners: new Map<string, Set<(event: { payload: unknown }) => void>>(),
+}));
 vi.mock('@/shared/conversations/conversationsStore', () => ({
   useConversationsStore: (select: (state: typeof mocks.store) => unknown) => select(mocks.store),
+}));
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn((name: string, handler: (event: { payload: unknown }) => void) => {
+    const handlers = mocks.listeners.get(name) ?? new Set();
+    handlers.add(handler);
+    mocks.listeners.set(name, handlers);
+    return Promise.resolve(() => handlers.delete(handler));
+  }),
 }));
 
 const HANDOFF = { text: '# Review comments on main…feat\n\n## src/a.rs\n- must fix: overflow\n', commentIds: ['k1', 'k2'] };
@@ -56,7 +69,22 @@ const backend = {
   gitReviewComposeHandoff: vi.fn(),
   gitReviewMarkSent: vi.fn(),
   gitReviewComposeAiPass: vi.fn(),
+  gitReviewStartAiPass: vi.fn(),
+  gitReviewCancelAiPass: vi.fn(),
 };
+
+/** What the backend says of a change that fits one turn: nothing was started. */
+const TURN = { mode: 'turn', files: 3, notCovered: 0, jobId: null, verify: false } as const;
+/** And of one it started a background pass for. */
+const JOB = { mode: 'job', files: 45, notCovered: 3, jobId: 'j1', verify: true } as const;
+
+/** The jobs runtime telling the page about a job. */
+const emitJob = (overrides: Parameters<typeof jobFixture>[0]) =>
+  act(() => {
+    for (const handler of mocks.listeners.get(JOB_STATUS_EVENT) ?? []) {
+      handler({ payload: jobFixture({ id: 'j1', kind: 'git_review.pass', ...overrides }) });
+    }
+  });
 
 function renderChat(threads = threadsOf()) {
   return renderHook(() => useReviewChat({ review: reviewFixture(), filter: EMPTY_FILTER, threads }), { wrapper });
@@ -77,6 +105,9 @@ beforeEach(() => {
   backend.gitReviewComposeHandoff.mockResolvedValue(ok(HANDOFF));
   backend.gitReviewMarkSent.mockResolvedValue(ok(null));
   backend.gitReviewComposeAiPass.mockResolvedValue(ok('Review the 3 files shown…'));
+  backend.gitReviewStartAiPass.mockResolvedValue(ok(TURN));
+  backend.gitReviewCancelAiPass.mockResolvedValue(ok(null));
+  mocks.listeners.clear();
   mocks.store.sendMessage.mockResolvedValue('answered');
   useReviewViewStore.setState(initialView, true);
   useToastStore.setState({ toasts: [] });
@@ -271,7 +302,97 @@ describe('Review with AI', () => {
       await result.current.actions.reviewWithAi();
     });
     expect(mocks.store.sendMessage).not.toHaveBeenCalled();
+    expect(backend.gitReviewStartAiPass).not.toHaveBeenCalled();
     expect(toasts().map((toast) => toast.title)).toEqual(["Couldn't open a chat for this review"]);
+  });
+
+  it('asks the backend first, for the filter in force and the review\'s thread', async () => {
+    const { result } = renderChat();
+    await act(async () => {
+      await result.current.actions.reviewWithAi();
+    });
+    expect(backend.gitReviewStartAiPass).toHaveBeenCalledWith('r1', EMPTY_FILTER, 'c1', undefined);
+  });
+
+  it('says what the backend said when it refuses to start, and sends nothing', async () => {
+    backend.gitReviewStartAiPass.mockResolvedValue(failed('The filter shows no files, so there is nothing to review.'));
+    const { result } = renderChat();
+    await act(async () => {
+      await result.current.actions.reviewWithAi();
+    });
+    expect(toasts()).toEqual([{ title: "Couldn't prepare the review", message: 'The filter shows no files, so there is nothing to review.' }]);
+    expect(backend.gitReviewComposeAiPass).not.toHaveBeenCalled();
+    expect(mocks.store.sendMessage).not.toHaveBeenCalled();
+  });
+
+  describe('a change too large for one turn', () => {
+    beforeEach(() => {
+      backend.gitReviewStartAiPass.mockResolvedValue(ok(JOB));
+    });
+
+    it('is read in the background: no message is composed or sent, and the page says so', async () => {
+      const { result } = renderChat();
+      await act(async () => {
+        await result.current.actions.reviewWithAi();
+      });
+      expect(backend.gitReviewComposeAiPass).not.toHaveBeenCalled();
+      expect(mocks.store.sendMessage).not.toHaveBeenCalled();
+      expect(toasts()).toEqual([
+        {
+          title: 'Reading 45 files with AI',
+          message:
+            'The change is too large for one chat turn, so it is read in the background. Drafts appear in the columns as they are written. 3 more are binary, generated or past the limit, and are not read.',
+        },
+      ]);
+    });
+
+    it('can be cancelled from the toast that announces it', async () => {
+      const { result } = renderChat();
+      await act(async () => {
+        await result.current.actions.reviewWithAi();
+      });
+      const action = useToastStore.getState().toasts[0]?.action;
+      expect(action?.label).toBe('Cancel');
+      await act(async () => {
+        action?.onClick();
+      });
+      await waitFor(() => expect(backend.gitReviewCancelAiPass).toHaveBeenCalledWith('j1'));
+    });
+
+    it('says how it ended, and reads the review again for the drafts it wrote', async () => {
+      const { result } = renderChat();
+      await act(async () => {
+        await result.current.actions.reviewWithAi();
+      });
+      useToastStore.getState().dismissAll();
+      emitJob({ status: 'completed', progressMessage: 'Read 45 files in 12 model calls. Wrote 9 drafts for you to accept or dismiss.' });
+      expect(toasts()).toEqual([
+        { title: 'Review with AI finished', message: 'Read 45 files in 12 model calls. Wrote 9 drafts for you to accept or dismiss.' },
+      ]);
+    });
+
+    it('says why it stopped when it failed, and nothing when the person cancelled it', async () => {
+      const { result } = renderChat();
+      await act(async () => {
+        await result.current.actions.reviewWithAi();
+      });
+      useToastStore.getState().dismissAll();
+      emitJob({ status: 'running', progressMessage: 'Read 8 of 45 files' });
+      emitJob({ status: 'failed', error: 'The model could not be reached.' });
+      expect(toasts()).toEqual([{ title: 'Review with AI stopped', message: 'The model could not be reached.' }]);
+    });
+
+    it('stays quiet about a cancelled review, one it did not start and other kinds of job', async () => {
+      const { result } = renderChat();
+      await act(async () => {
+        await result.current.actions.reviewWithAi();
+      });
+      useToastStore.getState().dismissAll();
+      emitJob({ id: 'someone-elses', status: 'completed' });
+      emitJob({ kind: 'explorer.folder_index', status: 'completed' });
+      emitJob({ status: 'cancelled' });
+      expect(toasts()).toEqual([]);
+    });
   });
 });
 

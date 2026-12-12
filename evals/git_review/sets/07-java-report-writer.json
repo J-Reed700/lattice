@@ -1,0 +1,36 @@
+{
+  "name": "java-report-writer",
+  "language": "java",
+  "about": "a feature that adds saving and a title check",
+  "title": "Save reports",
+  "base": [
+    {
+      "path": "src/reports/Report.java",
+      "text": "package reports;\n\nimport java.util.List;\n\npublic class Report {\n    private final List<String> lines;\n\n    public Report(List<String> lines) {\n        this.lines = lines;\n    }\n\n    public int size() {\n        return lines.size();\n    }\n}\n"
+    }
+  ],
+  "head": [
+    {
+      "path": "src/reports/Report.java",
+      "text": "package reports;\n\nimport java.io.BufferedWriter;\nimport java.io.FileWriter;\nimport java.io.IOException;\nimport java.util.List;\n\npublic class Report {\n    private final List<String> lines;\n\n    public Report(List<String> lines) {\n        this.lines = lines;\n    }\n\n    public int size() {\n        return lines.size();\n    }\n\n    public void save(String path) throws IOException {\n        BufferedWriter out = new BufferedWriter(new FileWriter(path));\n        for (String line : lines) {\n            out.write(line);\n            out.newLine();\n        }\n    }\n\n    public boolean isTitled(String title) {\n        return lines.get(0) == title;\n    }\n}\n"
+    }
+  ],
+  "defects": [
+    {
+      "id": "report-leaked-writer",
+      "pattern": "resources.leaked_handle",
+      "path": "src/reports/Report.java",
+      "start": 20,
+      "end": 23,
+      "kind": "must_fix"
+    },
+    {
+      "id": "report-reference-equality",
+      "pattern": "correctness.reference_equality",
+      "path": "src/reports/Report.java",
+      "start": 28,
+      "end": 28,
+      "kind": "must_fix"
+    }
+  ]
+}

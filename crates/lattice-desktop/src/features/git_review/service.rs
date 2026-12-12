@@ -17,6 +17,8 @@
 use super::diff_cache::DiffCache;
 use super::errors::review_not_found;
 use super::events::{NoEvents, ReviewEvents};
+use super::kept::KeptLimits;
+use super::pass::PassSlot;
 use super::repository::{
     self, RepositorySettings, ReviewRecord, ReviewState, ReviewSummary, SnapshotRecord,
 };
@@ -84,6 +86,11 @@ pub struct GitReviewService {
     events: RwLock<Arc<dyn ReviewEvents>>,
     /// The reviews a window has open and is watching (`watcher`).
     pub(super) watches: Watches,
+    /// What a round keeps of the files git does not hold (`kept`).
+    pub(super) kept_limits: KeptLimits,
+    /// The background pass of "Review with AI" (`pass`), once the app has
+    /// handed the service its job runtime and a model.
+    pub(super) pass: PassSlot,
 }
 
 impl GitReviewService {
@@ -104,6 +111,8 @@ impl GitReviewService {
             stats_budget: STATS_BUDGET,
             events: RwLock::new(Arc::new(NoEvents)),
             watches: Watches::default(),
+            kept_limits: KeptLimits::default(),
+            pass: PassSlot::default(),
         }
     }
 

@@ -3,6 +3,7 @@
 //! bound to.
 
 use super::support::{Harness, RecordedThreads};
+use crate::features::git_review::kept::{Keep, KeptBlob};
 use crate::features::git_review::repository::{
     self, insert_test_discussion, AnchorUpdate, FileStats, ReviewRecord, ReviewState,
     SnapshotAppend, SnapshotRecord, TestDiscussion,
@@ -116,9 +117,15 @@ async fn count(pool: &SqlitePool, table: &str) -> i64 {
 }
 
 async fn made(db: &Database, id: &str, files: &[FileChange]) {
-    repository::create_review(db, &record(id), &round(&format!("{id}-1"), id, 1), files)
-        .await
-        .unwrap();
+    repository::create_review(
+        db,
+        &record(id),
+        &round(&format!("{id}-1"), id, 1),
+        files,
+        &Keep::NOTHING,
+    )
+    .await
+    .unwrap();
 }
 
 fn anchor(snapshot: &str, path: &str) -> lattice_core::domain::git_review::Anchor {
@@ -181,8 +188,14 @@ async fn a_file_the_database_refuses_leaves_no_review_behind() {
     // the round are already in.
     let files = vec![modified("a.rs"), modified("a.rs")];
 
-    let refused =
-        repository::create_review(&db, &record("r1"), &round("s1", "r1", 1), &files).await;
+    let refused = repository::create_review(
+        &db,
+        &record("r1"),
+        &round("s1", "r1", 1),
+        &files,
+        &Keep::NOTHING,
+    )
+    .await;
 
     assert!(matches!(refused, Err(AppError::Database(_))), "{refused:?}");
     for table in ["git_reviews", "git_review_snapshots", "git_review_files"] {
@@ -215,6 +228,7 @@ async fn an_appended_round_brings_its_files_and_the_anchors_it_moved_in_one_writ
             title: Some("Staged changes"),
             anchors: std::slice::from_ref(&moved),
             discussions_read: &[DiscussionId::parse("d1").unwrap()],
+            keep: &Keep::NOTHING,
             now: 99,
         },
     )
@@ -262,6 +276,7 @@ async fn a_round_that_is_not_the_next_one_is_refused_and_nothing_is_written() {
             title: None,
             anchors: &[],
             discussions_read: &[],
+            keep: &Keep::NOTHING,
             now: 99,
         },
     )
@@ -276,6 +291,7 @@ async fn a_round_that_is_not_the_next_one_is_refused_and_nothing_is_written() {
             title: None,
             anchors: &[],
             discussions_read: &[],
+            keep: &Keep::NOTHING,
             now: 99,
         },
     )
@@ -315,6 +331,7 @@ async fn a_refresh_that_never_saw_a_discussion_cannot_be_written() {
             title: None,
             anchors: &[],
             discussions_read: &[],
+            keep: &Keep::NOTHING,
             now: 99,
         },
     )
@@ -567,4 +584,143 @@ async fn a_failing_conversation_delete_keeps_the_review() {
 
     assert!(result.is_err());
     assert_eq!(h.service.list(None).await.unwrap().len(), 1);
+}
+
+fn kept(seed: char, text: &str) -> KeptBlob {
+    KeptBlob {
+        id: blob(seed),
+        text: text.to_owned(),
+    }
+}
+
+async fn kept_ids(pool: &SqlitePool) -> Vec<String> {
+    sqlx::query_scalar("SELECT blob FROM git_review_kept_blobs ORDER BY blob")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_versions_a_round_kept_are_written_with_it_and_only_those_a_round_lists_stay() {
+    let (db, pool) = database().await;
+    // `2` is the version of a.rs the round lists; `9` is no file's version.
+    let blobs = [kept('2', "two\n"), kept('9', "nine\n")];
+
+    repository::create_review(
+        &db,
+        &record("r1"),
+        &round("r1-1", "r1", 1),
+        &[modified("a.rs")],
+        &Keep {
+            blobs: &blobs,
+            review_bytes: 100,
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(kept_ids(&pool).await, [blob('2').as_str()]);
+    let read = repository::kept_texts(&db, &review_id("r1"), &[blob('2'), blob('9')])
+        .await
+        .unwrap();
+    assert_eq!(read.text(&blob('2')), Some("two\n"));
+    assert_eq!(read.text(&blob('9')), None);
+    // Another review's versions are its own.
+    let other = repository::kept_texts(&db, &review_id("r2"), &[blob('2')])
+        .await
+        .unwrap();
+    assert!(other.is_empty());
+}
+
+#[tokio::test]
+async fn a_round_that_is_refused_takes_the_versions_it_kept_with_it() {
+    let (db, pool) = database().await;
+    let blobs = [kept('2', "two\n")];
+    let keep = Keep {
+        blobs: &blobs,
+        review_bytes: 100,
+    };
+
+    // A review whose files the database refuses.
+    let refused = repository::create_review(
+        &db,
+        &record("r1"),
+        &round("s1", "r1", 1),
+        &[modified("a.rs"), modified("a.rs")],
+        &keep,
+    )
+    .await;
+    assert!(refused.is_err());
+    assert_eq!(count(&pool, "git_review_kept_blobs").await, 0);
+
+    // A round that is not the next one.
+    made(&db, "r2", &[modified("a.rs")]).await;
+    let skipped = repository::append_snapshot(
+        &db,
+        &SnapshotAppend {
+            review: &review_id("r2"),
+            snapshot: &round("r2-3", "r2", 3),
+            files: &[modified("a.rs")],
+            comparison: None,
+            title: None,
+            anchors: &[],
+            discussions_read: &[],
+            keep: &keep,
+            now: 99,
+        },
+    )
+    .await;
+    assert!(matches!(skipped, Err(AppError::Conflict(_))), "{skipped:?}");
+    assert_eq!(count(&pool, "git_review_kept_blobs").await, 0);
+}
+
+#[tokio::test]
+async fn the_reviews_room_is_made_in_the_write_that_needs_it() {
+    let (db, pool) = database().await;
+    let first = [kept('2', "aaaa")];
+    repository::create_review(
+        &db,
+        &record("r1"),
+        &round("r1-1", "r1", 1),
+        &[modified("a.rs")],
+        &Keep {
+            blobs: &first,
+            review_bytes: 5,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept_ids(&pool).await, [blob('2').as_str()]);
+    // The second round's a.rs is another version; five bytes hold one of the two.
+    let second = [kept('5', "bbbb")];
+    let newer = FileChange {
+        new: side('5', FileMode::Regular, Some(4)),
+        ..modified("a.rs")
+    };
+
+    repository::append_snapshot(
+        &db,
+        &SnapshotAppend {
+            review: &review_id("r1"),
+            snapshot: &round("r1-2", "r1", 2),
+            files: &[newer],
+            comparison: None,
+            title: None,
+            anchors: &[],
+            discussions_read: &[],
+            keep: &Keep {
+                blobs: &second,
+                review_bytes: 5,
+            },
+            now: 99,
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        kept_ids(&pool).await,
+        [blob('5').as_str()],
+        "the older version went in the write that kept the newer"
+    );
 }

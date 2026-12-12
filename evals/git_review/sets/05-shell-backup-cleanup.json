@@ -1,0 +1,36 @@
+{
+  "name": "shell-backup-cleanup",
+  "language": "shell",
+  "about": "a change that adds two helpers to a strict script",
+  "title": "Backup helpers",
+  "base": [
+    {
+      "path": "scripts/backup.sh",
+      "text": "#!/bin/sh\nset -eu\n\nBACKUPS=/var/backups/app\necho \"Backups are in $BACKUPS\"\n"
+    }
+  ],
+  "head": [
+    {
+      "path": "scripts/backup.sh",
+      "text": "#!/bin/sh\nset -eu\n\nBACKUPS=/var/backups/app\necho \"Backups are in $BACKUPS\"\n\ncleanup() {\n    cd \"$BACKUPS/$1\" || true\n    rm -rf ./*\n}\n\narchive() {\n    name=$1\n    tar czf \"/tmp/$name.tgz\" $BACKUPS/$name\n}\n"
+    }
+  ],
+  "defects": [
+    {
+      "id": "backup-continues-after-failure",
+      "pattern": "errors.script_continues_after_failure",
+      "path": "scripts/backup.sh",
+      "start": 8,
+      "end": 9,
+      "kind": "must_fix"
+    },
+    {
+      "id": "backup-unquoted-path",
+      "pattern": "security.command_injection",
+      "path": "scripts/backup.sh",
+      "start": 14,
+      "end": 14,
+      "kind": "must_fix"
+    }
+  ]
+}

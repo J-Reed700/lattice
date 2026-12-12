@@ -569,6 +569,8 @@ fn main() {
                     "git_review_mark_sent",
                     "git_review_compose_ai_pass",
                     "git_review_export_markdown",
+                    "git_review_start_ai_pass",
+                    "git_review_cancel_ai_pass",
                 ]),
             )
             .plugin(

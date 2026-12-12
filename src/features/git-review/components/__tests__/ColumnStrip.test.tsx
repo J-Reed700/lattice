@@ -83,7 +83,8 @@ vi.mock('../../api/discussions', () => {
   };
 });
 
-vi.mock('../../api/queries', () => ({
+vi.mock('../../api/queries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/queries')>()),
   useFileDiff: (args: { path: string; enabled?: boolean; extended?: boolean }) => {
     mocks.reads.push({ path: args.path, enabled: args.enabled, extended: args.extended });
     return { data: mocks.diff, isPending: false, isError: false, error: null, refetch: vi.fn() };
@@ -820,12 +821,16 @@ describe('comparing with an earlier round', () => {
     expect(screen.getByRole('menuitem', { name: 'Compare with round 2' })).toBeInTheDocument();
   });
 
-  it('is not offered with one round, or when the head is not a commit', async () => {
-    const { unmount } = show(THREE(), { review: commitReview(1) });
-    await openMenu();
-    expect(screen.queryByRole('menuitem', { name: /Compare with round/ })).toBeNull();
-    unmount();
+  it('is offered for a head made of the files on disk too, which the backend kept the versions of', async () => {
+    // `reviewFixture` is a review of the files on disk.
     show(THREE(), { review: reviewFixture({ latestSequence: 3 }) });
+    await openMenu();
+    expect(screen.getByRole('menuitem', { name: 'Compare with round 1' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Compare with round 2' })).toBeInTheDocument();
+  });
+
+  it('is not offered with one round', async () => {
+    show(THREE(), { review: commitReview(1) });
     await openMenu();
     expect(screen.queryByRole('menuitem', { name: /Compare with round/ })).toBeNull();
   });

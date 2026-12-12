@@ -161,6 +161,8 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             lattice::features::git_review::plugin::git_review_mark_sent,
             lattice::features::git_review::plugin::git_review_compose_ai_pass,
             lattice::features::git_review::plugin::git_review_export_markdown,
+            lattice::features::git_review::plugin::git_review_start_ai_pass,
+            lattice::features::git_review::plugin::git_review_cancel_ai_pass,
             lattice::features::learning::plugin::get_learning_plan,
             lattice::features::learning::plugin::get_learning_portability_workspace,
             lattice::features::learning::plugin::export_learning_pack,

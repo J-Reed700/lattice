@@ -4,11 +4,16 @@
 //! A review is pinned. Nothing here runs by itself: a round is made when the
 //! person asks (create, refresh, a new comparison), and every discussion is
 //! re-anchored in the same unit of work that writes it, so a crash never
-//! leaves a round whose discussions are anchored to the one before.
+//! leaves a round whose discussions are anchored to the one before. The
+//! versions of files that git does not keep (the staged files, the files on
+//! disk) that the round read are written in that unit of work too (`kept`),
+//! and the old text a discussion is followed from is read from them when git
+//! has none.
 
 use super::errors::{needs_code_host, review_not_found};
 use super::fingerprint::SnapshotFingerprint;
 use super::globs::GlobSet;
+use super::kept::{self, Keep, KeptBlob};
 use super::reanchor::{reanchor_discussions, Reanchoring};
 use super::repository::{self, ReviewRecord, ReviewState, SnapshotAppend, SnapshotRecord};
 use super::service::{blocking, fresh_id, validated_title, GitReviewService};
@@ -18,7 +23,7 @@ use lattice_core::application::contracts::git_review::{
 };
 use lattice_core::domain::git_review::comparison::default_title;
 use lattice_core::domain::git_review::{
-    ComparisonSpec, DiscussionId, FileChange, ReviewId, SnapshotId,
+    BlobId, ComparisonSpec, DiscussionId, FileChange, ReviewId, SnapshotId,
 };
 use lattice_core::shared::Result;
 use std::sync::Arc;
@@ -32,6 +37,8 @@ enum Round {
     Next {
         captured: Box<Captured>,
         reanchoring: Reanchoring,
+        /// The versions of the new round's files that git does not keep.
+        kept: Vec<KeptBlob>,
     },
 }
 
@@ -53,7 +60,7 @@ impl GitReviewService {
         let session = self.session(root).await?;
         let root = session.root().to_string_lossy().into_owned();
         let settings = self.settings(&root).await?;
-        let captured = self.capture(&session, &asked, &settings).await?;
+        let (captured, kept) = self.capture(&session, &asked, &settings).await?;
         let now = self.now();
         let review = ReviewRecord {
             id: fresh_id(ReviewId::parse)?,
@@ -66,7 +73,12 @@ impl GitReviewService {
             updated_at: now,
         };
         let snapshot = snapshot_record(fresh_id(SnapshotId::parse)?, &review.id, 1, &captured, now);
-        repository::create_review(&self.database, &review, &snapshot, &captured.files).await?;
+        let keep = Keep {
+            blobs: &kept,
+            review_bytes: self.kept_limits.review_bytes,
+        };
+        repository::create_review(&self.database, &review, &snapshot, &captured.files, &keep)
+            .await?;
         self.review_dto(&review.id, StalenessDto::FRESH).await
     }
 
@@ -107,10 +119,18 @@ impl GitReviewService {
         let before = repository::snapshot_files(&self.database, &latest.id).await?;
         let next = fresh_id(SnapshotId::parse)?;
         let globs = GlobSet::compile(&settings.generated_globs)?;
+        // The versions the discussions were made on, where git no longer has
+        // them: the old text their lines are followed from (design §7.1).
+        let anchored: Vec<BlobId> = stored
+            .iter()
+            .filter_map(|discussion| discussion.anchor.blob.clone())
+            .collect();
+        let session = self.session_keeping(&session, id, &anchored).await?;
         let round = {
             let (session, comparison, next) =
                 (Arc::clone(&session), comparison.clone(), next.clone());
             let (default_base, budget) = (settings.default_base.clone(), self.stats_budget);
+            let limits = self.kept_limits;
             let latest = latest.clone();
             blocking(move || {
                 let captured =
@@ -118,25 +138,24 @@ impl GitReviewService {
                 if !comparison_changes && unchanged(&latest, &before, &captured) {
                     return Ok(Round::Unchanged(Box::new(captured.fingerprint)));
                 }
-                let reanchoring = reanchor_discussions(
-                    &session,
-                    &stored,
-                    &captured.files,
-                    &captured.resolved.sources(),
-                    &next,
-                );
+                let sources = captured.resolved.sources();
+                let reanchoring =
+                    reanchor_discussions(&session, &stored, &captured.files, &sources, &next);
+                let kept = kept::collect(&session, &sources, &captured.files, &limits);
                 Ok(Round::Next {
                     captured: Box::new(captured),
                     reanchoring,
+                    kept,
                 })
             })
             .await?
         };
-        let (captured, reanchoring) = match round {
+        let (captured, reanchoring, kept) = match round {
             Round::Next {
                 captured,
                 reanchoring,
-            } => (captured, reanchoring),
+                kept,
+            } => (captured, reanchoring, kept),
             Round::Unchanged(fingerprint) => {
                 // The files on disk or the index moved without changing what
                 // the review shows (a file touched, a change staged): the
@@ -158,6 +177,10 @@ impl GitReviewService {
             .then(|| retitled(&review, &comparison, captured.default_branch.as_deref()))
             .flatten();
         let snapshot = snapshot_record(next, id, latest.sequence.saturating_add(1), &captured, now);
+        let keep = Keep {
+            blobs: &kept,
+            review_bytes: self.kept_limits.review_bytes,
+        };
         repository::append_snapshot(
             &self.database,
             &SnapshotAppend {
@@ -168,6 +191,7 @@ impl GitReviewService {
                 title: title.as_deref(),
                 anchors: &reanchoring.updates,
                 discussions_read: &read,
+                keep: &keep,
                 now,
             },
         )
@@ -181,17 +205,29 @@ impl GitReviewService {
     }
 
     /// Resolves `asked` in `session` and reads the round it makes, with the
-    /// repository's generated-file globs.
+    /// repository's generated-file globs, and the versions of its files that
+    /// git does not keep.
     async fn capture(
         &self,
         session: &Arc<ReviewSession>,
         asked: &ComparisonSpec,
         settings: &repository::RepositorySettings,
-    ) -> Result<Captured> {
+    ) -> Result<(Captured, Vec<KeptBlob>)> {
         let globs = GlobSet::compile(&settings.generated_globs)?;
         let (session, asked) = (Arc::clone(session), asked.clone());
         let (default_base, budget) = (settings.default_base.clone(), self.stats_budget);
-        blocking(move || session.capture(&asked, default_base.as_ref(), &globs, budget)).await
+        let limits = self.kept_limits;
+        blocking(move || {
+            let captured = session.capture(&asked, default_base.as_ref(), &globs, budget)?;
+            let kept = kept::collect(
+                &session,
+                &captured.resolved.sources(),
+                &captured.files,
+                &limits,
+            );
+            Ok((captured, kept))
+        })
+        .await
     }
 
     /// Whether the repository has moved on from the round, and how: a head
