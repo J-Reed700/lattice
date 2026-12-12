@@ -65,6 +65,24 @@ export function anchorLabel(anchor: Pick<Wire.AnchorDto, 'side' | 'startLine' | 
   return `${lines} (${anchor.side})`;
 }
 
+/**
+ * Whether a comment's suggestion can be put in the file (design §12.13): it is the reader's or the model's (a
+ * draft is accepted as it is applied), on lines of the new version that are still where the discussion says,
+ * in a thread that began here and not on the code host.
+ */
+export function canApplySuggestion(
+  discussion: Pick<Wire.DiscussionDto, 'anchor' | 'anchorStatus' | 'origin'>,
+  comment: Pick<Wire.CommentDto, 'author' | 'suggestion'>,
+): boolean {
+  return (
+    comment.suggestion !== null &&
+    comment.author !== 'forge' &&
+    discussion.origin === 'local' &&
+    discussion.anchor.side === 'head' &&
+    (discussion.anchorStatus === 'current' || discussion.anchorStatus === 'moved')
+  );
+}
+
 /** The first line of a comment, cut to `max` characters, for a one-line summary. */
 export function excerpt(body: string, max = 90): string {
   const first = body.trim().split('\n')[0]?.trim() ?? '';

@@ -29,6 +29,7 @@ import {
   type EditorState,
   type Extension,
   type Range,
+  type Transaction,
 } from '@codemirror/state';
 import {
   Decoration,
@@ -284,14 +285,26 @@ function place(state: EditorState, blocks: readonly PlacedBlock[]): Placed {
   return { blocks, decorations: Decoration.set(widgets, true), notes: RangeSet.of<GutterMarker>(marks, true), positions };
 }
 
+/**
+ * The blocks after the text moved under them (the reader is editing it): each stays under the line it was under,
+ * wherever the edit left that line. A line is followed by where it starts, so text typed at the end of it stays
+ * with it and a line inserted above pushes it, and its block, down.
+ */
+function followEdit(blocks: readonly PlacedBlock[], transaction: Transaction): PlacedBlock[] {
+  const before = transaction.startState.doc;
+  const after = transaction.newDoc;
+  const move = (line: number): number =>
+    after.lineAt(transaction.changes.mapPos(before.line(Math.min(Math.max(line, 1), before.lines)).from, 1)).number;
+  return blocks.map((block) => ({ ...block, line: move(block.line), marks: block.marks.map(move) }));
+}
+
 const placedField = StateField.define<Placed>({
   create: (state) => place(state, []),
   update(placed, transaction) {
     for (const effect of transaction.effects) {
       if (effect.is(setInlineBlocks)) return place(transaction.state, effect.value);
     }
-    // The text moved under the blocks (it does not in a read-only view, but the lines would still be theirs).
-    return transaction.docChanged ? place(transaction.state, placed.blocks) : placed;
+    return transaction.docChanged ? place(transaction.state, followEdit(placed.blocks, transaction)) : placed;
   },
   provide: (field) => EditorView.decorations.from(field, (placed) => placed.decorations),
 });

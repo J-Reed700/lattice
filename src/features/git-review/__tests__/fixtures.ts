@@ -126,3 +126,21 @@ export const commitFixture = (shortId: string, subject: string): Wire.CommitSumm
   authoredAt: 1_700_000_000_000,
   parents: [],
 });
+
+/** A file of the repository as Explorer reads it, which is what an editor starts from. */
+export const explorerFileFixture = (
+  text: string,
+  path = 'src/a.rs',
+  overrides: Partial<Wire.ExplorerFileDto> = {},
+): Wire.ExplorerFileDto => ({
+  root: ROOT,
+  path,
+  text,
+  lineCount: text.split('\n').length - 1,
+  sizeBytes: text.length,
+  language: null,
+  binary: false,
+  tooLarge: false,
+  fingerprint: 'fp-0',
+  ...overrides,
+});

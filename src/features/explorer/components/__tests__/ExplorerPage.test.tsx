@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { open } from '@tauri-apps/plugin-dialog';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 
-import { useExplorerStore } from '@/features/explorer/stores/explorerStore';
+import { registerUnsavedWork, useExplorerStore } from '@/features/explorer/stores/explorerStore';
+import { FileEditDialogs, useFileBuffer } from '@/features/file-edit';
 import { useReaderStore } from '@/features/reading/stores/readerStore';
 import VaultAPI from '@/lib/api';
 import { useToastStore } from '@/stores/toastStore';
@@ -88,7 +89,7 @@ function renderPage(entry = '/explorer') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <MemoryRouter initialEntries={[entry]}>
-      <QueryClientProvider client={client}><ExplorerPage /><Address /></QueryClientProvider>
+      <QueryClientProvider client={client}><ExplorerPage /><Address /><FileEditDialogs /></QueryClientProvider>
     </MemoryRouter>,
   );
 }
@@ -199,6 +200,44 @@ describe('ExplorerPage followed from a link', () => {
     await waitFor(() => expect(address()).toBe('/explorer'));
   });
 
+  describe('while the open folder has unsaved edits', () => {
+    const OTHER = { root: '/work/other', name: 'other' };
+    const answers: Array<(proceed: boolean) => void> = [];
+    let unregister: () => void = () => undefined;
+    const confirm = vi.fn(() => new Promise<boolean>((resolve) => { answers.push(resolve); }));
+
+    beforeEach(() => {
+      answers.length = 0;
+      unregister = registerUnsavedWork({ paths: () => ['src/a.rs'], confirm });
+      useExplorerStore.setState({ root: OTHER, openPath: 'src/a.rs' });
+    });
+    afterEach(() => unregister());
+
+    it('asks once, and shows the linked file in the new folder only after the person goes on', async () => {
+      renderPage(link('/notes/history', 'src/deep/a.rs'));
+      await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+      // Nothing of the link is shown while the question is open: the file would be opened in the folder it is not in.
+      expect(useExplorerStore.getState()).toMatchObject({ root: OTHER, openPath: 'src/a.rs' });
+
+      await act(async () => answers[0]?.(true));
+
+      await waitFor(() => expect(useExplorerStore.getState().openPath).toBe('src/deep/a.rs'));
+      expect(useExplorerStore.getState().root).toMatchObject({ root: '/notes/history' });
+      expect(confirm).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves the open folder and its file as they are when the person chooses to stay', async () => {
+      renderPage(link('/notes/history', 'src/deep/a.rs', '7'));
+      await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+
+      await act(async () => answers[0]?.(false));
+
+      await waitFor(() => expect(address()).toBe('/explorer'));
+      expect(useExplorerStore.getState()).toMatchObject({ root: OTHER, openPath: 'src/a.rs', highlight: null });
+      expect(confirm).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('says why a linked folder could not be opened, and shows no file', async () => {
     mocks.resolveExplorerRoot.mockResolvedValue({ ok: false, error: 'Not a directory' });
     renderPage(link('/gone', 'a.rs'));
@@ -222,6 +261,48 @@ describe('ExplorerPage with a folder open', () => {
     await act(async () => { finish(); });
     expect(useExplorerStore.getState().root).toBeNull();
     expect(screen.getByRole('button', { name: 'Choose a folder' })).toBeInTheDocument();
+  });
+
+  describe('with unsaved edits', () => {
+    const PATH = 'notes/other.md';
+    let discard: () => void = () => undefined;
+
+    // The file is not the one open: closing the folder drops every file of it.
+    beforeEach(() => {
+      const { result } = renderHook(() => useFileBuffer(ROOT.root, PATH));
+      discard = result.current.discard;
+      act(() => {
+        result.current.start({ root: ROOT.root, path: PATH, text: 'one\n', fingerprint: 'f1' });
+        result.current.change('two\n');
+      });
+    });
+    afterEach(() => {
+      act(() => discard());
+    });
+
+    it('asks about them before the folder is closed, and closes nothing when the person stays', async () => {
+      renderPage();
+      click('Close folder');
+
+      const dialog = await screen.findByRole('dialog', { name: /Save your changes/ });
+      expect(within(dialog).getByText('other.md')).toBeInTheDocument();
+      expect(mocks.index.close).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Close folder' })).toBeEnabled());
+      expect(mocks.index.close).not.toHaveBeenCalled();
+      expect(useExplorerStore.getState().root).toEqual(ROOT);
+    });
+
+    it('closes the folder once the person has discarded them', async () => {
+      renderPage();
+      click('Close folder');
+
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Discard' }));
+
+      await waitFor(() => expect(useExplorerStore.getState().root).toBeNull());
+      expect(mocks.index.close).toHaveBeenCalledWith('/notes/history');
+    });
   });
 
   it('rebuilds or retries the index', () => {

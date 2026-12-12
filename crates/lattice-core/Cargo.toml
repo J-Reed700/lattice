@@ -55,7 +55,8 @@ uuid = { workspace = true }
 objc = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-# Parent-death binding for child processes (shared/process).
+# Parent-death binding for child processes (shared/process), and opening a file
+# without following a link at its last step (shared/fs/scope).
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]

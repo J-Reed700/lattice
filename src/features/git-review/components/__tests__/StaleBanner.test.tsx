@@ -38,6 +38,13 @@ describe('StaleBanner', () => {
     expect(screen.getByRole('status')).toHaveTextContent('The repository has changed');
   });
 
+  it('says what it was told to instead of the usual words about what is on screen', () => {
+    const onRefresh = vi.fn();
+    render(<StaleBanner review={stale({ filesChanged: true })} onRefresh={onRefresh} note="Your saved edits join the review when you leave Edit or refresh." />);
+    expect(screen.getByText('Your saved edits join the review when you leave Edit or refresh.')).toBeInTheDocument();
+    expect(screen.queryByText('What you are reading stays as it is until you refresh.')).toBeNull();
+  });
+
   it('names the key that refreshes, and cannot be pressed again while it refreshes', () => {
     banner(stale({ headMoved: true }), true);
     const button = screen.getByRole('button', { name: 'Refreshing…' });

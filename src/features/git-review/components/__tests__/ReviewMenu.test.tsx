@@ -11,9 +11,12 @@ import { renderWithApi } from '@/tests/renderWithApi';
 
 import '@/tests/interactionDom';
 
-import { failed, ok, refFixture, repositoryFixture, reviewFixture, settingsFixture } from '../../__tests__/fixtures';
+import { fileEdit, fileOnDisk, resetFileEdit, typedInto } from '../../__tests__/fileEditMock';
+import { failed, ok, refFixture, repositoryFixture, reviewFixture, ROOT, settingsFixture } from '../../__tests__/fixtures';
 import { ReviewChatActionsContext, type ReviewChatActions } from '../../hooks/useReviewChatActions';
 import { ReviewMenu, ReviewMenuDialogs, type ReviewDialog } from '../ReviewMenu';
+
+vi.mock('@/features/file-edit', async () => (await import('../../__tests__/fileEditMock')).fileEditModule());
 
 /** The menu with its dialogs, kept where the toolbar keeps them. */
 function Harness({ review, onDeleted }: { review: Wire.GitReviewDto; onDeleted: () => void }) {
@@ -55,7 +58,10 @@ const open = async (user: ReturnType<typeof userEvent.setup>, item: string) => {
 
 const toasts = () => useToastStore.getState().toasts.map(({ title, message }) => ({ title, message }));
 
-beforeEach(() => useToastStore.setState({ toasts: [] }));
+beforeEach(() => {
+  useToastStore.setState({ toasts: [] });
+  resetFileEdit();
+});
 
 describe('the review\'s menu', () => {
   it('offers what can be done to the review as a whole', async () => {
@@ -209,6 +215,37 @@ describe('deleting', () => {
     expect(gitReviewDelete).not.toHaveBeenCalled();
     expect(onDeleted).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  describe('with edits that are not saved', () => {
+    beforeEach(() => {
+      fileOnDisk(ROOT, 'src/a.rs', 'one\n');
+      typedInto(ROOT, 'src/a.rs', 'two\n');
+    });
+
+    it('asks about them first, and deletes once the person has dealt with them', async () => {
+      const gitReviewDelete = vi.fn().mockResolvedValue(ok(null));
+      const { user, onDeleted } = renderMenu(reviewFixture(), { gitReviewDelete });
+      await open(user, 'Delete…');
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+
+      await waitFor(() => expect(onDeleted).toHaveBeenCalledOnce());
+      expect(fileEdit.guards).toEqual([{ root: ROOT, paths: ['src/a.rs'] }]);
+      expect(gitReviewDelete).toHaveBeenCalledWith('r1', false);
+    });
+
+    it('keeps the review when the person chooses to stay', async () => {
+      fileEdit.guardAnswer = false;
+      const gitReviewDelete = vi.fn();
+      const { user, onDeleted } = renderMenu(reviewFixture(), { gitReviewDelete });
+      await open(user, 'Delete…');
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+
+      await waitFor(() => expect(fileEdit.guards).toHaveLength(1));
+      expect(gitReviewDelete).not.toHaveBeenCalled();
+      expect(onDeleted).not.toHaveBeenCalled();
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
   });
 
   it('stays open and says why when it could not', async () => {

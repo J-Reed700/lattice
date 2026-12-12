@@ -25,7 +25,8 @@ export type ReviewAction =
   | 'cycleToolbar' | 'toggleChat' | 'swapChatSide' | 'askChat'
   | 'overview' | 'submitReview'
   | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'toggleMap' | 'textLarger' | 'textSmaller' | 'textReset'
-  | 'suggestChange' | 'askTangent' | 'copyLink' | 'exploreLines';
+  | 'suggestChange' | 'askTangent' | 'copyLink' | 'exploreLines'
+  | 'toggleEdit' | 'saveFile';
 
 export type ReviewActionHandlers = Partial<Record<ReviewAction, () => void>>;
 
@@ -33,7 +34,7 @@ export type ReviewActionHandlers = Partial<Record<ReviewAction, () => void>>;
 export type KeyScope = 'strip' | 'page';
 
 /** The delivery step an action arrives in; the table lists them all, only some are bound yet. */
-export type KeySince = 'v1' | 'discussions' | 'chat' | 'forge' | 'handling';
+export type KeySince = 'v1' | 'discussions' | 'chat' | 'forge' | 'handling' | 'edit';
 
 export interface ReviewKey {
   action: ReviewAction;
@@ -85,10 +86,13 @@ export const REVIEW_KEYMAP: readonly ReviewKey[] = [
   { action: 'askTangent', keys: ['t'], label: 'Ask a tangent about the selection', scope: 'strip', since: 'handling' },
   { action: 'copyLink', keys: ['y'], label: 'Copy a link to the selection', scope: 'strip', since: 'handling' },
   { action: 'exploreLines', keys: ['e'], label: 'Open the selection in Explorer', scope: 'strip', since: 'handling' },
+  // Edit mode: typing in the new version of the files on disk.
+  { action: 'toggleEdit', keys: ['⌘E'], label: 'Edit the files, or go back to reviewing', scope: 'page', since: 'edit' },
+  { action: 'saveFile', keys: ['⌘S'], label: 'Save the file in the column', scope: 'strip', since: 'edit' },
 ];
 
 /** What is bound so far. Later steps list their keys in the table and switch on here. */
-const BOUND_SINCE: ReadonlySet<KeySince> = new Set<KeySince>(['v1', 'discussions', 'chat', 'forge', 'handling']);
+const BOUND_SINCE: ReadonlySet<KeySince> = new Set<KeySince>(['v1', 'discussions', 'chat', 'forge', 'handling', 'edit']);
 
 export const isBound = (entry: ReviewKey): boolean => BOUND_SINCE.has(entry.since);
 

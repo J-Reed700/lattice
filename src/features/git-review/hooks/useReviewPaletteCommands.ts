@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 
-import { FolderOpen, GitBranch, GitCompareArrows, PanelTop } from 'lucide-react';
+import { FolderOpen, GitBranch, GitCompareArrows, PanelTop, Pencil } from 'lucide-react';
 
 import { useRegisterPaletteCommands } from '@/features/palette/hooks/useRegisterPaletteCommands';
 import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
@@ -12,6 +12,7 @@ import { useStartReview } from './useStartReview';
 import { useReviews } from '../api/queries';
 import { baseName } from '../model/comparison';
 import { repositoryPath, REVIEW_START_PATH } from '../model/paths';
+import { useEditViewStore } from '../stores/editViewStore';
 
 const GROUP = 'Review';
 /** Repositories offered by name, most recently reviewed first. */
@@ -87,6 +88,17 @@ export function useReviewPaletteCommands({ root, reviewOpen, onToggleToolbar }: 
         shortcut: '⌘\\',
         enabled: reviewOpen,
         run: onToggleToolbar,
+      },
+      {
+        id: 'review.edit',
+        label: 'Toggle Edit mode',
+        group: GROUP,
+        icon: Pencil,
+        keywords: ['edit', 'type', 'save', 'files'],
+        shortcut: '⌘E',
+        enabled: reviewOpen,
+        // The page that is open has the toggle; the palette is mounted above it.
+        run: () => useEditViewStore.getState().toggler?.(),
       },
     ],
     [branchRoot, navigate, onToggleToolbar, recent, reviewOpen, start],

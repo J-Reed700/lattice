@@ -50,13 +50,33 @@ pub struct ExplorerListingDto {
 pub struct ExplorerFileDto {
     pub root: String,
     pub path: String,
-    /// `None` when the file is binary or over the size cap.
+    /// `None` when the file is binary or over the size cap. Without a
+    /// leading byte-order mark, which the editor cannot show and a save puts
+    /// back.
     pub text: Option<String>,
     pub line_count: u32,
     pub size_bytes: u64,
     pub language: Option<String>,
     pub binary: bool,
     pub too_large: bool,
+    /// The SHA-256 of the file's bytes, lowercase hex: the version an edit
+    /// starts from. Present only when the whole file was read as plain UTF-8
+    /// text, which is the only kind Lattice saves; `None` for a binary,
+    /// oversized or non-UTF-8 file. Left out of the reply when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+}
+
+/// What saving a file came to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SaveOutcomeDto {
+    /// The file on disk now holds the saved text; `fingerprint` is its new
+    /// version.
+    Saved { fingerprint: String },
+    /// The file changed on disk since the editor started from it, so nothing
+    /// was written. `text` and `fingerprint` are the disk's version now.
+    Conflict { fingerprint: String, text: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]

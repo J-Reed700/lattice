@@ -4,12 +4,13 @@ import { statusLabel } from './filter';
 import { plural } from './format';
 
 /** A file's marks in words, for the name of its button in the file list and on the map: colour and counts are never the only signal. */
-export function describeFile(file: Wire.FileChangeDto, tangents = 0): string {
+export function describeFile(file: Wire.FileChangeDto, tangents = 0, unsaved = false): string {
   const marks = [statusLabel(file.status)];
   if (file.viewed === 'yes') marks.push('viewed');
   if (file.viewed === 'changedSince') marks.push('changed since viewed');
   if (file.openDiscussions > 0) marks.push(plural(file.openDiscussions, 'open discussion', 'open discussions'));
   if (tangents > 0) marks.push(plural(tangents, 'tangent', 'tangents'));
+  if (unsaved) marks.push('unsaved edits');
   return `${file.path}, ${marks.join(', ').toLowerCase()}`;
 }
 

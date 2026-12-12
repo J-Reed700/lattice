@@ -35,6 +35,20 @@ async explorerReadFile(root: string, path: string) : Promise<Result<ExplorerFile
 }
 },
 /**
+ * Saves the text of an edited file, if the file is still the version the
+ * editor started from (`expected_fingerprint`); otherwise writes nothing and
+ * returns the disk's version. Only a folder in the Explorer's list can be
+ * written to.
+ */
+async explorerSaveFile(root: string, path: string, expectedFingerprint: string, text: string) : Promise<Result<SaveOutcomeDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:explorer|explorer_save_file", { root, path, expectedFingerprint, text }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The files in the folder a path from an answer most likely means: the path
  * itself when it exists, else files whose path ends with it, else files of
  * the same name. Empty when none match.
@@ -70,7 +84,13 @@ async setConversationExplorerRoot(conversationId: string, root: string | null) :
 /**
  * Opens the folder's index and starts or resumes indexing it. Any other
  * open folder is closed first. The folder joins the folders list, or moves
- * up it.
+ * up it, whether or not its index opens.
+ *
+ * The list is also what says a folder's files may be saved, in Explorer and
+ * in Review, which opens its folder here. So the folder is listed first: the
+ * index can take a while (it waits for the folder before it to close) or
+ * fail, and neither should leave a folder the person is editing unable to
+ * save.
  */
 async explorerIndexOpen(root: string) : Promise<Result<FolderIndexStatusDto, ApiError>> {
     try {
@@ -8225,9 +8245,18 @@ ignored: boolean }
 export type ExplorerEntryKind = "directory" | "file"
 export type ExplorerFileDto = { root: string; path: string;
 /**
- * `None` when the file is binary or over the size cap.
+ * `None` when the file is binary or over the size cap. Without a
+ * leading byte-order mark, which the editor cannot show and a save puts
+ * back.
  */
-text: string | null; lineCount: number; sizeBytes: number; language: string | null; binary: boolean; tooLarge: boolean }
+text: string | null; lineCount: number; sizeBytes: number; language: string | null; binary: boolean; tooLarge: boolean;
+/**
+ * The SHA-256 of the file's bytes, lowercase hex: the version an edit
+ * starts from. Present only when the whole file was read as plain UTF-8
+ * text, which is the only kind Lattice saves; `None` for a binary,
+ * oversized or non-UTF-8 file. Left out of the reply when absent.
+ */
+fingerprint?: string | null }
 /**
  * What the user is looking at when they send: the open file and the
  * selected lines. Rides along on each Explorer turn.
@@ -12636,6 +12665,20 @@ expectedRevision: number }
 export type SaveLearningRecallCardRequestDto = { operationId: string; programId: string; cardId: string; expectedContentRevision: number | null; format: LearningRecallCardFormat; content: LearningRecallContentDto; sourceVersionIds: string[]; changeReason: string }
 export type SaveLearningRuntimeProfileRequestDto = { operationId: string; programId: string; profileId: string; expectedRevision: number | null; name: string; engine: LearningContainerEngine; imageId: string; command: string[]; limits: LearningLabLimits }
 /**
+ * What saving a file came to.
+ */
+export type SaveOutcomeDto =
+/**
+ * The file on disk now holds the saved text; `fingerprint` is its new
+ * version.
+ */
+{ kind: "saved"; fingerprint: string } |
+/**
+ * The file changed on disk since the editor started from it, so nothing
+ * was written. `text` and `fingerprint` are the disk's version now.
+ */
+{ kind: "conflict"; fingerprint: string; text: string }
+/**
  * A saved web article's files and the facts the archive keeps about it.
  */
 export type SavedWebArticleDto = {
@@ -14709,6 +14752,7 @@ export type CommandArgs = {
 	explorer_locate_file: { root: string; path: string };
 	explorer_read_file: { root: string; path: string };
 	explorer_resolve_root: { path: string };
+	explorer_save_file: { root: string; path: string; expectedFingerprint: string; text: string };
 	explorer_search: { root: string; query: string; regex: boolean; pathPrefix?: string | null; maxResults?: number | null };
 	export_all_learning_packs: { request: ExportAllLearningPacksRequestDto };
 	export_learning_checker_examples: { request: ExportLearningCheckerExamplesRequestDto };
@@ -15249,6 +15293,7 @@ export type CommandResults = {
 	explorer_locate_file: string[];
 	explorer_read_file: ExplorerFileDto;
 	explorer_resolve_root: ExplorerRootDto;
+	explorer_save_file: SaveOutcomeDto;
 	explorer_search: ExplorerSearchResultDto;
 	export_all_learning_packs: ExportAllLearningPacksResultDto;
 	export_learning_checker_examples: ExportedLearningCheckerExamplesDto | null;

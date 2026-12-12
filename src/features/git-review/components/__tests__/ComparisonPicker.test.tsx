@@ -109,6 +109,62 @@ describe('each mode builds the comparison it names', () => {
   });
 });
 
+describe('a branch with the work not yet committed to it', () => {
+  const checkbox = () => screen.queryByRole('checkbox', { name: /Include my uncommitted changes/ });
+
+  async function onTheBranch() {
+    const rendered = renderPicker();
+    await rendered.user.click(screen.getByRole('tab', { name: 'Branch' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Branch' })).toHaveTextContent('feat/review'));
+    return rendered;
+  }
+
+  it('is offered for the branch that is checked out, and compares the default branch with the files on disk', async () => {
+    const { onApply, user } = await onTheBranch();
+    expect(checkbox()).not.toBeChecked();
+    await user.click(checkbox()!);
+    await apply(user);
+    expect(onApply).toHaveBeenLastCalledWith({ mode: 'range', base: 'main', head: 'worktree', threeDot: true });
+  });
+
+  it('compares the branch chosen with the files on disk, when one was', async () => {
+    const { onApply, user } = await onTheBranch();
+    await choose(user, 'Compared against', /^develop/);
+    await user.click(checkbox()!);
+    await apply(user);
+    expect(onApply).toHaveBeenLastCalledWith({ mode: 'range', base: 'develop', head: 'worktree', threeDot: true });
+  });
+
+  it('is an ordinary branch review while it is not ticked', async () => {
+    const { onApply, user } = await onTheBranch();
+    await apply(user);
+    expect(onApply).toHaveBeenLastCalledWith({ mode: 'branch', head: 'feat/review', base: null });
+  });
+
+  it('is not offered for another branch, which has no files on disk of its own, and is not carried to it', async () => {
+    const { onApply, user } = await onTheBranch();
+    await user.click(checkbox()!);
+    await choose(user, 'Branch', /^main/);
+    expect(checkbox()).toBeNull();
+    await apply(user);
+    expect(onApply).toHaveBeenLastCalledWith({ mode: 'branch', head: 'main', base: null });
+  });
+
+  it('is not offered in the other modes', async () => {
+    const { user } = renderPicker();
+    expect(checkbox()).toBeNull();
+    await user.click(screen.getByRole('tab', { name: 'Range' }));
+    expect(checkbox()).toBeNull();
+  });
+
+  it('opens ticked on a review that has it, as the branch review it is', async () => {
+    renderPicker({ value: { mode: 'range', base: 'develop', head: 'worktree', threeDot: true } });
+    expect(screen.getByRole('tab', { name: 'Branch', selected: true })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Compared against' })).toHaveTextContent('develop'));
+    expect(checkbox()).toBeChecked();
+  });
+});
+
 describe('the refs on offer', () => {
   it('say what each is and how far it is from the default branch', async () => {
     const { user } = renderPicker();

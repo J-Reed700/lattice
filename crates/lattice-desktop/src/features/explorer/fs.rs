@@ -1,5 +1,5 @@
 //! Read-only filesystem work inside a scope: listing, reading, searching and
-//! finding files. Nothing here writes to the folder.
+//! finding files. Nothing here writes to the folder; saving a file is `edit`.
 //!
 //! Walking honours `.gitignore` (inside a git repository or not) and always
 //! skips `.git`. Symlinks are never followed by a walk; a listing shows one
@@ -10,11 +10,13 @@ use super::dto::{
     ExplorerSearchMatchDto, ExplorerSearchResultDto,
 };
 use ignore::WalkBuilder;
+use lattice_core::domain::file_edit::{self, split_bom, DiskText, Fingerprint};
 use lattice_core::shared::fs::language::language_for;
 use lattice_core::shared::fs::scope::{Scope, ScopedPath};
 use lattice_core::shared::path_safety::reject_parent_components;
 use lattice_core::shared::{AppError, Result};
 use regex::{Regex, RegexBuilder};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io::Read;
@@ -22,8 +24,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Files over this are not opened as text: the viewer and the model get the
-/// size and a `too_large` flag instead.
-pub const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
+/// size and a `too_large` flag instead. It is the limit of what can be edited
+/// and saved too, which the domain owns, so a file a save writes is always one
+/// that opens again.
+pub const MAX_TEXT_BYTES: u64 = file_edit::MAX_TEXT_BYTES as u64;
 
 /// A NUL byte in this prefix marks a file as binary, as git decides it.
 const BINARY_SNIFF_BYTES: usize = 8 * 1024;
@@ -231,9 +235,8 @@ pub(super) fn read_line_piece(
     }
 }
 
-/// Reads up to `limit` bytes, and says whether the file had more.
-pub(super) fn read_prefix(path: &Path, limit: u64) -> std::io::Result<(Vec<u8>, bool)> {
-    let file = std::fs::File::open(path)?;
+/// Reads up to `limit` bytes of a file, and says whether it had more.
+pub(super) fn read_prefix(file: impl Read, limit: u64) -> std::io::Result<(Vec<u8>, bool)> {
     let mut bytes = Vec::new();
     file.take(limit + 1).read_to_end(&mut bytes)?;
     let cut = bytes.len() as u64 > limit;
@@ -245,13 +248,14 @@ pub(super) fn read_prefix(path: &Path, limit: u64) -> std::io::Result<(Vec<u8>, 
 /// handing each to `visit` until it returns false, and counts them all. Read
 /// in one pass with constant memory: a line longer than [`LINE_PIECE_BYTES`]
 /// arrives in pieces, each with the line's number. Invalid UTF-8 is
-/// replaced, as the viewer replaces it.
+/// replaced, as the viewer replaces it. `path` is a file's name exactly, as
+/// [`read_file`] gave it or a reference holds it.
 pub(super) fn scan_lines(
     scope: &Scope,
     path: &str,
     visit: &mut dyn FnMut(u32, &str) -> bool,
 ) -> Result<u32> {
-    let file = scope.resolve(path)?;
+    let file = scope.resolve_exact(path)?;
     let read_error = |error: std::io::Error| AppError::FileRead {
         path: file.relative.clone(),
         reason: error.to_string(),
@@ -279,30 +283,41 @@ pub(super) fn scan_lines(
     Ok(total)
 }
 
+/// The file's text and its fingerprint. The path is the file's exact name, as
+/// a listing gives it: the fingerprint is what a save of that same path
+/// compares against, so both must mean the same file.
 pub fn read_file(scope: &Scope, path: &str) -> Result<ExplorerFileDto> {
-    let file = scope.resolve(path)?;
+    let file = scope.resolve_exact(path)?;
     let read_error = |error: std::io::Error| AppError::FileRead {
         path: file.relative.clone(),
         reason: error.to_string(),
     };
-    let metadata = std::fs::metadata(&file.canonical).map_err(read_error)?;
+    let mut handle = file.open_file().map_err(read_error)?;
+    let metadata = handle.metadata().map_err(read_error)?;
     if !metadata.is_file() {
         return Err(AppError::InvalidInput(format!(
             "Not a file: {}",
             file.relative
         )));
     }
-    let size_bytes = metadata.len();
     let language = language_for(&file.relative);
-    let too_large = size_bytes > MAX_TEXT_BYTES;
-    let limit = if too_large {
+    let limit = if metadata.len() > MAX_TEXT_BYTES {
         BINARY_SNIFF_BYTES as u64
     } else {
         MAX_TEXT_BYTES
     };
-    let (bytes, _) = read_prefix(&file.canonical, limit).map_err(read_error)?;
+    let (bytes, cut) = read_prefix(&mut handle, limit).map_err(read_error)?;
+    // A file can grow after it was measured. What was read is then the start
+    // of a file that is now too large, not a version of it, and no
+    // fingerprint may name it.
+    let size_bytes = metadata.len().max(bytes.len() as u64 + u64::from(cut));
+    let too_large = size_bytes > MAX_TEXT_BYTES;
     let binary = looks_binary(&bytes);
-    let text = (!too_large && !binary).then(|| String::from_utf8_lossy(&bytes).into_owned());
+    let (text, fingerprint) = if too_large || binary {
+        (None, None)
+    } else {
+        text_and_fingerprint(&bytes)
+    };
     let line_count = text
         .as_deref()
         .map_or(0, |text| text.lines().count() as u32);
@@ -316,7 +331,33 @@ pub fn read_file(scope: &Scope, path: &str) -> Result<ExplorerFileDto> {
         language,
         binary,
         too_large,
+        fingerprint,
     })
+}
+
+/// The fingerprint of a file's bytes: the name of that version of the file,
+/// which a save carries back to say what the editor started from.
+pub(super) fn fingerprint_of(bytes: &[u8]) -> Fingerprint {
+    Fingerprint::from_digest(Sha256::digest(bytes).into())
+}
+
+/// The text of a file that was read whole, and its fingerprint when it is
+/// plain UTF-8 text, the only kind an edit can save back unchanged. Any
+/// other file is shown with its invalid bytes replaced, as the viewer always
+/// has, and has no fingerprint, so nothing offers to save it. The
+/// byte-order mark is left off the text either way: the editor cannot show
+/// it, and a save puts it back.
+fn text_and_fingerprint(bytes: &[u8]) -> (Option<String>, Option<String>) {
+    match DiskText::read(bytes) {
+        Ok(disk) => (
+            Some(disk.into_text()),
+            Some(fingerprint_of(bytes).to_string()),
+        ),
+        Err(_) => {
+            let (_, body) = split_bom(bytes);
+            (Some(String::from_utf8_lossy(body).into_owned()), None)
+        }
+    }
 }
 
 /// A search over the scope's text files.

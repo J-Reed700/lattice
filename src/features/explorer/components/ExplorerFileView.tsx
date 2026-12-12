@@ -1,13 +1,16 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 
 import { ChevronLeft, ChevronRight, FileQuestion, X } from 'lucide-react';
 
 import { useExplorerFileQuery, useExplorerLocateQuery } from '@/features/explorer/api/queries';
 import { useExplorerStore } from '@/features/explorer/stores/explorerStore';
+import { EditToggle, whyNotEditable } from '@/features/file-edit';
 import { resolveLanguage } from '@/lib/code/languages';
+import { toast } from '@/stores/toastStore';
 import { formatBytes } from '@/utils/formatters';
 
 import { ExplorerCode } from './ExplorerCode';
+import { useExplorerEditMode } from '../hooks/useExplorerEditMode';
 import { describeLines } from '../model/describeLines';
 
 /**
@@ -67,7 +70,10 @@ const MOD = isMac ? '⌘' : 'Ctrl+';
 const NAV_BUTTON =
   'inline-flex h-6 w-6 items-center justify-center rounded-sm text-text-tertiary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.08)] hover:text-text-primary disabled:pointer-events-none disabled:opacity-35';
 
-/** The middle column: the open file, read-only. `onAskInChat` puts the cursor in the folder's chat. */
+/**
+ * The middle column: the open file, read-only until Edit mode (⌘E) turns it into an editor.
+ * `onAskInChat` puts the cursor in the folder's chat.
+ */
 export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInChat?: () => void }) {
   const openPath = useExplorerStore((state) => state.openPath);
   const selection = useExplorerStore((state) => state.selection);
@@ -77,12 +83,14 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
   const goBack = useExplorerStore((state) => state.goBack);
   const goForward = useExplorerStore((state) => state.goForward);
 
-  // ⌘[ and ⌘] step through the files opened, as in a browser or an editor.
+  // ⌘[ and ⌘] step through the files opened, as in a browser or an editor. Pressed in a dialog that is open, they
+  // are not a request to leave the file.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = isMac ? event.metaKey : event.ctrlKey;
       if (!mod || event.altKey || event.shiftKey) return;
       if (event.key !== '[' && event.key !== ']') return;
+      if (event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]')) return;
       event.preventDefault();
       if (event.key === '[') goBack();
       else goForward();
@@ -92,6 +100,14 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
   }, [goBack, goForward]);
 
   const file = useExplorerFileQuery(root, openPath);
+  const data = file.data;
+  // Why Edit mode cannot be turned on for this file: what the read says, until it has.
+  const notEditable = file.isPending ? 'Opening…' : file.isError ? "This file couldn't be read." : data ? whyNotEditable(data) : null;
+  const { editing, toggle, dirty } = useExplorerEditMode(root, openPath, notEditable);
+  const cannotEdit = useCallback((reason: string) => {
+    toast.warning("This file can't be edited", { message: reason });
+    useExplorerStore.getState().setEditing(false);
+  }, []);
 
   if (!openPath) {
     return (
@@ -101,7 +117,6 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
     );
   }
 
-  const data = file.data;
   const text = data && !data.binary && !data.tooLarge ? data.text : null;
   const languageLabel = data ? resolveLanguage(openPath, data.language)?.label ?? data.language : null;
   const segments = openPath.split('/');
@@ -139,6 +154,7 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
             {data.lineCount.toLocaleString()} {data.lineCount === 1 ? 'line' : 'lines'}{languageLabel ? ` · ${languageLabel}` : ''}
           </span>
         )}
+        <EditToggle editing={editing} onToggle={toggle} disabledReason={notEditable} dirty={dirty} />
       </div>
       <div className="min-h-0 flex-1">
         {file.isPending ? (
@@ -152,6 +168,8 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
             path={openPath}
             text={text}
             language={data?.language ?? null}
+            editing={editing}
+            onCannotEdit={cannotEdit}
             onAskInChat={onAskInChat}
           />
         ) : data ? (
