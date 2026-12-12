@@ -1,0 +1,47 @@
+[package]
+name = "lattice-git"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Reads git repositories for Review: implements lattice-core's GitOpenerPort, GitRepositoryPort and TextDiffPort with gix and imara-diff. Read-only; runs no program."
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+lattice-core = { path = "../lattice-core" }
+# Pure-Rust git: no libgit2, no C, no `git` binary. Only the features Review
+# reads with; none of the network, credential, merge, checkout, archive or
+# worktree-mutation features.
+#   status    index-to-worktree comparison and the untracked-file walk (it
+#             brings dirwalk, index, excludes and blob-diff with it)
+#   revision  rev-spec parsing, merge bases and rev walks
+#   attributes  `.gitattributes` lookups (`linguist-generated`, `-diff`, `filter=lfs`)
+#   blame     `Repository::blame_file`, over gix-blame
+#   parallel  makes `ThreadSafeRepository` `Send + Sync`, which the port
+#             requires; without it gix's handles are single-threaded
+#   sha1, sha256  both object formats, so a SHA-256 repository opens (gix
+#             refuses a hash it was not built with)
+# This does NOT mean no program-spawning code is compiled in: `attributes`
+# (and so `status`) brings gix's `command` support, which is what runs a
+# `filter.<driver>` or a diff driver's `textconv` when an attribute names one.
+# That code is present; what keeps it from running is `repo.rs::lock_down`,
+# which removes every `filter` section and `diff.<driver>` from the
+# configuration in memory before any handle reads a file, so a `.gitattributes`
+# line naming a driver finds none. The test that holds this is
+# `tests/read_only.rs`: it sets up a trapped filter, proves with plain `git`
+# that the trap fires, and proves this crate's reads leave it untouched.
+gix = { version = "0.91", default-features = false, features = ["status", "revision", "attributes", "blame", "parallel", "sha1", "sha256"] }
+imara-diff = "0.2"
+sha2 = { workspace = true }
+hex = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+lattice-core = { path = "../lattice-core", features = ["test-support"] }
+proptest = { workspace = true }
+tempfile = { workspace = true }

@@ -144,6 +144,12 @@ or `tokio::process::Command` anywhere else fails. A launch that must outlive
 Lattice (revealing a file in the OS file manager) carries a
 `// detached-process: <reason>` comment directly above the statement or its fn.
 
+It holds `adapter-crate-import` at zero as well: only `crates/lattice-git` names
+`gix` or `imara_diff`, only `crates/lattice-forge` may make forge HTTP calls
+(naming `reqwest` in `features/git_review` or in core's `git_review` modules and
+ports fails), and only `interfaces/di` names `lattice_git` or `lattice_forge`.
+Everything else reaches git and the forges through the core ports.
+
 Use the shared mechanisms instead of a feature-local copy:
 `shared::runtime::background::spawn` for detached tasks (a deliberate raw
 spawn needs a `// raw-spawn: <reason>` comment); a job kind on the shared job

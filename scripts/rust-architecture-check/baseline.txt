@@ -15,6 +15,10 @@
 # which ends it with Lattice (raw-process, held at zero); a launch that must
 # outlive Lattice carries a `// detached-process: <reason>` comment directly
 # above the statement or its fn.
+# Review reads git only through crates/lattice-git (the one crate that names
+# gix and imara_diff) and talks to forges only through crates/lattice-forge;
+# the app names those two crates only in interfaces/di (adapter-crate-import,
+# held at zero).
 # State a static holds belongs in a value the composition root builds and
 # passes on; only a derived constant or a hook the process owns by nature
 # (a panic hook, an OS callback target) may stay global, marked with a
@@ -61,6 +65,14 @@
 #                                                         model_contract::legacy; held at zero, so
 #                                                         never listed here. Import the module and
 #                                                         write `legacy::...`
+#   adapter-crate-import <file> <crate>                   gix or imara_diff named outside
+#                                                         crates/lattice-git; reqwest named in
+#                                                         Review's forge code (features/git_review,
+#                                                         core's git_review modules and ports)
+#                                                         outside crates/lattice-forge; lattice_git
+#                                                         or lattice_forge named outside
+#                                                         interfaces/di; held at zero, so never
+#                                                         listed here
 
 feature-reexport features/conversation/chat/ports.rs lattice_core 2
 feature-reexport features/favorites/dto.rs lattice_core 1

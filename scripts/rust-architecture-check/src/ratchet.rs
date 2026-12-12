@@ -29,6 +29,12 @@
 //! source roots are walked separately and their findings counted together; a
 //! library root's subjects start with its crate directory, `lattice-learning/`.
 //!
+//! `adapter-crate-import` is held at zero as well (design §5.5 rule 2). Review's
+//! adapters are the only crates that name gix and imara-diff (`lattice-git`)
+//! or make forge HTTP calls (`lattice-forge`), and only `interfaces/di` names
+//! the adapter crates themselves; the check reads their source roots like any
+//! library root.
+//!
 //! The composition root (`bootstrap`) builds the app, so it names every
 //! feature and the `Container`. It must stay a leaf: only the crate entry
 //! points (`main.rs`, `lib.rs`, `bin/*`) and its own files may name it.
@@ -60,7 +66,8 @@ pub const FILE_LENGTH: &str = "file-length";
 pub const COMPOSITION_ROOT_IMPORT: &str = "composition-root-import";
 pub const OLD_MODEL_CALL: &str = "old-model-call";
 pub const LEGACY_ITEM_IMPORT: &str = "legacy-item-import";
-const RULES: [&str; 12] = [
+pub const ADAPTER_CRATE_IMPORT: &str = "adapter-crate-import";
+const RULES: [&str; 13] = [
     INFRASTRUCTURE_IMPORTS_FEATURE,
     FEATURE_EDGE,
     FEATURE_CYCLE,
@@ -73,10 +80,16 @@ const RULES: [&str; 12] = [
     FILE_LENGTH,
     OLD_MODEL_CALL,
     LEGACY_ITEM_IMPORT,
+    ADAPTER_CRATE_IMPORT,
 ];
 /// Rules held at zero. They never appear in the baseline, so any finding
 /// fails, even while the baseline is being written.
-const ZERO_RULES: [&str; 3] = [FEATURE_EDGE, RAW_PROCESS, LEGACY_ITEM_IMPORT];
+const ZERO_RULES: [&str; 4] = [
+    FEATURE_EDGE,
+    RAW_PROCESS,
+    LEGACY_ITEM_IMPORT,
+    ADAPTER_CRATE_IMPORT,
+];
 
 const RAW_SPAWNS: [&[&str]; 4] = [
     &["tokio", "spawn"],
@@ -89,6 +102,21 @@ const SUPERVISOR: &str = "shared/runtime/";
 const PROCESS_MARKER: &str = "detached-process:";
 /// The one place that builds commands: `shared/process.rs` and `shared/process/`.
 const PROCESS_BUILDER: &str = "shared/process";
+/// Review's adapter crates (design §5.5 rule 2), as a library root's findings
+/// name them (`<crate directory>/`).
+const GIT_ADAPTER: &str = "lattice-git/";
+const FORGE_ADAPTER: &str = "lattice-forge/";
+/// The crates the adapters own, and the crates that name the adapters, as
+/// they are written in Rust paths.
+const ADAPTER_NAMED: [&str; 5] = [
+    "gix",
+    "imara_diff",
+    "reqwest",
+    "lattice_git",
+    "lattice_forge",
+];
+/// Where the app's composition root may name the adapter crates.
+const ADAPTER_COMPOSITION: &str = "interfaces/di";
 const CONTAINER_TARGET: &str = "interfaces::di";
 /// The app's composition root module: startup wiring and shutdown.
 const COMPOSITION_ROOT: &str = "bootstrap";
@@ -139,6 +167,10 @@ const HEADER: &str = "\
 # which ends it with Lattice (raw-process, held at zero); a launch that must
 # outlive Lattice carries a `// detached-process: <reason>` comment directly
 # above the statement or its fn.
+# Review reads git only through crates/lattice-git (the one crate that names
+# gix and imara_diff) and talks to forges only through crates/lattice-forge;
+# the app names those two crates only in interfaces/di (adapter-crate-import,
+# held at zero).
 # State a static holds belongs in a value the composition root builds and
 # passes on; only a derived constant or a hook the process owns by nature
 # (a panic hook, an OS callback target) may stay global, marked with a
@@ -185,6 +217,14 @@ const HEADER: &str = "\
 #                                                         model_contract::legacy; held at zero, so
 #                                                         never listed here. Import the module and
 #                                                         write `legacy::...`
+#   adapter-crate-import <file> <crate>                   gix or imara_diff named outside
+#                                                         crates/lattice-git; reqwest named in
+#                                                         Review's forge code (features/git_review,
+#                                                         core's git_review modules and ports)
+#                                                         outside crates/lattice-forge; lattice_git
+#                                                         or lattice_forge named outside
+#                                                         interfaces/di; held at zero, so never
+#                                                         listed here
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -514,6 +554,7 @@ pub fn file_findings(file: &SourceFile, modules: &HashSet<Vec<String>>) -> Vec<F
         reexports: Vec::new(),
         spawns: Vec::new(),
         processes: Vec::new(),
+        adapters: Vec::new(),
         statics: Vec::new(),
     };
     collector.visit_file(&file.ast);
@@ -588,6 +629,14 @@ pub fn file_findings(file: &SourceFile, modules: &HashSet<Vec<String>>) -> Vec<F
             });
         }
     }
+    for (name, line) in collector.adapters {
+        if adapter_named_outside_its_place(name, &file.prefix, relative) {
+            found.push(Finding {
+                key: Key::new(ADAPTER_CRATE_IMPORT, &shown, name),
+                location: at(line),
+            });
+        }
+    }
     for (name, line) in collector.statics {
         found.push(Finding {
             key: Key::new(GLOBAL_STATE, &shown, name),
@@ -596,6 +645,43 @@ pub fn file_findings(file: &SourceFile, modules: &HashSet<Vec<String>>) -> Vec<F
     }
     found.extend(model_calls::findings(file));
     found
+}
+
+/// Whether `name` is written where it may not be (design §5.5 rule 2).
+/// `prefix` is the library root's crate directory (empty for the app and core
+/// roots) and `relative` the file's path below its root.
+///
+/// - `gix` and `imara_diff` belong to `crates/lattice-git` alone.
+/// - `reqwest` belongs to `crates/lattice-forge` alone as far as Review's
+///   forge code goes: `features/git_review` and core's git_review modules and
+///   ports. Other code uses reqwest for its own reasons.
+/// - `lattice_git` and `lattice_forge` are named by the composition root,
+///   `interfaces/di`, alone.
+fn adapter_named_outside_its_place(name: &str, prefix: &str, relative: &str) -> bool {
+    match name {
+        "gix" | "imara_diff" => prefix != GIT_ADAPTER,
+        "reqwest" => prefix != FORGE_ADAPTER && is_review_code(prefix, relative),
+        _ => {
+            !(prefix.is_empty()
+                && (relative == format!("{ADAPTER_COMPOSITION}.rs")
+                    || relative.starts_with(&format!("{ADAPTER_COMPOSITION}/"))))
+        }
+    }
+}
+
+/// Review's own code in the app and core roots: the feature, core's
+/// `git_review` modules, and the ports Review adds to core.
+fn is_review_code(prefix: &str, relative: &str) -> bool {
+    const REVIEW_PORTS: [&str; 3] = [
+        "application/ports/forge.rs",
+        "application/ports/git_repository.rs",
+        "application/ports/text_diff.rs",
+    ];
+    prefix.is_empty()
+        && (relative
+            .split('/')
+            .any(|part| part == "git_review" || part.trim_end_matches(".rs") == "git_review")
+            || REVIEW_PORTS.contains(&relative))
 }
 
 /// Whether a static of this type is a constant: a scalar, or a reference,
@@ -815,6 +901,9 @@ struct Collector<'a> {
     spawns: Vec<(String, usize)>,
     /// Unmarked names of a process `Command`: target and line.
     processes: Vec<(String, usize)>,
+    /// Names of the crates Review's adapters own or that name them, and the
+    /// line: which of them is allowed here is decided per file.
+    adapters: Vec<(&'static str, usize)>,
     /// Unmarked statics that hold state, by name, with their lines.
     statics: Vec<(String, usize)>,
 }
@@ -869,6 +958,7 @@ impl Collector<'_> {
     fn use_leaf(&mut self, segments: &[String], leading_colon: bool, glob: bool, line: usize) {
         self.reference(segments, leading_colon, glob, line);
         self.process_command(segments, glob, line);
+        self.adapter_crate(segments, true, line);
         if !self.reexporting {
             return;
         }
@@ -926,6 +1016,7 @@ impl Collector<'_> {
             _ => segments.to_vec(),
         };
         self.process_command(&expanded, false, line);
+        self.adapter_crate(&expanded, false, line);
         let Some(spawn) = RAW_SPAWNS.iter().find(|spawn| {
             spawn.len() == expanded.len() && spawn.iter().zip(&expanded).all(|(a, b)| a == b)
         }) else {
@@ -951,6 +1042,25 @@ impl Collector<'_> {
             if !self.marked(line, PROCESS_MARKER) {
                 self.processes.push((target, line));
             }
+        }
+    }
+
+    /// A path (already expanded through the file's `use`s) that starts at one
+    /// of the adapter crates. A bare name in an expression is a local that
+    /// happens to share it, so only a `use` or a path of two or more segments
+    /// counts.
+    fn adapter_crate(&mut self, path: &[String], in_use: bool, line: usize) {
+        if path.len() < 2 && !in_use {
+            return;
+        }
+        let named = path.first().and_then(|first| {
+            ADAPTER_NAMED
+                .iter()
+                .copied()
+                .find(|name| *name == first.as_str())
+        });
+        if let Some(name) = named {
+            self.adapters.push((name, line));
         }
     }
 
@@ -1461,6 +1571,13 @@ fn check_zero_rules(current: &Counts, found: &[Finding], failures: &mut usize) {
                 "VIOLATION: {key}: {count} import(s); import the module \
                  (`use ...::model_contract::legacy;`) and write `legacy::...` at every use, \
                  never an item, a glob or `legacy as other`: those hide uses from old-model-call"
+            );
+        } else if key.rule == ADAPTER_CRATE_IMPORT {
+            eprintln!(
+                "VIOLATION: {key}: {count} reference(s); gix and imara_diff belong to \
+                 crates/lattice-git, reqwest in Review's forge code to crates/lattice-forge, \
+                 and only interfaces/di may name lattice_git or lattice_forge. Go through the \
+                 core port instead"
             );
         } else {
             eprintln!(
@@ -2089,6 +2206,192 @@ fn other_marker_is_not_a_marker() {
         assert!(parse_baseline("raw-process features/x.rs std::process::Command 1").is_err());
     }
 
+    fn adapter_imports(prefix: &str, relative: &str, text: &str) -> Vec<String> {
+        let mut file = source(relative, &["x"], text);
+        file.prefix = prefix.to_string();
+        file_findings(&file, &HashSet::new())
+            .into_iter()
+            .filter(|finding| finding.key.rule == ADAPTER_CRATE_IMPORT)
+            .map(|finding| format!("{} {}", finding.key.target, finding.location))
+            .collect()
+    }
+
+    #[test]
+    fn gix_and_imara_diff_are_named_only_inside_lattice_git() {
+        let text = "use gix::bstr::ByteSlice;
+use imara_diff::{Algorithm, Diff};
+fn run() {
+    gix::open(\"x\");
+    let _: Option<gix::Repository> = None;
+}";
+        assert_eq!(
+            adapter_imports("", "features/x.rs", text),
+            vec![
+                "gix features/x.rs:1",
+                "imara_diff features/x.rs:2",
+                "imara_diff features/x.rs:2",
+                "gix features/x.rs:4",
+                "gix features/x.rs:5",
+            ]
+        );
+        // Core, and the other library crates, may not either.
+        assert_eq!(adapter_imports("", "domain/x.rs", text).len(), 5);
+        assert_eq!(adapter_imports("lattice-index/", "lib.rs", text).len(), 5);
+        assert!(adapter_imports("lattice-git/", "repo.rs", text).is_empty());
+        assert!(adapter_imports("lattice-git/", "lib.rs", text).is_empty());
+    }
+
+    #[test]
+    fn a_local_that_shares_a_crate_name_is_not_a_reference() {
+        let text = "fn run() { let gix = 1; let _ = gix + gix; let reqwest = 2; reqwest.max(3); }";
+        assert!(adapter_imports("", "features/git_review/x.rs", text).is_empty());
+    }
+
+    #[test]
+    fn renamed_and_glob_imports_of_an_adapter_crate_are_found() {
+        let text = "use gix as g;
+use imara_diff::*;
+use gix::Repository as Repo;";
+        assert_eq!(
+            adapter_imports("", "features/x.rs", text),
+            vec![
+                "gix features/x.rs:1",
+                "imara_diff features/x.rs:2",
+                "gix features/x.rs:3",
+            ]
+        );
+    }
+
+    #[test]
+    fn reqwest_is_for_the_forge_adapter_only_in_reviews_own_code() {
+        let text = "use reqwest::Client;
+fn go() { reqwest::get(\"u\"); }";
+        for review in [
+            "features/git_review/forge.rs",
+            "features/git_review/mod.rs",
+            "domain/git_review/forge.rs",
+            "application/contracts/git_review/forge.rs",
+            "application/ports/forge.rs",
+            "application/ports/git_repository.rs",
+            "application/ports/text_diff.rs",
+        ] {
+            assert_eq!(
+                adapter_imports("", review, text),
+                vec![format!("reqwest {review}:1"), format!("reqwest {review}:2")],
+                "{review}"
+            );
+        }
+        for elsewhere in [
+            "features/web/client.rs",
+            "features/git_review_notes/x.rs",
+            "application/ports/web_service.rs",
+            "shared/http/client.rs",
+        ] {
+            assert!(
+                adapter_imports("", elsewhere, text).is_empty(),
+                "{elsewhere}"
+            );
+        }
+        assert!(adapter_imports("lattice-forge/", "client.rs", text).is_empty());
+        assert!(adapter_imports("lattice-learning/", "lib.rs", text).is_empty());
+    }
+
+    #[test]
+    fn only_the_composition_root_names_the_adapter_crates() {
+        let text = "use lattice_git::GixOpener;
+fn build() { let _ = lattice_forge::ForgeRegistry::new(); }";
+        for allowed in [
+            "interfaces/di/modules/review.rs",
+            "interfaces/di/mod.rs",
+            "interfaces/di.rs",
+        ] {
+            assert!(adapter_imports("", allowed, text).is_empty(), "{allowed}");
+        }
+        for denied in [
+            "features/git_review/di.rs",
+            "features/git_review/plugin.rs",
+            "interfaces/container.rs",
+            "bootstrap/app.rs",
+            "interfaces/dictionary.rs",
+        ] {
+            assert_eq!(
+                adapter_imports("", denied, text),
+                vec![
+                    format!("lattice_git {denied}:1"),
+                    format!("lattice_forge {denied}:2")
+                ],
+                "{denied}"
+            );
+        }
+        // A library crate has no composition root.
+        assert_eq!(
+            adapter_imports("lattice-learning/", "interfaces/di/x.rs", text).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn adapter_crates_may_be_named_in_test_code() {
+        assert!(adapter_imports(
+            "",
+            "features/x.rs",
+            "#[cfg(test)] mod tests { use gix::Repository; fn run() { gix::open(\"x\"); } }"
+        )
+        .is_empty());
+        assert!(adapter_imports(
+            "",
+            "features/git_review/x.rs",
+            "#[cfg(test)] fn run() { reqwest::get(\"u\"); }"
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn adapter_crate_import_is_held_at_zero() {
+        assert!(ZERO_RULES.contains(&ADAPTER_CRATE_IMPORT));
+        assert!(RULES.contains(&ADAPTER_CRATE_IMPORT));
+        assert!(parse_baseline("adapter-crate-import features/x.rs gix 1").is_err());
+        let rendered = render_baseline(&Counts::from([(
+            Key::new(ADAPTER_CRATE_IMPORT, "features/x.rs", "gix"),
+            1,
+        )]));
+        assert!(
+            !rendered.contains("adapter-crate-import features/x.rs"),
+            "a rule held at zero is never written to the baseline"
+        );
+    }
+
+    #[test]
+    fn library_roots_are_checked_with_their_crate_directory_as_the_prefix() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let scratch = std::env::temp_dir().join(format!(
+            "lattice-ratchet-adapters-{}-{unique}",
+            std::process::id()
+        ));
+        let app = scratch.join("app");
+        let git = scratch.join("lattice-git/src");
+        let learning = scratch.join("lattice-learning/src");
+        for directory in [&app, &git, &learning] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        let text = "pub fn run() { gix::open(\"x\"); }";
+        for directory in [&app, &git, &learning] {
+            fs::write(directory.join("lib.rs"), text).unwrap();
+        }
+        let found = findings(&[&app], &[&git, &learning]).unwrap();
+        fs::remove_dir_all(&scratch).unwrap();
+        let mut subjects: Vec<String> = found
+            .iter()
+            .filter(|finding| finding.key.rule == ADAPTER_CRATE_IMPORT)
+            .map(|finding| finding.key.subject.clone())
+            .collect();
+        subjects.sort();
+        assert_eq!(subjects, vec!["lattice-learning/lib.rs", "lib.rs"]);
+    }
+
     #[test]
     fn documentation_examples_are_excluded_from_production_spawns() {
         let spawns = |text: &str| {
@@ -2358,6 +2661,7 @@ thread_local! { static SCRATCH: RefCell<Vec<u8>> = RefCell::new(Vec::new()); }
             reexports: Vec::new(),
             spawns: Vec::new(),
             processes: Vec::new(),
+            adapters: Vec::new(),
             statics: Vec::new(),
         };
         collector.visit_file(&file.ast);
