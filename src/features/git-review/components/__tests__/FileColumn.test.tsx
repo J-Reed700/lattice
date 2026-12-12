@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type * as Wire from '@/lib/bindings';
+import { useToastStore } from '@/stores/toastStore';
 import { renderWithApi } from '@/tests/renderWithApi';
 
 import { anchorFixture, discussionFixture } from '../../__tests__/discussionFixtures';
@@ -49,6 +50,7 @@ vi.mock('../DiffView', () => ({
     head: string | null;
     selection: unknown;
     blocks?: Array<{ key: string; content?: unknown }>;
+    onAdd?: (target: { path: string; side: 'base' | 'head'; startLine: number; lineCount: number }) => void;
   }) => (
     <div
       data-testid="diff"
@@ -60,7 +62,13 @@ vi.mock('../DiffView', () => ({
       data-blocks={(props.blocks ?? []).map((block) => block.key).join(',')}
       data-composer={String((props.blocks?.find((block) => block.key === 'composer')?.content as { key?: string } | undefined)?.key ?? '')}
       data-picked={props.selection === null ? 'no' : 'yes'}
-    />
+    >
+      {(['base', 'head'] as const).map((side) => (
+        <button key={side} type="button" onClick={() => props.onAdd?.({ path: props.path, side, startLine: 2, lineCount: 1 })}>
+          {`Add on ${side}`}
+        </button>
+      ))}
+    </div>
   ),
 }));
 
@@ -144,6 +152,7 @@ beforeEach(() => {
   state.refetch.mockClear();
   state.interdiff = { data: undefined, isPending: true, isError: false, error: null, refetch: state.refetch };
   useDiscussionViewStore.setState(initialDiscussions, true);
+  useToastStore.setState({ toasts: [] });
   loaded();
 });
 
@@ -480,6 +489,15 @@ describe('FileColumn’s discussions', () => {
     useDiscussionViewStore.setState({ composer: { path: 'src/a.rs', side: 'head', startLine: 3, lineCount: 1 } });
     column({ discussions: [discussionFixture({ id: 'd1' })] });
     expect(blocks()).toBe('d1,composer');
+  });
+
+  it('starts a discussion from the "+" on a line, except on the old version of a copy, which is its source’s', async () => {
+    const { user } = column({ file: fileFixture('src/copy.rs', { status: 'copied', oldPath: 'src/a.rs' }) });
+    await user.click(screen.getByRole('button', { name: 'Add on base' }));
+    expect(useDiscussionViewStore.getState().composer).toBeNull();
+    expect(useToastStore.getState().toasts.map((toast) => toast.title)).toEqual(['Those lines are of the file this was copied from']);
+    await user.click(screen.getByRole('button', { name: 'Add on head' }));
+    expect(useDiscussionViewStore.getState().composer).toEqual({ path: 'src/copy.rs', side: 'head', startLine: 2, lineCount: 1 });
   });
 
   it('gives the composer of other lines a new start, so what was begun for the last ones is not carried to them', () => {
