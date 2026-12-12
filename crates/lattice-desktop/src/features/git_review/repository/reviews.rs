@@ -11,7 +11,8 @@ use crate::features::git_review::errors::{file_not_in_round, review_not_found, u
 use lattice_core::domain::git_review::viewed::Mark;
 use lattice_core::domain::git_review::{
     BlobId, BlobRef, ChangeKind, ChangeStatus, CommitId, ComparisonSpec, DiscussionId, FileChange,
-    FileMode, GeneratedReason, HeadKind, LineStats, RepoPath, ReviewId, ReviewState, SnapshotId,
+    FileMode, GeneratedReason, HeadKind, LineStats, RepoPath, ReviewId, ReviewState, Side,
+    SnapshotId,
 };
 use lattice_core::shared::fs::language::language_for;
 use lattice_core::shared::persistence::{Database, WriteTx};
@@ -738,6 +739,41 @@ async fn file_in(
     .as_ref()
     .map(file_from_row)
     .transpose()
+}
+
+/// The file of a round whose version on `side` is under `path`: for the base
+/// side of a renamed or copied file, the name it had. `None` when the round
+/// lists no such file.
+pub async fn snapshot_file_on(
+    db: &Database,
+    snapshot: &SnapshotId,
+    path: &RepoPath,
+    side: Side,
+) -> Result<Option<FileChange>> {
+    let mut read = db
+        .begin_read()
+        .await
+        .map_err(db_error("read the review's file"))?;
+    let query = match side {
+        Side::Head => sqlx::query(concat!(
+            file_select!(),
+            " WHERE snapshot_id = ? AND path = ? ORDER BY position LIMIT 1"
+        )),
+        Side::Base => sqlx::query(concat!(
+            file_select!(),
+            " WHERE snapshot_id = ? AND COALESCE(old_path, path) = ? ORDER BY position LIMIT 1"
+        )),
+    };
+    let row = query
+        .bind(snapshot.as_str())
+        .bind(path.as_str())
+        .fetch_optional(&mut *read)
+        .await
+        .map_err(db_error("read the review's file"))?;
+    read.commit()
+        .await
+        .map_err(db_error("read the review's file"))?;
+    row.as_ref().map(file_from_row).transpose()
 }
 
 async fn snapshot_in(

@@ -175,6 +175,43 @@ async fn a_review_its_first_round_and_its_files_are_stored_and_read_back_as_they
 }
 
 #[tokio::test]
+async fn a_file_is_found_by_the_path_it_has_on_a_side_and_a_renamed_one_by_each_name() {
+    let (db, _) = database().await;
+    made(&db, "r1", &[modified("a.rs"), renamed()]).await;
+    let round = snapshot_id("r1-1");
+    let find = |path: &str, side: Side| {
+        let (db, round, path) = (db.clone(), round.clone(), RepoPath::parse(path).unwrap());
+        async move {
+            repository::snapshot_file_on(&db, &round, &path, side)
+                .await
+                .unwrap()
+                .map(|file| file.path.as_str().to_owned())
+        }
+    };
+
+    assert_eq!(find("a.rs", Side::Head).await.as_deref(), Some("a.rs"));
+    assert_eq!(find("a.rs", Side::Base).await.as_deref(), Some("a.rs"));
+    assert_eq!(
+        find("src/new.rs", Side::Head).await.as_deref(),
+        Some("src/new.rs")
+    );
+    assert_eq!(
+        find("src/old.rs", Side::Base).await.as_deref(),
+        Some("src/new.rs")
+    );
+    assert_eq!(
+        find("src/old.rs", Side::Head).await,
+        None,
+        "the old name is the base's"
+    );
+    assert_eq!(
+        find("src/new.rs", Side::Base).await,
+        None,
+        "and the new name is the head's"
+    );
+}
+
+#[tokio::test]
 async fn a_file_the_database_refuses_leaves_no_review_behind() {
     let (db, pool) = database().await;
     // The same path twice breaks the round's primary key after the review and

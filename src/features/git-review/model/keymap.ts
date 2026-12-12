@@ -73,7 +73,7 @@ export const REVIEW_KEYMAP: readonly ReviewKey[] = [
 ];
 
 /** What is bound so far. Later steps list their keys in the table and switch on here. */
-const BOUND_SINCE: ReadonlySet<KeySince> = new Set<KeySince>(['v1']);
+const BOUND_SINCE: ReadonlySet<KeySince> = new Set<KeySince>(['v1', 'discussions']);
 
 export const isBound = (entry: ReviewKey): boolean => BOUND_SINCE.has(entry.since);
 
@@ -128,8 +128,10 @@ function parseStep(text: string): Step {
   const { mod, shift, rest } = peelModifiers(text);
   const named = ARROWS[rest];
   if (named) return { kind: 'named', key: named, mod, shift };
-  // A capital letter is the letter with Shift.
-  if (isLetter(rest)) return { kind: 'letter', key: rest.toLowerCase(), mod, shift: shift || rest !== rest.toLowerCase() };
+  // A capital letter on its own is the letter with Shift (`G`); after ⌘ it is how the key is written (`⌘J`), and Shift is `⇧`.
+  if (isLetter(rest)) {
+    return { kind: 'letter', key: rest.toLowerCase(), mod, shift: shift || (!mod && rest !== rest.toLowerCase()) };
+  }
   return { kind: 'symbol', key: rest, mod, shift };
 }
 

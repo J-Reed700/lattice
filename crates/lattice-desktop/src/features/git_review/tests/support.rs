@@ -26,7 +26,7 @@ use sqlx::SqlitePool;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -47,6 +47,11 @@ struct State {
     attributes: HashMap<String, PathAttributes>,
     /// Cut the change set to this many files, as a bound would.
     truncate_at: Option<usize>,
+    /// Folders (or files) the ignore rules leave out: a path is ignored when
+    /// it is one of these or lies under one.
+    ignored: Vec<String>,
+    /// The ignore rules can't be read.
+    ignore_fails: bool,
     next_commit: u32,
 }
 
@@ -54,9 +59,16 @@ struct State {
 #[derive(Debug)]
 pub struct FakeRepo {
     root: PathBuf,
+    /// Where a real repository's git directory would be; nothing is there
+    /// until a test makes it.
+    git_dir: PathBuf,
     state: Mutex<State>,
     reads: AtomicUsize,
     attribute_batches: AtomicUsize,
+    ignore_checks: AtomicUsize,
+    /// Fingerprints wait while this is set, as a slow walk of a big
+    /// repository would.
+    stalled: AtomicBool,
 }
 
 fn digest(value: &impl Hash) -> String {
@@ -76,6 +88,7 @@ fn refuse(message: &str) -> AppError {
 impl FakeRepo {
     pub fn new(root: PathBuf) -> Arc<Self> {
         Arc::new(Self {
+            git_dir: root.join(".git"),
             root,
             state: Mutex::new(State {
                 checked_out: Some("main".to_owned()),
@@ -84,6 +97,8 @@ impl FakeRepo {
             }),
             reads: AtomicUsize::new(0),
             attribute_batches: AtomicUsize::new(0),
+            ignore_checks: AtomicUsize::new(0),
+            stalled: AtomicBool::new(false),
         })
     }
 
@@ -145,6 +160,26 @@ impl FakeRepo {
 
     pub fn truncate_changes_at(&self, files: Option<usize>) {
         self.state.lock().truncate_at = files;
+    }
+
+    /// Makes the ignore rules leave out `path` and everything under it.
+    pub fn ignore(&self, path: &str) {
+        self.state.lock().ignored.push(path.to_owned());
+    }
+
+    /// Makes the ignore rules unreadable, so every check of them fails.
+    pub fn fail_ignore_checks(&self, fails: bool) {
+        self.state.lock().ignore_fails = fails;
+    }
+
+    /// Makes every fingerprint wait until this is called with `false`.
+    pub fn stall_fingerprints(&self, stalled: bool) {
+        self.stalled.store(stalled, Ordering::SeqCst);
+    }
+
+    /// How many times the ignore rules have been asked about paths.
+    pub fn ignore_checks(&self) -> usize {
+        self.ignore_checks.load(Ordering::SeqCst)
     }
 
     /// How many versions of files have been read.
@@ -222,6 +257,14 @@ fn blob_ref(text: &str) -> BlobRef {
 impl GitRepositoryPort for FakeRepo {
     fn root(&self) -> &Path {
         &self.root
+    }
+
+    fn git_dir(&self) -> &Path {
+        &self.git_dir
+    }
+
+    fn common_dir(&self) -> &Path {
+        &self.git_dir
     }
 
     fn object_format(&self) -> ObjectFormat {
@@ -492,11 +535,36 @@ impl GitRepositoryPort for FakeRepo {
         paths.iter().map(|path| self.attributes(path)).collect()
     }
 
+    fn ignored(&self, paths: &[RepoPath]) -> Result<Vec<bool>> {
+        self.ignore_checks.fetch_add(1, Ordering::SeqCst);
+        let state = self.state.lock();
+        if state.ignore_fails {
+            return Err(refuse("The ignore rules can't be read."));
+        }
+        Ok(paths
+            .iter()
+            .map(|path| {
+                let path = path.as_str();
+                // What is staged is tracked, and tracked wins.
+                !state.index.contains_key(path)
+                    && state.ignored.iter().any(|ignored| {
+                        path == ignored
+                            || path
+                                .strip_prefix(ignored.as_str())
+                                .is_some_and(|rest| rest.starts_with('/'))
+                    })
+            })
+            .collect())
+    }
+
     fn blame(&self, _at: &CommitId, _path: &RepoPath, _lines: LineSpan) -> Result<Vec<BlameSpan>> {
         Ok(Vec::new())
     }
 
     fn fingerprint(&self, options: &FingerprintOptions) -> Result<RepoFingerprint> {
+        while self.stalled.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let state = self.state.lock();
         Ok(RepoFingerprint {
             head: state

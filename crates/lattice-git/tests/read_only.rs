@@ -119,7 +119,17 @@ fn no_operation_writes_anything_to_the_repository_or_the_worktree() {
         .unwrap();
     port.attributes(&path("gen/out.js")).unwrap();
     port.attributes(&path("model.bin")).unwrap();
-    check("reads and attributes");
+    assert_eq!(
+        port.ignored(&[
+            path("ignored.log"),
+            path("build/out.o"),
+            path("new.txt"),
+            path("a.txt"),
+        ])
+        .unwrap(),
+        vec![true, true, false, false]
+    );
+    check("reads, attributes and ignore rules");
 
     port.blame(
         &commit_id(&second),

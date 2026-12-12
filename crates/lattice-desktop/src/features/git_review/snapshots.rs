@@ -78,13 +78,16 @@ impl GitReviewService {
 
     /// Changes what the review compares and makes a round of it.
     pub async fn set_comparison(
-        &self,
+        self: &Arc<Self>,
         id: &ReviewId,
         asked: ComparisonSpec,
     ) -> Result<RefreshOutcomeDto> {
         asked.validate()?;
         refuse_change_request(&asked)?;
-        self.next_round(id, Some(asked)).await
+        let outcome = self.next_round(id, Some(asked)).await?;
+        // What is watched depends on the kind of head the comparison has.
+        self.rewatch(id).await;
+        Ok(outcome)
     }
 
     async fn next_round(

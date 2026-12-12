@@ -1,16 +1,29 @@
-//! The part of a review's discussions that a refresh needs: every anchor and
-//! its status to move, the anchors written back with the new round, and the
-//! per-file counts the file list shows.
+//! Discussions and the comments in them (design §4.4, §8.1, §8.2): what a
+//! refresh moves, what the page lists, and every way a discussion changes.
 //!
-//! Adding, editing and resolving discussions comes with the discussions
-//! themselves; the table is already part of the schema.
+//! A discussion is an aggregate (`domain::git_review::Discussion`): the rules
+//! about who may edit what, when a draft becomes the user's record and when
+//! the last comment takes the discussion with it are the domain's. This
+//! module only keeps what the domain decided. Every change is one unit of
+//! work: [`edit`] reads the discussions a change names, lets the use case
+//! apply domain rules to them, and writes what differs, in the same
+//! transaction, so a refused rule or a failed write leaves nothing half done.
+//!
+//! The columns the file list and the columns read (`path`, `side`,
+//! `start_line`, `line_count`) are written beside the anchor's JSON, which is
+//! what is read back.
 
 use super::records::{anchor_from_json, anchor_to_json};
-use super::{count, db_error, text};
-use crate::features::git_review::errors::unreadable;
-use lattice_core::domain::git_review::{Anchor, AnchorStatus, DiscussionId, ReviewId};
+use super::{count, db_error, integer, optional_integer, optional_text, text};
+use crate::features::git_review::errors::{review_not_found, unreadable};
+use lattice_core::domain::git_review::{
+    Anchor, AnchorStatus, Author, Comment, CommentBody, CommentId, CommentKind, CommentStatus,
+    Discussion, DiscussionId, DiscussionState, Origin, PublishState, RepoPath, ReviewId,
+    SnapshotId, Suggestion,
+};
 use lattice_core::shared::persistence::{Database, WriteTx};
 use lattice_core::shared::{AppError, Result};
+use sqlx::sqlite::SqliteRow;
 use sqlx::SqliteConnection;
 use std::collections::{HashMap, HashSet};
 
@@ -38,6 +51,72 @@ pub struct DiscussionCount {
     pub open: u32,
 }
 
+/// The paths a file's discussions are kept under: the one it has now and, for
+/// a renamed or copied file, the one it had.
+#[derive(Debug, Clone, Copy)]
+pub struct FileScope<'a> {
+    pub path: &'a RepoPath,
+    pub old_path: Option<&'a RepoPath>,
+}
+
+/// Which discussions a change reads.
+#[derive(Debug, Clone, Copy)]
+pub enum Select<'a> {
+    Discussion(&'a DiscussionId),
+    /// The discussions that hold these comments.
+    Comments(&'a [CommentId]),
+}
+
+/// The discussions a change has loaded, for the use case to apply domain
+/// rules to. Taking a discussion out ([`Editing::remove`]) deletes it with the
+/// rest of what the change writes.
+#[derive(Debug)]
+pub struct Editing {
+    loaded: Vec<Discussion>,
+    removed: Vec<DiscussionId>,
+}
+
+impl Editing {
+    /// The loaded discussion `id`, unless the change took it out.
+    pub fn discussion(&mut self, id: &DiscussionId) -> Option<&mut Discussion> {
+        let removed = &self.removed;
+        self.loaded
+            .iter_mut()
+            .find(|discussion| &discussion.id == id && !removed.contains(&discussion.id))
+    }
+
+    /// The loaded discussion that holds `comment`.
+    pub fn holding(&mut self, comment: &CommentId) -> Option<&mut Discussion> {
+        let removed = &self.removed;
+        self.loaded.iter_mut().find(|discussion| {
+            discussion.comment(comment).is_some() && !removed.contains(&discussion.id)
+        })
+    }
+
+    /// Deletes the discussion with its comments when the change is written.
+    pub fn remove(&mut self, id: DiscussionId) {
+        if !self.removed.contains(&id) {
+            self.removed.push(id);
+        }
+    }
+}
+
+pub fn comment_gone() -> AppError {
+    AppError::NotFound("That comment no longer exists.".to_owned())
+}
+
+pub fn discussion_gone() -> AppError {
+    AppError::NotFound("That discussion no longer exists.".to_owned())
+}
+
+fn save_error(error: impl std::fmt::Display) -> AppError {
+    AppError::Database(format!("Failed to save the discussion: {error}"))
+}
+
+fn bad_discussion(error: impl std::fmt::Display) -> AppError {
+    unreadable("discussion", error)
+}
+
 /// Every discussion of the review with its anchor and anchor status.
 pub async fn review_discussions(db: &Database, review: &ReviewId) -> Result<Vec<StoredDiscussion>> {
     let mut read = db
@@ -58,14 +137,83 @@ pub async fn review_discussions(db: &Database, review: &ReviewId) -> Result<Vec<
     rows.iter()
         .map(|row| -> Result<StoredDiscussion> {
             Ok(StoredDiscussion {
-                id: DiscussionId::parse(&text(row, "id")?)
-                    .map_err(|error| unreadable("discussion", error))?,
+                id: DiscussionId::parse(&text(row, "id")?).map_err(bad_discussion)?,
                 anchor: anchor_from_json(&text(row, "anchor_json")?)?,
                 status: AnchorStatus::parse(&text(row, "anchor_status")?)
-                    .map_err(|error| unreadable("discussion", error))?,
+                    .map_err(bad_discussion)?,
             })
         })
         .collect()
+}
+
+/// The review's discussions with their comments, in the order the columns
+/// list them: by file, then line. One file's only when `scope` is given.
+pub async fn list_discussions(
+    db: &Database,
+    review: &ReviewId,
+    scope: Option<FileScope<'_>>,
+) -> Result<Vec<Discussion>> {
+    let path = scope.map(|scope| scope.path.as_str());
+    let old_path = scope.and_then(|scope| scope.old_path).map(RepoPath::as_str);
+    let mut read = db
+        .begin_read()
+        .await
+        .map_err(db_error("read the review's discussions"))?;
+    let rows = sqlx::query(
+        "SELECT id, review_id, anchor_json, anchor_status, state, created_at, updated_at
+         FROM git_review_discussions
+         WHERE review_id = ?1 AND (?2 IS NULL OR path = ?2 OR path = ?3)
+         ORDER BY path, start_line, created_at, id",
+    )
+    .bind(review.as_str())
+    .bind(path)
+    .bind(old_path)
+    .fetch_all(&mut *read)
+    .await
+    .map_err(db_error("read the review's discussions"))?;
+    let comment_rows = sqlx::query(
+        "SELECT c.id, c.discussion_id, c.author, c.kind, c.body, c.suggestion, c.status,
+                c.conversation_id, c.message_id, c.sent_at, c.created_at, c.edited_at
+         FROM git_review_comments c
+         JOIN git_review_discussions d ON d.id = c.discussion_id
+         WHERE d.review_id = ?1 AND (?2 IS NULL OR d.path = ?2 OR d.path = ?3)
+         ORDER BY c.created_at, c.rowid",
+    )
+    .bind(review.as_str())
+    .bind(path)
+    .bind(old_path)
+    .fetch_all(&mut *read)
+    .await
+    .map_err(db_error("read the review's comments"))?;
+    read.commit()
+        .await
+        .map_err(db_error("read the review's discussions"))?;
+    let mut by_discussion: HashMap<String, Vec<Comment>> = HashMap::new();
+    for row in &comment_rows {
+        by_discussion
+            .entry(text(row, "discussion_id")?)
+            .or_default()
+            .push(comment_from_row(row)?);
+    }
+    rows.iter()
+        .map(|row| {
+            let comments = by_discussion.remove(&text(row, "id")?).unwrap_or_default();
+            discussion_from_row(row, comments)
+        })
+        .collect()
+}
+
+/// One discussion with its comments; `None` when there is no such discussion.
+pub async fn find_discussion(db: &Database, id: &DiscussionId) -> Result<Option<Discussion>> {
+    let mut read = db
+        .begin_read()
+        .await
+        .map_err(db_error("read the discussion"))?;
+    let found = discussion_in(&mut read, id).await?;
+    read.commit()
+        .await
+        .map_err(db_error("read the discussion"))?;
+    Ok(found)
 }
 
 /// Discussions per path over the whole review.
@@ -147,6 +295,357 @@ pub(super) async fn update_anchor_in(tx: &mut WriteTx, update: &AnchorUpdate) ->
     Ok(())
 }
 
+/// Starts a discussion: the discussion, its first comment and the review's
+/// `updated_at`, in one unit of work. Refused when the anchor's round is no
+/// longer the review's latest: a refresh that landed while the person was
+/// writing would otherwise leave the discussion anchored to a round it was
+/// never re-anchored out of.
+pub async fn insert_discussion(db: &Database, discussion: &Discussion, now: i64) -> Result<()> {
+    let mut tx = db.begin_write().await.map_err(save_error)?;
+    ensure_latest_round_in(
+        &mut tx,
+        &discussion.review_id,
+        &discussion.anchor.snapshot_id,
+    )
+    .await?;
+    insert_discussion_in(&mut tx, discussion).await?;
+    bump_review_in(&mut tx, &discussion.review_id, now).await?;
+    tx.commit().await.map_err(save_error)
+}
+
+/// Reads the discussions `select` names, lets `change` apply the domain's
+/// rules to them, and writes what it did (the changed discussions, the ones it
+/// took out, and the `updated_at` of their reviews), all in one unit of work.
+/// Nothing is written when `change` or a write fails. Returns the discussions
+/// that remain, as they now are.
+pub async fn edit(
+    db: &Database,
+    select: Select<'_>,
+    now: i64,
+    change: impl FnOnce(&mut Editing) -> Result<()>,
+) -> Result<Vec<Discussion>> {
+    let mut tx = db.begin_write().await.map_err(save_error)?;
+    let loaded = load_in(&mut tx, select).await?;
+    let before = loaded.clone();
+    let mut editing = Editing {
+        loaded,
+        removed: Vec::new(),
+    };
+    change(&mut editing)?;
+    let Editing { loaded, removed } = editing;
+    let mut kept = Vec::new();
+    let mut touched: Vec<ReviewId> = Vec::new();
+    for (after, before) in loaded.into_iter().zip(&before) {
+        let changed = if removed.contains(&after.id) {
+            delete_discussion_in(&mut tx, &after.id).await?;
+            true
+        } else {
+            let changed = &after != before;
+            if changed {
+                save_discussion_in(&mut tx, before, &after).await?;
+            }
+            kept.push(after);
+            changed
+        };
+        if changed && !touched.contains(&before.review_id) {
+            touched.push(before.review_id.clone());
+        }
+    }
+    for review in &touched {
+        bump_review_in(&mut tx, review, now).await?;
+    }
+    tx.commit().await.map_err(save_error)?;
+    Ok(kept)
+}
+
+async fn ensure_latest_round_in(
+    tx: &mut WriteTx,
+    review: &ReviewId,
+    snapshot: &SnapshotId,
+) -> Result<()> {
+    let latest: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM git_review_snapshots WHERE review_id = ? ORDER BY sequence DESC LIMIT 1",
+    )
+    .bind(review.as_str())
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_error("read the review's latest round"))?;
+    match latest {
+        Some(latest) if latest == snapshot.as_str() => Ok(()),
+        Some(_) => Err(AppError::Conflict(
+            "The review was refreshed while this was being written. Open its latest round and write it again."
+                .to_owned(),
+        )),
+        None => Err(review_not_found()),
+    }
+}
+
+/// Marks the review touched. It never moves back, even if the clock does.
+async fn bump_review_in(tx: &mut WriteTx, review: &ReviewId, now: i64) -> Result<()> {
+    let result = sqlx::query("UPDATE git_reviews SET updated_at = MAX(updated_at, ?) WHERE id = ?")
+        .bind(now)
+        .bind(review.as_str())
+        .execute(&mut **tx)
+        .await
+        .map_err(save_error)?;
+    if result.rows_affected() == 0 {
+        return Err(review_not_found());
+    }
+    Ok(())
+}
+
+async fn insert_discussion_in(tx: &mut WriteTx, discussion: &Discussion) -> Result<()> {
+    let anchor = &discussion.anchor;
+    sqlx::query(
+        "INSERT INTO git_review_discussions
+            (id, review_id, snapshot_id, path, side, start_line, line_count, anchor_json,
+             anchor_status, state, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(discussion.id.as_str())
+    .bind(discussion.review_id.as_str())
+    .bind(anchor.snapshot_id.as_str())
+    .bind(anchor.path.as_str())
+    .bind(anchor.side.as_str())
+    .bind(i64::from(anchor.lines.start()))
+    .bind(i64::from(anchor.lines.count()))
+    .bind(anchor_to_json(anchor)?)
+    .bind(discussion.anchor_status.as_str())
+    .bind(discussion.state.as_str())
+    .bind(discussion.created_at)
+    .bind(discussion.updated_at)
+    .execute(&mut **tx)
+    .await
+    .map_err(save_error)?;
+    for comment in &discussion.comments {
+        insert_comment_in(tx, &discussion.id, comment).await?;
+    }
+    Ok(())
+}
+
+async fn insert_comment_in(
+    tx: &mut WriteTx,
+    discussion: &DiscussionId,
+    comment: &Comment,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO git_review_comments
+            (id, discussion_id, author, kind, body, suggestion, status, conversation_id,
+             message_id, sent_at, created_at, edited_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(comment.id.as_str())
+    .bind(discussion.as_str())
+    .bind(comment.author.as_str())
+    .bind(comment.kind.as_str())
+    .bind(comment.body.as_str())
+    .bind(comment.suggestion.as_ref().map(Suggestion::as_str))
+    .bind(comment.status.as_str())
+    .bind(comment.conversation_id.as_deref())
+    .bind(comment.message_id.as_deref())
+    .bind(comment.sent_at)
+    .bind(comment.created_at)
+    .bind(comment.edited_at)
+    .execute(&mut **tx)
+    .await
+    .map(|_| ())
+    .map_err(save_error)
+}
+
+/// Writes what differs between `before` and `after`: the discussion's state,
+/// and the comments that were added, changed or taken out. The anchor is not
+/// part of it: a refresh moves that.
+async fn save_discussion_in(
+    tx: &mut WriteTx,
+    before: &Discussion,
+    after: &Discussion,
+) -> Result<()> {
+    if before.state != after.state || before.updated_at != after.updated_at {
+        sqlx::query("UPDATE git_review_discussions SET state = ?, updated_at = ? WHERE id = ?")
+            .bind(after.state.as_str())
+            .bind(after.updated_at)
+            .bind(after.id.as_str())
+            .execute(&mut **tx)
+            .await
+            .map_err(save_error)?;
+    }
+    for comment in &after.comments {
+        match before.comment(&comment.id) {
+            None => insert_comment_in(tx, &after.id, comment).await?,
+            Some(old) if old != comment => update_comment_in(tx, comment).await?,
+            Some(_) => {}
+        }
+    }
+    for old in &before.comments {
+        if after.comment(&old.id).is_none() {
+            sqlx::query("DELETE FROM git_review_comments WHERE id = ?")
+                .bind(old.id.as_str())
+                .execute(&mut **tx)
+                .await
+                .map_err(save_error)?;
+        }
+    }
+    Ok(())
+}
+
+/// A comment's own fields. Who drafted it, and in which chat, never change.
+async fn update_comment_in(tx: &mut WriteTx, comment: &Comment) -> Result<()> {
+    sqlx::query(
+        "UPDATE git_review_comments
+         SET kind = ?, body = ?, suggestion = ?, status = ?, sent_at = ?, edited_at = ?
+         WHERE id = ?",
+    )
+    .bind(comment.kind.as_str())
+    .bind(comment.body.as_str())
+    .bind(comment.suggestion.as_ref().map(Suggestion::as_str))
+    .bind(comment.status.as_str())
+    .bind(comment.sent_at)
+    .bind(comment.edited_at)
+    .bind(comment.id.as_str())
+    .execute(&mut **tx)
+    .await
+    .map(|_| ())
+    .map_err(save_error)
+}
+
+async fn delete_discussion_in(tx: &mut WriteTx, id: &DiscussionId) -> Result<()> {
+    sqlx::query("DELETE FROM git_review_comments WHERE discussion_id = ?")
+        .bind(id.as_str())
+        .execute(&mut **tx)
+        .await
+        .map_err(save_error)?;
+    sqlx::query("DELETE FROM git_review_discussions WHERE id = ?")
+        .bind(id.as_str())
+        .execute(&mut **tx)
+        .await
+        .map(|_| ())
+        .map_err(save_error)
+}
+
+async fn load_in(tx: &mut WriteTx, select: Select<'_>) -> Result<Vec<Discussion>> {
+    match select {
+        Select::Discussion(id) => Ok(vec![discussion_in(tx, id)
+            .await?
+            .ok_or_else(discussion_gone)?]),
+        Select::Comments(ids) => {
+            let mut loaded: Vec<Discussion> = Vec::new();
+            for id in ids {
+                if loaded
+                    .iter()
+                    .any(|discussion| discussion.comment(id).is_some())
+                {
+                    continue;
+                }
+                loaded.push(
+                    discussion_holding_in(tx, id)
+                        .await?
+                        .ok_or_else(comment_gone)?,
+                );
+            }
+            Ok(loaded)
+        }
+    }
+}
+
+/// The discussion that holds comment `id`.
+async fn discussion_holding_in(
+    conn: &mut SqliteConnection,
+    id: &CommentId,
+) -> Result<Option<Discussion>> {
+    let holder: Option<String> =
+        sqlx::query_scalar("SELECT discussion_id FROM git_review_comments WHERE id = ?")
+            .bind(id.as_str())
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(db_error("read the comment"))?;
+    match holder {
+        Some(holder) => {
+            let holder = DiscussionId::parse(&holder).map_err(bad_discussion)?;
+            discussion_in(conn, &holder).await
+        }
+        None => Ok(None),
+    }
+}
+
+async fn discussion_in(
+    conn: &mut SqliteConnection,
+    id: &DiscussionId,
+) -> Result<Option<Discussion>> {
+    let Some(row) = sqlx::query(
+        "SELECT id, review_id, anchor_json, anchor_status, state, created_at, updated_at
+         FROM git_review_discussions WHERE id = ?",
+    )
+    .bind(id.as_str())
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(db_error("read the discussion"))?
+    else {
+        return Ok(None);
+    };
+    let comments = sqlx::query(
+        "SELECT id, discussion_id, author, kind, body, suggestion, status, conversation_id,
+                message_id, sent_at, created_at, edited_at
+         FROM git_review_comments WHERE discussion_id = ? ORDER BY created_at, rowid",
+    )
+    .bind(id.as_str())
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_error("read the discussion's comments"))?
+    .iter()
+    .map(comment_from_row)
+    .collect::<Result<Vec<_>>>()?;
+    discussion_from_row(&row, comments).map(Some)
+}
+
+fn discussion_from_row(row: &SqliteRow, comments: Vec<Comment>) -> Result<Discussion> {
+    let discussion = Discussion {
+        id: DiscussionId::parse(&text(row, "id")?).map_err(bad_discussion)?,
+        review_id: ReviewId::parse(&text(row, "review_id")?).map_err(bad_discussion)?,
+        anchor: anchor_from_json(&text(row, "anchor_json")?)?,
+        anchor_status: AnchorStatus::parse(&text(row, "anchor_status")?).map_err(bad_discussion)?,
+        state: DiscussionState::parse(&text(row, "state")?).map_err(bad_discussion)?,
+        // Threads from a code host arrive with the forge migration; until
+        // then every discussion is one the person started here.
+        origin: Origin::Local,
+        forge_thread_id: None,
+        forge_url: None,
+        comments,
+        created_at: integer(row, "created_at")?,
+        updated_at: integer(row, "updated_at")?,
+    };
+    discussion.validate().map_err(bad_discussion)?;
+    Ok(discussion)
+}
+
+fn comment_from_row(row: &SqliteRow) -> Result<Comment> {
+    let bad =
+        |error: lattice_core::domain::git_review::GitReviewError| unreadable("comment", error);
+    let author = Author::parse(&text(row, "author")?).map_err(bad)?;
+    Ok(Comment {
+        id: CommentId::parse(&text(row, "id")?).map_err(bad)?,
+        author,
+        kind: CommentKind::parse(&text(row, "kind")?).map_err(bad)?,
+        body: CommentBody::parse(&text(row, "body")?).map_err(bad)?,
+        suggestion: optional_text(row, "suggestion")?
+            .map(|suggestion| Suggestion::parse(&suggestion))
+            .transpose()
+            .map_err(bad)?,
+        status: CommentStatus::parse(&text(row, "status")?).map_err(bad)?,
+        publish: if author == Author::Forge {
+            PublishState::Published
+        } else {
+            PublishState::Local
+        },
+        publish_error: None,
+        forge_comment_id: None,
+        conversation_id: optional_text(row, "conversation_id")?,
+        message_id: optional_text(row, "message_id")?,
+        sent_at: optional_integer(row, "sent_at")?,
+        created_at: integer(row, "created_at")?,
+        edited_at: optional_integer(row, "edited_at")?,
+    })
+}
+
 /// A discussion row for a test to start from, with its first comment.
 #[cfg(test)]
 pub struct TestDiscussion<'a> {
@@ -159,9 +658,10 @@ pub struct TestDiscussion<'a> {
     pub comment: (&'a str, &'a str),
 }
 
-/// Stands in for the discussions feature until it lands: inserts the
-/// discussion and its first comment, so refresh and counting have something
-/// to move.
+/// Inserts a discussion and its first comment with the state and statuses a
+/// test asks for, without the rules a real write goes through (the round it
+/// is anchored to need not be the latest, a comment may be any author): for
+/// tests of what refresh and counting do with discussions that already exist.
 #[cfg(test)]
 pub async fn insert_test_discussion(db: &Database, discussion: &TestDiscussion<'_>) -> Result<()> {
     let anchor = discussion.anchor;

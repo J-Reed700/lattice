@@ -59,6 +59,11 @@ describe('orderColumns', () => {
     expect(paths(orderColumns(files, 'discussions'))).toEqual(['c', 'b', 'd', 'a']);
   });
 
+  it('leaves the tree order alone while no file has an open discussion', () => {
+    const files = [file('b'), file('a'), file('c')];
+    expect(paths(orderColumns(files, 'discussions'))).toEqual(['b', 'a', 'c']);
+  });
+
   it('puts the files not viewed first, those changed since viewed among them', () => {
     const files = [
       file('seen', { viewed: 'yes' }),

@@ -553,6 +553,17 @@ fn main() {
                     "git_review_reorder_presets",
                     "git_review_repository_settings",
                     "git_review_set_repository_settings",
+                    "git_review_discussions",
+                    "git_review_add_discussion",
+                    "git_review_add_comment",
+                    "git_review_edit_comment",
+                    "git_review_delete_comment",
+                    "git_review_set_discussion_state",
+                    "git_review_accept_drafts",
+                    "git_review_dismiss_drafts",
+                    "git_review_interdiff",
+                    "git_review_watch",
+                    "git_review_unwatch",
                 ]),
             )
             .plugin(

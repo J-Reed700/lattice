@@ -434,7 +434,7 @@ your git hooks or filters.
    itself, the picker says why. Comparing something else makes a new round of
    the same review.
 3. **Read the columns.** A column shows one file, in file-tree order, or
-   largest first, or unviewed first. Each column scrolls down on its
+   largest first, or discussions first, or unviewed first. Each column scrolls down on its
    own, and long lines scroll sideways inside it unless you turn on wrapping.
    Choose **Unified** or **Split**, how wide a column is (1, 2 or 3 across the
    window, or a width in pixels; drag a column's edge to set its own), and
@@ -456,8 +456,11 @@ your git hooks or filters.
    next review; a filter you edit by hand isn't saved with the review.
 6. **Refresh.** A review doesn't change while you read it. When the
    repository has moved on (a new commit, a switched branch, an edit on disk),
-   **Refresh** lights up, and hovering over it says what moved; press it, or
-   **r**, to read the new round.
+   a banner under the toolbar says what moved ("Head moved · 2 new commits")
+   and **Refresh** lights up; press it, or **r** (the key works once something
+   has moved; the button always does), to read the new round. A note
+   says how many discussions moved with their lines, went outdated, or lost
+   their file (see [Discussions](#discussions)).
 7. **The toolbar.** **⌘\** steps it through both rows, the first row alone with
    the filter summed up ("Filter: 2 rules · 9 hidden"), and hidden. While it is
    hidden, touching the top edge of the page brings it back over the columns.
@@ -483,8 +486,44 @@ shortcuts list too:
 | `/` | Filter by path text |
 | `r` | Refresh |
 | ⌘\ | Toolbar: both rows, one row, hidden |
+| `c` | Comment on the lines you picked, or on the change you're at |
+| `n` / `p` | Next / previous discussion, across columns |
 
----
+### Discussions
+
+A discussion is a thread of comments on some lines of one file. It stays with
+those lines when the code moves, and it is part of the review, not of the
+repository: Lattice never writes a comment into your files.
+
+- **Start one.** Click a line number to pick that line (shift-click or drag for
+  several), then press **c**. With nothing picked, **c** comments on the change
+  you're at, the one **j** and **k** last moved to. A **+** also shows beside
+  the line your pointer is over. Pick what kind of comment it is (Comment,
+  Question, Must fix, Nit or Praise), write in Markdown, and press **⌘↵** to
+  post or **Esc** to cancel; if you've written something, it asks before it
+  throws it away, and unsent text is kept if the column scrolls out of view.
+  **Suggest a change** adds a block of code to replace the lines, starting from
+  what's there.
+- **Where it shows.** The thread sits under the last of its lines, with a marker
+  beside the lines: press the marker, or the arrow in the thread's header, to
+  fold it. A resolved discussion folds to one line. **Hide resolved** in the
+  toolbar takes resolved discussions out of the columns, and the file list says
+  how many are open on each file.
+- **Reply, edit, resolve.** **Reply** adds to a thread. You can edit or delete
+  your own comments. **Resolve** closes a thread, and **Reopen** opens it again.
+- **When the code changes.** On a refresh, each discussion follows its lines.
+  One whose lines were themselves changed is marked outdated: it moves to a
+  folded **Outdated (n)** band at the top of its column, with the lines it was
+  written on quoted, and you can still reply to it and resolve it. If the
+  file itself left the round, the file list shows the discussion under **Not in
+  this round**, with the path the file had: click it to read the whole thing,
+  resolve it, reply, or delete its comments. **n** and **p** walk through the
+  discussions, across columns.
+- **Changes since an earlier round.** When a review compares commits and has
+  more than one round, a column's **⋯** menu offers **Compare with round N**:
+  the column then shows how the file changed since that round, labelled, with
+  **Back to this round** to return. Discussions are not drawn there: **c**
+  asks you to go back first, and **n** and **p** pass over that column.
 
 ## Compare
 
