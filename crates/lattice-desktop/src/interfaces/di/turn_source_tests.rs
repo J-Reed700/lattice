@@ -3,7 +3,9 @@
 use super::Container;
 use crate::features::conversation::chat::ports::ChatStorage;
 use crate::infrastructure::persistence::database::{initialize_database, DatabaseConnection};
+use lattice_core::application::contracts::explorer::ExplorerFocusDto;
 use lattice_core::application::contracts::tools::FunctionCall;
+use lattice_core::application::contracts::turn_focus::TurnFocus;
 use lattice_core::shared::persistence::Database;
 use serde_json::json;
 use std::sync::Arc;
@@ -57,18 +59,18 @@ async fn a_turn_gets_the_course_or_folder_its_chat_is_bound_to() -> anyhow::Resu
     let (container, _) = container_with_chats(data.path()).await?;
 
     assert!(container
-        .turn_source("plain", None, names())
+        .turn_source("plain", &TurnFocus::default(), names())
         .await?
         .is_none());
 
     let folder = container
-        .turn_source("folder", None, names())
+        .turn_source("folder", &TurnFocus::default(), names())
         .await?
         .ok_or_else(|| anyhow::anyhow!("a folder's thread reads its folder"))?;
     assert!(!folder.owns_tool("search_course"));
 
     let course = container
-        .turn_source("tutor", None, names())
+        .turn_source("tutor", &TurnFocus::default(), names())
         .await?
         .ok_or_else(|| anyhow::anyhow!("a tutor chat reads its course"))?;
     for tool in [
@@ -97,6 +99,39 @@ async fn a_turn_gets_the_course_or_folder_its_chat_is_bound_to() -> anyhow::Resu
     Ok(())
 }
 
+/// The file the request says is open reaches the folder's turn, which shows it
+/// to the model; a request that names none gives a turn that shows no file.
+#[tokio::test]
+async fn a_folders_turn_shows_the_open_file_its_focus_names() -> anyhow::Result<()> {
+    let data = tempfile::tempdir()?;
+    let (container, _) = container_with_chats(data.path()).await?;
+    std::fs::write(data.path().join("notes.txt"), "first line\nsecond line\n")?;
+    let focus = TurnFocus {
+        explorer: Some(ExplorerFocusDto {
+            open_path: Some("notes.txt".to_string()),
+            selection: None,
+        }),
+    };
+
+    let focused = container
+        .turn_source("folder", &focus, names())
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("a folder's thread reads its folder"))?;
+    let shown = focused.context_block(4_000, false, None).await?;
+    assert!(
+        shown.contains("notes.txt (2 lines)") && shown.contains("second line"),
+        "the open file is shown: {shown}"
+    );
+
+    let unfocused = container
+        .turn_source("folder", &TurnFocus::default(), names())
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("a folder's thread reads its folder"))?;
+    let shown = unfocused.context_block(4_000, false, None).await?;
+    assert!(!shown.contains("Open file"), "no file is open: {shown}");
+    Ok(())
+}
+
 /// A binding that cannot be read is an error the turn fails with, never a
 /// plain chat's turn.
 #[tokio::test]
@@ -109,7 +144,9 @@ async fn a_course_binding_that_cannot_be_read_is_an_error_not_a_plain_chat() -> 
         .await?;
     tx.commit().await?;
 
-    let turn = container.turn_source("tutor", None, names()).await;
+    let turn = container
+        .turn_source("tutor", &TurnFocus::default(), names())
+        .await;
 
     assert!(turn.is_err(), "an unreadable course binding gave {turn:?}");
     Ok(())
@@ -125,7 +162,9 @@ async fn a_folder_binding_that_cannot_be_read_is_an_error_not_a_plain_chat() -> 
         .await?;
     tx.commit().await?;
 
-    let turn = container.turn_source("folder", None, names()).await;
+    let turn = container
+        .turn_source("folder", &TurnFocus::default(), names())
+        .await;
 
     assert!(turn.is_err(), "an unreadable folder binding gave {turn:?}");
     Ok(())

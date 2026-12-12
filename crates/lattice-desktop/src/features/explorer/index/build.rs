@@ -12,10 +12,10 @@ use super::dto::{FolderIndexState, FolderIndexStatusDto};
 use super::manager::{relative_below, root_string, too_large_message, FolderIndexManager};
 use super::run::{Indexer, Outcome, StatusCell};
 use super::store::TooLarge;
-use crate::features::explorer::scope::Scope;
 use crate::infrastructure::passage_index::job::ProgressSaver;
 use crate::infrastructure::passage_index::{Counts, LiveIndex};
 use async_trait::async_trait;
+use lattice_core::shared::fs::scope::Scope;
 use lattice_core::shared::{
     runtime::jobs::{JobContext, JobHandler, JobOutcome, JobRecord},
     AppError, Result,

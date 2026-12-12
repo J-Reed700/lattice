@@ -43,6 +43,24 @@ describe('language slot', () => {
     expect(view.state.facet(language)).toBeNull();
   });
 
+  it('drops the grammar when the view moves to plain text and takes it back, keeping its state', async () => {
+    const view = viewFor('script.lua');
+    view.dispatch({ selection: { anchor: 3 } });
+    fillLanguageSlot(view, resolveLanguage('script.lua'), () => true);
+    await loadLanguage(resolveLanguage('script.lua')!);
+    await Promise.resolve();
+    expect(view.state.facet(language)?.name).toBe('lua');
+
+    fillLanguageSlot(view, null, () => true);
+    expect(view.state.facet(language)).toBeNull();
+    expect(view.state.selection.main.head).toBe(3);
+
+    fillLanguageSlot(view, resolveLanguage('script.lua'), () => true);
+    await loadLanguage(resolveLanguage('script.lua')!);
+    await Promise.resolve();
+    expect(view.state.facet(language)?.name).toBe('lua');
+  });
+
   it('starts colored when the grammar loaded before, and plain text has none to load', async () => {
     await loadLanguage(resolveLanguage('other.lua')!);
     expect(viewFor('other.lua').state.facet(language)?.name).toBe('lua');

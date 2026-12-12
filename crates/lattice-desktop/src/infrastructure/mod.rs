@@ -2,6 +2,8 @@
 //!
 //! - `adapters`: implementations of shared application ports
 //! - `events`: in-process commands, broadcast notifications, and event bridges
+//! - `fs_watch`: debounced watching of a directory tree, for the features that
+//!   follow files on disk
 //! - `llama_server`: the handle of a running bundled llama-server
 //! - `ml`: shared model caching and embedding exports
 //! - `passage_index`: per-directory passage indexes on disk (store, chunkers,
@@ -19,6 +21,7 @@ pub mod crash;
 pub mod events;
 pub mod extraction;
 pub mod file_system;
+pub mod fs_watch;
 pub mod llama_server;
 pub mod ml;
 pub mod observability;
