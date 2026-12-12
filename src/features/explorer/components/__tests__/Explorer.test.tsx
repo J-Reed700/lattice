@@ -1,6 +1,9 @@
+import type { ReactElement } from 'react';
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useExplorerStore } from '@/features/explorer/stores/explorerStore';
@@ -28,27 +31,47 @@ function showTree() {
   return render(<QueryClientProvider client={client}><ExplorerTree root={ROOT} /></QueryClientProvider>);
 }
 
+/** The route the app is at, so a button that navigates can be seen to. */
+function Where() {
+  const { pathname, search } = useLocation();
+  return <p data-testid="where">{pathname + search}</p>;
+}
+
+const inRouter = (ui: ReactElement) => (
+  <MemoryRouter initialEntries={['/explorer']}>
+    {ui}
+    <Where />
+  </MemoryRouter>
+);
+
 describe('ScopeBar', () => {
-  it('names the folder and offers only a way out of it', async () => {
+  it('names the folder and offers a way out of it and a way to review its changes', async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
-    render(<ScopeBar root={{ root: ROOT, name: 'project' }} onClose={onClose} />);
+    render(inRouter(<ScopeBar root={{ root: ROOT, name: 'project' }} onClose={onClose} />));
     expect(screen.getByText('project')).toBeInTheDocument();
     expect(screen.getByText(ROOT)).toBeInTheDocument();
     // No breadcrumb to widen the scope, no picker to swap it.
-    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Review changes', 'Close folder']);
     await user.click(screen.getByRole('button', { name: 'Close folder' }));
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('opens Review on the folder, with no import from it', async () => {
+    const user = userEvent.setup();
+    render(inRouter(<ScopeBar root={{ root: ROOT, name: 'project' }} onClose={vi.fn()} />));
+    await user.click(screen.getByRole('button', { name: 'Review changes' }));
+    expect(screen.getByTestId('where')).toHaveTextContent(`/review?root=${encodeURIComponent(ROOT)}`);
   });
 
   it('hides and shows the folder tree', async () => {
     const user = userEvent.setup();
     const onToggleTree = vi.fn();
-    const { rerender } = render(<ScopeBar root={{ root: ROOT, name: 'project' }} onClose={vi.fn()} onToggleTree={onToggleTree} />);
+    const { rerender } = render(inRouter(<ScopeBar root={{ root: ROOT, name: 'project' }} onClose={vi.fn()} onToggleTree={onToggleTree} />));
     await user.click(screen.getByRole('button', { name: 'Hide folder tree' }));
     expect(onToggleTree).toHaveBeenCalledOnce();
 
-    rerender(<ScopeBar root={{ root: ROOT, name: 'project' }} onClose={vi.fn()} treeHidden onToggleTree={onToggleTree} />);
+    rerender(inRouter(<ScopeBar root={{ root: ROOT, name: 'project' }} onClose={vi.fn()} treeHidden onToggleTree={onToggleTree} />));
     expect(screen.getByRole('button', { name: 'Show folder tree' })).toHaveAttribute('aria-pressed', 'true');
   });
 });

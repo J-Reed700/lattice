@@ -1,0 +1,367 @@
+/* The column strip and the diffs in it (design §12.2, §12.3, §12.10). The
+   shell around the strip has its own sheet (review.css); the code palette is
+   the app's (lib/code/code.css). Colours are the app's tokens, so both themes
+   read: the merge package colours added and removed lines by CodeMirror's
+   light/dark flag, which the app's theme switch does not set, so its colours
+   are replaced here. A rule that outranks the package's carries a doubled
+   `.cm-editor`. */
+
+/* The strip ------------------------------------------------------------------ */
+
+.review-strip {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Sideways by trackpad, shift-wheel or keys; a column's start snaps to the
+   strip's edge only when it is near, so free scrolling still works. The file
+   rail's width, when it overlays the strip, is `--review-rail-width`. */
+.review-strip__scroller {
+  flex: 1;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline-start: var(--review-rail-width, 0px);
+  overscroll-behavior-x: contain;
+}
+
+.review-strip__track {
+  position: relative;
+  height: 100%;
+}
+
+/* A column and the divider that starts its directory, snapped to as one. */
+.review-slot {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  scroll-snap-align: start;
+}
+
+.review-divider {
+  display: flex;
+  flex: none;
+  width: 22px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-right: 1px solid hsl(var(--border-subtle));
+  background: hsl(var(--surface-sunken));
+  color: hsl(var(--text-muted));
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.review-divider__name {
+  max-height: 100%;
+  padding: 8px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+/* A column --------------------------------------------------------------------- */
+
+.review-column {
+  --code-bg: hsl(var(--bg));
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  border-right: 1px solid hsl(var(--border-subtle));
+  background: var(--code-bg);
+}
+
+/* The current column, marked along its top edge. */
+.review-column[data-focused] {
+  box-shadow: inset 0 2px 0 hsl(var(--accent));
+}
+
+.review-column__header {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 36px;
+  padding: 4px 6px 4px 10px;
+  border-bottom: 1px solid hsl(var(--border-subtle));
+  background: hsl(var(--surface));
+  font-size: 12px;
+}
+
+.review-column__viewed {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  accent-color: hsl(var(--accent));
+}
+
+.review-column__title {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  align-items: baseline;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+/* The directory gives way first, from its right; the name is kept whole. */
+.review-path {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.review-path__directory {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: hsl(var(--text-muted));
+}
+
+.review-path__name {
+  flex: none;
+  color: hsl(var(--text-primary));
+  font-weight: 500;
+}
+
+.review-path--old {
+  flex: 0 1 35%;
+  opacity: 0.75;
+}
+
+.review-column__stat {
+  flex: none;
+  color: hsl(var(--text-secondary));
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-column__flags {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.review-column__flag {
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: hsl(var(--text-primary) / 0.07);
+  color: hsl(var(--text-secondary));
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.review-column__body {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The edge a column is dragged wider or narrower by. */
+.review-column__resize {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  z-index: 3;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.review-column__resize:hover,
+.review-column__resize:active,
+.review-column__resize:focus-visible {
+  background: hsl(var(--accent) / 0.35);
+  outline: none;
+}
+
+/* Collapsed: a tab with the file's name down it. */
+.review-column--collapsed {
+  background: hsl(var(--surface-sunken));
+}
+
+.review-column__tab {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  justify-content: center;
+  padding: 10px 0;
+  color: hsl(var(--text-secondary));
+  cursor: pointer;
+}
+
+.review-column__tab:hover {
+  background: hsl(var(--text-primary) / 0.05);
+  color: hsl(var(--text-primary));
+}
+
+.review-column__tab:focus-visible {
+  outline: 2px solid hsl(var(--ring, var(--accent)));
+  outline-offset: -2px;
+}
+
+.review-column__tab-name {
+  max-height: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+/* The diff ------------------------------------------------------------------- */
+
+.review-diff {
+  --code-bg: hsl(var(--bg));
+  height: 100%;
+  min-height: 0;
+}
+
+.review-diff .cm-editor {
+  height: 100%;
+}
+
+/* The text ends where the file does, not a screen below it. */
+.review-diff .cm-editor .cm-content {
+  padding-bottom: 24px;
+}
+
+/* A split view's two panes each scroll in the column, so the horizontal
+   scrollbars stay on its bottom edge; the panes are kept level in DiffView. */
+.review-diff--split .cm-mergeView,
+.review-diff--split .cm-mergeViewEditors,
+.review-diff--split .cm-mergeViewEditor {
+  height: 100%;
+}
+
+.review-diff--split .cm-mergeView {
+  overflow: hidden;
+}
+
+.review-diff--split .cm-mergeView .cm-editor {
+  height: 100% !important;
+}
+
+.review-diff--split .cm-mergeView .cm-editor .cm-scroller {
+  overflow: auto !important;
+}
+
+.review-diff--split .cm-mergeViewEditor + .cm-mergeViewEditor {
+  border-left: 1px solid hsl(var(--border-subtle));
+}
+
+/* Added lines, and removed ones: a tint, the changed words stronger, and a
+   sign in the margin, so the colour is never the only signal. */
+.review-diff .cm-editor.cm-editor.cm-merge-b .cm-changedLine,
+.review-diff .cm-editor.cm-review-whole-added .cm-line {
+  background-color: hsl(var(--success) / 0.1);
+}
+
+.review-diff .cm-editor.cm-editor.cm-merge-a .cm-changedLine,
+.review-diff .cm-editor.cm-review-whole-removed .cm-line,
+.review-diff .cm-editor.cm-editor .cm-deletedChunk {
+  background-color: hsl(var(--danger) / 0.1);
+}
+
+.review-diff .cm-editor.cm-editor.cm-merge-b .cm-changedText {
+  background: hsl(var(--success) / 0.28);
+}
+
+.review-diff .cm-editor.cm-editor.cm-merge-a .cm-changedText,
+.review-diff .cm-editor.cm-editor .cm-deletedChunk .cm-deletedText {
+  background: hsl(var(--danger) / 0.28);
+}
+
+.review-diff .cm-editor.cm-editor .cm-deletedChunk {
+  padding-left: 10px;
+}
+
+.review-diff .cm-changedLine,
+.review-diff .cm-review-whole .cm-line,
+.review-diff .cm-deletedChunk .cm-deletedLine {
+  position: relative;
+}
+
+.review-diff .cm-merge-b .cm-changedLine::before,
+.review-diff .cm-review-whole-added .cm-line::before,
+.review-diff .cm-merge-a .cm-changedLine::before,
+.review-diff .cm-review-whole-removed .cm-line::before,
+.review-diff .cm-deletedChunk .cm-deletedLine::before {
+  position: absolute;
+  left: 1px;
+  width: 8px;
+  text-align: center;
+  font-weight: 600;
+  user-select: none;
+}
+
+.review-diff .cm-merge-b .cm-changedLine::before,
+.review-diff .cm-review-whole-added .cm-line::before {
+  content: '+';
+  color: hsl(var(--success-fg));
+}
+
+.review-diff .cm-merge-a .cm-changedLine::before,
+.review-diff .cm-review-whole-removed .cm-line::before,
+.review-diff .cm-deletedChunk .cm-deletedLine::before {
+  content: '−';
+  color: hsl(var(--danger-fg));
+}
+
+/* The change gutter's bar. */
+.review-diff .cm-editor.cm-editor.cm-merge-b .cm-changedLineGutter {
+  background: hsl(var(--success));
+}
+
+.review-diff .cm-editor.cm-editor.cm-merge-a .cm-changedLineGutter,
+.review-diff .cm-editor.cm-editor .cm-deletedLineGutter {
+  background: hsl(var(--danger));
+}
+
+/* Runs of unchanged lines folded away. */
+.review-diff .cm-editor.cm-editor .cm-collapsedLines {
+  padding: 4px 10px;
+  background: hsl(var(--surface-sunken));
+  color: hsl(var(--text-muted));
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+.review-diff .cm-editor.cm-editor .cm-collapsedLines:hover {
+  color: hsl(var(--text-primary));
+}
+
+/* Where `j` and `k` landed, and the lines the reader picked: a rule down the
+   edge, and for a pick a tint too, kept apart from the added and removed
+   tints. A pick outranks the line `j` landed on. */
+.review-diff .cm-editor.cm-editor .cm-activeLine {
+  background-color: var(--code-active-line);
+  box-shadow: inset 2px 0 0 hsl(var(--text-primary) / 0.25);
+}
+
+.review-diff .cm-editor.cm-editor .cm-review-selected {
+  background-image: linear-gradient(hsl(var(--accent) / 0.14), hsl(var(--accent) / 0.14));
+  box-shadow: inset 2px 0 0 hsl(var(--accent));
+}

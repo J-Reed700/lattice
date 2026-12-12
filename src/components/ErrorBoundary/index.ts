@@ -18,6 +18,7 @@ export {
   FilesSectionErrorBoundary,
   QASectionErrorBoundary,
   ExplorerSectionErrorBoundary,
+  ReviewSectionErrorBoundary,
   SettingsSectionErrorBoundary,
   DailySectionErrorBoundary,
 } from './SectionErrorBoundary';

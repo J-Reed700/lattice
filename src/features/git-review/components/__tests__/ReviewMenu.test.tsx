@@ -1,0 +1,219 @@
+import { useState } from 'react';
+
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { TooltipProvider } from '@/components/ui/tooltip';
+import type * as Wire from '@/lib/bindings';
+import { useToastStore } from '@/stores/toastStore';
+import { renderWithApi } from '@/tests/renderWithApi';
+
+import '@/tests/interactionDom';
+
+import { failed, ok, refFixture, repositoryFixture, reviewFixture, settingsFixture } from '../../__tests__/fixtures';
+import { ReviewMenu, ReviewMenuDialogs, type ReviewDialog } from '../ReviewMenu';
+
+/** The menu with its dialogs, kept where the toolbar keeps them. */
+function Harness({ review, onDeleted }: { review: Wire.GitReviewDto; onDeleted: () => void }) {
+  const [dialog, setDialog] = useState<ReviewDialog | null>(null);
+  return (
+    <>
+      <ReviewMenu review={review} onOpen={setDialog} />
+      <ReviewMenuDialogs review={review} dialog={dialog} onClose={() => setDialog(null)} onDeleted={onDeleted} />
+    </>
+  );
+}
+
+function renderMenu(review = reviewFixture(), api: Parameters<typeof renderWithApi>[1] = {}) {
+  const onDeleted = vi.fn();
+  renderWithApi(
+    <TooltipProvider delayDuration={0}>
+      <Harness review={review} onDeleted={onDeleted} />
+    </TooltipProvider>,
+    {
+      gitReviewRepositorySettings: vi.fn().mockResolvedValue(ok(settingsFixture())),
+      gitReviewOpenRepository: vi.fn().mockResolvedValue(ok(repositoryFixture())),
+      gitReviewListRefs: vi.fn().mockResolvedValue(ok([])),
+      ...api,
+    },
+  );
+  return { onDeleted, user: userEvent.setup() };
+}
+
+const open = async (user: ReturnType<typeof userEvent.setup>, item: string) => {
+  await user.click(screen.getByRole('button', { name: 'More' }));
+  await user.click(await screen.findByRole('menuitem', { name: item }));
+};
+
+const toasts = () => useToastStore.getState().toasts.map(({ title, message }) => ({ title, message }));
+
+beforeEach(() => useToastStore.setState({ toasts: [] }));
+
+describe('the review\'s menu', () => {
+  it('offers what can be done to the review as a whole', async () => {
+    const { user } = renderMenu();
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toEqual([
+      'Rename…',
+      'Mark done',
+      'Repository settings…',
+      'Delete…',
+    ]);
+  });
+
+  it('offers to reopen a review that is done', async () => {
+    const { user } = renderMenu(reviewFixture({ state: 'done' }));
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    expect(await screen.findByRole('menuitem', { name: 'Reopen' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Mark done' })).not.toBeInTheDocument();
+  });
+
+  it('has no repository settings for a review with no repository', async () => {
+    const { user } = renderMenu(reviewFixture({ root: null }));
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    expect(await screen.findByRole('menuitem', { name: 'Rename…' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Repository settings…' })).not.toBeInTheDocument();
+  });
+});
+
+describe('renaming', () => {
+  it('saves a new name', async () => {
+    const gitReviewRename = vi.fn().mockResolvedValue(ok(null));
+    const { user } = renderMenu(reviewFixture(), { gitReviewRename });
+    await open(user, 'Rename…');
+    const dialog = await screen.findByRole('dialog', { name: 'Rename review' });
+    const name = within(dialog).getByRole('textbox', { name: 'Name' });
+    expect(name).toHaveValue('Uncommitted changes');
+    expect(within(dialog).getByRole('button', { name: 'Rename' })).toBeDisabled();
+    await user.clear(name);
+    await user.type(name, '  Agent run 3 ');
+    await user.click(within(dialog).getByRole('button', { name: 'Rename' }));
+    expect(gitReviewRename).toHaveBeenCalledWith('r1', 'Agent run 3');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('stays open and says why when the name is refused', async () => {
+    const { user } = renderMenu(reviewFixture(), { gitReviewRename: vi.fn().mockResolvedValue(failed('That name is too long.')) });
+    await open(user, 'Rename…');
+    const dialog = await screen.findByRole('dialog', { name: 'Rename review' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), '!');
+    await user.click(within(dialog).getByRole('button', { name: 'Rename' }));
+    await waitFor(() => expect(toasts()).toEqual([{ title: "Couldn't rename the review", message: 'That name is too long.' }]));
+    expect(screen.getByRole('dialog', { name: 'Rename review' })).toBeInTheDocument();
+  });
+});
+
+describe('finishing and reopening', () => {
+  it('marks the review done', async () => {
+    const gitReviewSetState = vi.fn().mockResolvedValue(ok(null));
+    const { user } = renderMenu(reviewFixture(), { gitReviewSetState });
+    await open(user, 'Mark done');
+    await waitFor(() => expect(gitReviewSetState).toHaveBeenCalledWith('r1', 'done'));
+  });
+
+  it('reopens it', async () => {
+    const gitReviewSetState = vi.fn().mockResolvedValue(ok(null));
+    const { user } = renderMenu(reviewFixture({ state: 'done' }), { gitReviewSetState });
+    await open(user, 'Reopen');
+    await waitFor(() => expect(gitReviewSetState).toHaveBeenCalledWith('r1', 'open'));
+  });
+
+  it('says why it could not', async () => {
+    const { user } = renderMenu(reviewFixture(), { gitReviewSetState: vi.fn().mockResolvedValue(failed('The database is locked.')) });
+    await open(user, 'Mark done');
+    await waitFor(() => expect(toasts()).toEqual([{ title: "Couldn't mark the review done", message: 'The database is locked.' }]));
+  });
+});
+
+describe('deleting', () => {
+  it('says what goes and what stays, and keeps the conversations unless asked', async () => {
+    const gitReviewDelete = vi.fn().mockResolvedValue(ok(null));
+    const { user, onDeleted } = renderMenu(reviewFixture({ title: 'Agent run 3' }), { gitReviewDelete });
+    await open(user, 'Delete…');
+    const dialog = await screen.findByRole('dialog', { name: 'Delete “Agent run 3”?' });
+    expect(dialog).toHaveTextContent("The repository isn't touched.");
+    const checkbox = within(dialog).getByRole('checkbox', { name: 'Also delete its conversations' });
+    expect(checkbox).not.toBeChecked();
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    expect(gitReviewDelete).toHaveBeenCalledWith('r1', false);
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledOnce());
+  });
+
+  it('deletes the conversations too when ticked', async () => {
+    const gitReviewDelete = vi.fn().mockResolvedValue(ok(null));
+    const { user } = renderMenu(reviewFixture(), { gitReviewDelete });
+    await open(user, 'Delete…');
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Also delete its conversations' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(gitReviewDelete).toHaveBeenCalledWith('r1', true));
+  });
+
+  it('can be cancelled, and leaves the review as it was', async () => {
+    const gitReviewDelete = vi.fn();
+    const { user, onDeleted } = renderMenu(reviewFixture(), { gitReviewDelete });
+    await open(user, 'Delete…');
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(gitReviewDelete).not.toHaveBeenCalled();
+    expect(onDeleted).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('stays open and says why when it could not', async () => {
+    const { user, onDeleted } = renderMenu(reviewFixture(), { gitReviewDelete: vi.fn().mockResolvedValue(failed('The database is locked.')) });
+    await open(user, 'Delete…');
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(toasts()).toEqual([{ title: "Couldn't delete the review", message: 'The database is locked.' }]));
+    expect(onDeleted).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+});
+
+describe('the repository\'s settings', () => {
+  it('saves a default base and generated-file patterns, keeping the preset last applied', async () => {
+    const settings = settingsFixture({ lastPresetId: 'p1' });
+    const gitReviewSetRepositorySettings = vi.fn().mockImplementation((saved) => Promise.resolve(ok(saved)));
+    const { user } = renderMenu(reviewFixture(), {
+      gitReviewRepositorySettings: vi.fn().mockResolvedValue(ok(settings)),
+      gitReviewSetRepositorySettings,
+      gitReviewListRefs: vi.fn().mockResolvedValue(ok([refFixture('develop')])),
+    });
+    await open(user, 'Repository settings…');
+    const dialog = await screen.findByRole('dialog', { name: 'lattice settings' });
+    const save = await within(dialog).findByRole('button', { name: 'Save' });
+    expect(save).toBeDisabled();
+
+    await user.type(within(dialog).getByRole('textbox', { name: 'Generated files' }), 'src/lib/bindings.ts{Enter}crates/**/.sqlx/**');
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: 'Default base' })).toBeEnabled());
+    await user.click(within(dialog).getByRole('combobox', { name: 'Default base' }));
+    await user.click(await screen.findByRole('option', { name: /^develop/ }));
+    await user.click(save);
+    await waitFor(() =>
+      expect(gitReviewSetRepositorySettings).toHaveBeenCalledWith({
+        ...settings,
+        defaultBase: 'develop',
+        generatedGlobs: ['src/lib/bindings.ts', 'crates/**/.sqlx/**'],
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('says why a setting was refused, and stays open', async () => {
+    const { user } = renderMenu(reviewFixture(), {
+      gitReviewSetRepositorySettings: vi.fn().mockResolvedValue(failed('"nope" isn\'t a branch or revision in this repository.')),
+    });
+    await open(user, 'Repository settings…');
+    const dialog = await screen.findByRole('dialog', { name: 'lattice settings' });
+    await user.type(await within(dialog).findByRole('textbox', { name: 'Generated files' }), 'a');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(toasts()[0]?.title).toBe("Couldn't save the repository's settings"));
+    expect(screen.getByRole('dialog', { name: 'lattice settings' })).toBeInTheDocument();
+  });
+
+  it('says when the settings cannot be read', async () => {
+    const { user } = renderMenu(reviewFixture(), { gitReviewRepositorySettings: vi.fn().mockResolvedValue(failed('The database is locked.')) });
+    await open(user, 'Repository settings…');
+    expect(await screen.findByRole('alert')).toHaveTextContent("The settings couldn't be loaded: The database is locked.");
+  });
+});

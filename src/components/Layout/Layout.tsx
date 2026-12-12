@@ -7,6 +7,7 @@ import {
   LibraryBig,
   BookOpenCheck,
   FolderTree,
+  GitCompareArrows,
   Home,
   Layers3,
   MessageCircle,
@@ -60,7 +61,7 @@ function writeCompact(value: boolean): void {
   }
 }
 
-type View = 'home' | 'search' | 'files' | 'journals' | 'chat' | 'references' | 'explorer' | 'studio' | 'ingest' | 'settings';
+type View = 'home' | 'search' | 'files' | 'journals' | 'chat' | 'references' | 'explorer' | 'studio' | 'review' | 'ingest' | 'settings';
 
 interface NavItem {
   view: View;
@@ -81,6 +82,7 @@ const PRIMARY_NAV: NavItem[] = [
   { view: 'references', label: 'References', shortcut: '⌘5', icon: <Bookmark className={ICON_CLASS} strokeWidth={STROKE} /> },
   { view: 'explorer', label: 'Explorer', shortcut: '⌘6', icon: <FolderTree className={ICON_CLASS} strokeWidth={STROKE} /> },
   { view: 'studio', label: 'Studio', shortcut: '⌘7', icon: <BookOpenCheck className={ICON_CLASS} strokeWidth={STROKE} /> },
+  { view: 'review', label: 'Review', shortcut: '⌘8', icon: <GitCompareArrows className={ICON_CLASS} strokeWidth={STROKE} /> },
 ];
 
 const IMPORT_NAV: NavItem = {

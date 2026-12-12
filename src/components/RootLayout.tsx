@@ -159,6 +159,7 @@ export function RootLayout() {
       { id: 'navigation.references', keys: 'Mod+5', description: 'References', category: 'navigation' as const, handler: () => navigate('/references'), global: true },
       { id: 'navigation.explorer', keys: 'Mod+6', description: 'Explorer', category: 'navigation' as const, handler: () => navigate('/explorer'), global: true },
       { id: 'navigation.studio', keys: 'Mod+7', description: 'Studio', category: 'navigation' as const, handler: () => navigate('/studio'), global: true },
+      { id: 'navigation.review', keys: 'Mod+8', description: 'Review', category: 'navigation' as const, handler: () => navigate('/review'), global: true },
       { id: 'global.editMode', keys: 'Mod+Shift+E', description: 'Edit mode', category: 'global' as const, handler: toggleEditMode, global: true },
       { id: 'navigation.import', keys: 'Mod+I', description: 'Import', category: 'navigation' as const, handler: () => navigate('/ingest'), global: true },
     ],

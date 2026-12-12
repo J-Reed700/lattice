@@ -1,0 +1,87 @@
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { TooltipProvider } from '@/components/ui/tooltip';
+
+import '@/tests/interactionDom';
+
+import { useReviewViewStore } from '../../stores/reviewViewStore';
+import { ViewControls } from '../ViewControls';
+
+const initial = useReviewViewStore.getInitialState();
+const state = () => useReviewViewStore.getState();
+
+const renderControls = () =>
+  render(
+    <TooltipProvider>
+      <ViewControls />
+    </TooltipProvider>,
+  );
+
+beforeEach(() => {
+  useReviewViewStore.setState(initial, true);
+  localStorage.clear();
+});
+
+describe('how the columns read', () => {
+  it('switches between unified and split', async () => {
+    const user = userEvent.setup();
+    renderControls();
+    expect(screen.getByRole('tab', { name: 'Unified', selected: true })).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Split' }));
+    expect(state().diffMode).toBe('split');
+    await user.click(screen.getByRole('tab', { name: 'Unified' }));
+    expect(state().diffMode).toBe('unified');
+  });
+
+  it('wraps lines and collapses viewed columns, each a pressed or released button', async () => {
+    const user = userEvent.setup();
+    renderControls();
+    const wrap = screen.getByRole('button', { name: 'Wrap lines' });
+    expect(wrap).toHaveAttribute('aria-pressed', 'false');
+    await user.click(wrap);
+    expect(state().wrap).toBe(true);
+    expect(wrap).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(screen.getByRole('button', { name: 'Collapse viewed columns' }));
+    expect(state().autoCollapseViewed).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Collapse viewed columns' }));
+    expect(state().autoCollapseViewed).toBe(false);
+  });
+
+  it('shows what the store holds for width, whitespace and order', () => {
+    renderControls();
+    expect(screen.getByRole('combobox', { name: 'Column width' })).toHaveTextContent('Fixed width');
+    expect(screen.getByRole('combobox', { name: 'Whitespace' })).toHaveTextContent('Ignore trailing whitespace');
+    expect(screen.getByRole('combobox', { name: 'Column order' })).toHaveTextContent('Tree order');
+    expect(screen.getByRole('spinbutton', { name: 'Column width in pixels' })).toHaveValue('760');
+  });
+
+  it('steps a fixed width within the allowed range', async () => {
+    const user = userEvent.setup();
+    renderControls();
+    await user.click(screen.getByRole('button', { name: 'Wider columns' }));
+    expect(state().defaultWidth).toEqual({ kind: 'px', px: 800 });
+    await user.click(screen.getByRole('button', { name: 'Narrower columns' }));
+    await user.click(screen.getByRole('button', { name: 'Narrower columns' }));
+    expect(state().defaultWidth).toEqual({ kind: 'px', px: 720 });
+  });
+
+  it('has the pixel width only while the width is a fixed one', () => {
+    renderControls();
+    act(() => state().setDefaultWidth({ kind: 'fit', across: 2 }));
+    expect(screen.getByRole('combobox', { name: 'Column width' })).toHaveTextContent('Fit 2 columns');
+    expect(screen.queryByRole('spinbutton', { name: 'Column width in pixels' })).not.toBeInTheDocument();
+  });
+
+  it('follows the store when something else changes it', () => {
+    renderControls();
+    act(() => {
+      state().setColumnOrder('unviewed');
+      state().setDiffOptions({ whitespace: 'ignoreAll', eol: 'normalize' });
+    });
+    expect(screen.getByRole('combobox', { name: 'Column order' })).toHaveTextContent('Unviewed first');
+    expect(screen.getByRole('combobox', { name: 'Whitespace' })).toHaveTextContent('Ignore all whitespace');
+  });
+});

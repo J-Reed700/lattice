@@ -3,6 +3,7 @@ import type { ReactElement } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render as renderBare, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { explorerKeys } from '@/features/explorer/api/queries';
@@ -62,11 +63,16 @@ vi.mock('@/shared/conversations/conversationsStore', () => ({
 
 let client = new QueryClient();
 
-/** Renders inside a fresh query cache, kept in `client` for the test to read and seed. */
+/** Renders inside a fresh query cache, kept in `client` for the test to read and seed, and a router for the scope bar's Review button. */
 function render(ui: ReactElement) {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const result = renderBare(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
-  return { ...result, rerender: (next: ReactElement) => result.rerender(<QueryClientProvider client={client}>{next}</QueryClientProvider>) };
+  const wrapped = (node: ReactElement) => (
+    <MemoryRouter>
+      <QueryClientProvider client={client}>{node}</QueryClientProvider>
+    </MemoryRouter>
+  );
+  const result = renderBare(wrapped(ui));
+  return { ...result, rerender: (next: ReactElement) => result.rerender(wrapped(next)) };
 }
 
 const ROOT = '/Users/me/project';

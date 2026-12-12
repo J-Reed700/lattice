@@ -1,0 +1,284 @@
+import { useEffect, useMemo, useRef, useState, type FocusEvent } from 'react';
+
+import { PanelLeft, RefreshCw, TriangleAlert } from 'lucide-react';
+
+import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/IconButton';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import type * as Wire from '@/lib/bindings';
+import { cn } from '@/lib/utils';
+
+import { ComparisonTrigger } from './ComparisonTrigger';
+import { FilterBar, type FilterEditRequest } from './FilterBar';
+import { PresetMenu, PresetMenuDialogs, type PresetDialog } from './PresetMenu';
+import { ReviewMenu, ReviewMenuDialogs, type ReviewDialog } from './ReviewMenu';
+import { ViewControls } from './ViewControls';
+import { useReviewFiles } from '../api/queries';
+import { baseName } from '../model/comparison';
+import { activeRules, summarizeHidden, type Filter } from '../model/filter';
+import { plural } from '../model/format';
+import { shortcutFor } from '../model/keymap';
+import { useReviewViewStore } from '../stores/reviewViewStore';
+
+export interface ReviewToolbarProps {
+  review: Wire.GitReviewDto;
+  /** The files the backend returned for the filter in force; absent until the first list lands. */
+  list: Wire.FileChangeListDto | undefined;
+  filter: Filter;
+  onFilterChange: (filter: Filter) => void;
+  /** A preset was picked from the menu. */
+  onPresetApply: (preset: Wire.PresetDto) => void;
+  filterRequest: FilterEditRequest | null;
+  /** The filter bar took up the request. */
+  onFilterRequestHandled: () => void;
+  refreshing: boolean;
+  onRefresh: () => void;
+  /** The review was deleted from the menu: leave the page that showed it. */
+  onDeleted: () => void;
+}
+
+/** Why Refresh is lit, in words; `null` when the repository has not moved. */
+function describeStaleness({ stale, headMoved, filesChanged, newCommits }: Wire.StalenessDto): string | null {
+  if (!stale) return null;
+  const parts = [
+    headMoved ? 'Head moved' : null,
+    newCommits ? plural(newCommits, 'new commit', 'new commits') : null,
+    !headMoved && filesChanged ? 'Files changed' : null,
+  ].filter((part): part is string => part !== null);
+  return parts.join(' · ') || 'The repository has changed';
+}
+
+function Totals({ review, truncated }: { review: Wire.GitReviewDto; truncated: boolean }) {
+  return (
+    <p className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums text-text-secondary">
+      <span className="text-success-fg">+{review.added.toLocaleString()}</span>
+      <span className="text-danger-fg">−{review.removed.toLocaleString()}</span>
+      {!review.statsComplete && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span tabIndex={0} className="rounded-sm text-text-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">
+              so far
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">
+            Lines are counted when a file is first opened, so these totals can only grow until every file has been.
+          </TooltipContent>
+        </Tooltip>
+      )}
+      <span aria-hidden="true">·</span>
+      <span>{plural(review.filesChanged, 'file', 'files')}</span>
+      {truncated && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span
+              tabIndex={0}
+              role="img"
+              aria-label="Not every changed file is listed"
+              className="inline-flex rounded-sm text-warning-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <TriangleAlert className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">
+            Review lists a limited number of files and this change set has more. Filters narrow the list.
+          </TooltipContent>
+        </Tooltip>
+      )}
+    </p>
+  );
+}
+
+/**
+ * The review's toolbar (design §12.5), in three states the reader cycles with
+ * ⌘\: both rows, the first row with the filter summed up, or hidden, which
+ * a hover at the top edge reveals over the columns. The dialogs its menus open
+ * are kept here, outside the rows: a hidden toolbar folds when focus leaves it
+ * for a dialog, and the dialog must not go with it.
+ */
+export function ReviewToolbar({
+  review,
+  list,
+  filter,
+  onFilterChange,
+  onPresetApply,
+  filterRequest,
+  onFilterRequestHandled,
+  refreshing,
+  onRefresh,
+  onDeleted,
+}: ReviewToolbarProps) {
+  const toolbar = useReviewViewStore((state) => state.toolbar);
+  const fileRailOpen = useReviewViewStore((state) => state.fileRailOpen);
+  const toggleFileRail = useReviewViewStore((state) => state.toggleFileRail);
+  const [peeking, setPeeking] = useState(false);
+  const [reviewDialog, setReviewDialog] = useState<ReviewDialog | null>(null);
+  const [presetDialog, setPresetDialog] = useState<PresetDialog | null>(null);
+  const overlay = useRef<HTMLElement>(null);
+  const pointerInside = useRef(false);
+
+  const files = useMemo(() => list?.files ?? [], [list]);
+  const hiddenBy = list?.hiddenBy ?? [];
+  // A language rule would narrow its own choices to the languages it leaves. With one in force they come from the
+  // files the other rules leave; without one, that is the list shown, which is read already.
+  const languageRule = filter.languages !== null;
+  const withoutLanguage = useMemo<Filter>(() => ({ ...filter, languages: null }), [filter]);
+  const others = useReviewFiles(review.id, languageRule && list ? review.snapshot.id : null, withoutLanguage);
+  const choosable = languageRule && others.data?.snapshotId === review.snapshot.id ? others.data.files : files;
+  const languages = useMemo(() => {
+    const seen = new Set<string>();
+    for (const file of choosable) if (file.language) seen.add(file.language);
+    return [...seen].sort((a, b) => a.localeCompare(b));
+  }, [choosable]);
+  const viewed = files.filter((file) => file.viewed === 'yes').length;
+  const stale = describeStaleness(review.staleness);
+  const rules = activeRules(filter).length;
+  const hidden = summarizeHidden(hiddenBy).total;
+  const refreshKey = shortcutFor('refresh');
+  const refreshTitle = `${stale ?? 'Resolve the comparison again'}${refreshKey ? ` (${refreshKey})` : ''}`;
+
+  // A toolbar shown over the columns is a state of the hidden one only.
+  useEffect(() => setPeeking(false), [toolbar]);
+
+  /** The hidden toolbar folds away again unless the pointer is on it, or something in it is open or focused. */
+  const settle = () => {
+    const bar = overlay.current;
+    const inUse = bar && (bar.contains(document.activeElement) || bar.querySelector('[aria-expanded="true"]'));
+    if (!pointerInside.current && !inUse) setPeeking(false);
+  };
+
+  const onBlur = (event: FocusEvent<HTMLElement>) => {
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+    settle();
+  };
+
+  const rowOne = (
+    <div className="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1">
+      <span
+        className="max-w-[160px] shrink-0 truncate text-ui font-medium text-text-secondary"
+        title={review.root ?? undefined}
+      >
+        {baseName(review.root)}
+      </span>
+      <span aria-hidden="true" className="text-text-disabled">
+        /
+      </span>
+      <ComparisonTrigger review={review} />
+      <Totals review={review} truncated={review.snapshot.truncated || (list?.truncated ?? false)} />
+      {list && (
+        // What a filter hides is not counted here: the backend counts files, not which of them were viewed.
+        <p
+          className="shrink-0 text-xs tabular-nums text-text-muted"
+          title={hidden > 0 ? 'Counted among the files the filter shows' : undefined}
+        >
+          {viewed.toLocaleString()} of {files.length.toLocaleString()} {hidden > 0 && 'shown '}viewed
+        </p>
+      )}
+      {toolbar === 'compact' && (
+        <p className="min-w-0 truncate text-xs text-text-muted">
+          {rules === 0 ? 'No filter' : `Filter: ${plural(rules, 'rule', 'rules')}`}
+          {hidden > 0 && ` · ${hidden.toLocaleString()} hidden`}
+        </p>
+      )}
+      <span className="flex-1" aria-hidden="true" />
+      <Button
+        type="button"
+        variant={stale ? 'default' : 'outline'}
+        size="sm"
+        disabled={refreshing}
+        title={refreshTitle}
+        onClick={onRefresh}
+      >
+        <RefreshCw aria-hidden="true" className={cn(refreshing && 'animate-spin')} />
+        {refreshing ? 'Refreshing…' : 'Refresh'}
+      </Button>
+      <IconButton label="File list" active={fileRailOpen} onClick={toggleFileRail}>
+        <PanelLeft />
+      </IconButton>
+      <ReviewMenu review={review} onOpen={setReviewDialog} />
+    </div>
+  );
+
+  const rowTwo = (
+    <div className="flex items-start gap-3 border-t border-border-subtle px-3 py-1.5">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <FilterBar
+          filter={filter}
+          onChange={onFilterChange}
+          languages={languages}
+          hiddenBy={hiddenBy}
+          request={filterRequest}
+          onRequestHandled={onFilterRequestHandled}
+        />
+        <PresetMenu root={review.root} filter={filter} onApply={onPresetApply} onOpen={setPresetDialog} />
+      </div>
+      <ViewControls className="shrink-0" />
+    </div>
+  );
+
+  const dialogs = (
+    <>
+      <ReviewMenuDialogs
+        review={review}
+        dialog={reviewDialog}
+        onClose={() => setReviewDialog(null)}
+        onDeleted={onDeleted}
+      />
+      <PresetMenuDialogs
+        root={review.root}
+        repositoryName={baseName(review.root)}
+        filter={filter}
+        dialog={presetDialog}
+        onClose={() => setPresetDialog(null)}
+      />
+    </>
+  );
+
+  if (toolbar === 'hidden') {
+    // A zero-height anchor, so the columns keep their room and the toolbar
+    // covers them while it is shown.
+    return (
+      <div className="relative z-30 h-0 shrink-0">
+        <div
+          className="review-toolbar-edge"
+          aria-hidden="true"
+          onMouseEnter={() => {
+            pointerInside.current = true;
+            setPeeking(true);
+          }}
+          onMouseLeave={() => {
+            pointerInside.current = false;
+          }}
+        />
+        {peeking && (
+          <header
+            ref={overlay}
+            aria-label="Review toolbar"
+            className="review-toolbar-overlay border-b border-border-subtle bg-surface"
+            onMouseEnter={() => {
+              pointerInside.current = true;
+            }}
+            onMouseLeave={() => {
+              pointerInside.current = false;
+              settle();
+            }}
+            onBlur={onBlur}
+          >
+            {rowOne}
+            {rowTwo}
+          </header>
+        )}
+        {dialogs}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <header aria-label="Review toolbar" className="shrink-0 border-b border-border-subtle bg-surface">
+        {rowOne}
+        {toolbar === 'full' && rowTwo}
+      </header>
+      {dialogs}
+    </>
+  );
+}
