@@ -29,7 +29,7 @@ use lattice_core::domain::git_review::{
     ChangeRequestRef, CommitId, ForgeHost, ForgeKind, ProjectPath, RepoPath, Side,
 };
 use lattice_core::shared::error::Result;
-use lattice_forge::{ForgeHostConfig, ForgeRegistry, Pacing, TokenSource};
+use lattice_forge::{ForgeHostConfig, ForgeRegistry, ForgeRegistryBuilder, Pacing, TokenSource};
 use serde_json::Value;
 use wiremock::MockServer;
 
@@ -67,6 +67,9 @@ pub enum Flaky {
     /// The reply, "Reply one", is refused with a 500 the first time it is
     /// sent (on GitLab, its draft note is).
     ReplyOnce,
+    /// GitLab only: the summary's draft note, "Overall: good.", is refused
+    /// with a 500 the first time it is sent.
+    SummaryOnce,
 }
 
 /// A token source that holds one token.
@@ -129,19 +132,21 @@ impl Rig {
         };
         let host = ForgeHost::parse(host_name).unwrap();
         let cache = tempfile::tempdir().unwrap();
-        let registry = ForgeRegistry::with_pacing(
-            vec![ForgeHostConfig {
-                host: host.clone(),
-                kind,
-                api_base,
-                web_base: format!("https://{host_name}"),
-                aliases: vec![],
-                read_only,
-            }],
+        // The mock forge is on this machine, and serves its pictures from here.
+        let registry = ForgeRegistryBuilder::with_pacing(
             Tokens::new(token),
             cache.path().join("forge-cache"),
             pacing,
-        );
+        )
+        .serving_pictures_from_this_machine()
+        .build(vec![ForgeHostConfig {
+            host: host.clone(),
+            kind,
+            api_base,
+            web_base: format!("https://{host_name}"),
+            aliases: vec![],
+            read_only,
+        }]);
         let forge = registry
             .forge(host_name)
             .expect("the host is configured and its address is usable");
@@ -471,6 +476,7 @@ pub fn lines(file: &str, first: u32, last: u32) -> DiffPosition {
 pub struct Recorder {
     pub landed: Mutex<Vec<(String, String)>>,
     pub failed: Mutex<Vec<(String, String)>>,
+    pub summary: Mutex<Option<String>>,
 }
 
 impl PublishProgress for Recorder {
@@ -487,6 +493,10 @@ impl PublishProgress for Recorder {
             .unwrap()
             .push((local_comment_id.to_owned(), error.to_owned()));
     }
+
+    fn summary_landed(&self, forge_id: &str) {
+        *self.summary.lock().unwrap() = Some(forge_id.to_owned());
+    }
 }
 
 impl Recorder {
@@ -497,6 +507,11 @@ impl Recorder {
             .iter()
             .map(|(local, _)| local.clone())
             .collect()
+    }
+
+    /// The id the summary landed under, if it was told.
+    pub fn summary_forge_id(&self) -> Option<String> {
+        self.summary.lock().unwrap().clone()
     }
 
     pub fn forge_id_of(&self, local_id: &str) -> Option<String> {

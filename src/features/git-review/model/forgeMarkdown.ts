@@ -1,9 +1,12 @@
 /**
  * A change request's description, made ready to draw (design §12.11, §13).
  *
- * Forge text is untrusted. The viewer that draws it builds ProseMirror nodes
- * and never sets HTML (`html: false`), so nothing here is what keeps a script
- * out; this makes the text read well and keeps the page from reaching a host:
+ * Forge text is untrusted, and so is a model's draft. This is not what keeps
+ * it from reaching a host or a file: the viewer that draws it builds
+ * ProseMirror nodes and never sets HTML (`html: false`), draws no picture it
+ * was not handed (`images`, even empty), and follows no link that is not a
+ * web address (`CommentBody`, `ForgeDescription`). This makes the text read
+ * well, line by line, and finds what the page can offer to load:
  *
  * - raw HTML a template leaves behind (`<!-- comments -->`, `<img>`, `<br>`,
  *   `<details>`) is turned into Markdown or removed, outside code;
@@ -14,6 +17,11 @@
  *   backend fetch them. The renderer never asks an outside host for anything.
  *   (A comment's pictures become links instead: they are rarely the point of
  *   a comment, and a link is something the reader chooses to follow.)
+ *
+ * What a line-by-line reading cannot see (a link or picture defined apart by
+ * reference, an address that runs over several lines, an autolink) is left as
+ * written: the viewer draws a picture of it as a placeholder, and a link
+ * that must not be followed is not one.
  */
 
 /** What a picture becomes: a reference the page can fill once the reader asks, or a plain link. */
@@ -26,7 +34,8 @@ export interface PreparedMarkdown {
   images: string[];
 }
 
-const FENCE = /^\s*(```|~~~)/;
+const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
+const CLOSING_FENCE = /^\s*(`{3,}|~{3,})\s*$/;
 const SAFE_LINK = /^(https?:|mailto:)/i;
 
 /** The page an address is relative to, or `null` when there is none to resolve against. */
@@ -63,22 +72,80 @@ function attribute(tag: string, name: string): string | null {
 const decode = (value: string): string =>
   value.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 
-/** The Markdown outside code, one line at a time: a fence's lines are left exactly as written. */
+/** The run of backticks or tildes a line opens a fence with, else `null`: a backtick fence's own line holds no backtick, or it is a code span. */
+function opensFence(line: string): string | null {
+  const found = FENCE.exec(line);
+  const run = found?.[1];
+  if (run === undefined) return null;
+  return run.startsWith('`') && (found?.[2] ?? '').includes('`') ? null : run;
+}
+
+/** Whether a line closes the fence `open` opened: the same mark, at least as many of it, and nothing after. */
+function closesFence(line: string, open: string): boolean {
+  const run = CLOSING_FENCE.exec(line)?.[1];
+  return run !== undefined && run.startsWith(open.charAt(0)) && run.length >= open.length;
+}
+
+// Private-use marks that stand for a code span while a line is edited. Any the text already holds are dropped first.
+const SPAN_OPEN = '\uE000';
+const SPAN_CLOSE = '\uE001';
+const SPAN_MARK = new RegExp(`${SPAN_OPEN}(\\d+)${SPAN_CLOSE}`, 'g');
+
+/** The line with each inline code span (a run of backticks to the next run as long) replaced by a mark, and the spans in order. */
+function setCodeSpansAside(line: string): { masked: string; spans: string[] } {
+  const spans: string[] = [];
+  let masked = '';
+  let at = 0;
+  while (at < line.length) {
+    const open = line.indexOf('`', at);
+    if (open < 0) break;
+    let end = open;
+    while (line[end] === '`') end += 1;
+    const length = end - open;
+    let close = -1;
+    for (let from = end; close < 0; ) {
+      const next = line.indexOf('`', from);
+      if (next < 0) break;
+      let after = next;
+      while (line[after] === '`') after += 1;
+      if (after - next === length) close = next;
+      from = after;
+    }
+    if (close < 0) {
+      // No span: these backticks are only text, and the scan goes on after them.
+      masked += line.slice(at, end);
+      at = end;
+      continue;
+    }
+    masked += `${line.slice(at, open)}${SPAN_OPEN}${spans.length}${SPAN_CLOSE}`;
+    spans.push(line.slice(open, close + length));
+    at = close + length;
+  }
+  return { masked: masked + line.slice(at), spans };
+}
+
+/** `edit` applied to a line outside its inline code spans: a `<div>` or a `[x](y)` the text quotes comes out as written. */
+function editOutsideSpans(line: string, edit: (line: string) => string): string {
+  const { masked, spans } = setCodeSpansAside(line.replace(new RegExp(`[${SPAN_OPEN}${SPAN_CLOSE}]`, 'g'), ''));
+  return edit(masked).replace(SPAN_MARK, (whole, index: string) => spans[Number(index)] ?? whole);
+}
+
+/** The Markdown outside code, one line at a time: a fence's lines are left exactly as written, and so are a line's code spans. */
 function mapOutsideCode(text: string, edit: (line: string) => string): string {
   let fence: string | null = null;
   return text
     .split('\n')
     .map((line) => {
-      const opened = FENCE.exec(line)?.[1];
       if (fence !== null) {
-        if (opened === fence) fence = null;
+        if (closesFence(line, fence)) fence = null;
         return line;
       }
-      if (opened) {
+      const opened = opensFence(line);
+      if (opened !== null) {
         fence = opened;
         return line;
       }
-      return edit(line);
+      return editOutsideSpans(line, edit);
     })
     .join('\n');
 }

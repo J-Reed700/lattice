@@ -11,9 +11,11 @@ use super::refusals::no_change_request_in;
 use crate::features::git_review::fingerprint::{SnapshotFingerprint, Sources};
 use crate::features::git_review::globs::GlobSet;
 use crate::features::git_review::repository::{
-    self, LinkState, ReviewRecord, ReviewState, SnapshotRecord, SnapshotSource, StoredValidators,
+    self, LinkState, ReviewRecord, SnapshotRecord, SnapshotSource, StoredValidators,
 };
-use crate::features::git_review::service::{blocking, fresh_id, GitReviewService, MAX_TITLE_CHARS};
+use crate::features::git_review::service::{
+    blocking, fresh_id, root_key, GitReviewService, MAX_TITLE_CHARS,
+};
 use crate::features::git_review::session::{BuiltSnapshot, Resolved, ReviewSession};
 use lattice_core::application::contracts::git_review::{GitReviewDto, StalenessDto};
 use lattice_core::application::ports::forge::{CrRevisions, Fetched, ForgePort, Validators};
@@ -22,7 +24,8 @@ use lattice_core::domain::git_review::comparison::default_title;
 use lattice_core::domain::git_review::filter::{GlobMatcher, NoGlobs};
 use lattice_core::domain::git_review::generated::classify;
 use lattice_core::domain::git_review::{
-    ChangeRequestRef, CommitId, ComparisonSpec, FileChange, HeadKind, ReviewId, SnapshotId,
+    ChangeRequestRef, CommitId, ComparisonSpec, FileChange, HeadKind, ReviewId, ReviewState,
+    SnapshotId,
 };
 use lattice_core::shared::fs::language::language_for;
 use lattice_core::shared::{AppError, Result};
@@ -104,7 +107,8 @@ impl GitReviewService {
             id: fresh_id(ReviewId::parse)?,
             root: local
                 .as_ref()
-                .map(|session| session.root().to_string_lossy().into_owned()),
+                .and_then(|session| session.root())
+                .map(root_key),
             title: if title.is_empty() {
                 default_title(&comparison, None)
             } else {
@@ -213,10 +217,10 @@ impl GitReviewService {
         &self,
         local: Option<&Arc<ReviewSession>>,
     ) -> Result<Box<dyn GlobMatcher + Send + Sync>> {
-        let Some(session) = local else {
+        let Some(root) = local.and_then(|session| session.root()) else {
             return Ok(Box::new(NoGlobs));
         };
-        let settings = self.settings(&session.root().to_string_lossy()).await?;
+        let settings = self.settings(&root_key(root)).await?;
         Ok(Box::new(GlobSet::compile(&settings.generated_globs)?))
     }
 
@@ -231,9 +235,7 @@ impl GitReviewService {
         let registry = self.forge_hub().ok()?.registry(&self.database).await.ok()?;
         let remotes = {
             let session = Arc::clone(&session);
-            blocking(move || session.repository().remotes())
-                .await
-                .ok()?
+            blocking(move || session.git()?.remotes()).await.ok()?
         };
         remotes
             .iter()
@@ -251,7 +253,9 @@ impl GitReviewService {
         let Some(session) = self.clone_of(root, cr).await else {
             return;
         };
-        let root = session.root().to_string_lossy().into_owned();
+        let Some(root) = session.root().map(root_key) else {
+            return;
+        };
         if let Err(error) = repository::attach_root(&self.database, review, &root, self.now()).await
         {
             tracing::debug!(%error, "Could not give a review the folder of its clone");
@@ -267,8 +271,9 @@ async fn has_both_commits(session: &Arc<ReviewSession>, revisions: &CrRevisions)
         revisions.head.clone(),
     );
     blocking(move || {
-        let repository = session.repository();
-        Ok(repository.commit(&base).is_ok() && repository.commit(&head).is_ok())
+        Ok(session.git().is_ok_and(|repository| {
+            repository.commit(&base).is_ok() && repository.commit(&head).is_ok()
+        }))
     })
     .await
     .unwrap_or(false)

@@ -1,6 +1,6 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { renderWithApi } from '@/tests/renderWithApi';
@@ -10,6 +10,7 @@ import '@/tests/interactionDom';
 import { anchorFixture, commentFixture, discussionFixture } from '../../__tests__/discussionFixtures';
 import { fileFixture, ok } from '../../__tests__/fixtures';
 import { useDiscussionViewStore } from '../../stores/discussionViewStore';
+import { useReviewViewStore } from '../../stores/reviewViewStore';
 import { FileRail, type FileRailProps } from '../FileRail';
 
 vi.mock('@/components/TiptapEditor', () => ({
@@ -37,6 +38,8 @@ const FILES = [
   fileFixture('README.md', { status: 'deleted' }),
 ];
 
+afterEach(() => useReviewViewStore.setState(useReviewViewStore.getInitialState(), true));
+
 describe('the file list', () => {
   it('lists each file with its status, its name and the folder it is in', () => {
     render(railOf({ files: FILES, focusedPath: null, onSelect: vi.fn() }));
@@ -62,6 +65,14 @@ describe('the file list', () => {
     expect(screen.getByRole('button', { name: 'src/main.rs, modified, viewed' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'docs/guide.md, renamed, changed since viewed' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'src/new.rs, added' })).toBeInTheDocument();
+  });
+
+  it('lists the files in the order the strip shows its columns', () => {
+    render(railOf({ files: FILES, focusedPath: null, onSelect: vi.fn() }));
+    const order = () => screen.getAllByRole('button').map((button) => button.getAttribute('title'));
+    expect(order()).toEqual(['src/main.rs', 'src/new.rs', 'docs/guide.md', 'README.md']);
+    act(() => useReviewViewStore.getState().setColumnOrder('unviewed'));
+    expect(order()).toEqual(['src/new.rs', 'docs/guide.md', 'README.md', 'src/main.rs']);
   });
 
   it('shows a file at the top level by its name alone', () => {

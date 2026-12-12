@@ -26,6 +26,14 @@ pub trait GitOpenerPort: Send + Sync {
 pub trait GitRepositoryPort: Send + Sync + std::fmt::Debug {
     /// The canonical worktree root.
     fn root(&self) -> &Path;
+    /// The canonical git directory (it holds `HEAD`, the index and the refs),
+    /// as git resolved it when the repository was opened: for a linked
+    /// worktree or a submodule, the directory its `.git` file points to.
+    fn git_dir(&self) -> &Path;
+    /// The canonical directory the refs live in: the main repository's git
+    /// directory for a linked worktree, and the git directory itself for any
+    /// other repository.
+    fn common_dir(&self) -> &Path;
     fn object_format(&self) -> ObjectFormat;
     fn head(&self) -> Result<HeadState>;
     /// `refs/remotes/origin/HEAD`'s target (the remote-tracking branch, else
@@ -69,6 +77,14 @@ pub trait GitRepositoryPort: Send + Sync + std::fmt::Debug {
     /// to, and is never followed.
     fn read(&self, source: &BlobSource, limits: &ReadLimits) -> Result<FileText>;
     fn attributes(&self, path: &RepoPath) -> Result<PathAttributes>;
+    /// [`attributes`](Self::attributes) for each of `paths`, in order: one
+    /// answer per path, a failure in its own slot. An adapter that can share
+    /// what one lookup loads (the staged files, the `.gitattributes` files)
+    /// between paths should, since asking a path at a time loads it again for
+    /// each; the default asks one at a time.
+    fn attributes_for(&self, paths: &[RepoPath]) -> Vec<Result<PathAttributes>> {
+        paths.iter().map(|path| self.attributes(path)).collect()
+    }
     /// For each of `paths`, in order: whether the repository's ignore rules
     /// leave it out (`.gitignore` files at every level, `.git/info/exclude` and
     /// `core.excludesFile`, read as git reads them). A path inside an ignored

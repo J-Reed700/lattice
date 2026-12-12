@@ -15,6 +15,8 @@ import { anchorLabel } from './discussions';
 import { displayName } from './forge';
 import { plural } from './format';
 
+import type { ForgeLabels } from './forgeLabels';
+
 export type PublishMode = Wire.PublishModeDto;
 export type PublishState = Wire.CommentDto['publishState'];
 
@@ -24,8 +26,12 @@ export interface PendingEntry {
   comment: Wire.CommentDto;
 }
 
-/** The reader's own comment, posted: what may be published. */
-const isPublishable = (comment: Wire.CommentDto): boolean => comment.author === 'user' && comment.status === 'posted';
+/**
+ * A comment of the reader's, posted: what may be published. It is the reader's own whoever wrote it first: a draft
+ * the model made and the reader accepted is posted, and the backend publishes it like any other. Only what the host
+ * wrote is not theirs to send.
+ */
+const isPublishable = (comment: Wire.CommentDto): boolean => comment.author !== 'forge' && comment.status === 'posted';
 
 /** The newest comment of the reader's in a discussion that has not been gathered or published, if there is one. */
 export function newestLocalComment(discussion: Pick<Wire.DiscussionDto, 'comments'>): Wire.CommentDto | null {
@@ -38,12 +44,16 @@ export function newestLocalComment(discussion: Pick<Wire.DiscussionDto, 'comment
   return newest;
 }
 
-/** Every comment gathered into the review, in the order they will be read: by file, by lines, by when they were written. */
-export function pendingEntries(discussions: readonly Wire.DiscussionDto[]): PendingEntry[] {
+/**
+ * Every comment the next submit sends, in the order they will be read: by file, by lines, by when they were written.
+ * Those gathered into the review, and those that failed the last time, which a retry sends again unless the reader
+ * leaves them out.
+ */
+export function queuedEntries(discussions: readonly Wire.DiscussionDto[]): PendingEntry[] {
   return discussions
     .flatMap((discussion) =>
       discussion.comments
-        .filter((comment) => isPublishable(comment) && comment.publishState === 'pending')
+        .filter((comment) => isPublishable(comment) && (comment.publishState === 'pending' || comment.publishState === 'failed'))
         .map((comment) => ({ discussion, comment })),
     )
     .sort(
@@ -54,12 +64,8 @@ export function pendingEntries(discussions: readonly Wire.DiscussionDto[]): Pend
     );
 }
 
-/** The comments that have failed to publish, wherever they are, for "Retry". */
-export function failedComments(discussions: readonly Wire.DiscussionDto[]): PendingEntry[] {
-  return discussions.flatMap((discussion) =>
-    discussion.comments.filter((comment) => isPublishable(comment) && comment.publishState === 'failed').map((comment) => ({ discussion, comment })),
-  );
-}
+/** Whether the host refused the comment the last time it was sent. */
+export const hasFailed = ({ comment }: PendingEntry): boolean => comment.publishState === 'failed';
 
 /** Where a comment lands, in words: "Reply to Bob · src/a.rs, lines 4–5 (head)" or "src/a.rs, line 9 (head)". */
 export function describeTarget({ discussion, comment }: PendingEntry): string {
@@ -91,12 +97,23 @@ const STATE_LABELS: Record<PublishState, string> = {
 
 export const describePublishState = (state: PublishState): string => STATE_LABELS[state];
 
-/** What a submit did, in a sentence: how many went, and whether the verdict did. */
-export function describeSubmit(outcome: Wire.SubmitOutcomeDto): string {
+/** Whether a submit left part of the review unsent: a comment that didn't go, or the summary. */
+export const isIncomplete = (outcome: Wire.SubmitOutcomeDto): boolean => outcome.failed.length > 0 || outcome.summaryError !== null;
+
+/**
+ * What a submit did, in a sentence: how many went, and whether the verdict did. A host that keeps a review's
+ * comments to itself until all of them are in (`privateUntilSent`) has published none of them while part failed:
+ * what went is only waiting there.
+ */
+export function describeSubmit(outcome: Wire.SubmitOutcomeDto, words: Pick<ForgeLabels, 'host' | 'privateUntilSent'>): string {
   const sent = plural(outcome.published, 'comment', 'comments');
-  if (outcome.failed.length === 0) {
+  if (!isIncomplete(outcome)) {
     return outcome.verdictApplied ? `Published ${sent} and your verdict.` : `Published ${sent}.`;
   }
-  const left = plural(outcome.failed.length, 'comment', 'comments');
-  return `Published ${sent}. ${left} didn't go.`;
+  const left = outcome.failed.length > 0 ? `${plural(outcome.failed.length, 'comment', 'comments')} didn't go.` : "The summary didn't go.";
+  if (words.privateUntilSent) {
+    const one = outcome.published === 1;
+    return `${sent} ${one ? 'is' : 'are'} kept on ${words.host} as ${one ? 'a private draft' : 'private drafts'}, and nothing is public yet. ${left}`;
+  }
+  return `Published ${sent}. ${left}`;
 }

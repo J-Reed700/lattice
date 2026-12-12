@@ -15,8 +15,8 @@ import { ReviewToolbar, type ReviewToolbarProps } from '../ReviewToolbar';
 // The rest of the toolbar has its own tests; here it is the discussion step's controls.
 vi.mock('../ComparisonTrigger', () => ({ ComparisonTrigger: () => null }));
 vi.mock('../FilterBar', () => ({ FilterBar: () => null }));
-vi.mock('../PresetMenu', () => ({ PresetMenu: () => null }));
-vi.mock('../ReviewMenu', () => ({ ReviewMenu: () => null }));
+vi.mock('../PresetMenu', () => ({ PresetMenu: () => null, PresetMenuDialogs: () => null }));
+vi.mock('../ReviewMenu', () => ({ ReviewMenu: () => null, ReviewMenuDialogs: () => null }));
 vi.mock('../ViewControls', () => ({ ViewControls: () => null }));
 
 type Api = Parameters<typeof renderWithApi>[1];
@@ -78,6 +78,15 @@ describe('the chat buttons', () => {
     const { user } = toolbar({ onReviewWithAi });
     await user.click(screen.getByRole('button', { name: 'Review with AI' }));
     expect(onReviewWithAi).toHaveBeenCalledTimes(1);
+  });
+
+  it('leave the model\'s review alone while one is being prepared', async () => {
+    const onReviewWithAi = vi.fn();
+    const { user } = toolbar({ onReviewWithAi, reviewWithAiBusy: true });
+    const button = screen.getByRole('button', { name: 'Review with AI' });
+    expect(button).toBeDisabled();
+    await user.click(button);
+    expect(onReviewWithAi).not.toHaveBeenCalled();
   });
 });
 

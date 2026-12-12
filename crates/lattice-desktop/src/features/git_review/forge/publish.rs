@@ -13,23 +13,28 @@
 //! it is written while the rest are still being sent), and a comment that has
 //! one is skipped by a retry; the adapter finds what a lost answer left on the
 //! host by its marks. A submission that did not finish keeps its identity,
-//! so its retry is the same submission and not a second review. One
-//! publication of a review runs at a time.
+//! so its retry is the same submission and not a second review. A comment the
+//! host refused is part of that retry (the person can leave it out, or post
+//! it on its file), so a retry never drops what failed. One publication of a
+//! review runs at a time, and while it runs the review's comments, its
+//! threads and the review itself are left alone: a change made meanwhile
+//! would be to a comment the host has already been sent.
 
 use super::linked::Linked;
 use super::overview::{person_of, with_pictures};
 use super::refusals::head_moved;
-use crate::features::git_review::fingerprint::SnapshotFingerprint;
+use crate::features::git_review::fingerprint::{SnapshotFingerprint, Sources};
 use crate::features::git_review::repository::{
     self, comment_gone, discussion_gone, PendingReview, Select,
 };
 use crate::features::git_review::service::{blocking, GitReviewService};
+use crate::features::git_review::session::ReviewSession;
 use lattice_core::application::contracts::git_review::{
     CommentDto, DiscussionDto, FailedCommentDto, SubmitOutcomeDto, TimelineItemDto,
 };
 use lattice_core::application::ports::forge::{
     Fetched, ForgePort, ForgeThreadId, OutgoingComment, OutgoingReview, OutgoingTarget,
-    PublishProgress, Validators, REVIEW_SUMMARY_ID,
+    PublishProgress, Validators,
 };
 use lattice_core::application::ports::git_repository::ReadLimits;
 use lattice_core::domain::git_review::forge::{ForgeCapabilities, ReviewVerdict};
@@ -38,7 +43,8 @@ use lattice_core::domain::git_review::forge_position::{
 };
 use lattice_core::domain::git_review::{
     line_count, Author, Comment, CommentBody, CommentId, CommentStatus, DiffOptions, Discussion,
-    DiscussionId, DiscussionState, GitReviewError, Origin, PublishState, ReviewId, Side,
+    DiscussionId, DiscussionState, FileChange, GitReviewError, Origin, PublishState, ReviewId,
+    Side,
 };
 use lattice_core::shared::{AppError, Result};
 use parking_lot::Mutex;
@@ -63,16 +69,36 @@ impl Publishing {
     /// Takes the review's turn, or refuses when another publication of it is
     /// running.
     pub fn begin(&self, review: &ReviewId) -> Result<PublishGuard<'_>> {
-        if !self.reviews.lock().insert(review.as_str().to_owned()) {
-            return Err(AppError::Conflict(
-                "This review is being published already. Wait for that to finish.".to_owned(),
-            ));
-        }
-        Ok(PublishGuard {
-            publishing: self,
-            review: review.as_str().to_owned(),
-        })
+        self.try_begin(review).ok_or_else(being_published)
     }
+
+    /// Takes the review's turn, or `None` when it is not free.
+    pub fn try_begin(&self, review: &ReviewId) -> Option<PublishGuard<'_>> {
+        self.reviews
+            .lock()
+            .insert(review.as_str().to_owned())
+            .then(|| PublishGuard {
+                publishing: self,
+                review: review.as_str().to_owned(),
+            })
+    }
+
+    /// Whether a publication of `review` is running.
+    pub fn is_publishing(&self, review: &ReviewId) -> bool {
+        self.reviews.lock().contains(review.as_str())
+    }
+
+    /// Whether any review is being published.
+    fn any(&self) -> bool {
+        !self.reviews.lock().is_empty()
+    }
+}
+
+/// What a change to a review is told while the review is being sent.
+fn being_published() -> AppError {
+    AppError::Conflict(
+        "This review is being published to its code host. Wait for that to finish.".to_owned(),
+    )
 }
 
 impl Drop for PublishGuard<'_> {
@@ -95,19 +121,18 @@ struct Progress {
 
 impl PublishProgress for Progress {
     fn landed(&self, local_comment_id: &str, forge_id: &str) {
-        let landed = if local_comment_id == REVIEW_SUMMARY_ID {
-            Landed::Summary {
-                forge_id: forge_id.to_owned(),
-            }
-        } else {
-            Landed::Comment {
-                local: local_comment_id.to_owned(),
-                forge_id: forge_id.to_owned(),
-            }
-        };
         // The receiver is dropped when the submission is over; a late report
         // has no one to tell.
-        let _ = self.landed.send(landed);
+        let _ = self.landed.send(Landed::Comment {
+            local: local_comment_id.to_owned(),
+            forge_id: forge_id.to_owned(),
+        });
+    }
+
+    fn summary_landed(&self, forge_id: &str) {
+        let _ = self.landed.send(Landed::Summary {
+            forge_id: forge_id.to_owned(),
+        });
     }
 
     fn failed(&self, local_comment_id: &str, error: &str) {
@@ -122,8 +147,10 @@ impl PublishProgress for Progress {
 impl GitReviewService {
     /// Puts comments into the review being built (`Pending`: they go with
     /// "Submit review"), or keeps them here (`Local`). Nothing is sent. A
-    /// draft the person hasn't accepted can't be made pending, and a comment
-    /// already published can't be taken back.
+    /// draft the person hasn't accepted can't be made pending, a comment
+    /// already published (or already on the host as part of a review being
+    /// sent) can't be taken back, and nothing is changed while its review is
+    /// being published.
     pub async fn set_publish_mode(&self, comments: &[CommentId], mode: PublishState) -> Result<()> {
         if !matches!(mode, PublishState::Local | PublishState::Pending) {
             return Err(AppError::InvalidInput(
@@ -136,19 +163,18 @@ impl GitReviewService {
             return Ok(());
         }
         let now = self.now();
-        if mode == PublishState::Pending {
-            // Only a comment of a review of a change request on a host that
-            // takes writes has somewhere to go.
-            let held =
-                repository::edit(&self.database, Select::Comments(&comments), now, |_| Ok(()))
-                    .await?;
-            let mut reviews: Vec<&ReviewId> = Vec::new();
-            for discussion in &held {
-                if !reviews.contains(&&discussion.review_id) {
-                    reviews.push(&discussion.review_id);
-                }
+        let held = repository::discussions_holding(&self.database, &comments).await?;
+        let mut reviews: Vec<&ReviewId> = Vec::new();
+        for discussion in &held {
+            if !reviews.contains(&&discussion.review_id) {
+                reviews.push(&discussion.review_id);
             }
-            for review in reviews {
+        }
+        for review in reviews {
+            self.ensure_not_publishing(review)?;
+            if mode == PublishState::Pending {
+                // Only a comment of a review of a change request on a host
+                // that takes writes has somewhere to go.
                 self.publishable(review).await?;
             }
         }
@@ -177,6 +203,12 @@ impl GitReviewService {
     /// wrong with the request as a whole (no token, a rate limit, new commits)
     /// is an error and changes nothing.
     pub async fn comment_now(&self, id: &CommentId, as_file: bool) -> Result<CommentDto> {
+        let hub = self.forge_hub()?;
+        // The review's turn comes before the comment is read: what is read
+        // before it, a second click's comment included, may be posted by the
+        // time the turn is free.
+        let review = self.discussion_holding(id).await?.review_id;
+        let _turn = hub.publishing().begin(&review)?;
         let discussion = self.discussion_holding(id).await?;
         let comment = discussion.comment(id).cloned().ok_or_else(comment_gone)?;
         if comment.publish == PublishState::Published {
@@ -184,11 +216,10 @@ impl GitReviewService {
         }
         ensure_sendable(&comment)?;
         let (linked, forge, caps) = self.publishable(&discussion.review_id).await?;
-        let hub = self.forge_hub()?;
-        let _turn = hub.publishing().begin(&linked.review.id)?;
 
+        let mut targets = Targets::new(&linked, &caps);
         let (target, new_thread) = self
-            .target_of(&linked, &discussion, &comment, as_file, &caps)
+            .target_of(&mut targets, &discussion, &comment, as_file)
             .await?;
         let outgoing = outgoing_of(&comment, target);
         match forge.comment_now(&linked.cr, &outgoing).await {
@@ -223,14 +254,22 @@ impl GitReviewService {
                     .ok_or_else(comment_gone)
             }
             Err(error) if refused_by_the_host(&error) => {
-                self.keep_failed(id, &message_of(&error)).await
+                let kept = self
+                    .keep_failed(&[(id.clone(), message_of(&error))])
+                    .await?;
+                kept.iter()
+                    .find_map(|found| found.comment(id))
+                    .map(CommentDto::from)
+                    .ok_or_else(comment_gone)
             }
             Err(error) => Err(error),
         }
     }
 
     /// Sends the review being built: its pending comments, its summary and
-    /// its verdict, in one review (design §11.7). When the request has new
+    /// its verdict, in one review (design §11.7). A comment that failed on an
+    /// earlier try goes with it again: a retry that left out what failed would
+    /// publish a review the person has not seen. When the request has new
     /// commits since the round, or a comment can't be placed where it is
     /// anchored, nothing is sent: the first is an error, the second comes
     /// back in `failed` with each comment marked failed, to be posted as a
@@ -271,28 +310,29 @@ impl GitReviewService {
 
         let body = body.trim();
         let discussions = repository::list_discussions(&self.database, id, None).await?;
-        let pending: Vec<(&Discussion, &Comment)> = discussions
+        let queued: Vec<(&Discussion, &Comment)> = discussions
             .iter()
             .flat_map(|found| {
                 found
                     .comments
                     .iter()
-                    .filter(|comment| is_pending(comment))
+                    .filter(|comment| is_queued(comment))
                     .map(move |comment| (found, comment))
             })
             .collect();
-        if pending.is_empty() && body.is_empty() && verdict == ReviewVerdict::Comment {
+        if queued.is_empty() && body.is_empty() && verdict == ReviewVerdict::Comment {
             return Err(AppError::InvalidInput(
                 "Add a comment, or write a summary, before submitting.".to_owned(),
             ));
         }
 
-        let mut outgoing = Vec::with_capacity(pending.len());
+        let mut targets = Targets::new(&linked, &caps);
+        let mut outgoing = Vec::with_capacity(queued.len());
         let mut unplaceable: Vec<(CommentId, String)> = Vec::new();
-        for (discussion, comment) in &pending {
+        for (discussion, comment) in &queued {
             let as_file = as_file.contains(&comment.id);
             match self
-                .target_of(&linked, discussion, comment, as_file, &caps)
+                .target_of(&mut targets, discussion, comment, as_file)
                 .await
             {
                 Ok((target, _)) => outgoing.push(outgoing_of(comment, target)),
@@ -300,9 +340,7 @@ impl GitReviewService {
             }
         }
         if !unplaceable.is_empty() {
-            for (comment, error) in &unplaceable {
-                self.keep_failed(comment, error).await?;
-            }
+            self.keep_failed(&unplaceable).await?;
             return Ok(SubmitOutcomeDto {
                 published: 0,
                 failed: unplaceable
@@ -312,6 +350,7 @@ impl GitReviewService {
                         error,
                     })
                     .collect(),
+                summary_error: None,
                 resolve_errors: Vec::new(),
                 verdict_applied: false,
                 verdict_error: None,
@@ -346,34 +385,57 @@ impl GitReviewService {
         let progress = Progress { landed };
         let sending = forge.submit_review(&linked.cr, &review, &progress);
         tokio::pin!(sending);
+        // What the host answered but could not be written down: a retry
+        // would not know those comments are there.
+        let mut unwritten = 0u32;
         let sent = loop {
             tokio::select! {
                 outcome = &mut sending => break outcome,
-                Some(arrived) = arrivals.recv() => self.keep_arrival(id, &mut kept, arrived).await,
+                Some(arrived) = arrivals.recv() => {
+                    if self.keep_arrival(id, &mut kept, arrived).await.is_err() {
+                        unwritten = unwritten.saturating_add(1);
+                    }
+                }
             }
         };
         while let Ok(arrived) = arrivals.try_recv() {
-            self.keep_arrival(id, &mut kept, arrived).await;
+            if self.keep_arrival(id, &mut kept, arrived).await.is_err() {
+                unwritten = unwritten.saturating_add(1);
+            }
         }
         let sent = sent?;
 
-        for failure in &sent.failed {
-            if let Ok(comment) = CommentId::parse(&failure.local_id) {
-                self.keep_failed(&comment, &failure.error).await?;
-            }
-        }
-        if sent.failed.is_empty() {
+        // The summary is not a comment: the adapter reports its failure on its
+        // own, and every failure listed is one of the review's comments.
+        let comment_failures: Vec<(CommentId, String)> = sent
+            .failed
+            .iter()
+            .filter_map(|failure| {
+                CommentId::parse(&failure.local_id)
+                    .ok()
+                    .map(|comment| (comment, failure.error.clone()))
+            })
+            .collect();
+        self.keep_failed(&comment_failures).await?;
+        // A summary that didn't go stops the review as a comment does (a
+        // GitLab draft note): the retry makes it again.
+        if sent.failed.is_empty() && sent.summary_error.is_none() {
             // The review is on the host (with or without its verdict): its
             // comments are published, and the submission is over.
-            let included: Vec<CommentId> = pending
+            let included: Vec<CommentId> = queued
                 .iter()
                 .map(|(_, comment)| comment.id.clone())
                 .collect();
-            self.keep_published(&included).await?;
-            repository::clear_pending_review(&self.database, id).await?;
-            if let Err(error) = self.sync_forge(id).await {
+            self.keep_published(id, &included).await?;
+            // Held through the read: it finds the comments that just went.
+            if let Err(error) = self.read_forge(id).await {
                 tracing::debug!(%error, "A submitted review could not read its threads again");
             }
+        } else if unwritten > 0 {
+            return Err(AppError::InternalError(format!(
+                "Part of the review reached {host}, but Lattice could not write down where. Look at {host} before submitting again, so nothing is posted twice.",
+                host = linked.cr.host
+            )));
         }
         Ok(SubmitOutcomeDto {
             published: sent.published,
@@ -385,6 +447,7 @@ impl GitReviewService {
                     error: failed.error.clone(),
                 })
                 .collect(),
+            summary_error: sent.summary_error.clone(),
             resolve_errors: sent
                 .resolve_errors
                 .iter()
@@ -473,14 +536,42 @@ impl GitReviewService {
 
     /// The discussion that holds `comment`.
     async fn discussion_holding(&self, comment: &CommentId) -> Result<Discussion> {
-        let held = repository::edit(
-            &self.database,
-            Select::Comments(std::slice::from_ref(comment)),
-            self.now(),
-            |_| Ok(()),
-        )
-        .await?;
-        held.into_iter().next().ok_or_else(comment_gone)
+        repository::discussions_holding(&self.database, std::slice::from_ref(comment))
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(comment_gone)
+    }
+
+    /// Refuses a change to a review's comments while the review is being
+    /// published: a comment edited, taken out or moved between the review and
+    /// here after it was sent would no longer be the one the host has.
+    pub(in crate::features::git_review) fn ensure_not_publishing(
+        &self,
+        review: &ReviewId,
+    ) -> Result<()> {
+        match self.forge_hub() {
+            Ok(hub) if hub.publishing().is_publishing(review) => Err(being_published()),
+            _ => Ok(()),
+        }
+    }
+
+    /// [`Self::ensure_not_publishing`] for the reviews that hold `comments`.
+    pub(in crate::features::git_review) async fn ensure_comments_not_publishing(
+        &self,
+        comments: &[CommentId],
+    ) -> Result<()> {
+        let Ok(hub) = self.forge_hub() else {
+            return Ok(());
+        };
+        // Nothing is being published, which is nearly always: no lookup.
+        if !hub.publishing().any() {
+            return Ok(());
+        }
+        for held in repository::discussions_holding(&self.database, comments).await? {
+            self.ensure_not_publishing(&held.review_id)?;
+        }
+        Ok(())
     }
 
     /// Where `comment` goes on the host: a reply in a thread the host has, or
@@ -488,11 +579,10 @@ impl GitReviewService {
     /// words for the person, when it can go nowhere. `true` for a new thread.
     async fn target_of(
         &self,
-        linked: &Linked,
+        targets: &mut Targets<'_>,
         discussion: &Discussion,
         comment: &Comment,
         as_file: bool,
-        caps: &ForgeCapabilities,
     ) -> Result<(OutgoingTarget, bool)> {
         if let (Origin::Forge, Some(thread)) =
             (discussion.origin, discussion.forge_thread_id.as_ref())
@@ -511,12 +601,12 @@ impl GitReviewService {
                     .to_owned(),
             ));
         }
-        let Some(head) = linked.latest.head_commit.clone() else {
+        let Some(head) = targets.linked.latest.head_commit.clone() else {
             return Err(AppError::InvalidState(
                 "This review has no commit to put a comment on.".to_owned(),
             ));
         };
-        let position = self.position_for(linked, discussion, as_file, caps).await?;
+        let position = self.position_for(targets, discussion, as_file).await?;
         Ok((OutgoingTarget::Thread { position, head }, true))
     }
 
@@ -524,17 +614,23 @@ impl GitReviewService {
     /// the host shows them, or the file's own place.
     async fn position_for(
         &self,
-        linked: &Linked,
+        targets: &mut Targets<'_>,
         discussion: &Discussion,
         as_file: bool,
-        caps: &ForgeCapabilities,
     ) -> Result<DiffPosition> {
         let anchor = discussion.anchor.clone();
-        let files = repository::snapshot_files(&self.database, &linked.latest.id).await?;
-        let file = files
+        if targets.placing.is_none() {
+            let loaded = self.placing_for(targets.linked).await?;
+            targets.placing = Some(loaded);
+        }
+        let placing = targets.placing.as_ref().ok_or_else(|| {
+            AppError::InternalError("A round's files were not read for its comments.".to_owned())
+        })?;
+        let file = placing
+            .files
             .iter()
             .find(|file| file.path_on(anchor.side) == &anchor.path)
-            .or_else(|| files.iter().find(|file| file.path == anchor.path))
+            .or_else(|| placing.files.iter().find(|file| file.path == anchor.path))
             .cloned()
             .ok_or_else(|| {
                 AppError::from(GitReviewError::Refused(
@@ -542,22 +638,17 @@ impl GitReviewService {
                 ))
             })?;
         if as_file {
-            if !caps.file_comments {
+            if !targets.caps.file_comments {
                 return Err(AppError::InvalidInput(
                     "This host doesn't take a comment on a whole file.".to_owned(),
                 ));
             }
             return Ok(DiffPosition::file(file.path.clone(), file.old_path.clone()));
         }
-        if anchor.snapshot_id != linked.latest.id {
+        if anchor.snapshot_id != targets.linked.latest.id {
             return Err(GitReviewError::Refused(REANCHOR_OR_FILE_COMMENT.to_owned()).into());
         }
-        let sources = SnapshotFingerprint::parse(&linked.latest.fingerprint)
-            .ok_or_else(|| {
-                AppError::InvalidData("A round's fingerprint can't be read.".to_owned())
-            })?
-            .sources();
-        let session = self.session_for(&linked.review).await?;
+        let (session, sources) = (Arc::clone(&placing.session), placing.sources.clone());
         let status = discussion.anchor_status;
         blocking(move || {
             let read =
@@ -584,9 +675,32 @@ impl GitReviewService {
         .await
     }
 
+    /// What placing the latest round's comments reads: its files, where they
+    /// are read from, and the session that reads them.
+    async fn placing_for(&self, linked: &Linked) -> Result<Placing> {
+        let files = repository::snapshot_files(&self.database, &linked.latest.id).await?;
+        let sources = SnapshotFingerprint::parse(&linked.latest.fingerprint)
+            .ok_or_else(|| {
+                AppError::InvalidData("A round's fingerprint can't be read.".to_owned())
+            })?
+            .sources();
+        let session = self.session_for(&linked.review).await?;
+        Ok(Placing {
+            files,
+            sources,
+            session,
+        })
+    }
+
     /// Writes down that the host answered for one comment of a review being
-    /// sent, the moment it did.
-    async fn keep_arrival(&self, review: &ReviewId, kept: &mut PendingReview, arrived: Landed) {
+    /// sent, the moment it did. A write that fails is reported to the caller
+    /// as well as logged: the comment is on the host and Lattice doesn't know.
+    async fn keep_arrival(
+        &self,
+        review: &ReviewId,
+        kept: &mut PendingReview,
+        arrived: Landed,
+    ) -> Result<()> {
         let outcome = match arrived {
             Landed::Summary { forge_id } => {
                 kept.body_forge_id = Some(forge_id);
@@ -613,54 +727,85 @@ impl GitReviewService {
                 Err(error) => Err(error.into()),
             },
         };
-        if let Err(error) = outcome {
+        if let Err(error) = &outcome {
             tracing::warn!(%error, "Could not write down where the host put a comment");
         }
+        outcome
     }
 
-    /// Marks a comment the host did not take, with why, and gives it back.
-    async fn keep_failed(&self, id: &CommentId, reason: &str) -> Result<CommentDto> {
+    /// Marks comments the host did not take, each with why, and gives the
+    /// discussions back: one unit of work for all of them. A comment that
+    /// fails again takes the new reason.
+    async fn keep_failed(&self, failures: &[(CommentId, String)]) -> Result<Vec<Discussion>> {
+        if failures.is_empty() {
+            return Ok(Vec::new());
+        }
         let now = self.now();
-        let kept = repository::edit(
-            &self.database,
-            Select::Comments(std::slice::from_ref(id)),
-            now,
-            |editing| {
+        let ids: Vec<CommentId> = failures.iter().map(|(id, _)| id.clone()).collect();
+        repository::edit(&self.database, Select::Comments(&ids), now, |editing| {
+            for (id, reason) in failures {
                 editing.holding(id).ok_or_else(comment_gone)?.publish_via(
                     id,
                     PublishState::Failed,
                     Some(reason),
                     now,
                 )?;
-                Ok(())
-            },
-        )
-        .await?;
-        kept.iter()
-            .find_map(|found| found.comment(id))
-            .map(CommentDto::from)
-            .ok_or_else(comment_gone)
-    }
-
-    /// Marks comments that are on the host now as published.
-    async fn keep_published(&self, ids: &[CommentId]) -> Result<()> {
-        if ids.is_empty() {
-            return Ok(());
-        }
-        let now = self.now();
-        repository::edit(&self.database, Select::Comments(ids), now, |editing| {
-            for id in ids {
-                editing.holding(id).ok_or_else(comment_gone)?.publish_via(
-                    id,
-                    PublishState::Published,
-                    None,
-                    now,
-                )?;
             }
             Ok(())
         })
         .await
+    }
+
+    /// Marks comments that are on the host now as published, and ends the
+    /// review's unfinished submission with them, as one unit of work.
+    async fn keep_published(&self, review: &ReviewId, ids: &[CommentId]) -> Result<()> {
+        let now = self.now();
+        repository::finish_submission(
+            &self.database,
+            review,
+            Select::Comments(ids),
+            now,
+            |editing| {
+                for id in ids {
+                    editing.holding(id).ok_or_else(comment_gone)?.publish_via(
+                        id,
+                        PublishState::Published,
+                        None,
+                        now,
+                    )?;
+                }
+                Ok(())
+            },
+        )
+        .await
         .map(|_| ())
+    }
+}
+
+/// What a review's comments are placed from, read once for all of them: the
+/// round's files, where each side of the round is read from, and the session
+/// that reads it.
+struct Placing {
+    files: Vec<FileChange>,
+    sources: Sources,
+    session: Arc<ReviewSession>,
+}
+
+/// What working out where comments go reads: the review as linked, what the
+/// host allows and, from the first comment that needs it, [`Placing`].
+struct Targets<'a> {
+    linked: &'a Linked,
+    caps: &'a ForgeCapabilities,
+    placing: Option<Placing>,
+}
+
+impl<'a> Targets<'a> {
+    fn new(linked: &'a Linked, caps: &'a ForgeCapabilities) -> Self {
+        Self {
+            linked,
+            caps,
+            placing: None,
+        }
     }
 }
 
@@ -678,11 +823,15 @@ fn outgoing_of(comment: &Comment, target: OutgoingTarget) -> OutgoingComment {
     }
 }
 
-/// Whether a comment is in the review being built, written by the person (or
-/// by the model and accepted), and not on the host.
-fn is_pending(comment: &Comment) -> bool {
-    comment.publish == PublishState::Pending
-        && comment.status == CommentStatus::Posted
+/// Whether a comment goes with the next submission: it is in the review being
+/// built, or the host refused it the last time and a retry sends it again. It
+/// is written by the person (or by the model and accepted), and not on the
+/// host.
+fn is_queued(comment: &Comment) -> bool {
+    matches!(
+        comment.publish,
+        PublishState::Pending | PublishState::Failed
+    ) && comment.status == CommentStatus::Posted
         && comment.author != Author::Forge
 }
 

@@ -10,6 +10,8 @@ use lattice_core::domain::git_review::{
     ChangeRequestRef, CommitId, ForgeHost, ForgeKind, RepoPath,
 };
 use lattice_core::shared::error::{AppError, Result};
+use reqwest::Url;
+use serde::{Deserialize, Deserializer};
 use sha2::{Digest, Sha256};
 
 use crate::timestamps::parse_ms;
@@ -50,6 +52,29 @@ pub(crate) fn same_host(host: &ForgeHost, cr: &ChangeRequestRef) -> Result<()> {
         "That change request is on {}, not {host}",
         cr.host
     )))
+}
+
+/// A page's address as a host sent it, kept only when a link may open it:
+/// `http` or `https`, with a host. Anything else a host can put in a field
+/// (`javascript:`, `file:`, `data:`, `asset:`) is no address here, since the
+/// page makes a link of it.
+pub(crate) fn web_address(address: &str) -> Option<String> {
+    let address = address.trim();
+    let url = Url::parse(address).ok()?;
+    (matches!(url.scheme(), "http" | "https") && url.host_str().is_some())
+        .then(|| address.to_owned())
+}
+
+/// `deserialize_with` for an optional field holding a page's address: what
+/// [`web_address`] keeps, else nothing. Every address a forge sends that
+/// reaches a link goes through here, where the answer is read.
+pub(crate) fn web_address_field<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.and_then(|address| web_address(&address)))
 }
 
 /// A short, stable digest of any value with a `Debug` form: what a

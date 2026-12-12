@@ -28,7 +28,7 @@ use crate::cache::ContentKey;
 use crate::client::Conditional;
 use crate::common::{
     commit_id, ghost, millis, repo_path, reviewer_statuses, same_host, signature, subject_of,
-    unusable, LIST_PAGES, LOOKUP_CONCURRENCY, PER_PAGE,
+    unusable, web_address, LIST_PAGES, LOOKUP_CONCURRENCY, PER_PAGE,
 };
 use crate::content::read_text;
 
@@ -277,6 +277,10 @@ impl GithubForge {
             review_requested,
         };
         let reviewers = reviewers_of(&reviews, &pull);
+        // The address is a link on the page: GitHub's own unless it sent
+        // something no link may open.
+        let web_url = web_address(&pull.html_url)
+            .unwrap_or_else(|| format!("https://{}/{}/pull/{}", cr.host, cr.project, cr.number));
         let request = ChangeRequest {
             summary,
             description_md: pull.body.clone().unwrap_or_default(),
@@ -287,11 +291,11 @@ impl GithubForge {
                 start,
                 head,
             },
-            web_url: pull.html_url.clone(),
+            web_url: web_url.clone(),
             labels: pull.labels.iter().map(|label| label.name.clone()).collect(),
             reviewers,
             checks: checks.map(|mut checks| {
-                checks.web_url = Some(format!("{}/checks", pull.html_url));
+                checks.web_url = Some(format!("{web_url}/checks"));
                 checks
             }),
             commits: pull.commits,

@@ -18,6 +18,7 @@ mod forge_publish;
 mod forge_records;
 mod forge_sync;
 mod kept_blobs;
+mod passes;
 mod presets;
 mod records;
 mod reviews;
@@ -25,9 +26,9 @@ mod rounds;
 mod settings;
 
 pub use discussions::{
-    comment_gone, discussion_gone, edit, find_discussion, insert_discussion, list_discussions,
-    mark_sent_in, review_discussions, AnchorUpdate, DiscussionCount, FileScope, Select,
-    StoredDiscussion,
+    comment_gone, discussion_gone, discussions_holding, edit, find_discussion, insert_discussion,
+    list_discussions, mark_sent, review_discussions, AnchorUpdate, DiscussionCount, FileScope,
+    Select, StoredDiscussion,
 };
 #[cfg(test)]
 pub use discussions::{insert_test_discussion, TestDiscussion};
@@ -38,16 +39,17 @@ pub use forge_links::{
     append_linked_snapshot, attach_root, comment_authors, create_linked_review, latest_source,
     link, review_of, save_state, touch_synced, LinkRecord, LinkState, SnapshotSource,
 };
-pub use forge_publish::{clear_pending_review, save_pending_review};
+pub use forge_publish::{finish_submission, save_pending_review};
 pub use forge_records::{PendingReview, StoredValidators};
 pub use forge_sync::{apply_sync, ThreadUpdate, ThreadWrites};
 pub use kept_blobs::kept_texts;
+pub use passes::queue_pass;
 pub use presets::{delete_preset, list_presets, reorder_presets, save_preset, Preset};
 pub use reviews::{
     append_snapshot, create_review, delete_review, list_reviews, rename_review,
     review_conversations, review_record, review_summary, review_with_latest, set_review_state,
-    set_viewed, snapshot_context, snapshot_file, snapshot_files, snapshot_listing,
-    update_fingerprint, update_stats, FileStats, ReviewRecord, ReviewState, ReviewSummary,
+    set_viewed, snapshot_context, snapshot_file, snapshot_file_on, snapshot_files,
+    snapshot_listing, update_fingerprint, update_stats, FileStats, ReviewRecord, ReviewSummary,
     SnapshotAppend, SnapshotListing, SnapshotRecord,
 };
 pub use rounds::round_head;

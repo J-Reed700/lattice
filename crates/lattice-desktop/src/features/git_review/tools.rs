@@ -17,6 +17,7 @@ mod commits;
 mod discussing;
 mod reading;
 
+use super::notes::within_bytes;
 use super::references::ReviewNames;
 use super::turn::ReviewTurn;
 use lattice_core::application::contracts::tools::explorer::{arg_str, arg_u32};
@@ -54,8 +55,18 @@ const NAMES: [&str; 9] = [
     REPLY_TO_DISCUSSION,
 ];
 
+/// The tools that read the repository's history, which a review with no
+/// folder (a change request opened from a link, with no clone) has none of.
+const HISTORY: [&str; 3] = [REVIEW_HISTORY, SHOW_COMMIT, BLAME_LINES];
+
 /// Room kept for a result's header and its note of where to read on.
 pub(super) const FRAMING_CHARS: usize = 300;
+
+/// The most drafts one turn writes, `propose_comment` and `reply_to_discussion`
+/// together. A draft costs the user a look to accept or dismiss it, and what
+/// the model is told by the code it reads is not the user's word, so a turn
+/// with no end of drafts to write is stopped, not trusted.
+pub(super) const DRAFTS_PER_TURN: usize = 50;
 
 /// The argument a result that stopped carries to say where the next call
 /// starts. The model never writes it: the call that reads on is the app's.
@@ -177,16 +188,30 @@ pub(super) fn offset_of(arguments: &Value) -> usize {
         .unwrap_or(0)
 }
 
+/// What a row that alone is longer than the room ends with.
+const ROW_CUT: &str = " […the rest of this row is not shown]";
+
+/// The least a lone row may be cut down to: a result never has less room.
+const ROW_FLOOR: usize = 200;
+
 /// `rows` joined, as many as fit `budget` characters; how many that was.
 pub(super) fn rows_within(rows: &[String], budget: usize) -> (String, usize) {
     let mut out = String::new();
     let mut shown = 0;
     for row in rows {
-        // One row is always shown, or reading on would get nowhere.
+        // One row is always shown, or reading on would get nowhere. One that
+        // is by itself more than the room is cut and says so, rather than be
+        // sliced where the chat cuts a result.
         if shown > 0 && out.len() + row.len() + 1 > budget {
             break;
         }
-        out.push_str(row);
+        let room = budget.max(ROW_FLOOR);
+        if shown == 0 && row.len() + 1 > room {
+            out.push_str(within_bytes(row, room.saturating_sub(ROW_CUT.len() + 1)));
+            out.push_str(ROW_CUT);
+        } else {
+            out.push_str(row);
+        }
         out.push('\n');
         shown += 1;
     }
@@ -342,14 +367,15 @@ pub(super) fn reply_parameters() -> Parameters {
         .text("body", "The reply, in Markdown.")
 }
 
-/// The definitions of the review's tools.
-pub(super) fn definitions() -> Vec<ToolDefinition> {
+/// The definitions of the review's tools: all of them, or, for a review with
+/// no repository, those that do not read its history.
+pub(super) fn definitions(has_repository: bool) -> Vec<ToolDefinition> {
     let tool = |name: &str, description: &str, parameters: &Parameters| ToolDefinition {
         name: name.to_owned(),
         description: description.to_owned(),
         parameters: parameters.schema().as_json().clone(),
     };
-    vec![
+    let all = vec![
         tool(
             REVIEW_FILES,
             "List the files the change under review touches, each with its kind of change, its \
@@ -409,7 +435,10 @@ pub(super) fn definitions() -> Vec<ToolDefinition> {
              dismisses; nothing is posted.",
             &reply_parameters(),
         ),
-    ]
+    ];
+    all.into_iter()
+        .filter(|definition| has_repository || !HISTORY.contains(&definition.name.as_str()))
+        .collect()
 }
 
 /// The step label shown while a call runs and kept on the turn record.
@@ -508,7 +537,7 @@ mod tests {
 
     #[test]
     fn every_tool_is_offered_once_and_only_two_of_them_write() {
-        let definitions = definitions();
+        let definitions = definitions(true);
         let names: Vec<&str> = definitions.iter().map(|tool| tool.name.as_str()).collect();
         assert_eq!(names, NAMES);
         let writers: Vec<&str> = NAMES
@@ -518,6 +547,19 @@ mod tests {
             .collect();
         assert_eq!(writers, [PROPOSE_COMMENT, REPLY_TO_DISCUSSION]);
         assert!(!is_review_tool("read_file") && !only_reads("read_file"));
+    }
+
+    #[test]
+    fn a_review_with_no_repository_is_not_offered_the_tools_that_read_history() {
+        let offered: Vec<String> = definitions(false)
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect();
+        assert_eq!(offered.len(), NAMES.len() - HISTORY.len());
+        for name in HISTORY {
+            assert!(!offered.iter().any(|offered| offered == name), "{name}");
+        }
+        assert!(offered.iter().any(|offered| offered == READ_VERSION));
     }
 
     #[test]
@@ -603,5 +645,17 @@ mod tests {
         );
         assert_eq!(rows_within(&rows, 14), ("row 1\nrow 2\n".to_owned(), 2));
         assert_eq!(rows_within(&rows, 1), ("row 1\n".to_owned(), 1));
+    }
+
+    #[test]
+    fn a_row_that_alone_is_more_than_the_room_is_cut_and_says_so() {
+        let rows = vec!["x".repeat(5_000), "next".to_owned()];
+        let (text, shown) = rows_within(&rows, 600);
+        assert_eq!(shown, 1);
+        assert!(text.len() <= 601, "{}", text.len());
+        assert!(
+            text.ends_with("[…the rest of this row is not shown]\n"),
+            "{text}"
+        );
     }
 }

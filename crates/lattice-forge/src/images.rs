@@ -8,11 +8,12 @@
 //! - **The address** is `https`, with no user name or password, and names its
 //!   host with a name that could be public: not a number, not `localhost`,
 //!   not a name only a local network knows. Plain `http` and a number are
-//!   allowed to this machine only when the forge's API is on this machine too,
-//!   which is how the crate's own tests serve a picture. A redirect's target
-//!   is held to the same rules, and a name that resolves to this machine or
-//!   the person's network is refused when it is looked up
-//!   (`PublicOnlyResolver`), so a public-looking name can't rebind to one.
+//!   allowed to this machine only in the crate's own tests, which serve a
+//!   picture from a forge on this machine. A redirect's target is held to the
+//!   same rules, and a name that resolves to this machine or the person's
+//!   network is refused when it is looked up (`PublicOnlyResolver`), so a
+//!   public-looking name can't rebind to one. No proxy is used, since a proxy
+//!   resolves the name itself.
 //! - **The request** carries no token (see
 //!   [`ApiClient::fetch_unauthenticated`]), since a picture's host is not
 //!   the forge.

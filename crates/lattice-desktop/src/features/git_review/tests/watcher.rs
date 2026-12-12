@@ -2,13 +2,15 @@
 //! share a watch, what `get` answers while one is live, and which changes
 //! under the watched places can matter (a path git ignores never does).
 
-use super::support::{ids, Harness};
+use super::support::{ids, Harness, RecordedThreads};
 use crate::features::git_review::events::ReviewEvents;
 use crate::features::git_review::session::ReviewSession;
-use crate::features::git_review::watcher::{burst_matters, git_dirs, Reach, Relevance};
+use crate::features::git_review::watcher::{burst_matters, Reach, Relevance, Watches};
 use crate::infrastructure::fs_watch::Change;
 use lattice_core::application::contracts::git_review::ReviewChangedDto;
-use lattice_core::domain::git_review::{CommitId, ComparisonSpec, HeadKind, RepoPath, ReviewId};
+use lattice_core::domain::git_review::{
+    CommitId, ComparisonSpec, HeadKind, RepoPath, RevSpec, ReviewId,
+};
 use lattice_core::shared::AppError;
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
@@ -304,6 +306,142 @@ async fn watching_a_review_that_does_not_exist_is_refused() {
 }
 
 #[tokio::test]
+async fn a_new_comparison_of_the_files_on_disk_sets_the_watch_up_again_for_them() {
+    let h = Harness::new().await;
+    let c1 = h.repo.add_commit(None, &[("a.rs", "1\n")]);
+    let c2 = h.repo.add_commit(Some(&c1), &[("a.rs", "1\n2\n")]);
+    h.repo.set_branch("main", &c1);
+    h.repo.set_branch("feat", &c2);
+    h.repo.set_worktree(&[("a.rs", "1\n2\n3\n")]);
+    std::fs::create_dir_all(Path::new(&h.root).join(".git")).unwrap();
+    let branch = ComparisonSpec::Branch {
+        head: RevSpec::parse("feat").unwrap(),
+        base: None,
+    };
+    let review = h.service.create(&h.root, branch, None).await.unwrap();
+    let (id, _) = ids(&review);
+    h.service.watch(&id).await.unwrap();
+    assert_eq!(h.service.watches.head_of(&id), Some(HeadKind::Commit));
+
+    h.service
+        .set_comparison(&id, ComparisonSpec::Uncommitted { untracked: true })
+        .await
+        .unwrap();
+
+    assert_eq!(
+        h.service.watches.head_of(&id),
+        Some(HeadKind::Worktree),
+        "the files on disk are what the round reads now, so they are what is watched"
+    );
+    assert_eq!(
+        h.service.watches.holders(&id),
+        1,
+        "the window still holds it"
+    );
+    assert!(!h.service.watches.arming(&id));
+}
+
+#[tokio::test]
+async fn a_new_comparison_with_the_same_kind_of_head_keeps_the_watch_it_has() {
+    let w = Watching::new().await;
+    w.watch().await;
+    let looked = w.looks();
+    assert!(looked >= 1);
+
+    w.h.service
+        .set_comparison(&w.id, ComparisonSpec::Uncommitted { untracked: false })
+        .await
+        .unwrap();
+
+    assert_eq!(w.h.service.watches.head_of(&w.id), Some(HeadKind::Worktree));
+    assert!(
+        w.looks() >= looked,
+        "the watch was not made again, which would start its looks over"
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_review_ends_its_watch_for_every_window() {
+    let w = Watching::new().await;
+    w.watch().await;
+    w.watch().await;
+    assert_eq!(w.h.service.watches.holders(&w.id), 2);
+
+    w.h.service
+        .delete(&RecordedThreads::default(), &w.id, false)
+        .await
+        .unwrap();
+
+    assert!(
+        !w.h.service.watches.nudge(&w.id),
+        "nothing watches a review that is gone"
+    );
+    w.h.service.unwatch(&w.id);
+    w.h.service.unwatch(&w.id);
+    assert_eq!(w.h.service.watches.holders(&w.id), 0);
+}
+
+#[tokio::test]
+async fn get_does_not_wait_for_a_look_that_is_still_walking_the_repository() {
+    let w = Watching::new().await;
+    w.watch().await;
+    let looked = w.looks();
+    w.h.repo.set_worktree(&[("a.rs", "1\n2\n3\n")]);
+    w.h.repo.stall_fingerprints(true);
+
+    assert!(w.h.service.watches.nudge(&w.id));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(w.looks(), looked, "the look is stuck in its walk");
+    let read = tokio::time::timeout(Duration::from_secs(5), w.h.service.get(&w.id))
+        .await
+        .expect("get waited for the look")
+        .unwrap();
+    assert!(
+        !read.staleness.stale,
+        "it answers with what the last look found"
+    );
+
+    w.h.repo.stall_fingerprints(false);
+    until("the look to finish", || w.looks() > looked).await;
+    assert_eq!(w.announced(), vec![w.event(false, true, false)]);
+}
+
+#[test]
+fn a_setup_that_is_given_up_gives_the_right_back_and_one_overtaken_takes_nothing() {
+    let watches = Watches::default();
+    let review = ReviewId::parse("r1").unwrap();
+
+    let first = watches
+        .join(&review)
+        .expect("the first window sets the watch up");
+    assert!(watches.join(&review).is_none(), "the next one waits for it");
+    assert!(watches.arming(&review));
+    drop(first);
+    assert!(
+        !watches.arming(&review),
+        "a setup nobody finishes does not hold the review for ever"
+    );
+    let second = watches
+        .join(&review)
+        .expect("so the next window sets it up");
+
+    // Every window lets go and one comes back: the setup that is still under
+    // way is of a watch that has ended.
+    for _ in 0..3 {
+        watches.leave(&review);
+    }
+    assert_eq!(watches.holders(&review), 0);
+    let newer = watches.join(&review).expect("a new watch is set up");
+    assert!(second.finish(None).is_none());
+    assert!(
+        watches.arming(&review),
+        "the old setup's arrival did not clear the newer one's claim"
+    );
+    assert!(newer.finish(None).is_none());
+    assert!(!watches.arming(&review));
+}
+
+#[tokio::test]
 async fn a_file_written_under_the_worktree_is_heard_and_a_burst_that_changes_nothing_is_not() {
     let w = Watching::new().await;
     w.watch().await;
@@ -329,52 +467,18 @@ fn repository_folder() -> (tempfile::TempDir, PathBuf) {
     (dir, root)
 }
 
-#[test]
-fn the_git_directory_is_the_dot_git_of_the_worktree() {
-    let (_dir, root) = repository_folder();
-
-    assert_eq!(git_dirs(&root), vec![root.join(".git")]);
-    assert!(git_dirs(&root.join("nowhere")).is_empty());
-}
-
-#[test]
-fn a_linked_worktree_points_at_its_git_directory_and_the_common_one() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap();
-    let main = root.join("main.git");
-    let linked = main.join("worktrees").join("w");
-    std::fs::create_dir_all(&linked).unwrap();
-    std::fs::write(linked.join("commondir"), "../..\n").unwrap();
-    let absolute = root.join("absolute");
-    let relative = root.join("relative");
-    std::fs::create_dir_all(&absolute).unwrap();
-    std::fs::create_dir_all(&relative).unwrap();
-    std::fs::write(
-        absolute.join(".git"),
-        format!("gitdir: {}\n", linked.display()),
-    )
-    .unwrap();
-    std::fs::write(relative.join(".git"), "gitdir: ../main.git/worktrees/w\n").unwrap();
-
-    assert_eq!(git_dirs(&absolute), vec![linked.clone(), main.clone()]);
-    assert_eq!(git_dirs(&relative), vec![linked, main]);
-}
-
-#[test]
-fn a_file_that_is_not_a_pointer_to_a_git_directory_is_no_git_directory() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap();
-    std::fs::write(root.join(".git"), "not a pointer\n").unwrap();
-    assert!(git_dirs(&root).is_empty());
-    std::fs::write(root.join(".git"), "gitdir: ./missing\n").unwrap();
-    assert!(git_dirs(&root).is_empty());
+/// What matters to a review of the repository whose worktree is `root` and
+/// whose git directory is its `.git`.
+fn relevance_of(root: &Path, head: HeadKind) -> Relevance {
+    let git_dir = root.join(".git");
+    Relevance::of(&git_dir, &git_dir, root, head)
 }
 
 #[test]
 fn only_the_entries_a_round_depends_on_matter_inside_a_git_directory() {
     let (_dir, root) = repository_folder();
     for head in [HeadKind::Commit, HeadKind::Index, HeadKind::Worktree] {
-        let relevance = Relevance::for_review(&root, head);
+        let relevance = relevance_of(&root, head);
         for matters in [
             ".git/HEAD",
             ".git/refs/heads/main",
@@ -411,7 +515,7 @@ fn a_worktree_path_is_named_as_the_repository_names_it_and_only_when_the_round_r
     let source = root.join("src/a.rs");
     let elsewhere = Path::new("/somewhere/else/a.rs");
 
-    let on_disk = Relevance::for_review(&root, HeadKind::Worktree);
+    let on_disk = relevance_of(&root, HeadKind::Worktree);
     assert_eq!(
         on_disk.reach(&source),
         Reach::Check(RepoPath::parse("src/a.rs").unwrap())
@@ -435,7 +539,7 @@ fn a_worktree_path_is_named_as_the_repository_names_it_and_only_when_the_round_r
 
     for head in [HeadKind::Commit, HeadKind::Index] {
         assert_eq!(
-            Relevance::for_review(&root, head).reach(&source),
+            relevance_of(&root, head).reach(&source),
             Reach::Nothing,
             "{head:?}"
         );
@@ -450,7 +554,7 @@ fn a_name_that_is_not_text_cannot_be_judged_so_it_matters() {
     let odd = root.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt"));
 
     assert_eq!(
-        Relevance::for_review(&root, HeadKind::Worktree).reach(&odd),
+        relevance_of(&root, HeadKind::Worktree).reach(&odd),
         Reach::Matters
     );
 }
@@ -459,35 +563,32 @@ fn a_name_that_is_not_text_cannot_be_judged_so_it_matters() {
 fn a_git_directory_inside_the_worktree_is_watched_with_it_and_one_outside_is_not() {
     let (_dir, root) = repository_folder();
     assert_eq!(
-        Relevance::for_review(&root, HeadKind::Worktree).watch_paths(),
+        relevance_of(&root, HeadKind::Worktree).watch_paths(),
         vec![root.clone()]
     );
     assert_eq!(
-        Relevance::for_review(&root, HeadKind::Commit).watch_paths(),
+        relevance_of(&root, HeadKind::Commit).watch_paths(),
         vec![root.join(".git")]
     );
     assert_eq!(
-        Relevance::for_review(&root, HeadKind::Index).watch_paths(),
+        relevance_of(&root, HeadKind::Index).watch_paths(),
         vec![root.join(".git")]
     );
 
     let dir = tempfile::tempdir().unwrap();
     let outer = std::fs::canonicalize(dir.path()).unwrap();
     let linked = outer.join("main.git/worktrees/w");
-    std::fs::create_dir_all(&linked).unwrap();
-    std::fs::write(linked.join("commondir"), "../..\n").unwrap();
+    let main = outer.join("main.git");
     let work = outer.join("work");
-    std::fs::create_dir(&work).unwrap();
-    std::fs::write(work.join(".git"), format!("gitdir: {}\n", linked.display())).unwrap();
     assert_eq!(
-        Relevance::for_review(&work, HeadKind::Worktree).watch_paths(),
-        vec![work.clone(), linked.clone(), outer.join("main.git")]
+        Relevance::of(&linked, &main, &work, HeadKind::Worktree).watch_paths(),
+        vec![work.clone(), linked.clone(), main.clone()]
     );
     assert_eq!(
-        Relevance::for_review(&work, HeadKind::Commit).watch_paths(),
-        vec![linked, outer.join("main.git")]
+        Relevance::of(&linked, &main, &work, HeadKind::Commit).watch_paths(),
+        vec![linked.clone(), main.clone()]
     );
-    let in_common = Relevance::for_review(&work, HeadKind::Commit);
+    let in_common = Relevance::of(&linked, &main, &work, HeadKind::Commit);
     for matters in ["main.git/refs/heads/main", "main.git/worktrees/w/HEAD"] {
         assert_eq!(in_common.reach(&outer.join(matters)), Reach::Matters);
     }
@@ -498,13 +599,15 @@ fn a_git_directory_inside_the_worktree_is_watched_with_it_and_one_outside_is_not
 /// worktree matter: with a `.git` folder inside it, as a real one has.
 async fn bursting(w: &Watching) -> (Arc<ReviewSession>, Relevance) {
     let session = w.h.service.session(&w.h.root).await.unwrap();
-    std::fs::create_dir_all(session.root().join(".git")).unwrap();
-    let relevance = Relevance::for_review(session.root(), HeadKind::Worktree);
+    let root = session.root().unwrap();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    let relevance = Relevance::for_review(session.git().unwrap(), HeadKind::Worktree);
     (session, relevance)
 }
 
 fn burst(session: &ReviewSession, names: &[&str]) -> Change {
-    Change::Paths(names.iter().map(|name| session.root().join(name)).collect())
+    let root = session.root().unwrap();
+    Change::Paths(names.iter().map(|name| root.join(name)).collect())
 }
 
 #[tokio::test]
@@ -553,8 +656,8 @@ async fn paths_outside_the_worktree_and_quiet_git_entries_are_dropped_before_any
     let (session, relevance) = bursting(&w).await;
     let change = Change::Paths(vec![
         PathBuf::from("/somewhere/else/a.rs"),
-        session.root().join(".git/objects/ab/cdef"),
-        session.root().join(".git/logs/HEAD"),
+        session.root().unwrap().join(".git/objects/ab/cdef"),
+        session.root().unwrap().join(".git/logs/HEAD"),
     ]);
 
     assert!(!burst_matters(change, &relevance, &session).await);

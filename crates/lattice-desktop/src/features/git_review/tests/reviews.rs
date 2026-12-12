@@ -2,7 +2,6 @@
 //! what is reported rather than hidden.
 
 use super::support::{all_files, file, ids, spec, Harness};
-use crate::features::git_review::repository::ReviewState;
 use lattice_core::application::contracts::git_review::{
     ChangeKindDto, ComparisonSpecDto, HeadKindDto, RepositorySettingsDto, ReviewStateDto,
     StalenessDto,
@@ -10,7 +9,7 @@ use lattice_core::application::contracts::git_review::{
 use lattice_core::application::ports::git_repository::PathAttributes;
 use lattice_core::domain::git_review::filter::Filter;
 use lattice_core::domain::git_review::{
-    ComparisonSpec, DiffOptions, RangeHead, RepoPath, RevSpec, ReviewId,
+    ComparisonSpec, DiffOptions, RangeHead, RepoPath, RevSpec, ReviewId, ReviewState,
 };
 use lattice_core::shared::AppError;
 use std::time::Duration;
@@ -692,6 +691,20 @@ async fn stats_the_budget_could_not_afford_are_computed_when_the_file_is_first_d
     let list = all_files(&h, &review).await;
     assert_eq!(file(&list, "a.rs").added, Some(1));
     assert_eq!(file(&list, "a.rs").whitespace_only, Some(false));
+}
+
+#[tokio::test]
+async fn a_round_asks_for_the_attributes_of_all_its_files_at_once() {
+    let h = Harness::new().await;
+    h.repo
+        .set_worktree(&[("a.rs", "a\n"), ("b.rs", "b\n"), ("c.rs", "c\n")]);
+
+    h.service
+        .create(&h.root, uncommitted(), None)
+        .await
+        .unwrap();
+
+    assert_eq!(h.repo.attribute_batches(), 1);
 }
 
 #[tokio::test]

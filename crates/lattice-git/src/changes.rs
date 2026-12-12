@@ -275,7 +275,7 @@ impl Contents for Reader<'_> {
             }
             Origin::Worktree => {
                 let files = self.worktree?;
-                match files.probe(entry.path.as_str(), Some(entry.mode)) {
+                match files.probe(&entry.path, Some(entry.mode)) {
                     Probe::Present(present) => files.bytes(&present, SIMILARITY_BYTES),
                     Probe::Absent | Probe::Outside => None,
                 }

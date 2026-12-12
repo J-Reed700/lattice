@@ -24,7 +24,7 @@ impl GitReviewService {
         };
         let session = self.session(root).await?;
         let registry = hub.registry(&self.database).await?;
-        let remotes = blocking(move || session.repository().remotes()).await?;
+        let remotes = blocking(move || session.git()?.remotes()).await?;
         let mut found: Vec<ForgeProjectDto> = Vec::new();
         for remote in &remotes {
             let Some(place) = registry.resolve_url(&remote.fetch_url) else {

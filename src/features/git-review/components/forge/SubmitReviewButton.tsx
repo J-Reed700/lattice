@@ -5,12 +5,13 @@ import { Button } from '@/components/ui/button';
 import { useLinkedReview } from './ForgeReviewContext';
 import { useDiscussions } from '../../api/discussions';
 import { shortcutFor } from '../../model/keymap';
-import { pendingEntries } from '../../model/publish';
+import { queuedEntries } from '../../model/publish';
 import { useForgePublishStore } from '../../stores/forgePublishStore';
 
 /**
  * "Submit review (3)" in the toolbar (design §12.11): how many comments are
- * waiting to be published, and the way to the dialog that publishes them. It
+ * waiting to be published (those that failed last time, which a retry sends
+ * again, included), and the way to the dialog that publishes them. It
  * is there for a linked review whose host can be written to, and for no other.
  */
 export function SubmitReviewButton({ reviewId }: { reviewId: string }) {
@@ -19,7 +20,7 @@ export function SubmitReviewButton({ reviewId }: { reviewId: string }) {
   const writable = linked?.capabilities?.readOnly === false;
   const discussions = useDiscussions(reviewId, null, writable);
   if (!linked || !writable) return null;
-  const waiting = pendingEntries(discussions.data ?? []).length;
+  const waiting = queuedEntries(discussions.data ?? []).length;
   const key = shortcutFor('submitReview');
   return (
     <Button

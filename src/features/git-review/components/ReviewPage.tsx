@@ -31,6 +31,7 @@ import { useReviewChat } from '../hooks/useReviewChat';
 import { ReviewChatActionsContext } from '../hooks/useReviewChatActions';
 import { useReviewKeys } from '../hooks/useReviewKeys';
 import { useReviewPaletteCommands } from '../hooks/useReviewPaletteCommands';
+import { useReviewShortcutSheet } from '../hooks/useReviewShortcutSheet';
 import { useReviewThread } from '../hooks/useReviewThread';
 import { useReviewThreadHost } from '../hooks/useReviewThreadHost';
 import { describeNoChanges } from '../model/comparison';
@@ -219,6 +220,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     [remember],
   );
   useReviewKeys({ enabled: review.data !== undefined, stripRef, handlers });
+  useReviewShortcutSheet();
 
   if (review.isPending) return <SectionLoading message="Opening the review…" />;
   // Only a review that never loaded is lost: one that failed to refresh keeps what it has.
@@ -305,6 +307,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           chatOpen={chatOpen}
           onToggleChat={toggleChat}
           onReviewWithAi={() => void chatActions.reviewWithAi()}
+          reviewWithAiBusy={chatActions.busy}
         />
         <StaleBanner review={review.data} onRefresh={refreshNow} refreshing={refreshing} />
         {/* A row: the chat on its side, the columns, and a read-only column a chat reference opened. */}

@@ -31,32 +31,49 @@ export interface SentCandidate {
 }
 
 /**
- * The line that says what a handoff is. The reader may edit the rest before
- * sending, so the message is recognised by this line, which opens every handoff.
+ * The lines that say what a handoff is: its own lines, trimmed, without the
+ * blank ones. The reader may edit any of them before sending, so a message is
+ * recognised by most of them, not by one.
  */
-export function handoffSignature(text: string): string {
-  return (
-    text
-      .split('\n')
-      .map((line) => line.trim())
-      .find((line) => line !== '') ?? ''
-  );
+export function handoffLines(text: string): string[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
 }
 
 /**
- * Whether the handoff has gone: a user message that is not a failed one,
- * written after the handoff was placed, carries its opening line. A message
- * still on its way, or one that failed, is not a send: the comments stay
- * unsent until the backend holds the message.
+ * Whether the handoff has gone: a user message the backend has saved and
+ * completed, written after the handoff was placed, that still holds at least
+ * half of its lines. One that is still on its way is not a send yet, and one
+ * that failed never was: the comments stay unsent until the chat has taken the
+ * message and answered it.
  */
 export function wasSent(pending: PendingHandoff, messages: readonly SentCandidate[]): boolean {
-  const signature = handoffSignature(pending.text);
-  if (signature === '') return false;
+  const lines = [...new Set(handoffLines(pending.text))];
+  if (lines.length === 0) return false;
+  const needed = Math.ceil(lines.length / 2);
   return messages.some((message) => {
-    if (message.role !== 'user' || message.status === 'failed') return false;
+    if (message.role !== 'user' || message.status !== 'completed') return false;
     const wrote = Date.parse(message.createdAt);
-    return (Number.isNaN(wrote) || wrote >= pending.since) && message.content.includes(signature);
+    if (!Number.isNaN(wrote) && wrote < pending.since) return false;
+    const held = new Set(handoffLines(message.content));
+    return lines.filter((line) => held.has(line)).length >= needed;
   });
+}
+
+/**
+ * The handoffs waiting for their message once `placed` joins them. Each stays
+ * until its own message goes, so placing a second before the first was sent
+ * forgets nothing; the same text placed again in a conversation adds its
+ * comments to the handoff already waiting.
+ */
+export function withPending(waiting: readonly PendingHandoff[], placed: PendingHandoff): PendingHandoff[] {
+  const same = waiting.find((item) => item.conversationId === placed.conversationId && item.text.trim() === placed.text.trim());
+  if (!same) return [...waiting, placed];
+  return waiting.map((item) =>
+    item === same ? { ...item, commentIds: [...new Set([...item.commentIds, ...placed.commentIds])] } : item,
+  );
 }
 
 /**

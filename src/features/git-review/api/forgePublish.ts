@@ -25,8 +25,9 @@ type Failure = ApiError;
 /**
  * A write to the host changes the discussions (published, failed or pending
  * comments), the change request and its conversation (a comment, a verdict),
- * and the review's totals. It does so even when it fails part of the way, so
- * the lists are read again either way.
+ * the review's totals, and the files' counts of discussions (a review that
+ * reads the host's threads again brings new ones). It does so even when it
+ * fails part of the way, so the lists are read again either way.
  */
 const published = async (client: QueryClient, reviewId: string): Promise<void> => {
   await Promise.all(
@@ -35,6 +36,7 @@ const published = async (client: QueryClient, reviewId: string): Promise<void> =
       forgeKeys.changeRequest(reviewId),
       forgeKeys.timeline(reviewId),
       gitReviewKeys.review(reviewId),
+      gitReviewKeys.filesOf(reviewId),
     ].map((queryKey) => client.invalidateQueries({ queryKey })),
   );
 };
@@ -60,13 +62,22 @@ export function useSetPublishMode() {
  * review being built: "Add to review" is what writing a comment there means
  * (design §11.2). A discussion that holds no comment of yours waiting is left
  * alone. The caller decides whether the review is linked and writable.
+ *
+ * It never rejects: the comment is already written, and one that could not be
+ * gathered stays in Lattice with its badge offering "Add to review" to try
+ * again, so a refusal here has nothing left to stop.
  */
 export function useQueueForReview(reviewId: string) {
   const { mutateAsync } = useSetPublishMode();
   return useCallback(
     async (discussion: Wire.DiscussionDto): Promise<void> => {
       const comment = newestLocalComment(discussion);
-      if (comment) await mutateAsync({ reviewId, commentIds: [comment.id], mode: 'pending' });
+      if (!comment) return;
+      try {
+        await mutateAsync({ reviewId, commentIds: [comment.id], mode: 'pending' });
+      } catch {
+        // See above: the comment is kept, and its badge says where it stands.
+      }
     },
     [mutateAsync, reviewId],
   );

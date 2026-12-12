@@ -30,8 +30,35 @@ struct Found {
 
 impl GitReviewService {
     /// Reads what is new on the host of the review's change request and
-    /// writes it down.
+    /// writes it down. While the review is being published nothing is read:
+    /// the comments going out would be found on the host before they are
+    /// written down here, and imported as someone else's. The sync that ends
+    /// the publication reads them.
     pub async fn sync_forge(&self, id: &ReviewId) -> Result<SyncOutcomeDto> {
+        let hub = self.forge_hub()?;
+        let Some(_turn) = hub.publishing().try_begin(id) else {
+            return self.sync_skipped(id).await;
+        };
+        self.read_forge(id).await
+    }
+
+    /// What a sync says when it was not made: nothing changed, and the head is
+    /// as the last sync left it.
+    async fn sync_skipped(&self, id: &ReviewId) -> Result<SyncOutcomeDto> {
+        let linked = self.linked_review(id).await?;
+        Ok(SyncOutcomeDto {
+            changed: false,
+            new_threads: 0,
+            updated_threads: 0,
+            removed_threads: 0,
+            head_moved: linked.latest.head_commit.as_ref()
+                != Some(&linked.link.last_seen.revisions.head),
+        })
+    }
+
+    /// [`Self::sync_forge`] for a caller that has the review's turn to
+    /// publish already: the submission that reads the threads it just sent.
+    pub(super) async fn read_forge(&self, id: &ReviewId) -> Result<SyncOutcomeDto> {
         let Linked {
             review,
             latest,

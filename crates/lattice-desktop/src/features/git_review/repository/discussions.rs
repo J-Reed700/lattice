@@ -220,6 +220,31 @@ pub async fn find_discussion(db: &Database, id: &DiscussionId) -> Result<Option<
     Ok(found)
 }
 
+/// The discussions that hold `comments`, each once, as they are now. A read:
+/// a use case that only wants to look before it decides takes no write.
+pub async fn discussions_holding(db: &Database, comments: &[CommentId]) -> Result<Vec<Discussion>> {
+    let mut read = db
+        .begin_read()
+        .await
+        .map_err(db_error("read the comments"))?;
+    let mut found: Vec<Discussion> = Vec::new();
+    for id in comments {
+        if found
+            .iter()
+            .any(|discussion| discussion.comment(id).is_some())
+        {
+            continue;
+        }
+        found.push(
+            discussion_holding_in(&mut read, id)
+                .await?
+                .ok_or_else(comment_gone)?,
+        );
+    }
+    read.commit().await.map_err(db_error("read the comments"))?;
+    Ok(found)
+}
+
 /// Discussions per path over the whole review.
 pub(super) async fn counts_in(
     conn: &mut SqliteConnection,
@@ -329,7 +354,20 @@ pub async fn edit(
     change: impl FnOnce(&mut Editing) -> Result<()>,
 ) -> Result<Vec<Discussion>> {
     let mut tx = db.begin_write().await.map_err(save_error)?;
-    let loaded = load_in(&mut tx, select).await?;
+    let kept = edit_in(&mut tx, select, now, change).await?;
+    tx.commit().await.map_err(save_error)?;
+    Ok(kept)
+}
+
+/// [`edit`] inside a unit of work that is the caller's, for a change that
+/// goes with writes of another kind and must stand or fall with them.
+pub(super) async fn edit_in(
+    tx: &mut WriteTx,
+    select: Select<'_>,
+    now: i64,
+    change: impl FnOnce(&mut Editing) -> Result<()>,
+) -> Result<Vec<Discussion>> {
+    let loaded = load_in(tx, select).await?;
     let before = loaded.clone();
     let mut editing = Editing {
         loaded,
@@ -341,12 +379,12 @@ pub async fn edit(
     let mut touched: Vec<ReviewId> = Vec::new();
     for (after, before) in loaded.into_iter().zip(&before) {
         let changed = if removed.contains(&after.id) {
-            delete_discussion_in(&mut tx, &after.id).await?;
+            delete_discussion_in(tx, &after.id).await?;
             true
         } else {
             let changed = &after != before;
             if changed {
-                save_discussion_in(&mut tx, before, &after).await?;
+                save_discussion_in(tx, before, &after).await?;
             }
             kept.push(after);
             changed
@@ -356,17 +394,41 @@ pub async fn edit(
         }
     }
     for review in &touched {
-        bump_review_in(&mut tx, review, now).await?;
+        bump_review_in(tx, review, now).await?;
     }
-    tx.commit().await.map_err(save_error)?;
     Ok(kept)
+}
+
+/// Records that the comments `ids` went into a handoff at `at`, in one unit of
+/// work: the discussions that hold them are read, the domain refuses a draft
+/// among them (`Discussion::mark_sent`), and the marks are written. A comment
+/// that is gone, or a draft, leaves every other mark unwritten.
+pub async fn mark_sent(db: &Database, ids: &[CommentId], at: i64) -> Result<()> {
+    let mut tx = db.begin_write().await.map_err(save_error)?;
+    let mut held_in = load_in(&mut tx, Select::Comments(ids)).await?;
+    for discussion in &mut held_in {
+        let held: Vec<CommentId> = ids
+            .iter()
+            .filter(|id| discussion.comment(id).is_some())
+            .cloned()
+            .collect();
+        discussion.mark_sent(&held, at)?;
+    }
+    let marked = mark_sent_in(&mut tx, ids, at).await?;
+    if usize::try_from(marked).ok() != Some(ids.len()) {
+        return Err(AppError::Conflict(
+            "Some of those comments changed while they were being marked as sent. Try again."
+                .to_owned(),
+        ));
+    }
+    tx.commit().await.map_err(save_error)
 }
 
 /// Records that the posted comments `ids` went into a handoff at `at`, and
 /// returns how many were marked. A draft is never marked: it is not part of
 /// the user's record yet, so a handoff cannot have carried it. Being sent is
 /// not a change to the conversation, so no `updated_at` moves.
-pub async fn mark_sent_in(tx: &mut WriteTx, ids: &[CommentId], at: i64) -> Result<u32> {
+async fn mark_sent_in(tx: &mut WriteTx, ids: &[CommentId], at: i64) -> Result<u32> {
     let mut marked = 0u32;
     for id in ids {
         let result = sqlx::query(
@@ -539,13 +601,15 @@ pub(super) async fn save_discussion_in(
     Ok(())
 }
 
-/// A comment's own fields, and how far it has got toward the code host. Who
-/// wrote it, and who drafted it in which chat, never change.
+/// A comment's own fields, and what the code host says of it: its id, who
+/// wrote it, where it is, and how far publishing has got. Who drafted it in
+/// which chat never changes.
 async fn update_comment_in(tx: &mut WriteTx, comment: &Comment) -> Result<()> {
     sqlx::query(
         "UPDATE git_review_comments
          SET kind = ?, body = ?, suggestion = ?, status = ?, sent_at = ?, edited_at = ?,
-             forge_comment_id = ?, forge_url = ?, publish_state = ?, publish_error = ?
+             forge_comment_id = ?, forge_author_json = ?, forge_url = ?, publish_state = ?,
+             publish_error = ?
          WHERE id = ?",
     )
     .bind(comment.kind.as_str())
@@ -555,6 +619,13 @@ async fn update_comment_in(tx: &mut WriteTx, comment: &Comment) -> Result<()> {
     .bind(comment.sent_at)
     .bind(comment.edited_at)
     .bind(comment.forge_comment_id.as_deref())
+    .bind(
+        comment
+            .forge_author
+            .as_ref()
+            .map(forge_author_to_json)
+            .transpose()?,
+    )
     .bind(comment.forge_url.as_deref())
     .bind(comment.publish.as_str())
     .bind(comment.publish_error.as_deref())

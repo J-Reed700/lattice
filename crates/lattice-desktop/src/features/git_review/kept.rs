@@ -1,12 +1,14 @@
 //! Versions of files that git does not keep (design §4.6, §6.8, §7.1, §8).
 //!
 //! A round whose head is the staged files or the files on disk names versions
-//! (blob ids) that no commit holds: the next edit overwrites them. Two things
+//! (blob ids) that no commit holds: the next edit overwrites them. Three things
 //! need their text after that. Re-anchoring reads the version a discussion
-//! was made on to say where its lines went, and the comparison of two rounds
-//! reads a file as an earlier round saw it. So each round keeps the text of
-//! what it read from the index and from disk, in Lattice's own database
-//! (`git_review_kept_blobs`), in the same unit of work as the round.
+//! was made on to say where its lines went, the comparison of two rounds
+//! reads a file as an earlier round saw it, and the round's own file, shown in
+//! its column, read to review it or comment on it, stays the round's when the
+//! file is edited meanwhile (an agent's loop does). So each round keeps the
+//! text of what it read from the index and from disk, in Lattice's own
+//! database (`git_review_kept_blobs`), in the same unit of work as the round.
 //!
 //! A kept version is exactly the version the round recorded: the blob id is
 //! its key, and what a blob id names never changes, so there is nothing to
@@ -294,6 +296,29 @@ impl GitReviewService {
         } else {
             Arc::new(session.with_kept(kept))
         })
+    }
+
+    /// `session`, able to read `file` as the round `sources` describe it
+    /// recorded it. A side that is a commit needs nothing: git has it. A side
+    /// that is the staged files or the files on disk is read from the review's
+    /// kept version, so an edit made since (an agent's loop, the person) does
+    /// not make the round's own version unreadable.
+    pub(super) async fn session_reading(
+        &self,
+        session: &Arc<ReviewSession>,
+        review: &ReviewId,
+        sources: &Sources,
+        file: &FileChange,
+    ) -> Result<Arc<ReviewSession>> {
+        if sources.are_kept() {
+            return Ok(Arc::clone(session));
+        }
+        let versions: Vec<BlobId> = [file.old.as_ref(), file.new.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(|blob| blob.id.clone())
+            .collect();
+        self.session_keeping(session, review, &versions).await
     }
 }
 

@@ -22,9 +22,10 @@ use super::fingerprint::{is_kept, SnapshotFingerprint, Sources};
 use super::kept::{BLOB_MAX_BYTES, REVIEW_MAX_BYTES};
 use super::repository;
 use super::service::{blocking, GitReviewService};
+use super::session::ReviewSession;
 use lattice_core::application::contracts::git_review::{FileDiffDto, FileSideDto, TextDiffDto};
 use lattice_core::application::ports::git_repository::{
-    ChangeOptions, GitRepositoryPort, ReadLimits, TreeSource,
+    ChangeOptions, FileChangeRecord, GitRepositoryPort, ReadLimits, RenameOptions, TreeSource,
 };
 use lattice_core::domain::git_review::{
     BlobId, BlobRef, ChangeKind, ChangeStatus, CommitId, DiffOptions, FileChange, HeadKind,
@@ -116,22 +117,24 @@ impl GitReviewService {
                         .head_commit
                         .as_ref()
                         .ok_or_else(|| unreadable("round", "a head commit that is not named"))?;
-                    earlier_in_commit(
-                        session.repository(),
-                        commit,
-                        &after.head,
-                        &path,
-                        file.new.is_some(),
-                    )?
+                    earlier_in_commit(&session, commit, &after.head, &path, file.new.is_some())?
                 }
                 HeadKind::Index | HeadKind::Worktree => {
-                    earlier_on_disk(session.repository(), &before, &listed, &path, from_sequence)?
+                    earlier_on_disk(&session, &before, &listed, &path, from_sequence)?
                 }
             };
             let sides = Sources {
                 base: earlier.tree.clone(),
                 head: after.head.clone(),
             };
+            // What the path's attributes say, not the latest round's own flag:
+            // that one is also set when the round's base version is binary,
+            // which says nothing of these two versions (a binary file that was
+            // replaced by text before the earlier round).
+            let binary = session
+                .git()
+                .and_then(|git| git.attributes(&path))
+                .is_ok_and(|attributes| !attributes.diff);
             let between = FileChange {
                 status: status_between(&earlier, file.new.as_ref()),
                 old_path: (earlier.path != path).then(|| earlier.path.clone()),
@@ -140,7 +143,7 @@ impl GitReviewService {
                 path,
                 stats: None,
                 whitespace_only: None,
-                binary: file.binary,
+                binary,
                 generated: file.generated,
                 language: file.language.clone(),
             };
@@ -149,7 +152,7 @@ impl GitReviewService {
             if earlier.blob.is_some()
                 && !is_kept(&earlier.tree)
                 && session
-                    .side_text(&earlier.tree, &between, Side::Base)
+                    .side_text_within(&earlier.tree, &between, Side::Base, &limits)
                     .is_none()
             {
                 return Err(not_kept(from_sequence, &between.path));
@@ -185,14 +188,14 @@ fn sources_of(fingerprint: &str) -> Result<Sources> {
 /// detection says it had between that commit and the latest head. A file that
 /// exists under neither is new since that round.
 fn earlier_in_commit(
-    git: &dyn GitRepositoryPort,
+    session: &ReviewSession,
     before: &CommitId,
     after: &TreeSource,
     path: &RepoPath,
     exists_now: bool,
 ) -> Result<Earlier> {
     let tree = TreeSource::Commit(before.clone());
-    if let Some(entry) = git.entry_at(before, path)? {
+    if let Some(entry) = session.entry_at(before, path)? {
         return Ok(Earlier {
             path: path.clone(),
             blob: Some(entry),
@@ -200,13 +203,10 @@ fn earlier_in_commit(
             tree,
         });
     }
-    if exists_now {
-        let changes = git.changes(&tree, after, &ChangeOptions::default())?;
-        let renamed = changes
-            .files
-            .into_iter()
-            .find(|record| &record.path == path && record.status.kind() == ChangeKind::Renamed);
-        if let Some(record) = renamed {
+    // Rename detection is git's. A review with no folder can't follow a file
+    // that was renamed between the rounds, so the file reads as new.
+    if let (true, Ok(git)) = (exists_now, session.git()) {
+        if let Some(record) = renamed_since(git, before, after, path)? {
             if let Some(old_path) = record.old_path {
                 return Ok(Earlier {
                     path: old_path,
@@ -225,6 +225,54 @@ fn earlier_in_commit(
     })
 }
 
+/// The change that renamed a file to `path` between the commit `before` and the
+/// latest head, if git's rename detection finds one.
+///
+/// Only a file that is gone at `after` can have been renamed to `path`, and
+/// which files are gone is a plain comparison of the two trees. Pairing a gone
+/// file with a new one by how alike they are is far costlier, so it is done
+/// only when something is gone: a file added since is the common case, and it
+/// has no earlier name to look for. Copies are not looked for, since a copy
+/// leaves its source where it was.
+fn renamed_since(
+    git: &dyn GitRepositoryPort,
+    before: &CommitId,
+    after: &TreeSource,
+    path: &RepoPath,
+) -> Result<Option<FileChangeRecord>> {
+    let (from, to) = (TreeSource::Commit(before.clone()), after.clone());
+    let plain = git.changes(
+        &from,
+        &to,
+        &ChangeOptions {
+            renames: None,
+            ..ChangeOptions::default()
+        },
+    )?;
+    if !plain
+        .files
+        .iter()
+        .any(|record| record.status.kind() == ChangeKind::Deleted)
+    {
+        return Ok(None);
+    }
+    let detected = git.changes(
+        &from,
+        &to,
+        &ChangeOptions {
+            renames: Some(RenameOptions {
+                copies: false,
+                ..RenameOptions::default()
+            }),
+            ..ChangeOptions::default()
+        },
+    )?;
+    Ok(detected
+        .files
+        .into_iter()
+        .find(|record| &record.path == path && record.status.kind() == ChangeKind::Renamed))
+}
+
 /// The file at the head of a round made from the staged files or the files on
 /// disk, from the files that round listed. A file it did not list was the same
 /// as at its base, which git has when the base is a commit. A file it listed
@@ -232,7 +280,7 @@ fn earlier_in_commit(
 /// base was the staged files kept nothing of the files it did not list, so a
 /// file it did not list cannot be read as it was.
 fn earlier_on_disk(
-    git: &dyn GitRepositoryPort,
+    session: &ReviewSession,
     sources: &Sources,
     listed: &[FileChange],
     path: &RepoPath,
@@ -253,7 +301,7 @@ fn earlier_on_disk(
     match &sources.base {
         _ if renamed_away => Ok(here(None, TreeSource::Empty)),
         TreeSource::Commit(base) => Ok(here(
-            git.entry_at(base, path)?,
+            session.entry_at(base, path)?,
             TreeSource::Commit(base.clone()),
         )),
         TreeSource::Empty => Ok(here(None, TreeSource::Empty)),

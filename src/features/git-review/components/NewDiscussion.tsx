@@ -15,6 +15,8 @@ export interface NewDiscussionProps {
   snapshotId: string;
   /** The lines the discussion starts on. */
   target: LineSelection;
+  /** The name the file had before a rename or copy: its base lines are anchored under it. */
+  oldPath?: string | null;
   /** Their text, which a suggestion starts from. */
   quoted: readonly string[];
   /** The discussion was posted. */
@@ -30,7 +32,7 @@ export const newDiscussionDraftKey = (reviewId: string, { path, side, startLine,
  * A discussion being started on some lines (design §12.4): the composer, in
  * the place the discussion will be, with what it is about said above it.
  */
-export function NewDiscussion({ reviewId, snapshotId, target, quoted, onPosted, onCancel }: NewDiscussionProps) {
+export function NewDiscussion({ reviewId, snapshotId, target, oldPath = null, quoted, onPosted, onCancel }: NewDiscussionProps) {
   const add = useAddDiscussion();
   // In a review linked to a change request, a new thread goes into the review being built (design §11.2).
   const queue = useQueueNewComment(reviewId);
@@ -52,7 +54,7 @@ export function NewDiscussion({ reviewId, snapshotId, target, quoted, onPosted, 
         error={add.error?.message ?? null}
         onSubmit={({ kind, body, suggestion }) =>
           add.mutate(
-            { reviewId, anchor: selectionToAnchor(snapshotId, target), kind, body, suggestion },
+            { reviewId, anchor: selectionToAnchor(snapshotId, target, oldPath), kind, body, suggestion },
             {
               onSuccess: (discussion) => {
                 clearDraft(key);

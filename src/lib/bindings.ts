@@ -13356,6 +13356,12 @@ published: number;
  */
 failed: FailedCommentDto[];
 /**
+ * Why the review's summary didn't go, when it didn't. The summary is not
+ * a comment, so it is never in `failed`; like a failed comment it keeps
+ * the review from being sent, and submitting again tries it again.
+ */
+summaryError: string | null;
+/**
  * Replies that were to resolve their threads and did not. The replies
  * are on the host; these are not failures to retry.
  */

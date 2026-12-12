@@ -31,7 +31,7 @@
 
 use lattice_core::application::ports::forge::{
     FailedComment, ForgeComment, ForgeThreadId, OutgoingComment, OutgoingReview, OutgoingTarget,
-    PostedComment, PublishProgress, SubmittedReview, TimelineItem, REVIEW_SUMMARY_ID,
+    PostedComment, PublishProgress, SubmittedReview, TimelineItem,
 };
 use lattice_core::domain::git_review::forge::ReviewVerdict;
 use lattice_core::domain::git_review::forge_position::{DiffPosition, PositionTarget};
@@ -399,6 +399,7 @@ impl GithubForge {
                 published,
                 failed,
                 resolve_errors,
+                summary_error: None,
                 verdict_applied: false,
                 verdict_error: None,
                 url: None,
@@ -430,6 +431,7 @@ impl GithubForge {
                 published,
                 failed,
                 resolve_errors,
+                summary_error: None,
                 verdict_applied: false,
                 verdict_error: None,
                 url: None,
@@ -444,6 +446,7 @@ impl GithubForge {
                 published,
                 failed,
                 resolve_errors,
+                summary_error: None,
                 verdict_applied: true,
                 verdict_error: None,
                 url: None,
@@ -464,6 +467,7 @@ impl GithubForge {
                 published: published.saturating_add(posted_lines),
                 failed,
                 resolve_errors,
+                summary_error: None,
                 verdict_applied: true,
                 verdict_error: None,
                 url: existing.html_url,
@@ -494,6 +498,7 @@ impl GithubForge {
                     published: published.saturating_add(posted_lines),
                     failed,
                     resolve_errors,
+                    summary_error: None,
                     verdict_applied: true,
                     verdict_error: None,
                     url: reply.html_url,
@@ -508,6 +513,7 @@ impl GithubForge {
                     published,
                     failed,
                     resolve_errors,
+                    summary_error: None,
                     verdict_applied: false,
                     verdict_error: Some(error.to_string()),
                     url: None,
@@ -570,7 +576,7 @@ impl GithubForge {
             progress.landed(&comment.local_id, &id);
         }
         if !review.body.trim().is_empty() {
-            progress.landed(REVIEW_SUMMARY_ID, &format!("review-{review_id}"));
+            progress.summary_landed(&format!("review-{review_id}"));
         }
     }
 }

@@ -1,13 +1,12 @@
 //! What Review keeps about the conversations that read it, and the small
-//! reads a chat turn and a handoff need beside the review's own tables
-//! (design §8.2, §10).
+//! reads a chat turn needs beside the review's own tables (design §8.2, §10).
 //!
 //! A conversation is bound to a review by `conversations.review_id`, a column
 //! the chat's table owns and Review writes; the review's tables point at the
 //! conversation only as "the chat that drafted this comment". SQL stays in
-//! data modules, so what the binding and the handoff read lives here.
+//! data modules, so what the binding and the turn read lives here.
 
-use lattice_core::domain::git_review::{CommentId, ReviewId};
+use lattice_core::domain::git_review::ReviewId;
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::{AppError, Result};
 
@@ -102,42 +101,6 @@ pub async fn bind_conversation(
     tx.commit()
         .await
         .map_err(db_error("bind the conversation to the review"))
-}
-
-/// The review each of `ids` that exists belongs to.
-pub async fn comment_reviews(
-    db: &Database,
-    ids: &[CommentId],
-) -> Result<Vec<(CommentId, ReviewId)>> {
-    let named: Vec<&str> = ids.iter().map(CommentId::as_str).collect();
-    let named = serde_json::to_string(&named).map_err(|error| {
-        AppError::Serialization(format!("Could not name the comments to read: {error}"))
-    })?;
-    let mut read = db
-        .begin_read()
-        .await
-        .map_err(db_error("read the comments"))?;
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT c.id, d.review_id FROM git_review_comments c
-         JOIN git_review_discussions d ON d.id = c.discussion_id
-         WHERE c.id IN (SELECT value FROM json_each(?))",
-    )
-    .bind(named)
-    .fetch_all(&mut *read)
-    .await
-    .map_err(db_error("read the comments"))?;
-    read.commit().await.map_err(db_error("read the comments"))?;
-    let unreadable = |error: lattice_core::domain::git_review::GitReviewError| {
-        AppError::InvalidData(format!("A stored comment is unreadable: {error}"))
-    };
-    rows.iter()
-        .map(|(comment, review)| {
-            Ok((
-                CommentId::parse(comment).map_err(unreadable)?,
-                ReviewId::parse(review).map_err(unreadable)?,
-            ))
-        })
-        .collect()
 }
 
 /// The files round `sequence` of the review showed, each as its path and the

@@ -47,8 +47,14 @@ async function run<Variables>(result: { current: { mutateAsync: (variables: Vari
   });
 }
 
-/** Every write to the host changes these: its comments, the change request, its conversation, the review's totals. */
-const PUBLISHED = [discussionKeys.of('r1'), forgeKeys.changeRequest('r1'), forgeKeys.timeline('r1'), gitReviewKeys.review('r1')];
+/** Every write to the host changes these: its comments, the change request, its conversation, the review's totals and its files' counts. */
+const PUBLISHED = [
+  discussionKeys.of('r1'),
+  forgeKeys.changeRequest('r1'),
+  forgeKeys.timeline('r1'),
+  gitReviewKeys.review('r1'),
+  gitReviewKeys.filesOf('r1'),
+];
 
 describe('gathering comments into the review', () => {
   it('sends the comments and the mode, and makes the discussions and the review’s totals stale', async () => {
@@ -82,6 +88,14 @@ describe('gathering comments into the review', () => {
     await act(async () => result.current(discussion));
     expect(gitReviewSetPublishMode).toHaveBeenCalledTimes(1);
     expect(gitReviewSetPublishMode).toHaveBeenCalledWith(['newer'], 'pending');
+  });
+
+  it('does not reject when the comment could not be gathered: it stays in Lattice with its badge', async () => {
+    api = createTestApi({ gitReviewSetPublishMode: vi.fn().mockResolvedValue(failed('This host takes no comments')) });
+    const { result } = renderHook(() => useQueueForReview('r1'), { wrapper });
+    await act(async () => {
+      await expect(result.current(discussionFixture({ comments: [ownCommentFixture({ id: 'c1', publishState: 'local' })] }))).resolves.toBeUndefined();
+    });
   });
 
   it('leaves a discussion with nothing of the reader’s waiting alone', async () => {
@@ -122,6 +136,7 @@ describe('posting', () => {
     const outcome: Wire.SubmitOutcomeDto = {
       published: 2,
       failed: [{ commentId: 'c3', error: 'The lines are not in the diff' }],
+      summaryError: null,
       resolveErrors: [],
       verdictApplied: false,
       verdictError: null,

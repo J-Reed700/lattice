@@ -11,6 +11,21 @@ pub(super) const CORE_TOOL_NAMES: [&str; 5] = [
 /// The core tools that search or list the library. An Explorer turn reads the
 /// library only when the user turns it on, so only then is it offered these.
 pub(super) const LIBRARY_TOOL_NAMES: [&str; 2] = ["semantic_search", "list_documents"];
+/// The tools that read or reach beyond a source's own content and the
+/// conversation: documents and attachments of the library, the web, the wiki,
+/// pictures from the web. The user's custom tools reach outside too. A source
+/// whose content others wrote is offered none of them (`offers_outside_tools`).
+pub(super) const OUTSIDE_TOOL_NAMES: [&str; 9] = [
+    "get_document",
+    "list_attachments",
+    "web_search",
+    "fetch_url_content",
+    "find_sources",
+    "follow_links",
+    "find_image",
+    "wiki_search",
+    "wiki_summary",
+];
 pub(super) const OPTIONAL_BUILTIN_TOOL_NAMES: [&str; 7] = [
     "web_search",
     "fetch_url_content",

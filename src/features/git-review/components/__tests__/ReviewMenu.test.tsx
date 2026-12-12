@@ -1,8 +1,11 @@
+import { useState } from 'react';
+
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
+import type * as Wire from '@/lib/bindings';
 import { useToastStore } from '@/stores/toastStore';
 import { renderWithApi } from '@/tests/renderWithApi';
 
@@ -10,7 +13,18 @@ import '@/tests/interactionDom';
 
 import { failed, ok, refFixture, repositoryFixture, reviewFixture, settingsFixture } from '../../__tests__/fixtures';
 import { ReviewChatActionsContext, type ReviewChatActions } from '../../hooks/useReviewChatActions';
-import { ReviewMenu } from '../ReviewMenu';
+import { ReviewMenu, ReviewMenuDialogs, type ReviewDialog } from '../ReviewMenu';
+
+/** The menu with its dialogs, kept where the toolbar keeps them. */
+function Harness({ review, onDeleted }: { review: Wire.GitReviewDto; onDeleted: () => void }) {
+  const [dialog, setDialog] = useState<ReviewDialog | null>(null);
+  return (
+    <>
+      <ReviewMenu review={review} onOpen={setDialog} />
+      <ReviewMenuDialogs review={review} dialog={dialog} onClose={() => setDialog(null)} onDeleted={onDeleted} />
+    </>
+  );
+}
 
 function chatActions(overrides: Partial<ReviewChatActions> = {}): ReviewChatActions {
   return { sendToChat: vi.fn().mockResolvedValue(undefined), reviewWithAi: vi.fn(), askChat: vi.fn(), busy: false, ...overrides };
@@ -21,7 +35,7 @@ function renderMenu(review = reviewFixture(), api: Parameters<typeof renderWithA
   renderWithApi(
     <TooltipProvider delayDuration={0}>
       <ReviewChatActionsContext.Provider value={chat}>
-        <ReviewMenu review={review} onDeleted={onDeleted} />
+        <Harness review={review} onDeleted={onDeleted} />
       </ReviewChatActionsContext.Provider>
     </TooltipProvider>,
     {

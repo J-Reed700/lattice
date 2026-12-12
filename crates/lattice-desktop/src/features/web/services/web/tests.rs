@@ -107,10 +107,19 @@ fn blocked_ranges_cover_every_private_and_reserved_block() {
         "::ffff:192.168.1.1",
         "::ffff:169.254.169.254",
         "64:ff9b::a00:1", // NAT64 of 10.0.0.1
+        "64:ff9b:1::1",   // local-use NAT64
+        "::127.0.0.1",    // IPv4-compatible
+        "::8.8.8.8",
+        "2002:7f00:1::1",    // 6to4 of 127.0.0.1
+        "2002:a9fe:a9fe::1", // 6to4 of 169.254.169.254
+        "198.18.0.1",        // benchmarking, low end
+        "198.19.255.254",    // benchmarking, high end
+        "240.0.0.1",         // reserved
         "fc00::1",
         "fd00:ec2::254",
         "fe80::1",
         "febf::1",
+        "fec0::1", // site-local
         "ff02::1",
     ];
     for ip in blocked {
@@ -122,9 +131,12 @@ fn blocked_ranges_cover_every_private_and_reserved_block() {
         "1.1.1.1",
         "100.63.255.255", // just below CGNAT
         "100.128.0.1",    // just above CGNAT
+        "198.17.255.255", // just below the benchmarking block
+        "198.20.0.1",     // just above it
         "::ffff:8.8.8.8",
         "2606:4700:4700::1111",
-        "fec0::1", // just past fe80::/10
+        "2002:808:808::1",  // 6to4 of 8.8.8.8
+        "64:ff9b::808:808", // NAT64 of 8.8.8.8
     ];
     for ip in public {
         assert!(!is_blocked_ip(ip.parse().unwrap()), "{ip} must be allowed");

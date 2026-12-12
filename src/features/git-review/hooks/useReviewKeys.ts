@@ -37,7 +37,7 @@ const READS_ITS_OWN_KEYS = [
   '[role="alertdialog"]',
 ].join(', ');
 
-const readsItsOwnKeys = (target: EventTarget | null): boolean =>
+export const readsItsOwnKeys = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest(READS_ITS_OWN_KEYS) !== null;
 
 interface UseReviewKeysOptions {

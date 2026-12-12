@@ -15,7 +15,7 @@ use lattice_core::application::ports::forge::{
     ForgeComment, ForgeHostSettings, ForgeLocation, ForgePort, ForgeProject, ForgeRegistryFactory,
     ForgeRegistryPort, ForgeThread, ForgeThreadId, ForgeUser, Listing, OutgoingComment,
     OutgoingReview, OutgoingTarget, PostedComment, PublishProgress, RemoteImage, ReviewerStatus,
-    SubmittedReview, TimelineItem, Validators, REVIEW_SUMMARY_ID,
+    SubmittedReview, TimelineItem, Validators,
 };
 use lattice_core::application::ports::git_repository::{
     ChangeSet, CommitSummary, FileChangeRecord, FileText, LineEnding, ReadLimits,
@@ -154,6 +154,8 @@ struct State {
     comments_refused: Option<(u16, String)>,
     /// A review comment that fails the first time it is sent.
     fails_once: Option<String>,
+    /// The summary of a review fails the first time it is sent with one.
+    summary_fails_once: bool,
     next_id: u32,
 }
 
@@ -228,6 +230,7 @@ impl FakeForge {
                 get_fails: None,
                 comments_refused: None,
                 fails_once: None,
+                summary_fails_once: false,
                 next_id: 0,
             }),
         })
@@ -313,6 +316,11 @@ impl FakeForge {
     /// The review comment `local_id` fails the first time a review is sent.
     pub fn fail_once(&self, local_id: &str) {
         self.state.lock().fails_once = Some(local_id.to_owned());
+    }
+
+    /// The summary fails the first time a review is sent with one.
+    pub fn fail_summary_once(&self) {
+        self.state.lock().summary_fails_once = true;
     }
 
     pub fn called(&self, what: &str) -> usize {
@@ -620,6 +628,13 @@ impl ForgePort for FakeForge {
         let mut failed = Vec::new();
         let mut landed: Vec<(OutgoingComment, ForgeComment)> = Vec::new();
         let mut published = 0u32;
+        // A summary of its own, as a GitLab draft note is: when it is refused
+        // the review is not sent, and the retry makes it again.
+        let mut summary_error = None;
+        if state.summary_fails_once && !review.body.is_empty() {
+            state.summary_fails_once = false;
+            summary_error = Some("The summary was refused.".to_owned());
+        }
         for comment in &review.comments {
             if let Some(known) = &comment.forge_id {
                 // Already on the host from an earlier try: it is not made again,
@@ -644,20 +659,21 @@ impl ForgePort for FakeForge {
             published += 1;
             landed.push((comment.clone(), made));
         }
-        if !failed.is_empty() {
+        if !failed.is_empty() || summary_error.is_some() {
             // Whatever landed is held with the review that wasn't sent: the
             // host's threads don't change.
             return Ok(SubmittedReview {
                 published,
                 failed,
                 resolve_errors: Vec::new(),
+                summary_error,
                 verdict_applied: false,
                 verdict_error: None,
                 url: None,
             });
         }
         if !review.body.is_empty() {
-            progress.landed(REVIEW_SUMMARY_ID, "summary-1");
+            progress.summary_landed("summary-1");
         }
         for (comment, made) in &landed {
             Self::place(&mut state, comment, made);
@@ -666,6 +682,7 @@ impl ForgePort for FakeForge {
             published,
             failed,
             resolve_errors: Vec::new(),
+            summary_error: None,
             verdict_applied: true,
             verdict_error: None,
             url: Some("https://github.com/o/r/pull/128#review-1".to_owned()),

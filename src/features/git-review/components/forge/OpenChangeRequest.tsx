@@ -8,7 +8,7 @@ import type * as Wire from '@/lib/bindings';
 import { ChangeRequestPicker } from './ChangeRequestPicker';
 import { ForgeHostsDialog } from './ForgeHostsDialog';
 import { useForgeHosts, useForgeProjects, useOpenChangeRequest, type OpenTarget } from '../../api/forge';
-import { classifyOpenFailure, hostOfLink, parseOpenInput, type OpenFailure } from '../../model/forge';
+import { classifyOpenFailure, hostOfLink, noHostConnected, parseOpenInput, type OpenFailure } from '../../model/forge';
 import { EVERY_HOST_NAME, EVERY_NOUN_PLURAL, forgeLabels } from '../../model/forgeLabels';
 import { reviewPath } from '../../model/paths';
 
@@ -52,7 +52,7 @@ export function OpenChangeRequest({ repository }: OpenChangeRequestProps) {
   const parsed = useMemo(() => parseOpenInput(text), [text]);
   const connected = projects.data ?? [];
   const project = connected[Math.min(chosen, connected.length - 1)] ?? null;
-  const nothingConnected = hosts.data?.length === 0;
+  const nothingConnected = noHostConnected(hosts.data);
 
   const go = (target: OpenTarget, hostName: string | null) => {
     setTried(hostName);

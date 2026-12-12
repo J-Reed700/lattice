@@ -4,6 +4,7 @@ import type * as Wire from '@/lib/bindings';
 import { cn } from '@/lib/utils';
 
 import { useLinkedReview } from './ForgeReviewContext';
+import { HostLink } from './HostLink';
 import { useCommentNow, useSetPublishMode } from '../../api/forgePublish';
 import { describePublishState } from '../../model/publish';
 
@@ -27,7 +28,9 @@ export function PublishBadge({ reviewId, comment }: PublishBadgeProps) {
   const setMode = useSetPublishMode();
   const now = useCommentNow();
   const writable = linked?.capabilities?.readOnly === false;
-  if (!linked || !writable || comment.author !== 'user' || comment.status !== 'posted') return null;
+  // Yours, whoever wrote it first: a draft of the model's that you accepted is published like any other. Only what the
+  // host wrote, and a draft you haven't accepted, has no badge.
+  if (!linked || !writable || comment.author === 'forge' || comment.status !== 'posted') return null;
 
   const { labels } = linked;
   const busy = setMode.isPending || now.isPending;
@@ -47,16 +50,14 @@ export function PublishBadge({ reviewId, comment }: PublishBadgeProps) {
       <span className="font-medium">{describePublishState(state)}</span>
       {state === 'failed' && comment.publishError && <span className="min-w-0 break-words">{comment.publishError}</span>}
       {state === 'published' && comment.forgeUrl && (
-        <a
+        <HostLink
           href={comment.forgeUrl}
-          target="_blank"
-          rel="noopener noreferrer"
           aria-label={`Open the comment on ${labels.host}`}
           className={cn(ACTION, 'inline-flex items-center gap-1')}
         >
           on {labels.host}
           <ExternalLink aria-hidden="true" className="h-3 w-3" />
-        </a>
+        </HostLink>
       )}
       {state === 'local' && (
         <button type="button" className={ACTION} disabled={busy} onClick={() => gather('pending')}>

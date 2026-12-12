@@ -19,6 +19,7 @@ import {
   useReviewEvents,
   type ReviewChanged,
 } from '../events';
+import { forgeKeys } from '../forge';
 import { gitReviewKeys, useRefreshReview } from '../queries';
 
 const changed = (over: Partial<ReviewChanged> = {}): ReviewChanged => ({
@@ -27,6 +28,7 @@ const changed = (over: Partial<ReviewChanged> = {}): ReviewChanged => ({
   filesChanged: false,
   refsChanged: false,
   discussionsChanged: false,
+  forgeChanged: false,
   ...over,
 });
 
@@ -57,6 +59,12 @@ describe('parseReviewChanged', () => {
     ).toEqual(changed({ headMoved: true, refsChanged: true }));
   });
 
+  it('reads that a sync found something on the code host', () => {
+    expect(parseReviewChanged({ reviewId: 'r1', forgeChanged: true, discussionsChanged: true })).toEqual(
+      changed({ forgeChanged: true, discussionsChanged: true }),
+    );
+  });
+
   it('takes a flag the payload leaves out, or gives as anything but true, as false', () => {
     expect(parseReviewChanged({ reviewId: 'r1', headMoved: 'yes', discussionsChanged: 1 })).toEqual(changed());
   });
@@ -83,9 +91,10 @@ describe('applyReviewChanged', () => {
     expect(invalidatedKeys()).toEqual([]);
   });
 
-  it('is stale for a ref the comparison names that moved, though neither the head nor the files did', () => {
+  it('is not stale for a ref that moved when neither the head nor the files did, and reads the pickers’ refs and commits again', () => {
     applyReviewChanged(client, changed({ refsChanged: true }));
-    expect(staleness()).toEqual({ stale: true, headMoved: false, filesChanged: false, newCommits: null });
+    expect(staleness()).toEqual({ stale: false, headMoved: false, filesChanged: false, newCommits: null });
+    expect(invalidatedKeys()).toEqual([gitReviewKeys.refsAll, gitReviewKeys.commitsAll]);
   });
 
   it('keeps a count of new commits while the head is still away, and drops it once it is not', () => {
@@ -124,6 +133,38 @@ describe('applyReviewChanged', () => {
     applyReviewChanged(client, changed({ headMoved: true, discussionsChanged: true }));
     expect(staleness()?.stale).toBe(true);
     expect(invalidatedKeys()).toHaveLength(3);
+  });
+});
+
+describe('applyReviewChanged for a sync that found something on the code host', () => {
+  const FIVE = [
+    forgeKeys.changeRequest('r1'),
+    forgeKeys.timeline('r1'),
+    discussionKeys.of('r1'),
+    gitReviewKeys.filesOf('r1'),
+    gitReviewKeys.review('r1'),
+  ];
+  const forge = (over: Partial<ReviewChanged> = {}) => changed({ forgeChanged: true, discussionsChanged: true, ...over });
+
+  beforeEach(() => {
+    client.setQueryData(gitReviewKeys.review('r1'), reviewFixture());
+  });
+
+  it('reads the change request, its conversation, the discussions and what they feed again, each once', () => {
+    applyReviewChanged(client, forge());
+    expect(invalidatedKeys()).toEqual(FIVE);
+  });
+
+  it('leaves the staleness alone: what the host holds says nothing of the repository', () => {
+    client.setQueryData(gitReviewKeys.review('r1'), reviewFixture({ staleness: { stale: true, headMoved: false, filesChanged: true, newCommits: null } }));
+    applyReviewChanged(client, forge());
+    expect(staleness()).toEqual({ stale: true, headMoved: false, filesChanged: true, newCommits: null });
+  });
+
+  it('adds that the request has new commits, and takes back nothing of what the files said', () => {
+    client.setQueryData(gitReviewKeys.review('r1'), reviewFixture({ staleness: { stale: true, headMoved: false, filesChanged: true, newCommits: null } }));
+    applyReviewChanged(client, forge({ headMoved: true }));
+    expect(staleness()).toEqual({ stale: true, headMoved: true, filesChanged: true, newCommits: null });
   });
 });
 
@@ -190,6 +231,19 @@ describe('useReviewEvents', () => {
     expect(staleness()?.stale).toBe(true);
     act(() => handler?.({ payload: 'nonsense' }));
     expect(staleness()?.stale).toBe(true);
+  });
+
+  it('is the one listener for a sync’s event too, which the page asks no second listener for', async () => {
+    renderHook(() => useReviewEvents('r1'), { wrapper });
+    await waitFor(() => expect(handler).toBeDefined());
+    expect(listen).toHaveBeenCalledTimes(1);
+    act(() => handler?.({ payload: { ...changed({ reviewId: 'r2' }), forgeChanged: true } }));
+    expect(invalidatedKeys()).toEqual([]);
+    act(() => handler?.({ payload: { reviewId: 'r1', forgeChanged: true, discussionsChanged: true } }));
+    expect(invalidatedKeys()).toContainEqual(forgeKeys.changeRequest('r1'));
+    expect(invalidatedKeys()).toContainEqual(forgeKeys.timeline('r1'));
+    // Once each: the five a sync makes stale, not those and the page's own three again.
+    expect(invalidatedKeys()).toHaveLength(5);
   });
 
   it('stops listening when the page goes, even if the listener was not ready yet', async () => {
