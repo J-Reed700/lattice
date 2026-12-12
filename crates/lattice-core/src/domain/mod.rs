@@ -11,6 +11,7 @@ pub mod conversation;
 pub mod download;
 pub mod entities;
 pub mod error;
+pub mod git_review;
 pub mod learning;
 pub mod models;
 pub mod ports;

@@ -1,0 +1,361 @@
+//! Reading a git repository (design §6.1, §6.2).
+//!
+//! Synchronous by design: every call is CPU- or disk-bound, and callers run
+//! them on the blocking pool. Read-only by contract: no implementation writes
+//! an object, ref, index, config or worktree file, takes a lock file, fetches,
+//! or runs a program (hooks, textconv, diff drivers, filters, LFS).
+//!
+//! The domain values (`CommitId`, `RepoPath`, `LineSpan`, …) are the
+//! domain's; this port adds only what is about reaching a repository.
+
+use crate::domain::git_review::{
+    BlobId, BlobRef, ChangeStatus, CommitId, HeadState, LineSpan, ObjectFormat, RefName, RepoPath,
+    RevSpec, TreeId,
+};
+use crate::shared::error::Result;
+use std::path::Path;
+use std::sync::Arc;
+
+pub trait GitOpenerPort: Send + Sync {
+    /// Discovers the repository containing `path` (a worktree root or any
+    /// folder in it). Errors, written for the user: not inside a repository,
+    /// a bare repository, an unsupported object format.
+    fn open(&self, path: &Path) -> Result<Arc<dyn GitRepositoryPort>>;
+}
+
+pub trait GitRepositoryPort: Send + Sync + std::fmt::Debug {
+    /// The canonical worktree root.
+    fn root(&self) -> &Path;
+    fn object_format(&self) -> ObjectFormat;
+    fn head(&self) -> Result<HeadState>;
+    /// `refs/remotes/origin/HEAD`'s target (the remote-tracking branch, else
+    /// the local branch of that name); without one, a local `main`, then
+    /// `origin/main`, then `master` and `origin/master`; `None` if none exist.
+    fn default_branch(&self) -> Result<Option<RefName>>;
+    fn refs(&self, filter: &RefFilter, limit: usize) -> Result<Vec<RefSummary>>;
+    fn resolve(&self, spec: &RevSpec) -> Result<CommitId>;
+    fn merge_base(&self, a: &CommitId, b: &CommitId) -> Result<Option<CommitId>>;
+    /// Commits reachable from `range.head` and not from any of
+    /// `range.exclude`, newest first; only those touching `path` when given
+    /// (those whose version of it differs from at least one parent's, as
+    /// `git log --full-history -- <path>` shows them). Looking for a path's
+    /// commits examines at most a fixed number of commits; past it the call
+    /// fails and says so rather than return a list that only looks complete.
+    fn commits(
+        &self,
+        range: &CommitRange,
+        path: Option<&RepoPath>,
+        limit: usize,
+    ) -> Result<Vec<CommitSummary>>;
+    fn commit(&self, id: &CommitId) -> Result<CommitDetail>;
+    /// The changed files between two tree sources (design §6.5).
+    fn changes(
+        &self,
+        from: &TreeSource,
+        to: &TreeSource,
+        options: &ChangeOptions,
+    ) -> Result<ChangeSet>;
+    /// The blob at `path` in `commit`'s tree, without walking the rest of
+    /// the tree; `None` when the commit has no file there (a directory, a
+    /// submodule or nothing). Read it with [`BlobSource::Blob`].
+    fn entry_at(&self, commit: &CommitId, path: &RepoPath) -> Result<Option<BlobRef>>;
+    /// Whether the index has no entries at all (a fresh repository with
+    /// nothing staged yet), which turns an unstaged review into an
+    /// uncommitted one (design §6.4).
+    fn index_is_empty(&self) -> Result<bool>;
+    /// One version of one file as text (design §6.6). Worktree reads go
+    /// through the folder scope: a path that leads through a symlink out of
+    /// the worktree is refused. A symlink itself reads as the path it points
+    /// to, and is never followed.
+    fn read(&self, source: &BlobSource, limits: &ReadLimits) -> Result<FileText>;
+    fn attributes(&self, path: &RepoPath) -> Result<PathAttributes>;
+    /// Who last changed each of `lines` of `path` as of `at`. A span longer
+    /// than 2,000 lines is clipped to its first 2,000: the spans returned say
+    /// how far it got.
+    fn blame(&self, at: &CommitId, path: &RepoPath, lines: LineSpan) -> Result<Vec<BlameSpan>>;
+    /// Cheap: changes whenever anything a review could show has changed
+    /// (design §6.7). Reads a file's contents only where its size and time
+    /// can't say whether it changed.
+    fn fingerprint(&self, options: &FingerprintOptions) -> Result<RepoFingerprint>;
+    /// The repository's remotes and their fetch URLs, for matching a forge
+    /// project (design §11.8).
+    fn remotes(&self) -> Result<Vec<Remote>>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RefKind {
+    Local,
+    Remote,
+    Tag,
+}
+
+impl RefKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Remote => "remote",
+            Self::Tag => "tag",
+        }
+    }
+}
+
+/// Which refs to list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefFilter {
+    pub kinds: Vec<RefKind>,
+    /// Case-insensitive substring of the short name.
+    pub query: Option<String>,
+    /// Fill each ref's ahead/behind counts against this commit.
+    pub compare_with: Option<CommitId>,
+}
+
+/// One ref, its commit and that commit's subject.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefSummary {
+    pub name: RefName,
+    pub kind: RefKind,
+    pub commit: CommitId,
+    pub subject: String,
+    /// Unix milliseconds.
+    pub committed_at: i64,
+    /// Commits on this ref and not on `compare_with`.
+    pub ahead: Option<u32>,
+    /// Commits on `compare_with` and not on this ref.
+    pub behind: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitRange {
+    pub head: CommitId,
+    pub exclude: Vec<CommitId>,
+}
+
+/// A commit's author or committer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signature {
+    pub name: String,
+    pub email: String,
+    /// Unix milliseconds.
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitSummary {
+    pub id: CommitId,
+    /// First parent first.
+    pub parents: Vec<CommitId>,
+    pub subject: String,
+    pub author: Signature,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitDetail {
+    pub summary: CommitSummary,
+    /// The whole message, subject included.
+    pub message: String,
+    pub committer: Signature,
+    pub tree: TreeId,
+}
+
+/// One side of a comparison.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeSource {
+    Empty,
+    Commit(CommitId),
+    /// The staged files.
+    Index,
+    /// The files on disk; untracked files (within `.gitignore`) when asked.
+    Worktree {
+        untracked: bool,
+    },
+}
+
+/// Where one version of a file is read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlobSource {
+    Blob(BlobId),
+    IndexEntry(RepoPath),
+    WorktreeFile(RepoPath),
+}
+
+/// Rename and copy detection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RenameOptions {
+    /// Percentage, 0–100; git's default is 50.
+    pub similarity: u8,
+    /// Candidates considered; renames past it appear as delete + add.
+    pub limit: usize,
+    pub copies: bool,
+}
+
+impl Default for RenameOptions {
+    fn default() -> Self {
+        Self {
+            similarity: 50,
+            limit: 1_000,
+            copies: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeOptions {
+    /// `None` turns rename and copy detection off.
+    pub renames: Option<RenameOptions>,
+    /// Files past this mark the set `truncated`.
+    pub max_files: usize,
+    /// Untracked files past this mark the set `untracked_truncated`.
+    pub max_untracked: usize,
+}
+
+impl Default for ChangeOptions {
+    fn default() -> Self {
+        Self {
+            renames: Some(RenameOptions::default()),
+            max_files: 5_000,
+            max_untracked: 2_000,
+        }
+    }
+}
+
+/// One changed path, as git reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileChangeRecord {
+    pub path: RepoPath,
+    /// The path before a rename or copy.
+    pub old_path: Option<RepoPath>,
+    pub status: ChangeStatus,
+    pub old: Option<BlobRef>,
+    pub new: Option<BlobRef>,
+}
+
+/// Every changed path, in tree order, and whether a bound cut the list.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChangeSet {
+    pub files: Vec<FileChangeRecord>,
+    pub truncated: bool,
+    pub untracked_truncated: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadLimits {
+    /// Bytes read per side; past it the text is `too_large`.
+    pub max_bytes: u64,
+}
+
+impl ReadLimits {
+    /// 2 MiB, Explorer's read cap.
+    pub const DEFAULT: Self = Self {
+        max_bytes: 2 * 1024 * 1024,
+    };
+    /// "Load anyway": 8 MiB, once.
+    pub const EXTENDED: Self = Self {
+        max_bytes: 8 * 1024 * 1024,
+    };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LineEnding {
+    /// `\n`, or no line break at all.
+    #[default]
+    Lf,
+    CrLf,
+    Mixed,
+}
+
+impl LineEnding {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Lf => "lf",
+            Self::CrLf => "crlf",
+            Self::Mixed => "mixed",
+        }
+    }
+}
+
+/// One version of a file as text. `text` is the decoded bytes verbatim
+/// (UTF-8 with a BOM stripped, otherwise decoded lossily and `lossy`), line
+/// endings included; lines are counted by `domain::git_review::text_lines`.
+///
+/// There is no `Default`: every version has an id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileText {
+    /// The id of what was read: git's blob id of these bytes; for a worktree
+    /// file above the hashing cap, the same synthetic id `changes` reported
+    /// for it.
+    pub id: BlobId,
+    /// `None` when binary or too large.
+    pub text: Option<String>,
+    /// A NUL in the first 8 KiB, or a `-diff`/`binary` attribute.
+    pub binary: bool,
+    pub too_large: bool,
+    /// Not valid UTF-8; decoded lossily.
+    pub lossy: bool,
+    pub line_ending: LineEnding,
+    pub line_count: u32,
+    /// Bytes.
+    pub size: u64,
+}
+
+/// What `.gitattributes` says about a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PathAttributes {
+    /// `linguist-generated`: `Some(false)` when set false explicitly, which
+    /// wins over the built-in generated list.
+    pub generated: Option<bool>,
+    /// False for `-diff` or `binary`.
+    pub diff: bool,
+    /// `filter=lfs`.
+    pub lfs: bool,
+}
+
+/// Who last changed a run of lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlameSpan {
+    /// The lines in the version blamed.
+    pub lines: LineSpan,
+    pub commit: CommitId,
+    pub author: Signature,
+    pub subject: String,
+    /// The path in that commit, when it differs (the file was renamed since).
+    pub original_path: Option<RepoPath>,
+}
+
+/// What a fingerprint covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FingerprintOptions {
+    /// The index's entries (index and worktree heads).
+    pub index: bool,
+    /// The worktree's changed paths with sizes and mtimes (worktree heads).
+    pub worktree: Option<WorktreeFingerprint>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorktreeFingerprint {
+    pub untracked: bool,
+}
+
+/// Changes whenever anything a review could show has changed. Each part is a
+/// hex digest; compare parts to say what moved.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RepoFingerprint {
+    /// `HEAD`'s commit; `None` when unborn.
+    pub head: Option<CommitId>,
+    /// Every ref and its target, loose and packed, and what `HEAD` points at.
+    /// It covers branches and tags the review doesn't name too, so it says
+    /// "something in the refs moved", not "this comparison's refs moved".
+    pub refs: String,
+    /// The index's entry list (path, mode, id, stage, intent-to-add and
+    /// skip-worktree flags), not the file: rewriting it with fresh stat data
+    /// (as `git status` does) changes nothing here.
+    pub index: Option<String>,
+    pub worktree: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remote {
+    pub name: String,
+    /// As configured, with credentials removed: no user name or password in
+    /// an `https://` URL, no password in any other scheme's.
+    pub fetch_url: String,
+}
