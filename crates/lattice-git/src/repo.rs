@@ -52,7 +52,7 @@ impl GixRepository {
         let found = gix::ThreadSafeRepository::discover_opts(
             &path,
             gix::discover::upwards::Options::default(),
-            |options, _trust| options.permissions(reading_permissions()),
+            |options, trust| options.permissions(reading_permissions(trust)),
         )
         .map_err(|err| {
             if err.is_not_found() {
@@ -133,7 +133,14 @@ impl GixRepository {
 /// process started from a git hook carries `GIT_DIR` and `GIT_INDEX_FILE`, and
 /// those must not redirect which repository a review reads. The home folder
 /// and XDG folders are, so a person's own git config applies.
-fn reading_permissions() -> gix::open::Permissions {
+///
+/// A repository someone else owns (`trust` is reduced) follows no `[include]`
+/// or `[includeIf]`: gix reads those files while it loads the configuration,
+/// before it filters anything by trust, so a path the repository's own config
+/// names (a device, a pipe) would be opened. Its owner's own config files go
+/// without their includes too, which is a small price for a repository the
+/// person did not make.
+fn reading_permissions(trust: gix::sec::Trust) -> gix::open::Permissions {
     use gix::open::permissions::{Attributes, Config, Environment};
     gix::open::Permissions {
         env: Environment {
@@ -142,6 +149,7 @@ fn reading_permissions() -> gix::open::Permissions {
         },
         config: Config {
             env: false,
+            includes: trust == gix::sec::Trust::Full,
             ..Config::all()
         },
         attributes: Attributes::all(),
@@ -157,11 +165,17 @@ fn reading_permissions() -> gix::open::Permissions {
 ///    nothing.
 /// 2. `core.symlinks` is pinned to its effective value. When it is unset, gix
 ///    decides by creating a temporary symlink inside the worktree, which is a
-///    write; a pinned value is used as is.
+///    write; a pinned value is used as is. The value is read as gix reads it
+///    itself, leaving out what a repository without full trust says: what is
+///    pinned is trusted, so an unfiltered read would trust that repository's
+///    word.
 fn lock_down(repo: &mut gix::Repository) -> Result<()> {
     let symlinks = repo
         .config_snapshot()
-        .boolean("core.symlinks")
+        .plumbing()
+        .boolean_filter("core.symlinks", gix::config::section::is_trusted)
+        .ok()
+        .flatten()
         .unwrap_or(cfg!(not(windows)));
     let mut config = repo.config_snapshot_mut();
     for name in PROGRAM_SECTIONS {
@@ -290,3 +304,6 @@ impl GitRepositoryPort for GixRepository {
         Ok(remotes::configured(&self.handle()))
     }
 }
+
+#[cfg(test)]
+mod tests;
