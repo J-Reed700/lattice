@@ -9,6 +9,7 @@ import { RepositorySettingsDialog } from './RepositorySettingsDialog';
 import { DeleteReviewDialog, RenameReviewDialog } from './ReviewDialogs';
 import { ReviewExportDialog } from './ReviewExportDialog';
 import { useRenameReview, useSetReviewState } from '../api/queries';
+import { useConfirmUnsavedEdits } from '../hooks/useConfirmUnsavedEdits';
 import { useDeleteReviewAction } from '../hooks/useDeleteReviewAction';
 import { useReviewChatActions } from '../hooks/useReviewChatActions';
 import { baseName } from '../model/comparison';
@@ -104,6 +105,7 @@ export interface ReviewMenuDialogsProps {
 export function ReviewMenuDialogs({ review, dialog, onClose, onDeleted }: ReviewMenuDialogsProps) {
   const rename = useRenameReview();
   const deleteReview = useDeleteReviewAction(review.id, onDeleted);
+  const confirmEdits = useConfirmUnsavedEdits(review.root);
 
   return (
     <>
@@ -126,7 +128,14 @@ export function ReviewMenuDialogs({ review, dialog, onClose, onDeleted }: Review
       {dialog === 'settings' && review.root !== null && (
         <RepositorySettingsDialog root={review.root} repositoryName={baseName(review.root)} onClose={onClose} />
       )}
-      {dialog === 'delete' && <DeleteReviewDialog title={review.title} onCancel={onClose} onDelete={deleteReview} />}
+      {dialog === 'delete' && (
+        <DeleteReviewDialog
+          title={review.title}
+          onCancel={onClose}
+          // The page is left once the review is gone, with the columns the edits are typed in: they are asked about first.
+          onDelete={async (withConversations) => (await confirmEdits()) && deleteReview(withConversations)}
+        />
+      )}
     </>
   );
 }

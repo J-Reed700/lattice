@@ -15,7 +15,8 @@ import {
   useExplorerIndexStatus,
   useExplorerIndexStatusEvents,
 } from '@/features/explorer/api/queries';
-import { useExplorerStore } from '@/features/explorer/stores/explorerStore';
+import { flushPendingEdit, useExplorerStore } from '@/features/explorer/stores/explorerStore';
+import { confirmLeaving, dirtyPaths, registerEditorFlush } from '@/features/file-edit';
 import { useDownloadedModels } from '@/features/model/hooks/useDownloadedModels';
 import { READER_FOCUSED_CHAT_WIDTH, ReaderPane } from '@/features/reading/components/ReaderPane';
 import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
@@ -30,6 +31,7 @@ import { toast } from '@/stores/toastStore';
 
 import { ExplorerChat } from './ExplorerChat';
 import { ExplorerFileView } from './ExplorerFileView';
+import { ExplorerLeaveGuard } from './ExplorerLeaveGuard';
 import { ExplorerSearch } from './ExplorerSearch';
 import { ExplorerStart } from './ExplorerStart';
 import { ExplorerTree } from './ExplorerTree';
@@ -91,7 +93,7 @@ function writeFlag(key: string, value: boolean): void {
 export function ExplorerPage() {
   const api = useApi();
   const root = useExplorerStore((state) => state.root);
-  const setRoot = useExplorerStore((state) => state.setRoot);
+  const switchRoot = useExplorerStore((state) => state.switchRoot);
   const queryClient = useQueryClient();
   const index = useExplorerIndexCommands();
   const { setSettings } = useExplorerFolderMutations();
@@ -140,6 +142,9 @@ export function ExplorerPage() {
   useExplorerIndexStatusEvents();
   const indexStatus = useExplorerIndexStatus(rootPath);
 
+  // The window closing asks about unsaved work for the whole app, and first takes what the open editor has not handed over.
+  useEffect(() => registerEditorFlush(flushPendingEdit), []);
+
   useEffect(() => writeWidth(TREE_WIDTH_KEY, treeWidth), [treeWidth]);
   useEffect(() => writeWidth(CHAT_WIDTH_KEY, chatWidth), [chatWidth]);
   useEffect(() => writeFlag(TREE_HIDDEN_KEY, treeHidden), [treeHidden]);
@@ -175,8 +180,8 @@ export function ExplorerPage() {
         toast.error("Couldn't open that folder", { message: result.error });
         return false;
       }
-      setRoot({ ...result.data, name: name ?? result.data.name });
-      return true;
+      // The folder is open once the person has said what becomes of unsaved edits in the one it replaces.
+      return await switchRoot({ ...result.data, name: name ?? result.data.name });
     } finally {
       setOpening(null);
     }
@@ -227,8 +232,12 @@ export function ExplorerPage() {
   const closeFolder = async () => {
     setClosing(true);
     try {
+      // Unsaved edits are asked about before anything is closed, not after.
+      flushPendingEdit();
+      const unsaved = rootPath ? dirtyPaths(rootPath) : [];
+      if (rootPath && unsaved.length > 0 && !(await confirmLeaving(rootPath, unsaved))) return;
       await index.close(rootPath);
-      setRoot(null);
+      await switchRoot(null);
     } finally {
       setClosing(false);
     }
@@ -319,6 +328,7 @@ export function ExplorerPage() {
         // The scope bar heads the folder's two columns; the chat column has
         // its own thread bar at the same height beside it.
         <div ref={rowRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <ExplorerLeaveGuard root={root.root} />
           <div className="flex min-w-0 flex-1 flex-col">
             <ScopeBar
               root={root}

@@ -17,6 +17,7 @@ import { isJobFinished, useJobs, useJobStatus, type JobDto } from '@/features/jo
 import { VaultAPI, type ApiClient } from '@/lib/api';
 import type { ExplorerFolderListDto } from '@/lib/bindings';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
+import { folderFileKey } from '@/shared/files/folderFileKeys';
 import type { ApiResult } from '@/types';
 import { unwrapApiResult } from '@/types/api/result';
 
@@ -312,7 +313,7 @@ export function useExplorerDirListings(root: string, dirs: readonly string[]) {
 export function useExplorerFileQuery(root: string, path: string | null) {
   const api = useApi();
   return useQuery({
-    queryKey: ['explorer', 'file', root, path],
+    queryKey: folderFileKey(root, path),
     queryFn: async () => unwrapApiResult(await api.explorerReadFile(root, path!)),
     enabled: Boolean(path),
     ...FILE_CACHE,

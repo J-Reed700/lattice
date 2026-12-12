@@ -63,6 +63,9 @@ const BOUND_KEYS: Array<[string, KeyboardEventInit, ReviewAction]> = [
   ['t', {}, 'askTangent'],
   ['y', {}, 'copyLink'],
   ['e', {}, 'exploreLines'],
+  // Edit mode.
+  ['e', mod, 'toggleEdit'],
+  ['s', mod, 'saveFile'],
 ];
 
 describe('the table', () => {
@@ -78,6 +81,7 @@ describe('the table', () => {
       zoomIn: true, zoomOut: true, zoomReset: true, toggleMap: true,
       textLarger: true, textSmaller: true, textReset: true,
       suggestChange: true, askTangent: true, copyLink: true, exploreLines: true,
+      toggleEdit: true, saveFile: true,
     };
     expect(REVIEW_KEYMAP.map((entry) => entry.action).sort()).toEqual(Object.keys(everyAction).sort());
   });
@@ -85,7 +89,7 @@ describe('the table', () => {
   it('says who runs each action and when it arrives', () => {
     for (const entry of REVIEW_KEYMAP) {
       expect(['strip', 'page']).toContain(entry.scope);
-      expect(['v1', 'discussions', 'chat', 'forge', 'handling']).toContain(entry.since);
+      expect(['v1', 'discussions', 'chat', 'forge', 'handling', 'edit']).toContain(entry.since);
       expect(entry.keys.length).toBeGreaterThan(0);
       expect(entry.label).not.toBe('');
     }
@@ -102,6 +106,7 @@ describe('the table', () => {
       'textSmaller',
       'toggleChat',
       'toggleDiffMode',
+      'toggleEdit',
       'toggleMap',
       'toggleWrap',
       'zoomIn',
@@ -110,9 +115,9 @@ describe('the table', () => {
     ]);
   });
 
-  it('binds the first step, the discussions’, the chat’s, the code host’s and handling the change’s', () => {
+  it('binds the first step, the discussions’, the chat’s, the code host’s, handling the change’s and Edit mode’s', () => {
     expect(new Set(boundReviewKeys().map((entry) => entry.since))).toEqual(
-      new Set(['v1', 'discussions', 'chat', 'forge', 'handling']),
+      new Set(['v1', 'discussions', 'chat', 'forge', 'handling', 'edit']),
     );
     expect(boundReviewKeys().map((entry) => entry.action).sort()).toEqual(
       [...new Set(BOUND_KEYS.map(([, , action]) => action)), 'firstColumn'].sort(),
@@ -130,6 +135,8 @@ describe('the table', () => {
     expect(shortcutFor('zoomIn')).toBe('⌘=');
     expect(shortcutFor('textSmaller')).toBe('⌥⌘-');
     expect(shortcutFor('suggestChange')).toBe('⇧C');
+    expect(shortcutFor('toggleEdit')).toBe('⌘E');
+    expect(shortcutFor('saveFile')).toBe('⌘S');
   });
 });
 
@@ -164,10 +171,15 @@ describe('matching a press', () => {
     expect(actionOf(press('j'))).toBe('nextChange');
   });
 
-  it('leaves a letter with the command key held to the app', () => {
+  it('leaves a letter with the command key held to the app, unless Edit mode has taken it', () => {
     expect(actionOf(press('l', mod))).toBeNull();
-    expect(actionOf(press('s', mod))).toBeNull();
     expect(actionOf(press('r', mod))).toBeNull();
+    expect(actionOf(press('e', mod))).toBe('toggleEdit');
+    expect(actionOf(press('s', mod))).toBe('saveFile');
+    // Without the command key they are the plain keys' own: `e` is Explore, and `s` the split.
+    expect(actionOf(press('e'))).toBe('exploreLines');
+    expect(actionOf(press('s'))).toBe('toggleDiffMode');
+    expect(actionOf(press('e', { ...mod, shiftKey: true }))).toBeNull();
   });
 
   it('leaves an Option press alone', () => {
@@ -219,8 +231,9 @@ describe('acting on picked lines', () => {
     expect(actionOf(press('c'))).toBe('comment');
   });
 
-  it('leaves the command key’s versions of these letters to the app', () => {
-    for (const key of ['t', 'y', 'e', 'z']) expect(actionOf(press(key, mod))).toBeNull();
+  it('leaves the command key’s versions of these letters to the app, but for ⌘E, which is Edit mode', () => {
+    for (const key of ['t', 'y', 'z']) expect(actionOf(press(key, mod))).toBeNull();
+    expect(actionOf(press('e', mod))).toBe('toggleEdit');
   });
 });
 

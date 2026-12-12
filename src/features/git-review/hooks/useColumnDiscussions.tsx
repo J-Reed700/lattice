@@ -37,6 +37,8 @@ export interface ColumnDiscussionsInput {
   headText: string | null;
   /** Off while the column shows something other than the round's own diff, which the lines are not of. */
   enabled: boolean;
+  /** The folder whose files a suggestion can be put in (see `DiscussionWidgetProps.applyRoot`), or `null`. */
+  applyRoot?: string | null;
 }
 
 export interface ColumnDiscussions {
@@ -72,6 +74,7 @@ export function useColumnDiscussions({
   baseText,
   headText,
   enabled,
+  applyRoot = null,
 }: ColumnDiscussionsInput): ColumnDiscussions {
   const hideResolved = useDiscussionViewStore((state) => state.hideResolved);
   const folds = useDiscussionViewStore((state) => state.folds);
@@ -111,6 +114,7 @@ export function useColumnDiscussions({
             focused={focusedDiscussion === discussion.id}
             onToggleFold={() => setFold(discussion.id, !open)}
             onFocusDiscussion={() => setFocusedDiscussion(discussion.id)}
+            applyRoot={applyRoot}
           />
         ),
       };
@@ -146,6 +150,7 @@ export function useColumnDiscussions({
     return list;
   }, [
     anchored,
+    applyRoot,
     baseText,
     closeComposer,
     composer,

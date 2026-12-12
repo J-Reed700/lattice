@@ -25,6 +25,8 @@ const VIEW_BACKEND_IMPORTS = [
   '@/lib/bindings', '**/lib/bindings',
   '@/shared/ipc/**', '**/shared/ipc/**',
   '**/api/client', '**/files/api/documents', '**/learning/api/lessonReview',
+  // Reading and saving a file for the editor take the backend client: a view uses the hooks over them.
+  '**/api/saveFile', '**/api/readForEdit',
 ];
 
 const VIEW_NATIVE_MESSAGE =
@@ -328,6 +330,18 @@ export default [
             from: './src/features/chat',
             except: ['./index.ts'],
             message: 'Code tangents reach Chat through its public surface only (src/features/chat/index.ts).',
+          },
+          {
+            target: './src/features/file-edit',
+            from: './src/features',
+            except: ['./file-edit'],
+            message: 'The file editor is a leaf that Explorer and Review build on, so it imports no other feature. Take what it needs as props, or from the cache keys in src/shared/files.',
+          },
+          {
+            target: ['./src/features/explorer', './src/features/git-review'],
+            from: './src/features/file-edit',
+            except: ['./index.ts'],
+            message: 'Explorer and Review reach the file editor through its public surface only (src/features/file-edit/index.ts).',
           },
           {
             target: './src/features/reading',

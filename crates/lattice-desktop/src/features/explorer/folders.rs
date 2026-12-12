@@ -185,6 +185,12 @@ pub async fn remember_thread(database: &Database, root: &str, conversation_id: &
     Ok(())
 }
 
+/// Whether `root` (canonical) is in the folders list: the folders whose files
+/// Lattice may save.
+pub async fn is_known(database: &Database, root: &str) -> Result<bool> {
+    repository::is_known_folder(database, root).await
+}
+
 pub async fn set_pinned(database: &Database, root: &str, pinned: bool) -> Result<()> {
     repository::set_folder_pinned(database, root, pinned).await
 }

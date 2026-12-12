@@ -45,6 +45,7 @@ const mockIPC = vi.fn();
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: mockIPC,
+  isTauri: () => false,
 }));
 
 vi.mock('@tauri-apps/api/event', () => ({

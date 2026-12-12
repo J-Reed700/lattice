@@ -123,8 +123,17 @@ describe('the page\'s key listener', () => {
   it('ignores a press with the command key held that is not its own', () => {
     const { handle } = setup();
     press('l', mod);
-    press('s', mod);
+    press('r', mod);
     expect(handle).not.toHaveBeenCalled();
+  });
+
+  it('hands ⌘S to the strip, which saves the file in the column, and runs ⌘E itself', () => {
+    const toggleEdit = vi.fn();
+    const { handle } = setup({ handlers: { toggleEdit } });
+    press('s', mod);
+    press('e', mod);
+    expect(handle.mock.calls.map(([action]) => action)).toEqual(['saveFile']);
+    expect(toggleEdit).toHaveBeenCalledOnce();
   });
 
   it('ignores a press something nearer has already handled', () => {
@@ -166,6 +175,44 @@ describe('where a key is somebody else\'s', () => {
     for (const key of ['n', 'p', 'c', 'a', 'd']) press(key, {}, field);
     press('Enter', mod, field);
     expect(handle).not.toHaveBeenCalled();
+  });
+
+  it('reads a command key pressed in a code editor being typed in, and leaves its plain keys to the text', () => {
+    const toggleEdit = vi.fn();
+    const { handle } = setup({ handlers: { toggleEdit } });
+    const content = inside('<div class="cm-content" role="textbox" contenteditable="true"></div>');
+    press('j', {}, content);
+    press('e', {}, content);
+    expect(handle).not.toHaveBeenCalled();
+    press('e', mod, content);
+    expect(toggleEdit).toHaveBeenCalledOnce();
+    press('s', mod, content);
+    expect(handle).toHaveBeenCalledWith('saveFile');
+  });
+
+  it('leaves a command key to a field drawn inside the code editor, such as a comment being written under a line', () => {
+    const toggleEdit = vi.fn();
+    const { handle } = setup({ handlers: { toggleEdit } });
+    const content = inside(
+      '<div class="cm-content" contenteditable="true"><div class="cm-inline-block" contenteditable="false"><textarea></textarea><button>Reply</button></div></div>',
+    );
+    const field = content.querySelector('textarea') as HTMLElement;
+    press('e', mod, field);
+    press('s', mod, field);
+    press('Enter', { ...mod, shiftKey: true }, field);
+    expect(toggleEdit).not.toHaveBeenCalled();
+    expect(handle).not.toHaveBeenCalled();
+    // A control of that block that takes no typing is the editor's own ground again.
+    press('e', mod, content.querySelector('button') as HTMLElement);
+    expect(toggleEdit).toHaveBeenCalledOnce();
+  });
+
+  it('leaves a command key to any other editable element, which is no code editor', () => {
+    const toggleEdit = vi.fn();
+    setup({ handlers: { toggleEdit } });
+    press('e', mod, inside('<div contenteditable="true"></div>'));
+    press('e', mod, inside('<textarea></textarea>'));
+    expect(toggleEdit).not.toHaveBeenCalled();
   });
 
   it('still reads a press in a read-only code view, which is not editable', () => {

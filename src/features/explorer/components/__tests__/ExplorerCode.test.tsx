@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -47,7 +48,12 @@ const tangent = (id: string, startLine: number, lineCount: number, excerpt: stri
 });
 
 function showCode(props: { onAskInChat?: () => void; text?: string } = {}) {
-  return render(<ExplorerCode root={ROOT} path={PATH} text={props.text ?? TEXT} language="rust" onAskInChat={props.onAskInChat} />);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <ExplorerCode root={ROOT} path={PATH} text={props.text ?? TEXT} language="rust" onAskInChat={props.onAskInChat} />
+    </QueryClientProvider>,
+  );
 }
 
 const pick = (startLine: number, endLine: number) => act(() => useExplorerStore.getState().setSelection({ startLine, endLine }));

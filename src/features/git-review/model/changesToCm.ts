@@ -355,10 +355,14 @@ const OWN_DIFF = { scanLimit: 500 };
  * and falls back to the package's own diff when it is not: changes drawn at
  * offsets of other texts would mark the wrong lines. Each call returns a fresh
  * array, because `makePresentable` edits what it is given.
+ *
+ * A view the reader edits holds other texts than the diff's as soon as they
+ * start from a draft, and the diff is the package's own from then on: that is
+ * what `editing` says, so it is no cause for the log.
  */
-export function makeOverride(diff: Wire.TextDiffDto, oldText: string, newText: string): DiffOverride {
+export function makeOverride(diff: Wire.TextDiffDto, oldText: string, newText: string, editing = false): DiffOverride {
   const changes = changesToCm(diff, oldText, newText);
-  let warned = false;
+  let warned = editing;
   return (a, b) => {
     if (changes && a === oldText && b === newText) return [...changes];
     if (!warned) {

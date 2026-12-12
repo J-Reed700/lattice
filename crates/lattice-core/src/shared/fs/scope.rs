@@ -31,6 +31,36 @@ pub struct ScopedPath {
     pub canonical: PathBuf,
 }
 
+impl ScopedPath {
+    /// Opens the file at its real location for reading, so what is checked
+    /// about it and what is read from it come from one handle and not from
+    /// separate lookups of the path.
+    ///
+    /// Every link on the way was followed when the path was resolved, so a
+    /// link at the last step was put there afterwards: on Unix it is refused,
+    /// not followed out of the folder. A pipe or a device is opened without
+    /// waiting for the other end, and is then told apart by its metadata. A
+    /// folder opens like a file; the caller checks `metadata().is_file()`.
+    pub fn open_file(&self) -> std::io::Result<std::fs::File> {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Without it Windows cannot open a folder at all, and a folder
+            // would be unreadable instead of not a file.
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+        }
+        options.open(&self.canonical)
+    }
+}
+
 impl Scope {
     /// Opens a scope at an existing directory, given as an absolute path.
     /// Whitespace around the path is ignored, as in a path typed or pasted by
@@ -346,6 +376,37 @@ mod tests {
         let (_dir, scope) = fixture();
         let error = scope.resolve("src/gone.rs").unwrap_err();
         assert!(matches!(error, AppError::NotFound(_)), "{error:?}");
+    }
+
+    #[test]
+    fn a_resolved_file_opens_and_a_folder_opens_to_be_told_apart() {
+        let (_dir, scope) = fixture();
+
+        let file = scope.resolve("src/main.rs").unwrap().open_file().unwrap();
+        assert!(file.metadata().unwrap().is_file());
+
+        let folder = scope.resolve("src").unwrap().open_file().unwrap();
+        assert!(!folder.metadata().unwrap().is_file());
+    }
+
+    /// A link where a resolved file was is what a swap after resolving leaves
+    /// behind: the open refuses it and does not follow it out of the folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_last_step_is_not_followed() {
+        let (_dir, scope) = fixture();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.txt"), b"do not read").unwrap();
+        let swapped = scope.root().join("swapped.txt");
+        std::os::unix::fs::symlink(outside.path().join("secret.txt"), &swapped).unwrap();
+
+        let resolved = ScopedPath {
+            relative: "swapped.txt".to_string(),
+            lexical: swapped.clone(),
+            canonical: swapped,
+        };
+
+        assert!(resolved.open_file().is_err());
     }
 
     #[test]

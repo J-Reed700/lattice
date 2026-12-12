@@ -155,6 +155,15 @@ describe('makeOverride', () => {
     expect(shape(override(before, after))).toEqual([[2, 3, 2, 3]]);
   });
 
+  it('falls back to the package’s own diff without a word when the view is being typed in, since it starts from a draft', () => {
+    const override = makeOverride(diff, before, after, true);
+    expect(override('p\nq\n', 'p\nr\n')).toEqual(cmDiff('p\nq\n', 'p\nr\n', { scanLimit: 500 }));
+    override('p\nq\n', 'p\nr\n');
+    expect(logger.warn).not.toHaveBeenCalled();
+    // The texts it was made for still get the backend's diff.
+    expect(shape(override(before, after))).toEqual([[2, 3, 2, 3]]);
+  });
+
   it('falls back when the diff does not describe the texts it came with', () => {
     const override = makeOverride(diffOf(block([9, 1], [9, 1])), before, after);
     expect(override(before, after)).toEqual(cmDiff(before, after, { scanLimit: 500 }));

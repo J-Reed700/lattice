@@ -25,6 +25,14 @@ const ContentEditor = lazy(async () => ({
   default: (await import('../shared/edits/ContentEditor')).ContentEditor,
 }));
 
+// The file editor's questions need CodeMirror, which the first screen does not: they load beside it.
+const FileEditDialogs = lazy(async () => ({
+  default: (await import('../features/file-edit')).FileEditDialogs,
+}));
+const WindowCloseGuard = lazy(async () => ({
+  default: (await import('../features/file-edit')).WindowCloseGuard,
+}));
+
 const QuickCaptureDialog = lazy(async () => ({
   default: (await import('../features/journal/components/QuickCaptureDialog')).QuickCaptureDialog,
 }));
@@ -208,6 +216,14 @@ export function RootLayout() {
         )}
       </div>
       {!isDatabaseRestoredRestartRequired && <CommandPalette />}
+      {/* The file editor's questions (a file changed on disk, work about to be lost) are asked from anywhere, answered here;
+          the window closing is one of them, so the guard goes where its question can be answered. */}
+      {!isDatabaseRestoredRestartRequired && (
+        <Suspense fallback={null}>
+          <FileEditDialogs />
+          <WindowCloseGuard />
+        </Suspense>
+      )}
       {capture.open && !isDatabaseRestoredRestartRequired && (
         <Suspense fallback={null}>
           <QuickCaptureDialog

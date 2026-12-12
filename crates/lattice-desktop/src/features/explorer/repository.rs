@@ -174,6 +174,26 @@ pub async fn list_folders(db: &Database) -> Result<Vec<FolderRow>> {
         .collect())
 }
 
+/// Whether `root` (canonical) is a folder in the Explorer's list. Saving a
+/// file asks this, so only a folder the person opened can be written to.
+pub async fn is_known_folder(db: &Database, root: &str) -> Result<bool> {
+    let mut read = db
+        .begin_read()
+        .await
+        .map_err(folder_error("check the Explorer folder"))?;
+    let known =
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM explorer_folders WHERE root = ?")
+            .bind(root)
+            .fetch_one(&mut *read)
+            .await
+            .map(|count| count > 0)
+            .map_err(folder_error("check the Explorer folder"))?;
+    read.commit()
+        .await
+        .map_err(folder_error("check the Explorer folder"))?;
+    Ok(known)
+}
+
 pub async fn rename_folder(db: &Database, root: &str, name: &str) -> Result<()> {
     let mut tx = db
         .begin_write()

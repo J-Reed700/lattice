@@ -2,6 +2,7 @@ import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, 
 
 import { Check, GitBranch, MessageSquare } from 'lucide-react';
 
+import { useDirtyPaths } from '@/features/file-edit';
 import type * as Wire from '@/lib/bindings';
 
 import { Minimap } from './Minimap';
@@ -62,6 +63,8 @@ interface FileTileProps {
   /** How many tangents of the round the file has. */
   tangents: number;
   biggest: number;
+  /** The file has text that is typed in and not saved (design §12.13). */
+  unsaved: boolean;
   /** The file the reader is in. */
   lit: boolean;
   /** The one tile in the tab order. */
@@ -72,7 +75,7 @@ interface FileTileProps {
 }
 
 /** One file of the map: what its column's header says, and a thumbnail of where it changed. */
-function FileTile({ file, reviewId, snapshotId, tangents, biggest, lit, tabbable, onOpen, onFocus, onToggleViewed }: FileTileProps) {
+function FileTile({ file, reviewId, snapshotId, tangents, biggest, unsaved, lit, tabbable, onOpen, onFocus, onToggleViewed }: FileTileProps) {
   const { directory, name } = splitPath(file.path);
   const discussions = file.openDiscussions;
   return (
@@ -81,7 +84,7 @@ function FileTile({ file, reviewId, snapshotId, tangents, biggest, lit, tabbable
         type="button"
         tabIndex={tabbable ? 0 : -1}
         aria-current={lit ? 'true' : undefined}
-        aria-label={`${describeFile(file, tangents)}. Zoom in`}
+        aria-label={`${describeFile(file, tangents, unsaved)}. Zoom in`}
         title={file.path}
         className="review-tile__open"
         onClick={onOpen}
@@ -107,6 +110,7 @@ function FileTile({ file, reviewId, snapshotId, tangents, biggest, lit, tabbable
               {tangents}
             </span>
           )}
+          {unsaved && <span aria-hidden="true" title="Unsaved changes" className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
         </span>
       </button>
       <button
@@ -141,6 +145,8 @@ export function MapGrid({ reviewId, snapshotId, files, focusedPath, root, round,
   const biggest = useMemo(() => biggestChange(files), [files]);
   // One read for every tile of the map, not one per file.
   const tangentsOf = useTangentCounts(root, round);
+  // Edit is typed in the columns, which the map takes away: the files with text not yet saved are marked on their tiles.
+  const unsaved = useDirtyPaths(root);
   const headings = useMemo(() => {
     const paths = tiles.map((file) => file.path);
     // In tree order a heading names each directory as it starts; in any other order it would be on every tile.
@@ -213,6 +219,7 @@ export function MapGrid({ reviewId, snapshotId, files, focusedPath, root, round,
               snapshotId={snapshotId}
               tangents={tangentsOf(file)}
               biggest={biggest}
+              unsaved={unsaved.includes(file.path)}
               lit={file.path === focusedPath}
               tabbable={file.path === tabbable}
               onOpen={() => onOpen(file.path)}
