@@ -66,6 +66,7 @@ export function useColumnDiscussions({
   const folds = useDiscussionViewStore((state) => state.folds);
   const bands = useDiscussionViewStore((state) => state.bands);
   const composer = useDiscussionViewStore((state) => state.composer);
+  const composerSuggests = useDiscussionViewStore((state) => state.composerSuggests);
   const focusedDiscussion = useDiscussionViewStore((state) => state.focusedDiscussion);
   const revealKey = useDiscussionViewStore((state) => state.reveal);
   const setFold = useDiscussionViewStore((state) => state.setFold);
@@ -119,6 +120,7 @@ export function useColumnDiscussions({
             snapshotId={snapshotId}
             target={composer}
             oldPath={oldPath}
+            suggest={composerSuggests}
             quoted={quoteLines(composer.side === 'base' ? baseText : headText, composer.startLine, composer.lineCount)}
             onPosted={(discussion) => {
               closeComposer();
@@ -136,6 +138,7 @@ export function useColumnDiscussions({
     baseText,
     closeComposer,
     composer,
+    composerSuggests,
     enabled,
     focusedDiscussion,
     folds,
@@ -151,10 +154,11 @@ export function useColumnDiscussions({
 
   const onToggleBlock = useCallback(
     (keys: readonly string[]) => {
-      // Any of them open: fold them all; all of them folded: show them all.
+      // Any of them open: fold them all; all of them folded: show them all. A key that is no discussion's is a
+      // tangent's, which shows folded until it is opened.
       const shown = keys.some((key) => {
         const discussion = anchored.find((entry) => entry.id === key);
-        return discussion !== undefined && isOpen(folds, discussion);
+        return discussion === undefined ? folds[key] === true : isOpen(folds, discussion);
       });
       for (const key of keys) setFold(key, !shown);
     },

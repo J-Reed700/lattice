@@ -77,6 +77,28 @@ describe('ConversationTangents', () => {
     expect(screen.getByText('Silk Road passage')).toBeInTheDocument();
   });
 
+  it('lists a tangent on code by the lines it quotes, beside the tangents of replies', async () => {
+    h.api.listConversationTangents.mockResolvedValue({
+      ok: true,
+      data: [
+        tangent('t1', 'Silk Road'),
+        {
+          ...tangent('t3', 'app.rs · lines 4–5'),
+          sourceMessageId: null,
+          selectedText: 'fn main() {\n    run();\n}\n',
+          code: { root: '/work/app', path: 'src/app.rs', startLine: 4, lineCount: 3, revision: null, excerpt: 'fn main() {\n    run();\n}\n', surface: 'explorer', reviewId: null },
+        },
+      ],
+    });
+    renderTangents();
+    await waitFor(() => expect(toggle()).toHaveTextContent('Tangents · 2'));
+
+    fireEvent.click(toggle());
+
+    expect(screen.getByRole('button', { name: /app\.rs · lines 4–5/ })).toHaveTextContent('fn main() {');
+    expect(screen.getByText('Silk Road passage')).toBeInTheDocument();
+  });
+
   it('opens a tangent and goes back to the list', async () => {
     renderTangents();
     fireEvent.click(toggle());

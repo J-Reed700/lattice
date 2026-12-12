@@ -94,6 +94,7 @@ typed anything, Quick capture offers to import that page instead.
 | ⌘\ | Hide or show the sidebar (Chat, Journal, References) or the folder tree (Explorer), or step Review's toolbar through its three states |
 | ⌘F | Find in the open file (in Explorer) |
 | ⌘[ / ⌘] | Back to the previous file / forward to the next (in Explorer) |
+| T | Ask a tangent about the lines you picked (in Explorer) |
 | `l`, `h`, `j`, `k` and more | Move around the columns (in Review; see [Review](#review)) |
 
 The same list is available from the command palette under **Keyboard
@@ -253,6 +254,21 @@ On a message you can copy, edit and resend, regenerate, try the question with
 another model, branch the conversation from that point, add it to your
 references, add it to the journal, or delete it.
 
+### Tangents
+
+A tangent is a side conversation that starts from one part of a conversation
+and stays with it, so you can follow an idea without losing your place. Choose
+**Tangent** under a reply, or select a passage in a reply and choose **Ask in a
+tangent**. The **Tangents** button above the conversation opens the panel that
+lists them; open one to see the passage it started from and talk about it, with
+the conversation up to that reply as background. **Make conversation** turns a
+tangent into a conversation of its own, in the sidebar, with its messages;
+the bin deletes it. Until you make one a conversation, it stays out of the
+sidebar. A tangent
+can also be about code: those asked in Explorer or Review are listed here with the
+lines they quote, and open in the same panel (see [Explorer](#explorer) and
+[Review](#review)).
+
 ### Memory
 
 With **Remember requirements in a conversation** on (the default, in
@@ -326,7 +342,28 @@ Explorer (⌘6) puts a folder from your disk on the left and a chat on the right
    References work however the answer writes them (`src/main.rs:10-24`,
    `main.rs#L12`, "lines 10–24 of main.rs", a list in brackets, or just a file
    path), and a file named without lines opens at the top.
-4. Click line numbers in the viewer to send those lines with your next message.
+4. Click line numbers in the viewer to pick lines (drag, or shift-click, for
+   several). They go with your next message to the chat, and a small bar
+   under them offers **Ask a tangent** (or press **T**) and **Ask in the chat**.
+
+**Tangents on code.** A tangent is a side conversation about just the lines
+you picked. **Ask a tangent** opens a box for your question; the answer comes as
+a card under those lines, with the lines quoted at the top, a box for the next
+question, and buttons to hide the conversation, put the card away or **Open in
+panel** (the chat's Tangents panel, which has more room). The tangent stays:
+a small branch mark in the gutter, to the left of the line numbers, shows where
+each one begins, and pressing it opens or puts away its card. If the file has
+changed so that the quoted lines are no longer there, the mark turns grey and
+says so; the card still shows the lines as you asked about them. A tangent can
+read the rest of the folder like any Explorer thread. It belongs to the thread
+that was showing in the chat, so deleting that thread deletes its tangents, and
+the Tangents panel lists them beside the tangents of replies. A tangent holds
+up to 500 lines.
+
+**Explorer and Reviewer.** The switch at the right of the bar above the folder
+flips to Reviewer on the same repository, taking the file you have open and the
+first line you picked with it. Reviewer's switch brings you back to that file and
+line.
 
 The folder is locked once it's open: the chat can't read outside it. To work
 somewhere else, choose **Close folder** and pick another one.
@@ -422,8 +459,8 @@ your git hooks or filters.
    checked-out branch with the commit where it left the default branch, as a
    pull request shows it. **Something else** opens the comparison picker, and
    **Choose a folder…** picks any folder inside a repository. In Explorer,
-   **Review changes** in the bar above the folder opens the start screen on
-   that folder.
+   **Reviewer** in the switch above the folder opens the start screen on that
+   folder, or its changes when it has any, with the file you had open.
 2. **Choose what to compare.** The review's name at the left of the toolbar
    opens the picker, with a tab for each way to compare: **Uncommitted** (with
    a switch for files git doesn't track yet), **Staged**, **Branch** (against
@@ -494,6 +531,14 @@ shortcuts list too:
 | ⌘↵ | Ask the chat about the lines you picked |
 | `o` | The Overview of a linked pull or merge request, and back to the columns |
 | ⌘⇧↵ | Submit your review to the host (a linked review) |
+| ⌘= / ⌘- | Zoom in / out: the map, the strip, focus (a pinch does the same) |
+| ⌘⇧0 | Back to the strip |
+| `z` | The map of every file, and back |
+| ⌥⌘= / ⌥⌘- / ⌥⌘0 | Larger / smaller code / the usual size |
+| `⇧C` | Suggest a change on the lines you picked |
+| `t` | Ask a tangent about the lines you picked |
+| `y` | Copy a link to the lines you picked |
+| `e` | Open the lines you picked in Explorer |
 
 ### Discussions
 
@@ -543,6 +588,59 @@ repository: Lattice never writes a comment into your files.
   first, and keeps no file over 1 MiB, nor a binary or generated one. If a version
   was not kept, the column says so, and which limit it hit, instead of showing
   another version.
+
+### Handling the change: swipe, zoom, act on lines
+
+Reviewing is meant to be done with your hands: moving through the files,
+getting closer to one, and acting on the lines you are looking at.
+
+- **Swipe.** Two fingers sideways on a trackpad move from file to file, and the
+  columns settle with one flush at the left edge. **l** and **h** do the same
+  from the keyboard. In focus (below) a swipe is exactly one file.
+- **The file list is a filmstrip.** Each file has a thin strip under its name
+  that shows where in the file it changed (until you have opened the file, only
+  how big the change is), a count of its open discussions and of its tangents,
+  and a check once you have viewed it. The file you are in is lit. Press a file
+  to go to its column, or drag down the list to scrub through the files.
+- **Zoom.** There are three levels, and one gesture moves between them: pinch,
+  press **⌘=** and **⌘-**, or use **Map**, **Strip** and **Focus** in the line
+  under the columns. **Strip** is the columns side by side. **Map** shows every
+  file as a tile with its path, lines added and removed, a thumbnail of where it
+  changed, its discussions and tangents, and whether it is viewed: press a tile,
+  or pinch over it, to zoom into that file, which grows out of its place
+  instead of jumping. **Focus** shows one file across the whole width, with its
+  unchanged lines open, so you can read it like a page; **[** and **]** turn to
+  the previous and next file. **z** goes to the map and back, and **⌘⇧0** returns to
+  the strip. (⌘0 is Home in Lattice, so it isn't used here.)
+- **Code size.** **⌥⌘=**, **⌥⌘-** and **⌥⌘0** make the code larger, smaller or
+  the usual size, and the line under the columns has the same buttons. The
+  size is kept between sessions and doesn't change the zoom.
+- **Act on lines.** Pick lines by their numbers or by selecting text, and a bar
+  floats above them (below them when there is no room above, and never over
+  them): **Comment** (**c**), **Suggest** a replacement for the new version's
+  lines (**⇧C**), **Ask** (**t**), **Copy link** (**y**) and **Explore**
+  (**e**). Ask opens a box for your question; the chat answers as a *tangent*,
+  a side conversation about just those lines, that sits under them as a card, with
+  a box for the next question and a way to open it in the chat's tangents panel. Copy link copies
+  the file and lines (`src/a.rs#L11-L14`), with the page of the pull or merge
+  request when the review is linked to one. Explore opens the file in Explorer
+  at those lines. A button that can't apply says why when you point at it.
+- **Everything in place.** Discussions and tangents sit under the lines they
+  are about and fold to a line; a marker beside the lines opens or folds them,
+  and pointing at a marker shows the first words of what is there. A discussion's
+  marker is a filled square and a tangent's is a ring.
+- **The line under the columns.** It stays in view and shows how many of the
+  files are viewed (a thin line along its top fills as you go, and turns green
+  at the end), how many comments are waiting, and the way to finish: **Submit
+  review** for a linked review, **Send comments to chat** for any other. In the
+  review that you submit it shows what will go before it does: the comments and
+  the files they are on, and the verdict with what it says. **⌘↵** sends it.
+- **Explorer and Reviewer.** The **Explorer | Reviewer** switch at the left of
+  the toolbar opens the same folder and file in Explorer, at the line you picked.
+  The switch in Explorer brings you here: Review opens the repository's
+  uncommitted changes (the review you already have of them, read again, or a new
+  one) with that file in focus and its line in view. If there is nothing to
+  review, you get the start screen with the repository chosen.
 
 ### Chat about a review
 
@@ -667,7 +765,7 @@ only for reviews you link to one of its requests.
   end of the Overview comments on the request as a whole, and posts at once.
   A comment's badge also says **Published** (with a link) or **Failed** (with the
   host's reason and **Retry**).
-- **Submit review.** The toolbar's **Submit review (3)**, or **⌘⇧↵**, opens a
+- **Submit review.** **Submit review (3)** in the line under the columns, or **⌘⇧↵**, opens a
   summary box, the verdicts the host allows (Comment, and Approve or Request
   changes where it has them) and the list of comments that will go, each with
   where it will land. The list never holds one of the chat's drafts until you've

@@ -122,27 +122,33 @@ describe('applyReviewChanged', () => {
     expect(client.getQueryData(gitReviewKeys.review('r2'))).toBeUndefined();
   });
 
-  it('reads the discussions, the files’ counts and the review’s totals again when a discussion was written elsewhere, and says nothing of the repository', () => {
+  it('reads the discussions, the files’ counts and the totals of the review and the lists again when a discussion was written elsewhere, and says nothing of the repository', () => {
     client.setQueryData(gitReviewKeys.review('r1'), reviewFixture({ staleness: { stale: true, headMoved: true, filesChanged: false, newCommits: 3 } }));
     applyReviewChanged(client, changed({ discussionsChanged: true }));
-    expect(invalidatedKeys()).toEqual([discussionKeys.of('r1'), gitReviewKeys.filesOf('r1'), gitReviewKeys.review('r1')]);
+    expect(invalidatedKeys()).toEqual([
+      discussionKeys.of('r1'),
+      gitReviewKeys.filesOf('r1'),
+      gitReviewKeys.review('r1'),
+      gitReviewKeys.reviewLists,
+    ]);
     expect(staleness()).toEqual({ stale: true, headMoved: true, filesChanged: false, newCommits: 3 });
   });
 
   it('does both for an event that says both', () => {
     applyReviewChanged(client, changed({ headMoved: true, discussionsChanged: true }));
     expect(staleness()?.stale).toBe(true);
-    expect(invalidatedKeys()).toHaveLength(3);
+    expect(invalidatedKeys()).toHaveLength(4);
   });
 });
 
 describe('applyReviewChanged for a sync that found something on the code host', () => {
-  const FIVE = [
+  const SYNCED = [
     forgeKeys.changeRequest('r1'),
     forgeKeys.timeline('r1'),
     discussionKeys.of('r1'),
     gitReviewKeys.filesOf('r1'),
     gitReviewKeys.review('r1'),
+    gitReviewKeys.reviewLists,
   ];
   const forge = (over: Partial<ReviewChanged> = {}) => changed({ forgeChanged: true, discussionsChanged: true, ...over });
 
@@ -152,7 +158,7 @@ describe('applyReviewChanged for a sync that found something on the code host', 
 
   it('reads the change request, its conversation, the discussions and what they feed again, each once', () => {
     applyReviewChanged(client, forge());
-    expect(invalidatedKeys()).toEqual(FIVE);
+    expect(invalidatedKeys()).toEqual(SYNCED);
   });
 
   it('leaves the staleness alone: what the host holds says nothing of the repository', () => {
@@ -243,7 +249,7 @@ describe('useReviewEvents', () => {
     expect(invalidatedKeys()).toContainEqual(forgeKeys.changeRequest('r1'));
     expect(invalidatedKeys()).toContainEqual(forgeKeys.timeline('r1'));
     // Once each: the five a sync makes stale, not those and the page's own three again.
-    expect(invalidatedKeys()).toHaveLength(5);
+    expect(invalidatedKeys()).toHaveLength(6);
   });
 
   it('stops listening when the page goes, even if the listener was not ready yet', async () => {

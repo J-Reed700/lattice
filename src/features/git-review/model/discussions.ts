@@ -82,6 +82,7 @@ export function noteOf(discussion: Wire.DiscussionDto, folded: boolean): NoteInf
     count: discussion.comments.length,
     folded,
     label: `Discussion, ${commentCount(discussion)}, ${tone}. ${folded ? 'Press to show it.' : 'Press to fold it.'}`,
+    preview: discussion.comments[0] ? `${authorLabel(discussion.comments[0].author)}: ${excerpt(discussion.comments[0].body, 160)}` : undefined,
   };
 }
 

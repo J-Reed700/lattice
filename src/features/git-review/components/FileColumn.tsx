@@ -1,10 +1,11 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref } from 'react';
 
-import { ChevronsLeftRight, Copy, FolderOpen, History, MessageSquare, MoreHorizontal, UnfoldVertical } from 'lucide-react';
+import { ChevronsLeftRight, Copy, FolderOpen, GitBranch, History, MessageSquare, MoreHorizontal, UnfoldVertical } from 'lucide-react';
 import { useNavigate } from 'react-router';
 
 import { IconButton } from '@/components/ui/IconButton';
 import { Menu, MenuItem, MenuSeparator } from '@/components/ui/Menu';
+import { AskTangentPopover, type CodeTangent } from '@/features/code-tangents';
 import type * as Wire from '@/lib/bindings';
 import { cn } from '@/lib/utils';
 import { toast } from '@/stores/toastStore';
@@ -12,14 +13,21 @@ import { formatBytes } from '@/utils/formatters';
 
 import { DiffView, type DiffViewHandle, type DiffViewMemory, type DiffViewProps } from './DiffView';
 import { OutdatedBand } from './OutdatedBand';
+import { SelectionBar } from './SelectionBar';
 import { StatusBadge } from './StatusBadge';
 import { useInterdiff } from '../api/discussions';
 import { useFileDiff } from '../api/queries';
 import { useColumnDiscussions } from '../hooks/useColumnDiscussions';
+import { useColumnTangents } from '../hooks/useColumnTangents';
+import { sameSelection } from '../model/anchors';
 import { clampWidth, isComparing, WIDTH_STEP_PX } from '../model/columns';
 import { statusLabel } from '../model/filter';
 import { lineStats, plural } from '../model/format';
+import { availableActions, codeAnchorFor, explorerPath, type SelectionAction } from '../model/selectionActions';
+import { useDiscussionViewStore } from '../stores/discussionViewStore';
 import { MAX_COLUMN_PX, MIN_COLUMN_PX, type DiffMode, type LineSelection } from '../stores/reviewViewStore';
+
+import type { RoundRevisions } from '../model/tangents';
 
 /**
  * What the reader chose in one column, which scrolling it out of the strip and
@@ -43,8 +51,14 @@ export interface FileColumnProps {
   file: Wire.FileChangeDto;
   reviewId: string;
   snapshotId: string;
-  /** The repository's folder, for opening it in Explorer. */
+  /** The repository's folder, for opening it in Explorer and for the tangents asked about its files. */
   root: string | null;
+  /** The round's two commits: the version of a file a tangent is about. */
+  round: RoundRevisions;
+  /** Focus reads the file whole, with its runs of unchanged lines open. */
+  openUnchanged?: boolean;
+  /** One of the actions on the picked lines was chosen from the bar that floats against them. */
+  onAction?: (action: SelectionAction) => void;
   /** The column's own width, in pixels. */
   width: number;
   collapsed: boolean;
@@ -77,10 +91,8 @@ export interface FileColumnProps {
 const shortId = (id: string | null): string => (id ? id.slice(0, 10) : 'none');
 
 /** Explorer at the repository, showing the file unless this change deleted it (then there is no file to show). */
-export function explorerLink(root: string, file: Wire.FileChangeDto): string {
-  const params = new URLSearchParams({ root });
-  if (file.status !== 'deleted') params.set('path', file.path);
-  return `/explorer?${params.toString()}`;
+export function explorerLink(root: string, file: Wire.FileChangeDto, line: number | null = null): string {
+  return explorerPath(root, file.status === 'deleted' ? null : file.path, line);
 }
 
 const LINE_ENDINGS: Record<Wire.FileSideDto['lineEnding'], string> = { lf: 'LF', crlf: 'CRLF', mixed: 'mixed' };
@@ -135,7 +147,7 @@ interface BodyProps extends Pick<FileColumnProps, 'file' | 'mode' | 'wrap' | 'se
   memoryKey: string;
   onChoose: (choice: Partial<ColumnChoices>) => void;
   /** What the diff draws between its lines: the discussions, and the composer. */
-  inline: Pick<DiffViewProps, 'blocks' | 'onToggleBlock' | 'onAdd' | 'reveal' | 'onRevealed'>;
+  inline: Pick<DiffViewProps, 'blocks' | 'onToggleBlock' | 'onAdd' | 'reveal' | 'onRevealed' | 'floating'>;
 }
 
 /** Why a diff has no changes in it, when the file is listed as changed. */
@@ -235,6 +247,9 @@ export function FileColumn({
   reviewId,
   snapshotId,
   root,
+  round,
+  openUnchanged = false,
+  onAction,
   width,
   collapsed,
   focused,
@@ -300,6 +315,20 @@ export function FileColumn({
     headText: query.data?.head?.text ?? null,
     enabled: !comparing,
   });
+  const baseText = query.data?.base?.text ?? null;
+  const headText = query.data?.head?.text ?? null;
+  const tangents = useColumnTangents({ root, path: file.path, oldPath: file.oldPath, round, baseText, headText, enabled: !comparing });
+  const blocks = useMemo(() => [...column.blocks, ...tangents], [column.blocks, tangents]);
+  // The lines picked here, the question being asked about them and the comment being written on them decide what floats.
+  const asking = useDiscussionViewStore((state) => state.asking);
+  const askDraft = useDiscussionViewStore((state) => state.askDraft);
+  const setAskDraft = useDiscussionViewStore((state) => state.setAskDraft);
+  const composer = useDiscussionViewStore((state) => state.composer);
+  const revealKey = useDiscussionViewStore((state) => state.reveal);
+  const closeAsk = useDiscussionViewStore((state) => state.closeAsk);
+  const setFold = useDiscussionViewStore((state) => state.setFold);
+  const setFocusedTangent = useDiscussionViewStore((state) => state.setFocusedTangent);
+  const requestReveal = useDiscussionViewStore((state) => state.requestReveal);
 
   const name = file.path.slice(file.path.lastIndexOf('/') + 1);
   const label = `${file.path}, ${statusLabel(file.status).toLowerCase()}`;
@@ -346,7 +375,49 @@ export function FileColumn({
   }
 
   const oneSided = file.status === 'added' ? 'New file' : file.status === 'deleted' ? 'Deleted file' : null;
-  const memoryKey = [snapshotId, mode, options.whitespace, options.eol, extended, wholeFile, comparing ? since : ''].join('|');
+  const whole = wholeFile || openUnchanged;
+  // Whether the unchanged lines are open is not part of it: that is changed in the editors in place, which keep their place.
+  const memoryKey = [snapshotId, mode, options.whitespace, options.eol, extended, comparing ? since : ''].join('|');
+  const tangentReveal = revealKey !== null && tangents.some((block) => block.key === revealKey) ? revealKey : null;
+
+  // What floats against the lines picked here: the question box once Ask was chosen, else the bar of actions.
+  const picked = !comparing && selection?.path === file.path ? selection : null;
+  // The box asks about the lines it was opened on, which must be the lines that are picked: it floats against the pick.
+  const questioned = !comparing && asking?.path === file.path && sameSelection(selection, asking) ? asking : null;
+  let floating: DiffViewProps['floating'] = null;
+  if (questioned && root !== null) {
+    const asked = (tangent: CodeTangent) => {
+      closeAsk();
+      // The answer arrives under the lines, open, and the next thing typed goes to it.
+      setFold(tangent.id, true);
+      setFocusedTangent(tangent.id);
+      requestReveal(tangent.id);
+      onSelect(null);
+    };
+    const anchor = codeAnchorFor({
+      root,
+      reviewId,
+      round,
+      selection: questioned,
+      oldPath: file.oldPath,
+      text: questioned.side === 'base' ? baseText : headText,
+    });
+    floating = {
+      room: 190,
+      node: <AskTangentPopover anchor={anchor} onAsked={asked} onCancel={closeAsk} draft={askDraft} onDraftChange={setAskDraft} />,
+    };
+  } else if (picked && composer?.path !== file.path && onAction) {
+    floating = {
+      room: 40,
+      node: (
+        <SelectionBar
+          selection={picked}
+          state={availableActions({ side: picked.side, status: file.status, root, round })}
+          onAction={onAction}
+        />
+      ),
+    };
+  }
   const shown = view.data;
   const hasText = typeof shown?.base?.text === 'string' || typeof shown?.head?.text === 'string';
 
@@ -414,18 +485,19 @@ export function FileColumn({
         memory={memory}
         onMemory={onMemory}
         diffRef={diffRef}
-        choices={comparing ? choices : { ...choices, since: null }}
+        choices={{ ...choices, wholeFile: whole, since: comparing ? choices.since : null }}
         memoryKey={memoryKey}
         onChoose={choose}
         inline={
           comparing
             ? NO_INLINE
             : {
-                blocks: column.blocks,
+                blocks,
                 onToggleBlock: column.onToggleBlock,
                 onAdd: column.onAdd,
-                reveal: column.reveal,
+                reveal: column.reveal ?? tangentReveal,
                 onRevealed: column.onRevealed,
+                floating,
               }
         }
       />
@@ -475,6 +547,17 @@ export function FileColumn({
           >
             <MessageSquare aria-hidden="true" className="h-3 w-3" />
             {file.openDiscussions}
+          </span>
+        )}
+        {tangents.length > 0 && (
+          <span
+            className="review-column__stat inline-flex items-center gap-0.5"
+            title={plural(tangents.length, 'tangent', 'tangents')}
+            role="img"
+            aria-label={plural(tangents.length, 'tangent', 'tangents')}
+          >
+            <GitBranch aria-hidden="true" className="h-3 w-3" />
+            {tangents.length}
           </span>
         )}
         <Menu

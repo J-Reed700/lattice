@@ -7,7 +7,7 @@ import { useExplorerStore } from '@/features/explorer/stores/explorerStore';
 import { resolveLanguage } from '@/lib/code/languages';
 import { formatBytes } from '@/utils/formatters';
 
-import { CodeViewer } from './CodeViewer';
+import { ExplorerCode } from './ExplorerCode';
 import { describeLines } from '../model/describeLines';
 
 /**
@@ -67,11 +67,10 @@ const MOD = isMac ? '⌘' : 'Ctrl+';
 const NAV_BUTTON =
   'inline-flex h-6 w-6 items-center justify-center rounded-sm text-text-tertiary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.08)] hover:text-text-primary disabled:pointer-events-none disabled:opacity-35';
 
-/** The middle column: the open file, read-only. */
-export function ExplorerFileView({ root }: { root: string }) {
+/** The middle column: the open file, read-only. `onAskInChat` puts the cursor in the folder's chat. */
+export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInChat?: () => void }) {
   const openPath = useExplorerStore((state) => state.openPath);
   const selection = useExplorerStore((state) => state.selection);
-  const highlight = useExplorerStore((state) => state.highlight);
   const setSelection = useExplorerStore((state) => state.setSelection);
   const canGoBack = useExplorerStore((state) => state.back.length > 0);
   const canGoForward = useExplorerStore((state) => state.forward.length > 0);
@@ -97,14 +96,13 @@ export function ExplorerFileView({ root }: { root: string }) {
   if (!openPath) {
     return (
       <div className="flex h-full items-center justify-center px-6 text-center">
-        <p className="max-w-xs text-sm text-text-muted">Open a file from the tree. Click line numbers to pick lines for the chat; references in answers light up here.</p>
+        <p className="max-w-xs text-sm text-text-muted">Open a file from the tree. Click line numbers to pick lines for the chat or a tangent; references in answers light up here.</p>
       </div>
     );
   }
 
   const data = file.data;
   const text = data && !data.binary && !data.tooLarge ? data.text : null;
-  const activeHighlight = highlight?.path === openPath ? highlight : null;
   const languageLabel = data ? resolveLanguage(openPath, data.language)?.label ?? data.language : null;
   const segments = openPath.split('/');
 
@@ -148,14 +146,13 @@ export function ExplorerFileView({ root }: { root: string }) {
         ) : file.isError ? (
           <MissingFile root={root} path={openPath} message={file.error.message} />
         ) : text !== null ? (
-          <CodeViewer
+          <ExplorerCode
+            key={`${root}\n${openPath}`}
+            root={root}
             path={openPath}
             text={text}
             language={data?.language ?? null}
-            selection={selection}
-            highlight={activeHighlight?.range ?? null}
-            highlightNonce={activeHighlight?.nonce ?? null}
-            onSelectLines={setSelection}
+            onAskInChat={onAskInChat}
           />
         ) : data ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">

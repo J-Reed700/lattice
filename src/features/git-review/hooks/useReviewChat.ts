@@ -11,9 +11,8 @@ import { toast } from '@/stores/toastStore';
 
 import { useHandoffTracker } from './useHandoffTracker';
 import { useComposeAiPass, useComposeHandoff, useMarkSent } from '../api/chat';
-import { discussionKeys } from '../api/discussions';
+import { discussionsChanged } from '../api/invalidation';
 import { passJobsKey, useCancelAiPass, usePassJobs, useStartAiPass } from '../api/pass';
-import { gitReviewKeys } from '../api/queries';
 import { selectionOf, type AskFocus } from '../model/chatFocus';
 import { withHandoff, withPending, type HandoffScope, type PendingHandoff } from '../model/handoff';
 import { useReviewViewStore } from '../stores/reviewViewStore';
@@ -81,11 +80,7 @@ export function useReviewChat({ review, filter, threads }: UseReviewChatOptions)
       const reviewOfPass = job.subjectId;
       if (reviewOfPass !== null) {
         // The drafts told the columns one by one; the counts in the review's own record are read again once.
-        void Promise.all(
-          [discussionKeys.of(reviewOfPass), gitReviewKeys.review(reviewOfPass), gitReviewKeys.reviewLists].map((queryKey) =>
-            client.invalidateQueries({ queryKey }),
-          ),
-        );
+        void discussionsChanged(client, reviewOfPass);
       }
       if (job.status === 'completed') {
         toast.success('Review with AI finished', { message: job.progressMessage });

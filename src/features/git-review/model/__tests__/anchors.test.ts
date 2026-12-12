@@ -5,6 +5,7 @@ import type * as Wire from '@/lib/bindings';
 import {
   anchorToSelection,
   changeNear,
+  headPositionOf,
   lastLineOf,
   otherSideLine,
   pickedToSelection,
@@ -23,6 +24,25 @@ import {
 
 const counts: LineCounts = { base: 20, head: 30 };
 const lines = (startLine: number, endLine: number) => ({ startLine, endLine });
+
+describe('headPositionOf', () => {
+  // Old text "a\nb\nc\nd\n" (positions 0, 2, 4, 6) against a new text where "b\nc\n" became "B\n" and "x\n" came first.
+  const chunks = [
+    { fromA: 0, toA: 0, fromB: 0, toB: 2 },
+    { fromA: 2, toA: 6, fromB: 4, toB: 6 },
+  ];
+
+  it('is where the lines that replaced a changed or removed line begin', () => {
+    expect(headPositionOf(chunks, 2)).toBe(4);
+    expect(headPositionOf(chunks, 4)).toBe(4);
+  });
+
+  it('moves an unchanged position by what the changes before it added or took away', () => {
+    expect(headPositionOf(chunks, 0)).toBe(2);
+    expect(headPositionOf(chunks, 6)).toBe(6);
+    expect(headPositionOf([], 5)).toBe(5);
+  });
+});
 
 describe('pickedToSelection in an editor of one version', () => {
   it('is that version’s lines, whichever pane of a split view it was', () => {

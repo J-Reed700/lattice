@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +8,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import type * as Wire from '@/lib/bindings';
 import { renderWithApi } from '@/tests/renderWithApi';
 
+import { codeTangentState, resetCodeTangents, tangentFixture } from '../../__tests__/codeTangentsMock';
 import { anchorFixture, discussionFixture } from '../../__tests__/discussionFixtures';
 import { fileFixture, ROOT } from '../../__tests__/fixtures';
 import { lineStats } from '../../model/format';
@@ -49,6 +52,8 @@ vi.mock('../DiffView', () => ({
     head: string | null;
     selection: unknown;
     blocks?: Array<{ key: string; content?: unknown }>;
+    reveal?: string | null;
+    floating?: { node: ReactNode } | null;
   }) => (
     <div
       data-testid="diff"
@@ -60,9 +65,14 @@ vi.mock('../DiffView', () => ({
       data-blocks={(props.blocks ?? []).map((block) => block.key).join(',')}
       data-composer={String((props.blocks?.find((block) => block.key === 'composer')?.content as { key?: string } | undefined)?.key ?? '')}
       data-picked={props.selection === null ? 'no' : 'yes'}
-    />
+      data-reveal={props.reveal ?? ''}
+    >
+      {props.floating?.node}
+    </div>
   ),
 }));
+
+vi.mock('@/features/code-tangents', async () => (await import('../../__tests__/codeTangentsMock')).codeTangentsModule());
 
 vi.mock('@/components/TiptapEditor', () => ({
   TiptapViewer: ({ content }: { content: string }) => <div>{content}</div>,
@@ -112,6 +122,7 @@ function column(over: Partial<FileColumnProps> = {}) {
     reviewId: 'r1',
     snapshotId: 's1',
     root: ROOT,
+    round: { headKind: 'worktree', headCommit: 'h'.repeat(40), baseCommit: 'b'.repeat(40) },
     width: 760,
     collapsed: false,
     focused: false,
@@ -144,6 +155,7 @@ beforeEach(() => {
   state.refetch.mockClear();
   state.interdiff = { data: undefined, isPending: true, isError: false, error: null, refetch: state.refetch };
   useDiscussionViewStore.setState(initialDiscussions, true);
+  resetCodeTangents();
   loaded();
 });
 
@@ -644,5 +656,143 @@ describe('FileColumn comparing with another round', () => {
     column({ latestRound: 2, choices: { extended: false, wholeFile: false, pointer: false, since: 2 } });
     expect(screen.queryByText(/Changes since round/)).toBeNull();
     expect(screen.getByTestId('diff')).toHaveAttribute('data-base', 'one\ntwo\n');
+  });
+});
+
+describe('FileColumn’s tangents', () => {
+  const blocks = () => screen.getByTestId('diff').getAttribute('data-blocks');
+
+  it('hands the diff a block for each tangent that belongs in the round, after the discussions, and counts them in the header', () => {
+    codeTangentState.byPath.set('src/a.rs', [
+      tangentFixture('t1', { startLine: 2, lineCount: 1, excerpt: '2' }),
+      // Asked about some other version of the file.
+      tangentFixture('t2', { revision: 'c'.repeat(40) }),
+    ]);
+    column({ discussions: [discussionFixture({ id: 'd1' })] });
+    expect(blocks()).toBe('d1,t1');
+    expect(screen.getByRole('img', { name: '1 tangent' })).toHaveTextContent('1');
+  });
+
+  it('leaves out a tangent on the files on disk whose lines have changed since it was asked', () => {
+    codeTangentState.byPath.set('src/a.rs', [tangentFixture('t1', { startLine: 2, lineCount: 1, excerpt: 'what the line used to say' })]);
+    column();
+    expect(blocks()).toBe('');
+    expect(screen.queryByRole('img', { name: /tangent/ })).toBeNull();
+  });
+
+  it('has none of the file’s tangents where there is no folder to read them in', () => {
+    codeTangentState.byPath.set('src/a.rs', [tangentFixture('t1', { startLine: 2, lineCount: 1, excerpt: '2' })]);
+    column({ root: null });
+    expect(blocks()).toBe('');
+  });
+
+  it('has the diff scroll to a tangent that was asked for, once its block is there, and to none that is not this file’s', () => {
+    codeTangentState.byPath.set('src/a.rs', [tangentFixture('t1', { startLine: 2, lineCount: 1, excerpt: '2' })]);
+    useDiscussionViewStore.setState({ reveal: 't1' });
+    const { unmount } = column();
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-reveal', 't1');
+    unmount();
+    useDiscussionViewStore.setState({ reveal: 'elsewhere' });
+    column();
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-reveal', '');
+  });
+});
+
+describe('FileColumn’s bar on picked lines', () => {
+  const picked = { path: 'src/a.rs', side: 'head' as const, startLine: 2, lineCount: 1 };
+
+  it('floats against the lines picked in this column, and reports the action chosen', async () => {
+    const onAction = vi.fn();
+    const { user } = column({ selection: picked, onAction });
+    expect(screen.getByRole('toolbar', { name: 'Actions for line 2' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Ask' }));
+    expect(onAction).toHaveBeenCalledWith('ask');
+  });
+
+  it('is not there for lines picked in another column, or without the strip to act on them', () => {
+    const { unmount } = column({ selection: { ...picked, path: 'src/other.rs' }, onAction: vi.fn() });
+    expect(screen.queryByRole('toolbar')).toBeNull();
+    unmount();
+    const { unmount: second } = column({ selection: picked });
+    expect(screen.queryByRole('toolbar')).toBeNull();
+    second();
+  });
+
+  it('gives way to the composer while a comment is being written on the lines', () => {
+    useDiscussionViewStore.setState({ composer: picked });
+    column({ selection: picked, onAction: vi.fn() });
+    expect(screen.queryByRole('toolbar')).toBeNull();
+  });
+
+  it('turns into the question box once Ask is chosen, anchored to the lines as they were read', () => {
+    useDiscussionViewStore.setState({ asking: picked });
+    column({ selection: picked, onAction: vi.fn() });
+    expect(screen.getByRole('dialog', { name: 'Ask a tangent' })).toBeInTheDocument();
+    expect(screen.queryByRole('toolbar')).toBeNull();
+    expect(codeTangentState.asked[0]).toEqual({
+      root: ROOT,
+      path: 'src/a.rs',
+      startLine: 2,
+      lineCount: 1,
+      revision: null,
+      excerpt: '2',
+      surface: 'review',
+      reviewId: 'r1',
+    });
+  });
+
+  it('shows the tangent that was asked open under the lines, takes the pick away and closes the box', async () => {
+    useDiscussionViewStore.setState({ asking: picked });
+    const onSelect = vi.fn();
+    const { user } = column({ selection: picked, onAction: vi.fn(), onSelect });
+    await user.click(screen.getByRole('button', { name: 'Send question' }));
+    expect(useDiscussionViewStore.getState()).toMatchObject({
+      asking: null,
+      folds: { new: true },
+      focusedTangent: 'new',
+      reveal: 'new',
+    });
+    expect(onSelect).toHaveBeenCalledWith(null);
+  });
+
+  it('closes the box on Cancel and keeps the pick', async () => {
+    useDiscussionViewStore.setState({ asking: picked });
+    const onSelect = vi.fn();
+    const { user } = column({ selection: picked, onAction: vi.fn(), onSelect });
+    await user.click(screen.getByRole('button', { name: 'Cancel question' }));
+    expect(useDiscussionViewStore.getState().asking).toBeNull();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('is not the question box once other lines are picked, which it would float against but ask nothing about', () => {
+    useDiscussionViewStore.setState({ asking: picked });
+    column({ selection: { ...picked, startLine: 5 }, onAction: vi.fn() });
+    expect(screen.queryByRole('dialog', { name: 'Ask a tangent' })).toBeNull();
+  });
+
+  it('asks no question where there is no folder to ask in', () => {
+    useDiscussionViewStore.setState({ asking: picked });
+    column({ selection: picked, onAction: vi.fn(), root: null });
+    expect(screen.queryByRole('dialog', { name: 'Ask a tangent' })).toBeNull();
+  });
+});
+
+describe('FileColumn in focus', () => {
+  it('opens the runs of unchanged lines, whatever the column chose', () => {
+    column({ openUnchanged: true });
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-whole', 'true');
+  });
+
+  it('keeps them folded in the strip', () => {
+    column();
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-whole', 'false');
+  });
+});
+
+describe('FileColumn’s link to Explorer with a line', () => {
+  it('carries the line when there is one', () => {
+    const file = fileFixture('src/a.rs');
+    expect(explorerLink(ROOT, file, 12)).toBe(`/explorer?root=${encodeURIComponent(ROOT)}&path=src%2Fa.rs&line=12`);
+    expect(explorerLink(ROOT, fileFixture('src/gone.rs', { status: 'deleted' }), 12)).toBe(`/explorer?root=${encodeURIComponent(ROOT)}`);
   });
 });

@@ -117,3 +117,18 @@ export function describeSubmit(outcome: Wire.SubmitOutcomeDto, words: Pick<Forge
   }
   return `Published ${sent}. ${left}`;
 }
+
+/** What each verdict says, under the picker: the words that tell a person what they are about to do. */
+export const VERDICT_HINTS: Readonly<Record<Wire.ReviewVerdictDto, string>> = {
+  comment: 'Feedback only: it neither approves nor blocks.',
+  approve: 'Say this is good to go.',
+  requestChanges: 'Ask for changes before it goes on.',
+};
+
+/** What a submit will send, in one line: "3 comments on 2 files · Approve". */
+export function describeOutgoing(entries: readonly PendingEntry[], verdict: string): string {
+  const files = new Set(entries.map((entry) => entry.discussion.anchor.path)).size;
+  const comments =
+    entries.length === 0 ? 'No comments' : `${plural(entries.length, 'comment', 'comments')} on ${plural(files, 'file', 'files')}`;
+  return `${comments} · ${verdict}`;
+}

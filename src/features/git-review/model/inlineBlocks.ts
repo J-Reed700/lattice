@@ -54,6 +54,8 @@ export interface BlockHostHandlers {
   onToggle: (keys: readonly string[]) => void;
   /** The "+" beside a line was pressed. */
   onAdd: (side: Side, line: number) => void;
+  /** The pointer is over a marker (`text` is what it says of its block, `rect` where the marker is) or has left it (`null`). */
+  onPreview?: (preview: { text: string; rect: DOMRect } | null) => void;
 }
 
 /**
@@ -197,7 +199,7 @@ interface NoteEntry {
 }
 
 const sameNote = (a: NoteInfo, b: NoteInfo): boolean =>
-  a.tone === b.tone && a.label === b.label && a.count === b.count && a.folded === b.folded;
+  a.tone === b.tone && a.label === b.label && a.count === b.count && a.folded === b.folded && a.preview === b.preview;
 
 class NoteMark extends GutterMarker {
   constructor(readonly entries: readonly NoteEntry[]) {
@@ -221,6 +223,8 @@ class NoteMark extends GutterMarker {
     dom.type = 'button';
     dom.className = `cm-review-note cm-review-note--${lead?.note.tone ?? 'open'}${lead?.first ? ' cm-review-note--first' : ''}`;
     dom.dataset.notes = this.entries.map((entry) => entry.key).join(' ');
+    const previews = this.entries.flatMap((entry) => (entry.note.preview ? [entry.note.preview] : []));
+    if (previews.length > 0) dom.dataset.preview = previews.join('\n');
     dom.setAttribute(
       'aria-label',
       this.entries.length === 1 && lead ? lead.note.label : `${this.entries.length} discussions on this line`,
@@ -353,6 +357,17 @@ export function inlineBlocks(side: Side, host: BlockHost): Extension {
       markers: (view) => view.state.field(placedField).notes,
       initialSpacer: () => spacer,
       domEventHandlers: {
+        // What a marker says of its block, shown beside it while the pointer is on it.
+        mouseover(_view, _line, event) {
+          const marker = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-preview]') : null;
+          if (marker?.dataset.preview) host.handlers.onPreview?.({ text: marker.dataset.preview, rect: marker.getBoundingClientRect() });
+          return false;
+        },
+        mouseout(_view, _line, event) {
+          const to = event instanceof MouseEvent ? event.relatedTarget : null;
+          if (!(to instanceof Element && to.closest('[data-preview]'))) host.handlers.onPreview?.(null);
+          return false;
+        },
         click(view, line, event) {
           const marker = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-notes]') : null;
           if (marker?.dataset.notes) {

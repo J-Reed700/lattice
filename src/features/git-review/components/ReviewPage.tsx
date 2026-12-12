@@ -1,23 +1,29 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useSearchParams } from 'react-router';
 
 import { SectionLoading } from '@/components/LoadingState';
 import { SplitHandle } from '@/components/ui/SplitHandle';
+import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
+import { useCodeTangentSurface } from '@/features/code-tangents';
 import { useExplorerIndexCommands } from '@/features/explorer';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type * as Wire from '@/lib/bindings';
 import { cn } from '@/lib/utils';
 import { toast } from '@/stores/toastStore';
 
+import { createColumnKeep } from './columnKeep';
 import { ColumnStrip, type ColumnStripHandle } from './ColumnStrip';
 import { FileRail } from './FileRail';
+import { FlipIn } from './FlipIn';
 import { ForgeHostsDialog } from './forge/ForgeHostsDialog';
-import { ForgeReviewProvider } from './forge/ForgeReviewContext';
+import { ForgeReviewProvider, useLinkedReview } from './forge/ForgeReviewContext';
 import { OverviewColumn } from './forge/OverviewColumn';
 import { SubmitReviewHost } from './forge/SubmitReviewHost';
+import { MapGrid } from './MapGrid';
 import { ReferenceColumn } from './ReferenceColumn';
 import { ReviewChat } from './ReviewChat';
+import { ReviewFooter } from './ReviewFooter';
 import { ReviewStart } from './ReviewStart';
 import { ReviewToolbar } from './ReviewToolbar';
 import { ReviewUnavailable } from './ReviewUnavailable';
@@ -25,7 +31,9 @@ import { StaleBanner } from './StaleBanner';
 import { useReviewEvents } from '../api/events';
 import { useRefreshReview, useReview, useReviewFiles, useStatsRefresh } from '../api/queries';
 import { useElementWidth } from '../hooks/useElementWidth';
+import { useOpenAtFile } from '../hooks/useOpenAtFile';
 import { usePasteChangeRequest } from '../hooks/usePasteChangeRequest';
+import { usePinchZoom } from '../hooks/usePinchZoom';
 import { useRepositoryFilter } from '../hooks/useRepositoryFilter';
 import { useReviewChat } from '../hooks/useReviewChat';
 import { ReviewChatActionsContext } from '../hooks/useReviewChatActions';
@@ -34,9 +42,12 @@ import { useReviewPaletteCommands } from '../hooks/useReviewPaletteCommands';
 import { useReviewShortcutSheet } from '../hooks/useReviewShortcutSheet';
 import { useReviewThread } from '../hooks/useReviewThread';
 import { useReviewThreadHost } from '../hooks/useReviewThreadHost';
+import { useZoomFlip } from '../hooks/useZoomFlip';
 import { describeNoChanges } from '../model/comparison';
 import { EMPTY_FILTER, type Filter } from '../model/filter';
 import { REVIEW_START_PATH } from '../model/paths';
+import { stepZoom, type ZoomLevel } from '../model/zoom';
+import { useDiscussionViewStore } from '../stores/discussionViewStore';
 import { useForgePublishStore } from '../stores/forgePublishStore';
 import { useForgeViewStore } from '../stores/forgeViewStore';
 import { DEFAULT_CHAT_PX, MAX_CHAT_PX, MIN_CHAT_PX, useReviewViewStore } from '../stores/reviewViewStore';
@@ -46,6 +57,7 @@ import type { ReviewActionHandlers } from '../model/keymap';
 import type { ReferenceRequest } from '../model/reference';
 
 import './review.css';
+import './zoom.css';
 
 /** The columns keep at least this much of the row, whatever the chat is dragged to. */
 const STRIP_MIN_PX = 480;
@@ -79,7 +91,8 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const stripRef = useRef<ColumnStripHandle>(null);
   /** The linked change request's column, and the columns' own place: `o` goes to one and back to the other. */
   const overviewRef = useRef<HTMLElement>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
+  /** The strip's own place, for `o` to return to and for the pinch to be heard on. */
+  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
   const review = useReview(reviewId);
   const refresh = useRefreshReview();
   // The repository's starting filter is read once its review is; the filter then belongs to this page.
@@ -96,13 +109,18 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const shown = useMemo(() => list?.files ?? [], [list]);
   const shownPaths = useMemo(() => new Set(shown.map((file) => file.path)), [shown]);
   const focusedPath = useReviewViewStore((state) => state.focusedPath);
+  const setFocusedPath = useReviewViewStore((state) => state.setFocusedPath);
   const fileRailOpen = useReviewViewStore((state) => state.fileRailOpen);
   const resetSession = useReviewViewStore((state) => state.resetSession);
   const setSelection = useReviewViewStore((state) => state.setSelection);
   const cycleToolbar = useReviewViewStore((state) => state.cycleToolbar);
   const toggleDiffMode = useReviewViewStore((state) => state.toggleDiffMode);
   const toggleWrap = useReviewViewStore((state) => state.toggleWrap);
+  const zoom = useReviewViewStore((state) => state.zoom);
+  const codePx = useReviewViewStore((state) => state.codePx);
+  const stepCode = useReviewViewStore((state) => state.stepCode);
   const chatOpen = useReviewViewStore((state) => state.chatOpen);
+  const setChatOpen = useReviewViewStore((state) => state.setChatOpen);
   const chatSide = useReviewViewStore((state) => state.chatSide);
   const chatWidth = useReviewViewStore((state) => state.chatWidth);
   const setChatWidth = useReviewViewStore((state) => state.setChatWidth);
@@ -123,8 +141,61 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     autoCreate: chatOpen && review.data !== undefined,
   });
   const { actions: chatActions, focusRequest } = useReviewChat({ review: review.data, filter: filter ?? EMPTY_FILTER, threads });
+  // A tangent asked under the lines hangs from this chat's thread, and "Open in panel" needs the chat on screen to open it in.
+  useCodeTangentSurface(root === null ? null : { root, reviewId, threadId: threads.ensureActive });
+  // "Open in panel" on a tangent opens this chat only for a tangent of one of this review's threads: another review's,
+  // or a folder's in Explorer, is none of this page's to open.
+  const requestedTangent = conversationUiStore((state) => state.requestedTangent);
+  const requestedHere = requestedTangent !== null && threads.threads.some((thread) => thread.id === requestedTangent.parentId);
+  useEffect(() => {
+    if (requestedHere) setChatOpen(true);
+  }, [requestedHere, setChatOpen]);
+  const changeRequestUrl = useLinkedReview()?.changeRequest?.webUrl ?? null;
   /** A chat reference to a version the strip has no column for, shown read-only beside it. */
   const [reference, setReference] = useState<ReferenceRequest | null>(null);
+  // How close the reader is (design §12.12): a change of level is carried by the file the reader had, so it is never a jump.
+  const { capture } = useZoomFlip(zoom);
+  const zoomTo = useCallback(
+    (next: ZoomLevel, path: string | null = null) => {
+      const view = useReviewViewStore.getState();
+      if (next === view.zoom) return;
+      const target = path ?? view.focusedPath;
+      capture(target);
+      if (target !== null) view.setFocusedPath(target);
+      view.setZoom(next);
+    },
+    [capture],
+  );
+  const zoomBy = useCallback(
+    (direction: 1 | -1, path: string | null = null) => zoomTo(stepZoom(useReviewViewStore.getState().zoom, direction), path),
+    [zoomTo],
+  );
+  usePinchZoom(bodyEl, zoomBy);
+  /** Lines a chat reference asked to be shown while the map had no strip: shown once the strip that replaces it is there. */
+  const waitingReveal = useRef<Parameters<ColumnStripHandle['revealLines']> | null>(null);
+  /** What a chat reference asks of the strip: the map has none, so the reference first brings the strip back, at that file. */
+  const revealing = useRef({
+    scrollToPath: (path: string) => {
+      if (stripRef.current) stripRef.current.scrollToPath(path);
+      else zoomTo('strip', path);
+    },
+    revealLines: (path: string, side: 'base' | 'head', startLine: number, lineCount: number) => {
+      if (stripRef.current) {
+        stripRef.current.revealLines(path, side, startLine, lineCount);
+        return;
+      }
+      waitingReveal.current = [path, side, startLine, lineCount];
+      zoomTo('strip', path);
+    },
+  });
+  useLayoutEffect(() => {
+    const waiting = waitingReveal.current;
+    if (waiting === null || stripRef.current === null) return;
+    waitingReveal.current = null;
+    stripRef.current.revealLines(...waiting);
+  });
+  /** The strip's memory of its columns, which the map takes the strip away from and gives back. */
+  const [columnKeep] = useState(createColumnKeep);
   const referenceCount = useRef(0);
   const openReference = useCallback((request: Omit<ReferenceRequest, 'nonce'>) => {
     referenceCount.current += 1;
@@ -136,7 +207,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     headKind: review.data?.snapshot.headKind ?? null,
     filter: filter ?? null,
     shownPaths,
-    strip: stripRef,
+    strip: revealing,
     onReference: openReference,
   });
   const [row, setRow] = useState<HTMLDivElement | null>(null);
@@ -165,8 +236,17 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     if (filesRefetchError) toast.error("Couldn't update the list of changes", { message: filesRefetchError.message });
   }, [filesRefetchError]);
 
-  // Collapsed columns, the focus and the selection belong to the review just left.
-  useEffect(() => resetSession(), [resetSession, reviewId]);
+  // Collapsed columns, the focus and the selection belong to the review just left, and so do the discussions
+  // that were folded or being written: they outlive the strip, which the map takes away and brings back.
+  useEffect(() => {
+    resetSession();
+    return resetSession;
+  }, [resetSession, reviewId]);
+  const resetDiscussions = useDiscussionViewStore((state) => state.resetSession);
+  useEffect(() => {
+    resetDiscussions();
+    return resetDiscussions;
+  }, [resetDiscussions, reviewId]);
   // A selection is lines of one round.
   useEffect(() => setSelection(null), [setSelection, snapshotId]);
 
@@ -181,16 +261,27 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
 
   const stale = review.data?.staleness.stale === true;
   const linked = (review.data?.changeRequest ?? null) !== null;
+  // Arriving from Explorer's switch: the file it was showing, at the line it was at.
+  useOpenAtFile({
+    // A round with no files is ready too: the file asked for is then said to have no changes, not waited for forever.
+    ready: list !== undefined,
+    readsDisk: review.data !== undefined && review.data.snapshot.headKind !== 'commit',
+    stale,
+    refreshing,
+    refresh: refreshNow,
+    files: shown,
+    strip: stripRef,
+  });
   const toggleOverview = useCallback(() => {
     if (overviewRef.current?.contains(document.activeElement)) {
-      bodyRef.current?.focus();
+      bodyEl?.focus();
       return;
     }
     const { overview, setOverview } = useForgeViewStore.getState();
     if (overview !== 'pinned') setOverview('pinned');
     // A column that was hidden or folded mounts on the render this press causes.
     setTimeout(() => document.querySelector<HTMLElement>('[data-review-overview]')?.focus(), 0);
-  }, []);
+  }, [bodyEl]);
   const handlers = useMemo<ReviewActionHandlers>(
     () => ({
       // Keys for a linked change request: a review of local changes has neither an Overview nor a review to submit.
@@ -209,8 +300,30 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
       },
       toggleChat,
       swapChatSide,
+      // Handling the change (design §12.12): how close the reader is, and how large the code is.
+      zoomIn: () => zoomBy(1),
+      zoomOut: () => zoomBy(-1),
+      zoomReset: () => zoomTo('strip'),
+      toggleMap: () => zoomTo(useReviewViewStore.getState().zoom === 'map' ? 'strip' : 'map'),
+      textLarger: () => stepCode(1),
+      textSmaller: () => stepCode(-1),
+      textReset: () => stepCode(0),
     }),
-    [cycleToolbar, linked, refreshNow, refreshing, stale, swapChatSide, toggleChat, toggleDiffMode, toggleOverview, toggleWrap],
+    [
+      cycleToolbar,
+      linked,
+      refreshNow,
+      refreshing,
+      stale,
+      stepCode,
+      swapChatSide,
+      toggleChat,
+      toggleDiffMode,
+      toggleOverview,
+      toggleWrap,
+      zoomBy,
+      zoomTo,
+    ],
   );
   const applyPreset = useCallback(
     (preset: Wire.PresetDto) => {
@@ -249,8 +362,30 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
         All {list.total.toLocaleString()} {list.total === 1 ? 'file is' : 'files are'} hidden by the filter
       </Notice>
     );
+  } else if (zoom === 'map') {
+    body = (
+      <MapGrid
+        reviewId={reviewId}
+        snapshotId={review.data.snapshot.id}
+        files={shown}
+        focusedPath={focusedPath}
+        root={root}
+        round={review.data.snapshot}
+        onOpen={(path) => zoomTo('strip', path)}
+      />
+    );
   } else {
-    body = <ColumnStrip ref={stripRef} review={review.data} files={shown} onAskChat={chatActions.askChat} />;
+    body = (
+      <ColumnStrip
+        ref={stripRef}
+        review={review.data}
+        files={shown}
+        zoom={zoom}
+        keep={columnKeep}
+        changeRequestUrl={changeRequestUrl}
+        onAskChat={chatActions.askChat}
+      />
+    );
   }
 
   // The chat yields to the columns in a narrow window, and is dragged no wider than the row leaves them.
@@ -317,13 +452,18 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           {fileRailOpen && (
             <FileRail
               reviewId={reviewId}
+              snapshotId={review.data.snapshot.id}
+              round={review.data.snapshot}
+              root={root}
               files={shown}
               focusedPath={focusedPath}
-              onSelect={(path) => stripRef.current?.scrollToPath(path)}
+              // On the map there is no strip to scroll: a file chosen in the list is zoomed into.
+              onSelect={(path) => (stripRef.current ? stripRef.current.scrollToPath(path) : zoomTo('strip', path))}
+              onScrub={(path) => (stripRef.current ? stripRef.current.scrollToPath(path, false) : setFocusedPath(path))}
             />
           )}
           <OverviewColumn ref={overviewRef} review={review.data} />
-          <div ref={bodyRef} tabIndex={-1} className="relative min-h-0 min-w-0 flex-1 outline-hidden">
+          <div ref={setBodyEl} tabIndex={-1} className="relative min-h-0 min-w-0 flex-1 outline-hidden">
             {body}
           </div>
           {reference && (
@@ -331,6 +471,14 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           )}
           {chatSide === 'right' && chatColumn}
         </div>
+        <ReviewFooter
+          review={review.data}
+          files={shown}
+          zoom={zoom}
+          onZoom={(level) => zoomTo(level)}
+          codePx={codePx}
+          onCodeSize={stepCode}
+        />
         <SubmitReviewHost review={review.data} />
       </div>
     </ReviewChatActionsContext.Provider>
@@ -346,6 +494,8 @@ export function ReviewPage() {
   const [params] = useSearchParams();
   const reviewId = params.get('review');
   const root = params.get('root');
+  // Explorer's switch to the Reviewer arrives with the folder and the file it was showing.
+  const flipPath = params.get('path');
   const cycleToolbar = useReviewViewStore((state) => state.cycleToolbar);
   const open = useReview(reviewId);
   useReviewPaletteCommands({ root: open.data?.root ?? root, reviewOpen: reviewId !== null, onToggleToolbar: cycleToolbar });
@@ -357,7 +507,13 @@ export function ReviewPage() {
   return (
     // The change request a review is linked to is read once, here, for everything under the page.
     <ForgeReviewProvider key={reviewId ?? ''} review={open.data}>
-      {reviewId ? <ReviewWorkspace key={reviewId} reviewId={reviewId} /> : <ReviewStart root={root} />}
+      {reviewId ? (
+        <ReviewWorkspace key={reviewId} reviewId={reviewId} />
+      ) : root !== null && flipPath !== null ? (
+        <FlipIn key={`${root}:${flipPath}`} root={root} path={flipPath} line={params.get('line')} />
+      ) : (
+        <ReviewStart root={root} />
+      )}
       {hostsOpen && <ForgeHostsDialog onClose={() => setHostsOpen(false)} />}
     </ForgeReviewProvider>
   );

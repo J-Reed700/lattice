@@ -4,8 +4,11 @@
 //! state and cannot fork without it.
 use super::ConversationRepository;
 use crate::features::conversation::chat::ports::ConversationBranches;
+use crate::features::conversation::code_tangent::CodeAnchor;
 use crate::features::conversation::dto::ConversationDto;
-use crate::features::conversation::tangent_dto::{ConversationTangentDto, CreateTangentRequestDto};
+use crate::features::conversation::tangent_dto::{
+    CodeTangentSummaryDto, ConversationTangentDto, CreateTangentRequestDto,
+};
 use async_trait::async_trait;
 use lattice_core::application::ports::ConversationCopies;
 use lattice_core::domain::conversation::{Conversation, ConversationMessage, MessageRole};
@@ -45,6 +48,31 @@ impl ConversationBranches for BranchRepository {
 
     async fn promote_tangent(&self, conversation_id: &str) -> Result<()> {
         ConversationRepository::promote_tangent(&self.repository, conversation_id).await
+    }
+
+    async fn create_code_tangent(
+        &self,
+        parent_conversation_id: &str,
+        anchor: &CodeAnchor,
+    ) -> Result<ConversationTangentDto> {
+        ConversationRepository::create_code_tangent(
+            &self.repository,
+            parent_conversation_id,
+            anchor,
+        )
+        .await
+    }
+
+    async fn list_code_tangents(
+        &self,
+        root: &str,
+        path: &str,
+    ) -> Result<Vec<ConversationTangentDto>> {
+        ConversationRepository::list_code_tangents(&self.repository, root, path).await
+    }
+
+    async fn code_tangent_summaries(&self, root: &str) -> Result<Vec<CodeTangentSummaryDto>> {
+        ConversationRepository::code_tangent_summaries(&self.repository, root).await
     }
 
     async fn create_continuation(

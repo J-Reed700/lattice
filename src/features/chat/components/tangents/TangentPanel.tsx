@@ -3,18 +3,34 @@ import { useCallback, useRef, useState, type ComponentType } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { MessageSquarePlus, Trash2 } from 'lucide-react';
 
+import { CodeExcerpt } from '@/components/CodeExcerpt';
 import { IconButton } from '@/components/ui/IconButton';
 import type { ChatPanelProps } from '@/features/chat/components/ChatPanel';
 import { usePromoteTangentMutation } from '@/features/chat/hooks/useConversationTangents';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
-import type { ConversationTangentDto } from '@/lib/bindings';
+import type { CodeAnchorDto, ConversationTangentDto } from '@/lib/bindings';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import { toast } from '@/stores/toastStore';
+import { describeLineRange, quotedLines, shortRevision } from '@/utils/codeRange';
 
 import { TangentConversation } from './TangentConversation';
 
 const STARTERS_NOTE = 'Ask about this passage. You can return to the main conversation whenever you’re ready.';
+const CODE_STARTERS_NOTE = 'Ask about these lines. You can return to the code whenever you’re ready.';
+
+/** The lines a tangent on code is about, as they read when it was asked, under the file and where in it they are. */
+function CodeStart({ code }: { code: CodeAnchorDto }) {
+  return (
+    <div>
+      <p className="mb-1.5 truncate font-mono text-[12px] text-text-secondary" title={code.path}>
+        {code.path}
+        <span className="text-text-muted"> · {describeLineRange(code.startLine, code.lineCount)}{code.revision ? ` · commit ${shortRevision(code.revision)}` : ''}</span>
+      </p>
+      <CodeExcerpt path={code.path} text={quotedLines(code.excerpt)} startLine={code.startLine} className="max-h-40 overflow-y-auto" />
+    </div>
+  );
+}
 
 export function TangentPanel({ tangent, chat: Chat, onPromoted }: {
   tangent: ConversationTangentDto;
@@ -60,7 +76,9 @@ export function TangentPanel({ tangent, chat: Chat, onPromoted }: {
   return <>
     <div className="shrink-0 border-b border-border-subtle p-4">
       <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-text-muted">Starting point</p>
-      <blockquote className="max-h-32 overflow-y-auto whitespace-pre-wrap wrap-break-word border-l-2 border-accent pl-3 font-serif text-sm leading-relaxed text-text-secondary">{tangent.selectedText}</blockquote>
+      {tangent.code
+        ? <CodeStart code={tangent.code} />
+        : <blockquote className="max-h-32 overflow-y-auto whitespace-pre-wrap wrap-break-word border-l-2 border-accent pl-3 font-serif text-sm leading-relaxed text-text-secondary">{tangent.selectedText}</blockquote>}
       <div className="mt-3 flex items-center justify-between gap-2">
         <button type="button" onClick={() => void finish('promote')} disabled={isSending || mutating}
           className="inline-flex items-center gap-1.5 rounded px-1 py-1 text-xs text-text-secondary hover:text-accent disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">
@@ -70,7 +88,7 @@ export function TangentPanel({ tangent, chat: Chat, onPromoted }: {
       </div>
     </div>
     <TangentConversation conversationId={id} inheritedCount={tangent.contextMessageCount} onTurnEnd={refreshTangents}>
-      <Chat embedded showErrorBanner autoFocus startersNote={STARTERS_NOTE} />
+      <Chat embedded showErrorBanner autoFocus startersNote={tangent.code ? CODE_STARTERS_NOTE : STARTERS_NOTE} />
     </TangentConversation>
   </>;
 }

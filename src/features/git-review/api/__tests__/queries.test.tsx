@@ -12,6 +12,7 @@ import { deferred } from '@/tests/deferred';
 
 import { fileFixture, listFixture, ok, reviewFixture, settingsFixture } from '../../__tests__/fixtures';
 import { EMPTY_FILTER } from '../../model/filter';
+import { discussionKeys, forgeKeys } from '../keys';
 import {
   fileDiffQueryOptions,
   gitReviewKeys,
@@ -176,6 +177,16 @@ describe("a file's diff", () => {
 });
 
 describe('what each write makes stale (design §12.7)', () => {
+  /** What a deleted review had of its own: marked stale, and never read again. */
+  const DELETED_OWN = [
+    gitReviewKeys.review('r1'),
+    gitReviewKeys.filesOf('r1'),
+    gitReviewKeys.diffsOf('r1'),
+    discussionKeys.of('r1'),
+    forgeKeys.changeRequest('r1'),
+    forgeKeys.timeline('r1'),
+  ];
+
   it('creating a review: the review lists and its own detail', async () => {
     const gitReviewCreate = vi.fn().mockResolvedValue(ok(review()));
     api = createTestApi({ gitReviewCreate });
@@ -203,14 +214,14 @@ describe('what each write makes stale (design §12.7)', () => {
     expect(invalidatedKeys()).toEqual([gitReviewKeys.reviewLists, gitReviewKeys.review('r1')]);
   });
 
-  it('deleting a review: the lists, and its detail without reading it again', async () => {
+  it('deleting a review: the lists, and everything of its own without reading it again', async () => {
     const gitReviewDelete = vi.fn().mockResolvedValue(ok(null));
     api = createTestApi({ gitReviewDelete });
     const { result } = renderHook(() => useDeleteReview(), { wrapper });
     await run(result, { reviewId: 'r1', withConversations: false });
     expect(gitReviewDelete).toHaveBeenCalledWith('r1', false);
-    expect(invalidatedKeys()).toEqual([gitReviewKeys.reviewLists, gitReviewKeys.review('r1')]);
-    expect(refetchTypes()).toEqual(['active', 'none']);
+    expect(invalidatedKeys()).toEqual([gitReviewKeys.reviewLists, ...DELETED_OWN]);
+    expect(refetchTypes()).toEqual(['active', ...DELETED_OWN.map(() => 'none')]);
   });
 
   it('deleting a review drops the files and diffs nothing is showing, and leaves another review\'s', async () => {
@@ -225,11 +236,17 @@ describe('what each write makes stale (design §12.7)', () => {
     expect(client.getQueryData(gitReviewKeys.files('r2', 's1', EMPTY_FILTER))).toBeDefined();
   });
 
-  it('deleting a review with its conversations: the conversation lists too', async () => {
+  it('deleting a review with its conversations: the conversation lists and the tangents on code too', async () => {
     api = createTestApi({ gitReviewDelete: vi.fn().mockResolvedValue(ok(null)) });
     const { result } = renderHook(() => useDeleteReview(), { wrapper });
     await run(result, { reviewId: 'r1', withConversations: true });
-    expect(invalidatedKeys()).toEqual([gitReviewKeys.reviewLists, conversationKeys.lists, gitReviewKeys.review('r1')]);
+    expect(invalidatedKeys()).toEqual([
+      gitReviewKeys.reviewLists,
+      conversationKeys.lists,
+      conversationKeys.codeTangents,
+      ...DELETED_OWN,
+    ]);
+    expect(refetchTypes()).toEqual(['active', 'active', 'active', ...DELETED_OWN.map(() => 'none')]);
   });
 
   it('refreshing: the review detail, its files and the review lists, the new round shown at once', async () => {

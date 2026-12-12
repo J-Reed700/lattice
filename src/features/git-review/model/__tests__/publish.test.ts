@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import type * as Wire from '@/lib/bindings';
 
-import { draftFixture, discussionFixture, anchorFixture } from '../../__tests__/discussionFixtures';
+import { anchorFixture, commentFixture, discussionFixture, draftFixture } from '../../__tests__/discussionFixtures';
 import { forgeCommentFixture, forgeThreadFixture, ownCommentFixture } from '../../components/forge/__tests__/forgeFixtures';
 import { forgeLabels } from '../forgeLabels';
 import {
+  describeOutgoing,
   describePublishState,
   describeSubmit,
   describeTarget,
@@ -14,6 +15,8 @@ import {
   newestLocalComment,
   queuedEntries,
   unplaceable,
+  VERDICT_HINTS,
+  type PendingEntry,
 } from '../publish';
 
 const own = (id: string, publishState: Wire.CommentDto['publishState'], over: Partial<Wire.CommentDto> = {}) =>
@@ -154,5 +157,26 @@ describe('words', () => {
     expect(isIncomplete(outcome)).toBe(false);
     expect(isIncomplete({ ...outcome, summaryError: 'No' })).toBe(true);
     expect(isIncomplete({ ...outcome, failed: [{ commentId: 'c', error: 'No' }] })).toBe(true);
+  });
+});
+
+describe('describeOutgoing', () => {
+  const entry = (path: string): PendingEntry => ({
+    discussion: discussionFixture({ anchor: anchorFixture({ path }) }),
+    comment: commentFixture(),
+  });
+
+  it('counts the comments and the files they are on, with the verdict', () => {
+    expect(describeOutgoing([entry('a.rs'), entry('a.rs'), entry('b.rs')], 'Approve')).toBe('3 comments on 2 files · Approve');
+    expect(describeOutgoing([entry('a.rs')], 'Comment')).toBe('1 comment on 1 file · Comment');
+  });
+
+  it('has the verdict alone when there is nothing else to send', () => {
+    expect(describeOutgoing([], 'Request changes')).toBe('No comments · Request changes');
+  });
+
+  it('has something to say for every verdict', () => {
+    expect(Object.keys(VERDICT_HINTS).sort()).toEqual(['approve', 'comment', 'requestChanges']);
+    for (const hint of Object.values(VERDICT_HINTS)) expect(hint).not.toBe('');
   });
 });

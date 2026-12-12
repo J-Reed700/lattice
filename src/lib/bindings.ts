@@ -3132,6 +3132,39 @@ async listConversationTangents(request: GetConversationRequestDto) : Promise<Res
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Opens a tangent on a range of code, from the thread it was asked in.
+ */
+async createCodeTangent(request: CreateCodeTangentRequestDto) : Promise<Result<ConversationTangentDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:conversation|create_code_tangent", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The tangents on one file of a repository, for the marks in its gutter.
+ */
+async listCodeTangents(request: ListCodeTangentsRequestDto) : Promise<Result<ConversationTangentDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:conversation|list_code_tangents", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * How many tangents each file of a repository has, for the counts in its file lists.
+ */
+async listCodeTangentSummaries(request: ListCodeTangentSummariesRequestDto) : Promise<Result<CodeTangentSummaryDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:conversation|list_code_tangent_summaries", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async promoteConversationTangent(request: GetConversationRequestDto) : Promise<Result<ConversationDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:conversation|promote_conversation_tangent", { request }) };
@@ -6677,6 +6710,27 @@ memberDocumentIds: string[] }
  */
 export type ClusterRunDto = { runId: string; ranAt: string; docCount: number; clusterCount: number; noiseCount: number; durationMs: number; llmCalls: number }
 /**
+ * A range of code a tangent is about: lines of one file of a repository, as
+ * they read at a commit (`revision`) or in the working tree (`null`).
+ */
+export type CodeAnchorDto = {
+/**
+ * The repository's folder.
+ */
+root: string;
+/**
+ * Relative to `root`.
+ */
+path: string;
+/**
+ * 1-based.
+ */
+startLine: number; lineCount: number; revision: string | null;
+/**
+ * The lines themselves, as they read when the tangent was asked.
+ */
+excerpt: string; surface: CodeSurfaceDto; reviewId: string | null }
+/**
  * The drill as the learner may see it.
  */
 export type CodeReviewDrillDto = { title: string; material: CodeReviewMaterialDto; files: CodeReviewFileDto[];
@@ -6782,6 +6836,20 @@ export type CodeReviewSeverity = "critical" | "major" | "minor" | "nit"
  * Whole lines of one file: 1-based, both ends included.
  */
 export type CodeReviewSpanDto = { path: string; start: number; end: number }
+/**
+ * The screen a code tangent was asked from.
+ */
+export type CodeSurfaceDto = "explorer" | "review"
+/**
+ * How many tangents one version of one file has: what a list of files shows
+ * beside a name, without reading the tangents themselves. A version is a
+ * commit (`revision`) or the working tree (`null`).
+ */
+export type CodeTangentSummaryDto = {
+/**
+ * Relative to the repository's folder.
+ */
+path: string; revision: string | null; count: number }
 export type CodingExampleDto = { ordinal: number; args: string[]; expected: string; verdict: ExampleVerdict;
 /**
  * Coached, verdict Wrong: what the problem expects.
@@ -7273,11 +7341,32 @@ export type ConversationMessageBookmarkDto = { id: string; conversationId: strin
 export type ConversationSnapshotDto = { id: string; conversationId: string; conversationTitle: string; capturedAt: string; messageCount: number; messages: SnapshotMessageDto[] }
 export type ConversationSpaceDto = { id: string; name: string; description: string | null; icon: string | null; accentColor: string | null; spacePrompt: string | null; toolPreferencesJson: string | null; isArchived: boolean; sortOrder: number; createdAt: string; updatedAt: string }
 export type ConversationSpaceMemberDto = { spaceId: string; memberId: string; displayName: string; email: string | null; avatarUrl: string | null; role: string; createdAt: string; updatedAt: string }
-export type ConversationTangentDto = { conversationId: string; parentConversationId: string; sourceConversationId: string; sourceMessageId: string; selectedText: string; title: string; createdAt: string; updatedAt: string;
+export type ConversationTangentDto = { conversationId: string; parentConversationId: string;
+/**
+ * The conversation the tangent was started from: the one whose reply was
+ * quoted, or, for code, the thread it was asked in.
+ */
+sourceConversationId: string;
+/**
+ * The reply a passage was selected in; none for a tangent on code.
+ */
+sourceMessageId: string | null;
+/**
+ * The passage, or, for code, the quoted lines.
+ */
+selectedText: string; title: string; createdAt: string; updatedAt: string;
 /**
  * The inherited transcript is context, not the tangent's own discussion.
  */
-contextMessageCount: number }
+contextMessageCount: number;
+/**
+ * Answers the tangent's own discussion has, not counting what it inherited.
+ */
+replyCount: number;
+/**
+ * Set when the tangent is about a range of code.
+ */
+code: CodeAnchorDto | null }
 export type ConversationWebSourceDto = { id: string; url: string; normalizedUrl: string; title: string | null; excerpt: string | null; relevanceScore: number | null; addedAt: string }
 /**
  * Library-wide type mix, recent growth and the newest indexing time.
@@ -7382,6 +7471,11 @@ export type CourseTurnEffect =
 "practice_due"
 export type CreateBackupRequestDto = { backupPath: string | null }
 export type CreateBackupResultDto = { backupPath: string; size: number; createdAt: string }
+/**
+ * Opens a tangent on a range of code, from a thread of the screen it is asked
+ * on: the review's chat, or the folder's.
+ */
+export type CreateCodeTangentRequestDto = { parentConversationId: string; anchor: CodeAnchorDto }
 export type CreateConversationJournalRequestDto = { name: string; description: string | null; icon: string | null; accentColor: string | null; spacePrompt: string | null; toolPreferencesJson: string | null }
 /**
  * Request to create a new conversation.
@@ -10968,6 +11062,14 @@ export type ListBatchJobsResponseDto = {
  * List of batch job summaries (newest first)
  */
 jobs: BatchJobSummaryDto[] }
+/**
+ * The tangents on every file of a repository, counted.
+ */
+export type ListCodeTangentSummariesRequestDto = { root: string }
+/**
+ * The tangents on one file of a repository.
+ */
+export type ListCodeTangentsRequestDto = { root: string; path: string }
 export type ListConversationsExplorerQueryDto = { spaceId: string | null;
 /**
  * Only the tutor chats of this course.
@@ -14548,6 +14650,7 @@ export type CommandArgs = {
 	course_index_close: { programId: string };
 	course_index_open: { programId: string };
 	course_index_status: { programId: string };
+	create_code_tangent: { request: CreateCodeTangentRequestDto };
 	create_conversation: { request: CreateConversationRequestDto };
 	create_conversation_space: { request: CreateConversationSpaceRequestDto };
 	create_conversation_tangent: { request: CreateTangentRequestDto };
@@ -14785,6 +14888,8 @@ export type CommandArgs = {
 	list_available_functions: void;
 	list_cloud_models: { provider: CloudProvider };
 	list_clusters: void;
+	list_code_tangent_summaries: { request: ListCodeTangentSummariesRequestDto };
+	list_code_tangents: { request: ListCodeTangentsRequestDto };
 	list_content_edits: { query: ContentEditQuery };
 	list_conversation_linked_documents: { conversationId: string };
 	list_conversation_space_members: { spaceId: string };
@@ -15085,6 +15190,7 @@ export type CommandResults = {
 	course_index_close: null;
 	course_index_open: null;
 	course_index_status: CourseIndexStatusDto;
+	create_code_tangent: ConversationTangentDto;
 	create_conversation: CreateConversationResponseDto;
 	create_conversation_space: ConversationSpaceDto;
 	create_conversation_tangent: ConversationTangentDto;
@@ -15322,6 +15428,8 @@ export type CommandResults = {
 	list_available_functions: ToolDefinition[];
 	list_cloud_models: CloudModelCatalogDto;
 	list_clusters: ClusterDto[];
+	list_code_tangent_summaries: CodeTangentSummaryDto[];
+	list_code_tangents: ConversationTangentDto[];
 	list_content_edits: ContentEditSummary[];
 	list_conversation_linked_documents: ConversationLinkedDocumentDto[];
 	list_conversation_space_members: ConversationSpaceMemberDto[];

@@ -15,9 +15,8 @@ import { deferred } from '@/tests/deferred';
 import { jobFixture } from '@/tests/fixtures/jobs';
 
 import { failed, ok, reviewFixture } from '../../__tests__/fixtures';
-import { discussionKeys } from '../../api/discussions';
+import { discussionKeys, gitReviewKeys } from '../../api/keys';
 import { passJobsKey } from '../../api/pass';
-import { gitReviewKeys } from '../../api/queries';
 import { EMPTY_FILTER } from '../../model/filter';
 import { useReviewViewStore } from '../../stores/reviewViewStore';
 import { useReviewChat } from '../useReviewChat';
@@ -436,15 +435,16 @@ describe('Review with AI', () => {
         await result.current.actions.reviewWithAi();
       });
       useToastStore.getState().dismissAll();
-      const invalidate = vi.spyOn(client, 'invalidateQueries');
+      const invalidated = vi.spyOn(client, 'invalidateQueries');
       emitJob({ subjectId: 'r2', status: 'completed', progressMessage: 'Read 45 files in 12 model calls. Wrote 9 drafts for you to accept or dismiss.' });
       await waitFor(() =>
         expect(toasts()).toEqual([
           { title: 'Review with AI finished', message: 'Read 45 files in 12 model calls. Wrote 9 drafts for you to accept or dismiss.' },
         ]),
       );
-      expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
+      expect(invalidated.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
         discussionKeys.of('r2'),
+        gitReviewKeys.filesOf('r2'),
         gitReviewKeys.review('r2'),
         gitReviewKeys.reviewLists,
       ]);

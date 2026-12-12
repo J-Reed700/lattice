@@ -73,8 +73,10 @@ export function useReviewThreadHost({
     const selection = selectionFor(plan.path, plan.side, plan.lines);
     // The lines are marked as a selection, which is also what the next message carries.
     if (selection) view.setSelection(selection);
-    strip.current?.scrollToPath(plan.path);
-    if (selection) strip.current?.revealLines?.(plan.path, plan.side, selection.startLine, selection.lineCount);
+    // Showing lines brings their column to the edge too, at once; asked first, a glide to the column would be cut short by it.
+    const revealLines = selection ? strip.current?.revealLines : undefined;
+    if (selection && revealLines) revealLines(plan.path, plan.side, selection.startLine, selection.lineCount);
+    else strip.current?.scrollToPath(plan.path);
   });
 
   const context = useEffectEvent(() =>

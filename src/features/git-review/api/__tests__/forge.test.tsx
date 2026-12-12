@@ -246,17 +246,18 @@ describe('a linked change request', () => {
 });
 
 describe('what a sync made stale', () => {
-  const FIVE = [
+  const SYNCED = [
     forgeKeys.changeRequest('r1'),
     forgeKeys.timeline('r1'),
     discussionKeys.of('r1'),
     gitReviewKeys.filesOf('r1'),
     gitReviewKeys.review('r1'),
+    gitReviewKeys.reviewLists,
   ];
 
   it('is the change request, the conversation, the discussions and the counts they feed', async () => {
     await applyForgeChanged(client, 'r1');
-    expect(invalidatedKeys()).toEqual(FIVE);
+    expect(invalidatedKeys()).toEqual(SYNCED);
   });
 
   it('is nothing when the sync found nothing', async () => {
@@ -266,11 +267,11 @@ describe('what a sync made stale', () => {
     expect(invalidatedKeys()).toEqual([]);
   });
 
-  it('is those five when it found something', async () => {
+  it('is all of those when it found something', async () => {
     api = createTestApi({ gitReviewSyncForge: vi.fn().mockResolvedValue(ok(outcome({ changed: true, newThreads: 1 }))) });
     const { result } = renderHook(() => useSyncForge(), { wrapper });
     await run(result, { reviewId: 'r1' });
-    expect(invalidatedKeys()).toEqual(FIVE);
+    expect(invalidatedKeys()).toEqual(SYNCED);
   });
 });
 

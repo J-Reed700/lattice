@@ -2,7 +2,7 @@ import type { Ref } from 'react';
 
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, useLocation } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -28,6 +28,7 @@ import {
   summaryFixture,
 } from '../../__tests__/fixtures';
 import { EMPTY_FILTER } from '../../model/filter';
+import { useDiscussionViewStore } from '../../stores/discussionViewStore';
 import { useReviewViewStore } from '../../stores/reviewViewStore';
 import { ReviewPage } from '../ReviewPage';
 
@@ -36,6 +37,7 @@ import type { ColumnStripHandle } from '../ColumnStrip';
 const mocks = vi.hoisted(() => ({
   handle: vi.fn(),
   scrollToPath: vi.fn(),
+  revealLines: vi.fn(),
 }));
 
 // The chat column has its own tests (ReviewPage.chat.test.tsx); here it is only a column that can be seen.
@@ -44,6 +46,7 @@ const chat = vi.hoisted(() => ({
   threads: { threads: [], activeId: null, preparing: false, error: null, select: vi.fn(), create: vi.fn(), remove: vi.fn(), retry: vi.fn(), ensureActive: vi.fn() },
 }));
 
+vi.mock('@/features/code-tangents', async () => (await import('../../__tests__/codeTangentsMock')).codeTangentsModule());
 vi.mock('@/features/explorer', () => ({
   useExplorerFolders: () => ({ folders: [] }),
   useExplorerIndexCommands: () => chat.index,
@@ -57,7 +60,7 @@ vi.mock('../ColumnStrip', async () => {
   const { useImperativeHandle: imperativeHandle } = await vi.importActual<typeof import('react')>('react');
   return {
     ColumnStrip: ({ review, files, ref }: { review: Wire.GitReviewDto; files: Wire.FileChangeDto[]; ref?: Ref<ColumnStripHandle> }) => {
-      imperativeHandle(ref, () => ({ handle: mocks.handle, scrollToPath: mocks.scrollToPath }), []);
+      imperativeHandle(ref, () => ({ handle: mocks.handle, scrollToPath: mocks.scrollToPath, revealLines: mocks.revealLines }), []);
       return (
         <div data-testid="strip" role="region" aria-label="Changed files">
           {review.snapshot.id}: {files.map((file) => file.path).join(', ')}
@@ -94,7 +97,11 @@ function renderPage(api: Api = {}, route = '/review?review=r1') {
   const view = renderWithApi(
     <TooltipProvider delayDuration={0}>
       <MemoryRouter initialEntries={[route]}>
-        <ReviewPage />
+        {/* As in the app: another page's route takes the place of Review's. */}
+        <Routes>
+          <Route path="/review" element={<ReviewPage />} />
+          <Route path="*" element={null} />
+        </Routes>
         <Where />
       </MemoryRouter>
     </TooltipProvider>,
@@ -109,6 +116,7 @@ const press = (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(d
 beforeEach(() => {
   mocks.handle.mockReset().mockReturnValue(true);
   mocks.scrollToPath.mockReset();
+  mocks.revealLines.mockReset();
   localStorage.clear();
   useReviewViewStore.setState(initialView, true);
   usePaletteCommandsStore.setState({ commands: new Map() });
@@ -151,6 +159,17 @@ describe('the page', () => {
     expect(screen.getByText('That review is gone.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Back to reviews' }));
     expect(screen.getByTestId('where')).toHaveTextContent(/^\/review$/);
+  });
+
+  it('starts each review with no discussion folded, no comment being written and no question being asked', async () => {
+    useDiscussionViewStore.setState({
+      folds: { old: true },
+      composer: { path: 'src/a.rs', side: 'head', startLine: 1, lineCount: 1 },
+      asking: { path: 'src/a.rs', side: 'head', startLine: 1, lineCount: 1 },
+    });
+    renderPage();
+    await screen.findByTestId('strip');
+    expect(useDiscussionViewStore.getState()).toMatchObject({ folds: {}, composer: null, asking: null });
   });
 
   it('starts with nothing collapsed, focused or selected', async () => {
@@ -621,5 +640,171 @@ describe('a review that cannot be opened', () => {
     );
     expect(screen.getByRole('dialog', { name: 'Delete this review?' })).toBeInTheDocument();
     expect(screen.getByTestId('where')).toHaveTextContent('/review?review=r1');
+  });
+});
+
+describe('zoom', () => {
+  const region = () => screen.queryByRole('region', { name: 'Map of the changed files' });
+
+  it('starts at the strip, with the line under the columns showing how far the reader is', async () => {
+    renderPage();
+    await screen.findByTestId('strip');
+    expect(region()).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Strip' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('progressbar', { name: 'Files viewed' })).toHaveAttribute('aria-valuetext', '0 of 3 viewed');
+  });
+
+  it('zooms out to the map and in again with ⌘- and ⌘=, itself, as keys of the page', async () => {
+    renderPage();
+    await screen.findByTestId('strip');
+    press('-', mod);
+    expect(useReviewViewStore.getState().zoom).toBe('map');
+    expect(await screen.findByRole('region', { name: 'Map of the changed files' })).toBeInTheDocument();
+    expect(screen.queryByTestId('strip')).not.toBeInTheDocument();
+    press('=', mod);
+    expect(await screen.findByTestId('strip')).toBeInTheDocument();
+    press('=', mod);
+    expect(useReviewViewStore.getState().zoom).toBe('focus');
+    expect(mocks.handle).not.toHaveBeenCalled();
+  });
+
+  it('goes to the map and back with z, and back to the strip from focus with ⌘⇧0', async () => {
+    renderPage();
+    await screen.findByTestId('strip');
+    press('z');
+    expect(useReviewViewStore.getState().zoom).toBe('map');
+    press('z');
+    expect(useReviewViewStore.getState().zoom).toBe('strip');
+    useReviewViewStore.getState().setZoom('focus');
+    press(')', { ...mod, shiftKey: true, code: 'Digit0' });
+    expect(useReviewViewStore.getState().zoom).toBe('strip');
+  });
+
+  it('changes the size of the code with ⌥⌘= and ⌥⌘-, and back with ⌥⌘0', async () => {
+    renderPage();
+    await screen.findByTestId('strip');
+    press('≠', { ...mod, altKey: true, code: 'Equal' });
+    expect(useReviewViewStore.getState().codePx).toBe(13);
+    press('–', { ...mod, altKey: true, code: 'Minus' });
+    press('–', { ...mod, altKey: true, code: 'Minus' });
+    expect(useReviewViewStore.getState().codePx).toBe(12);
+    press('º', { ...mod, altKey: true, code: 'Digit0' });
+    expect(useReviewViewStore.getState().codePx).toBe(12.5);
+  });
+
+  it('moves between the levels from the line under the columns', async () => {
+    const { user } = renderPage();
+    await screen.findByTestId('strip');
+    await user.click(screen.getByRole('button', { name: 'Map' }));
+    expect(await screen.findByRole('region', { name: 'Map of the changed files' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Focus' }));
+    expect(await screen.findByTestId('strip')).toBeInTheDocument();
+    expect(useReviewViewStore.getState().zoom).toBe('focus');
+  });
+
+  it('shows every file on the map, and zooms into the one that is pressed, as the current column', async () => {
+    const { user } = renderPage();
+    await screen.findByTestId('strip');
+    await user.click(screen.getByRole('button', { name: 'Map' }));
+    const map = await screen.findByRole('region', { name: 'Map of the changed files' });
+    expect(within(map).getAllByRole('button', { name: /Zoom in$/ })).toHaveLength(3);
+    await user.click(within(map).getByRole('button', { name: /src\/b\.rs.*Zoom in/ }));
+    expect(await screen.findByTestId('strip')).toBeInTheDocument();
+    expect(useReviewViewStore.getState()).toMatchObject({ zoom: 'strip', focusedPath: 'src/b.rs' });
+  });
+
+  it('zooms into a file chosen in the file list while the map is showing', async () => {
+    const { user } = renderPage();
+    await screen.findByTestId('strip');
+    act(() => useReviewViewStore.getState().setZoom('map'));
+    const rail = await screen.findByRole('navigation', { name: 'Files in this review' });
+    await user.click(within(rail).getByRole('button', { name: /README\.md/ }));
+    expect(useReviewViewStore.getState()).toMatchObject({ zoom: 'strip', focusedPath: 'README.md' });
+  });
+
+  it('has the two screens’ switch in the toolbar, at the Reviewer', async () => {
+    renderPage();
+    await screen.findByTestId('strip');
+    expect(within(toolbar()).getByRole('tab', { name: 'Reviewer', selected: true })).toBeInTheDocument();
+    expect(within(toolbar()).getByRole('tab', { name: 'Explorer' })).toBeInTheDocument();
+  });
+
+  it('flips to Explorer with the repository, the file the reader is in and the line they picked', async () => {
+    const { user } = renderPage();
+    await screen.findByTestId('strip');
+    act(() => {
+      useReviewViewStore.getState().setFocusedPath('src/b.rs');
+      useReviewViewStore.getState().setSelection({ path: 'src/b.rs', side: 'head', startLine: 7, lineCount: 2 });
+    });
+    await user.click(within(toolbar()).getByRole('tab', { name: 'Explorer' }));
+    expect(screen.getByTestId('where')).toHaveTextContent(
+      `/explorer?root=${encodeURIComponent(ROOT)}&path=src%2Fb.rs&line=7`,
+    );
+  });
+});
+
+describe('arriving from Explorer', () => {
+  const where = () => screen.getByTestId('where');
+  const arriving = (api: Api = {}, search = `root=${encodeURIComponent(ROOT)}&path=src%2Fa.rs&line=3`) =>
+    renderPage(
+      {
+        gitReviewList: vi.fn().mockResolvedValue(ok([])),
+        gitReviewCreate: vi.fn().mockResolvedValue(ok(reviewFixture({ filesChanged: 2 }))),
+        gitReviewDelete: vi.fn().mockResolvedValue(ok(null)),
+        ...api,
+      },
+      `/review?${search}`,
+    );
+
+  it('makes a review of the uncommitted changes when there is none, and shows the file at its line', async () => {
+    const { gitReviewCreate } = arriving();
+    await screen.findByTestId('strip');
+    expect(gitReviewCreate).toHaveBeenCalledWith(ROOT, { mode: 'uncommitted', untracked: true }, undefined);
+    await waitFor(() => expect(mocks.revealLines).toHaveBeenCalledWith('src/a.rs', 'head', 3, 1));
+    // The parameters are used up, so a reload does not move the reader again.
+    await waitFor(() => expect(where()).toHaveTextContent(/^\/review\?review=r1$/));
+  });
+
+  it('opens the open review of the uncommitted changes that the repository already has', async () => {
+    const existing = summaryFixture({ id: 'r1', state: 'open', comparison: { mode: 'uncommitted', untracked: false } });
+    const { gitReviewCreate } = arriving({ gitReviewList: vi.fn().mockResolvedValue(ok([summaryFixture({ id: 'other', state: 'done' }), existing])) });
+    await screen.findByTestId('strip');
+    expect(gitReviewCreate).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocks.revealLines).toHaveBeenCalledWith('src/a.rs', 'head', 3, 1));
+  });
+
+  it('shows the file at its top when no line came with it', async () => {
+    arriving({}, `root=${encodeURIComponent(ROOT)}&path=src%2Fb.rs`);
+    await screen.findByTestId('strip');
+    await waitFor(() => expect(mocks.scrollToPath).toHaveBeenCalledWith('src/b.rs', false));
+    expect(useReviewViewStore.getState().focusedPath).toBe('src/b.rs');
+  });
+
+  it('says so when the file has no changes in the review', async () => {
+    arriving({}, `root=${encodeURIComponent(ROOT)}&path=docs%2Fnone.md`);
+    await screen.findByTestId('strip');
+    await waitFor(() => expect(useToastStore.getState().toasts.map((toast) => toast.title)).toEqual(['docs/none.md has no changes in this review']));
+    expect(mocks.revealLines).not.toHaveBeenCalled();
+  });
+
+  it('says so when the round has no files at all, instead of waiting for one', async () => {
+    arriving({ gitReviewFiles: vi.fn().mockResolvedValue(ok(listFixture([]))) });
+    await waitFor(() => expect(useToastStore.getState().toasts.map((toast) => toast.title)).toEqual(['src/a.rs has no changes in this review']));
+    expect(where()).toHaveTextContent(/^\/review\?review=r1$/);
+    expect(mocks.revealLines).not.toHaveBeenCalled();
+  });
+
+  it('leaves no empty review behind when there is nothing to review, and shows the repository on the start screen', async () => {
+    const { gitReviewDelete } = arriving({ gitReviewCreate: vi.fn().mockResolvedValue(ok(reviewFixture({ filesChanged: 0 }))) });
+    await waitFor(() => expect(gitReviewDelete).toHaveBeenCalledWith('r1', false));
+    await waitFor(() => expect(where()).toHaveTextContent(`/review?root=${encodeURIComponent(ROOT)}`));
+    expect(await screen.findByRole('tab', { name: 'Uncommitted' })).toBeInTheDocument();
+    expect(useToastStore.getState().toasts.map((toast) => toast.title)).toContain('There are no uncommitted changes');
+  });
+
+  it('shows the start screen with the folder when it is no repository', async () => {
+    arriving({ gitReviewOpenRepository: vi.fn().mockResolvedValue(failed('This folder is not inside a git repository.')) });
+    await waitFor(() => expect(where()).toHaveTextContent(`/review?root=${encodeURIComponent(ROOT)}`));
+    expect(screen.queryByTestId('strip')).not.toBeInTheDocument();
   });
 });

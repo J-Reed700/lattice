@@ -1,17 +1,21 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import { bracketMatching, codeFolding, foldGutter, foldKeymap } from '@codemirror/language';
 import { openSearchPanel } from '@codemirror/search';
 import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
+import { createPortal } from 'react-dom';
 
 import type { ExplorerLineRange } from '@/features/explorer/stores/explorerStore';
 import { findPanel } from '@/lib/code/findPanel';
+import { gutterMarks, setGutterMarks, type GutterMark } from '@/lib/code/gutterMarks';
 import { codeHighlighting } from '@/lib/code/highlight';
 import { icon, icons } from '@/lib/code/icons';
+import { inlineBlocks, setInlineBlocks, type InlineBlock } from '@/lib/code/inlineBlocks';
 import { resolveLanguage } from '@/lib/code/languages';
 import { fillLanguageSlot, languageSlot } from '@/lib/code/languageSlot';
 import { lineSelection, setLineSelection } from '@/lib/code/lineSelection';
+import { lineTooltip, setTooltipLine } from '@/lib/code/lineTooltip';
 import { rangeHighlight, rangeHighlightField, revealLines, setRangeHighlight } from '@/lib/code/rangeHighlight';
 import { viewerTheme } from '@/lib/code/viewerTheme';
 
@@ -26,6 +30,15 @@ export interface CodeViewerProps {
   highlight: ExplorerLineRange | null;
   highlightNonce: number | null;
   onSelectLines: (_range: ExplorerLineRange | null) => void;
+  /** What a reader can do with the lines they picked: shown under them while they are picked. */
+  selectionActions?: ReactNode;
+  /** Marks beside the line numbers, one for each annotated range of the file. */
+  marks?: readonly GutterMark[];
+  /** A mark was pressed, by its `id`. */
+  onPressMark?: (_id: string) => void;
+  /** Where content sits under a line; `renderInline` says what the content of each is. Keep the list as it is until a block comes or goes. */
+  inlines?: readonly InlineBlock[];
+  renderInline?: (_id: string) => ReactNode;
 }
 
 function foldMarker(open: boolean): HTMLElement {
@@ -52,18 +65,48 @@ const ownedElsewhere = (target: EventTarget | null) =>
  * the lines an answer points at, folding, bracket matching and ⌘F search.
  * The grammar loads on first use and colors the text in place.
  */
-export function CodeViewer({ path, text, language, selection, highlight, highlightNonce, onSelectLines }: CodeViewerProps) {
+export function CodeViewer({
+  path,
+  text,
+  language,
+  selection,
+  highlight,
+  highlightNonce,
+  onSelectLines,
+  selectionActions,
+  marks,
+  onPressMark,
+  inlines,
+  renderInline,
+}: CodeViewerProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  // The gutter reads the latest callback without rebuilding the editor.
+  // The editor that is showing now, which what the owner gives the viewer (marks, blocks, the pick) is put into: it
+  // follows every editor there is, whatever made a new one, so none is left without them.
+  const [editor, setEditor] = useState<EditorView | null>(null);
+  // The gutter reads the latest callbacks without rebuilding the editor.
   const onSelectRef = useRef(onSelectLines);
   // A new editor starts from the latest language; a change of it alone is
   // applied to the open editor, below.
   const languageRef = useRef(language);
+  const onPressMarkRef = useRef(onPressMark);
   useLayoutEffect(() => {
     onSelectRef.current = onSelectLines;
     languageRef.current = language;
+    onPressMarkRef.current = onPressMark;
   });
+  // The elements the editor draws for the blocks under lines, which `renderInline` fills, and the one the actions sit in.
+  const [blockHosts, setBlockHosts] = useState<ReadonlyMap<string, HTMLElement>>(() => new Map());
+  const [actionsHost] = useState(() => document.createElement('div'));
+  const hostBlock = useCallback((id: string, element: HTMLElement | null) => {
+    setBlockHosts((current) => {
+      if (element ? current.get(id) === element : !current.has(id)) return current;
+      const next = new Map(current);
+      if (element) next.set(id, element);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
 
   useLayoutEffect(() => {
     const host = hostRef.current;
@@ -74,6 +117,7 @@ export function CodeViewer({ path, text, language, selection, highlight, highlig
       state: EditorState.create({
         doc: text,
         extensions: [
+          gutterMarks({ onPress: (id) => onPressMarkRef.current?.(id), shape: icons.gitBranch }),
           lineSelection({
             onSelect: (range) => onSelectRef.current(range),
             className: 'cm-explorer-selected',
@@ -87,6 +131,8 @@ export function CodeViewer({ path, text, language, selection, highlight, highlig
           findPanel(),
           viewerTheme,
           rangeHighlight({ className: 'cm-explorer-highlight' }),
+          inlineBlocks({ onHost: hostBlock }),
+          lineTooltip(actionsHost),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
           // Focusable, so ⌘F and the fold keys reach it after a click.
@@ -95,35 +141,48 @@ export function CodeViewer({ path, text, language, selection, highlight, highlig
       }),
     });
     viewRef.current = view;
+    setEditor(view);
     return () => {
       view.destroy();
       viewRef.current = null;
+      setEditor(null);
     };
-  }, [path, text]);
+  }, [actionsHost, hostBlock, path, text]);
 
   // The grammar loads after the text shows, and a new language for the same
   // file recolors the open editor: its marks, folds and scroll stay put.
   useEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
+    if (!editor) return;
     let wanted = true;
-    fillLanguageSlot(view, resolveLanguage(path, language), () => wanted && viewRef.current === view);
+    fillLanguageSlot(editor, resolveLanguage(path, language), () => wanted && viewRef.current === editor);
     return () => {
       wanted = false;
     };
-  }, [language, path, text]);
+  }, [editor, language, path]);
 
   useEffect(() => {
-    viewRef.current?.dispatch({ effects: [setLineSelection.of(selection), setRangeHighlight.of(highlight)] });
-  }, [selection, highlight, path, text]);
+    editor?.dispatch({ effects: [setLineSelection.of(selection), setRangeHighlight.of(highlight)] });
+  }, [editor, selection, highlight]);
+
+  useEffect(() => {
+    editor?.dispatch({ effects: setGutterMarks.of(marks ?? []) });
+  }, [editor, marks]);
+
+  useEffect(() => {
+    editor?.dispatch({ effects: setInlineBlocks.of(inlines ?? []) });
+  }, [editor, inlines]);
+
+  const actionsLine = selection && selectionActions ? selection.endLine : null;
+  useEffect(() => {
+    editor?.dispatch({ effects: setTooltipLine.of(actionsLine) });
+  }, [editor, actionsLine]);
 
   // Scroll to a reference each time one is revealed, even the same one twice,
   // opening any fold that hides it.
   useEffect(() => {
-    const view = viewRef.current;
-    if (!view || !highlight || highlightNonce === null) return;
-    revealLines(view, highlight);
-  }, [highlightNonce, highlight, path, text]);
+    if (!editor || !highlight || highlightNonce === null) return;
+    revealLines(editor, highlight);
+  }, [editor, highlightNonce, highlight]);
 
   // ⌘F finds in the open file from anywhere on the page, unless the reader
   // is typing somewhere else (the chat composer) or working in a dialog.
@@ -139,5 +198,14 @@ export function CodeViewer({ path, text, language, selection, highlight, highlig
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  return <div ref={hostRef} className="explorer-code h-full min-h-0 overflow-hidden" />;
+  return (
+    <>
+      <div ref={hostRef} className="explorer-code h-full min-h-0 overflow-hidden" />
+      {actionsLine !== null && createPortal(selectionActions, actionsHost)}
+      {inlines?.map((block) => {
+        const element = blockHosts.get(block.id);
+        return element ? createPortal(renderInline?.(block.id), element, block.id) : null;
+      })}
+    </>
+  );
 }

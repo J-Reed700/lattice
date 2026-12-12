@@ -1,5 +1,14 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
-
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from 'react';
 
 import {
   getChunks,
@@ -11,8 +20,8 @@ import {
   unifiedMergeView,
 } from '@codemirror/merge';
 import { openSearchPanel } from '@codemirror/search';
-import { Compartment, EditorState, StateEffect, StateField, Text, type Extension } from '@codemirror/state';
-import { EditorView, highlightActiveLine, ViewPlugin, type ViewUpdate } from '@codemirror/view';
+import { Compartment, EditorState, Text, type Extension } from '@codemirror/state';
+import { EditorView, highlightActiveLine } from '@codemirror/view';
 import { createPortal } from 'react-dom';
 
 import type * as Wire from '@/lib/bindings';
@@ -24,8 +33,10 @@ import { lineSelection, selectedLines, setLineSelection, type LineRange } from '
 import { viewerTheme } from '@/lib/code/viewerTheme';
 
 import './discussions.css';
+import { NotePreview } from './NotePreview';
 import {
   changeNear,
+  headPositionOf,
   pickedToSelection,
   placeBlocks,
   sameRange,
@@ -38,8 +49,10 @@ import {
 } from '../model/anchors';
 import { makeOverride, withFinalNewline } from '../model/changesToCm';
 import { blockPosition, BlockHost, inlineBlocks, setInlineBlocks, unfoldAround } from '../model/inlineBlocks';
-
-import type { DiffMode, LineSelection } from '../stores/reviewViewStore';
+import { removedLines, removedPicking, SELECTED, setRemovedLines } from '../model/removedPicking';
+import { placeFloating, type FloatingPlace } from '../model/selectionActions';
+import { sameGeometry, selectionGeometry, type SelectionGeometry } from '../model/selectionSpan';
+import { useReviewViewStore, type DiffMode, type LineSelection } from '../stores/reviewViewStore';
 
 /** What a column does for the keys that read its diff (design §12.8). */
 export interface DiffViewHandle {
@@ -54,6 +67,8 @@ export interface DiffViewHandle {
    * else the next after it. `null` when the diff has no change.
    */
   currentChange: () => LineSelection | null;
+  /** Scrolls lines of one version to the middle, opening the run of unchanged lines that holds them. */
+  revealLines: (side: Side, startLine: number) => void;
 }
 
 /** A block between the lines (design §12.4): a discussion's thread, or the composer, drawn under its last line. */
@@ -104,120 +119,26 @@ export interface DiffViewProps {
   /** A block to scroll to, once it is drawn. */
   reveal?: string | null;
   onRevealed?: (key: string) => void;
+  /**
+   * Something that floats against the picked lines without covering them (the action bar, the question box):
+   * above them when there is room, else below, else docked at the corner. `room` is the height it needs.
+   */
+  floating?: { node: ReactNode; room: number } | null;
   ref?: Ref<DiffViewHandle>;
 }
 
-const SELECTED = 'cm-review-selected';
 const COLLAPSE = { margin: 3, minSize: 4 };
+/** The scrolling has been quiet this long: the floating bar comes back at the lines' new place. */
+const SCROLL_SETTLE_MS = 140;
 const NO_BLOCKS: readonly InlineBlock[] = [];
+/** Where what floats goes when it has no lines to stand against yet. */
+const DOCKED: FloatingPlace = { kind: 'dock' };
 const NO_CONTAINERS: ReadonlyMap<string, HTMLElement> = new Map();
 /** A page is the column's height less this, so the last few lines stay in view. */
 const PAGE_OVERLAP_PX = 48;
 
 const wrapSlot = new Compartment();
 const wrapping = (wrap: boolean): Extension => (wrap ? EditorView.lineWrapping : []);
-
-// Removed lines of a unified view -----------------------------------------------
-
-/** Sets the removed lines picked (by line of the old text) in a unified view, or clears them. */
-const setRemovedLines = StateEffect.define<LineRange | null>();
-
-const removedLines = StateField.define<LineRange | null>({
-  create: () => null,
-  update(range, transaction) {
-    let next = range;
-    for (const effect of transaction.effects) if (effect.is(setRemovedLines)) next = effect.value;
-    return next;
-  },
-});
-
-/**
- * The rows of a removed chunk's widget, each with the line of the old text it
- * shows. The package draws a block of more than 2,000 lines as its first 1,000,
- * a "more lines" button and its last 1,000 (until the button is pressed), so
- * rows before the button count up from the chunk's first line and the rows
- * after it count down from its last. A row that does not show the line it comes
- * to (the package builds that gap wrongly for a chunk that is not at the top of
- * the file) is left out, and so is never picked.
- */
-function removedRows(view: EditorView, widget: Element): Array<{ row: Element; line: number }> {
-  const at = view.posAtDOM(widget);
-  const chunk = getChunks(view.state)?.chunks.find((candidate) => candidate.fromB === at && candidate.fromA < candidate.toA);
-  if (!chunk) return [];
-  const original = getOriginalDoc(view.state);
-  const first = original.lineAt(chunk.fromA).number;
-  const last = original.lineAt(chunk.endA).number;
-  const parts = Array.from(widget.querySelectorAll('.cm-deletedLine, .cm-collapsedLines'));
-  const rows = parts.filter((part) => part.classList.contains('cm-deletedLine'));
-  const gap = parts.findIndex((part) => part.classList.contains('cm-collapsedLines'));
-  const before = gap < 0 ? rows.length : gap;
-  return rows.flatMap((row, index) => {
-    const line = index < before ? first + index : last - (rows.length - 1 - index);
-    return line >= first && line <= last && original.line(line).text === row.textContent ? [{ row, line }] : [];
-  });
-}
-
-/**
- * Picking removed lines in a unified view, where they are widgets between the
- * head's lines and have no line numbers: a click on one picks its line,
- * shift-click extends from the one picked, and a click on the one picked clears
- * it. Like the line-number gutter it only reports; the owner paints the pick
- * back with `setRemovedLines`. A drag across text is a copy, not a pick.
- */
-function removedPicking(pick: (range: LineRange | null) => void): Extension {
-  const plugin = ViewPlugin.fromClass(
-    class {
-      private readonly controller = new AbortController();
-
-      constructor(private readonly view: EditorView) {
-        view.contentDOM.addEventListener('click', (event) => this.click(event), { signal: this.controller.signal });
-        this.schedulePaint();
-      }
-
-      update(update: ViewUpdate) {
-        // Widgets are built as they scroll into view or a folded run opens, and the pick changes by effect.
-        if (update.docChanged || update.viewportChanged || update.transactions.some((tr) => tr.effects.length > 0)) {
-          this.schedulePaint();
-        }
-      }
-
-      destroy() {
-        this.controller.abort();
-      }
-
-      /** After the update, when the widgets it makes are in the page. */
-      private schedulePaint() {
-        this.view.requestMeasure({ key: this, read: () => null, write: () => this.paint() });
-      }
-
-      private paint() {
-        const range = this.view.state.field(removedLines);
-        for (const widget of this.view.contentDOM.querySelectorAll('.cm-deletedChunk')) {
-          for (const { row, line } of removedRows(this.view, widget)) {
-            row.classList.toggle(SELECTED, Boolean(range && line >= range.startLine && line <= range.endLine));
-          }
-        }
-      }
-
-      private click(event: MouseEvent) {
-        const target = event.target instanceof Element ? event.target.closest('.cm-deletedLine') : null;
-        const widget = target?.closest('.cm-deletedChunk');
-        const text = this.view.contentDOM.ownerDocument.getSelection();
-        if (!target || !widget || event.button !== 0 || (text && !text.isCollapsed)) return;
-        const line = removedRows(this.view, widget).find(({ row }) => row === target)?.line;
-        if (line === undefined) return;
-        const current = this.view.state.field(removedLines);
-        if (!event.shiftKey && current?.startLine === line && current.endLine === line) {
-          pick(null);
-          return;
-        }
-        const anchor = event.shiftKey && current ? current.startLine : line;
-        pick({ startLine: Math.min(anchor, line), endLine: Math.max(anchor, line) });
-      }
-    },
-  );
-  return [removedLines, plugin];
-}
 
 // Building the editors ----------------------------------------------------------
 
@@ -232,8 +153,14 @@ interface Built {
   expanded: Array<Set<number>>;
   /** The version an added or deleted file shows; `null` when both are shown. */
   sided: Side | null;
-  /** Every run of unchanged lines is open, so there is none to open for a block. */
+  /** Every run of unchanged lines is open, so there is none to open for a block. Changed in place by `setWholeFile`. */
   wholeFile: boolean;
+  /**
+   * Opens every run of unchanged lines, or folds them again, without building the editors again: what is drawn
+   * into them (a comment being written, a tangent's conversation) and where the reader is must survive it.
+   * An added or deleted file has no runs to fold.
+   */
+  setWholeFile: (whole: boolean) => void;
   host: BlockHost;
   /** What each editor was last given, so a block whose content alone changed does not touch the editor. */
   signatures: Map<EditorView, string>;
@@ -260,6 +187,8 @@ interface BuildInput {
   blockHost: BlockHost;
   /** Whether the editors are still wanted, for a grammar that arrives late. */
   wanted: () => boolean;
+  /** An editor scrolled (`true`) or changed its geometry (`false`): where the picked lines are on screen has moved. */
+  moved: (scrolled: boolean) => void;
 }
 
 /** Keeps the two panes of a split view level: only the vertical scroll is shared. */
@@ -301,11 +230,30 @@ function build(input: BuildInput): Built {
         for (const transaction of update.transactions) {
           for (const effect of transaction.effects) if (effect.is(uncollapseUnchanged)) opened.add(effect.value);
         }
+        if (update.geometryChanged || update.viewportChanged || update.heightChanged) input.moved(false);
+      }),
+      // Text picked with the pointer picks its lines, as the line numbers do.
+      EditorView.domEventHandlers({
+        mouseup: (_event, view) => {
+          const { from, to, empty } = view.state.selection.main;
+          if (empty) return false;
+          const startLine = view.state.doc.lineAt(from).number;
+          const endLine = view.state.doc.lineAt(to);
+          // A drag that ends at the very start of a line has not picked that line.
+          input.pick(side, { startLine, endLine: endLine.number > startLine && to === endLine.from ? endLine.number - 1 : endLine.number });
+          return false;
+        },
       }),
     ];
   };
 
-  const finish = (editors: Built['editors'], primary: EditorView, unified: boolean, stop: () => void): Built => {
+  const finish = (
+    editors: Built['editors'],
+    primary: EditorView,
+    unified: boolean,
+    stop: () => void,
+    fold: (whole: boolean) => void = () => undefined,
+  ): Built => {
     let top = 0;
     const tracking = new AbortController();
     primary.scrollDOM.addEventListener(
@@ -315,6 +263,10 @@ function build(input: BuildInput): Built {
       },
       { passive: true, signal: tracking.signal },
     );
+    const scrolled = () => input.moved(true);
+    for (const { view } of editors) {
+      view.scrollDOM.addEventListener('scroll', scrolled, { passive: true, signal: tracking.signal });
+    }
     for (const { view } of editors) fillLanguageSlot(view, codeLanguage, input.wanted);
     return {
       editors,
@@ -323,6 +275,13 @@ function build(input: BuildInput): Built {
       expanded,
       sided: base !== null && head !== null ? null : head === null ? 'base' : 'head',
       wholeFile,
+      setWholeFile(whole) {
+        if (this.wholeFile === whole) return;
+        this.wholeFile = whole;
+        fold(whole);
+        // The runs the reader had opened were of the folds that are gone; folded again, every run is folded.
+        for (const opened of expanded) opened.clear();
+      },
       host: input.blockHost,
       signatures: new Map(),
       scrollTop: () => top,
@@ -360,29 +319,36 @@ function build(input: BuildInput): Built {
         level();
         merge.destroy();
       },
+      (whole) => merge.reconfigure({ collapseUnchanged: whole ? undefined : COLLAPSE }),
     );
   }
 
   if (base !== null && head !== null) {
+    const original = Text.of(base.split('\n'));
+    const diffConfig = { override: makeOverride(diff, base, head) };
+    // The merge view's own extensions are one compartment: the package folds the runs where it is made, so opening them
+    // again, or folding them, is made by giving the compartment a merge view of the other kind. The fields it keeps
+    // (the chunks, the original text) are made afresh from the same text, so what is shown is the same.
+    const merging = new Compartment();
+    const merged = (whole: boolean): Extension =>
+      unifiedMergeView({
+        original,
+        highlightChanges: true,
+        gutter: true,
+        mergeControls: false,
+        ...(whole ? {} : { collapseUnchanged: COLLAPSE }),
+        diffConfig,
+      });
     const view = new EditorView({
       parent: host,
       state: EditorState.create({
         doc: head,
-        extensions: [
-          extensions('head', `Contents of ${path}`),
-          removedPicking(input.pickRemoved),
-          unifiedMergeView({
-            original: Text.of(base.split('\n')),
-            highlightChanges: true,
-            gutter: true,
-            mergeControls: false,
-            ...(wholeFile ? {} : { collapseUnchanged: COLLAPSE }),
-            diffConfig: { override: makeOverride(diff, base, head) },
-          }),
-        ],
+        extensions: [extensions('head', `Contents of ${path}`), removedPicking(input.pickRemoved), merging.of(merged(wholeFile))],
       }),
     });
-    return finish([{ view, side: 'head' }], view, true, () => view.destroy());
+    return finish([{ view, side: 'head' }], view, true, () => view.destroy(), (whole) =>
+      view.dispatch({ effects: merging.reconfigure(merged(whole)) }),
+    );
   }
 
   // An added or deleted file: its one version, every line of it a change.
@@ -424,7 +390,7 @@ const signatureOf = (blocks: readonly PlacedBlock[]): string =>
         block.above,
         block.ghost,
         block.marks.join(','),
-        block.note ? `${block.note.tone}/${block.note.count}/${block.note.folded}/${block.note.label}` : '',
+        block.note ? `${block.note.tone}/${block.note.count}/${block.note.folded}/${block.note.label}/${block.note.preview ?? ''}` : '',
       ].join(':'),
     )
     .join('|');
@@ -433,7 +399,14 @@ const signatureOf = (blocks: readonly PlacedBlock[]): string =>
  * Gives the editors the blocks that go in each (design §12.4), and opens the folded runs of unchanged lines
  * that hold any of their lines. An editor whose blocks are the same as last time is left alone.
  */
-function applyBlocks(built: Built, blocks: readonly InlineBlock[], diff: Wire.TextDiffDto, mode: DiffMode): void {
+function applyBlocks(
+  built: Built,
+  blocks: readonly InlineBlock[],
+  diff: Wire.TextDiffDto,
+  mode: DiffMode,
+  /** The runs were folded again: the blocks are opened up, though the editors were given them before. */
+  refold = false,
+): void {
   const placed = placeBlocks(blocks, { diff, mode, sided: built.sided });
   let changed = false;
   for (const { view, side } of built.editors) {
@@ -444,7 +417,7 @@ function applyBlocks(built: Built, blocks: readonly InlineBlock[], diff: Wire.Te
     view.dispatch({ effects: setInlineBlocks.of(own) });
     changed = true;
   }
-  if (!changed || built.wholeFile) return;
+  if ((!changed && !refold) || built.wholeFile) return;
   unfoldAround(
     built.editors.map(({ view, side }) => ({
       view,
@@ -453,6 +426,23 @@ function applyBlocks(built: Built, blocks: readonly InlineBlock[], diff: Wire.Te
     COLLAPSE.margin,
     COLLAPSE.minSize,
   );
+}
+
+/**
+ * The editor that shows a line of one version, and the line in it. A split view has an editor for each version; a
+ * unified one has the head's alone, and shows the lines of the old text as removed lines above the new ones they
+ * were changed into, so a line of the old text is found by where it sits among them.
+ */
+function locateLine(built: Built, side: Side, line: number): { view: EditorView; line: number } | null {
+  const own = built.editors.find((candidate) => candidate.side === side);
+  if (own) return { view: own.view, line };
+  if (!built.unified || side !== 'base') return null;
+  const { primary: view } = built;
+  const original = getOriginalDoc(view.state);
+  const chunks = getChunks(view.state)?.chunks ?? [];
+  const posA = original.line(Math.min(Math.max(line, 1), original.lines)).from;
+  const posB = Math.min(headPositionOf(chunks, posA), view.state.doc.length);
+  return { view, line: view.state.doc.lineAt(posB).number };
 }
 
 /** Scrolls the editor that has the block to it; `false` while no editor has. */
@@ -502,10 +492,19 @@ export function DiffView({
   onAdd,
   reveal = null,
   onRevealed,
+  floating = null,
   ref,
 }: DiffViewProps) {
+  const frameRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const builtRef = useRef<Built | null>(null);
+  const codePx = useReviewViewStore((state) => state.codePx);
+  // Where the picked lines are, for what floats against them; and whether they are moving, which hides it until they stop.
+  const [span, setSpan] = useState<SelectionGeometry | null>(null);
+  const [moving, setMoving] = useState(false);
+  const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [preview, setPreview] = useState<{ text: string; rect: DOMRect } | null>(null);
+  const dismissPreview = useCallback(() => setPreview(null), []);
   // Where each block's content is drawn: the elements the editors made, by the block's key.
   const [containers, setContainers] = useState<ReadonlyMap<string, HTMLElement>>(NO_CONTAINERS);
   // A merge view draws a last line without a line break as a changed line, not as the one before it that
@@ -515,10 +514,38 @@ export function DiffView({
     [base, head],
   );
   // What the editors' handlers and teardown read, kept current without rebuilding them.
-  const latest = useRef({ onSelect, counts, selection, wrap, memoryKey, memory, onMemory, blocks, onToggleBlock, onAdd, onRevealed });
+  const latest = useRef({ onSelect, counts, selection, wrap, wholeFile, memoryKey, memory, onMemory, blocks, onToggleBlock, onAdd, onRevealed });
   useLayoutEffect(() => {
-    latest.current = { onSelect, counts, selection, wrap, memoryKey, memory, onMemory, blocks, onToggleBlock, onAdd, onRevealed };
+    latest.current = { onSelect, counts, selection, wrap, wholeFile, memoryKey, memory, onMemory, blocks, onToggleBlock, onAdd, onRevealed };
   });
+
+  /** Reads where the picked lines are now; the same geometry is not stored again. */
+  const measureSpan = useCallback(() => {
+    const built = builtRef.current;
+    const frame = frameRef.current;
+    const picked = latest.current.selection;
+    const next = built && frame && picked?.path === path ? selectionGeometry(built.editors, picked, frame) : null;
+    setSpan((current) => (sameGeometry(current, next) ? current : next));
+  }, [path]);
+
+  /** The picked lines moved on screen: a scroll hides what floats against them until it stops; a change of layout is read at once. */
+  const moved = useCallback(
+    (scrolled: boolean) => {
+      if (latest.current.selection?.path !== path) return;
+      if (!scrolled) {
+        measureSpan();
+        return;
+      }
+      setMoving(true);
+      clearTimeout(settle.current);
+      settle.current = setTimeout(() => {
+        setMoving(false);
+        measureSpan();
+      }, SCROLL_SETTLE_MS);
+    },
+    [measureSpan, path],
+  );
+  useEffect(() => () => clearTimeout(settle.current), []);
 
   useLayoutEffect(() => {
     const host = hostRef.current;
@@ -530,6 +557,7 @@ export function DiffView({
     const blockHost = new BlockHost({
       onContainers: setContainers,
       onToggle: (keys) => latest.current.onToggleBlock?.(keys),
+      onPreview: setPreview,
       onAdd: (side, line) => {
         const { counts: lines, selection: picked, onAdd: add } = latest.current;
         if (!add || line < 1 || line > lines[side]) return;
@@ -551,7 +579,7 @@ export function DiffView({
       base: shown.base,
       head: shown.head,
       diff,
-      wholeFile,
+      wholeFile: latest.current.wholeFile,
       pick: (side, range) => {
         if (!range) choose(null);
         else choose(mode === 'unified' && !sided ? { kind: 'unified', head: range, removed: null } : { kind: 'editor', side, range });
@@ -559,6 +587,7 @@ export function DiffView({
       pickRemoved: (range) => choose(range ? { kind: 'unified', head: null, removed: range } : null),
       blockHost,
       wanted: () => wanted,
+      moved,
     });
     builtRef.current = built;
 
@@ -572,6 +601,7 @@ export function DiffView({
     }
     paintSelection(built, path, latest.current.selection);
     applyBlocks(built, latest.current.blocks, diff, mode);
+    measureSpan();
 
     return () => {
       wanted = false;
@@ -579,8 +609,18 @@ export function DiffView({
       built.destroy();
       builtRef.current = null;
       setContainers(NO_CONTAINERS);
+      setPreview(null);
     };
-  }, [path, language, mode, shown.base, shown.head, diff, wholeFile]);
+  }, [path, language, mode, shown.base, shown.head, diff, measureSpan, moved]);
+
+  // Opening the unchanged lines, or folding them, keeps the editors: what is drawn in them and where the reader is stay.
+  useLayoutEffect(() => {
+    const built = builtRef.current;
+    if (!built || built.wholeFile === wholeFile) return;
+    built.setWholeFile(wholeFile);
+    if (!wholeFile) applyBlocks(built, latest.current.blocks, diff, mode, true);
+    measureSpan();
+  }, [diff, measureSpan, mode, wholeFile]);
 
   // Before the frame is drawn, as the editors' own build is: a block the render adds or moves is placed in the
   // frame its content is drawn in, not the one after.
@@ -598,7 +638,14 @@ export function DiffView({
 
   useEffect(() => {
     if (builtRef.current) paintSelection(builtRef.current, path, selection);
-  }, [path, selection]);
+    measureSpan();
+  }, [measureSpan, path, selection]);
+
+  // How large the code is drawn is the reader's: the editors measure their lines again for the new size.
+  useLayoutEffect(() => {
+    hostRef.current?.style.setProperty('--review-code-px', `${codePx}px`);
+    for (const { view } of builtRef.current?.editors ?? []) view.requestMeasure();
+  }, [codePx]);
 
   useImperativeHandle(ref, () => ({
     goToChange: (direction) => {
@@ -621,15 +668,51 @@ export function DiffView({
       const change = changeNear(diff, line, sided ?? 'head');
       return change && { path, ...change };
     },
+    revealLines: (side, startLine) => {
+      const built = builtRef.current;
+      if (!built) return;
+      const found = locateLine(built, side, startLine);
+      if (!found) return;
+      const { view, line } = found;
+      if (!built.wholeFile) {
+        // The panes of a split view fold the same runs, so every editor is given: the one with the line, and the others with none.
+        const given = built.editors.map((other) => ({ view: other.view, lines: other.view === view ? [line] : [] }));
+        unfoldAround(given, COLLAPSE.margin, COLLAPSE.minSize);
+      }
+      const at = view.state.doc.line(Math.min(Math.max(line, 1), view.state.doc.lines)).from;
+      view.dispatch({ effects: EditorView.scrollIntoView(at, { y: 'center' }) });
+    },
   }));
+
+  const place: FloatingPlace | null = floating ? (span ? placeFloating(span, span.frameHeight, floating.room) : DOCKED) : null;
+  const floatingStyle =
+    place?.kind === 'above'
+      ? { left: Math.max(8, span?.left ?? 8), bottom: place.offset }
+      : place?.kind === 'below'
+        ? { left: Math.max(8, span?.left ?? 8), top: place.offset }
+        : { right: 12, top: 8 };
 
   return (
     <>
-      <div ref={hostRef} className={`review-diff review-diff--${mode} h-full min-h-0`} />
+      <div ref={frameRef} className="review-diff-frame">
+        <div ref={hostRef} className={`review-diff review-diff--${mode} h-full min-h-0`} />
+        {floating && place && (
+          <div
+            className="review-floating"
+            data-place={place.kind}
+            data-moving={moving || undefined}
+            hidden={place.kind === 'hidden'}
+            style={floatingStyle}
+          >
+            {floating.node}
+          </div>
+        )}
+      </div>
       {blocks.map((block) => {
         const container = containers.get(block.key);
         return container ? createPortal(block.content, container, block.key) : null;
       })}
+      {preview && <NotePreview text={preview.text} rect={preview.rect} onDismiss={dismissPreview} />}
     </>
   );
 }
