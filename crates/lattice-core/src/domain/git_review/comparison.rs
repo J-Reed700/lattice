@@ -85,6 +85,20 @@ impl ComparisonSpec {
 }
 
 impl ComparisonSpec {
+    /// Whether a review made with this comparison may be pointed at another.
+    /// A change request's review compares that request, and its rounds,
+    /// threads and verdicts belong to the request on the code host, so another
+    /// comparison would leave it neither one thing nor the other.
+    pub fn check_replaceable(&self) -> DomainResult<()> {
+        match self {
+            Self::ChangeRequest(_) => Err(GitReviewError::Refused(
+                "A review of a pull or merge request compares that request. To compare something else, start a new review."
+                    .to_owned(),
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// What can be refused before anything is resolved: two sides spelled the
     /// same, and a change request with no number. Whether the sides resolve
     /// to different commits is [`check_resolved`]'s to say.

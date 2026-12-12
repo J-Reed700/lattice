@@ -11,7 +11,7 @@ import { useTangentCounts } from '../hooks/useTangentCounts';
 import { directoryOf, dividersBefore, orderColumns } from '../model/columns';
 import { describeFile, splitPath } from '../model/fileLabels';
 import { lineStats, plural } from '../model/format';
-import { nextTileVertically, type TileRect } from '../model/mapNavigation';
+import { isLaidOut, nextTileVertically, type TileRect } from '../model/mapNavigation';
 import { biggestChange } from '../model/minimap';
 import { useReviewViewStore } from '../stores/reviewViewStore';
 
@@ -164,11 +164,17 @@ export function MapGrid({ reviewId, snapshotId, files, focusedPath, root, round,
     if (step === undefined) return;
     event.preventDefault();
     const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown';
-    // A heading breaks the rows, so a row up or down is found by where the tiles are, not by counting columns. Where
-    // that finds none (a grid without a layout, or the first or last row) the count is the fallback.
-    const seen = vertical ? nextTileVertically(tileRects(event.currentTarget), file.path, step < 0 ? -1 : 1) : null;
-    const across = vertical ? columnsOf(event.currentTarget) : 1;
-    const next = tiles.find((tile) => tile.path === seen) ?? tiles[Math.min(Math.max(at + step * across, 0), tiles.length - 1)];
+    const rects = vertical ? tileRects(event.currentTarget) : [];
+    let next: Wire.FileChangeDto | undefined;
+    if (vertical && isLaidOut(rects)) {
+      // A heading breaks the rows, so a row up or down is found by where the tiles are, not by counting columns. On
+      // the first or last row there is none, and the focus stays: the count is for a grid without a layout only.
+      const seen = nextTileVertically(rects, file.path, step < 0 ? -1 : 1);
+      next = tiles.find((tile) => tile.path === seen);
+    } else {
+      const across = vertical ? columnsOf(event.currentTarget) : 1;
+      next = tiles[Math.min(Math.max(at + step * across, 0), tiles.length - 1)];
+    }
     if (!next) return;
     setFocusedPath(next.path);
     tileButton(grid.current, next.path)?.focus();

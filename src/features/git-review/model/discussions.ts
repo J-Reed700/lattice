@@ -7,7 +7,7 @@
 
 import type * as Wire from '@/lib/bindings';
 
-import { anchorPath, lastLineOf, type NoteInfo } from './anchors';
+import { anchorPath, lastLineOf, type NoteInfo, type Side } from './anchors';
 import { plural } from './format';
 
 export type CommentKind = Wire.CommentDto['kind'];
@@ -114,22 +114,39 @@ export function groupByPath(discussions: readonly Wire.DiscussionDto[]): Map<str
 }
 
 /**
+ * Whether a discussion can be on `side` of a file with this status. A file the round added has no base lines
+ * and one it deleted no head lines. A copy's base lines are its source's, a file of its own whose column keeps
+ * them: the backend gives a copy no old name to follow (`renamed_from`), so what is attached to the source stays
+ * with the source. The lines can still be picked there; they just hold no discussion.
+ */
+export const holdsSide = (status: Wire.FileChangeDto['status'], side: Side): boolean =>
+  side === 'head' ? status !== 'deleted' : status !== 'added' && status !== 'copied';
+
+/** What a reader is told on starting a discussion where `holdsSide` is false. */
+export const NOT_THIS_FILES_LINES = {
+  title: 'Those lines are of the file this was copied from',
+  message: 'Comment on them in that file’s column, or pick lines of the new version.',
+} as const;
+
+/**
  * The review's discussions by the column that shows them, each column's in reading order. A discussion is on
  * a path and a side: the head's lines are of the file under the name it has, the base's of the file under the
- * name it had, so a renamed file's column holds both and a file the round added (no base) holds no base lines.
+ * name it had, so a renamed file's column holds both. A column holds only the sides `holdsSide` says it does. A
+ * discussion whose file is not in the round (see `isFileGone`) is in no column.
  */
 export function groupByColumn(
   columns: ReadonlyArray<Pick<Wire.FileChangeDto, 'path' | 'oldPath' | 'status'>>,
   discussions: readonly Wire.DiscussionDto[],
 ): Map<string, Wire.DiscussionDto[]> {
-  const byPath = groupByPath(discussions);
+  const byPath = groupByPath(discussions.filter((discussion) => !isFileGone(discussion)));
   const byColumn = new Map<string, Wire.DiscussionDto[]>();
   for (const file of columns) {
-    const head = (byPath.get(file.path) ?? []).filter((discussion) => discussion.anchor.side === 'head');
-    const base =
-      file.status === 'added'
-        ? []
-        : (byPath.get(anchorPath(file, 'base')) ?? []).filter((discussion) => discussion.anchor.side === 'base');
+    const head = holdsSide(file.status, 'head')
+      ? (byPath.get(file.path) ?? []).filter((discussion) => discussion.anchor.side === 'head')
+      : [];
+    const base = holdsSide(file.status, 'base')
+      ? (byPath.get(anchorPath(file, 'base')) ?? []).filter((discussion) => discussion.anchor.side === 'base')
+      : [];
     if (head.length + base.length > 0) byColumn.set(file.path, [...head, ...base].sort(byPlace));
   }
   return byColumn;

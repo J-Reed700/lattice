@@ -28,7 +28,15 @@ import {
   stepIndex,
   WIDTH_STEP_PX,
 } from '../model/columns';
-import { discussionOrder, draftsOf, groupByColumn, isOpen, neighbour } from '../model/discussions';
+import {
+  discussionOrder,
+  draftsOf,
+  groupByColumn,
+  holdsSide,
+  isOpen,
+  neighbour,
+  NOT_THIS_FILES_LINES,
+} from '../model/discussions';
 import { availableActions, type SelectionAction } from '../model/selectionActions';
 import { focusColumnPx, opensUnchangedLines, type ZoomLevel } from '../model/zoom';
 import { useDiscussionViewStore } from '../stores/discussionViewStore';
@@ -341,6 +349,11 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
     if (refusedWhileComparing(target.path, 'comment')) return true;
     if (suggest && target.side !== 'head') {
       toast.info('A suggestion goes on lines of the new version', { message: 'Pick lines on the right, or the added ones.' });
+      return true;
+    }
+    const file = columns.find((column) => column.path === target.path);
+    if (file && !holdsSide(file.status, target.side)) {
+      toast.info(NOT_THIS_FILES_LINES.title, { message: NOT_THIS_FILES_LINES.message });
       return true;
     }
     if (target.path !== useReviewViewStore.getState().focusedPath) navigation.goToPath(target.path);

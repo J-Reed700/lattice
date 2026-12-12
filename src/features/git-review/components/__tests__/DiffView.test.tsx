@@ -586,35 +586,45 @@ describe('DiffView’s handle: the current change', () => {
 });
 
 describe('DiffView’s picks by text', () => {
-  it('picks the lines a text selection covers when the pointer is let go', () => {
+  /** Selects text as a drag does, and lets the pointer go over the page outside every editor. */
+  const drag = (view: EditorView, selection: { anchor: number; head?: number }) => {
+    view.dispatch({ selection, userEvent: 'select.pointer' });
+    fireEvent.mouseUp(document.body);
+  };
+
+  it('picks the lines a text selection covers when the pointer is let go, wherever that is', () => {
     const { props: shown } = mount();
     const view = editors()[0]!;
-    view.dispatch({ selection: { anchor: view.state.doc.line(3).from + 2, head: view.state.doc.line(5).from + 4 } });
-    fireEvent.mouseUp(view.contentDOM);
+    drag(view, { anchor: view.state.doc.line(3).from + 2, head: view.state.doc.line(5).from + 4 });
     expect(shown.onSelect).toHaveBeenLastCalledWith({ path: PATH, side: 'head', startLine: 3, lineCount: 3 });
   });
 
   it('does not count a line the selection only reaches the start of', () => {
     const { props: shown } = mount();
     const view = editors()[0]!;
-    view.dispatch({ selection: { anchor: view.state.doc.line(3).from, head: view.state.doc.line(6).from } });
-    fireEvent.mouseUp(view.contentDOM);
+    drag(view, { anchor: view.state.doc.line(3).from, head: view.state.doc.line(6).from });
     expect(shown.onSelect).toHaveBeenLastCalledWith({ path: PATH, side: 'head', startLine: 3, lineCount: 3 });
   });
 
   it('picks nothing for a click, which selects no text', () => {
     const { props: shown } = mount();
     const view = editors()[0]!;
-    view.dispatch({ selection: { anchor: view.state.doc.line(3).from } });
-    fireEvent.mouseUp(view.contentDOM);
+    drag(view, { anchor: view.state.doc.line(3).from });
+    expect(shown.onSelect).not.toHaveBeenCalled();
+  });
+
+  it('picks nothing for a selection the pointer did not make', () => {
+    const { props: shown } = mount();
+    const view = editors()[0]!;
+    view.dispatch({ selection: { anchor: view.state.doc.line(3).from, head: view.state.doc.line(5).from } });
+    fireEvent.mouseUp(document.body);
     expect(shown.onSelect).not.toHaveBeenCalled();
   });
 
   it('picks in the pane the text was selected in, in a split view', () => {
     const { props: shown } = mount({ mode: 'split' });
     const [a] = editors();
-    a!.dispatch({ selection: { anchor: a!.state.doc.line(2).from, head: a!.state.doc.line(2).to } });
-    fireEvent.mouseUp(a!.contentDOM);
+    drag(a!, { anchor: a!.state.doc.line(2).from, head: a!.state.doc.line(2).to });
     expect(shown.onSelect).toHaveBeenLastCalledWith({ path: PATH, side: 'base', startLine: 2, lineCount: 1 });
   });
 });

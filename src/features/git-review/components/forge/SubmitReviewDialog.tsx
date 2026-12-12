@@ -18,6 +18,7 @@ import { excerpt } from '../../model/discussions';
 import { allowedVerdicts, type SubmitVerdict } from '../../model/forgeLabels';
 import { plural } from '../../model/format';
 import {
+  canBeOnFile,
   describeOutgoing,
   describeSubmit,
   describeTarget,
@@ -59,12 +60,11 @@ function PendingList({ entries, asFile, canPostAsFile, busy, onLeaveOut, onToggl
   return (
     <ul aria-label="Comments that will be published" className="flex max-h-56 flex-col overflow-y-auto rounded-md border border-border-subtle">
       {entries.map((entry) => {
-        const { comment, discussion } = entry;
+        const { comment } = entry;
         const problem = unplaceable(entry);
         const failed = hasFailed(entry);
         const onFile = asFile.includes(comment.id);
-        // A comment on a file is a new thread: a reply, or a comment in a thread the host has, can't be one.
-        const canBeOnFile = canPostAsFile && discussion.origin !== 'forge' && discussion.comments[0]?.id === comment.id;
+        const offerFile = canPostAsFile && canBeOnFile(entry);
         return (
           <li key={comment.id} className="flex flex-col gap-0.5 border-b border-border-subtle px-2.5 py-1.5 last:border-b-0">
             <p className="flex items-center gap-1.5 text-xs text-text-secondary">
@@ -82,7 +82,7 @@ function PendingList({ entries, asFile, canPostAsFile, busy, onLeaveOut, onToggl
                 ) : (
                   <span>{problem} It can&apos;t be placed on the host.</span>
                 )}
-                {canBeOnFile && (
+                {offerFile && (
                   <button type="button" disabled={busy} className={`${LINK} text-text-secondary`} onClick={() => onToggleAsFile(entry)}>
                     {onFile ? 'Undo' : 'Post as file comment'}
                   </button>

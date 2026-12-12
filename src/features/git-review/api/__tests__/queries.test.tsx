@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider, type ApiClient } from '@/contexts/ApiContext';
 import type * as Wire from '@/lib/bindings';
@@ -32,6 +32,7 @@ import {
   useSetRepositorySettings,
   useSetReviewState,
   useSetViewed,
+  useStatsRefresh,
 } from '../queries';
 
 const OPTIONS: Wire.DiffOptionsDto = { whitespace: 'ignoreTrailing', eol: 'normalize' };
@@ -129,7 +130,7 @@ describe("a file's diff", () => {
     const first = renderHook(() => useFileDiff(args), { wrapper });
     await waitFor(() => expect(first.result.current.data).toEqual(diff));
     expect(gitReviewFileDiff).toHaveBeenLastCalledWith('r1', 's1', 'a.rs', OPTIONS, false);
-    expect(fileDiffQueryOptions(args).staleTime).toBe(Infinity);
+    expect(fileDiffQueryOptions(args, api).staleTime).toBe(Infinity);
 
     const again = renderHook(() => useFileDiff(args), { wrapper });
     expect(again.result.current.data).toEqual(diff);
@@ -445,5 +446,38 @@ describe('marking viewed shows at once', () => {
     const { result } = renderHook(() => useSetViewed(), { wrapper });
     await run(result, { reviewId: 'r1', snapshotId: 's1', path: 'a.rs', viewed: true });
     expect(client.getQueryData<Wire.FileChangeListDto>(other)?.files[0].viewed).toBe('no');
+  });
+});
+
+describe('the totals the diffs teach', () => {
+  const IGNORING_ALL: Wire.DiffOptionsDto = { whitespace: 'ignoreAll', eol: 'normalize' };
+  const landed = (snapshotId: string, options: Wire.DiffOptionsDto) =>
+    act(() => {
+      client.setQueryData(gitReviewKeys.diff('r1', snapshotId, 'a.rs', options, false), {});
+    });
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('are read again once diffs of the round stop arriving, whichever options they were read with', () => {
+    renderHook(() => useStatsRefresh('r1', 's1', false), { wrapper });
+    landed('s1', IGNORING_ALL);
+    expect(invalidatedKeys()).toEqual([]);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(invalidatedKeys()).toEqual([gitReviewKeys.review('r1'), gitReviewKeys.filesOfSnapshot('r1', 's1')]);
+  });
+
+  it('are not read again for a diff of another round', () => {
+    renderHook(() => useStatsRefresh('r1', 's1', false), { wrapper });
+    landed('s2', OPTIONS);
+    act(() => vi.advanceTimersByTime(5000));
+    expect(invalidatedKeys()).toEqual([]);
+  });
+
+  it('are not read again once they are complete', () => {
+    renderHook(() => useStatsRefresh('r1', 's1', true), { wrapper });
+    landed('s1', OPTIONS);
+    act(() => vi.advanceTimersByTime(5000));
+    expect(invalidatedKeys()).toEqual([]);
   });
 });

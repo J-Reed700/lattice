@@ -505,15 +505,25 @@ impl GithubForge {
                 })
             }
             Err(error) => {
-                // The review is one request: none of its comments went.
+                // The review is one request: none of its comments went, and
+                // neither did its summary or its verdict.
                 for comment in &waiting {
                     record_failure(comment, &error, progress, &mut failed);
                 }
+                // With no comment to list as failed, nothing would tell the
+                // caller the review is unfinished. A submission that has
+                // posted nothing is refused; one that has posted replies or
+                // file comments says the review's own words didn't go, so it
+                // is retried and not ended.
+                if waiting.is_empty() && published == 0 {
+                    return Err(error);
+                }
+                let summary_error = waiting.is_empty().then(|| error.to_string());
                 Ok(SubmittedReview {
                     published,
                     failed,
                     resolve_errors,
-                    summary_error: None,
+                    summary_error,
                     verdict_applied: false,
                     verdict_error: Some(error.to_string()),
                     url: None,

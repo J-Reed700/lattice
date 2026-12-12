@@ -17,6 +17,7 @@ import {
   excerpt,
   groupByColumn,
   groupByPath,
+  holdsSide,
   isFileGone,
   isOpen,
   isOutdated,
@@ -159,6 +160,20 @@ describe('groupByPath', () => {
   });
 });
 
+describe('holdsSide', () => {
+  it('is the sides of a file that have lines of its own: not the base of an added file or a copy, nor the head of a deleted one', () => {
+    expect(holdsSide('modified', 'base')).toBe(true);
+    expect(holdsSide('modified', 'head')).toBe(true);
+    expect(holdsSide('renamed', 'base')).toBe(true);
+    expect(holdsSide('added', 'head')).toBe(true);
+    expect(holdsSide('added', 'base')).toBe(false);
+    expect(holdsSide('deleted', 'base')).toBe(true);
+    expect(holdsSide('deleted', 'head')).toBe(false);
+    expect(holdsSide('copied', 'head')).toBe(true);
+    expect(holdsSide('copied', 'base')).toBe(false);
+  });
+});
+
 describe('groupByColumn', () => {
   const column = (path: string, over: Partial<Wire.FileChangeDto> = {}) => ({ path, oldPath: null, status: 'modified' as const, ...over });
   const onSide = (id: string, path: string, side: 'base' | 'head', startLine: number) =>
@@ -181,6 +196,30 @@ describe('groupByColumn', () => {
       [onSide('was-base', 'a.rs', 'base', 3), onSide('on-head', 'a.rs', 'head', 3)],
     );
     expect(grouped.get('a.rs')?.map((d) => d.id)).toEqual(['on-head']);
+  });
+
+  it('does not give a head discussion to a file the round deleted: it has no head lines', () => {
+    const grouped = groupByColumn(
+      [column('a.rs', { status: 'deleted' })],
+      [onSide('on-head', 'a.rs', 'head', 3), onSide('on-base', 'a.rs', 'base', 3)],
+    );
+    expect(grouped.get('a.rs')?.map((d) => d.id)).toEqual(['on-base']);
+  });
+
+  it('keeps a copy’s source’s base discussions in the source’s column, not in both', () => {
+    const grouped = groupByColumn(
+      [column('src.rs'), column('copy.rs', { oldPath: 'src.rs', status: 'copied' })],
+      [onSide('source-base', 'src.rs', 'base', 4), onSide('copy-head', 'copy.rs', 'head', 1)],
+    );
+    expect(grouped.get('src.rs')?.map((d) => d.id)).toEqual(['source-base']);
+    expect(grouped.get('copy.rs')?.map((d) => d.id)).toEqual(['copy-head']);
+  });
+
+  it('shows no discussion whose file is not in the round: those are listed apart', () => {
+    const gone = (id: string, path: string) =>
+      discussionFixture({ id, anchorStatus: 'file_gone', anchor: anchorFixture({ path, side: 'head', startLine: 2, lineCount: 1 }) });
+    const grouped = groupByColumn([column('a.rs', { status: 'deleted' }), column('b.rs')], [gone('on-deleted', 'a.rs'), gone('on-kept', 'b.rs')]);
+    expect(grouped.size).toBe(0);
   });
 
   it('has no entry for a column without discussions', () => {

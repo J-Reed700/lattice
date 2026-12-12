@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useMemo } from 'react';
 
 import type * as Wire from '@/lib/bindings';
+import { toast } from '@/stores/toastStore';
 
 import { DiscussionWidget } from '../components/DiscussionWidget';
 import { NewDiscussion, newDiscussionDraftKey } from '../components/NewDiscussion';
 import { lastLineOf, quoteLines, sameSelection } from '../model/anchors';
-import { isOpen, noteOf, splitOutdated, visibleDiscussions } from '../model/discussions';
+import {
+  holdsSide,
+  isOpen,
+  noteOf,
+  NOT_THIS_FILES_LINES,
+  splitOutdated,
+  visibleDiscussions,
+} from '../model/discussions';
 import { useDiscussionViewStore } from '../stores/discussionViewStore';
 import { useReviewViewStore, type LineSelection } from '../stores/reviewViewStore';
 
@@ -18,6 +26,8 @@ export interface ColumnDiscussionsInput {
   path: string;
   /** The name the file had before a rename or copy, which its base lines are anchored under. */
   oldPath: string | null;
+  /** The file's status, which says which of its sides can hold a discussion. */
+  status: Wire.FileChangeDto['status'];
   reviewId: string;
   snapshotId: string;
   /** This file's discussions, in reading order. */
@@ -55,6 +65,7 @@ export interface ColumnDiscussions {
 export function useColumnDiscussions({
   path,
   oldPath,
+  status,
   reviewId,
   snapshotId,
   discussions,
@@ -167,10 +178,14 @@ export function useColumnDiscussions({
 
   const onAdd = useCallback(
     (target: LineSelection) => {
+      if (!holdsSide(status, target.side)) {
+        toast.info(NOT_THIS_FILES_LINES.title, { message: NOT_THIS_FILES_LINES.message });
+        return;
+      }
       setSelection(target);
       openComposer(target);
     },
-    [openComposer, setSelection],
+    [openComposer, setSelection, status],
   );
 
   // A key walked to an outdated discussion: open the band that holds it. The band's own widget takes the focus.

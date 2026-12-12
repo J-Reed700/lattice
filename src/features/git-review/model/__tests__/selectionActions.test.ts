@@ -38,6 +38,15 @@ describe('availableActions', () => {
     expect(actions.ask.enabled).toBe(false);
   });
 
+  it('has no comment on the old version of a copy, whose lines are its source’s, but the rest of the actions', () => {
+    const actions = availableActions({ side: 'base', status: 'copied', root: ROOT, round: WORKTREE });
+    expect(actions.comment.enabled).toBe(false);
+    expect(actions.comment.reason).toMatch(/copied from/);
+    expect(actions.copyLink.enabled).toBe(true);
+    expect(actions.ask.enabled).toBe(true);
+    expect(availableActions({ side: 'head', status: 'copied', root: ROOT, round: WORKTREE }).comment.enabled).toBe(true);
+  });
+
   it('has no suggestion and no Explorer for a file the change deleted', () => {
     const actions = availableActions({ side: 'head', status: 'deleted', root: ROOT, round: WORKTREE });
     expect(actions.suggest.enabled).toBe(false);

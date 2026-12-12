@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -113,6 +113,17 @@ describe('AskTangentPopover', () => {
     expect(screen.getByRole('textbox', { name: 'Your question' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Asking…' }));
     expect(h.ask).not.toHaveBeenCalled();
+  });
+
+  it('stays while it is asking: Cancel and Escape wait for the answer', () => {
+    h.asking = true;
+    const onCancel = vi.fn();
+    render(<AskTangentPopover anchor={anchor} onAsked={vi.fn()} onCancel={onCancel} />);
+
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+    expect(onCancel).not.toHaveBeenCalled();
   });
 
   it('says so, and asks nothing, when the lines are more than a tangent can hold', async () => {

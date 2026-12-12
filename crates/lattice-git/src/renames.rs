@@ -451,7 +451,11 @@ impl Signature {
     }
 
     /// `floor(shared bytes * 60,000 / larger size)`: 60,000 for the same
-    /// content, 0 for nothing in common or an empty file.
+    /// content, 0 for nothing in common or an empty file. The size is the
+    /// file's raw one, as git divides by it, though the carriage returns
+    /// skipped in text are not shared bytes: CRLF text scores under 60,000
+    /// even against itself, as `git diff -M` scores it. Files with the same
+    /// blob never reach this; they are exact renames.
     pub(crate) fn similarity(&self, other: &Self) -> u32 {
         let larger = self.size.max(other.size);
         if larger == 0 {

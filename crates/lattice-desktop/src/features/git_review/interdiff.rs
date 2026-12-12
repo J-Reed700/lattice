@@ -32,6 +32,7 @@ use lattice_core::domain::git_review::{
     RepoPath, ReviewId, Side,
 };
 use lattice_core::shared::{AppError, Result};
+use tracing::debug;
 
 /// A file as it was at the head of the earlier round.
 struct Earlier {
@@ -203,10 +204,16 @@ fn earlier_in_commit(
             tree,
         });
     }
-    // Rename detection is git's. A review with no folder can't follow a file
-    // that was renamed between the rounds, so the file reads as new.
+    // Rename detection is git's, and best effort: a review with no folder, or
+    // whose clone does not have these commits (a change request's are not all
+    // fetched), can't follow a file that was renamed between the rounds, so
+    // the file reads as new.
     if let (true, Ok(git)) = (exists_now, session.git()) {
-        if let Some(record) = renamed_since(git, before, after, path)? {
+        let renamed = renamed_since(git, before, after, path)
+            .inspect_err(|error| debug!(%error, "Could not look for a rename between two rounds"))
+            .ok()
+            .flatten();
+        if let Some(record) = renamed {
             if let Some(old_path) = record.old_path {
                 return Ok(Earlier {
                     path: old_path,

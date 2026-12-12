@@ -189,6 +189,16 @@ describe('the keys on the map', () => {
       expect(tile('src/a.rs')).toHaveFocus();
       expect(useReviewViewStore.getState().focusedPath).toBe('src/a.rs');
     });
+
+    it('stays on the tile when there is no row above the first or below the last', async () => {
+      const { user } = map({ focusedPath: 'docs/guide.md' });
+      tile('docs/guide.md').focus();
+      await user.keyboard('{ArrowUp}');
+      expect(tile('docs/guide.md')).toHaveFocus();
+      tile('README.md').focus();
+      await user.keyboard('{ArrowDown}');
+      expect(tile('README.md')).toHaveFocus();
+    });
   });
 
   it('marks the tile viewed on v, and clears it on a second press', async () => {

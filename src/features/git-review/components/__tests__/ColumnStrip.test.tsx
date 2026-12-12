@@ -804,6 +804,19 @@ describe('discussions', () => {
       expect(useToastStore.getState().toasts.map((toast) => toast.title)).toEqual(['Pick the lines to comment on']);
     });
 
+    it('does not start one on the old version of a copy, whose lines are its source’s, but does on the copy’s own', () => {
+      const { handle } = show([fileFixture('src/a.rs'), fileFixture('src/copy.rs', { status: 'copied', oldPath: 'src/a.rs' })]);
+      act(() => useReviewViewStore.getState().setSelection({ path: 'src/copy.rs', side: 'base', startLine: 2, lineCount: 1 }));
+      expect(handle('comment')).toBe(true);
+      expect(store().composer).toBeNull();
+      expect(useToastStore.getState().toasts.map((toast) => toast.title)).toEqual(['Those lines are of the file this was copied from']);
+
+      const own: LineSelection = { path: 'src/copy.rs', side: 'head', startLine: 2, lineCount: 1 };
+      act(() => useReviewViewStore.getState().setSelection(own));
+      handle('comment');
+      expect(store().composer).toEqual(own);
+    });
+
     it('does not start one on a file that has no column', () => {
       const { handle } = show(THREE());
       act(() => useReviewViewStore.getState().setSelection({ path: 'filtered/out.rs', side: 'head', startLine: 1, lineCount: 1 }));

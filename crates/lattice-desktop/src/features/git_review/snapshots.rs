@@ -114,6 +114,9 @@ impl GitReviewService {
         let (review, latest) = repository::review_with_latest(&self.database, id)
             .await?
             .ok_or_else(review_not_found)?;
+        if asked.is_some() {
+            review.comparison.check_replaceable()?;
+        }
         let comparison = asked.unwrap_or_else(|| review.comparison.clone());
         let comparison_changes = comparison != review.comparison;
         let session = self.session_for(&review).await?;

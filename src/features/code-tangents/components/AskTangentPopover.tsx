@@ -11,7 +11,9 @@ import { anchorProblem, describeAnchor, type CodeAnchor, type CodeTangent } from
 /**
  * The question box that opens right after "Ask" on a fresh selection, before a
  * tangent exists. Enter asks and creates the tangent; Escape puts the box away.
- * A failure stays in the box, with the question, so nothing typed is lost.
+ * A failure stays in the box, with the question, so nothing typed is lost. A
+ * question on its way cannot be called back, so the box stays until it is
+ * answered: Cancel and Escape wait.
  * Lines a tangent cannot hold are said so before anything is asked. The owner
  * may keep the question (`draft`, `onDraftChange`) so it outlives the box: a
  * column scrolling out of the strip takes its box with it.
@@ -57,7 +59,7 @@ export function AskTangentPopover({ anchor, onAsked, onCancel, draft, onDraftCha
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
-          onCancel();
+          if (!asking) onCancel();
         }
       }}
       className="w-[22rem] max-w-[calc(100vw-1.5rem)] rounded-lg border border-border-subtle bg-surface-raised p-3 shadow-lg"
@@ -86,7 +88,7 @@ export function AskTangentPopover({ anchor, onAsked, onCancel, draft, onDraftCha
       <div className="mt-2 flex items-center justify-between gap-2">
         <span className="text-[11px] text-text-muted">Enter to ask · Esc to cancel</span>
         <span className="flex gap-1.5">
-          <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
+          <Button type="button" variant="ghost" size="sm" disabled={asking} onClick={onCancel}>Cancel</Button>
           <Button type="submit" size="sm" disabled={!ready}>{asking ? 'Asking…' : 'Ask'}</Button>
         </span>
       </div>

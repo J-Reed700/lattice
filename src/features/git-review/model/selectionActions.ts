@@ -11,6 +11,7 @@ import type * as Wire from '@/lib/bindings';
 import { surfaceHref } from '@/shared/surfaces';
 
 import { anchorPath, lastLineOf, quoteLines, type Side } from './anchors';
+import { holdsSide, NOT_THIS_FILES_LINES } from './discussions';
 import { revisionFor, type RoundRevisions } from './tangents';
 
 import type { LineSelection } from '../stores/reviewViewStore';
@@ -42,7 +43,7 @@ export function availableActions({ side, status, root, round }: ActionContext): 
   const hasHead = status !== 'deleted';
   const onHead = side === 'head';
   return {
-    comment: yes,
+    comment: holdsSide(status, side) ? yes : no(`${NOT_THIS_FILES_LINES.title}. ${NOT_THIS_FILES_LINES.message}`),
     suggest: !onHead || !hasHead ? no('A suggestion replaces lines of the new version') : yes,
     ask:
       root === null

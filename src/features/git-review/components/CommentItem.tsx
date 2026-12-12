@@ -15,12 +15,14 @@ import { whenAgo } from '../model/format';
 
 export interface CommentItemProps {
   reviewId: string;
+  /** The discussion the comment is in. */
+  discussion: Wire.DiscussionDto;
   /** A comment in the reader's record: the reader's own, or the assistant's once accepted, or the code host's. */
   comment: Wire.CommentDto;
 }
 
 /** One comment in a discussion: who and when, its words, and, for the reader's and the assistant's, edit and delete. */
-export function CommentItem({ reviewId, comment }: CommentItemProps) {
+export function CommentItem({ reviewId, discussion, comment }: CommentItemProps) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const edit = useEditComment();
@@ -72,7 +74,7 @@ export function CommentItem({ reviewId, comment }: CommentItemProps) {
       ) : (
         <CommentBody body={comment.body} suggestion={comment.suggestion} />
       )}
-      <PublishBadge reviewId={reviewId} comment={comment} />
+      <PublishBadge reviewId={reviewId} discussion={discussion} comment={comment} />
       {deleting && (
         <div role="alertdialog" aria-label="Delete this comment?" className="flex items-center gap-2 text-xs text-text-secondary">
           <span>Delete this comment?</span>
