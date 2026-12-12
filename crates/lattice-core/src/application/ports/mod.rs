@@ -34,6 +34,7 @@ pub mod favorites_port;
 pub mod file_library;
 pub mod file_storage_port;
 pub mod file_system_port;
+pub mod forge;
 pub mod git_repository;
 pub mod hybrid_search;
 pub mod ingested_document_store;

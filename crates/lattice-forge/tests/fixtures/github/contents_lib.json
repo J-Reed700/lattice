@@ -1,0 +1,13 @@
+[
+  {
+    "name": "old.rs",
+    "path": "lib/old.rs",
+    "sha": "dddddddddddddddddddddddddddddddddddddddd",
+    "size": 80,
+    "type": "file",
+    "url": "https://api.github.test/repos/acme/widgets/contents/lib/old.rs?ref=1111111111111111111111111111111111111111",
+    "html_url": "https://github.test/acme/widgets/blob/1111111111111111111111111111111111111111/lib/old.rs",
+    "git_url": "https://api.github.test/repos/acme/widgets/git/blobs/dddddddddddddddddddddddddddddddddddddddd",
+    "download_url": null
+  }
+]

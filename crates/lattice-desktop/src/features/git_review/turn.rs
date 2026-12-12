@@ -39,7 +39,8 @@ use lattice_core::application::services::tool_handles::{
 };
 use lattice_core::domain::git_review::filter::Filter;
 use lattice_core::domain::git_review::{
-    ChangeKind, DiffOptions, HeadKind, HeadState, LineSpan, RepoPath, Side, SnapshotId,
+    ChangeKind, CommitId, ComparisonSpec, DiffOptions, HeadKind, HeadState, LineSpan, RepoPath,
+    Side, SnapshotId,
 };
 use lattice_core::shared::{AppError, Result};
 use serde_json::Value;
@@ -223,8 +224,18 @@ impl ReviewTurn {
                 .map(|checked_out| prompt::working_tree_note(&checked_out)),
             _ => None,
         };
+        // A linked review's block also names the request and quotes its
+        // description (design §11.11).
+        let header_text = match self.service.change_request_block(&self.review).await {
+            Ok(Some(request)) => format!("{}\n{request}", header.text()),
+            Ok(None) => header.text(),
+            Err(error) => {
+                debug!(%error, "Could not read the change request for the review block");
+                header.text()
+            }
+        };
         Ok(Sections {
-            header: header.text(),
+            header: header_text,
             working_tree,
             files: shown.files.iter().map(prompt::file_line).collect(),
             focus: self.focus_section(&everything).await,
@@ -232,7 +243,14 @@ impl ReviewTurn {
             named: self.named_versions(),
             folder_tools: self.inner.is_some(),
             tools_offered,
+            history_tools: self.has_repository(),
         })
+    }
+
+    /// Whether the review has a repository to read history from: not a
+    /// change request reviewed without a clone.
+    fn has_repository(&self) -> bool {
+        self.session.root().is_some()
     }
 
     /// The name of the folder the repository is in.
@@ -258,12 +276,29 @@ impl ReviewTurn {
                 .map(|base| base.as_str().to_owned()),
             None => None,
         };
+        let asked = self.review.comparison.clone();
+        // No repository, no subjects or counts to read: the ends are the
+        // commits the round names, and nothing is spent looking.
+        if !self.has_repository() {
+            let bare = |id: &CommitId| CommitLabel {
+                id: id.clone(),
+                subject: None,
+            };
+            return Ends {
+                asked,
+                default_branch,
+                base: self.snapshot.base_commit.as_ref().map(bare),
+                head: (self.snapshot.head_kind == HeadKind::Commit)
+                    .then(|| self.snapshot.head_commit.as_ref().map(bare))
+                    .flatten(),
+                commits: None,
+            };
+        }
         let session = Arc::clone(&self.session);
         let snapshot = self.snapshot.clone();
-        let asked = self.review.comparison.clone();
         let read = blocking(move || {
-            let repository = session.repository();
-            let label = |id: &lattice_core::domain::git_review::CommitId| CommitLabel {
+            let repository = session.git()?;
+            let label = |id: &CommitId| CommitLabel {
                 id: id.clone(),
                 subject: repository
                     .commit(id)
@@ -327,8 +362,9 @@ impl ReviewTurn {
 
     /// Where the folder's files are, in a few words, for the working-tree note.
     async fn checked_out(&self) -> Option<String> {
+        self.session.root()?;
         let session = Arc::clone(&self.session);
-        let head = blocking(move || session.repository().head()).await.ok()?;
+        let head = blocking(move || session.git()?.head()).await.ok()?;
         Some(match head {
             HeadState::Branch { name, .. } => format!(
                 "where `{}` is checked out",
@@ -457,6 +493,16 @@ async fn open_session(
     review: &ReviewRecord,
 ) -> Option<Arc<ReviewSession>> {
     let Some(root) = review.root.as_deref() else {
+        // A change request reviewed without a clone is read through its host.
+        if matches!(review.comparison, ComparisonSpec::ChangeRequest(_)) {
+            return match service.session_for(review).await {
+                Ok(session) => Some(session),
+                Err(error) => {
+                    warn!(%error, "A review's code host can't be reached; the turn runs without it");
+                    None
+                }
+            };
+        }
         warn!(review = %review.id, "A review has no folder on disk; the turn runs without it");
         return None;
     };
@@ -605,7 +651,12 @@ impl TurnSourcePort for ReviewTurn {
         if let Some(inner) = &self.inner {
             inner.add_tools(turn_tools);
         }
-        for definition in tools::definitions() {
+        let linked = matches!(self.review.comparison, ComparisonSpec::ChangeRequest(_))
+            .then(tools::change_request_definition);
+        for definition in tools::definitions(self.has_repository())
+            .into_iter()
+            .chain(linked)
+        {
             if !turn_tools.iter().any(|tool| tool.name == definition.name) {
                 turn_tools.push(definition);
             }

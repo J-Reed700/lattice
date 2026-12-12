@@ -1,0 +1,221 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "headRefOid": "3333333333333333333333333333333333333333",
+        "reviewThreads": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": null
+          },
+          "nodes": [
+            {
+              "id": "PRRT_kwDOA1",
+              "isResolved": false,
+              "isOutdated": false,
+              "isCollapsed": false,
+              "path": "src/a.rs",
+              "line": 7,
+              "originalLine": 7,
+              "startLine": null,
+              "originalStartLine": null,
+              "diffSide": "RIGHT",
+              "startDiffSide": null,
+              "subjectType": "LINE",
+              "comments": {
+                "nodes": [
+                  {
+                    "databaseId": 101,
+                    "url": "https://github.test/acme/widgets/pull/12#discussion_r101",
+                    "body": "Why this?",
+                    "createdAt": "2026-12-01T10:00:00Z",
+                    "updatedAt": "2026-12-01T10:00:00Z",
+                    "author": {
+                      "login": "bob",
+                      "avatarUrl": "https://avatars.github.test/u/2?v=4",
+                      "url": "https://github.test/bob",
+                      "name": "Bob Builder"
+                    },
+                    "commit": {
+                      "oid": "3333333333333333333333333333333333333333"
+                    },
+                    "originalCommit": {
+                      "oid": "3333333333333333333333333333333333333333"
+                    }
+                  },
+                  {
+                    "databaseId": 102,
+                    "url": "https://github.test/acme/widgets/pull/12#discussion_r102",
+                    "body": "Because the strip needs it.",
+                    "createdAt": "2026-12-01T10:30:00Z",
+                    "updatedAt": "2026-12-01T10:30:00Z",
+                    "author": {
+                      "login": "alice",
+                      "avatarUrl": "https://avatars.github.test/u/1?v=4",
+                      "url": "https://github.test/alice",
+                      "name": "Alice Example"
+                    },
+                    "commit": {
+                      "oid": "3333333333333333333333333333333333333333"
+                    },
+                    "originalCommit": {
+                      "oid": "3333333333333333333333333333333333333333"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_kwDOA2",
+              "isResolved": true,
+              "isOutdated": false,
+              "isCollapsed": false,
+              "path": "src/a.rs",
+              "line": 12,
+              "originalLine": 12,
+              "startLine": null,
+              "originalStartLine": null,
+              "diffSide": "RIGHT",
+              "startDiffSide": null,
+              "subjectType": "LINE",
+              "comments": {
+                "nodes": [
+                  {
+                    "databaseId": 103,
+                    "url": "https://github.test/acme/widgets/pull/12#discussion_r103",
+                    "body": "Prefer this.\n\n```suggestion\nlet n = 2;\n```",
+                    "createdAt": "2026-12-01T11:00:00Z",
+                    "updatedAt": "2026-12-01T11:00:00Z",
+                    "author": {
+                      "login": "carol",
+                      "avatarUrl": "https://avatars.github.test/u/3?v=4",
+                      "url": "https://github.test/carol",
+                      "name": "Carol Coder"
+                    },
+                    "commit": {
+                      "oid": "3333333333333333333333333333333333333333"
+                    },
+                    "originalCommit": {
+                      "oid": "3333333333333333333333333333333333333333"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_kwDOA3",
+              "isResolved": false,
+              "isOutdated": false,
+              "isCollapsed": false,
+              "path": "src/a.rs",
+              "line": 22,
+              "originalLine": 22,
+              "startLine": 20,
+              "originalStartLine": 20,
+              "diffSide": "RIGHT",
+              "startDiffSide": "RIGHT",
+              "subjectType": "LINE",
+              "comments": {
+                "nodes": [
+                  {
+                    "databaseId": 104,
+                    "url": "https://github.test/acme/widgets/pull/12#discussion_r104",
+                    "body": "Extract these.",
+                    "createdAt": "2026-12-01T11:30:00Z",
+                    "updatedAt": "2026-12-01T11:30:00Z",
+                    "author": {
+                      "login": "bob",
+                      "avatarUrl": "https://avatars.github.test/u/2?v=4",
+                      "url": "https://github.test/bob",
+                      "name": "Bob Builder"
+                    },
+                    "commit": {
+                      "oid": "3333333333333333333333333333333333333333"
+                    },
+                    "originalCommit": {
+                      "oid": "3333333333333333333333333333333333333333"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_kwDOA4",
+              "isResolved": false,
+              "isOutdated": false,
+              "isCollapsed": false,
+              "path": "docs/new.md",
+              "line": null,
+              "originalLine": null,
+              "startLine": null,
+              "originalStartLine": null,
+              "diffSide": "RIGHT",
+              "startDiffSide": null,
+              "subjectType": "FILE",
+              "comments": {
+                "nodes": [
+                  {
+                    "databaseId": 106,
+                    "url": "https://github.test/acme/widgets/pull/12#discussion_r106",
+                    "body": "Needs a title.",
+                    "createdAt": "2026-12-01T11:45:00Z",
+                    "updatedAt": "2026-12-01T11:45:00Z",
+                    "author": {
+                      "login": "carol",
+                      "avatarUrl": "https://avatars.github.test/u/3?v=4",
+                      "url": "https://github.test/carol",
+                      "name": "Carol Coder"
+                    },
+                    "commit": {
+                      "oid": "3333333333333333333333333333333333333333"
+                    },
+                    "originalCommit": {
+                      "oid": "3333333333333333333333333333333333333333"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_kwDOA5",
+              "isResolved": false,
+              "isOutdated": true,
+              "isCollapsed": false,
+              "path": "src/a.rs",
+              "line": null,
+              "originalLine": 5,
+              "startLine": null,
+              "originalStartLine": null,
+              "diffSide": "RIGHT",
+              "startDiffSide": null,
+              "subjectType": "LINE",
+              "comments": {
+                "nodes": [
+                  {
+                    "databaseId": 105,
+                    "url": "https://github.test/acme/widgets/pull/12#discussion_r105",
+                    "body": "Old remark.",
+                    "createdAt": "2026-11-30T10:00:00Z",
+                    "updatedAt": "2026-11-30T10:00:00Z",
+                    "author": {
+                      "login": "bob",
+                      "avatarUrl": "https://avatars.github.test/u/2?v=4",
+                      "url": "https://github.test/bob",
+                      "name": "Bob Builder"
+                    },
+                    "commit": {
+                      "oid": "3333333333333333333333333333333333333333"
+                    },
+                    "originalCommit": {
+                      "oid": "4444444444444444444444444444444444444444"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

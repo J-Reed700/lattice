@@ -14,6 +14,7 @@ mod args;
 mod chat;
 mod discussions;
 mod files;
+mod forge;
 mod pass;
 mod presets;
 mod reviews;
@@ -21,6 +22,7 @@ mod reviews;
 pub use chat::*;
 pub use discussions::*;
 pub use files::*;
+pub use forge::*;
 pub use pass::*;
 pub use presets::*;
 pub use reviews::*;
@@ -97,7 +99,18 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             git_review_compose_ai_pass,
             git_review_export_markdown,
             git_review_start_ai_pass,
-            git_review_cancel_ai_pass
+            git_review_cancel_ai_pass,
+            git_review_forge_hosts,
+            git_review_save_forge_host,
+            git_review_remove_forge_host,
+            git_review_test_forge_host,
+            git_review_forge_projects,
+            git_review_list_change_requests,
+            git_review_open_change_request,
+            git_review_change_request,
+            git_review_timeline,
+            git_review_sync_forge,
+            git_review_load_remote_image
         ])
         .build()
 }

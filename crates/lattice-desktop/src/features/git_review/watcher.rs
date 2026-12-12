@@ -520,6 +520,7 @@ impl GitReviewService {
         record: &ReviewRecord,
         head: HeadKind,
     ) -> Option<Armed> {
+        record.root.as_deref()?;
         let session = match self.session_for(record).await {
             Ok(session) => session,
             Err(error) => {
@@ -530,7 +531,9 @@ impl GitReviewService {
         let (relevance, watchers, receivers) = {
             let session = Arc::clone(&session);
             blocking(move || {
-                let relevance = Relevance::for_review(session.repository(), head);
+                // A change request reviewed without a clone has no folder, so
+                // nothing on disk to watch; its host's changes come by sync.
+                let relevance = Relevance::for_review(session.git()?, head);
                 let mut watchers = Vec::new();
                 let mut receivers = Vec::new();
                 for path in relevance.watch_paths() {
@@ -628,6 +631,7 @@ impl GitReviewService {
                 files_changed: staleness.files_changed,
                 refs_changed,
                 discussions_changed: false,
+                forge_changed: false,
             });
         }
         Ok(Looked::Seen)
@@ -636,9 +640,10 @@ impl GitReviewService {
     /// A digest of the repository's refs; `None` when they can't be read now.
     async fn refs_digest(&self, record: &ReviewRecord) -> Option<String> {
         let session = self.session_for(record).await.ok()?;
+        session.root()?;
         blocking(move || {
             session
-                .repository()
+                .git()?
                 .fingerprint(&FingerprintOptions {
                     index: false,
                     worktree: None,
@@ -706,7 +711,7 @@ pub(super) async fn burst_matters(
     candidates.dedup();
     let asked = candidates.len();
     let session = Arc::clone(session);
-    match blocking(move || session.repository().ignored(&candidates)).await {
+    match blocking(move || session.git()?.ignored(&candidates)).await {
         Ok(ignored) => ignored.len() != asked || ignored.contains(&false),
         Err(error) => {
             tracing::debug!(%error, "A review's ignore rules can't be read, so a burst counts");

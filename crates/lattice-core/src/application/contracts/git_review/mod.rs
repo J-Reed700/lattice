@@ -20,6 +20,7 @@ mod events;
 mod files;
 mod filter;
 mod focus;
+mod forge;
 mod handoff;
 mod pass;
 mod repository;
@@ -38,6 +39,12 @@ pub use events::{ReviewChangedDto, REVIEW_CHANGED_EVENT};
 pub use files::{ChangeKindDto, FileChangeDto, FileChangeListDto, HiddenCountDto, ViewedDto};
 pub use filter::{FilterDto, PresetDto, RepositorySettingsDto};
 pub use focus::GitReviewFocusDto;
+pub use forge::{
+    ChangeRequestDto, ChangeRequestQueryDto, ChangeRequestRefDto, ChangeRequestStateDto,
+    ChangeRequestSummaryDto, ChecksDto, ChecksStateDto, ForgeCapabilitiesDto, ForgeHostDto,
+    ForgeKindDto, ForgeProjectDto, ForgeUserDto, OriginDto, ReviewSourceDto, ReviewerDto,
+    ReviewerVerdictDto, SyncOutcomeDto, TimelineDto, TimelineItemDto,
+};
 pub use handoff::{HandoffDto, HandoffScopeDto};
 pub use pass::{AiPassDto, AiPassModeDto};
 pub use repository::{

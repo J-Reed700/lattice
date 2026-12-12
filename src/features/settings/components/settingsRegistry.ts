@@ -10,12 +10,15 @@ import type { ComponentType } from 'react';
 import {
   Boxes,
   FolderOpen,
+  GitCompareArrows,
   GraduationCap,
   Palette,
   Search,
   SlidersHorizontal,
   type LucideIcon,
 } from 'lucide-react';
+
+import { ForgeHostsTab } from '@/features/git-review/components/forge/ForgeHostsTab';
 
 import { AIModelsTab } from './AIModelsTab';
 import { ChatTab, ModelsTab, PromptsTab, ToolsTab, TuningTab } from './AITab';
@@ -46,6 +49,7 @@ export type SettingsTab =
   | 'display'
   | 'read-aloud'
   | 'privacy'
+  | 'code-hosts'
   | 'logs';
 
 export type SettingsDomainId =
@@ -54,6 +58,7 @@ export type SettingsDomainId =
   | 'search-indexing'
   | 'storage-sync'
   | 'learning-studio'
+  | 'review'
   | 'system-diagnostics';
 
 export interface SettingsSubTab {
@@ -208,6 +213,20 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
         label: 'Source trust',
         description: 'Site trust overrides, claim bars, policy parameters, and eval export.',
         component: SourceTrustSettings,
+      },
+    ],
+  },
+  {
+    id: 'review',
+    label: 'Review',
+    description: 'The code hosts Review reads pull requests and merge requests from, and their tokens.',
+    icon: GitCompareArrows,
+    tabs: [
+      {
+        id: 'code-hosts',
+        label: 'Code hosts',
+        description: 'Hosts, tokens kept in the keychain, and whether Lattice may write back.',
+        component: ForgeHostsTab,
       },
     ],
   },

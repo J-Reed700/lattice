@@ -1,0 +1,38 @@
+{
+  "total_count": 3,
+  "check_runs": [
+    {
+      "id": 1,
+      "name": "check-1",
+      "head_sha": "3333333333333333333333333333333333333333",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.test/acme/widgets/runs/1",
+      "app": {
+        "slug": "github-actions"
+      }
+    },
+    {
+      "id": 2,
+      "name": "check-2",
+      "head_sha": "3333333333333333333333333333333333333333",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.test/acme/widgets/runs/2",
+      "app": {
+        "slug": "github-actions"
+      }
+    },
+    {
+      "id": 3,
+      "name": "check-3",
+      "head_sha": "3333333333333333333333333333333333333333",
+      "status": "completed",
+      "conclusion": "failure",
+      "html_url": "https://github.test/acme/widgets/runs/3",
+      "app": {
+        "slug": "github-actions"
+      }
+    }
+  ]
+}

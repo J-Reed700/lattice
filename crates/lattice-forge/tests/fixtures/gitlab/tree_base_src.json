@@ -1,0 +1,23 @@
+[
+  {
+    "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "name": "a.rs",
+    "type": "blob",
+    "path": "src/a.rs",
+    "mode": "100644"
+  },
+  {
+    "id": "ffffffffffffffffffffffffffffffffffffffff",
+    "name": "other.rs",
+    "type": "blob",
+    "path": "src/other.rs",
+    "mode": "100644"
+  },
+  {
+    "id": "8888888888888888888888888888888888888888",
+    "name": "util",
+    "type": "tree",
+    "path": "src/util",
+    "mode": "040000"
+  }
+]

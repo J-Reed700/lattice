@@ -400,7 +400,7 @@ fn author(comment: &CommentDto) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_core::application::contracts::git_review::{AnchorDto, CommentKindDto};
+    use lattice_core::application::contracts::git_review::{AnchorDto, CommentKindDto, OriginDto};
 
     fn comment(id: &str, kind: CommentKindDto, body: &str) -> CommentDto {
         CommentDto {
@@ -414,6 +414,8 @@ mod tests {
             sent_at: None,
             created_at: 1,
             edited_at: None,
+            forge_author: None,
+            forge_url: None,
         }
     }
 
@@ -439,6 +441,8 @@ mod tests {
             comments,
             created_at: 1,
             updated_at: 1,
+            origin: OriginDto::Local,
+            forge_url: None,
         }
     }
 

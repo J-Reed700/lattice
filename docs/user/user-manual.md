@@ -492,6 +492,7 @@ shortcuts list too:
 | ⌘J | Show or hide the chat |
 | ⌘⇧L | Move the chat to the other side |
 | ⌘↵ | Ask the chat about the lines you picked |
+| `o` | The Overview of a linked pull or merge request, and back to the columns |
 
 ### Discussions
 
@@ -596,6 +597,67 @@ for more.
   the review's name and what it compares, to the clipboard or to a file: all the
   comments, or only those not sent yet. Paste it into Claude Code or any other
   agent. Exporting doesn't mark anything sent.
+
+### Reviewing pull requests and merge requests
+
+A review can be linked to a GitHub pull request or a GitLab merge request.
+The page then also shows its description, its conversation and every code
+thread on the host. Nothing reaches a host until you add it and give it a
+token, and then only for reviews you link to one of its requests.
+
+- **Connect a host.** In the comparison picker, the **Change request** tab has
+  **Code hosts…** (and **Settings** lists the same hosts). github.com and
+  gitlab.com are there ready to connect; **Add host…** takes the address of a
+  GitHub Enterprise or a self-managed GitLab, and, under **More about this
+  host**, any other names your git remotes use for it (as in your SSH config).
+  Paste a token once: Lattice asks the host who it belongs to and shows the
+  answer, and **Test** asks again. The token is kept in your keychain, never in
+  Lattice's database, a prompt or a log, and it isn't shown again. **Remove**
+  deletes it. For GitHub, make a fine-grained token that can read and write
+  pull requests and read contents and metadata. For GitLab, make one with the
+  `api` scope. A token that can only read (`read_api`) works, and Lattice then
+  offers no comments or reviews on that host. Ticking **Read only** on a host
+  does the same whatever its token could do.
+- **Open one.** The picker's **Change request** tab appears for a repository
+  whose remotes are on a host you've connected, and while none is connected, so
+  the way in is easy to find. Paste a link, or type a number (`12`, `#12`,
+  `!12`) for the repository's project, or pick one from **Requested from you**,
+  **Yours** or **All open**. Pasting a link anywhere on the Review page opens it
+  too. Opening a request you've reviewed before returns to its review. If it
+  can't be opened, Lattice says whether the host isn't connected, has no token,
+  didn't let the token in, or has no such request, and where to mend the first
+  three.
+- **Where the code comes from.** If the repository on disk has both commits of
+  the request, Lattice reads them there, as for any comparison. Otherwise it
+  reads the changed files through the host, and the toolbar says "Reading from"
+  the host; with no clone at all you can still review from a link. A request
+  with more files than the host lists carries the toolbar's warning that not
+  every changed file is shown; clone the repository and refresh, and it is read
+  from disk without that limit. Either way Lattice writes nothing to your
+  repository and fetches nothing into it.
+- **The Overview.** A column at the start of the row, with the request's state,
+  author and branches, how big it is, whether its checks pass, who has reviewed
+  it, its labels, its description and its conversation (comments, review
+  verdicts, commits pushed, merges and closes), oldest first. **o** goes to it
+  and back, the toolbar's **Overview** button shows or hides it, and the arrows
+  fold it to a thin strip. A description is shown as plain Markdown: raw HTML is
+  turned into text, links are checked, and pictures stay hidden until you press
+  **Load images**, when Lattice fetches them for you, so this page never
+  contacts the host itself.
+- **Threads from the host.** They sit in the columns at their lines beside your
+  own discussions, with their authors, when they wrote, a link to each comment
+  on the host, resolved and outdated states, and suggested changes. They are
+  read-only, and what you see is what the host said at the last sync.
+- **Syncing.** Lattice syncs when the page opens, every minute while it is
+  visible and in front (less often after several syncs that found nothing),
+  when you come back to it, and when you press **Sync now** or **Refresh**. The
+  toolbar says "Synced 20 s ago", or "Rate limited · retrying at 14:02" when
+  the host asks it to slow down. When the request has new commits, the toolbar
+  says "New commits · Refresh" and **Refresh** lights up: the round you're
+  reading doesn't change until you press it.
+- **What the chat sees.** The chat reads the request's description, its
+  reviewers and checks and its conversation, and can list the host's threads,
+  but it has no way to post, resolve or approve anything.
 
 ---
 

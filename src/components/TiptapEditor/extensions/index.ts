@@ -37,7 +37,16 @@ export interface ExtensionConfig {
    * plain images (documents, notes).
    */
   chatImages?: ChatImageHost;
+  /**
+   * Whether a `file://` address is a link, read when a link is parsed or set.
+   * Only a viewer that draws such links as file chips (a folder's chat) says
+   * yes; everywhere else the text is no link, whatever wrote it.
+   */
+  fileLinks?: () => boolean;
 }
+
+/** The scheme of a local file, as a browser reads it: whitespace inside an address is dropped before it is looked at. */
+const isFileUrl = (url: string): boolean => /^file:/i.test(url.replace(/\s/g, ''));
 
 export function createExtensions(config: ExtensionConfig = {}): AnyExtension[] {
   return [
@@ -61,8 +70,10 @@ export function createExtensions(config: ExtensionConfig = {}): AnyExtension[] {
       // Tiptap's own check reads `.-:` in its pattern as a character range, so
       // a relative address that starts with a letter (`src/main.rs#L12`) is
       // dropped and the link becomes plain text. An address that names a file
-      // is kept, so an answer's link to a file in the folder still works.
-      isAllowedUri: (url, ctx) => ctx.defaultValidate(url) || fileRefFromHref(url) !== null,
+      // is kept, so an answer's link to a file in the folder still works. A
+      // `file://` one is kept only where file chips are drawn (`fileLinks`).
+      isAllowedUri: (url, ctx) =>
+        ctx.defaultValidate(url) || (fileRefFromHref(url) !== null && (!isFileUrl(url) || (config.fileLinks?.() ?? false))),
       HTMLAttributes: {
         target: '_blank',
         rel: 'noopener noreferrer',

@@ -103,6 +103,7 @@ impl Watching {
             files_changed,
             refs_changed,
             discussions_changed: false,
+            forge_changed: false,
         }
     }
 }
@@ -598,13 +599,15 @@ fn a_git_directory_inside_the_worktree_is_watched_with_it_and_one_outside_is_not
 /// worktree matter: with a `.git` folder inside it, as a real one has.
 async fn bursting(w: &Watching) -> (Arc<ReviewSession>, Relevance) {
     let session = w.h.service.session(&w.h.root).await.unwrap();
-    std::fs::create_dir_all(session.root().join(".git")).unwrap();
-    let relevance = Relevance::for_review(session.repository(), HeadKind::Worktree);
+    let root = session.root().unwrap();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    let relevance = Relevance::for_review(session.git().unwrap(), HeadKind::Worktree);
     (session, relevance)
 }
 
 fn burst(session: &ReviewSession, names: &[&str]) -> Change {
-    Change::Paths(names.iter().map(|name| session.root().join(name)).collect())
+    let root = session.root().unwrap();
+    Change::Paths(names.iter().map(|name| root.join(name)).collect())
 }
 
 #[tokio::test]
@@ -653,8 +656,8 @@ async fn paths_outside_the_worktree_and_quiet_git_entries_are_dropped_before_any
     let (session, relevance) = bursting(&w).await;
     let change = Change::Paths(vec![
         PathBuf::from("/somewhere/else/a.rs"),
-        session.root().join(".git/objects/ab/cdef"),
-        session.root().join(".git/logs/HEAD"),
+        session.root().unwrap().join(".git/objects/ab/cdef"),
+        session.root().unwrap().join(".git/logs/HEAD"),
     ]);
 
     assert!(!burst_matters(change, &relevance, &session).await);

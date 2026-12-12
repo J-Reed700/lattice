@@ -20,8 +20,8 @@ use tokio::sync::{oneshot, Semaphore};
 use tracing::{debug, info, warn};
 use url::{Host, Url};
 
-use super::web::is_blocked_ip;
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::http::public_only::is_blocked_ip;
 use std::net::IpAddr;
 
 /// Every webview in one WebView2 data folder must be given the same arguments.

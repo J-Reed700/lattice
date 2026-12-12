@@ -7,6 +7,7 @@ import type * as Wire from '@/lib/bindings';
 
 import { CommentBody, KindChip } from './CommentBody';
 import { CommentComposer } from './CommentComposer';
+import { ForgeComment } from './forge/ForgeComment';
 import { useDeleteComment, useEditComment } from '../api/discussions';
 import { authorLabel, canChangeComment, suggestionEdit } from '../model/discussions';
 import { whenAgo } from '../model/format';
@@ -24,6 +25,9 @@ export function CommentItem({ reviewId, comment }: CommentItemProps) {
   const edit = useEditComment();
   const remove = useDeleteComment();
   const changeable = canChangeComment(comment);
+
+  // What someone wrote on the code host is read-only, and drawn with its author (design §12.11).
+  if (comment.author === 'forge') return <ForgeComment comment={comment} />;
 
   return (
     <div data-comment={comment.id} className="flex flex-col gap-1">

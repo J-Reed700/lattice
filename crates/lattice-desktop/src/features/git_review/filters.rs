@@ -10,7 +10,7 @@
 use super::errors::snapshot_not_found;
 use super::globs::GlobSet;
 use super::repository::{self, DiscussionCount, Preset, RepositorySettings, SnapshotListing};
-use super::service::{blocking, fresh_id, root_key, GitReviewService};
+use super::service::{blocking, folder_key, fresh_id, GitReviewService};
 use lattice_core::application::contracts::git_review::{
     FileChangeDto, FileChangeListDto, FilterDto, HiddenCountDto, PresetDto, RepositorySettingsDto,
 };
@@ -98,7 +98,7 @@ impl GitReviewService {
     /// What Review keeps for the repository at `root`.
     pub async fn repository_settings(&self, root: &str) -> Result<RepositorySettingsDto> {
         let session = self.session(root).await?;
-        let settings = self.settings(&root_key(session.root())).await?;
+        let settings = self.settings(&folder_key(&session)?).await?;
         Ok(settings_dto(&settings))
     }
 
@@ -111,7 +111,7 @@ impl GitReviewService {
     ) -> Result<RepositorySettingsDto> {
         let session = self.session(&dto.root).await?;
         let settings = RepositorySettings {
-            root: root_key(session.root()),
+            root: folder_key(&session)?,
             default_base: dto
                 .default_base
                 .filter(|base| !base.trim().is_empty())
@@ -131,15 +131,11 @@ impl GitReviewService {
         if let Some(base) = settings.default_base.clone() {
             let session = std::sync::Arc::clone(&session);
             blocking(move || {
-                session
-                    .repository()
-                    .resolve(&base)
-                    .map(|_| ())
-                    .map_err(|_| {
-                        AppError::InvalidInput(format!(
-                            "\"{base}\" isn't a branch or revision in this repository."
-                        ))
-                    })
+                session.git()?.resolve(&base).map(|_| ()).map_err(|_| {
+                    AppError::InvalidInput(format!(
+                        "\"{base}\" isn't a branch or revision in this repository."
+                    ))
+                })
             })
             .await?;
         }
