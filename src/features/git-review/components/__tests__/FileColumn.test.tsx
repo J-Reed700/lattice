@@ -523,7 +523,7 @@ describe('FileColumn comparing with another round', () => {
     refetch: state.refetch,
   });
 
-  it('offers each earlier round, and none for a review with one round or with a head that is no commit', async () => {
+  it('offers each earlier round, and none for the latest', async () => {
     const { user } = column({ latestRound: 3 });
     await user.click(screen.getByRole('button', { name: 'Actions for src/a.rs' }));
     expect(await screen.findByRole('menuitem', { name: 'Compare with round 1' })).toBeInTheDocument();
@@ -622,6 +622,14 @@ describe('FileColumn comparing with another round', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Round 1 is gone.');
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(state.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('says in the backend\'s words when an earlier version of a file on disk was not kept', async () => {
+    const wasNotKept = "Round 1's version of src/a.rs wasn't kept, so it can't be compared with the latest round.";
+    state.interdiff = { data: undefined, isPending: false, isError: true, error: new Error(wasNotKept), refetch: state.refetch };
+    const { user } = column({ latestRound: 2 });
+    await choose(user, 'Compare with round 1');
+    expect(screen.getByRole('alert')).toHaveTextContent(wasNotKept);
   });
 
   it('starts in the comparison a column mounted again was in', () => {

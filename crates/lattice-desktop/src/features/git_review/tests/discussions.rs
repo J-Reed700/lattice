@@ -1000,8 +1000,9 @@ async fn a_renamed_files_column_holds_the_discussions_kept_under_its_old_name() 
     assert_eq!(file(&list, "b.rs").open_discussions, 1);
 }
 
-#[tokio::test]
-async fn a_version_on_disk_that_changed_since_the_round_cannot_be_commented_on() {
+/// A review of the files on disk whose `a.rs` is `1 2 3`, edited to `1 2 3 4`
+/// after the round was made.
+async fn an_edited_working_folder_file() -> (Harness, ReviewId, SnapshotId) {
     let h = Harness::new().await;
     let c1 = h.repo.add_commit(None, &[("a.rs", "1\n2\n")]);
     h.repo.set_branch("main", &c1);
@@ -1017,11 +1018,17 @@ async fn a_version_on_disk_that_changed_since_the_round_cannot_be_commented_on()
         .unwrap();
     let (review_id, round) = ids(&review);
     h.repo.set_worktree(&[("a.rs", "1\n2\n3\n4\n")]);
+    (h, review_id, round)
+}
 
-    let refused = h
-        .service
+async fn comment_on_line_three(
+    h: &Harness,
+    review: &ReviewId,
+    round: &SnapshotId,
+) -> Result<DiscussionDto, AppError> {
+    h.service
         .add_discussion(
-            &review_id,
+            review,
             AnchorDto {
                 snapshot_id: round.as_str().to_owned(),
                 side: SideDto::Head,
@@ -1034,6 +1041,32 @@ async fn a_version_on_disk_that_changed_since_the_round_cannot_be_commented_on()
             None,
             Writer::User,
         )
+        .await
+}
+
+#[tokio::test]
+async fn a_version_on_disk_that_changed_since_the_round_is_commented_on_as_the_round_kept_it() {
+    let (h, review_id, round) = an_edited_working_folder_file().await;
+
+    let started = comment_on_line_three(&h, &review_id, &round).await.unwrap();
+
+    assert_eq!(
+        started.quoted,
+        ["3"],
+        "the round is pinned: the lines the person sees are the round's"
+    );
+}
+
+#[tokio::test]
+async fn a_version_on_disk_that_changed_since_the_round_cannot_be_commented_on_when_it_was_not_kept(
+) {
+    let (h, review_id, round) = an_edited_working_folder_file().await;
+    sqlx::query("DELETE FROM git_review_kept_blobs")
+        .execute(&h.pool)
+        .await
+        .unwrap();
+
+    let refused = comment_on_line_three(&h, &review_id, &round)
         .await
         .unwrap_err();
 

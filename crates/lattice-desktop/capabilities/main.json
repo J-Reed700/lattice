@@ -386,6 +386,8 @@
     "git-review:allow-git-review-mark-sent",
     "git-review:allow-git-review-compose-ai-pass",
     "git-review:allow-git-review-export-markdown",
+    "git-review:allow-git-review-start-ai-pass",
+    "git-review:allow-git-review-cancel-ai-pass",
     "learning:allow-list-learning-programs",
     "learning:allow-get-learning-program",
     "learning:allow-get-learning-lesson-evidence",

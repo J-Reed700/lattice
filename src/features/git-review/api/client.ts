@@ -4,6 +4,7 @@ import type { ApiResult } from '@/types';
 
 import { gitReviewChatApi } from './chatClient';
 import { gitReviewDiscussionsApi } from './discussionsClient';
+import { gitReviewPassApi } from './passClient';
 
 /**
  * The `git_review` commands (design §9.2). Review reads a repository and
@@ -123,4 +124,5 @@ export const gitReviewApi = {
 
   ...gitReviewDiscussionsApi,
   ...gitReviewChatApi,
+  ...gitReviewPassApi,
 };

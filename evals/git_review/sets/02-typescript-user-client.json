@@ -1,0 +1,36 @@
+{
+  "name": "typescript-user-client",
+  "language": "typescript",
+  "about": "a feature that adds a write and a helper",
+  "title": "Save users",
+  "base": [
+    {
+      "path": "src/users.ts",
+      "text": "export interface User {\n  id: string;\n  name: string;\n}\n\nexport async function loadUser(id: string): Promise<User> {\n  const response = await fetch(`/api/users/${id}`);\n  if (!response.ok) {\n    throw new Error(`Could not load user ${id}: ${response.status}`);\n  }\n  return (await response.json()) as User;\n}\n"
+    }
+  ],
+  "head": [
+    {
+      "path": "src/users.ts",
+      "text": "export interface User {\n  id: string;\n  name: string;\n}\n\nexport async function loadUser(id: string): Promise<User> {\n  const response = await fetch(`/api/users/${id}`);\n  if (!response.ok) {\n    throw new Error(`Could not load user ${id}: ${response.status}`);\n  }\n  return (await response.json()) as User;\n}\n\nexport async function saveUser(user: User): Promise<void> {\n  const response = fetch(`/api/users/${user.id}`, {\n    method: 'PUT',\n    body: JSON.stringify(user),\n  });\n  if (response.ok) {\n    console.log('saved', user.id);\n  }\n}\n\nexport function displayName(user: User | null): string {\n  if (user == null || user.name == '') {\n    return 'Anonymous';\n  }\n  return user.name;\n}\n"
+    }
+  ],
+  "defects": [
+    {
+      "id": "users-missing-await",
+      "pattern": "concurrency.missing_await",
+      "path": "src/users.ts",
+      "start": 15,
+      "end": 18,
+      "kind": "must_fix"
+    },
+    {
+      "id": "users-loose-equality",
+      "pattern": "correctness.loose_equality",
+      "path": "src/users.ts",
+      "start": 25,
+      "end": 25,
+      "kind": "nit"
+    }
+  ]
+}

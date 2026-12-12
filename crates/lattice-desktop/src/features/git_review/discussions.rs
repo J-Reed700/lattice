@@ -337,6 +337,10 @@ impl GitReviewService {
             .ok_or_else(|| unreadable("round", "its fingerprint"))?
             .sources();
         let session = self.session_for(review).await?;
+        // The round's own version, even if the file has been edited since.
+        let session = self
+            .session_reading(&session, &review.id, &sources, &file)
+            .await?;
         let (place, round) = (place.clone(), snapshot.id.clone());
         blocking(move || {
             let diff = session.file_diff(

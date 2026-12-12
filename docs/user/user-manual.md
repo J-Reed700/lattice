@@ -528,11 +528,19 @@ repository: Lattice never writes a comment into your files.
   this round**, with the path the file had: click it to read the whole thing,
   resolve it, reply, or delete its comments. **n** and **p** walk through the
   discussions, across columns.
-- **Changes since an earlier round.** When a review compares commits and has
-  more than one round, a column's **⋯** menu offers **Compare with round N**:
-  the column then shows how the file changed since that round, labelled, with
-  **Back to this round** to return. Discussions are not drawn there: **c**
-  asks you to go back first, and **n** and **p** pass over that column.
+- **Changes since an earlier round.** When a review has more than one round, a
+  column's **⋯** menu offers **Compare with round N**: the column then shows how
+  the file changed since that round, labelled, with **Back to this round** to
+  return. Discussions are not drawn there: **c** asks you to go back first, and
+  **n** and **p** pass over that column. This works when a round was made of
+  the files on disk, as an agent's loop makes them, even though the next edit
+  overwrote them: Lattice keeps the text of the staged files and of the files on
+  disk that each round read, in its own database and not in your repository, so a
+  comment on a file you or an agent edited afterwards still finds its lines.
+  Each review keeps up to 32 MiB, dropping the oldest versions nothing needs
+  first, and keeps no file over 1 MiB, nor a binary or generated one. If a version
+  was not kept, the column says so, and which limit it hit, instead of showing
+  another version.
 
 ### Chat about a review
 
@@ -566,6 +574,20 @@ for more.
   they're written, marked "Draft · from chat", and a line above the chat's box
   says how many wait, with **Accept all**. Nothing the chat writes becomes one of
   your comments until you accept it.
+
+  A change that is too large for one chat turn (more than eight files, or more
+  than about 800 changed lines) is not read in the chat. Lattice says so and
+  reads it in the background instead: one model call for each file or small
+  group of files, taking turns with whatever else the model is doing, and a
+  second call that checks each draft against the lines it points at before it is
+  written. It reads at most 200 files and makes at most 400 model calls, and
+  leaves out binary files, generated files and submodules; when it ends, it says
+  how many files it read, how many drafts it wrote, how many the check dropped,
+  and what it left out. It shows in the activity list while it runs, and a line
+  above the chat's box says how many files it has read, with **Cancel**, which
+  stops it (the drafts it has written stay). It carries on after a restart from
+  the files it had finished. It uses the model your chat uses, so with a cloud
+  model the changes it reads go to that provider as in any chat.
 - **Send to chat.** In the **⋯** menu. It puts the comments you haven't sent yet
   in the chat's box, grouped by file with the lines each is about, so you can
   read and change the text before you send it. The comments count as sent when

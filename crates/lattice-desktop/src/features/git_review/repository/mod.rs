@@ -1,6 +1,7 @@
 //! What Review keeps in `lattice.db`: reviews and their rounds (snapshots) with
 //! the files each showed, discussions and their comments, "viewed" marks,
-//! saved filters and per-repository settings.
+//! saved filters, per-repository settings, and the text of versions of files
+//! that git does not keep.
 //!
 //! The only code in the feature that runs SQL. Every operation that changes
 //! more than one row is one unit of work (`begin_write()`), and the helpers
@@ -11,6 +12,8 @@
 //! serde records (`records`), because the domain has no serde.
 
 pub mod discussions;
+mod kept_blobs;
+mod passes;
 mod presets;
 mod records;
 mod reviews;
@@ -24,6 +27,8 @@ pub use discussions::{
 };
 #[cfg(test)]
 pub use discussions::{insert_test_discussion, TestDiscussion};
+pub use kept_blobs::kept_texts;
+pub use passes::queue_pass;
 pub use presets::{delete_preset, list_presets, reorder_presets, save_preset, Preset};
 pub use reviews::{
     append_snapshot, create_review, delete_review, list_reviews, rename_review,

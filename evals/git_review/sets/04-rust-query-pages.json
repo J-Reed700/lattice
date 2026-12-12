@@ -1,0 +1,36 @@
+{
+  "name": "rust-query-pages",
+  "language": "rust",
+  "about": "a feature that parses a query string and slices a list",
+  "title": "Paginate lists",
+  "base": [
+    {
+      "path": "src/page.rs",
+      "text": "pub struct Page {\n    pub number: usize,\n    pub size: usize,\n}\n\npub fn clamp_size(size: usize) -> usize {\n    size.clamp(1, 100)\n}\n"
+    }
+  ],
+  "head": [
+    {
+      "path": "src/page.rs",
+      "text": "pub struct Page {\n    pub number: usize,\n    pub size: usize,\n}\n\npub fn clamp_size(size: usize) -> usize {\n    size.clamp(1, 100)\n}\n\n/// Reads `page=3&size=20` from a query string.\npub fn parse_page(query: &str) -> Page {\n    let mut number = 1;\n    let mut size = 20;\n    for pair in query.split('&') {\n        let (key, value) = pair.split_once('=').unwrap();\n        match key {\n            \"page\" => number = value.parse().unwrap(),\n            \"size\" => size = clamp_size(value.parse().unwrap()),\n            _ => {}\n        }\n    }\n    Page { number, size }\n}\n\n/// The items on a page.\npub fn page_of<T>(items: &[T], page: &Page) -> &[T] {\n    let start = page.number * page.size;\n    &items[start..start + page.size]\n}\n"
+    }
+  ],
+  "defects": [
+    {
+      "id": "page-unwrap-on-input",
+      "pattern": "errors.unwrap_on_fallible",
+      "path": "src/page.rs",
+      "start": 15,
+      "end": 18,
+      "kind": "must_fix"
+    },
+    {
+      "id": "page-slice-out-of-range",
+      "pattern": "correctness.boundary_and_empty_input",
+      "path": "src/page.rs",
+      "start": 27,
+      "end": 28,
+      "kind": "must_fix"
+    }
+  ]
+}

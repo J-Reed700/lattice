@@ -14,16 +14,20 @@ mod args;
 mod chat;
 mod discussions;
 mod files;
+mod pass;
 mod presets;
 mod reviews;
 
 pub use chat::*;
 pub use discussions::*;
 pub use files::*;
+pub use pass::*;
 pub use presets::*;
 pub use reviews::*;
 
 use crate::interfaces::di::Container;
+use lattice_core::application::ports::llm_port::ModelRequirements;
+use std::sync::Arc;
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Manager, Runtime};
 
@@ -32,9 +36,26 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .setup(|app, _api| {
             // The service is built before the app exists; from here on what
             // changes in a review reaches every window.
-            app.state::<Container>()
+            let container = app.state::<Container>().inner().clone();
+            container
                 .git_review()
                 .set_events(super::events::app_events(app.clone()));
+            // A review pass reads with the model its chat runs on. Registration
+            // settles a pass the last process left running, then resumes it.
+            let models = container.clone();
+            let load_llm: super::pass::PassModelLoader =
+                Arc::new(move |conversation_id: String| {
+                    let models = models.clone();
+                    Box::pin(async move {
+                        models
+                            .chat_llm_for(&conversation_id, None, ModelRequirements::default())
+                            .await
+                    })
+                });
+            let pass = container
+                .git_review()
+                .enable_pass(Arc::clone(container.jobs()), load_llm);
+            tauri::async_runtime::block_on(container.jobs().register_all(vec![pass]));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -74,7 +95,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             git_review_compose_handoff,
             git_review_mark_sent,
             git_review_compose_ai_pass,
-            git_review_export_markdown
+            git_review_export_markdown,
+            git_review_start_ai_pass,
+            git_review_cancel_ai_pass
         ])
         .build()
 }

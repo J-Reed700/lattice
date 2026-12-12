@@ -62,7 +62,7 @@ export interface FileColumnProps {
   onChoices?: (choices: ColumnChoices) => void;
   /** The discussions on this file, in reading order. */
   discussions?: readonly Wire.DiscussionDto[];
-  /** The latest round's number, when the file can be compared with an earlier round of the review (a commit head with more than one round). */
+  /** The latest round's number, when the file can be compared with an earlier round of the review (more than one round, whatever the heads). */
   latestRound?: number;
   onSelect: (selection: LineSelection | null) => void;
   onToggleViewed: () => void;

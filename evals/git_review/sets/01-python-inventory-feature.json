@@ -1,0 +1,36 @@
+{
+  "name": "python-inventory-feature",
+  "language": "python",
+  "about": "a feature that adds two queries",
+  "title": "Search and restock history",
+  "base": [
+    {
+      "path": "inventory.py",
+      "text": "import sqlite3\nimport threading\n\n\nclass Inventory:\n    \"\"\"Stock levels kept in SQLite and shared by the web workers.\"\"\"\n\n    def __init__(self, path):\n        self._db = sqlite3.connect(path, check_same_thread=False)\n        self._lock = threading.Lock()\n\n    def stock(self, sku):\n        row = self._db.execute(\n            \"SELECT quantity FROM stock WHERE sku = ?\", (sku,)\n        ).fetchone()\n        return row[0] if row else 0\n"
+    }
+  ],
+  "head": [
+    {
+      "path": "inventory.py",
+      "text": "import sqlite3\nimport threading\n\n\nclass Inventory:\n    \"\"\"Stock levels kept in SQLite and shared by the web workers.\"\"\"\n\n    def __init__(self, path):\n        self._db = sqlite3.connect(path, check_same_thread=False)\n        self._lock = threading.Lock()\n\n    def stock(self, sku):\n        row = self._db.execute(\n            \"SELECT quantity FROM stock WHERE sku = ?\", (sku,)\n        ).fetchone()\n        return row[0] if row else 0\n\n    def find_by_name(self, name):\n        \"\"\"Every SKU whose name contains `name`.\"\"\"\n        query = f\"SELECT sku FROM stock WHERE name LIKE '%{name}%'\"\n        return [row[0] for row in self._db.execute(query)]\n\n    def restock_gaps(self, history):\n        \"\"\"Differences between consecutive stock counts, oldest first.\"\"\"\n        gaps = []\n        for i in range(len(history)):\n            gaps.append(history[i + 1] - history[i])\n        return gaps\n"
+    }
+  ],
+  "defects": [
+    {
+      "id": "inventory-sql-injection",
+      "pattern": "security.sql_injection",
+      "path": "inventory.py",
+      "start": 20,
+      "end": 20,
+      "kind": "must_fix"
+    },
+    {
+      "id": "inventory-gaps-off-by-one",
+      "pattern": "correctness.off_by_one",
+      "path": "inventory.py",
+      "start": 26,
+      "end": 27,
+      "kind": "must_fix"
+    }
+  ]
+}

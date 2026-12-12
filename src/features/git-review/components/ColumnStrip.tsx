@@ -69,8 +69,9 @@ const PREFETCH_AHEAD = 2;
 export function ColumnStrip({ review, files, onAskChat, ref }: ColumnStripProps) {
   const reviewId = review.id;
   const snapshotId = review.snapshot.id;
-  // A file can be compared with an earlier round of a review whose head is a commit, once there is one.
-  const latestRound = review.snapshot.headKind === 'commit' && review.latestSequence > 1 ? review.latestSequence : undefined;
+  // A file can be compared with an earlier round once there is one, whatever the heads are: a round made from the
+  // files on disk kept the versions it read, and the backend says so in words when it did not keep one.
+  const latestRound = review.latestSequence > 1 ? review.latestSequence : undefined;
   const prefetch = usePrefetchFileDiff();
   const setViewed = useSetViewed();
   const acceptDrafts = useAcceptDrafts();

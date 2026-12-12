@@ -240,27 +240,63 @@ async fn a_file_the_latest_round_does_not_list_is_refused() {
     );
 }
 
-#[tokio::test]
-async fn a_round_made_from_the_files_on_disk_is_refused_in_words() {
+fn on_disk() -> ComparisonSpec {
+    ComparisonSpec::Uncommitted { untracked: true }
+}
+
+/// A review of the files on disk with two rounds: `a.rs` as `1 2`, then
+/// `1 2 3`, with `keep.rs` unchanged from the base's.
+async fn two_rounds_on_disk() -> (Harness, ReviewId) {
     let h = Harness::new().await;
-    let c1 = h.repo.add_commit(None, &[("a.rs", "1\n")]);
+    let c1 = h
+        .repo
+        .add_commit(None, &[("a.rs", "1\n"), ("keep.rs", "k\n")]);
     h.repo.set_branch("main", &c1);
-    h.repo.set_worktree(&[("a.rs", "1\n2\n")]);
-    let review = h
-        .service
-        .create(
-            &h.root,
-            ComparisonSpec::Uncommitted { untracked: true },
-            None,
-        )
-        .await
-        .unwrap();
+    h.repo
+        .set_worktree(&[("a.rs", "1\n2\n"), ("keep.rs", "k\n")]);
+    let review = h.service.create(&h.root, on_disk(), None).await.unwrap();
     let (id, _) = ids(&review);
-    h.repo.set_worktree(&[("a.rs", "1\n2\n3\n")]);
+    h.repo
+        .set_worktree(&[("a.rs", "1\n2\n3\n"), ("keep.rs", "k\n")]);
     assert_eq!(
         h.service.refresh(&id).await.unwrap().review.latest_sequence,
         2
     );
+    (h, id)
+}
+
+#[tokio::test]
+async fn a_file_is_compared_between_two_rounds_made_from_the_files_on_disk() {
+    let (h, id) = two_rounds_on_disk().await;
+
+    let diff = between(&h, &id, "a.rs", 1).await;
+
+    assert_eq!(
+        texts(&diff),
+        (Some("1\n2\n"), Some("1\n2\n3\n")),
+        "round 1's version, which the files on disk no longer hold"
+    );
+    assert_eq!((diff.diff.added, diff.diff.removed), (1, 0));
+}
+
+#[tokio::test]
+async fn the_latest_rounds_version_stays_the_rounds_when_the_file_changes_again() {
+    let (h, id) = two_rounds_on_disk().await;
+    h.repo
+        .set_worktree(&[("a.rs", "1\n2\n3\nlater\n"), ("keep.rs", "k\n")]);
+
+    let diff = between(&h, &id, "a.rs", 1).await;
+
+    assert_eq!(texts(&diff), (Some("1\n2\n"), Some("1\n2\n3\n")));
+}
+
+#[tokio::test]
+async fn a_version_that_was_not_kept_says_so_instead_of_showing_another() {
+    let (h, id) = two_rounds_on_disk().await;
+    sqlx::query("DELETE FROM git_review_kept_blobs")
+        .execute(&h.pool)
+        .await
+        .unwrap();
 
     let refused = h
         .service
@@ -272,14 +308,48 @@ async fn a_round_made_from_the_files_on_disk_is_refused_in_words() {
         matches!(
             &refused,
             AppError::InvalidState(text)
-                if text == "This round's files on disk weren't kept, so it can't be compared with the latest round."
+                if text.starts_with("Round 1's version of a.rs wasn't kept, so it can't be compared with the latest round.")
         ),
         "{refused:?}"
     );
 }
 
 #[tokio::test]
-async fn a_commit_round_cannot_be_compared_with_a_latest_round_of_files_on_disk() {
+async fn a_version_past_the_usual_size_is_compared_when_the_person_asks_to_load_it_anyway() {
+    let h = Harness::new().await;
+    // One line, past the 2 MiB a read is limited to and the 1 MiB a review keeps.
+    let big = format!("{}\n", "x".repeat(2_500_000));
+    let bigger = format!("{big}more\n");
+    let c1 = h.repo.add_commit(None, &[("a.rs", "1\n")]);
+    let c2 = h.repo.add_commit(Some(&c1), &[("a.rs", bigger.as_str())]);
+    h.repo.set_branch("main", &c1);
+    h.repo.set_branch("feat", &c2);
+    h.repo.set_worktree(&[("a.rs", big.as_str())]);
+    let review = h.service.create(&h.root, on_disk(), None).await.unwrap();
+    let (id, _) = ids(&review);
+    h.service.set_comparison(&id, feat()).await.unwrap();
+
+    let usual = h
+        .service
+        .interdiff(&id, &path("a.rs"), 1, DiffOptions::default(), false)
+        .await;
+    let loaded = h
+        .service
+        .interdiff(&id, &path("a.rs"), 1, DiffOptions::default(), true)
+        .await
+        .unwrap();
+
+    assert!(matches!(usual, Err(AppError::InvalidState(_))), "{usual:?}");
+    assert_eq!(
+        loaded.base.as_ref().map(|side| side.size),
+        Some(2_500_001),
+        "round 1's version, read from the file, which still holds it"
+    );
+    assert_eq!((loaded.diff.added, loaded.diff.removed), (1, 0));
+}
+
+#[tokio::test]
+async fn a_round_of_commits_is_compared_with_a_latest_round_of_files_on_disk() {
     let h = Harness::new().await;
     let c1 = h.repo.add_commit(None, &[("a.rs", "1\n")]);
     let c2 = h.repo.add_commit(Some(&c1), &[("a.rs", "1\n2\n")]);
@@ -288,21 +358,93 @@ async fn a_commit_round_cannot_be_compared_with_a_latest_round_of_files_on_disk(
     let review = h.service.create(&h.root, feat(), None).await.unwrap();
     let (id, _) = ids(&review);
     h.repo.set_worktree(&[("a.rs", "1\n2\n3\n")]);
-    let next = h
-        .service
-        .set_comparison(&id, ComparisonSpec::Uncommitted { untracked: true })
-        .await
-        .unwrap();
+    let next = h.service.set_comparison(&id, on_disk()).await.unwrap();
     assert_eq!(next.review.latest_sequence, 2);
+
+    let diff = between(&h, &id, "a.rs", 1).await;
+
+    assert_eq!(texts(&diff), (Some("1\n2\n"), Some("1\n2\n3\n")));
+}
+
+#[tokio::test]
+async fn a_round_of_files_on_disk_is_compared_with_a_latest_round_of_commits() {
+    let h = Harness::new().await;
+    let c1 = h.repo.add_commit(None, &[("a.rs", "1\n")]);
+    let c2 = h.repo.add_commit(Some(&c1), &[("a.rs", "1\n2\n3\n")]);
+    h.repo.set_branch("main", &c1);
+    h.repo.set_branch("feat", &c2);
+    h.repo.set_worktree(&[("a.rs", "1\n2\n")]);
+    let review = h.service.create(&h.root, on_disk(), None).await.unwrap();
+    let (id, _) = ids(&review);
+    let next = h.service.set_comparison(&id, feat()).await.unwrap();
+    assert_eq!(next.review.latest_sequence, 2);
+
+    let diff = between(&h, &id, "a.rs", 1).await;
+
+    assert_eq!(texts(&diff), (Some("1\n2\n"), Some("1\n2\n3\n")));
+}
+
+#[tokio::test]
+async fn a_file_the_earlier_round_did_not_list_was_as_its_base_had_it() {
+    let (h, id) = two_rounds_on_disk().await;
+    h.repo
+        .set_worktree(&[("a.rs", "1\n2\n3\n"), ("keep.rs", "k2\n")]);
+    assert_eq!(
+        h.service.refresh(&id).await.unwrap().review.latest_sequence,
+        3
+    );
+
+    let diff = between(&h, &id, "keep.rs", 1).await;
+
+    assert_eq!(
+        texts(&diff),
+        (Some("k\n"), Some("k2\n")),
+        "round 1 left keep.rs alone, so it held the base's"
+    );
+}
+
+#[tokio::test]
+async fn a_file_the_earlier_round_renamed_away_was_not_there_under_that_name() {
+    let h = Harness::new().await;
+    let c1 = h.repo.add_commit(None, &[("old.rs", "same\n")]);
+    h.repo.set_branch("main", &c1);
+    h.repo.set_worktree(&[("new.rs", "same\n")]);
+    let review = h.service.create(&h.root, on_disk(), None).await.unwrap();
+    let (id, _) = ids(&review);
+    h.repo
+        .set_worktree(&[("old.rs", "other\n"), ("new.rs", "same\n")]);
+    h.service.refresh(&id).await.unwrap();
+
+    let diff = between(&h, &id, "old.rs", 1).await;
+
+    assert_eq!(texts(&diff), (None, Some("other\n")));
+}
+
+#[tokio::test]
+async fn a_file_a_round_with_a_staged_base_did_not_list_cannot_be_read_as_it_was() {
+    let h = Harness::new().await;
+    let c1 = h
+        .repo
+        .add_commit(None, &[("a.rs", "1\n"), ("keep.rs", "k\n")]);
+    h.repo.set_branch("main", &c1);
+    h.repo.set_index(&[("a.rs", "1\n"), ("keep.rs", "k\n")]);
+    h.repo
+        .set_worktree(&[("a.rs", "1\n2\n"), ("keep.rs", "k\n")]);
+    let unstaged = ComparisonSpec::Unstaged { untracked: true };
+    let review = h.service.create(&h.root, unstaged, None).await.unwrap();
+    let (id, _) = ids(&review);
+    h.repo
+        .set_worktree(&[("a.rs", "1\n2\n3\n"), ("keep.rs", "k2\n")]);
+    h.service.refresh(&id).await.unwrap();
 
     let refused = h
         .service
-        .interdiff(&id, &path("a.rs"), 1, DiffOptions::default(), false)
+        .interdiff(&id, &path("keep.rs"), 1, DiffOptions::default(), false)
         .await
         .unwrap_err();
 
     assert!(
-        matches!(&refused, AppError::InvalidState(text) if text.contains("shows the files on disk")),
+        matches!(&refused, AppError::InvalidState(text) if text.contains("wasn't kept")),
         "{refused:?}"
     );
 }
