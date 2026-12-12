@@ -11,7 +11,9 @@ import { KindChip } from './CommentBody';
 import { CommentComposer } from './CommentComposer';
 import { CommentItem } from './CommentItem';
 import { DraftComment } from './DraftComment';
+import { ForgeThreadReply, ForgeThreadResolve } from './forge/ForgeThreadActions';
 import { useAddComment, useSetDiscussionState } from '../api/discussions';
+import { useQueueNewComment } from '../hooks/useQueueNewComment';
 import {
   anchorLabel,
   commentCount,
@@ -54,8 +56,10 @@ export function DiscussionWidget({ discussion, reviewId, folded, focused, onTogg
   const [replying, setReplying] = useState(() => readDraft(key) !== '');
   const setState = useSetDiscussionState();
   const reply = useAddComment();
-  // A thread imported from the code host belongs to it: it is read here, and answered and resolved there.
+  // A thread imported from the code host belongs to it: it is read there, answered there and resolved there.
   const imported = discussion.origin === 'forge';
+  // In a linked review a reply of yours joins the review you are building, to post when you submit it.
+  const queue = useQueueNewComment(reviewId);
   const outdated = isOutdated(discussion);
   const gone = isFileGone(discussion);
   const resolved = isResolved(discussion);
@@ -106,7 +110,9 @@ export function DiscussionWidget({ discussion, reviewId, folded, focused, onTogg
         ) : (
           <span className="flex-1" />
         )}
-        {!imported && (
+        {imported ? (
+          <ForgeThreadResolve discussion={discussion} reviewId={reviewId} />
+        ) : (
           <Button
             type="button"
             size="sm"
@@ -144,7 +150,9 @@ export function DiscussionWidget({ discussion, reviewId, folded, focused, onTogg
               ),
             )}
           </div>
-          {imported ? null : replying ? (
+          {imported ? (
+            <ForgeThreadReply discussion={discussion} reviewId={reviewId} />
+          ) : replying ? (
             <CommentComposer
               mode="reply"
               label="Reply"
@@ -156,7 +164,8 @@ export function DiscussionWidget({ discussion, reviewId, folded, focused, onTogg
                 reply.mutate(
                   { reviewId, discussionId: discussion.id, kind, body, suggestion },
                   {
-                    onSuccess: () => {
+                    onSuccess: (updated) => {
+                      void queue?.(updated);
                       clearDraft(key);
                       setReplying(false);
                     },

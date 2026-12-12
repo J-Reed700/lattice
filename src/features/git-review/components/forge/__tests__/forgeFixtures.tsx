@@ -44,6 +44,9 @@ export const READ_ONLY_CAPABILITIES = capabilitiesFixture({
   readOnly: true,
 });
 
+/** A host that can be written to, but has no "request changes". */
+export const NO_REQUEST_CHANGES = capabilitiesFixture({ requestChanges: false });
+
 export const hostFixture = (over: Partial<Wire.ForgeHostDto> = {}): Wire.ForgeHostDto => ({
   host: 'git.example.com',
   kind: 'gitlab',
@@ -117,6 +120,8 @@ export const forgeCommentFixture = (over: Partial<Wire.CommentDto> = {}): Wire.C
     body: 'Should this clamp?',
     forgeAuthor: userFixture(),
     forgeUrl: 'https://git.example.com/team/app/-/merge_requests/12#note_1',
+    publishState: 'published',
+    publishError: null,
     ...over,
   });
 
@@ -132,7 +137,7 @@ export const forgeThreadFixture = (over: Partial<Wire.DiscussionDto> = {}): Wire
 
 /** A comment of the reader's own in a linked review. */
 export const ownCommentFixture = (over: Partial<Wire.CommentDto> = {}): Wire.CommentDto =>
-  commentFixture({ forgeAuthor: null, forgeUrl: null, ...over });
+  commentFixture({ forgeAuthor: null, forgeUrl: null, publishState: 'local', publishError: null, ...over });
 
 export const syncFixture = (over: Partial<LinkedReview['sync']> = {}): LinkedReview['sync'] => ({
   status: { state: 'idle' },

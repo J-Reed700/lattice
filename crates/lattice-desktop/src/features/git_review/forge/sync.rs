@@ -76,6 +76,9 @@ impl GitReviewService {
             validators: &validators,
             synced_at: now,
         };
+        let me = repository::find_host(&self.database, &cr.host)
+            .await?
+            .and_then(|host| host.username);
         let writes = match &found {
             Some(found) => {
                 repository::apply_sync(
@@ -91,6 +94,7 @@ impl GitReviewService {
                             &found.imported,
                             found.truncated,
                             id,
+                            me.as_deref(),
                             &mut ids,
                         ))
                     },

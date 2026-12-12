@@ -14,6 +14,7 @@
 pub mod discussions;
 mod forge_hosts;
 mod forge_links;
+mod forge_publish;
 mod forge_records;
 mod forge_sync;
 mod kept_blobs;
@@ -37,7 +38,8 @@ pub use forge_links::{
     append_linked_snapshot, attach_root, comment_authors, create_linked_review, latest_source,
     link, review_of, save_state, touch_synced, LinkRecord, LinkState, SnapshotSource,
 };
-pub use forge_records::StoredValidators;
+pub use forge_publish::{clear_pending_review, save_pending_review};
+pub use forge_records::{PendingReview, StoredValidators};
 pub use forge_sync::{apply_sync, ThreadUpdate, ThreadWrites};
 pub use kept_blobs::kept_texts;
 pub use presets::{delete_preset, list_presets, reorder_presets, save_preset, Preset};

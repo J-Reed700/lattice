@@ -7,6 +7,7 @@
 //! implements the registry: the composition root hands in a factory.
 
 use super::avatars::Avatars;
+use super::publish::Publishing;
 use super::refusals::no_host;
 use crate::features::git_review::repository::{self, HostRecord};
 use lattice_core::application::ports::credentials_port::CredentialsPort;
@@ -24,6 +25,8 @@ pub struct ForgeHub {
     credentials: Arc<dyn CredentialsPort>,
     registry: Mutex<Option<Arc<dyn ForgeRegistryPort>>>,
     avatars: Avatars,
+    /// The reviews being published to a host right now.
+    publishing: Publishing,
 }
 
 impl ForgeHub {
@@ -36,6 +39,7 @@ impl ForgeHub {
             credentials,
             registry: Mutex::new(None),
             avatars: Avatars::default(),
+            publishing: Publishing::default(),
         }
     }
 
@@ -47,6 +51,10 @@ impl ForgeHub {
 
     pub fn avatars(&self) -> &Avatars {
         &self.avatars
+    }
+
+    pub fn publishing(&self) -> &Publishing {
+        &self.publishing
     }
 
     /// Whether `settings` can be used as configured, and why not.

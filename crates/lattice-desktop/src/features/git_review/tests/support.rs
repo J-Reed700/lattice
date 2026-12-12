@@ -159,6 +159,7 @@ impl FakeRepo {
         self.state.lock().ignored.push(path.to_owned());
     }
 
+    /// Makes the ignore rules unreadable, so every check of them fails.
     /// Gives the repository a remote.
     pub fn add_remote(&self, name: &str, fetch_url: &str) {
         self.state
@@ -167,7 +168,6 @@ impl FakeRepo {
             .push((name.to_owned(), fetch_url.to_owned()));
     }
 
-    /// Makes the ignore rules unreadable, so every check of them fails.
     pub fn fail_ignore_checks(&self, fails: bool) {
         self.state.lock().ignore_fails = fails;
     }

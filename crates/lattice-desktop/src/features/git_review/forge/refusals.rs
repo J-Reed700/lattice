@@ -35,3 +35,8 @@ pub fn no_change_request_in(address: &str) -> AppError {
         "{shown} doesn't name a pull or merge request on a host you've added."
     ))
 }
+
+/// What the person must do after the host's head moved before a write.
+pub fn head_moved() -> AppError {
+    AppError::Conflict("New commits since this round. Refresh, then submit.".to_owned())
+}

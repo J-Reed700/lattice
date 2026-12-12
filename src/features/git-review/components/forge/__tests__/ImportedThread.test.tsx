@@ -13,6 +13,7 @@ import {
   forgeThreadFixture,
   linkedFixture,
   ownCommentFixture,
+  READ_ONLY_CAPABILITIES,
   renderLinked,
   userFixture,
 } from './forgeFixtures';
@@ -44,6 +45,7 @@ function thread(discussion: Wire.DiscussionDto, rendered: Rendered = {}, props: 
 }
 
 beforeEach(() => {
+  setDraft(replyDraftKey('ft1'), '');
   setDraft(replyDraftKey('d1'), '');
 });
 
@@ -114,35 +116,93 @@ describe('a thread imported from the host', () => {
   });
 });
 
-describe('a thread on the host is read here', () => {
-  it('offers neither a reply nor Resolve, whatever the host allows', () => {
-    thread(forgeThreadFixture(), { linked: linkedFixture({ capabilities: capabilitiesFixture() }) });
+describe('answering a thread on the host, by what the host allows', () => {
+  it.each([
+    ['everything', capabilitiesFixture(), { reply: true, resolve: true }],
+    ['no resolving', capabilitiesFixture({ resolveThreads: false }), { reply: true, resolve: false }],
+    ['only reading', READ_ONLY_CAPABILITIES, { reply: false, resolve: false }],
+  ])('offers what a host that allows %s offers', (_name, capabilities, expected) => {
+    thread(forgeThreadFixture(), { linked: linkedFixture({ capabilities }) });
+    expect(screen.queryByRole('button', { name: 'Reply' }) !== null).toBe(expected.reply);
+    expect(screen.queryByRole('button', { name: 'Resolve' }) !== null).toBe(expected.resolve);
+  });
+
+  it('offers neither before the change request has loaded, or outside a linked review', () => {
+    const { unmount } = thread(forgeThreadFixture(), { linked: linkedFixture({ capabilities: null, changeRequest: undefined }) });
+    expect(screen.queryByRole('button', { name: 'Reply' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Resolve' })).not.toBeInTheDocument();
+    unmount();
+    thread(forgeThreadFixture(), { linked: null });
     expect(screen.queryByRole('button', { name: 'Reply' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Resolve' })).not.toBeInTheDocument();
   });
 
-  it('reads the same outside a linked review', () => {
-    thread(forgeThreadFixture(), { linked: null });
-    expect(screen.queryByRole('button', { name: 'Reply' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Resolve' })).not.toBeInTheDocument();
+  it('resolves it on the host, not in Lattice alone, and reopens it there', async () => {
+    const gitReviewSetForgeResolved = vi.fn().mockResolvedValue(ok(forgeThreadFixture({ state: 'resolved' })));
+    const gitReviewSetDiscussionState = vi.fn();
+    const { user, unmount } = thread(forgeThreadFixture(), { api: { gitReviewSetForgeResolved, gitReviewSetDiscussionState } });
+    await user.click(screen.getByRole('button', { name: 'Resolve' }));
+    expect(gitReviewSetForgeResolved).toHaveBeenCalledWith('ft1', true);
+    unmount();
+    thread(forgeThreadFixture({ state: 'resolved' }), { api: { gitReviewSetForgeResolved, gitReviewSetDiscussionState } });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Reopen' }));
+    expect(gitReviewSetForgeResolved).toHaveBeenLastCalledWith('ft1', false);
+    expect(gitReviewSetDiscussionState).not.toHaveBeenCalled();
+  });
+
+  it('replies add to the review being built, and join the host’s thread when it is submitted', async () => {
+    const mine = ownCommentFixture({ id: 'mine', publishState: 'local', createdAt: 1_800_000_000_000, body: 'Yes, clamp it' });
+    const gitReviewAddComment = vi.fn().mockResolvedValue(ok(forgeThreadFixture({ comments: [forgeCommentFixture(), mine] })));
+    const gitReviewSetPublishMode = vi.fn().mockResolvedValue(ok(null));
+    const { user } = thread(forgeThreadFixture(), { api: { gitReviewAddComment, gitReviewSetPublishMode } });
+    await user.click(screen.getByRole('button', { name: 'Reply' }));
+    await user.type(screen.getByRole('textbox', { name: 'Reply' }), 'Yes, clamp it');
+    await user.click(screen.getByRole('button', { name: 'Reply' }));
+    expect(gitReviewAddComment).toHaveBeenCalledWith('ft1', 'comment', 'Yes, clamp it', null);
+    await vi.waitFor(() => expect(gitReviewSetPublishMode).toHaveBeenCalledWith(['mine'], 'pending'));
+  });
+
+  it('keeps a reply’s unsent words for the reader to come back to', () => {
+    setDraft(replyDraftKey('ft1'), 'half a reply');
+    thread(forgeThreadFixture());
+    expect(screen.getByRole('textbox', { name: 'Reply' })).toHaveValue('half a reply');
   });
 });
 
 describe('a discussion of the reader’s own in a linked review', () => {
   it('resolves in Lattice, since nobody on the host has seen it', async () => {
     const gitReviewSetDiscussionState = vi.fn().mockResolvedValue(ok(discussionFixture({ state: 'resolved' })));
-    const { user } = thread(discussionFixture({ origin: 'local', forgeUrl: null }), { api: { gitReviewSetDiscussionState } });
+    const gitReviewSetForgeResolved = vi.fn();
+    const { user } = thread(discussionFixture({ origin: 'local', forgeUrl: null }), { api: { gitReviewSetDiscussionState, gitReviewSetForgeResolved } });
     await user.click(screen.getByRole('button', { name: 'Resolve' }));
     expect(gitReviewSetDiscussionState).toHaveBeenCalledWith('d1', 'resolved');
+    expect(gitReviewSetForgeResolved).not.toHaveBeenCalled();
   });
 
-  it('takes a reply as in any review', async () => {
-    const mine = ownCommentFixture({ id: 'mine', createdAt: 1_800_000_000_000 });
+  it('adds a reply to the review being built, as a comment there is meant to be', async () => {
+    const mine = ownCommentFixture({ id: 'mine', publishState: 'local', createdAt: 1_800_000_000_000 });
     const gitReviewAddComment = vi.fn().mockResolvedValue(ok(discussionFixture({ origin: 'local', comments: [ownCommentFixture({ id: 'c1' }), mine] })));
-    const { user } = thread(discussionFixture({ origin: 'local', forgeUrl: null }), { api: { gitReviewAddComment } });
+    const gitReviewSetPublishMode = vi.fn().mockResolvedValue(ok(null));
+    const { user } = thread(discussionFixture({ origin: 'local', forgeUrl: null }), { api: { gitReviewAddComment, gitReviewSetPublishMode } });
     await user.click(screen.getByRole('button', { name: 'Reply' }));
     await user.type(screen.getByRole('textbox', { name: 'Reply' }), 'Agreed');
     await user.click(screen.getByRole('button', { name: 'Reply' }));
-    await vi.waitFor(() => expect(gitReviewAddComment).toHaveBeenCalledWith('d1', 'comment', 'Agreed', null));
+    await vi.waitFor(() => expect(gitReviewSetPublishMode).toHaveBeenCalledWith(['mine'], 'pending'));
+  });
+
+  it('is not gathered into a review when the host cannot be written to, nor outside a linked review', async () => {
+    const mine = ownCommentFixture({ id: 'mine', publishState: 'local', createdAt: 1_800_000_000_000 });
+    const answer = ok(discussionFixture({ comments: [ownCommentFixture({ id: 'c1' }), mine] }));
+    const gitReviewSetPublishMode = vi.fn().mockResolvedValue(ok(null));
+    for (const linked of [linkedFixture({ capabilities: READ_ONLY_CAPABILITIES }), null]) {
+      const gitReviewAddComment = vi.fn().mockResolvedValue(answer);
+      const { user, unmount } = thread(discussionFixture(), { linked, api: { gitReviewAddComment, gitReviewSetPublishMode } });
+      await user.click(screen.getByRole('button', { name: 'Reply' }));
+      await user.type(screen.getByRole('textbox', { name: 'Reply' }), 'Agreed');
+      await user.click(screen.getByRole('button', { name: 'Reply' }));
+      await vi.waitFor(() => expect(gitReviewAddComment).toHaveBeenCalled());
+      unmount();
+    }
+    expect(gitReviewSetPublishMode).not.toHaveBeenCalled();
   });
 });

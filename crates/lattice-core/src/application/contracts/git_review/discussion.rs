@@ -3,9 +3,9 @@
 //!
 //! The wire carries what the columns draw: where a discussion sits, the lines
 //! it quotes, its state and its comments. What belongs to the code host of a
-//! linked change request (who wrote a comment there, where it is) is on a
-//! comment and a discussion too; the host's own ids are not, since the page
-//! never needs them.
+//! linked change request (who wrote a comment there, where it is, how far
+//! one of ours has got) is on a comment and a discussion too; the host's own
+//! ids are not, since the page never needs them.
 //!
 //! A DTO is a shape and nothing more. What a page sends goes through the
 //! domain's constructors (`SnapshotId::parse`, `RepoPath::parse`,
@@ -13,6 +13,7 @@
 //! has passed its invariants.
 
 use super::forge::{ForgeUserDto, OriginDto};
+use super::forge_publish::PublishStateDto;
 use crate::domain::git_review::{
     Anchor, AnchorStatus, Author, Comment, CommentKind, CommentStatus, Discussion, DiscussionState,
     LineSpan, Origin, RepoPath, Side, SnapshotId, Suggestion,
@@ -247,6 +248,10 @@ pub struct CommentDto {
     pub forge_author: Option<ForgeUserDto>,
     /// Where the comment is on the code host, when it is there.
     pub forge_url: Option<String>,
+    /// How far the comment has got toward the code host.
+    pub publish_state: PublishStateDto,
+    /// Why the host refused it, when it did (`publish_state` is `failed`).
+    pub publish_error: Option<String>,
 }
 
 impl From<&Comment> for CommentDto {
@@ -267,6 +272,8 @@ impl From<&Comment> for CommentDto {
             edited_at: comment.edited_at,
             forge_author: comment.forge_author.as_ref().map(ForgeUserDto::from),
             forge_url: comment.forge_url.clone(),
+            publish_state: comment.publish.into(),
+            publish_error: comment.publish_error.clone(),
         }
     }
 }
@@ -425,7 +432,8 @@ mod tests {
         assert_eq!(json["origin"], "local");
         assert!(json["forgeUrl"].is_null());
         let comment = &json["comments"][0];
-        for absent in ["forgeAuthor", "forgeUrl"] {
+        assert_eq!(comment["publishState"], "local");
+        for absent in ["forgeAuthor", "forgeUrl", "publishError"] {
             assert!(comment[absent].is_null(), "{absent}");
         }
         let text = json.to_string();
@@ -461,6 +469,7 @@ mod tests {
         assert_eq!(json["forgeUrl"], "https://git.example/pull/1#r1");
         let comment = &json["comments"][0];
         assert_eq!(comment["author"], "forge");
+        assert_eq!(comment["publishState"], "published");
         assert_eq!(comment["forgeAuthor"]["login"], "bob");
         assert_eq!(comment["forgeUrl"], "https://git.example/pull/1#r77");
         assert!(comment["forgeAuthor"]["avatar"].is_null());

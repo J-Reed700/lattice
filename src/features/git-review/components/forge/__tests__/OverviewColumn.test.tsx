@@ -7,9 +7,11 @@ import type * as Wire from '@/lib/bindings';
 import '@/tests/interactionDom';
 
 import {
+  capabilitiesFixture,
   changeRequestFixture,
   linkedFixture,
   linkedReviewFixture,
+  READ_ONLY_CAPABILITIES,
   renderLinked,
   syncFixture,
   userFixture,
@@ -175,6 +177,18 @@ describe('the conversation', () => {
   it('shows the host’s reason when it could not be read', async () => {
     show({}, { gitReviewTimeline: vi.fn().mockResolvedValue(failed('Rate limited')) });
     expect(await screen.findByRole('alert')).toHaveTextContent("The conversation couldn't be read: Rate limited");
+  });
+});
+
+describe('writing', () => {
+  it.each([
+    ['a host that can be written to', capabilitiesFixture(), true],
+    ['a host that can only be read', READ_ONLY_CAPABILITIES, false],
+  ])('offers a comment on the change request for %s: %s', async (_name, capabilities, offered) => {
+    show({ linked: linkedFixture({ capabilities, changeRequest: changeRequestFixture({ capabilities }) }) });
+    await screen.findByRole('list', { name: 'Conversation' });
+    if (offered) expect(screen.getByRole('form', { name: 'Comment on this merge request' })).toBeInTheDocument();
+    else expect(screen.queryByRole('form', { name: /Comment on this/ })).not.toBeInTheDocument();
   });
 });
 

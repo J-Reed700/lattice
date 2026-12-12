@@ -2,8 +2,8 @@
  * The one place that names a forge (design §5.5 rule 7, §11.1).
  *
  * Every word that differs between code hosts is here, keyed by forge kind:
- * what each calls a change request, the prefix of its reference, what a
- * reviewer's standing is called, what its token needs. Components read a `ForgeLabels` and the
+ * what each calls a change request, the prefix of its reference, its verdict
+ * labels, what its token needs. Components read a `ForgeLabels` and the
  * host's capabilities; none of them asks which forge it is on, and a lint
  * rule (`eslint.config.js`) refuses forge names and forge nouns anywhere else
  * under `src/features/git-review/`. A third forge is one new entry here and a
@@ -16,6 +16,9 @@
 import { GitMerge, GitPullRequest, type LucideIcon } from 'lucide-react';
 
 import type * as Wire from '@/lib/bindings';
+
+/** What a person says when they submit a review. */
+export type SubmitVerdict = Wire.ReviewVerdictDto;
 
 /** How to make the token a host needs, in the words that host uses. */
 export interface TokenGuide {
@@ -42,6 +45,8 @@ export interface ForgeLabels {
   Icon: LucideIcon;
   /** The row that says whether the code passed. */
   checks: string;
+  /** What the person picks when they submit a review. */
+  verdicts: Record<SubmitVerdict, string>;
   /** What a reviewer's standing is called. */
   reviewerVerdicts: Record<Wire.ReviewerVerdictDto, string>;
   token: TokenGuide | null;
@@ -55,6 +60,7 @@ const GITHUB: ForgeLabels = {
   prefix: '#',
   Icon: GitPullRequest,
   checks: 'Checks',
+  verdicts: { comment: 'Comment', approve: 'Approve', requestChanges: 'Request changes' },
   reviewerVerdicts: {
     approved: 'Approved',
     changesRequested: 'Requested changes',
@@ -77,6 +83,7 @@ const GITLAB: ForgeLabels = {
   prefix: '!',
   Icon: GitMerge,
   checks: 'Pipeline',
+  verdicts: { comment: 'Comment', approve: 'Approve', requestChanges: 'Request changes' },
   reviewerVerdicts: {
     approved: 'Approved',
     changesRequested: 'Requested changes',
@@ -99,6 +106,7 @@ const NEUTRAL: ForgeLabels = {
   prefix: '#',
   Icon: GitPullRequest,
   checks: 'Checks',
+  verdicts: { comment: 'Comment', approve: 'Approve', requestChanges: 'Request changes' },
   reviewerVerdicts: {
     approved: 'Approved',
     changesRequested: 'Requested changes',
@@ -139,3 +147,12 @@ export const SELF_HOSTED_KINDS: ReadonlyArray<{ kind: Wire.ForgeKindDto; label: 
 
 /** The kind the "Add host" form starts on. */
 export const DEFAULT_SELF_HOSTED_KIND: Wire.ForgeKindDto = 'github';
+
+/** The verdicts a host lets a person give, in the order the picker lists them; Comment is always there. */
+export function allowedVerdicts(capabilities: Pick<Wire.ForgeCapabilitiesDto, 'approve' | 'requestChanges'>): SubmitVerdict[] {
+  return [
+    'comment',
+    ...(capabilities.approve ? (['approve'] as const) : []),
+    ...(capabilities.requestChanges ? (['requestChanges'] as const) : []),
+  ];
+}

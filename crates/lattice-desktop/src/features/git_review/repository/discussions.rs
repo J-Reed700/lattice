@@ -539,13 +539,13 @@ pub(super) async fn save_discussion_in(
     Ok(())
 }
 
-/// A comment's own fields, and where the code host says it is. Who wrote it,
-/// and who drafted it in which chat, never change.
+/// A comment's own fields, and how far it has got toward the code host. Who
+/// wrote it, and who drafted it in which chat, never change.
 async fn update_comment_in(tx: &mut WriteTx, comment: &Comment) -> Result<()> {
     sqlx::query(
         "UPDATE git_review_comments
          SET kind = ?, body = ?, suggestion = ?, status = ?, sent_at = ?, edited_at = ?,
-             forge_url = ?
+             forge_comment_id = ?, forge_url = ?, publish_state = ?, publish_error = ?
          WHERE id = ?",
     )
     .bind(comment.kind.as_str())
@@ -554,7 +554,10 @@ async fn update_comment_in(tx: &mut WriteTx, comment: &Comment) -> Result<()> {
     .bind(comment.status.as_str())
     .bind(comment.sent_at)
     .bind(comment.edited_at)
+    .bind(comment.forge_comment_id.as_deref())
     .bind(comment.forge_url.as_deref())
+    .bind(comment.publish.as_str())
+    .bind(comment.publish_error.as_deref())
     .bind(comment.id.as_str())
     .execute(&mut **tx)
     .await

@@ -37,7 +37,7 @@
 //! - `forge` — reviews of pull and merge requests: the code hosts and their
 //!   tokens, opening a change request, reading its files through the host
 //!   when the repository lacks them, importing its threads, its overview and
-//!   conversation
+//!   conversation; and publishing, in its own files (`forge::publish`)
 //! - `watcher` — while a window has a review open, noticing that its
 //!   repository moved on
 //! - `events` — the port that tells the page (`git-review://changed`)

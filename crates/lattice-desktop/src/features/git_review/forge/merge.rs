@@ -7,6 +7,12 @@
 //! their own comments the host already has (matched by the id the host gave
 //! them), which are not copied back as someone else's.
 //!
+//! One more case is the host's own doing: GitLab publishes a review's drafts
+//! as notes with ids of their own, so a comment the person published reads
+//! back under another id than the one kept for it. It is found again by who
+//! wrote it (the token's user, `me`) and what it says, and takes the id the
+//! host knows it by; it is not shown twice.
+//!
 //! A thread the host no longer has is deleted here, unless it holds replies
 //! of the person's that never reached the host: those stay, as a discussion
 //! of their own. A list the host cut short deletes nothing: what is missing
@@ -39,24 +45,26 @@ pub struct Imported {
 }
 
 /// What `imported` does to the review's `stored` discussions. `truncated`
-/// says the host's list is only part of its threads. `ids` makes a fresh
-/// record id each time it is called.
+/// says the host's list is only part of its threads; `me` is the login the
+/// host's token belongs to, when known. `ids` makes a fresh record id each
+/// time it is called.
 pub fn merge(
     stored: &[Discussion],
     imported: &[Imported],
     truncated: bool,
     review: &ReviewId,
+    me: Option<&str>,
     ids: &mut dyn FnMut() -> String,
 ) -> ThreadWrites {
     let mut writes = ThreadWrites::default();
     let mut matched: HashSet<&DiscussionId> = HashSet::new();
     for item in imported {
-        match existing_for(stored, &item.thread) {
+        match existing_for(stored, &item.thread, me) {
             Some(before) => {
                 if !matched.insert(&before.id) {
                     continue;
                 }
-                if let Some(update) = updated(before, item, ids) {
+                if let Some(update) = updated(before, item, me, ids) {
                     writes.updates.push(update);
                 }
             }
@@ -84,7 +92,11 @@ pub fn merge(
 /// The stored discussion `thread` is: the one that has its id, or else a
 /// discussion started here, published as a new thread, that has one of the
 /// comments the thread holds (the host did not say which thread it made).
-fn existing_for<'a>(stored: &'a [Discussion], thread: &ForgeThread) -> Option<&'a Discussion> {
+fn existing_for<'a>(
+    stored: &'a [Discussion],
+    thread: &ForgeThread,
+    me: Option<&str>,
+) -> Option<&'a Discussion> {
     stored
         .iter()
         .find(|found| found.forge_thread_id.as_deref() == Some(thread.id.as_str()))
@@ -97,9 +109,22 @@ fn existing_for<'a>(stored: &'a [Discussion], thread: &ForgeThread) -> Option<&'
                             .forge_comment_id
                             .as_deref()
                             .is_some_and(|id| thread.comments.iter().any(|theirs| theirs.id == id))
+                            || thread
+                                .comments
+                                .iter()
+                                .any(|theirs| is_ours(comment, theirs, me))
                     })
             })
         })
+}
+
+/// Whether the host's `theirs` is the person's own published `comment`, read
+/// back under another id: written by the token's user, saying the same.
+fn is_ours(comment: &Comment, theirs: &ForgeComment, me: Option<&str>) -> bool {
+    me.is_some_and(|me| theirs.author.login.eq_ignore_ascii_case(me))
+        && comment.author != Author::Forge
+        && comment.publish == PublishState::Published
+        && comment.body.as_str().trim() == theirs.body.trim()
 }
 
 fn state_of(thread: &ForgeThread) -> DiscussionState {
@@ -149,6 +174,7 @@ fn created(
 fn updated(
     before: &Discussion,
     item: &Imported,
+    me: Option<&str>,
     ids: &mut dyn FnMut() -> String,
 ) -> Option<ThreadUpdate> {
     let thread = &item.thread;
@@ -183,8 +209,25 @@ fn updated(
             // they wrote it, theirs.
             Some(_) => {}
             None => {
-                if let Some(comment) = imported_comment(theirs, &mut *ids) {
-                    after.comments.push(comment);
+                let ours = after.comments.iter_mut().find(|comment| {
+                    is_ours(comment, theirs, me)
+                        && comment
+                            .forge_comment_id
+                            .as_deref()
+                            .is_none_or(|id| !on_the_host.contains(id))
+                });
+                match ours {
+                    Some(comment) => {
+                        comment.forge_comment_id = Some(theirs.id.clone());
+                        if theirs.url.is_some() {
+                            comment.forge_url = theirs.url.clone();
+                        }
+                    }
+                    None => {
+                        if let Some(comment) = imported_comment(theirs, &mut *ids) {
+                            after.comments.push(comment);
+                        }
+                    }
                 }
             }
         }
@@ -415,7 +458,14 @@ mod tests {
     }
 
     fn run(stored: &[Discussion], imported: &[Imported], truncated: bool) -> ThreadWrites {
-        merge(stored, imported, truncated, &review(), &mut counter())
+        merge(
+            stored,
+            imported,
+            truncated,
+            &review(),
+            Some("me"),
+            &mut counter(),
+        )
     }
 
     /// A thread as the first sync stores it.
@@ -622,6 +672,40 @@ mod tests {
             "the lines it was made on are the person's, not the host's guess"
         );
         assert_eq!(update.after.validate(), Ok(()));
+    }
+
+    #[test]
+    fn a_comment_the_host_published_under_another_id_is_found_by_who_wrote_it_and_what_it_says() {
+        // GitLab turns a draft note into a note with an id of its own.
+        let held = thread("T1", vec![theirs("c1", "bob", "Hi", 10)]);
+        let mut stored = stored_thread(&held, 2);
+        stored
+            .comments
+            .push(local_reply("mine", Some("draft-5"), 20));
+        let now = thread(
+            "T1",
+            vec![
+                theirs("c1", "bob", "Hi", 10),
+                theirs("note-77", "me", "Good point", 20),
+            ],
+        );
+        let writes = run(&[stored.clone()], &[imported(now.clone(), 2)], false);
+        let after = &writes.updates[0].after;
+        assert_eq!(after.comments.len(), 2, "not shown twice");
+        let mine = after.comment(&CommentId::parse("mine").unwrap()).unwrap();
+        assert_eq!(mine.forge_comment_id.as_deref(), Some("note-77"));
+        assert_eq!(mine.author, Author::User);
+
+        // Someone else saying the same thing is someone else.
+        let now = thread(
+            "T1",
+            vec![
+                theirs("c1", "bob", "Hi", 10),
+                theirs("note-78", "carol", "Good point", 20),
+            ],
+        );
+        let writes = run(&[stored], &[imported(now, 2)], false);
+        assert_eq!(writes.updates[0].after.comments.len(), 3);
     }
 
     #[test]

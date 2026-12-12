@@ -1,5 +1,5 @@
 //! A code host that lives in memory, and a service wired to it: what the
-//! forge tests (`forge`) run the feature against.
+//! forge tests (`forge`, `forge_publish`) run the feature against.
 //!
 //! The host holds one change request, `github.com` project `o/r` number 128,
 //! whose merge base has two files and whose head changes one of them and adds
@@ -11,11 +11,11 @@ use async_trait::async_trait;
 use lattice_core::application::contracts::git_review::ForgeHostDto;
 use lattice_core::application::ports::credentials_port::CredentialsPort;
 use lattice_core::application::ports::forge::{
-    ChangeRequest, ChangeRequestQuery, ChangeRequestSummary, CrRevisions, Fetched, ForgeComment,
-    ForgeHostSettings, ForgeLocation, ForgePort, ForgeProject, ForgeRegistryFactory,
+    ChangeRequest, ChangeRequestQuery, ChangeRequestSummary, CrRevisions, FailedComment, Fetched,
+    ForgeComment, ForgeHostSettings, ForgeLocation, ForgePort, ForgeProject, ForgeRegistryFactory,
     ForgeRegistryPort, ForgeThread, ForgeThreadId, ForgeUser, Listing, OutgoingComment,
-    OutgoingReview, PostedComment, PublishProgress, RemoteImage, ReviewerStatus, SubmittedReview,
-    TimelineItem, Validators,
+    OutgoingReview, OutgoingTarget, PostedComment, PublishProgress, RemoteImage, ReviewerStatus,
+    SubmittedReview, TimelineItem, Validators, REVIEW_SUMMARY_ID,
 };
 use lattice_core::application::ports::git_repository::{
     ChangeSet, CommitSummary, FileChangeRecord, FileText, LineEnding, ReadLimits,
@@ -146,8 +146,15 @@ struct State {
     timeline: Vec<TimelineItem>,
     calls: Vec<String>,
     reads: usize,
+    posted: Vec<OutgoingComment>,
+    reviews: Vec<OutgoingReview>,
     /// Refuses `get` with this status and message.
     get_fails: Option<(u16, String)>,
+    /// Refuses a comment with this status and message.
+    comments_refused: Option<(u16, String)>,
+    /// A review comment that fails the first time it is sent.
+    fails_once: Option<String>,
+    next_id: u32,
 }
 
 #[derive(Debug)]
@@ -216,9 +223,31 @@ impl FakeForge {
                 timeline: Vec::new(),
                 calls: Vec::new(),
                 reads: 0,
+                posted: Vec::new(),
+                reviews: Vec::new(),
                 get_fails: None,
+                comments_refused: None,
+                fails_once: None,
+                next_id: 0,
             }),
         })
+    }
+
+    /// The files at the merge base and at the head.
+    pub fn set_files(&self, base: &[(&str, &str)], head: &[(&str, &str)]) {
+        let files = |list: &[(&str, &str)]| -> Files {
+            list.iter()
+                .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
+                .collect()
+        };
+        let mut state = self.state.lock();
+        state.base = files(base);
+        state.head = files(head);
+    }
+
+    /// The host takes comments again.
+    pub fn allow_comments(&self) {
+        self.state.lock().comments_refused = None;
     }
 
     /// The request's head becomes `head`, with these files.
@@ -277,6 +306,15 @@ impl FakeForge {
         self.state.lock().get_fails = Some((status, message.to_owned()));
     }
 
+    pub fn refuse_comments(&self, status: u16, message: &str) {
+        self.state.lock().comments_refused = Some((status, message.to_owned()));
+    }
+
+    /// The review comment `local_id` fails the first time a review is sent.
+    pub fn fail_once(&self, local_id: &str) {
+        self.state.lock().fails_once = Some(local_id.to_owned());
+    }
+
     pub fn called(&self, what: &str) -> usize {
         self.state
             .lock()
@@ -290,8 +328,68 @@ impl FakeForge {
         self.state.lock().reads
     }
 
+    pub fn posted(&self) -> Vec<OutgoingComment> {
+        self.state.lock().posted.clone()
+    }
+
+    pub fn reviews(&self) -> Vec<OutgoingReview> {
+        self.state.lock().reviews.clone()
+    }
+
+    pub fn threads_now(&self) -> Vec<ForgeThread> {
+        self.state.lock().threads.clone()
+    }
+
     fn note(state: &mut State, call: &str) {
         state.calls.push(call.to_owned());
+    }
+
+    fn next(state: &mut State, what: &str) -> String {
+        state.next_id += 1;
+        format!("{what}-{}", state.next_id)
+    }
+
+    /// What a comment of the person's looks like on the host once it is there.
+    fn made(state: &mut State, comment: &OutgoingComment) -> ForgeComment {
+        let id = Self::next(state, "posted");
+        ForgeComment {
+            id: id.clone(),
+            author: person("me"),
+            body: comment.body.clone(),
+            suggestion: comment.suggestion.clone(),
+            suggestion_span: None,
+            created_at: 5_000,
+            updated_at: 5_000,
+            url: Some(format!("https://github.com/o/r/pull/128#c{id}")),
+        }
+    }
+
+    /// Puts a comment on the host where it was asked to go; the thread it
+    /// is in.
+    fn place(state: &mut State, comment: &OutgoingComment, made: &ForgeComment) -> ForgeThreadId {
+        match &comment.target {
+            OutgoingTarget::Thread { position, head } => {
+                let id = ForgeThreadId::new(Self::next(state, "T"));
+                state.threads.push(ForgeThread {
+                    id: id.clone(),
+                    url: made.url.clone(),
+                    position: position.clone(),
+                    commit: Some(head.clone()),
+                    resolved: false,
+                    outdated: false,
+                    comments: vec![made.clone()],
+                });
+                state.threads_etag += 1;
+                id
+            }
+            OutgoingTarget::Reply { thread, .. } => {
+                if let Some(held) = state.threads.iter_mut().find(|held| &held.id == thread) {
+                    held.comments.push(made.clone());
+                }
+                state.threads_etag += 1;
+                thread.clone()
+            }
+        }
     }
 }
 
@@ -300,12 +398,6 @@ fn status_error(status: u16, message: &str) -> AppError {
         status,
         message: message.to_owned(),
     }
-}
-
-/// What the host in memory answers to a write: reading a request is all these
-/// tests ask of it, so a call that would change the host is a failure to see.
-fn writes_refused() -> AppError {
-    AppError::InvalidState("The host in memory takes no writes.".to_owned())
 }
 
 #[async_trait]
@@ -456,10 +548,28 @@ impl ForgePort for FakeForge {
     async fn comment_now(
         &self,
         _cr: &ChangeRequestRef,
-        _comment: &OutgoingComment,
+        comment: &OutgoingComment,
     ) -> Result<PostedComment> {
-        Self::note(&mut self.state.lock(), "comment_now");
-        Err(writes_refused())
+        let mut state = self.state.lock();
+        Self::note(&mut state, "comment_now");
+        state.posted.push(comment.clone());
+        if let Some((status, message)) = &state.comments_refused {
+            return Err(status_error(*status, message));
+        }
+        if let OutgoingTarget::Thread { head, .. } = &comment.target {
+            if head != &state.request.revisions.head {
+                return Err(AppError::Conflict(
+                    "New commits since this round. Refresh, then submit.".to_owned(),
+                ));
+            }
+        }
+        let made = Self::made(&mut state, comment);
+        let thread = Self::place(&mut state, comment, &made);
+        Ok(PostedComment {
+            comment: made,
+            resolve_error: None,
+            thread: Some(thread),
+        })
     }
 
     async fn reply_now(
@@ -469,36 +579,112 @@ impl ForgePort for FakeForge {
         _body: &str,
     ) -> Result<PostedComment> {
         Self::note(&mut self.state.lock(), "reply_now");
-        Err(writes_refused())
+        Err(AppError::InvalidState(
+            "Replies go through comment_now in these tests.".to_owned(),
+        ))
     }
 
     async fn post_timeline_comment(
         &self,
         _cr: &ChangeRequestRef,
-        _body: &str,
+        body: &str,
     ) -> Result<TimelineItem> {
-        Self::note(&mut self.state.lock(), "post_timeline_comment");
-        Err(writes_refused())
+        let mut state = self.state.lock();
+        Self::note(&mut state, "post_timeline_comment");
+        let id = Self::next(&mut state, "issue");
+        let item = TimelineItem::Comment {
+            id,
+            author: person("me"),
+            body_md: body.to_owned(),
+            at: 6_000,
+            url: None,
+        };
+        state.timeline.push(item.clone());
+        Ok(item)
     }
 
     async fn submit_review(
         &self,
         _cr: &ChangeRequestRef,
-        _review: &OutgoingReview,
-        _progress: &dyn PublishProgress,
+        review: &OutgoingReview,
+        progress: &dyn PublishProgress,
     ) -> Result<SubmittedReview> {
-        Self::note(&mut self.state.lock(), "submit_review");
-        Err(writes_refused())
+        let mut state = self.state.lock();
+        Self::note(&mut state, "submit_review");
+        state.reviews.push(review.clone());
+        if review.head != state.request.revisions.head {
+            return Err(AppError::Conflict(
+                "New commits since this round. Refresh, then submit.".to_owned(),
+            ));
+        }
+        let mut failed = Vec::new();
+        let mut landed: Vec<(OutgoingComment, ForgeComment)> = Vec::new();
+        let mut published = 0u32;
+        for comment in &review.comments {
+            if let Some(known) = &comment.forge_id {
+                // Already on the host from an earlier try: it is not made again,
+                // and it goes into the review with the rest.
+                published += 1;
+                let mut held = Self::made(&mut state, comment);
+                held.id = known.clone();
+                landed.push((comment.clone(), held));
+                continue;
+            }
+            if state.fails_once.as_deref() == Some(comment.local_id.as_str()) {
+                state.fails_once = None;
+                progress.failed(&comment.local_id, "The line isn't in the diff.");
+                failed.push(FailedComment {
+                    local_id: comment.local_id.clone(),
+                    error: "The line isn't in the diff.".to_owned(),
+                });
+                continue;
+            }
+            let made = Self::made(&mut state, comment);
+            progress.landed(&comment.local_id, &made.id);
+            published += 1;
+            landed.push((comment.clone(), made));
+        }
+        if !failed.is_empty() {
+            // Whatever landed is held with the review that wasn't sent: the
+            // host's threads don't change.
+            return Ok(SubmittedReview {
+                published,
+                failed,
+                resolve_errors: Vec::new(),
+                verdict_applied: false,
+                verdict_error: None,
+                url: None,
+            });
+        }
+        if !review.body.is_empty() {
+            progress.landed(REVIEW_SUMMARY_ID, "summary-1");
+        }
+        for (comment, made) in &landed {
+            Self::place(&mut state, comment, made);
+        }
+        Ok(SubmittedReview {
+            published,
+            failed,
+            resolve_errors: Vec::new(),
+            verdict_applied: true,
+            verdict_error: None,
+            url: Some("https://github.com/o/r/pull/128#review-1".to_owned()),
+        })
     }
 
     async fn set_resolved(
         &self,
         _cr: &ChangeRequestRef,
-        _thread: &ForgeThreadId,
-        _resolved: bool,
+        thread: &ForgeThreadId,
+        resolved: bool,
     ) -> Result<()> {
-        Self::note(&mut self.state.lock(), "set_resolved");
-        Err(writes_refused())
+        let mut state = self.state.lock();
+        Self::note(&mut state, "set_resolved");
+        if let Some(held) = state.threads.iter_mut().find(|held| &held.id == thread) {
+            held.resolved = resolved;
+        }
+        state.threads_etag += 1;
+        Ok(())
     }
 
     async fn fetch_image(&self, url: &str, _limit: u64) -> Result<RemoteImage> {

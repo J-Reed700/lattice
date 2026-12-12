@@ -379,6 +379,14 @@ impl Comment {
                 "A comment already published to the code host can't be {action} here."
             )));
         }
+        // On its way: the host holds a copy (a draft in the review being built,
+        // or a comment posted before a failure), which a change here would not
+        // reach, and which a retry skips for having an id.
+        if self.forge_comment_id.is_some() {
+            return Err(GitReviewError::Refused(format!(
+                "A comment already sent to the code host can't be {action} here."
+            )));
+        }
         Ok(())
     }
 }
@@ -618,6 +626,48 @@ impl Discussion {
                 .unwrap_or("The code host didn't accept this comment.")
                 .to_owned()
         });
+        self.touch(now);
+        Ok(())
+    }
+
+    /// [`Self::set_publish`] to `to` by the way the rules allow: a comment
+    /// that is `Local` gets to `Published` or `Failed` through `Pending`
+    /// (it was on its way before it got there), and a `Failed` one gets to
+    /// `Local` or `Published` through `Pending` too. Already there is no
+    /// move. Every other refusal is `set_publish`'s.
+    pub fn publish_via(
+        &mut self,
+        id: &CommentId,
+        to: PublishState,
+        error: Option<&str>,
+        now: i64,
+    ) -> DomainResult<()> {
+        let from = self.comment_ref(id)?.publish;
+        if from == to {
+            return Ok(());
+        }
+        if !from.can_become(to) && from.can_become(PublishState::Pending) {
+            self.set_publish(id, PublishState::Pending, None, now)?;
+        }
+        self.set_publish(id, to, error, now)
+    }
+
+    /// Takes the code host's thread for a discussion started here whose first
+    /// comment the host has taken: from here on the thread is the host's, as
+    /// one imported from there is, and the host's replies can be read into
+    /// it. Refused for a discussion that is the host's already.
+    pub fn adopt_thread(
+        &mut self,
+        thread_id: String,
+        url: Option<String>,
+        now: i64,
+    ) -> DomainResult<()> {
+        if self.origin == Origin::Forge {
+            return Err(refused("This discussion is on the code host already."));
+        }
+        self.origin = Origin::Forge;
+        self.forge_thread_id = Some(thread_id);
+        self.forge_url = url;
         self.touch(now);
         Ok(())
     }

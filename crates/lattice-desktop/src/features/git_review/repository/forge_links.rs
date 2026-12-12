@@ -10,13 +10,13 @@
 use super::discussions;
 use super::forge_records::{
     change_request_from_json, change_request_to_json, validators_from_json, validators_to_json,
-    StoredValidators,
+    PendingReview, StoredValidators,
 };
 use super::reviews::{
     ensure_next_round_in, insert_files_in, insert_review_in, insert_snapshot_in, touch_review_in,
     ReviewRecord, SnapshotAppend, SnapshotRecord,
 };
-use super::{db_error, text};
+use super::{db_error, optional_text, text};
 use crate::features::git_review::errors::unreadable;
 use lattice_core::application::ports::forge::ChangeRequest;
 use lattice_core::domain::git_review::{ChangeRequestRef, FileChange, ReviewId};
@@ -57,6 +57,8 @@ pub struct LinkRecord {
     /// The request as it was when last read.
     pub last_seen: ChangeRequest,
     pub validators: StoredValidators,
+    /// A submission that did not finish (design §11.7).
+    pub pending: Option<PendingReview>,
 }
 
 /// What a write of the link keeps: the request, what to send back next time
@@ -84,7 +86,7 @@ pub async fn link(
         .await
         .map_err(db_error("read the review's change request"))?;
     let row = sqlx::query(
-        "SELECT last_seen_json, validators_json
+        "SELECT last_seen_json, validators_json, pending_review_json
          FROM git_review_change_requests WHERE review_id = ?",
     )
     .bind(review.as_str())
@@ -100,6 +102,9 @@ pub async fn link(
     Ok(Some(LinkRecord {
         last_seen: change_request_from_json(&text(&row, "last_seen_json")?, cr)?,
         validators: validators_from_json(&text(&row, "validators_json")?)?,
+        pending: optional_text(&row, "pending_review_json")?
+            .map(|json| super::forge_records::pending_review_from_json(&json))
+            .transpose()?,
     }))
 }
 

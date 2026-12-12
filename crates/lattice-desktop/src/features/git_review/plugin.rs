@@ -15,6 +15,7 @@ mod chat;
 mod discussions;
 mod files;
 mod forge;
+mod forge_publish;
 mod pass;
 mod presets;
 mod reviews;
@@ -23,6 +24,7 @@ pub use chat::*;
 pub use discussions::*;
 pub use files::*;
 pub use forge::*;
+pub use forge_publish::*;
 pub use pass::*;
 pub use presets::*;
 pub use reviews::*;
@@ -110,7 +112,12 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             git_review_change_request,
             git_review_timeline,
             git_review_sync_forge,
-            git_review_load_remote_image
+            git_review_load_remote_image,
+            git_review_set_publish_mode,
+            git_review_comment_now,
+            git_review_submit_forge_review,
+            git_review_set_forge_resolved,
+            git_review_post_timeline_comment
         ])
         .build()
 }

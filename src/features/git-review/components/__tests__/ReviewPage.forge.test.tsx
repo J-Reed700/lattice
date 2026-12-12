@@ -6,12 +6,14 @@ import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { isMacOS } from '@/config/shortcuts';
 import { usePaletteCommandsStore } from '@/features/palette/stores/paletteCommandsStore';
 import type * as Wire from '@/lib/bindings';
 import { renderWithApi } from '@/tests/renderWithApi';
 
 import '@/tests/interactionDom';
 
+import { discussionFixture } from '../../__tests__/discussionFixtures';
 import {
   listFixture,
   ok,
@@ -21,9 +23,17 @@ import {
   ROOT,
   settingsFixture,
 } from '../../__tests__/fixtures';
+import { useForgePublishStore } from '../../stores/forgePublishStore';
 import { useForgeViewStore } from '../../stores/forgeViewStore';
 import { useReviewViewStore } from '../../stores/reviewViewStore';
-import { changeRequestFixture, hostFixture, linkedReviewFixture } from '../forge/__tests__/forgeFixtures';
+import {
+  capabilitiesFixture,
+  changeRequestFixture,
+  hostFixture,
+  linkedReviewFixture,
+  ownCommentFixture,
+  READ_ONLY_CAPABILITIES,
+} from '../forge/__tests__/forgeFixtures';
 import { ReviewPage } from '../ReviewPage';
 
 import type { ColumnStripHandle } from '../ColumnStrip';
@@ -60,6 +70,7 @@ vi.mock('../ColumnStrip', async () => {
   };
 });
 
+const mod = isMacOS() ? { metaKey: true } : { ctrlKey: true };
 const initialView = useReviewViewStore.getInitialState();
 type Api = Parameters<typeof renderWithApi>[1];
 
@@ -111,6 +122,7 @@ beforeEach(() => {
   localStorage.clear();
   useReviewViewStore.setState(initialView, true);
   useForgeViewStore.setState(useForgeViewStore.getInitialState(), true);
+  useForgePublishStore.setState({ submitOpen: false });
   usePaletteCommandsStore.setState({ commands: new Map() });
 });
 
@@ -130,6 +142,7 @@ describe('a review linked to a change request', () => {
     expect(within(toolbar).getByText('!12')).toBeInTheDocument();
     expect(within(toolbar).getByText('Reading from GitLab')).toBeInTheDocument();
     expect(within(toolbar).getByRole('button', { name: 'Overview' })).toHaveAttribute('aria-pressed', 'true');
+    expect(await within(toolbar).findByRole('button', { name: 'Submit review' })).toBeInTheDocument();
   });
 
   it('hides the Overview from the toolbar, and shows it there again', async () => {
@@ -180,10 +193,40 @@ describe('a review linked to a change request', () => {
   });
 });
 
-describe('the keys of a review of local changes', () => {
-  it('leaves o to the columns, since there is no Overview to go to', async () => {
+describe('submitting the review', () => {
+  const submit = () => press('Enter', { ...mod, shiftKey: true });
+
+  it('opens the Submit review dialog on ⌘⇧↵, listing what is pending', async () => {
+    const pending = discussionFixture({ id: 'dp', comments: [ownCommentFixture({ id: 'cp', body: 'Fix this', publishState: 'pending' })] });
+    renderPage(linked(), { gitReviewDiscussions: vi.fn().mockResolvedValue(ok([pending])) });
+    await screen.findByRole('heading', { name: 'Add column strip' });
+    await screen.findByRole('button', { name: 'Submit review (1)' });
+    submit();
+    const dialog = await screen.findByRole('dialog', { name: 'Submit review' });
+    expect(within(dialog).getByText('1 comment will be published')).toBeInTheDocument();
+  });
+
+  it('opens it from the toolbar’s button', async () => {
+    const { user } = renderPage(linked());
+    await user.click(await screen.findByRole('button', { name: 'Submit review' }));
+    expect(await screen.findByRole('dialog', { name: 'Submit review' })).toBeInTheDocument();
+  });
+
+  it('does nothing on a host that can only be read: there is no review to submit', async () => {
+    renderPage(linked(), { gitReviewChangeRequest: vi.fn().mockResolvedValue(ok(changeRequestFixture({ capabilities: READ_ONLY_CAPABILITIES }))) });
+    await screen.findByRole('heading', { name: 'Add column strip' });
+    expect(screen.queryByRole('button', { name: /Submit review/ })).not.toBeInTheDocument();
+    submit();
+    await waitFor(() => expect(useForgePublishStore.getState().submitOpen).toBe(false));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('is not a key of a review of local changes', async () => {
     renderPage(reviewFixture({ id: 'r1' }));
     await screen.findByTestId('strip');
+    submit();
+    expect(useForgePublishStore.getState().submitOpen).toBe(false);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     press('o');
     expect(mocks.handle).toHaveBeenCalledWith('overview');
   });
@@ -196,8 +239,24 @@ describe('a review of local changes', () => {
     expect(screen.queryByRole('region', { name: 'Overview' })).not.toBeInTheDocument();
     const toolbar = screen.getByRole('banner', { name: 'Review toolbar' });
     expect(within(toolbar).queryByRole('button', { name: 'Overview' })).not.toBeInTheDocument();
+    expect(within(toolbar).queryByRole('button', { name: /Submit review/ })).not.toBeInTheDocument();
     expect(gitReviewChangeRequest).not.toHaveBeenCalled();
     expect(gitReviewSyncForge).not.toHaveBeenCalled();
     expect(gitReviewForgeHosts).not.toHaveBeenCalled();
+  });
+});
+
+describe('a host that allows less', () => {
+  it.each([
+    ['no request for changes', capabilitiesFixture({ requestChanges: false }), ['Comment', 'Approve']],
+    ['no approval or request for changes', capabilitiesFixture({ approve: false, requestChanges: false }), ['Comment']],
+  ])('offers only the verdicts a host with %s allows', async (_name, capabilities, verdicts) => {
+    const { user } = renderPage(linked(), {
+      gitReviewChangeRequest: vi.fn().mockResolvedValue(ok(changeRequestFixture({ capabilities }))),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Submit review' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Submit review' });
+    const radios = within(dialog).getAllByRole('radio').map((radio) => radio.parentElement?.textContent);
+    expect(radios).toEqual(verdicts);
   });
 });
