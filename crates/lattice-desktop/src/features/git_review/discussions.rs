@@ -326,11 +326,10 @@ impl GitReviewService {
         snapshot: &SnapshotRecord,
         place: &AnchorPlace,
     ) -> Result<Anchor> {
-        let files = repository::snapshot_files(&self.database, &snapshot.id).await?;
-        let file = files
-            .into_iter()
-            .find(|file| file.path_on(place.side) == &place.path)
-            .ok_or_else(|| file_not_in_round(&place.path))?;
+        let file =
+            repository::snapshot_file_on(&self.database, &snapshot.id, &place.path, place.side)
+                .await?
+                .ok_or_else(|| file_not_in_round(&place.path))?;
         let Some(blob) = file.blob_on(place.side).map(|blob| blob.id.clone()) else {
             return Err(no_version(&place.path, place.side));
         };

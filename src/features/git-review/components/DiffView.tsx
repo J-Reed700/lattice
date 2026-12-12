@@ -239,6 +239,8 @@ interface Built {
   signatures: Map<EditorView, string>;
   /** The last place the primary editor was scrolled to, kept because its element may be gone by teardown. */
   scrollTop: () => number;
+  /** Scrolls the primary editor, and counts it as the last place at once: its scroll event comes a frame later. */
+  scrollTo: (px: number) => void;
   destroy: () => void;
 }
 
@@ -305,10 +307,14 @@ function build(input: BuildInput): Built {
 
   const finish = (editors: Built['editors'], primary: EditorView, unified: boolean, stop: () => void): Built => {
     let top = 0;
-    const track = () => {
-      top = primary.scrollDOM.scrollTop;
-    };
-    primary.scrollDOM.addEventListener('scroll', track, { passive: true });
+    const tracking = new AbortController();
+    primary.scrollDOM.addEventListener(
+      'scroll',
+      () => {
+        top = primary.scrollDOM.scrollTop;
+      },
+      { passive: true, signal: tracking.signal },
+    );
     for (const { view } of editors) fillLanguageSlot(view, codeLanguage, input.wanted);
     return {
       editors,
@@ -320,7 +326,12 @@ function build(input: BuildInput): Built {
       host: input.blockHost,
       signatures: new Map(),
       scrollTop: () => top,
+      scrollTo: (px) => {
+        top = px;
+        primary.scrollDOM.scrollTop = px;
+      },
       destroy: () => {
+        tracking.abort();
         stop();
         input.blockHost.destroy();
       },
@@ -557,7 +568,7 @@ export function DiffView({
         const opened = kept.expanded[index] ?? [];
         if (opened.length > 0) view.dispatch({ effects: opened.map((position) => uncollapseUnchanged.of(position)) });
       });
-      built.primary.scrollDOM.scrollTop = kept.scrollTop;
+      built.scrollTo(kept.scrollTop);
     }
     paintSelection(built, path, latest.current.selection);
     applyBlocks(built, latest.current.blocks, diff, mode);
@@ -571,7 +582,9 @@ export function DiffView({
     };
   }, [path, language, mode, shown.base, shown.head, diff, wholeFile]);
 
-  useEffect(() => {
+  // Before the frame is drawn, as the editors' own build is: a block the render adds or moves is placed in the
+  // frame its content is drawn in, not the one after.
+  useLayoutEffect(() => {
     if (builtRef.current) applyBlocks(builtRef.current, blocks, diff, mode);
   }, [blocks, diff, mode]);
 

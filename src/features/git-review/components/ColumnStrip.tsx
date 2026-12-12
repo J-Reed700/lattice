@@ -1,28 +1,30 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 
-import { useQueryClient } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
+import { isMacOS } from '@/config/shortcuts';
 import type * as Wire from '@/lib/bindings';
 import { toast } from '@/stores/toastStore';
 
 import './columns.css';
 import { FileColumn, type ColumnChoices } from './FileColumn';
 import { useAcceptDrafts, useDiscussions, useDismissDrafts } from '../api/discussions';
-import { prefetchFileDiff, useSetViewed } from '../api/queries';
+import { usePrefetchFileDiff, useSetViewed } from '../api/queries';
 import { COMPOSER_BLOCK } from '../hooks/useColumnDiscussions';
 import { useColumnNavigation } from '../hooks/useColumnNavigation';
+import { readsItsOwnKeys } from '../hooks/useReviewKeys';
 import {
   columnWidth,
   defaultColumnPx,
   directoryOf,
   dividersBefore,
+  isComparing,
   layoutColumns,
   nextUnviewedIndex,
   orderColumns,
   WIDTH_STEP_PX,
 } from '../model/columns';
-import { discussionOrder, draftsOf, groupByPath, isOpen, neighbour } from '../model/discussions';
+import { discussionOrder, draftsOf, groupByColumn, isOpen, neighbour } from '../model/discussions';
 import { useDiscussionViewStore } from '../stores/discussionViewStore';
 import { MIN_COLUMN_PX, useReviewViewStore } from '../stores/reviewViewStore';
 
@@ -47,10 +49,6 @@ export interface ColumnStripProps {
 /** How many of the columns after the current one are fetched before they are moved to. */
 const PREFETCH_AHEAD = 2;
 
-/** A key press that belongs to something else: a field being typed in, or a dialog. */
-const ownedElsewhere = (target: EventTarget | null): boolean =>
-  target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') !== null;
-
 /**
  * The column strip (design §12.2): one column per changed file, side by side,
  * scrolling sideways and snapping to a column's start. Only the columns near
@@ -64,7 +62,7 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
   const snapshotId = review.snapshot.id;
   // A file can be compared with an earlier round of a review whose head is a commit, once there is one.
   const latestRound = review.snapshot.headKind === 'commit' && review.latestSequence > 1 ? review.latestSequence : undefined;
-  const queryClient = useQueryClient();
+  const prefetch = usePrefetchFileDiff();
   const setViewed = useSetViewed();
   const acceptDrafts = useAcceptDrafts();
   const dismissDrafts = useDismissDrafts();
@@ -106,7 +104,8 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
 
   const columns = useMemo(() => orderColumns(files, columnOrder), [files, columnOrder]);
   const paths = useMemo(() => columns.map((file) => file.path), [columns]);
-  const byPath = useMemo(() => groupByPath(discussions.data ?? []), [discussions.data]);
+  // By column, not by the path a discussion is anchored under: a renamed file's base lines are anchored under its old name.
+  const byColumn = useMemo(() => groupByColumn(columns, discussions.data ?? []), [columns, discussions.data]);
   // A directory change is a divider in tree order; in any other order it would be on every column.
   const dividers = useMemo(
     () => (columnOrder === 'tree' ? dividersBefore(paths) : paths.map(() => false)),
@@ -187,16 +186,25 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
   useEffect(() => {
     for (const file of columns.slice(currentIndex + 1, currentIndex + 1 + PREFETCH_AHEAD)) {
       if (!folded.has(file.path) && file.status !== 'submodule') {
-        void prefetchFileDiff(queryClient, { reviewId, snapshotId, path: file.path, options });
+        void prefetch({ reviewId, snapshotId, path: file.path, options });
       }
     }
-  }, [columns, currentIndex, folded, options, queryClient, reviewId, snapshotId]);
+  }, [columns, currentIndex, folded, options, prefetch, reviewId, snapshotId]);
 
-  // Find opens in the current column from anywhere on the page, unless something else is being typed in.
+  // What was kept for a round that has been replaced can never be shown again.
+  useEffect(() => {
+    const current = `${snapshotId}|`;
+    for (const key of choices.current.keys()) if (!key.startsWith(current)) choices.current.delete(key);
+    memories.current.clear();
+  }, [snapshotId]);
+
+  // Find opens in the current column from anywhere on the page, unless something else reads keys itself.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.shiftKey) return;
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'f' || ownedElsewhere(event.target)) return;
+      // The command key alone, as the keymap reads it: ⌘⌃F is the system's.
+      const command = isMacOS() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (!command || event.key.toLowerCase() !== 'f' || readsItsOwnKeys(event.target)) return;
       const path = useReviewViewStore.getState().focusedPath;
       const diff = path === null ? undefined : diffs.current.get(path);
       if (!diff) return;
@@ -247,6 +255,10 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
     }
   };
 
+  /** Whether the column shows its file since an earlier round, whose lines no discussion is on. */
+  const comparing = (path: string): boolean =>
+    isComparing(choices.current.get(`${snapshotId}|${path}`)?.since ?? null, latestRound);
+
   /** `c`: a discussion on the lines picked, or on the change the reader is at. */
   const comment = (): boolean => {
     const { selection: picked, focusedPath: current } = useReviewViewStore.getState();
@@ -254,6 +266,12 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
     if (!target || !paths.includes(target.path)) {
       toast.info('Pick the lines to comment on', {
         message: 'Click line numbers to pick lines, or move to a change with j, then press c.',
+      });
+      return true;
+    }
+    if (comparing(target.path)) {
+      toast.info('Go back to this round to comment', {
+        message: 'This column shows the file since an earlier round, and those lines are not the round’s.',
       });
       return true;
     }
@@ -267,12 +285,17 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
 
   /** `n` and `p`: the next or previous discussion, across columns, unfolding what holds it. */
   const walk = (direction: 1 | -1): boolean => {
-    const order = discussionOrder(paths, byPath, hideResolved);
+    // A column that shows another round's changes draws none of its discussions, so there is nothing there to walk to.
+    const order = discussionOrder(
+      paths.filter((path) => !comparing(path)),
+      byColumn,
+      hideResolved,
+    );
     const next = neighbour(order, focusedDiscussion, direction, focusedPath, paths);
     if (!next) return false;
     const file = columns.find((column) => column.path === next.path);
     if (file && folded.has(next.path)) toggleFold(file);
-    const target = byPath.get(next.path)?.find((discussion) => discussion.id === next.id);
+    const target = byColumn.get(next.path)?.find((discussion) => discussion.id === next.id);
     if (target && !isOpen(folds, target)) setFold(next.id, true);
     if (next.outdated) setBand(next.path, true);
     setFocusedDiscussion(next.id);
@@ -370,7 +393,7 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
                   onMemory={(memory) => memories.current.set(path, memory)}
                   choices={choices.current.get(choiceKey)}
                   onChoices={(next) => choices.current.set(choiceKey, next)}
-                  discussions={byPath.get(path)}
+                  discussions={byColumn.get(path)}
                   latestRound={latestRound}
                   onSelect={setSelection}
                   onToggleViewed={() => toggleViewed(file, index)}

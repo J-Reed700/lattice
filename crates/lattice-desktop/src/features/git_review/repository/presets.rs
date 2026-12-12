@@ -67,7 +67,9 @@ fn preset_from_row(row: &SqliteRow) -> Result<Preset> {
 }
 
 /// Creates the preset at the end of the list, or, when `id` exists, changes
-/// its name, filter and root and keeps its place. Returns it as stored.
+/// its name, filter and root and keeps its place. Returns it as stored. A
+/// repository that had it as its last preset and no longer lists it, because
+/// it moved to another repository, forgets it.
 pub async fn save_preset(
     db: &Database,
     id: &PresetId,
@@ -95,6 +97,18 @@ pub async fn save_preset(
             .bind(&filter_json)
             .bind(now)
             .bind(id.as_str())
+            .execute(&mut *tx)
+            .await
+            .map_err(save_error)?;
+            // A repository's last preset is one its list shows. Moved to
+            // another repository's own list, the preset is no longer in the
+            // lists of the rest, which must forget it as a deleted one is.
+            sqlx::query(
+                "UPDATE git_review_repositories SET last_preset_id = NULL
+                 WHERE last_preset_id = ?1 AND ?2 IS NOT NULL AND root != ?2",
+            )
+            .bind(id.as_str())
+            .bind(root)
             .execute(&mut *tx)
             .await
             .map_err(save_error)?;

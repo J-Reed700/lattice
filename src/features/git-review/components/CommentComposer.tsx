@@ -73,10 +73,12 @@ export function CommentComposer({
   }, [confirming]);
 
   const canPost = body.trim() !== '' && !submitting;
+  // A suggestion still as it was offered (the lines themselves) is not something the reader wrote.
+  const offered = (quoted ?? []).join('\n');
   const changed =
     mode === 'edit'
       ? body !== (initial?.body ?? '') || kind !== (initial?.kind ?? 'comment') || suggestion !== (initial?.suggestion ?? null)
-      : body.trim() !== '';
+      : body.trim() !== '' || (suggestion !== null && suggestion !== offered);
 
   const post = () => {
     if (canPost) onSubmit({ kind, body, suggestion });
@@ -88,7 +90,7 @@ export function CommentComposer({
     else onCancel();
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+  const onKeyDown = (event: KeyboardEvent<HTMLFormElement>) => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       event.stopPropagation();
@@ -130,6 +132,8 @@ export function CommentComposer({
     <form
       aria-label={label}
       className="flex flex-col gap-2"
+      // Whichever of the form's controls has the focus, not only the text.
+      onKeyDown={onKeyDown}
       onSubmit={(event) => {
         event.preventDefault();
         post();
@@ -162,7 +166,6 @@ export function CommentComposer({
         placeholder="Write a comment. Markdown works."
         className={FIELD}
         onChange={(event) => setBody(event.target.value)}
-        onKeyDown={onKeyDown}
       />
       {suggestion === null ? (
         <button
@@ -185,7 +188,6 @@ export function CommentComposer({
             spellCheck={false}
             className={cn(FIELD, 'font-mono text-xs')}
             onChange={(event) => setSuggestion(event.target.value)}
-            onKeyDown={onKeyDown}
           />
           <button
             type="button"

@@ -134,6 +134,29 @@ async fn a_file_renamed_since_that_round_is_read_under_the_name_it_had() {
 }
 
 #[tokio::test]
+async fn a_file_that_was_binary_at_the_base_is_compared_by_its_text_between_rounds() {
+    let h = Harness::new().await;
+    let base = h.repo.add_commit(None, &[("d.dat", "bin\0ary\n")]);
+    let first = h.repo.add_commit(Some(&base), &[("d.dat", "one\n")]);
+    h.repo.set_branch("main", &base);
+    h.repo.set_branch("feat", &first);
+    let review = h.service.create(&h.root, feat(), None).await.unwrap();
+    let (id, _) = ids(&review);
+    let second = h.repo.add_commit(Some(&first), &[("d.dat", "one\ntwo\n")]);
+    h.repo.set_branch("feat", &second);
+    h.service.refresh(&id).await.unwrap();
+
+    let diff = between(&h, &id, "d.dat", 1).await;
+
+    assert_eq!(
+        texts(&diff),
+        (Some("one\n"), Some("one\ntwo\n")),
+        "both rounds' versions are text, whatever the base's was"
+    );
+    assert_eq!((diff.diff.added, diff.diff.removed), (1, 0));
+}
+
+#[tokio::test]
 async fn the_diff_options_are_the_files_diff_options() {
     let (h, id) = two_rounds().await;
 

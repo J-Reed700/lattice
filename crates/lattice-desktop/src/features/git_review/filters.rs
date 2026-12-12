@@ -42,7 +42,8 @@ impl GitReviewService {
     /// The presets a repository's filter bar lists: its own and the shared
     /// ones. With no `root`, the shared ones alone.
     pub async fn presets(&self, root: Option<&str>) -> Result<Vec<PresetDto>> {
-        Ok(repository::list_presets(&self.database, root)
+        let root = self.optional_root_of(root).await;
+        Ok(repository::list_presets(&self.database, root.as_deref())
             .await?
             .iter()
             .map(preset_dto)
@@ -70,6 +71,7 @@ impl GitReviewService {
             None => fresh_id(PresetId::parse)?,
         };
         let root = root.filter(|root| !root.trim().is_empty());
+        let root = self.optional_root_of(root.as_deref()).await;
         let saved = repository::save_preset(
             &self.database,
             &id,
@@ -89,7 +91,8 @@ impl GitReviewService {
     /// Puts the repository's presets in `order`, which must name each of them
     /// once.
     pub async fn reorder_presets(&self, root: Option<&str>, order: &[PresetId]) -> Result<()> {
-        repository::reorder_presets(&self.database, root, order).await
+        let root = self.optional_root_of(root).await;
+        repository::reorder_presets(&self.database, root.as_deref(), order).await
     }
 
     /// What Review keeps for the repository at `root`.
@@ -190,14 +193,11 @@ fn list_files(listing: &SnapshotListing, filter: &Filter) -> Result<FileChangeLi
 }
 
 /// The discussions in a file: those anchored to its path, and, for a renamed
-/// or copied file, to the path it had.
+/// file, to the path it had. A copy's source is a file of its own, which keeps
+/// its discussions.
 fn discussions_in(counts: &HashMap<String, DiscussionCount>, file: &FileChange) -> DiscussionCount {
     let own = counts.get(file.path.as_str()).copied().unwrap_or_default();
-    match file
-        .old_path
-        .as_ref()
-        .and_then(|old| counts.get(old.as_str()))
-    {
+    match file.renamed_from().and_then(|old| counts.get(old.as_str())) {
         Some(old) => DiscussionCount {
             total: own.total.saturating_add(old.total),
             open: own.open.saturating_add(old.open),

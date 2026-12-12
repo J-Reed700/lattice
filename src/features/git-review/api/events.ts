@@ -48,11 +48,15 @@ export function parseReviewChanged(payload: unknown): ReviewChanged | null {
   };
 }
 
-/** The review with the repository's movement written into it; the review itself when nothing differs. */
+/**
+ * The review with the repository's movement written into it; the review itself when nothing differs. A ref that
+ * moved is not the round's staleness: the head and the files say whether the round is behind, as the backend's
+ * own reading of the review does, and a branch or tag the comparison does not name moves neither.
+ */
 function withStaleness(review: Wire.GitReviewDto, event: ReviewChanged): Wire.GitReviewDto {
-  const { headMoved, filesChanged, refsChanged } = event;
+  const { headMoved, filesChanged } = event;
   const next: Wire.StalenessDto = {
-    stale: headMoved || filesChanged || refsChanged,
+    stale: headMoved || filesChanged,
     headMoved,
     filesChanged,
     // The event does not count commits: what was counted stays while the head is still away.
@@ -64,18 +68,24 @@ function withStaleness(review: Wire.GitReviewDto, event: ReviewChanged): Wire.Gi
 
 /**
  * Puts one event into the cache. The movement of the repository (the banner,
- * the lit Refresh) is written into the review's data, with no read; a
- * discussion written elsewhere makes the lists, the files' counts and the
- * review's totals read again. An event that only says a discussion changed
- * says nothing of the repository, so it leaves the staleness as it is.
+ * the lit Refresh) is written into the review's data, with no read; refs that
+ * moved make the pickers' lists of refs and commits read again; a discussion
+ * written elsewhere makes the lists, the files' counts and the review's totals
+ * read again. An event that only says a discussion changed says nothing of the
+ * repository, so it leaves the staleness as it is.
  */
 export function applyReviewChanged(client: QueryClient, event: ReviewChanged): void {
-  const moved = event.headMoved || event.filesChanged || event.refsChanged;
+  const moved = event.headMoved || event.filesChanged;
   if (moved || !event.discussionsChanged) {
     client.setQueryData<Wire.GitReviewDto>(
       gitReviewKeys.review(event.reviewId),
       (review) => review && withStaleness(review, event),
     );
+  }
+  if (event.refsChanged) {
+    for (const queryKey of [gitReviewKeys.refsAll, gitReviewKeys.commitsAll]) {
+      void client.invalidateQueries({ queryKey });
+    }
   }
   if (event.discussionsChanged) {
     for (const queryKey of [

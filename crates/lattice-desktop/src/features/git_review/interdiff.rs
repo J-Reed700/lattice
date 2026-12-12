@@ -15,7 +15,7 @@ use super::repository;
 use super::service::{blocking, GitReviewService};
 use lattice_core::application::contracts::git_review::{FileDiffDto, FileSideDto, TextDiffDto};
 use lattice_core::application::ports::git_repository::{
-    ChangeOptions, GitRepositoryPort, ReadLimits, TreeSource,
+    ChangeOptions, FileChangeRecord, GitRepositoryPort, ReadLimits, RenameOptions, TreeSource,
 };
 use lattice_core::domain::git_review::{
     BlobRef, ChangeKind, ChangeStatus, CommitId, DiffOptions, FileChange, HeadKind, RepoPath,
@@ -96,6 +96,14 @@ impl GitReviewService {
                 base: TreeSource::Commit(before),
                 head: TreeSource::Commit(after),
             };
+            // What the path's attributes say, not the latest round's own flag:
+            // that one is also set when the round's base version is binary,
+            // which says nothing of these two versions (a binary file that was
+            // replaced by text before the earlier round).
+            let binary = session
+                .repository()
+                .attributes(&path)
+                .is_ok_and(|attributes| !attributes.diff);
             let between = FileChange {
                 status: status_between(&earlier, file.new.as_ref()),
                 old_path: (earlier.path != path).then(|| earlier.path.clone()),
@@ -104,7 +112,7 @@ impl GitReviewService {
                 path,
                 stats: None,
                 whitespace_only: None,
-                binary: file.binary,
+                binary,
                 generated: file.generated,
                 language: file.language.clone(),
             };
@@ -153,16 +161,7 @@ fn earlier_version(
         });
     }
     if exists_now {
-        let changes = git.changes(
-            &TreeSource::Commit(before.clone()),
-            &TreeSource::Commit(after.clone()),
-            &ChangeOptions::default(),
-        )?;
-        let renamed = changes
-            .files
-            .into_iter()
-            .find(|record| &record.path == path && record.status.kind() == ChangeKind::Renamed);
-        if let Some(record) = renamed {
+        if let Some(record) = renamed_since(git, before, after, path)? {
             if let Some(old_path) = record.old_path {
                 return Ok(Earlier {
                     path: old_path,
@@ -177,6 +176,57 @@ fn earlier_version(
         blob: None,
         similarity: None,
     })
+}
+
+/// The change that renamed a file to `path` between the two commits, if git's
+/// rename detection finds one.
+///
+/// Only a file that is gone at `after` can have been renamed to `path`, and
+/// which files are gone is a plain comparison of the two trees. Pairing a gone
+/// file with a new one by how alike they are is far costlier, so it is done
+/// only when something is gone: a file added since is the common case, and it
+/// has no earlier name to look for. Copies are not looked for, since a copy
+/// leaves its source where it was.
+fn renamed_since(
+    git: &dyn GitRepositoryPort,
+    before: &CommitId,
+    after: &CommitId,
+    path: &RepoPath,
+) -> Result<Option<FileChangeRecord>> {
+    let (from, to) = (
+        TreeSource::Commit(before.clone()),
+        TreeSource::Commit(after.clone()),
+    );
+    let plain = git.changes(
+        &from,
+        &to,
+        &ChangeOptions {
+            renames: None,
+            ..ChangeOptions::default()
+        },
+    )?;
+    if !plain
+        .files
+        .iter()
+        .any(|record| record.status.kind() == ChangeKind::Deleted)
+    {
+        return Ok(None);
+    }
+    let detected = git.changes(
+        &from,
+        &to,
+        &ChangeOptions {
+            renames: Some(RenameOptions {
+                copies: false,
+                ..RenameOptions::default()
+            }),
+            ..ChangeOptions::default()
+        },
+    )?;
+    Ok(detected
+        .files
+        .into_iter()
+        .find(|record| &record.path == path && record.status.kind() == ChangeKind::Renamed))
 }
 
 /// How the file changed from its earlier version to the latest.

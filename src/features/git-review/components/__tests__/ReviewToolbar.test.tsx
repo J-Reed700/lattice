@@ -15,8 +15,8 @@ import { ReviewToolbar, type ReviewToolbarProps } from '../ReviewToolbar';
 // The rest of the toolbar has its own tests; here it is the discussion step's controls.
 vi.mock('../ComparisonTrigger', () => ({ ComparisonTrigger: () => null }));
 vi.mock('../FilterBar', () => ({ FilterBar: () => null }));
-vi.mock('../PresetMenu', () => ({ PresetMenu: () => null }));
-vi.mock('../ReviewMenu', () => ({ ReviewMenu: () => null }));
+vi.mock('../PresetMenu', () => ({ PresetMenu: () => null, PresetMenuDialogs: () => null }));
+vi.mock('../ReviewMenu', () => ({ ReviewMenu: () => null, ReviewMenuDialogs: () => null }));
 vi.mock('../ViewControls', () => ({ ViewControls: () => null }));
 
 type Api = Parameters<typeof renderWithApi>[1];

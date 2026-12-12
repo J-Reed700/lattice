@@ -522,7 +522,8 @@ repository: Lattice never writes a comment into your files.
 - **Changes since an earlier round.** When a review compares commits and has
   more than one round, a column's **⋯** menu offers **Compare with round N**:
   the column then shows how the file changed since that round, labelled, with
-  **Back to this round** to return. Discussions are not drawn there.
+  **Back to this round** to return. Discussions are not drawn there: **c**
+  asks you to go back first, and **n** and **p** pass over that column.
 
 ## Compare
 

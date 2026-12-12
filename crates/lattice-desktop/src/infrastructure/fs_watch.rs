@@ -10,9 +10,11 @@
 
 use lattice_core::shared::{AppError, Result};
 use notify_debouncer_full::notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use notify_debouncer_full::{new_debouncer_opt, DebounceEventResult, Debouncer, NoCache};
+use notify_debouncer_full::{
+    new_debouncer_opt, DebounceEventResult, DebouncedEvent, Debouncer, NoCache,
+};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -29,37 +31,109 @@ pub enum Change {
     Rescan,
 }
 
-/// Bounded receiver for watcher events with overflow coalescing into [`Change::Rescan`].
+/// Bounded receiver for watcher events. Anything lost, to a full queue or to
+/// the platform, reaches the owner as one [`Change::Rescan`] that replaces
+/// every batch queued before it.
 pub struct ChangeReceiver {
     rx: mpsc::Receiver<Change>,
-    overflow_rescan: Arc<AtomicBool>,
+    /// How many rescans the watcher has asked for. A rescan's queue item only
+    /// wakes an owner waiting on an empty queue; this count is what it owes.
+    asked: Arc<AtomicU64>,
+    /// How many of those have been handed out.
+    given: u64,
 }
 
 impl ChangeReceiver {
-    pub async fn recv(&mut self) -> Option<Change> {
-        if self.overflow_rescan.swap(false, Ordering::AcqRel) {
-            return Some(Change::Rescan);
+    fn new(rx: mpsc::Receiver<Change>, asked: Arc<AtomicU64>) -> Self {
+        Self {
+            rx,
+            asked,
+            given: 0,
         }
-        self.rx.recv().await
+    }
+
+    pub async fn recv(&mut self) -> Option<Change> {
+        loop {
+            if let Some(rescan) = self.owed() {
+                return Some(rescan);
+            }
+            let change = self.rx.recv().await?;
+            if let Some(change) = self.settle(change) {
+                return Some(change);
+            }
+        }
     }
 
     pub fn try_recv(&mut self) -> Option<Change> {
-        if self.overflow_rescan.swap(false, Ordering::AcqRel) {
-            return Some(Change::Rescan);
+        loop {
+            if let Some(rescan) = self.owed() {
+                return Some(rescan);
+            }
+            let change = self.rx.try_recv().ok()?;
+            if let Some(change) = self.settle(change) {
+                return Some(change);
+            }
         }
-        self.rx.try_recv().ok()
+    }
+
+    /// The rescan the watcher has asked for since the last one handed out. The
+    /// owner re-reads everything after it, so every batch still queued is moot,
+    /// and a second rescan among them would only repeat it: all are dropped.
+    fn owed(&mut self) -> Option<Change> {
+        let asked = self.asked.load(Ordering::Acquire);
+        if asked == self.given {
+            return None;
+        }
+        self.given = asked;
+        while self.rx.try_recv().is_ok() {}
+        Some(Change::Rescan)
+    }
+
+    /// A batch just read, unless a rescan was asked for meanwhile: that one
+    /// replaces it. A rescan's queue item with nothing owed is one that was
+    /// handed out already, and is dropped.
+    fn settle(&mut self, change: Change) -> Option<Change> {
+        if let Some(rescan) = self.owed() {
+            return Some(rescan);
+        }
+        match change {
+            Change::Rescan => None,
+            paths => Some(paths),
+        }
     }
 }
 
-fn push_change(tx: &mpsc::Sender<Change>, overflow_rescan: &AtomicBool, change: Change) {
-    match tx.try_send(change) {
-        Ok(()) => {}
-        Err(mpsc::error::TrySendError::Full(_)) => {
-            overflow_rescan.store(true, Ordering::Release);
+fn push_change(tx: &mpsc::Sender<Change>, asked: &AtomicU64, change: Change) {
+    match change {
+        Change::Rescan => {
+            asked.fetch_add(1, Ordering::AcqRel);
+            // Only to wake the owner; a full queue means it is awake already.
             let _ = tx.try_send(Change::Rescan);
         }
-        Err(mpsc::error::TrySendError::Closed(_)) => {}
+        paths => {
+            // A full queue drops the batch; the rescan it asks for covers it.
+            if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(paths) {
+                asked.fetch_add(1, Ordering::AcqRel);
+            }
+        }
     }
+}
+
+/// What a debounced batch means to the owner, or `None` when it holds nothing
+/// to act on (only reads of files).
+fn change_from(events: Vec<DebouncedEvent>) -> Option<Change> {
+    // notify reports events it lost (an inotify queue overflow, FSEvents
+    // dropping history) as an event with no path. Collecting paths alone would
+    // find none and drop the batch, and with it the only sign anything was lost.
+    if events.iter().any(|event| event.need_rescan()) {
+        return Some(Change::Rescan);
+    }
+    let paths: Vec<PathBuf> = events
+        .into_iter()
+        .filter(|event| !matches!(event.kind, EventKind::Access(_)))
+        .flat_map(|event| event.event.paths)
+        .collect();
+    (!paths.is_empty()).then_some(Change::Paths(paths))
 }
 
 /// Watches until dropped.
@@ -75,31 +149,28 @@ pub fn watch(
     label: &'static str,
 ) -> Result<(FsWatcher, ChangeReceiver)> {
     let (tx, rx) = mpsc::channel(WATCHER_CHANNEL_CAPACITY);
-    let overflow_rescan = Arc::new(AtomicBool::new(false));
-    let callback_overflow = Arc::clone(&overflow_rescan);
+    let asked = Arc::new(AtomicU64::new(0));
+    let callback_asked = Arc::clone(&asked);
     let mut debouncer = new_debouncer_opt::<_, RecommendedWatcher, NoCache>(
         debounce,
         None,
         move |result: DebounceEventResult| {
             let change = match result {
-                Ok(events) => {
-                    let paths: Vec<PathBuf> = events
-                        .into_iter()
-                        .filter(|event| !matches!(event.kind, EventKind::Access(_)))
-                        .flat_map(|event| event.event.paths)
-                        .collect();
-                    if paths.is_empty() {
-                        return;
+                Ok(events) => match change_from(events) {
+                    Some(Change::Rescan) => {
+                        tracing::warn!("{label} lost events; rescanning");
+                        Change::Rescan
                     }
-                    Change::Paths(paths)
-                }
+                    Some(change) => change,
+                    None => return,
+                },
                 Err(errors) => {
                     tracing::warn!(?errors, "{label} lost events; rescanning");
                     Change::Rescan
                 }
             };
             // The receiver is gone only once its owner has stopped watching.
-            push_change(&tx, &callback_overflow, change);
+            push_change(&tx, &callback_asked, change);
         },
         NoCache,
         notify_debouncer_full::notify::Config::default(),
@@ -118,10 +189,7 @@ pub fn watch(
         FsWatcher {
             _debouncer: debouncer,
         },
-        ChangeReceiver {
-            rx,
-            overflow_rescan,
-        },
+        ChangeReceiver::new(rx, asked),
     ))
 }
 
@@ -129,42 +197,106 @@ pub fn watch(
 mod tests {
     use super::*;
 
+    fn paths(name: &str) -> Change {
+        Change::Paths(vec![PathBuf::from(name)])
+    }
+
+    /// Everything the receiver hands out until it has nothing more.
+    fn drain(receiver: &mut ChangeReceiver) -> Vec<Change> {
+        std::iter::from_fn(|| receiver.try_recv()).collect()
+    }
+
+    fn receiver(capacity: usize) -> (mpsc::Sender<Change>, Arc<AtomicU64>, ChangeReceiver) {
+        let (tx, rx) = mpsc::channel(capacity);
+        let asked = Arc::new(AtomicU64::new(0));
+        let receiver = ChangeReceiver::new(rx, Arc::clone(&asked));
+        (tx, asked, receiver)
+    }
+
     #[tokio::test]
-    async fn full_bounded_channel_coalesces_overflow_into_rescan() {
-        let (tx, rx) = mpsc::channel(2);
-        let overflow_rescan = Arc::new(AtomicBool::new(false));
-        let mut receiver = ChangeReceiver {
-            rx,
-            overflow_rescan: Arc::clone(&overflow_rescan),
-        };
+    async fn a_full_queue_hands_out_one_rescan_and_none_of_the_stale_batches() {
+        let (tx, asked, mut receiver) = receiver(2);
 
-        push_change(
-            &tx,
-            &overflow_rescan,
-            Change::Paths(vec![PathBuf::from("a")]),
-        );
-        push_change(
-            &tx,
-            &overflow_rescan,
-            Change::Paths(vec![PathBuf::from("b")]),
-        );
-        // Channel is now full: subsequent bursts coalesce into Rescan without blocking or growing.
+        push_change(&tx, &asked, paths("a"));
+        push_change(&tx, &asked, paths("b"));
+        // Channel is now full: subsequent bursts coalesce into a rescan without blocking or growing.
         for i in 0..100 {
-            push_change(
-                &tx,
-                &overflow_rescan,
-                Change::Paths(vec![PathBuf::from(format!("overflow-{i}"))]),
-            );
+            push_change(&tx, &asked, paths(&format!("overflow-{i}")));
         }
 
-        let mut saw_rescan = false;
-        while let Some(change) = receiver.try_recv() {
-            if matches!(change, Change::Rescan) {
-                saw_rescan = true;
-            }
-        }
-        assert!(saw_rescan, "overflow must surface Change::Rescan");
+        let seen = drain(&mut receiver);
+        assert!(
+            matches!(seen.as_slice(), [Change::Rescan]),
+            "overflow must surface one Change::Rescan and nothing before or after it: {seen:?}"
+        );
+
+        // What arrives after the rescan is news again.
+        push_change(&tx, &asked, paths("later"));
+        let seen = drain(&mut receiver);
+        assert!(
+            matches!(seen.as_slice(), [Change::Paths(found)] if found == &[PathBuf::from("later")]),
+            "{seen:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_queued_rescan_replaces_the_batches_around_it_and_a_second_rescan() {
+        let (tx, asked, mut receiver) = receiver(8);
+
+        push_change(&tx, &asked, paths("a"));
+        push_change(&tx, &asked, Change::Rescan);
+        push_change(&tx, &asked, paths("b"));
+        push_change(&tx, &asked, Change::Rescan);
+
+        let seen = drain(&mut receiver);
+        assert!(matches!(seen.as_slice(), [Change::Rescan]), "{seen:?}");
+    }
+
+    #[tokio::test]
+    async fn a_rescans_queue_item_that_lands_after_it_was_handed_out_is_not_a_second_one() {
+        let (tx, asked, mut receiver) = receiver(8);
+
+        // The watcher has counted the rescan but not queued its item yet.
+        asked.fetch_add(1, Ordering::AcqRel);
+        assert!(matches!(receiver.try_recv(), Some(Change::Rescan)));
+        tx.try_send(Change::Rescan).unwrap();
+
         assert!(receiver.try_recv().is_none());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), receiver.recv())
+                .await
+                .is_err(),
+            "nothing more is owed, so recv waits"
+        );
+    }
+
+    #[test]
+    fn an_event_that_says_events_were_lost_is_a_rescan_though_it_names_no_path() {
+        use notify_debouncer_full::notify::event::Flag;
+        use notify_debouncer_full::notify::Event;
+
+        let lost = DebouncedEvent::new(
+            Event::new(EventKind::Other).set_flag(Flag::Rescan),
+            std::time::Instant::now(),
+        );
+        let write = DebouncedEvent::new(
+            Event::new(EventKind::Any).add_path(PathBuf::from("saved.txt")),
+            std::time::Instant::now(),
+        );
+
+        assert!(matches!(
+            change_from(vec![lost.clone()]),
+            Some(Change::Rescan)
+        ));
+        assert!(
+            matches!(change_from(vec![write.clone(), lost]), Some(Change::Rescan)),
+            "a rescan is not hidden by the paths in its batch"
+        );
+        assert!(matches!(
+            change_from(vec![write]),
+            Some(Change::Paths(found)) if found == [PathBuf::from("saved.txt")]
+        ));
+        assert!(change_from(Vec::new()).is_none());
     }
 
     #[tokio::test]

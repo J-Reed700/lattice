@@ -96,6 +96,36 @@ fn an_exact_rename_prefers_the_source_with_the_same_file_name() {
 }
 
 #[test]
+fn a_new_name_cannot_take_the_source_another_file_kept_its_name_with() {
+    let mut files = Files::default();
+    let kept = files.file("a/foo.rs", 1, "same\n");
+    let other = files.file("b/bar.rs", 1, "same\n");
+    // Listed in path order, `c/baz.rs` is looked at before `d/foo.rs`.
+    let new_name = files.file("c/baz.rs", 1, "same\n");
+    let same_name = files.file("d/foo.rs", 1, "same\n");
+    let pairs = run(
+        &mut files,
+        &[new_name, same_name],
+        &[kept, other],
+        &[],
+        settings(50, 1000, false),
+    );
+    let source_of = |added: usize| {
+        pairs
+            .iter()
+            .find(|pair| pair.added == added)
+            .map(|pair| pair.source)
+    };
+    assert_eq!(pairs.len(), 2);
+    assert_eq!(source_of(1), Some(Source::Deleted(0)), "foo.rs from foo.rs");
+    assert_eq!(
+        source_of(0),
+        Some(Source::Deleted(1)),
+        "baz.rs from what is left"
+    );
+}
+
+#[test]
 fn an_edited_file_is_a_rename_with_its_similarity() {
     let mut files = Files::default();
     let old = files.file("old.txt", 1, &lines(0..10));

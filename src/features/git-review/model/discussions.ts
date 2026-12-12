@@ -7,7 +7,7 @@
 
 import type * as Wire from '@/lib/bindings';
 
-import { lastLineOf, type NoteInfo } from './anchors';
+import { anchorPath, lastLineOf, type NoteInfo } from './anchors';
 import { plural } from './format';
 
 export type CommentKind = Wire.CommentDto['kind'];
@@ -110,6 +110,28 @@ export function groupByPath(discussions: readonly Wire.DiscussionDto[]): Map<str
   }
   for (const list of byPath.values()) list.sort(byPlace);
   return byPath;
+}
+
+/**
+ * The review's discussions by the column that shows them, each column's in reading order. A discussion is on
+ * a path and a side: the head's lines are of the file under the name it has, the base's of the file under the
+ * name it had, so a renamed file's column holds both and a file the round added (no base) holds no base lines.
+ */
+export function groupByColumn(
+  columns: ReadonlyArray<Pick<Wire.FileChangeDto, 'path' | 'oldPath' | 'status'>>,
+  discussions: readonly Wire.DiscussionDto[],
+): Map<string, Wire.DiscussionDto[]> {
+  const byPath = groupByPath(discussions);
+  const byColumn = new Map<string, Wire.DiscussionDto[]>();
+  for (const file of columns) {
+    const head = (byPath.get(file.path) ?? []).filter((discussion) => discussion.anchor.side === 'head');
+    const base =
+      file.status === 'added'
+        ? []
+        : (byPath.get(anchorPath(file, 'base')) ?? []).filter((discussion) => discussion.anchor.side === 'base');
+    if (head.length + base.length > 0) byColumn.set(file.path, [...head, ...base].sort(byPlace));
+  }
+  return byColumn;
 }
 
 /** A column's discussions: those still on their lines, and the outdated ones, which sit in a band at its top. */

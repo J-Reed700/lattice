@@ -8,13 +8,14 @@
 //! is refused until the review is refreshed, so the diff under the cursor
 //! never changes by itself. (Keeping the versions is later work.)
 
+use super::diff_cache::FileDiff;
 use super::errors::{file_not_in_round, review_not_found, snapshot_not_found, unreadable};
 use super::fingerprint::SnapshotFingerprint;
 use super::repository::{self, FileStats};
 use super::service::{blocking, GitReviewService};
 use super::session::{Measured, ReviewSession};
 use lattice_core::application::contracts::git_review::{FileDiffDto, FileSideDto, TextDiffDto};
-use lattice_core::application::ports::git_repository::{FileText, ReadLimits};
+use lattice_core::application::ports::git_repository::ReadLimits;
 use lattice_core::domain::git_review::{
     ChangeKind, DiffOptions, FileChange, RepoPath, RevSpec, ReviewId, SnapshotId,
 };
@@ -53,17 +54,15 @@ impl GitReviewService {
         } else {
             ReadLimits::DEFAULT
         };
-        // Counting runs two more diffs, so it stays on the blocking pool
-        // with the read.
-        let counts = options == DiffOptions::default();
-        let (diff, learned) = {
-            let file = file.clone();
+        // Everything that costs, the reading, the diff, counting the file for
+        // the round and shaping the answer (two texts of up to 8 MiB are
+        // copied to normalize their line breaks), stays on the blocking pool.
+        let (dto, learned) = {
+            let path = path.clone();
             blocking(move || {
                 let diff = session.file_diff(&sources, &file, &options, &limits)?;
-                let learned = counts
-                    .then(|| learned(&session, &file, &diff.base, &diff.head))
-                    .flatten();
-                Ok((diff, learned))
+                let learned = learned(&session, &file, &diff, &options);
+                Ok((file_diff_dto(&path, &diff), learned))
             })
             .await?
         };
@@ -76,18 +75,7 @@ impl GitReviewService {
                 tracing::warn!(%error, "Could not keep a file's stats");
             }
         }
-        Ok(FileDiffDto {
-            path: path.as_str().to_owned(),
-            base: diff
-                .base
-                .as_ref()
-                .map(|side| FileSideDto::new(side, diff.lfs)),
-            head: diff
-                .head
-                .as_ref()
-                .map(|side| FileSideDto::new(side, diff.lfs)),
-            diff: TextDiffDto::from(&diff.diff),
-        })
+        Ok(dto)
     }
 
     /// `path` as it was at `commit`, which is any revision the repository
@@ -105,32 +93,36 @@ impl GitReviewService {
         let file = path.clone();
         let found = blocking(move || {
             let commit = session.repository().resolve(&commit)?;
-            session.file_at(&commit, &file, &ReadLimits::DEFAULT)
+            Ok(session
+                .file_at(&commit, &file, &ReadLimits::DEFAULT)?
+                .map(|(text, lfs)| FileSideDto::new(&text, lfs)))
         })
         .await?;
-        found
-            .map(|(text, lfs)| FileSideDto::new(&text, lfs))
-            .ok_or_else(|| AppError::NotFound(format!("{path} doesn't exist at that commit.")))
+        found.ok_or_else(|| AppError::NotFound(format!("{path} doesn't exist at that commit.")))
     }
 
     /// Marks the file viewed at the version the latest round shows, or, with
     /// `viewed: false`, clears the mark. The mark is about that version: when
     /// the file changes in a later round it reads as changed since viewed.
     pub async fn set_viewed(&self, review: &ReviewId, path: &RepoPath, viewed: bool) -> Result<()> {
-        let (_, latest) = repository::review_with_latest(&self.database, review)
-            .await?
-            .ok_or_else(review_not_found)?;
-        let file = repository::snapshot_file(&self.database, &latest.id, path)
-            .await?
-            .ok_or_else(|| file_not_in_round(path))?;
-        let blob = if viewed {
-            Some(file.viewed_blob().cloned().ok_or_else(|| {
-                AppError::InvalidState(format!("{path} has no version to mark as viewed."))
-            })?)
-        } else {
-            None
-        };
-        repository::set_viewed(&self.database, review, path, blob.as_ref(), self.now()).await
+        repository::set_viewed(&self.database, review, path, viewed, self.now()).await
+    }
+}
+
+/// The file as the page gets it. Both versions' line breaks are normalized
+/// here, which is why this runs where the file was read.
+fn file_diff_dto(path: &RepoPath, diff: &FileDiff) -> FileDiffDto {
+    FileDiffDto {
+        path: path.as_str().to_owned(),
+        base: diff
+            .base
+            .as_ref()
+            .map(|side| FileSideDto::new(side, diff.lfs)),
+        head: diff
+            .head
+            .as_ref()
+            .map(|side| FileSideDto::new(side, diff.lfs)),
+        diff: TextDiffDto::from(&diff.diff),
     }
 }
 
@@ -142,17 +134,20 @@ impl GitReviewService {
 fn learned(
     session: &ReviewSession,
     file: &FileChange,
-    base: &Option<FileText>,
-    head: &Option<FileText>,
+    seen: &FileDiff,
+    options: &DiffOptions,
 ) -> Option<FileStats> {
     if file.stats.is_some() || file.binary || file.status.kind() == ChangeKind::Submodule {
         return None;
     }
+    // The round counts under the default options: a diff made under them is
+    // the count already, and under others it is made once more.
+    let shown = (*options == DiffOptions::default()).then_some(&seen.diff);
     let Measured {
         stats,
         whitespace_only,
         binary,
-    } = session.measured(file, base, head)?;
+    } = session.measured(file, &seen.base, &seen.head, shown)?;
     Some(FileStats {
         path: file.path.clone(),
         stats,

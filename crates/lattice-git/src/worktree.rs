@@ -22,7 +22,7 @@ use gix::status::index_worktree::Item;
 use gix::status::plumbing::index_as_worktree::{Change, EntryStatus};
 use gix::status::{Submodule, UntrackedFiles};
 use gix::ObjectId;
-use lattice_core::domain::git_review::FileMode;
+use lattice_core::domain::git_review::{FileMode, RepoPath};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::fs::scope::Scope;
 use std::collections::BinaryHeap;
@@ -216,6 +216,17 @@ pub(crate) enum Probe {
     Present(Present),
 }
 
+/// How far a path of the worktree can be reached.
+#[derive(Debug)]
+pub(crate) enum Reach {
+    /// Nothing is there, or a folder on the way is missing.
+    Absent,
+    /// A folder on the way leads outside the repository's folder.
+    Outside,
+    /// What is there (a symlink as itself), and where.
+    At(PathBuf, std::fs::Metadata),
+}
+
 #[derive(Debug)]
 pub(crate) struct Present {
     /// The repository path.
@@ -256,6 +267,36 @@ impl Files {
         })
     }
 
+    /// The path's own metadata (a symlink is not followed), once everything
+    /// above it is known to lie inside the folder. Nothing is stat-ed before
+    /// that: a folder above the file that is a symlink out of the repository
+    /// would be followed by the stat.
+    ///
+    /// The folders above are found with `Path::parent`, which reads separators
+    /// the way the file system will: on Windows a backslash steps into a folder
+    /// here as it does when the file is opened.
+    pub(crate) fn reach(&self, path: &RepoPath) -> Reach {
+        let relative = Path::new(path.as_str());
+        let above = relative
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        if let Some(above) = above {
+            let Some(above) = above.to_str() else {
+                return Reach::Absent;
+            };
+            match self.scope.resolve_exact(above) {
+                Ok(_) => {}
+                Err(AppError::PermissionDenied(_)) => return Reach::Outside,
+                Err(_) => return Reach::Absent,
+            }
+        }
+        let lexical = self.root.join(relative);
+        match std::fs::symlink_metadata(&lexical) {
+            Ok(metadata) => Reach::At(lexical, metadata),
+            Err(_) => Reach::Absent,
+        }
+    }
+
     /// Whether the folder that holds `path` is inside the repository's folder:
     /// one reached through a symlink out of it is not. A folder that isn't
     /// there counts as inside, since nothing of it would be read.
@@ -282,25 +323,19 @@ impl Files {
     /// it counts wherever it points; what must be inside the folder is the
     /// folder that holds it. A file must resolve inside the folder, which a
     /// folder reached through a symlink out of it does not.
-    pub(crate) fn probe(&self, path: &str, fallback: Option<FileMode>) -> Probe {
-        if let Some((parent, _)) = path.rsplit_once('/') {
-            match self.scope.resolve_exact(parent) {
-                Ok(_) => {}
-                Err(AppError::PermissionDenied(_)) => return Probe::Outside,
-                Err(_) => return Probe::Absent,
-            }
-        }
-        let lexical = self.root.join(path);
-        let Ok(metadata) = std::fs::symlink_metadata(&lexical) else {
-            return Probe::Absent;
+    pub(crate) fn probe(&self, path: &RepoPath, fallback: Option<FileMode>) -> Probe {
+        let (lexical, metadata) = match self.reach(path) {
+            Reach::Absent => return Probe::Absent,
+            Reach::Outside => return Probe::Outside,
+            Reach::At(lexical, metadata) => (lexical, metadata),
         };
         if metadata.file_type().is_symlink() {
-            return link(path, &lexical, &metadata);
+            return link(path.as_str(), &lexical, &metadata);
         }
         if !metadata.is_file() {
             return Probe::Absent;
         }
-        let scoped = match self.scope.resolve_exact(path) {
+        let scoped = match self.scope.resolve_exact(path.as_str()) {
             Ok(scoped) => scoped,
             Err(AppError::PermissionDenied(_)) => return Probe::Outside,
             Err(_) => return Probe::Absent,
@@ -311,7 +346,7 @@ impl Files {
             fallback == Some(FileMode::Executable)
         };
         Probe::Present(Present {
-            path: path.to_string(),
+            path: path.as_str().to_string(),
             mode: if executable {
                 FileMode::Executable
             } else {
@@ -373,16 +408,55 @@ impl Files {
     /// The commit a checked-out submodule is at: its `HEAD`, read without
     /// entering it any further. `None` where there is no checked-out
     /// repository, it can't be read, or its git folder is outside this one (a
-    /// gitfile pointing elsewhere is not followed).
+    /// gitfile pointing elsewhere is not followed, nor opened to find out).
     pub(crate) fn submodule_head(&self, path: &str) -> Option<ObjectId> {
         let scoped = self.scope.resolve_exact(path).ok()?;
-        let repo = gix::open_opts(&scoped.canonical, gix::open::Options::isolated()).ok()?;
-        let git_dir = std::fs::canonicalize(repo.git_dir()).ok()?;
-        if !git_dir.starts_with(self.scope.root()) {
+        if !self.git_folder_is_inside(&scoped.canonical) {
             return None;
+        }
+        let repo = gix::open_opts(&scoped.canonical, gix::open::Options::isolated()).ok()?;
+        // `commondir` can point out of the git folder too.
+        for folder in [repo.git_dir(), repo.common_dir()] {
+            if !self.is_inside(folder) {
+                return None;
+            }
         }
         repo.head_id().ok().map(gix::Id::detach)
     }
+
+    /// Whether the git folder of the repository in `folder` is inside this
+    /// one, read from its `.git` before anything is opened: a gitfile names
+    /// the git folder, wherever that is, and opening it reads its
+    /// configuration.
+    fn git_folder_is_inside(&self, folder: &Path) -> bool {
+        let dot_git = folder.join(".git");
+        match std::fs::symlink_metadata(&dot_git) {
+            // Nothing there: the folder is not a checkout, and gix will say so.
+            Err(_) => true,
+            Ok(metadata) if metadata.is_file() => {
+                gitfile_target(&dot_git).is_some_and(|target| self.is_inside(&folder.join(target)))
+            }
+            Ok(_) => self.is_inside(&dot_git),
+        }
+    }
+
+    fn is_inside(&self, path: &Path) -> bool {
+        std::fs::canonicalize(path).is_ok_and(|real| real.starts_with(self.scope.root()))
+    }
+}
+
+/// Where a gitfile (`gitdir: <path>`) points, relative to the folder holding
+/// it unless absolute. Only the start of the file is read.
+fn gitfile_target(gitfile: &Path) -> Option<PathBuf> {
+    const MOST_BYTES: u64 = 4096;
+    let mut text = String::new();
+    File::open(gitfile)
+        .ok()?
+        .take(MOST_BYTES)
+        .read_to_string(&mut text)
+        .ok()?;
+    let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+    (!target.is_empty()).then(|| PathBuf::from(target))
 }
 
 /// The id of a version that is named, not read: a hash of its path, size and
@@ -447,6 +521,14 @@ fn hash_file(handle: &gix::Repository, path: &Path) -> Result<ObjectId> {
         .metadata()
         .map_err(|err| read_failed("a file", err))?
         .len();
+    // The cap was checked against the size the probe saw; the file may have
+    // grown past it since, and streaming it would be the read the cap is for.
+    if len > HASH_FILE_BYTES {
+        return Err(read_failed(
+            "a file",
+            "it grew past the size that is hashed",
+        ));
+    }
     let mut progress = gix::progress::Discard;
     gix::objs::compute_stream_hash(
         handle.object_hash(),
