@@ -15,7 +15,7 @@ import { anchorFixture, commentFixture, discussionFixture, draftFixture } from '
 import { fileFixture, reviewFixture } from '../../__tests__/fixtures';
 import { useDiscussionViewStore } from '../../stores/discussionViewStore';
 import { useReviewViewStore, type LineSelection } from '../../stores/reviewViewStore';
-import { ColumnStrip, type ColumnStripHandle } from '../ColumnStrip';
+import { ColumnStrip, type ColumnStripHandle, type ColumnStripProps } from '../ColumnStrip';
 
 import type { DiffViewHandle } from '../DiffView';
 
@@ -115,14 +115,14 @@ const focused = () => useReviewViewStore.getState().focusedPath;
 const widthOf = (path: string, label = 'modified') =>
   screen.getByRole('group', { name: `${path}, ${label}` }).style.width;
 
-function show(files: Wire.FileChangeDto[], extra: { review?: Wire.GitReviewDto } = {}) {
+function show(files: Wire.FileChangeDto[], extra: { review?: Wire.GitReviewDto; onAskChat?: ColumnStripProps['onAskChat'] } = {}) {
   const ref = createRef<ColumnStripHandle>();
   const client = new QueryClient();
   const strip = (list: Wire.FileChangeDto[]) => (
     <QueryClientProvider client={client}>
       <TooltipProvider>
         <MemoryRouter>
-          <ColumnStrip ref={ref} review={extra.review ?? reviewFixture()} files={list} />
+          <ColumnStrip ref={ref} review={extra.review ?? reviewFixture()} files={list} onAskChat={extra.onAskChat} />
         </MemoryRouter>
       </TooltipProvider>
     </QueryClientProvider>
@@ -798,6 +798,42 @@ describe('discussions', () => {
     });
   });
 
+  describe('⌘↵', () => {
+    it('asks the chat about the lines picked', () => {
+      const onAskChat = vi.fn();
+      const { handle } = show(THREE(), { onAskChat });
+      act(() => useReviewViewStore.getState().setSelection({ path: 'src/b.rs', side: 'base', startLine: 4, lineCount: 3 }));
+      expect(handle('askChat')).toBe(true);
+      expect(onAskChat).toHaveBeenCalledWith({ path: 'src/b.rs', side: 'base', selection: { start: 4, count: 3 } });
+    });
+
+    it('asks about the file the reader is in when no lines are picked', () => {
+      const onAskChat = vi.fn();
+      const { handle } = show(THREE(), { onAskChat });
+      handle('nextColumn');
+      handle('askChat');
+      expect(onAskChat).toHaveBeenCalledWith({ path: 'src/b.rs', side: 'head', selection: null });
+    });
+
+    it('is not taken without a chat to ask', () => {
+      const { handle } = show(THREE());
+      expect(handle('askChat')).toBe(false);
+    });
+  });
+});
+
+describe('the columns on screen', () => {
+  it('are published for the chat’s sake: those in view, in the strip’s order', () => {
+    show(THREE());
+    expect(useReviewViewStore.getState().visiblePaths).toEqual(['src/a.rs', 'src/b.rs', 'docs/c.md']);
+  });
+
+  it('follow the strip as it moves', () => {
+    mocks.window.from = 1;
+    mocks.window.to = 1;
+    show(THREE());
+    expect(useReviewViewStore.getState().visiblePaths).toEqual(['src/b.rs']);
+  });
 });
 
 describe('comparing with an earlier round', () => {

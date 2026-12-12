@@ -1,11 +1,13 @@
 //! What the container gives a turn: a tutor chat its course, a folder's thread
-//! its folder, any other chat nothing.
+//! its folder, a review's chat the review beside its folder, any other chat
+//! nothing.
 use super::Container;
 use crate::features::conversation::chat::ports::ChatStorage;
 use crate::infrastructure::persistence::database::{initialize_database, DatabaseConnection};
 use lattice_core::application::contracts::explorer::ExplorerFocusDto;
 use lattice_core::application::contracts::tools::FunctionCall;
 use lattice_core::application::contracts::turn_focus::TurnFocus;
+use lattice_core::domain::git_review::{ComparisonSpec, ReviewId};
 use lattice_core::shared::persistence::Database;
 use serde_json::json;
 use std::sync::Arc;
@@ -111,6 +113,7 @@ async fn a_folders_turn_shows_the_open_file_its_focus_names() -> anyhow::Result<
             open_path: Some("notes.txt".to_string()),
             selection: None,
         }),
+        ..TurnFocus::default()
     };
 
     let focused = container
@@ -167,6 +170,127 @@ async fn a_folder_binding_that_cannot_be_read_is_an_error_not_a_plain_chat() -> 
         .await;
 
     assert!(turn.is_err(), "an unreadable folder binding gave {turn:?}");
+    Ok(())
+}
+
+/// A repository on disk with one file in it that no commit holds.
+fn repository_with_a_file(folder: &std::path::Path) -> anyhow::Result<()> {
+    let status = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(folder)
+        .status()?;
+    anyhow::ensure!(status.success(), "git init failed");
+    std::fs::write(folder.join("a.txt"), "first line\nsecond line\n")?;
+    Ok(())
+}
+
+/// A review of the repository's uncommitted files, and a thread of its folder
+/// bound to it. Returns the review's id.
+async fn review_thread(
+    container: &Container,
+    db: &Database,
+    repository: &std::path::Path,
+) -> anyhow::Result<String> {
+    repository_with_a_file(repository)?;
+    let root = std::fs::canonicalize(repository)?
+        .to_string_lossy()
+        .into_owned();
+    let review = container
+        .git_review()
+        .create(&root, ComparisonSpec::Uncommitted { untracked: true }, None)
+        .await?;
+    let mut tx = db.begin_write().await?;
+    sqlx::query(
+        "INSERT INTO conversations (id,title,explorer_root,review_id) VALUES ('review-thread','review',?,?)",
+    )
+    .bind(&root)
+    .bind(&review.id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(review.id)
+}
+
+/// A thread bound to a review reads the review beside its folder: the
+/// review's tools and the folder's, the review's policy, and a block that has
+/// both.
+#[tokio::test]
+async fn a_review_s_thread_gets_the_review_turn_over_its_folder() -> anyhow::Result<()> {
+    let data = tempfile::tempdir()?;
+    let repository = tempfile::tempdir()?;
+    let (container, db) = container_with_chats(data.path()).await?;
+    review_thread(&container, &db, repository.path()).await?;
+
+    let review = container
+        .turn_source("review-thread", &TurnFocus::default(), names())
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("a review's thread reads its review"))?;
+
+    for tool in [
+        "review_files",
+        "review_diff",
+        "propose_comment",
+        "read_file",
+    ] {
+        assert!(review.owns_tool(tool), "{tool}");
+    }
+    assert!(!review.owns_tool("search_course"));
+    assert!(review.reads_only("review_diff") && review.reads_only("read_file"));
+    assert!(!review.reads_only("propose_comment"));
+    assert_eq!(review.policy().tool_rounds, 16);
+    let block = review.context_block(8_000, true, None).await?;
+    assert!(
+        block.contains("Reviewing") && block.contains("a.txt") && block.contains("Top level:"),
+        "the review's block comes with the folder's: {block}"
+    );
+    Ok(())
+}
+
+/// A review whose folder has gone cannot be read; the thread runs as it would
+/// have before the review, and a thread of a folder that is gone is a plain
+/// chat.
+#[tokio::test]
+async fn a_review_whose_repository_has_gone_runs_without_the_review() -> anyhow::Result<()> {
+    let data = tempfile::tempdir()?;
+    let parent = tempfile::tempdir()?;
+    let repository = parent.path().join("project");
+    std::fs::create_dir(&repository)?;
+    let (container, db) = container_with_chats(data.path()).await?;
+    review_thread(&container, &db, &repository).await?;
+    std::fs::remove_dir_all(&repository)?;
+
+    let turn = container
+        .turn_source("review-thread", &TurnFocus::default(), names())
+        .await?;
+
+    assert!(
+        turn.is_none(),
+        "a folder that is gone gives neither a review nor a folder turn"
+    );
+    Ok(())
+}
+
+/// Deleting a review leaves its threads as the folder's own: they read the
+/// folder, and no longer the review.
+#[tokio::test]
+async fn a_deleted_review_leaves_its_thread_a_folder_thread() -> anyhow::Result<()> {
+    let data = tempfile::tempdir()?;
+    let repository = tempfile::tempdir()?;
+    let (container, db) = container_with_chats(data.path()).await?;
+    let review = review_thread(&container, &db, repository.path()).await?;
+    container
+        .git_review()
+        .delete(&container, &ReviewId::parse(&review)?, false)
+        .await?;
+
+    let folder = container
+        .turn_source("review-thread", &TurnFocus::default(), names())
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("the thread still reads its folder"))?;
+
+    assert!(folder.owns_tool("read_file"));
+    assert!(!folder.owns_tool("review_diff"));
+    assert_eq!(folder.policy().tool_rounds, 10);
     Ok(())
 }
 

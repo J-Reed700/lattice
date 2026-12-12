@@ -38,7 +38,21 @@ const mocks = vi.hoisted(() => ({
   scrollToPath: vi.fn(),
 }));
 
-vi.mock('@/features/explorer', () => ({ useExplorerFolders: () => ({ folders: [] }) }));
+// The chat column has its own tests (ReviewPage.chat.test.tsx); here it is only a column that can be seen.
+const chat = vi.hoisted(() => ({
+  index: { open: vi.fn().mockResolvedValue(undefined) },
+  threads: { threads: [], activeId: null, preparing: false, error: null, select: vi.fn(), create: vi.fn(), remove: vi.fn(), retry: vi.fn(), ensureActive: vi.fn() },
+}));
+
+vi.mock('@/features/explorer', () => ({
+  useExplorerFolders: () => ({ folders: [] }),
+  useExplorerIndexCommands: () => chat.index,
+}));
+vi.mock('../ReviewChat', () => ({ ReviewChat: () => <div>chat column</div> }));
+vi.mock('../../hooks/useReviewThread', () => ({ useReviewThread: () => chat.threads }));
+vi.mock('@/shared/conversations/conversationsStore', () => ({
+  useConversationsStore: (select: (state: { sendMessage: () => void }) => unknown) => select({ sendMessage: vi.fn() }),
+}));
 vi.mock('../ColumnStrip', async () => {
   const { useImperativeHandle: imperativeHandle } = await vi.importActual<typeof import('react')>('react');
   return {

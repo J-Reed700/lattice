@@ -31,14 +31,24 @@
 //! - `watcher` — while a window has a review open, noticing that its
 //!   repository moved on
 //! - `events` — the port that tells the page (`git-review://changed`)
+//! - `binding` — making a conversation a chat about a review
+//! - `turn` — the chat's source for a conversation bound to a review: the
+//!   review block (`prompt`), the model's tools (`tools`) and the names it
+//!   points at lines by (`references`)
+//! - `handoff` — the comments as a message for an agent, as Markdown, and the
+//!   message "Review with AI" sends
 //! - `fingerprint` — what a round resolved to, in the string it stores
 //! - `diff_cache` — recent diffs, bounded to 64 MiB
 //! - `globs` — `.gitignore`-style patterns compiled for the domain's rules
-//! - `repository` — the only SQL: reviews, rounds, files, discussions, marks,
-//!   presets and per-repository settings
+//! - `repository` — the only SQL of a review itself: reviews, rounds, files,
+//!   discussions, marks, presets and per-repository settings
+//! - `binding_repository` — the SQL of a chat's binding to a review and of the
+//!   small reads a turn needs beside the review's own tables
 //! - `di` — the service's wiring and its accessor on the container
 //! - `plugin::init()` — the `git-review` Tauri plugin
 
+mod binding;
+mod binding_repository;
 pub mod di;
 mod diff_cache;
 mod diffs;
@@ -48,13 +58,20 @@ pub mod events;
 mod filters;
 mod fingerprint;
 mod globs;
+mod handoff;
 mod interdiff;
+mod notes;
 pub mod plugin;
+mod prompt;
 mod reanchor;
+mod references;
 mod repository;
 pub mod service;
 mod session;
 mod snapshots;
+mod tools;
+pub mod turn;
+mod unified;
 mod watcher;
 
 #[cfg(test)]

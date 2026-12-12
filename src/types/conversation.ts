@@ -13,6 +13,7 @@ import type {
   ConversationMessageBookmarkDto,
   CreateConversationRequestDto,
   ExplorerFocusDto,
+  GitReviewFocusDto,
   ModelOrigin,
   QuoteDto,
   Relation,
@@ -287,6 +288,12 @@ export interface ToolPreferences {
    * conversation's stored root and ignores it otherwise.
    */
   explorerFocus?: ExplorerFocusDto | null;
+  /**
+   * What Review has on screen: the column in focus, the lines picked and the
+   * columns shown. Sent only by a conversation bound to a review; the backend
+   * drops it when it names a round other than the latest.
+   */
+  gitReviewFocus?: GitReviewFocusDto | null;
 }
 
 /**

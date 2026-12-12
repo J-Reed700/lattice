@@ -527,13 +527,18 @@ async fn the_counts_are_right_after_every_write() {
         .unwrap();
     assert_eq!(s.tally().await, (2, 0, 2));
 
+    repository::mark_sent(&s.h.database, &[comment_id(&mine, 0)], 5_000)
+        .await
+        .unwrap();
+    assert_eq!(s.tally().await, (2, 0, 1));
+
     s.h.service
         .delete_comment(&comment_id(&drafted, 0))
         .await
         .unwrap();
     assert_eq!(
         s.tally().await,
-        (1, 0, 1),
+        (1, 0, 0),
         "its discussion went with its only comment"
     );
     assert_eq!(s.open_in("new.rs").await, 0);

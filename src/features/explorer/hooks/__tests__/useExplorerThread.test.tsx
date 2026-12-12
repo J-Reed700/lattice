@@ -60,6 +60,22 @@ describe('the thread a folder opens on', () => {
     expect(conversationUiStore.getState().activeConversationId).toBe('chat-main-1');
   });
 
+  it('is never a review\'s chat, though that chat is bound to the folder too', async () => {
+    mocks.api.listConversationsExplorer.mockResolvedValue({
+      ok: true,
+      data: {
+        conversations: [
+          thread('older', '2026-10-01T10:00:00Z'),
+          { ...thread('review-chat', '2026-10-09T10:00:00Z'), reviewId: 'review-1' },
+        ],
+      },
+    });
+    mocks.api.explorerFoldersList.mockResolvedValue({ ok: true, data: { home: null, folders: [folder(null)] } });
+    const { result } = renderHook(() => useExplorerThread(ROOT, 'project'), { wrapper });
+    await waitFor(() => expect(result.current.activeId).toBe('older'));
+    expect(result.current.threads.map((t) => t.id)).toEqual(['older']);
+  });
+
   it('is the newest when the remembered one is gone', async () => {
     mocks.api.explorerFoldersList.mockResolvedValue({ ok: true, data: { home: null, folders: [folder('deleted')] } });
     const { result } = renderHook(() => useExplorerThread(ROOT, 'project'), { wrapper });

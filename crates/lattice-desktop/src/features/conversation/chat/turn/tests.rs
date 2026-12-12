@@ -620,6 +620,50 @@ fn a_turn_is_handed_the_focus_its_request_carries() {
         .is_none());
 }
 
+/// The review page's focus rides in the same preferences as Explorer's, and
+/// reaches the turn source as its own member of the turn's focus.
+#[test]
+fn a_turn_is_handed_the_review_focus_its_request_carries() {
+    use lattice_core::application::contracts::git_review::{
+        GitReviewFocusDto, LineSpanDto, SideDto,
+    };
+
+    let preferences: ToolPreferences = serde_json::from_value(serde_json::json!({
+        "gitReviewFocus": {
+            "reviewId": "r1",
+            "snapshotId": "s1",
+            "path": "src/a.rs",
+            "side": "head",
+            "selection": { "start": 11, "count": 2 },
+            "visiblePaths": ["src/a.rs"],
+        }
+    }))
+    .unwrap();
+
+    let focus = prepare::turn_focus(Some(&preferences));
+    assert!(focus.explorer.is_none());
+    assert_eq!(
+        focus.git_review,
+        Some(GitReviewFocusDto {
+            review_id: "r1".into(),
+            snapshot_id: "s1".into(),
+            path: Some("src/a.rs".into()),
+            side: Some(SideDto::Head),
+            selection: Some(LineSpanDto {
+                start: 11,
+                count: 2
+            }),
+            visible_paths: vec!["src/a.rs".into()],
+            filter: None,
+        })
+    );
+
+    assert!(prepare::turn_focus(None).git_review.is_none());
+    assert!(prepare::turn_focus(Some(&ToolPreferences::default()))
+        .git_review
+        .is_none());
+}
+
 /// A registry holding the library's core tools.
 struct LibraryTools;
 
@@ -683,6 +727,7 @@ impl lattice_core::application::ports::turn_source::TurnSourcePort for Folder {
         lattice_core::application::ports::turn_source::TurnSourcePolicy {
             routes_to_library: false,
             offers_library_tools: false,
+            offers_outside_tools: true,
             infers_intent: false,
             verifies_cited_only: true,
             drops_session_talk: false,
@@ -754,6 +799,7 @@ impl Course {
             policy: lattice_core::application::ports::turn_source::TurnSourcePolicy {
                 routes_to_library: false,
                 offers_library_tools: true,
+                offers_outside_tools: true,
                 infers_intent: false,
                 verifies_cited_only: false,
                 drops_session_talk: false,
@@ -1036,6 +1082,58 @@ fn an_explorer_turn_searches_the_library_only_when_the_user_turns_it_on() {
     let plain_chat = offered(None, false);
     for name in LIBRARY_TOOL_NAMES {
         assert!(has(&plain_chat, name), "{name} missing from {plain_chat:?}");
+    }
+}
+
+/// A source whose content others wrote (a repository under review) is
+/// offered no tool that reaches outside it, however the user set the turn;
+/// the tools of the source itself, the library the user turned on and the
+/// read-on tool stay.
+#[test]
+fn a_source_that_reads_what_others_wrote_is_offered_no_tool_that_reaches_outside_it() {
+    use lattice_core::application::ports::turn_source::TurnSourcePolicy;
+    let runtime = FakeRuntime {
+        tools: Some(Arc::new(LibraryTools)),
+        ..FakeRuntime::default()
+    };
+    let llm: Arc<dyn LLMPort> = Arc::new(ToolCalling);
+    let sealed: TurnSource = Arc::new(Course {
+        policy: TurnSourcePolicy {
+            offers_outside_tools: false,
+            ..Course::new().policy
+        },
+    });
+    let open: TurnSource = Arc::new(Course::new());
+    let offered = |source: &TurnSource| -> Vec<String> {
+        super::assemble::offered_tools(
+            &runtime,
+            &llm,
+            &[],
+            Some(source),
+            SearchFlags::from_preferences(None),
+            None,
+            super::assemble::Grounding {
+                can_open_pages: false,
+                has_grounded_context: false,
+            },
+        )
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect()
+    };
+    let has = |tools: &[String], name: &str| tools.iter().any(|tool| tool == name);
+
+    let sealed = offered(&sealed);
+    for name in OUTSIDE_TOOL_NAMES {
+        assert!(!has(&sealed, name), "{name} in {sealed:?}");
+    }
+    for name in ["semantic_search", "list_documents", "read_more"] {
+        assert!(has(&sealed, name), "{name} missing from {sealed:?}");
+    }
+
+    let open = offered(&open);
+    for name in ["get_document", "list_attachments"] {
+        assert!(has(&open, name), "{name} missing from {open:?}");
     }
 }
 

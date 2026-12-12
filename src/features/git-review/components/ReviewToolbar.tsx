@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FocusEvent } from 'react';
 
-import { CheckCheck, EyeOff, PanelLeft, RefreshCw, TriangleAlert } from 'lucide-react';
+import { CheckCheck, EyeOff, MessagesSquare, PanelLeft, RefreshCw, Sparkles, TriangleAlert } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/IconButton';
@@ -39,6 +39,13 @@ export interface ReviewToolbarProps {
   onRefresh: () => void;
   /** The review was deleted from the menu: leave the page that showed it. */
   onDeleted: () => void;
+  /** The chat column is shown. With `onToggleChat`, the toolbar has a button for it; without, none. */
+  chatOpen?: boolean;
+  onToggleChat?: () => void;
+  /** "Review with AI" (design §10.9). Without it, no button. */
+  onReviewWithAi?: () => void;
+  /** The pass is being prepared: a second press would only duplicate it. */
+  reviewWithAiBusy?: boolean;
 }
 
 function Totals({ review, truncated }: { review: Wire.GitReviewDto; truncated: boolean }) {
@@ -99,6 +106,10 @@ export function ReviewToolbar({
   refreshing,
   onRefresh,
   onDeleted,
+  chatOpen = false,
+  onToggleChat,
+  onReviewWithAi,
+  reviewWithAiBusy = false,
 }: ReviewToolbarProps) {
   const toolbar = useReviewViewStore((state) => state.toolbar);
   const hideResolved = useDiscussionViewStore((state) => state.hideResolved);
@@ -135,6 +146,7 @@ export function ReviewToolbar({
   const hidden = summarizeHidden(hiddenBy).total;
   const refreshKey = shortcutFor('refresh');
   const refreshTitle = `${stale ?? 'Resolve the comparison again'}${refreshKey ? ` (${refreshKey})` : ''}`;
+  const chatKey = shortcutFor('toggleChat');
 
   // A toolbar shown over the columns is a state of the hidden one only.
   useEffect(() => setPeeking(false), [toolbar]);
@@ -194,6 +206,25 @@ export function ReviewToolbar({
         >
           <CheckCheck aria-hidden="true" />
           Accept all drafts ({review.draftComments})
+        </Button>
+      )}
+      {onReviewWithAi && (
+        <Button type="button" variant="outline" size="sm" disabled={reviewWithAiBusy} onClick={onReviewWithAi}>
+          <Sparkles aria-hidden="true" />
+          Review with AI
+        </Button>
+      )}
+      {onToggleChat && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-pressed={chatOpen}
+          title={`Show or hide the chat${chatKey ? ` (${chatKey})` : ''}`}
+          onClick={onToggleChat}
+        >
+          <MessagesSquare aria-hidden="true" />
+          Chat
         </Button>
       )}
       <Button

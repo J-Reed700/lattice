@@ -100,6 +100,7 @@ impl PreparedTurn {
 pub(super) fn turn_focus(preferences: Option<&ToolPreferences>) -> TurnFocus {
     TurnFocus {
         explorer: preferences.and_then(|preferences| preferences.explorer_focus.clone()),
+        git_review: preferences.and_then(|preferences| preferences.git_review_focus.clone()),
     }
 }
 

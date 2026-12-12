@@ -3,7 +3,6 @@ import { useCallback } from 'react';
 import { listen } from '@tauri-apps/api/event';
 
 import { useApi } from '@/contexts/ApiContext';
-import { folderFocusFor } from '@/features/chat/model/folderThreadHost';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { migrateStagedFiles } from '@/features/chat/stores/stagedFilesStore';
 import { LOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useLoadedModels';
@@ -30,6 +29,7 @@ import {
   type VerificationPatch, VERIFICATION_WAIT_MS,
 } from './messageMetadata';
 import { prepareOptimisticMessages, reconcilePersistedMessages } from './optimisticMessages';
+import { withSurfaceFocus } from './turnFocus';
 import { fetchMessages, toConversationMessage } from '../api/conversationQueryData';
 
 import type { ConversationLifecycleRegistry } from './lifecycleRegistry';
@@ -44,23 +44,6 @@ const setUiError = (error: unknown): void => {
 const isUserInitiatedCancellation = (requestId: string, errorCode?: string): boolean =>
   pendingCancellationRequests.has(requestId)
   && errorCode === ErrorCode.CANCELLED;
-
-/**
- * A turn from an Explorer thread carries what the Explorer shows: the open
- * file and the selected lines. Only while the Explorer is on that thread's
- * folder, since the paths are relative to it.
- */
-const withExplorerFocus = (
-  conversation: Conversation | undefined,
-  toolPreferences: ToolPreferences | undefined
-): ToolPreferences | undefined => {
-  const root = conversation?.explorerRoot;
-  const focus = root ? folderFocusFor(root) : null;
-  if (!focus) return toolPreferences;
-  // Every switch is optional on the wire: a turn sent without preferences
-  // (a regenerate from the message menu) keeps the backend's defaults.
-  return { ...toolPreferences, explorerFocus: focus } as ToolPreferences;
-};
 
 interface TurnLifecycleDependencies {
   queryClient: QueryClient;
@@ -544,7 +527,7 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
       setUiError('No active conversation selected. Create or select a conversation first.');
       return;
     }
-    toolPreferences = withExplorerFocus(
+    toolPreferences = withSurfaceFocus(
       conversations.find(conversation => conversation.id === requestConversationId)
         ?? queryClient.getQueryData<Conversation>(conversationKeys.detail(requestConversationId)),
       toolPreferences
@@ -618,7 +601,7 @@ export function useConversationTurnLifecycle({ queryClient, conversations, inval
       showUserBubble: false,
       invoke: requestId => api.regenerateResponse(
         conversationId,
-        withExplorerFocus(conversations.find(conversation => conversation.id === conversationId)
+        withSurfaceFocus(conversations.find(conversation => conversation.id === conversationId)
           ?? queryClient.getQueryData<Conversation>(conversationKeys.detail(conversationId)), toolPreferences),
         requestId,
         model

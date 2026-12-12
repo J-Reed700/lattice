@@ -3,31 +3,45 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useSearchParams } from 'react-router';
 
 import { SectionLoading } from '@/components/LoadingState';
+import { SplitHandle } from '@/components/ui/SplitHandle';
+import { useExplorerIndexCommands } from '@/features/explorer';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type * as Wire from '@/lib/bindings';
+import { cn } from '@/lib/utils';
 import { toast } from '@/stores/toastStore';
 
 import { ColumnStrip, type ColumnStripHandle } from './ColumnStrip';
 import { FileRail } from './FileRail';
+import { ReferenceColumn } from './ReferenceColumn';
+import { ReviewChat } from './ReviewChat';
 import { ReviewStart } from './ReviewStart';
 import { ReviewToolbar } from './ReviewToolbar';
 import { ReviewUnavailable } from './ReviewUnavailable';
 import { StaleBanner } from './StaleBanner';
 import { useReviewEvents } from '../api/events';
 import { useRefreshReview, useReview, useReviewFiles, useStatsRefresh } from '../api/queries';
+import { useElementWidth } from '../hooks/useElementWidth';
 import { useRepositoryFilter } from '../hooks/useRepositoryFilter';
+import { useReviewChat } from '../hooks/useReviewChat';
+import { ReviewChatActionsContext } from '../hooks/useReviewChatActions';
 import { useReviewKeys } from '../hooks/useReviewKeys';
 import { useReviewPaletteCommands } from '../hooks/useReviewPaletteCommands';
 import { useReviewShortcutSheet } from '../hooks/useReviewShortcutSheet';
+import { useReviewThread } from '../hooks/useReviewThread';
+import { useReviewThreadHost } from '../hooks/useReviewThreadHost';
 import { describeNoChanges } from '../model/comparison';
 import { EMPTY_FILTER, type Filter } from '../model/filter';
 import { REVIEW_START_PATH } from '../model/paths';
-import { useReviewViewStore } from '../stores/reviewViewStore';
+import { DEFAULT_CHAT_PX, MAX_CHAT_PX, MIN_CHAT_PX, useReviewViewStore } from '../stores/reviewViewStore';
 
 import type { FilterEditRequest } from './FilterBar';
 import type { ReviewActionHandlers } from '../model/keymap';
+import type { ReferenceRequest } from '../model/reference';
 
 import './review.css';
+
+/** The columns keep at least this much of the row, whatever the chat is dragged to. */
+const STRIP_MIN_PX = 480;
 
 /** A sentence in the middle of the page, for a list that shows nothing. */
 function Notice({ children, action }: { children: ReactNode; action?: { label: string; onClick: () => void } }) {
@@ -67,6 +81,10 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const clearFilterRequest = useCallback(() => setFilterRequest(null), []);
   const snapshotId = review.data?.snapshot.id ?? null;
   const files = useReviewFiles(reviewId, filter ? snapshotId : null, filter ?? EMPTY_FILTER);
+  // While a new round's files are read, the last round's list is still held; its columns are not this round's.
+  const list = files.data?.snapshotId === snapshotId ? files.data : undefined;
+  const shown = useMemo(() => list?.files ?? [], [list]);
+  const shownPaths = useMemo(() => new Set(shown.map((file) => file.path)), [shown]);
   const focusedPath = useReviewViewStore((state) => state.focusedPath);
   const fileRailOpen = useReviewViewStore((state) => state.fileRailOpen);
   const resetSession = useReviewViewStore((state) => state.resetSession);
@@ -74,10 +92,56 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const cycleToolbar = useReviewViewStore((state) => state.cycleToolbar);
   const toggleDiffMode = useReviewViewStore((state) => state.toggleDiffMode);
   const toggleWrap = useReviewViewStore((state) => state.toggleWrap);
+  const chatOpen = useReviewViewStore((state) => state.chatOpen);
+  const chatSide = useReviewViewStore((state) => state.chatSide);
+  const chatWidth = useReviewViewStore((state) => state.chatWidth);
+  const setChatWidth = useReviewViewStore((state) => state.setChatWidth);
+  const toggleChat = useReviewViewStore((state) => state.toggleChat);
+  const swapChatSide = useReviewViewStore((state) => state.swapChatSide);
   const { mutate: refreshReview, isPending: refreshing } = refresh;
   useStatsRefresh(reviewId, snapshotId, review.data?.statsComplete);
-  // The repository moving on, and discussions written elsewhere, arrive as events while the review is open.
+  // The repository moving on, and discussions the chat writes, arrive as events while the review is open.
   useReviewEvents(reviewId);
+
+  // The review's chat, and the page's side of it: what it is told, where its references open.
+  const root = review.data?.root ?? null;
+  const threads = useReviewThread({
+    reviewId,
+    root,
+    title: review.data?.title ?? null,
+    // A collapsed chat starts no thread; asking it something opens it first.
+    autoCreate: chatOpen && review.data !== undefined,
+  });
+  const { actions: chatActions, focusRequest } = useReviewChat({ review: review.data, filter: filter ?? EMPTY_FILTER, threads });
+  /** A chat reference to a version the strip has no column for, shown read-only beside it. */
+  const [reference, setReference] = useState<ReferenceRequest | null>(null);
+  const referenceCount = useRef(0);
+  const openReference = useCallback((request: Omit<ReferenceRequest, 'nonce'>) => {
+    referenceCount.current += 1;
+    setReference({ ...request, nonce: referenceCount.current });
+  }, []);
+  useReviewThreadHost({
+    reviewId,
+    snapshotId,
+    headKind: review.data?.snapshot.headKind ?? null,
+    filter: filter ?? null,
+    shownPaths,
+    strip: stripRef,
+    onReference: openReference,
+  });
+  const [row, setRow] = useState<HTMLDivElement | null>(null);
+  const rowWidth = useElementWidth(row);
+
+  // Opening a review opens its repository's folder index, so the chat can search the code by meaning.
+  const index = useExplorerIndexCommands();
+  useEffect(() => {
+    if (!root) return;
+    let current = true;
+    void index.open(root, () => current);
+    return () => {
+      current = false;
+    };
+  }, [index, root]);
 
   // A read that fails behind data already shown leaves the page as it is, and says so.
   const reviewRefetchError = review.isRefetchError ? review.error : null;
@@ -120,8 +184,10 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
       refresh: () => {
         if (stale && !refreshing) refreshNow();
       },
+      toggleChat,
+      swapChatSide,
     }),
-    [cycleToolbar, refreshNow, refreshing, stale, toggleDiffMode, toggleWrap],
+    [cycleToolbar, refreshNow, refreshing, stale, swapChatSide, toggleChat, toggleDiffMode, toggleWrap],
   );
   const applyPreset = useCallback(
     (preset: Wire.PresetDto) => {
@@ -145,9 +211,6 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     );
   }
 
-  // While a new round's files are read, the last round's list is still held; its columns are not this round's.
-  const list = files.data?.snapshotId === snapshotId ? files.data : undefined;
-  const shown = list?.files ?? [];
   const clearFilter = { label: 'Clear filter', onClick: () => setEdited(EMPTY_FILTER) };
 
   let body: ReactNode;
@@ -164,38 +227,86 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
       </Notice>
     );
   } else {
-    body = <ColumnStrip ref={stripRef} review={review.data} files={shown} />;
+    body = <ColumnStrip ref={stripRef} review={review.data} files={shown} onAskChat={chatActions.askChat} />;
   }
 
+  // The chat yields to the columns in a narrow window, and is dragged no wider than the row leaves them.
+  const chatMax = rowWidth ? Math.max(MIN_CHAT_PX, Math.min(MAX_CHAT_PX, rowWidth - STRIP_MIN_PX)) : MAX_CHAT_PX;
+  const chatPx = Math.min(chatWidth, chatMax);
+  const chatColumn = chatOpen && (
+    <>
+      {chatSide === 'right' && (
+        <SplitHandle
+          label="Resize chat"
+          width={chatPx}
+          min={MIN_CHAT_PX}
+          max={chatMax}
+          side={-1}
+          onResize={setChatWidth}
+          onReset={() => setChatWidth(DEFAULT_CHAT_PX)}
+        />
+      )}
+      <section
+        aria-label="Chat about this review"
+        className={cn('h-full shrink-0 border-border-subtle', chatSide === 'right' ? 'border-l' : 'border-r')}
+        style={{ width: chatPx }}
+      >
+        <ReviewChat reviewId={reviewId} threads={threads} focusRequest={focusRequest} />
+      </section>
+      {chatSide === 'left' && (
+        <SplitHandle
+          label="Resize chat"
+          width={chatPx}
+          min={MIN_CHAT_PX}
+          max={chatMax}
+          side={1}
+          onResize={setChatWidth}
+          onReset={() => setChatWidth(DEFAULT_CHAT_PX)}
+        />
+      )}
+    </>
+  );
+
   return (
-    <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-bg">
-      <ReviewToolbar
-        review={review.data}
-        list={list}
-        filter={filter ?? EMPTY_FILTER}
-        onFilterChange={setEdited}
-        onPresetApply={applyPreset}
-        filterRequest={filterRequest}
-        onFilterRequestHandled={clearFilterRequest}
-        refreshing={refreshing}
-        onRefresh={refreshNow}
-        onDeleted={() => navigate(REVIEW_START_PATH)}
-      />
-      <StaleBanner review={review.data} onRefresh={refreshNow} refreshing={refreshing} />
-      {/* A row whose strip grows: the chat column joins it later. */}
-      <div className="flex min-h-0 flex-1">
-        {/* It has nothing to show, and shows nothing, when the round has no files and no discussion lost its file. */}
-        {fileRailOpen && (
-          <FileRail
-            reviewId={reviewId}
-            files={shown}
-            focusedPath={focusedPath}
-            onSelect={(path) => stripRef.current?.scrollToPath(path)}
-          />
-        )}
-        <div className="relative min-h-0 min-w-0 flex-1">{body}</div>
+    <ReviewChatActionsContext.Provider value={chatActions}>
+      <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-bg">
+        <ReviewToolbar
+          review={review.data}
+          list={list}
+          filter={filter ?? EMPTY_FILTER}
+          onFilterChange={setEdited}
+          onPresetApply={applyPreset}
+          filterRequest={filterRequest}
+          onFilterRequestHandled={clearFilterRequest}
+          refreshing={refreshing}
+          onRefresh={refreshNow}
+          onDeleted={() => navigate(REVIEW_START_PATH)}
+          chatOpen={chatOpen}
+          onToggleChat={toggleChat}
+          onReviewWithAi={() => void chatActions.reviewWithAi()}
+          reviewWithAiBusy={chatActions.busy}
+        />
+        <StaleBanner review={review.data} onRefresh={refreshNow} refreshing={refreshing} />
+        {/* A row: the chat on its side, the columns, and a read-only column a chat reference opened. */}
+        <div ref={setRow} className="flex min-h-0 flex-1">
+          {chatSide === 'left' && chatColumn}
+          {/* It has nothing to show, and shows nothing, when the round has no files and no discussion lost its file. */}
+          {fileRailOpen && (
+            <FileRail
+              reviewId={reviewId}
+              files={shown}
+              focusedPath={focusedPath}
+              onSelect={(path) => stripRef.current?.scrollToPath(path)}
+            />
+          )}
+          <div className="relative min-h-0 min-w-0 flex-1">{body}</div>
+          {reference && (
+            <ReferenceColumn request={reference} reviewId={reviewId} root={root} onClose={() => setReference(null)} />
+          )}
+          {chatSide === 'right' && chatColumn}
+        </div>
       </div>
-    </div>
+    </ReviewChatActionsContext.Provider>
   );
 }
 

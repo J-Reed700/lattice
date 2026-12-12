@@ -208,3 +208,79 @@ fn an_old_reply_whose_sources_cannot_be_named_is_an_error_and_not_read_without_t
 
     assert!(error.to_string().contains("handle prefix 's'"), "{error}");
 }
+
+/// A version of a file in a review is pointed at as `[r1:11-12]`, saved with
+/// the version it names, and drawn by the page as a path and a target.
+#[test]
+fn a_reply_points_at_lines_of_a_version_of_a_file_in_a_review() {
+    use lattice_core::application::contracts::replies::{RevisionSideDto, RevisionTargetDto};
+    use lattice_core::application::services::model_contract::reply::Place;
+    use lattice_core::application::services::tool_handles::{
+        RevisionFile, RevisionFileRef, RevisionSide,
+    };
+
+    let names = TurnNames::unstored();
+    names
+        .name(RevisionFile(RevisionFileRef::InSnapshot {
+            snapshot_id: "s1".to_owned(),
+            side: RevisionSide::Head,
+            path: "src/a.rs".to_owned(),
+        }))
+        .unwrap();
+    names
+        .name(RevisionFile(RevisionFileRef::AtCommit {
+            commit: "d".repeat(40),
+            path: "src/b.rs".to_owned(),
+        }))
+        .unwrap();
+    let revision_markers = markers(None).of_lines::<RevisionFile>(Place::Inline);
+
+    let reply = ReplyText::read(
+        &names,
+        revision_markers,
+        "It overflows at [r1:11-12] and [r2:3].",
+    );
+    assert_eq!(reply.text, "It overflows at [r1:11-12] and [r2:3].");
+    assert_eq!(reply.references.len(), 2);
+
+    let in_round = wire(&reply.references[0].reference);
+    assert_eq!(in_round.kind, "revision");
+    assert_eq!(in_round.name.as_deref(), Some("src/a.rs"));
+    assert_eq!(
+        in_round.lines,
+        Some(LinesDto {
+            first: 11,
+            last: 12
+        })
+    );
+    assert_eq!(
+        in_round.revision,
+        Some(RevisionTargetDto::InSnapshot {
+            snapshot_id: "s1".to_owned(),
+            side: RevisionSideDto::Head,
+            path: "src/a.rs".to_owned(),
+        })
+    );
+    let at_commit = wire(&reply.references[1].reference);
+    assert_eq!(at_commit.name.as_deref(), Some("src/b.rs"));
+    assert_eq!(
+        at_commit.revision,
+        Some(RevisionTargetDto::AtCommit {
+            commit: "d".repeat(40),
+            path: "src/b.rs".to_owned(),
+        })
+    );
+
+    let metadata = json!({ "references": reply.metadata() });
+    assert_eq!(
+        ReplyText::stored(&reply.text, &metadata),
+        Some(reply.clone()),
+        "a saved reply gives its references back"
+    );
+
+    let plain = ReplyText::read(&names, markers(None), "See [r1:11].");
+    assert!(
+        plain.references.is_empty(),
+        "a turn that cannot point into a review keeps the marker as text"
+    );
+}

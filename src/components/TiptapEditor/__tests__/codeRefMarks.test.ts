@@ -2,6 +2,7 @@ import { Editor } from '@tiptap/core';
 import { Markdown } from 'tiptap-markdown';
 import { describe, expect, it } from 'vitest';
 
+import type { RevisionTargetDto } from '@/lib/bindings';
 import { filePiece, said } from '@/tests/replyFixtures';
 import { drawReply, type FileTarget } from '@/utils/replyPieces';
 
@@ -9,6 +10,26 @@ import { createExtensions } from '../extensions';
 import { CodeRefMarks, codeRefMarksKey } from '../extensions/codeRefMarks';
 
 import type { DecorationSet } from '@tiptap/pm/view';
+
+function chipAttributes(markdown: string, files: readonly FileTarget[]): Record<string, string>[] {
+  const editor = new Editor({
+    extensions: [
+      ...createExtensions(),
+      CodeRefMarks.configure({ isEnabled: () => false, getFiles: () => files }),
+      Markdown.configure({ html: false }),
+    ],
+    content: markdown,
+    editable: false,
+  });
+  const plugin = editor.state.plugins.find((candidate) => candidate.spec.key === codeRefMarksKey);
+  const set = plugin?.props.decorations?.call(plugin, editor.state) as DecorationSet;
+  const attributes = set
+    .find()
+    .map((decoration) => (decoration as unknown as { type: { attrs: Record<string, string> } }).type.attrs)
+    .filter((attrs) => attrs['data-code-ref']);
+  editor.destroy();
+  return attributes;
+}
 
 function drawnRefs(markdown: string, files: readonly FileTarget[], links = true): string[] {
   const editor = new Editor({
@@ -64,5 +85,26 @@ describe('CodeRefMarks', () => {
     const markdown = 'See [the entry](src/main.rs#L20-L22) and [the docs](https://example.com/a.rs).';
     expect(drawnRefs(markdown, [])).toEqual(['src/main.rs:20-22']);
     expect(drawnRefs(markdown, [], false)).toEqual([]);
+  });
+
+  it('carries the version a review\'s reference points at on its chip, for the host to open', () => {
+    const revision: RevisionTargetDto = { at: 'inSnapshot', snapshotId: 's1', side: 'base', path: 'src/a.rs' };
+    const files: FileTarget[] = [
+      { name: 'src/a.rs', lines: { first: 11, last: 12 }, revision },
+      { name: 'src/b.rs', lines: null },
+    ];
+    const drawn = drawReply(
+      [
+        { type: 'reference', reference: { written: '[r1]', kind: 'revision', number: 1, name: 'src/a.rs', lines: { first: 11, last: 12 }, revision } },
+        said(' and '),
+        { type: 'reference', reference: { written: '[f2]', kind: 'file', number: 2, name: 'src/b.rs', lines: null } },
+      ],
+      true,
+    );
+    expect(drawn.files).toEqual(files);
+    const [first, second] = chipAttributes(drawn.markdown, drawn.files);
+    expect(JSON.parse(first?.['data-code-ref-revision'] ?? 'null')).toEqual(revision);
+    expect(first).toMatchObject({ 'data-code-ref': 'src/a.rs', 'data-code-ref-start': '11', 'data-code-ref-end': '12' });
+    expect(second).not.toHaveProperty('data-code-ref-revision');
   });
 });

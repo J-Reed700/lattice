@@ -82,6 +82,10 @@ pub struct ConversationDto {
     /// path. Set only on Explorer threads; Chat leaves them out of its list
     /// so a thread is never continued without its folder.
     pub explorer_root: Option<String>,
+    /// The review a Review thread is bound to. Review threads also have an
+    /// `explorer_root` (their repository's folder); Chat and Explorer leave
+    /// them out of their lists, and Review lists them.
+    pub review_id: Option<String>,
     /// The course a tutor chat teaches from. Set only on tutor chats, which
     /// live in the course's Tutor tab; Chat leaves them out of its list.
     pub program_id: Option<String>,
@@ -360,6 +364,7 @@ mod tests {
             forked_from_conversation_id: None,
             forked_from_message_id: None,
             explorer_root: None,
+            review_id: None,
             program_id: None,
             lesson_id: None,
             tangent_parent_id: None,

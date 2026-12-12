@@ -105,6 +105,7 @@ fn reference(number: u32, support: &SupportDto) -> ReplyPieceDto {
             number,
             lines: None,
             name: None,
+            revision: None,
             support: Some(support.clone()),
         },
     }

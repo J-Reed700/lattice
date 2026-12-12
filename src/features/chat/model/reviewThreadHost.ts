@@ -1,0 +1,35 @@
+import type { GitReviewFocusDto, LinesDto, RevisionTargetDto } from '@/lib/bindings';
+
+/**
+ * The surface that shows a review's change set, as `folderThreadHost` is the
+ * surface that shows a folder. Chat reaches Review only through this: what a
+ * turn from the review's thread carries, and where a line reference in an
+ * answer opens. Review registers itself while its page is open; with nothing
+ * registered a turn carries no focus and a line reference opens nothing.
+ */
+export interface ReviewThreadHost {
+  /** The column in focus, the lines picked and the columns on screen while the page shows `reviewId`, else null. */
+  focusFor: (reviewId: string) => GitReviewFocusDto | null;
+  /** Show a version of a file the review read, at `range` when the reference names lines. */
+  reveal: (target: RevisionTargetDto, range: LinesDto | null) => void;
+  /** Show a file as the folder holds it on disk, at `range` when the reference names lines. */
+  revealOnDisk: (path: string, range: LinesDto | null) => void;
+}
+
+let host: ReviewThreadHost | null = null;
+
+export function setReviewThreadHost(next: ReviewThreadHost | null): void {
+  host = next;
+}
+
+export function reviewFocusFor(reviewId: string): GitReviewFocusDto | null {
+  return host?.focusFor(reviewId) ?? null;
+}
+
+export function revealInReview(target: RevisionTargetDto, range: LinesDto | null): void {
+  host?.reveal(target, range);
+}
+
+export function revealOnDiskInReview(path: string, range: LinesDto | null): void {
+  host?.revealOnDisk(path, range);
+}

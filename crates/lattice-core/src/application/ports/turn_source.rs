@@ -22,6 +22,14 @@ pub struct TurnSourcePolicy {
     /// The library's search tools are offered without the user turning the
     /// library on.
     pub offers_library_tools: bool,
+    /// The turn may call the tools that reach outside the source and the
+    /// conversation: the library's documents and attachments, web and wiki
+    /// search and pages, pictures from the web, and the user's custom tools.
+    /// A source whose content others wrote (a repository under review) turns
+    /// them off: text in it can ask the model for anything, and with no tool to
+    /// send what the turn can read to somewhere else, or to read what it was
+    /// not asked about, the ask has nowhere to go.
+    pub offers_outside_tools: bool,
     /// Web search and deep research may be inferred from the message.
     /// Otherwise the turn takes only what the user turned on.
     pub infers_intent: bool,

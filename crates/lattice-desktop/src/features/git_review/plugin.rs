@@ -7,14 +7,17 @@
 //!
 //! Commands are grouped by topic: reviews and their rounds (`reviews`), a
 //! round's files and diffs (`files`), filters and settings (`presets`),
-//! and discussions, round interdiff and the repository watch (`discussions`).
+//! discussions, round interdiff and the repository watch (`discussions`),
+//! and a review's chat: binding a thread, the handoff and the export (`chat`).
 
 mod args;
+mod chat;
 mod discussions;
 mod files;
 mod presets;
 mod reviews;
 
+pub use chat::*;
 pub use discussions::*;
 pub use files::*;
 pub use presets::*;
@@ -66,7 +69,12 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             git_review_dismiss_drafts,
             git_review_interdiff,
             git_review_watch,
-            git_review_unwatch
+            git_review_unwatch,
+            git_review_bind_conversation,
+            git_review_compose_handoff,
+            git_review_mark_sent,
+            git_review_compose_ai_pass,
+            git_review_export_markdown
         ])
         .build()
 }
