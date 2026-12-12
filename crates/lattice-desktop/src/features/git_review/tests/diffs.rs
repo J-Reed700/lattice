@@ -233,13 +233,13 @@ async fn a_committed_round_is_read_once_and_a_working_folder_is_read_every_time(
         .unwrap();
     assert_eq!(
         h.repo.reads() - before,
-        4,
-        "files on disk can change, so they are not cached"
+        2,
+        "files on disk can change, so they are not cached: the base is read each time, the head from the review's copy"
     );
 }
 
 #[tokio::test]
-async fn an_earlier_round_of_the_working_folder_cannot_be_read_but_a_committed_one_can() {
+async fn an_earlier_round_of_the_working_folder_is_read_from_what_the_review_kept_of_it() {
     let h = Harness::new().await;
     let base = h.repo.add_commit(None, &[("a.rs", "1\n")]);
     let feat = h.repo.add_commit(Some(&base), &[("a.rs", "1\n2\n")]);
@@ -263,11 +263,22 @@ async fn an_earlier_round_of_the_working_folder_cannot_be_read_but_a_committed_o
     h.repo.set_worktree(&[("a.rs", "1\n2\n3\n4\n")]);
     h.service.refresh(&working_id).await.unwrap();
 
-    // Round 1 of the working-folder review is no longer the latest.
-    let earlier = diff_of(&h, &working, "a.rs", DiffOptions::default(), false).await;
+    // Round 1 of the working-folder review is no longer the latest, and the
+    // file has moved on, but the review kept what the round read.
+    let earlier = diff_of(&h, &working, "a.rs", DiffOptions::default(), false)
+        .await
+        .unwrap();
+    assert_eq!(earlier.head.unwrap().text.as_deref(), Some("1\n2\n3\n"));
+
+    // Without that copy the file on disk is not the round's version.
+    sqlx::query("DELETE FROM git_review_kept_blobs")
+        .execute(&h.pool)
+        .await
+        .unwrap();
+    let refused = diff_of(&h, &working, "a.rs", DiffOptions::default(), false).await;
     assert!(
-        matches!(earlier, Err(AppError::InvalidState(_))),
-        "{earlier:?}"
+        matches!(refused, Err(AppError::InvalidState(_))),
+        "{refused:?}"
     );
 
     // A committed round reads again whatever has happened since.
@@ -359,7 +370,7 @@ async fn a_file_at_a_commit_is_found_by_its_path_without_walking_the_tree() {
 }
 
 #[tokio::test]
-async fn a_working_folder_file_edited_after_the_round_is_not_shown_as_the_rounds() {
+async fn a_working_folder_file_edited_after_the_round_is_shown_as_the_round_kept_it() {
     // No stats at creation, so a diff that taught them would show.
     let h = Harness::with_stats_budget(std::time::Duration::ZERO).await;
     let c1 = h.repo.add_commit(None, &[("a.rs", "1\n")]);
@@ -367,6 +378,34 @@ async fn a_working_folder_file_edited_after_the_round_is_not_shown_as_the_rounds
     h.repo.set_worktree(&[("a.rs", "1\n2\n")]);
     let review = uncommitted(&h).await;
     let (review_id, _) = ids(&review);
+
+    h.repo.set_worktree(&[("a.rs", "1\nsomething else\n")]);
+    let shown = diff_of(&h, &review, "a.rs", DiffOptions::default(), false)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        shown.head.unwrap().text.as_deref(),
+        Some("1\n2\n"),
+        "the round's version, not what is on disk now"
+    );
+    assert!(h.service.get(&review_id).await.unwrap().stats_complete);
+}
+
+#[tokio::test]
+async fn a_working_folder_file_edited_after_the_round_is_not_shown_as_the_rounds_when_it_was_not_kept(
+) {
+    // No stats at creation, so a diff that taught them would show.
+    let h = Harness::with_stats_budget(std::time::Duration::ZERO).await;
+    let c1 = h.repo.add_commit(None, &[("a.rs", "1\n")]);
+    h.repo.set_branch("main", &c1);
+    h.repo.set_worktree(&[("a.rs", "1\n2\n")]);
+    let review = uncommitted(&h).await;
+    let (review_id, _) = ids(&review);
+    sqlx::query("DELETE FROM git_review_kept_blobs")
+        .execute(&h.pool)
+        .await
+        .unwrap();
 
     h.repo.set_worktree(&[("a.rs", "1\nsomething else\n")]);
     let refused = diff_of(&h, &review, "a.rs", DiffOptions::default(), false).await;
@@ -396,7 +435,7 @@ async fn a_working_folder_file_edited_after_the_round_is_not_shown_as_the_rounds
 }
 
 #[tokio::test]
-async fn a_staged_file_changed_after_the_round_is_not_shown_as_the_rounds() {
+async fn a_staged_file_changed_after_the_round_is_shown_as_the_round_kept_it() {
     let h = Harness::new().await;
     let c1 = h.repo.add_commit(None, &[("a.rs", "1\n")]);
     h.repo.set_branch("main", &c1);
@@ -408,12 +447,11 @@ async fn a_staged_file_changed_after_the_round_is_not_shown_as_the_rounds() {
         .unwrap();
 
     h.repo.set_index(&[("a.rs", "1\nstaged again\n")]);
-    let refused = diff_of(&h, &review, "a.rs", DiffOptions::default(), false).await;
+    let shown = diff_of(&h, &review, "a.rs", DiffOptions::default(), false)
+        .await
+        .unwrap();
 
-    assert!(
-        matches!(refused, Err(AppError::InvalidState(_))),
-        "{refused:?}"
-    );
+    assert_eq!(shown.head.unwrap().text.as_deref(), Some("1\nstaged\n"));
 }
 
 #[tokio::test]

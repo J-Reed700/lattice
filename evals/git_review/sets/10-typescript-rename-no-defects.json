@@ -1,0 +1,19 @@
+{
+  "name": "typescript-rename-no-defects",
+  "language": "typescript",
+  "about": "renames and doc comments",
+  "title": "Clearer names",
+  "base": [
+    {
+      "path": "src/math.ts",
+      "text": "/** Adds two numbers. */\nexport function add(a: number, b: number): number {\n  return a + b;\n}\n\nexport function sub(a: number, b: number): number {\n  return a - b;\n}\n"
+    }
+  ],
+  "head": [
+    {
+      "path": "src/math.ts",
+      "text": "/** Adds two numbers and returns their sum. */\nexport function add(left: number, right: number): number {\n  return left + right;\n}\n\n/** Subtracts `right` from `left`. */\nexport function subtract(left: number, right: number): number {\n  return left - right;\n}\n"
+    }
+  ],
+  "defects": []
+}

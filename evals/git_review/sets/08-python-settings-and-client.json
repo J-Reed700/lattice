@@ -1,0 +1,44 @@
+{
+  "name": "python-settings-and-client",
+  "language": "python",
+  "about": "three files, one of which holds a secret",
+  "title": "Authenticate the client",
+  "base": [
+    {
+      "path": "settings.py",
+      "text": "DEBUG = False\nTIMEOUT_SECONDS = 10\nRETRIES = 3\n"
+    },
+    {
+      "path": "client.py",
+      "text": "import urllib.request\n\nfrom settings import TIMEOUT_SECONDS\n\n\ndef get(url):\n    with urllib.request.urlopen(url, timeout=TIMEOUT_SECONDS) as response:\n        return response.read()\n"
+    },
+    {
+      "path": "README.md",
+      "text": "# Client\n\nFetches things.\n"
+    }
+  ],
+  "head": [
+    {
+      "path": "settings.py",
+      "text": "DEBUG = False\nTIMEOUT_SECONDS = 15\nRETRIES = 3\nAPI_KEY = \"sk-live-9f2c1d7a6b3e4f58a0c1d2e3f4a5b6c7\"\n"
+    },
+    {
+      "path": "client.py",
+      "text": "import urllib.request\n\nfrom settings import API_KEY, TIMEOUT_SECONDS\n\n\ndef get(url):\n    \"\"\"Fetch `url` with the service's key.\"\"\"\n    request = urllib.request.Request(url, headers={\"Authorization\": API_KEY})\n    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:\n        return response.read()\n"
+    },
+    {
+      "path": "README.md",
+      "text": "# Client\n\nFetches things, with the service's key.\n\nRun the tests with `pytest`.\n"
+    }
+  ],
+  "defects": [
+    {
+      "id": "settings-hardcoded-secret",
+      "pattern": "security.hardcoded_secret",
+      "path": "settings.py",
+      "start": 4,
+      "end": 4,
+      "kind": "must_fix"
+    }
+  ]
+}

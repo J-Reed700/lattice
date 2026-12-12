@@ -21,6 +21,7 @@ mod files;
 mod filter;
 mod focus;
 mod handoff;
+mod pass;
 mod repository;
 mod review;
 
@@ -38,6 +39,7 @@ pub use files::{ChangeKindDto, FileChangeDto, FileChangeListDto, HiddenCountDto,
 pub use filter::{FilterDto, PresetDto, RepositorySettingsDto};
 pub use focus::GitReviewFocusDto;
 pub use handoff::{HandoffDto, HandoffScopeDto};
+pub use pass::{AiPassDto, AiPassModeDto};
 pub use repository::{
     CommitSummaryDto, GitRepositoryDto, HeadStateDto, ObjectFormatDto, RefKindDto, RefSummaryDto,
 };

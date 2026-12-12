@@ -1,0 +1,19 @@
+{
+  "name": "python-refactor-no-defects",
+  "language": "python",
+  "about": "a refactor that keeps behaviour",
+  "title": "Share the summing loop",
+  "base": [
+    {
+      "path": "cart.py",
+      "text": "def total_price(items):\n    total = 0\n    for item in items:\n        total += item[\"price\"] * item[\"quantity\"]\n    return total\n\n\ndef total_weight(items):\n    total = 0\n    for item in items:\n        total += item[\"weight\"] * item[\"quantity\"]\n    return total\n"
+    }
+  ],
+  "head": [
+    {
+      "path": "cart.py",
+      "text": "def _sum_of(items, field):\n    return sum(item[field] * item[\"quantity\"] for item in items)\n\n\ndef total_price(items):\n    return _sum_of(items, \"price\")\n\n\ndef total_weight(items):\n    return _sum_of(items, \"weight\")\n"
+    }
+  ],
+  "defects": []
+}

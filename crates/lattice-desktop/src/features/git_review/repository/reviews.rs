@@ -2,12 +2,14 @@
 //! user's "viewed" marks (design §8.1, §8.2).
 
 use super::discussions::{self, AnchorUpdate, DiscussionCount};
+use super::kept_blobs;
 use super::records::{comparison_from_json, comparison_to_json};
 use super::{
     bind_size, count, db_error, flag, integer, optional_count, optional_integer, optional_text,
     text,
 };
 use crate::features::git_review::errors::{file_not_in_round, review_not_found, unreadable};
+use crate::features::git_review::kept::Keep;
 use lattice_core::domain::git_review::viewed::Mark;
 use lattice_core::domain::git_review::{
     BlobId, BlobRef, ChangeKind, ChangeStatus, CommitId, ComparisonSpec, DiscussionId, FileChange,
@@ -100,6 +102,9 @@ pub struct SnapshotAppend<'a> {
     /// Every discussion the refresh read. The append is refused when the
     /// review holds others by now, which no one has re-anchored.
     pub discussions_read: &'a [DiscussionId],
+    /// The versions of files git does not keep that the round read, written
+    /// with it (design §8.2).
+    pub keep: &'a Keep<'a>,
     pub now: i64,
 }
 
@@ -152,26 +157,38 @@ fn save_error(error: impl std::fmt::Display) -> AppError {
     AppError::Database(format!("Failed to save the review: {error}"))
 }
 
-/// Writes a review, its first round and that round's files, in one unit of
-/// work.
+/// Writes a review, its first round, that round's files and the versions of
+/// them git does not keep, in one unit of work.
 pub async fn create_review(
     db: &Database,
     review: &ReviewRecord,
     snapshot: &SnapshotRecord,
     files: &[FileChange],
+    keep: &Keep<'_>,
 ) -> Result<()> {
     let mut tx = db.begin_write().await.map_err(save_error)?;
     insert_review_in(&mut tx, review).await?;
     insert_snapshot_in(&mut tx, snapshot).await?;
     insert_files_in(&mut tx, &snapshot.id, files).await?;
+    kept_blobs::keep_in(
+        &mut tx,
+        &review.id,
+        &snapshot.id,
+        keep.blobs,
+        keep.review_bytes,
+        review.created_at,
+    )
+    .await?;
     tx.commit().await.map_err(save_error)
 }
 
 /// Appends a round: the snapshot and its files, the new anchor of every
-/// discussion a refresh moved, and the review's own `updated_at` (and
-/// comparison, when it changed), in one unit of work. Nothing is written when
-/// any part is refused, so a crash never leaves a round whose discussions are
-/// still anchored to the one before.
+/// discussion a refresh moved, the versions of files git does not keep that
+/// the round read (and the ones the review no longer has room for, dropped),
+/// and the review's own `updated_at` (and comparison, when it changed), in one
+/// unit of work. Nothing is written when any part is refused, so a crash never
+/// leaves a round whose discussions are still anchored to the one before, nor
+/// a round without the versions it read.
 pub async fn append_snapshot(db: &Database, append: &SnapshotAppend<'_>) -> Result<()> {
     let mut tx = db.begin_write().await.map_err(save_error)?;
     ensure_next_round_in(&mut tx, append.review, append.snapshot.sequence).await?;
@@ -186,6 +203,15 @@ pub async fn append_snapshot(db: &Database, append: &SnapshotAppend<'_>) -> Resu
         append.review,
         append.comparison,
         append.title,
+        append.now,
+    )
+    .await?;
+    kept_blobs::keep_in(
+        &mut tx,
+        append.review,
+        &append.snapshot.id,
+        append.keep.blobs,
+        append.keep.review_bytes,
         append.now,
     )
     .await?;
