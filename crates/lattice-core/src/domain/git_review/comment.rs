@@ -448,8 +448,9 @@ impl Discussion {
 
     /// Whether the discussion holds together: a sound anchor, at least one
     /// comment, no comment twice, sound comments, comments from the code host
-    /// only in a discussion from there, and a code host's id for the thread
-    /// of every such discussion.
+    /// only in a discussion that has the host's thread (one imported from
+    /// there, or one started here and published), and a code host's id for the
+    /// thread of every discussion from there.
     pub fn validate(&self) -> DomainResult<()> {
         self.anchor.validate()?;
         if self.comments.is_empty() {
@@ -466,9 +467,9 @@ impl Discussion {
             if !seen.insert(&comment.id) {
                 return Err(refused("A discussion can't hold the same comment twice."));
             }
-            if comment.author == Author::Forge && self.origin != Origin::Forge {
+            if comment.author == Author::Forge && self.forge_thread_id.is_none() {
                 return Err(refused(
-                    "Comments from the code host belong in discussions from the code host.",
+                    "Comments from the code host belong in a discussion that has the host's thread.",
                 ));
             }
         }
