@@ -85,6 +85,8 @@ export interface ExplorerState {
   toggleExpanded: (_path: string) => void;
   setExpanded: (_path: string, _open: boolean) => void;
   openFile: (_path: string) => void;
+  /** Open a file with the folders above it expanded, as a link from another page does. */
+  showFile: (_path: string) => void;
   /** Reopen the file before this one, as a browser's Back does. */
   goBack: () => void;
   /** Reopen the file Back left, until another file is opened. */
@@ -179,6 +181,16 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
     const path = get().aliases[cited] ?? cited;
     if (get().openPath === path) return;
     set({ ...leaving(get()), openPath: path, selection: null, highlight: null });
+  },
+
+  showFile: (cited) => {
+    const path = get().aliases[cited] ?? cited;
+    const expanded = withAncestors(get().expanded, path);
+    if (get().openPath === path) {
+      if (expanded !== get().expanded) set({ expanded });
+      return;
+    }
+    set({ ...leaving(get()), expanded, openPath: path, selection: null, highlight: null });
   },
 
   goBack: () => {

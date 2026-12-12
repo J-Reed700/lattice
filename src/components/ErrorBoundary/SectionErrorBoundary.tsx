@@ -112,6 +112,14 @@ export function ExplorerSectionErrorBoundary({ children }: { children: React.Rea
   );
 }
 
+export function ReviewSectionErrorBoundary({ children }: { children: React.ReactNode }) {
+  return (
+    <SectionErrorBoundary sectionName="Review">
+      {children}
+    </SectionErrorBoundary>
+  );
+}
+
 export function SettingsSectionErrorBoundary({ children }: { children: React.ReactNode }) {
   return (
     <SectionErrorBoundary sectionName="Settings">

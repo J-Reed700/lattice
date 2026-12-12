@@ -1,0 +1,248 @@
+/**
+ * Review's UI state, and only that: how the toolbar, the diffs and the
+ * columns are laid out, and what the reader has focused or selected. The
+ * reviews, their files and diffs belong to the backend and live in React
+ * Query (design §12.7).
+ *
+ * Preferences survive a restart under one key, `review.view`; the focused
+ * column, the selection and which columns are collapsed belong to the session.
+ */
+
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+
+import { DEFAULT_DIFF_OPTIONS, type DiffOptions } from '../model/diffOptions';
+
+export type DiffMode = 'unified' | 'split';
+export type ToolbarState = 'full' | 'compact' | 'hidden';
+export type ColumnOrder = 'tree' | 'largest' | 'discussions' | 'unviewed';
+export type ColumnWidth = { kind: 'fit'; across: 1 | 2 | 3 } | { kind: 'px'; px: number };
+
+/** Lines the reader picked in a column; sent with the next chat turn once Review has a chat. */
+export interface LineSelection {
+  path: string;
+  side: 'base' | 'head';
+  startLine: number;
+  lineCount: number;
+}
+
+export const MIN_COLUMN_PX = 420;
+export const MAX_COLUMN_PX = 2400;
+/** About 100 characters of 12.5 px mono. Split starts at twice this. */
+export const DEFAULT_UNIFIED_PX = 760;
+/** Per-column widths are kept for this many reviews, the ones touched last. */
+export const MAX_REVIEWS_WITH_WIDTHS = 50;
+
+export const REVIEW_VIEW_STORAGE_KEY = 'review.view';
+const STORAGE_VERSION = 1;
+
+export interface ReviewViewState {
+  // Persisted.
+  toolbar: ToolbarState;
+  /** Full, then compact, then hidden, then full again. */
+  cycleToolbar: () => void;
+  diffMode: DiffMode;
+  setDiffMode: (mode: DiffMode) => void;
+  toggleDiffMode: () => void;
+  wrap: boolean;
+  toggleWrap: () => void;
+  diffOptions: DiffOptions;
+  setDiffOptions: (options: DiffOptions) => void;
+  defaultWidth: ColumnWidth;
+  setDefaultWidth: (width: ColumnWidth) => void;
+  columnOrder: ColumnOrder;
+  setColumnOrder: (order: ColumnOrder) => void;
+  fileRailOpen: boolean;
+  toggleFileRail: () => void;
+  autoCollapseViewed: boolean;
+  setAutoCollapseViewed: (on: boolean) => void;
+  /** Widths the reader dragged columns to, by review and path. */
+  columnWidths: Record<string, Record<string, number>>;
+  /** The reviews in `columnWidths`, least recently touched first: the 51st evicts the first. */
+  columnWidthReviews: string[];
+  /** `null` clears the column's own width. Widths are clamped to the allowed range. */
+  setColumnWidth: (reviewId: string, path: string, px: number | null) => void;
+  // Session only.
+  collapsed: Record<string, boolean>;
+  toggleCollapsed: (path: string) => void;
+  focusedPath: string | null;
+  setFocusedPath: (path: string | null) => void;
+  selection: LineSelection | null;
+  setSelection: (selection: LineSelection | null) => void;
+  /** Forgets what belongs to the review just left: collapsed columns, focus and selection. */
+  resetSession: () => void;
+}
+
+type PersistedView = Pick<
+  ReviewViewState,
+  | 'toolbar'
+  | 'diffMode'
+  | 'wrap'
+  | 'diffOptions'
+  | 'defaultWidth'
+  | 'columnOrder'
+  | 'fileRailOpen'
+  | 'autoCollapseViewed'
+  | 'columnWidths'
+  | 'columnWidthReviews'
+>;
+
+const DEFAULTS: PersistedView = {
+  toolbar: 'full',
+  diffMode: 'unified',
+  wrap: false,
+  diffOptions: DEFAULT_DIFF_OPTIONS,
+  defaultWidth: { kind: 'px', px: DEFAULT_UNIFIED_PX },
+  columnOrder: 'tree',
+  fileRailOpen: true,
+  autoCollapseViewed: false,
+  columnWidths: {},
+  columnWidthReviews: [],
+};
+
+const NEXT_TOOLBAR: Record<ToolbarState, ToolbarState> = { full: 'compact', compact: 'hidden', hidden: 'full' };
+
+export const clampColumnPx = (px: number): number => Math.round(Math.min(MAX_COLUMN_PX, Math.max(MIN_COLUMN_PX, px)));
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const oneOf = <T extends string>(allowed: readonly T[], value: unknown, fallback: T): T =>
+  allowed.find((candidate) => candidate === value) ?? fallback;
+
+function sanitizeWidth(value: unknown): ColumnWidth {
+  if (isRecord(value) && value.kind === 'fit' && (value.across === 1 || value.across === 2 || value.across === 3)) {
+    return { kind: 'fit', across: value.across };
+  }
+  if (isRecord(value) && value.kind === 'px' && typeof value.px === 'number' && Number.isFinite(value.px)) {
+    return { kind: 'px', px: clampColumnPx(value.px) };
+  }
+  return DEFAULTS.defaultWidth;
+}
+
+function sanitizeDiffOptions(value: unknown): DiffOptions {
+  if (!isRecord(value)) return DEFAULTS.diffOptions;
+  return {
+    whitespace: oneOf(['exact', 'ignoreTrailing', 'ignoreAll'], value.whitespace, DEFAULTS.diffOptions.whitespace),
+    eol: oneOf(['exact', 'normalize'], value.eol, DEFAULTS.diffOptions.eol),
+  };
+}
+
+/** The kept widths, with anything that is not a review's path-to-pixels map left out, the oldest reviews dropped past the bound. */
+function sanitizeWidths(widths: unknown, order: unknown): Pick<PersistedView, 'columnWidths' | 'columnWidthReviews'> {
+  const kept: Record<string, Record<string, number>> = {};
+  const reviews: string[] = [];
+  const listed: unknown[] = Array.isArray(order) ? order : [];
+  for (const reviewId of listed) {
+    const own = isRecord(widths) && typeof reviewId === 'string' ? widths[reviewId] : undefined;
+    if (typeof reviewId !== 'string' || !isRecord(own) || reviews.includes(reviewId)) continue;
+    const byPath: Record<string, number> = {};
+    for (const [path, px] of Object.entries(own)) {
+      if (typeof px === 'number' && Number.isFinite(px)) byPath[path] = clampColumnPx(px);
+    }
+    if (Object.keys(byPath).length === 0) continue;
+    kept[reviewId] = byPath;
+    reviews.push(reviewId);
+  }
+  const recent = reviews.slice(-MAX_REVIEWS_WITH_WIDTHS);
+  return {
+    columnWidths: Object.fromEntries(recent.map((reviewId) => [reviewId, kept[reviewId]])),
+    columnWidthReviews: recent,
+  };
+}
+
+/**
+ * Whatever storage holds, as a valid `PersistedView`: a field that is
+ * missing, of another type or out of range takes its default, so an older
+ * build's keys, a newer build's, or a hand edit never reach the UI.
+ */
+export function sanitizePersisted(value: unknown): PersistedView {
+  const stored = isRecord(value) ? value : {};
+  return {
+    toolbar: oneOf(['full', 'compact', 'hidden'], stored.toolbar, DEFAULTS.toolbar),
+    diffMode: oneOf(['unified', 'split'], stored.diffMode, DEFAULTS.diffMode),
+    wrap: typeof stored.wrap === 'boolean' ? stored.wrap : DEFAULTS.wrap,
+    diffOptions: sanitizeDiffOptions(stored.diffOptions),
+    defaultWidth: sanitizeWidth(stored.defaultWidth),
+    columnOrder: oneOf(['tree', 'largest', 'discussions', 'unviewed'], stored.columnOrder, DEFAULTS.columnOrder),
+    fileRailOpen: typeof stored.fileRailOpen === 'boolean' ? stored.fileRailOpen : DEFAULTS.fileRailOpen,
+    autoCollapseViewed:
+      typeof stored.autoCollapseViewed === 'boolean' ? stored.autoCollapseViewed : DEFAULTS.autoCollapseViewed,
+    ...sanitizeWidths(stored.columnWidths, stored.columnWidthReviews),
+  };
+}
+
+export const useReviewViewStore = create<ReviewViewState>()(
+  persist(
+    (set) => ({
+      ...DEFAULTS,
+      collapsed: {},
+      focusedPath: null,
+      selection: null,
+
+      cycleToolbar: () => set((state) => ({ toolbar: NEXT_TOOLBAR[state.toolbar] })),
+      setDiffMode: (diffMode) => set({ diffMode }),
+      toggleDiffMode: () => set((state) => ({ diffMode: state.diffMode === 'unified' ? 'split' : 'unified' })),
+      toggleWrap: () => set((state) => ({ wrap: !state.wrap })),
+      setDiffOptions: (diffOptions) => set({ diffOptions }),
+      setDefaultWidth: (width) => set({ defaultWidth: sanitizeWidth(width) }),
+      setColumnOrder: (columnOrder) => set({ columnOrder }),
+      toggleFileRail: () => set((state) => ({ fileRailOpen: !state.fileRailOpen })),
+      setAutoCollapseViewed: (autoCollapseViewed) => set({ autoCollapseViewed }),
+
+      setColumnWidth: (reviewId, path, px) =>
+        set((state) => {
+          const own = { ...state.columnWidths[reviewId] };
+          if (px === null) {
+            if (!(path in own)) return state;
+            delete own[path];
+          } else if (Number.isFinite(px)) {
+            own[path] = clampColumnPx(px);
+          } else {
+            return state;
+          }
+          // This review is the most recently touched; the oldest past the bound go.
+          const others = state.columnWidthReviews.filter((id) => id !== reviewId);
+          const reviews = Object.keys(own).length === 0 ? others : [...others, reviewId].slice(-MAX_REVIEWS_WITH_WIDTHS);
+          return {
+            columnWidths: Object.fromEntries(
+              reviews.map((id) => [id, id === reviewId ? own : state.columnWidths[id]]),
+            ),
+            columnWidthReviews: reviews,
+          };
+        }),
+
+      toggleCollapsed: (path) =>
+        set((state) => {
+          const collapsed = { ...state.collapsed };
+          if (collapsed[path]) delete collapsed[path];
+          else collapsed[path] = true;
+          return { collapsed };
+        }),
+      setFocusedPath: (focusedPath) => set({ focusedPath }),
+      setSelection: (selection) => set({ selection }),
+      resetSession: () => set({ collapsed: {}, focusedPath: null, selection: null }),
+    }),
+    {
+      name: REVIEW_VIEW_STORAGE_KEY,
+      version: STORAGE_VERSION,
+      partialize: (state): PersistedView => ({
+        toolbar: state.toolbar,
+        diffMode: state.diffMode,
+        wrap: state.wrap,
+        diffOptions: state.diffOptions,
+        defaultWidth: state.defaultWidth,
+        columnOrder: state.columnOrder,
+        fileRailOpen: state.fileRailOpen,
+        autoCollapseViewed: state.autoCollapseViewed,
+        columnWidths: state.columnWidths,
+        columnWidthReviews: state.columnWidthReviews,
+      }),
+      // A stored version this build doesn't know (older, or newer after a
+      // downgrade) keeps what still reads as valid and defaults the rest.
+      migrate: (stored) => sanitizePersisted(stored),
+      // Storage is read as untrusted on every launch, not only across versions.
+      merge: (stored, current) => ({ ...current, ...sanitizePersisted(stored) }),
+    },
+  ),
+);

@@ -1,0 +1,213 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import {
+  DEFAULT_UNIFIED_PX,
+  MAX_COLUMN_PX,
+  MAX_REVIEWS_WITH_WIDTHS,
+  MIN_COLUMN_PX,
+  REVIEW_VIEW_STORAGE_KEY,
+  sanitizePersisted,
+  useReviewViewStore,
+} from '../reviewViewStore';
+
+const initial = useReviewViewStore.getInitialState();
+const state = () => useReviewViewStore.getState();
+const stored = () =>
+  JSON.parse(localStorage.getItem(REVIEW_VIEW_STORAGE_KEY) ?? 'null') as {
+    state: Record<string, unknown>;
+    version: number;
+  } | null;
+
+beforeEach(() => {
+  useReviewViewStore.setState(initial, true);
+  localStorage.clear();
+});
+
+describe('the toolbar and the layout switches', () => {
+  it('cycles the toolbar full, compact, hidden, full', () => {
+    expect(state().toolbar).toBe('full');
+    state().cycleToolbar();
+    expect(state().toolbar).toBe('compact');
+    state().cycleToolbar();
+    expect(state().toolbar).toBe('hidden');
+    state().cycleToolbar();
+    expect(state().toolbar).toBe('full');
+  });
+
+  it('starts as the design says: unified, tree order, whitespace at its ends, 760 px wide', () => {
+    expect(state()).toMatchObject({
+      diffMode: 'unified',
+      wrap: false,
+      columnOrder: 'tree',
+      autoCollapseViewed: false,
+      diffOptions: { whitespace: 'ignoreTrailing', eol: 'normalize' },
+      defaultWidth: { kind: 'px', px: DEFAULT_UNIFIED_PX },
+    });
+    expect(DEFAULT_UNIFIED_PX).toBe(760);
+  });
+
+  it('switches between unified and split, wraps lines, and sets the rest', () => {
+    state().toggleDiffMode();
+    expect(state().diffMode).toBe('split');
+    state().toggleDiffMode();
+    expect(state().diffMode).toBe('unified');
+    state().setDiffMode('split');
+    state().toggleWrap();
+    state().setColumnOrder('largest');
+    state().setAutoCollapseViewed(true);
+    state().setDiffOptions({ whitespace: 'ignoreAll', eol: 'exact' });
+    state().toggleFileRail();
+    expect(state()).toMatchObject({
+      diffMode: 'split',
+      wrap: true,
+      columnOrder: 'largest',
+      autoCollapseViewed: true,
+      diffOptions: { whitespace: 'ignoreAll', eol: 'exact' },
+      fileRailOpen: false,
+    });
+  });
+
+  it('keeps a fixed default width within the allowed range, and a fit as it is', () => {
+    state().setDefaultWidth({ kind: 'px', px: 10 });
+    expect(state().defaultWidth).toEqual({ kind: 'px', px: MIN_COLUMN_PX });
+    state().setDefaultWidth({ kind: 'px', px: 99_999 });
+    expect(state().defaultWidth).toEqual({ kind: 'px', px: MAX_COLUMN_PX });
+    state().setDefaultWidth({ kind: 'fit', across: 2 });
+    expect(state().defaultWidth).toEqual({ kind: 'fit', across: 2 });
+  });
+});
+
+describe("a column's own width", () => {
+  it('is clamped to 420 to 2,400 px and rounded', () => {
+    state().setColumnWidth('r1', 'a.rs', 100);
+    state().setColumnWidth('r1', 'b.rs', 5_000);
+    state().setColumnWidth('r1', 'c.rs', 800.6);
+    expect(state().columnWidths.r1).toEqual({ 'a.rs': 420, 'b.rs': 2_400, 'c.rs': 801 });
+  });
+
+  it('ignores a width that is not a number', () => {
+    state().setColumnWidth('r1', 'a.rs', Number.NaN);
+    expect(state().columnWidths).toEqual({});
+    expect(state().columnWidthReviews).toEqual([]);
+  });
+
+  it('is cleared with null, and a review with none left is forgotten', () => {
+    state().setColumnWidth('r1', 'a.rs', 600);
+    state().setColumnWidth('r1', 'b.rs', 700);
+    state().setColumnWidth('r1', 'a.rs', null);
+    expect(state().columnWidths.r1).toEqual({ 'b.rs': 700 });
+    state().setColumnWidth('r1', 'b.rs', null);
+    expect(state().columnWidths).toEqual({});
+    expect(state().columnWidthReviews).toEqual([]);
+  });
+
+  it('clearing a width that was never set changes nothing', () => {
+    state().setColumnWidth('r1', 'a.rs', 600);
+    const before = state().columnWidths;
+    state().setColumnWidth('r1', 'other.rs', null);
+    expect(state().columnWidths).toBe(before);
+  });
+
+  it('is kept for the last 50 reviews touched, the oldest dropped first', () => {
+    for (let at = 0; at < MAX_REVIEWS_WITH_WIDTHS; at += 1) state().setColumnWidth(`r${at}`, 'a.rs', 600);
+    expect(Object.keys(state().columnWidths)).toHaveLength(MAX_REVIEWS_WITH_WIDTHS);
+
+    // Touching the oldest makes it the newest, so the next one evicts r1.
+    state().setColumnWidth('r0', 'b.rs', 700);
+    state().setColumnWidth('r50', 'a.rs', 600);
+    expect(state().columnWidths.r1).toBeUndefined();
+    expect(state().columnWidths.r0).toEqual({ 'a.rs': 600, 'b.rs': 700 });
+    expect(state().columnWidthReviews).toHaveLength(MAX_REVIEWS_WITH_WIDTHS);
+    expect(state().columnWidthReviews[state().columnWidthReviews.length - 1]).toBe('r50');
+    expect(Object.keys(state().columnWidths).sort()).toEqual([...state().columnWidthReviews].sort());
+  });
+});
+
+describe('what belongs to the session', () => {
+  it('collapses a column and expands it again', () => {
+    state().toggleCollapsed('a.rs');
+    expect(state().collapsed).toEqual({ 'a.rs': true });
+    state().toggleCollapsed('a.rs');
+    expect(state().collapsed).toEqual({});
+  });
+
+  it('is forgotten with the review: collapsed columns, focus and selection', () => {
+    state().toggleCollapsed('a.rs');
+    state().setFocusedPath('a.rs');
+    state().setSelection({ path: 'a.rs', side: 'head', startLine: 3, lineCount: 2 });
+    state().resetSession();
+    expect(state()).toMatchObject({ collapsed: {}, focusedPath: null, selection: null });
+  });
+
+  it('is not saved, and the preferences are, under one key', () => {
+    state().toggleCollapsed('a.rs');
+    state().setFocusedPath('a.rs');
+    state().setSelection({ path: 'a.rs', side: 'base', startLine: 1, lineCount: 1 });
+    state().toggleWrap();
+    const saved = stored();
+    expect(saved?.version).toBe(1);
+    expect(saved?.state).toMatchObject({ wrap: true, toolbar: 'full', diffMode: 'unified' });
+    expect(REVIEW_VIEW_STORAGE_KEY).toMatch(/^review\./);
+    expect(saved?.state).not.toHaveProperty('collapsed');
+    expect(saved?.state).not.toHaveProperty('focusedPath');
+    expect(saved?.state).not.toHaveProperty('selection');
+  });
+});
+
+describe('reading storage back', () => {
+  const load = async (value: unknown) => {
+    localStorage.setItem(REVIEW_VIEW_STORAGE_KEY, JSON.stringify(value));
+    await useReviewViewStore.persist.rehydrate();
+  };
+
+  it('restores what was saved', async () => {
+    await load({
+      version: 1,
+      state: { toolbar: 'hidden', diffMode: 'split', wrap: true, columnOrder: 'unviewed', defaultWidth: { kind: 'fit', across: 3 } },
+    });
+    expect(state()).toMatchObject({ toolbar: 'hidden', diffMode: 'split', wrap: true, columnOrder: 'unviewed', defaultWidth: { kind: 'fit', across: 3 } });
+  });
+
+  it('migrates another version by keeping what still reads as valid and defaulting the rest', async () => {
+    await load({
+      version: 0,
+      state: {
+        toolbar: 'sideways',
+        diffMode: 'split',
+        wrap: 'yes',
+        defaultWidth: { kind: 'px', px: 99_999 },
+        diffOptions: { whitespace: 'ignoreAll', eol: 'nonsense' },
+        columnWidths: { r1: { 'a.rs': 50, 'b.rs': 'wide' } },
+        columnWidthReviews: ['r1', 'gone', 7],
+      },
+    });
+    expect(state()).toMatchObject({
+      toolbar: 'full',
+      diffMode: 'split',
+      wrap: false,
+      defaultWidth: { kind: 'px', px: MAX_COLUMN_PX },
+      diffOptions: { whitespace: 'ignoreAll', eol: 'normalize' },
+      columnWidths: { r1: { 'a.rs': MIN_COLUMN_PX } },
+      columnWidthReviews: ['r1'],
+    });
+  });
+
+  it('checks a stored value of the current version too', async () => {
+    await load({ version: 1, state: { toolbar: 'hidden', columnOrder: 'by-mood', fileRailOpen: 'maybe' } });
+    expect(state()).toMatchObject({ toolbar: 'hidden', columnOrder: 'tree', fileRailOpen: true });
+  });
+
+  it('takes its defaults from storage that holds nothing usable', () => {
+    expect(sanitizePersisted(null)).toMatchObject({ toolbar: 'full', diffMode: 'unified', columnWidths: {}, columnWidthReviews: [] });
+    expect(sanitizePersisted('text')).toMatchObject({ toolbar: 'full' });
+    expect(sanitizePersisted([1, 2])).toMatchObject({ toolbar: 'full' });
+  });
+
+  it('bounds stored widths to the last 50 reviews', () => {
+    const reviews = Array.from({ length: 60 }, (_, at) => `r${at}`);
+    const widths = Object.fromEntries(reviews.map((id) => [id, { 'a.rs': 600 }]));
+    const kept = sanitizePersisted({ columnWidths: widths, columnWidthReviews: reviews });
+    expect(kept.columnWidthReviews).toEqual(reviews.slice(-MAX_REVIEWS_WITH_WIDTHS));
+    expect(Object.keys(kept.columnWidths)).toHaveLength(MAX_REVIEWS_WITH_WIDTHS);
+  });
+});

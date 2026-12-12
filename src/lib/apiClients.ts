@@ -11,6 +11,7 @@ import { extractionApi } from '@/features/extraction/api/client';
 import { favoritesApi } from '@/features/favorites/api/client';
 import { filesApi } from '@/features/files/api/client';
 import { functionsApi } from '@/features/functions/api/client';
+import { gitReviewApi } from '@/features/git-review/api/client';
 import { healthApi } from '@/features/health/api/client';
 import { huggingfaceApi } from '@/features/huggingface/api/client';
 import { journalApi } from '@/features/journal/api/client';
@@ -44,6 +45,7 @@ export const vaultClients = {
   ...referencesApi,
   ...studyApi,
   ...explorerApi,
+  ...gitReviewApi,
   ...learningApi,
   ...compareApi,
   ...favoritesApi,

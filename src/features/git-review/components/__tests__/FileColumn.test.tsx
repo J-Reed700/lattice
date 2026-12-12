@@ -1,0 +1,395 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { TooltipProvider } from '@/components/ui/tooltip';
+import type * as Wire from '@/lib/bindings';
+
+import { fileFixture, ROOT } from '../../__tests__/fixtures';
+import { lineStats } from '../../model/format';
+import { explorerLink, FileColumn, type FileColumnProps } from '../FileColumn';
+
+const state = vi.hoisted(() => ({
+  query: {} as Record<string, unknown>,
+  calls: [] as Array<Record<string, unknown>>,
+  navigate: vi.fn(),
+  refetch: vi.fn(),
+}));
+
+vi.mock('../../api/queries', () => ({
+  useFileDiff: (args: Record<string, unknown>) => {
+    state.calls.push(args);
+    return state.query;
+  },
+}));
+
+// What the diff view shows is its own tests'; here it is enough to see what it was given.
+vi.mock('../DiffView', () => ({
+  DiffView: (props: { path: string; wholeFile: boolean; mode: string; base: string | null; head: string | null }) => (
+    <div data-testid="diff" data-path={props.path} data-whole={String(props.wholeFile)} data-mode={props.mode} data-base={props.base ?? ''} data-head={props.head ?? ''} />
+  ),
+}));
+
+vi.mock('react-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-router')>()),
+  useNavigate: () => state.navigate,
+}));
+
+const side = (over: Partial<Wire.FileSideDto> = {}): Wire.FileSideDto => ({
+  text: 'one\ntwo\n',
+  binary: false,
+  tooLarge: false,
+  lossy: false,
+  lfs: false,
+  lineEnding: 'lf',
+  lineCount: 2,
+  size: 8,
+  ...over,
+});
+
+const loaded = (over: Partial<Wire.FileDiffDto> = {}) => {
+  state.query = {
+    data: {
+      path: 'src/a.rs',
+      base: side(),
+      head: side({ text: 'one\n2\n' }),
+      diff: {
+        changes: [{ old: { start: 2, count: 1 }, new: { start: 2, count: 1 }, inline: [] }],
+        added: 3,
+        removed: 1,
+        whitespaceOnly: false,
+      },
+      ...over,
+    },
+    isPending: false,
+    isError: false,
+    error: null,
+    refetch: state.refetch,
+  };
+};
+
+function column(over: Partial<FileColumnProps> = {}) {
+  const props: FileColumnProps = {
+    file: fileFixture('src/a.rs', { added: 9, removed: 9 }),
+    reviewId: 'r1',
+    snapshotId: 's1',
+    root: ROOT,
+    width: 760,
+    collapsed: false,
+    focused: false,
+    mode: 'unified',
+    wrap: false,
+    options: { whitespace: 'ignoreTrailing', eol: 'normalize' },
+    selection: null,
+    onSelect: vi.fn(),
+    onToggleViewed: vi.fn(),
+    onToggleCollapse: vi.fn(),
+    onResize: vi.fn(),
+    onFocus: vi.fn(),
+    ...over,
+  };
+  const user = userEvent.setup();
+  const rendered = render(
+    <TooltipProvider>
+      <FileColumn {...props} />
+    </TooltipProvider>,
+  );
+  return { props, user, ...rendered };
+}
+
+beforeEach(() => {
+  state.calls.length = 0;
+  state.navigate.mockClear();
+  state.refetch.mockClear();
+  loaded();
+});
+
+describe('FileColumn’s header', () => {
+  it('names the path with the status and the lines changed, from the diff once it is read', () => {
+    const { container } = column();
+    expect(screen.getByRole('group', { name: 'src/a.rs, modified' })).toBeInTheDocument();
+    expect(container.querySelector('.review-column__title')).toHaveAttribute('title', 'src/a.rs');
+    // The directory gives way first; the name is its own element, so it never does.
+    expect(screen.getByText('src/')).toBeInTheDocument();
+    expect(screen.getByText('a.rs')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Modified' })).toHaveTextContent('M');
+    expect(screen.getByText(lineStats(3, 1))).toBeInTheDocument();
+  });
+
+  it('falls back to the file list’s counts while the diff loads, and shows none while they are unknown', () => {
+    state.query = { data: undefined, isPending: true, isError: false, error: null, refetch: state.refetch };
+    const { unmount } = column({ file: fileFixture('src/a.rs', { added: 9, removed: 2 }) });
+    expect(screen.getByText(lineStats(9, 2))).toBeInTheDocument();
+    expect(screen.getByText('Loading…')).toBeInTheDocument();
+    unmount();
+    column({ file: fileFixture('src/a.rs', { added: null, removed: null }) });
+    expect(screen.queryByText(/^\+/)).toBeNull();
+  });
+
+  it('shows a rename as old → new, with its similarity, and both paths in the title', () => {
+    column({ file: fileFixture('src/new.rs', { status: 'renamed', oldPath: 'src/old.rs', similarity: 87 }) });
+    expect(screen.getByTitle('src/old.rs → src/new.rs')).toHaveTextContent('src/old.rs');
+    expect(screen.getByTitle('src/old.rs → src/new.rs')).toHaveTextContent('src/new.rs');
+    expect(screen.getByText('87%')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Renamed' })).toHaveTextContent('R');
+  });
+
+  it('says which side an added or a deleted file shows', () => {
+    const { unmount } = column({ file: fileFixture('new.rs', { status: 'added' }) });
+    expect(screen.getByText('New file')).toHaveAttribute('title', 'Only the new version is shown');
+    unmount();
+    column({ file: fileFixture('gone.rs', { status: 'deleted' }) });
+    expect(screen.getByText('Deleted file')).toHaveAttribute('title', 'Only the old version is shown');
+  });
+
+  it('flags a generated file, a changed mode, a lossy text and a file changed since it was viewed', () => {
+    loaded({ head: side({ lossy: true }) });
+    column({
+      file: fileFixture('src/a.rs', { generated: 'lockfile', oldMode: '100644', newMode: '100755', viewed: 'changedSince' }),
+    });
+    expect(screen.getByText('Generated')).toHaveAttribute('title', 'A generated file: lockfile');
+    expect(screen.getByText('Mode 100755')).toHaveAttribute('title', 'File mode 100644 → 100755');
+    expect(screen.getByText('Lossy')).toBeInTheDocument();
+    expect(screen.getByText('Changed since viewed')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Viewed: src/a.rs' })).not.toBeChecked();
+  });
+
+  it('has a viewed checkbox that is checked once viewed, and tells the strip when it is pressed', async () => {
+    const { props, user } = column({ file: fileFixture('src/a.rs', { viewed: 'yes' }) });
+    const box = screen.getByRole('checkbox', { name: 'Viewed: src/a.rs' });
+    expect(box).toBeChecked();
+    await user.click(box);
+    expect(props.onToggleViewed).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks the focused column, and tells the strip when the reader works in it', async () => {
+    const { props, user } = column({ focused: true });
+    expect(screen.getByRole('group', { name: 'src/a.rs, modified' })).toHaveAttribute('data-focused', 'true');
+    await user.click(screen.getByTestId('diff'));
+    expect(props.onFocus).toHaveBeenCalled();
+  });
+});
+
+describe('FileColumn’s menu', () => {
+  const choose = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+    await user.click(screen.getByRole('button', { name: 'Actions for src/a.rs' }));
+    await user.click(await screen.findByRole('menuitem', { name }));
+  };
+
+  it('copies the path', async () => {
+    const { user } = column();
+    // After the test user is set up, which puts a clipboard of its own in the same place.
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    await choose(user, 'Copy path');
+    expect(writeText).toHaveBeenCalledWith('src/a.rs');
+  });
+
+  it('opens the repository in Explorer at the file', async () => {
+    const { user } = column();
+    await choose(user, 'Open in Explorer');
+    expect(state.navigate).toHaveBeenCalledWith(`/explorer?root=${encodeURIComponent(ROOT)}&path=src%2Fa.rs`);
+  });
+
+  it('links a deleted file to the repository alone, since there is no file to show', () => {
+    expect(explorerLink(ROOT, fileFixture('src/gone.rs', { status: 'deleted' }))).toBe(
+      `/explorer?root=${encodeURIComponent(ROOT)}`
+    );
+    expect(explorerLink(ROOT, fileFixture('src/new name.rs', { status: 'renamed', oldPath: 'src/old.rs' }))).toBe(
+      `/explorer?root=${encodeURIComponent(ROOT)}&path=src%2Fnew+name.rs`
+    );
+  });
+
+  it('cannot open Explorer for a review that has no folder', async () => {
+    const { user } = column({ root: null });
+    await user.click(screen.getByRole('button', { name: 'Actions for src/a.rs' }));
+    expect(await screen.findByRole('menuitem', { name: 'Open in Explorer' })).toBeDisabled();
+  });
+
+  it('collapses the column', async () => {
+    const { props, user } = column();
+    await choose(user, 'Collapse column');
+    expect(props.onToggleCollapse).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the whole file, and folds it again', async () => {
+    const { user } = column();
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-whole', 'false');
+    await choose(user, 'Show whole file');
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-whole', 'true');
+    await choose(user, 'Fold unchanged lines');
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-whole', 'false');
+  });
+
+  it('has no whole file to show for an added file', async () => {
+    const { user } = column({ file: fileFixture('src/a.rs', { status: 'added' }) });
+    await user.click(screen.getByRole('button', { name: 'Actions for src/a.rs' }));
+    expect(await screen.findByRole('menuitem', { name: 'Show whole file' })).toBeDisabled();
+  });
+});
+
+describe('FileColumn’s body', () => {
+  it('reads the diff with the review, the round, the path and the whitespace setting', () => {
+    column({ options: { whitespace: 'ignoreAll', eol: 'exact' } });
+    expect(state.calls.at(-1)).toEqual({
+      reviewId: 'r1',
+      snapshotId: 's1',
+      path: 'src/a.rs',
+      options: { whitespace: 'ignoreAll', eol: 'exact' },
+      extended: false,
+      enabled: true,
+    });
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-mode', 'unified');
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-base', 'one\ntwo\n');
+  });
+
+  it('says so when the diff cannot be read, and reads it again on request', async () => {
+    state.query = { data: undefined, isPending: false, isError: true, error: new Error('The repository moved.'), refetch: state.refetch };
+    const { user } = column();
+    expect(screen.getByRole('alert')).toHaveTextContent('The repository moved.');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(state.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a binary file as sizes and blobs, not as text', () => {
+    loaded({ base: side({ text: null, binary: true, size: 2048 }), head: side({ text: null, binary: true, size: 4096 }) });
+    column({ file: fileFixture('logo.png', { binary: true, oldBlob: 'a'.repeat(40), newBlob: 'b'.repeat(40) }) });
+    expect(screen.getByText('Binary file')).toBeInTheDocument();
+    expect(screen.getByText(`Old: 2 KB · ${'a'.repeat(10)}`)).toBeInTheDocument();
+    expect(screen.getByText(`New: 4 KB · ${'b'.repeat(10)}`)).toBeInTheDocument();
+    expect(screen.queryByTestId('diff')).toBeNull();
+    expect(screen.getByText('Binary')).toBeInTheDocument();
+  });
+
+  it('offers to load a file that is too large, once', async () => {
+    loaded({ head: side({ text: null, tooLarge: true, size: 3_000_000 }) });
+    const { user } = column();
+    expect(screen.getByText('Too large to diff')).toBeInTheDocument();
+    expect(state.calls.at(-1)).toMatchObject({ extended: false });
+    await user.click(screen.getByRole('button', { name: 'Load anyway' }));
+    expect(state.calls.at(-1)).toMatchObject({ extended: true });
+
+    // Still too large with the bigger limit: no second offer.
+    expect(screen.queryByRole('button', { name: 'Load anyway' })).toBeNull();
+    expect(screen.getByText('Too large even to load in full.')).toBeInTheDocument();
+  });
+
+  it('shows a Git LFS file as a card, and its pointer text when asked', async () => {
+    loaded({ base: side({ lfs: true }), head: side({ lfs: true }) });
+    const { user } = column();
+    expect(screen.getByText('Stored with Git LFS')).toBeInTheDocument();
+    expect(screen.getByText('LFS')).toBeInTheDocument();
+    expect(screen.queryByTestId('diff')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Show the pointer text' }));
+    expect(screen.getByTestId('diff')).toBeInTheDocument();
+  });
+
+  it('shows a submodule as its two commits, and reads no diff for it', () => {
+    column({ file: fileFixture('vendor/lib', { status: 'submodule', oldBlob: 'a'.repeat(40), newBlob: 'b'.repeat(40) }) });
+    expect(screen.getByText('Submodule')).toBeInTheDocument();
+    expect(screen.getByText(`${'a'.repeat(10)} → ${'b'.repeat(10)}`)).toBeInTheDocument();
+    expect(state.calls.at(-1)).toMatchObject({ enabled: false });
+  });
+
+  it('says what a diff with no changes means', () => {
+    loaded({ base: side({ text: 'a\n' }), head: side({ text: 'a\n' }), diff: { changes: [], added: 0, removed: 0, whitespaceOnly: false } });
+    const { unmount } = column();
+    expect(screen.getByText('No changes to the text.')).toBeInTheDocument();
+    unmount();
+
+    loaded({ base: side({ text: 'a\n' }), head: side({ text: 'a \n' }), diff: { changes: [], added: 0, removed: 0, whitespaceOnly: true } });
+    const whitespace = column();
+    expect(screen.getByText('Only whitespace differs, which the whitespace setting ignores.')).toBeInTheDocument();
+    whitespace.unmount();
+
+    loaded({ base: side({ text: 'a\n', lineEnding: 'crlf' }), head: side({ text: 'a\n' }), diff: { changes: [], added: 0, removed: 0, whitespaceOnly: false } });
+    const endings = column();
+    expect(screen.getByText('Only the line endings changed: CRLF → LF.')).toBeInTheDocument();
+    endings.unmount();
+
+    loaded({ base: side({ text: 'a\n' }), head: side({ text: 'a\n' }), diff: { changes: [], added: 0, removed: 0, whitespaceOnly: false } });
+    column({ file: fileFixture('run.sh', { oldMode: '100644', newMode: '100755' }) });
+    expect(screen.getByText('File mode 100644 → 100755.')).toBeInTheDocument();
+  });
+});
+
+describe('what the reader chose in a FileColumn', () => {
+  it('is reported as it is chosen, and is where a column mounted again starts from', async () => {
+    loaded({ head: side({ text: null, tooLarge: true, size: 3_000_000 }) });
+    const onChoices = vi.fn();
+    const { user, unmount } = column({ onChoices });
+    await user.click(screen.getByRole('button', { name: 'Load anyway' }));
+    expect(onChoices).toHaveBeenLastCalledWith({ extended: true, wholeFile: false, pointer: false });
+    unmount();
+
+    state.calls.length = 0;
+    column({ choices: { extended: true, wholeFile: false, pointer: false } });
+    expect(state.calls.at(-1)).toMatchObject({ extended: true });
+    expect(screen.queryByRole('button', { name: 'Load anyway' })).toBeNull();
+  });
+
+  it('is about one round’s text: a column that outlives a refresh starts the next round without it', async () => {
+    loaded({ head: side({ text: null, tooLarge: true, size: 3_000_000 }) });
+    const { user, rerender, props } = column();
+    await user.click(screen.getByRole('button', { name: 'Load anyway' }));
+    expect(state.calls.at(-1)).toMatchObject({ snapshotId: 's1', extended: true });
+
+    rerender(
+      <TooltipProvider>
+        <FileColumn {...props} snapshotId="s2" />
+      </TooltipProvider>,
+    );
+    expect(state.calls.at(-1)).toMatchObject({ snapshotId: 's2', extended: false });
+    expect(screen.getByRole('button', { name: 'Load anyway' })).toBeInTheDocument();
+  });
+
+  it('includes showing the whole file and an LFS file’s pointer text', async () => {
+    loaded({ base: side({ lfs: true }), head: side({ lfs: true }) });
+    column({ choices: { extended: false, wholeFile: true, pointer: true } });
+    expect(screen.getByTestId('diff')).toHaveAttribute('data-whole', 'true');
+  });
+});
+
+describe('a FileColumn the strip is moving past', () => {
+  it('reads no diff until the strip says it may', () => {
+    column({ load: false });
+    expect(state.calls.at(-1)).toMatchObject({ enabled: false });
+  });
+});
+
+describe('a collapsed FileColumn', () => {
+  it('is a tab with the file’s name, reads no diff, and opens when pressed', async () => {
+    const { props, user } = column({ collapsed: true, width: 36 });
+    expect(state.calls.at(-1)).toMatchObject({ enabled: false });
+    expect(screen.queryByTestId('diff')).toBeNull();
+    const tab = screen.getByRole('button', { name: 'Expand src/a.rs' });
+    expect(tab).toHaveTextContent('a.rs');
+    expect(screen.getByRole('group', { name: 'src/a.rs, modified' })).toHaveStyle({ width: '36px' });
+    await user.click(tab);
+    expect(props.onToggleCollapse).toHaveBeenCalledTimes(1);
+  });
+
+  it('is marked when it is the current column, and tells the strip when focus reaches it', async () => {
+    const { props, user } = column({ collapsed: true, width: 36, focused: true });
+    const group = screen.getByRole('group', { name: 'src/a.rs, modified' });
+    expect(group).toHaveAttribute('data-path', 'src/a.rs');
+    expect(group).toHaveAttribute('data-focused', 'true');
+    await user.tab();
+    expect(props.onFocus).toHaveBeenCalled();
+  });
+});
+
+describe('FileColumn’s edge', () => {
+  it('is a separator that reports a dragged width and takes the arrow keys', async () => {
+    const { props, user } = column();
+    const edge = screen.getByRole('separator', { name: 'Width of src/a.rs' });
+    expect(edge).toHaveAttribute('aria-valuenow', '760');
+    expect(edge).toHaveAttribute('aria-valuemin', '420');
+    expect(edge).toHaveAttribute('aria-valuemax', '2400');
+    edge.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(props.onResize).toHaveBeenLastCalledWith(840, true);
+    await user.keyboard('{ArrowLeft}');
+    expect(props.onResize).toHaveBeenLastCalledWith(680, true);
+  });
+});
