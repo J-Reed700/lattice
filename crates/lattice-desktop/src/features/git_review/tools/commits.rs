@@ -68,7 +68,7 @@ impl ReviewTurn {
         let session = Arc::clone(&self.session);
         let named = path.clone();
         let commits =
-            blocking(move || session.repository().commits(&range, named.as_ref(), take)).await?;
+            blocking(move || session.git()?.commits(&range, named.as_ref(), take)).await?;
         let heading = match &path {
             Some(path) => format!("Commits that touched {path}, newest first:"),
             None => "Commits in the reviewed range, newest first:".to_owned(),
@@ -281,7 +281,7 @@ fn commit_view(
     path: Option<&RepoPath>,
     skip: usize,
 ) -> Result<CommitView> {
-    let repository = session.repository();
+    let repository = session.git()?;
     let id = repository.resolve(spec)?;
     let detail = repository.commit(&id)?;
     let parent = detail.summary.parents.first().cloned();

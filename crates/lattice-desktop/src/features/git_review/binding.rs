@@ -29,8 +29,10 @@ impl GitReviewService {
 ///
 /// A review of a folder is read beside a chat about that folder, so the chat
 /// must already be bound to it as an Explorer thread, or the folder's tools
-/// and its index would not be the review's. One chat reads one review: a
-/// chat that belongs to another is not moved.
+/// and its index would not be the review's. A review with no folder is read
+/// beside a chat about none: one about another folder would give the review's
+/// turn that folder's files. One chat reads one review: a chat that belongs
+/// to another is not moved.
 fn check_bindable(facts: &BindingFacts, review: &ReviewId) -> Result<()> {
     let Some(conversation) = &facts.conversation else {
         return Err(AppError::NotFound(
@@ -49,19 +51,17 @@ fn check_bindable(facts: &BindingFacts, review: &ReviewId) -> Result<()> {
             "This chat already belongs to another review.".to_owned(),
         ));
     }
-    if let Some(root) = review_root {
-        let in_the_folder = conversation
-            .explorer_root
-            .as_deref()
-            .is_some_and(|bound| Path::new(bound) == Path::new(root));
-        if !in_the_folder {
-            return Err(AppError::InvalidInput(
-                "This chat isn't about the review's folder, so it can't read the review."
-                    .to_owned(),
-            ));
-        }
+    match (review_root, conversation.explorer_root.as_deref()) {
+        (Some(root), Some(bound)) if Path::new(bound) == Path::new(root) => Ok(()),
+        (Some(_), _) => Err(AppError::InvalidInput(
+            "This chat isn't about the review's folder, so it can't read the review.".to_owned(),
+        )),
+        (None, None) => Ok(()),
+        (None, Some(_)) => Err(AppError::InvalidInput(
+            "This chat is about a folder, and this review has none, so it can't read the review."
+                .to_owned(),
+        )),
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -152,6 +152,15 @@ mod tests {
     #[test]
     fn a_review_with_no_folder_needs_no_folder_chat() {
         assert!(check_bindable(&facts(Some((None, None)), Some(None)), &review()).is_ok());
+        let refused = check_bindable(
+            &facts(Some((Some("/work/other"), None)), Some(None)),
+            &review(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(refused, AppError::InvalidInput(_)),
+            "a chat about another folder would lend the review its files: {refused}"
+        );
     }
 
     #[test]

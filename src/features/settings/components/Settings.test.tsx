@@ -116,8 +116,8 @@ describe('Settings', () => {
   });
 
   it('maps all 16 legacy ?tab= deep links to their exact domain and sub-tab', () => {
-    expect(SETTINGS_DOMAINS).toHaveLength(6);
-    expect(ALL_SETTINGS_TABS).toHaveLength(16);
+    expect(SETTINGS_DOMAINS).toHaveLength(7);
+    expect(ALL_SETTINGS_TABS).toHaveLength(17);
 
     const legacyIds = [
       'search',

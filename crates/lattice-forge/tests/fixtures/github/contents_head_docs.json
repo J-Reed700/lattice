@@ -1,0 +1,13 @@
+[
+  {
+    "name": "new.md",
+    "path": "docs/new.md",
+    "sha": "cccccccccccccccccccccccccccccccccccccccc",
+    "size": 40,
+    "type": "file",
+    "url": "https://api.github.test/repos/acme/widgets/contents/docs/new.md?ref=3333333333333333333333333333333333333333",
+    "html_url": "https://github.test/acme/widgets/blob/3333333333333333333333333333333333333333/docs/new.md",
+    "git_url": "https://api.github.test/repos/acme/widgets/git/blobs/cccccccccccccccccccccccccccccccccccccccc",
+    "download_url": null
+  }
+]

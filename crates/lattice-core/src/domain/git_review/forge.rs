@@ -442,6 +442,70 @@ impl ChecksState {
     }
 }
 
+/// A person on a code host, as a comment imported from it shows them
+/// (design §11.6). Every address is a web address or absent: what a host
+/// sends is untrusted, and these end up as links and pictures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForgeAuthor {
+    /// The name they sign in with. Never empty.
+    pub login: String,
+    /// The name they go by, when they have set one.
+    pub name: Option<String>,
+    /// Where their picture is. The page never loads it: the backend does.
+    pub avatar_url: Option<String>,
+    /// Their page on the host.
+    pub web_url: Option<String>,
+}
+
+impl ForgeAuthor {
+    /// The longest login or name kept, in characters.
+    pub const MAX_NAME_CHARS: usize = 255;
+    /// The longest address kept, in bytes.
+    pub const MAX_URL_BYTES: usize = 2_048;
+
+    /// Trims everything; a login that is empty is refused, a name that is
+    /// empty is none, and an address that is not a short `http` or `https`
+    /// address with no spaces or control characters is none.
+    pub fn new(
+        login: &str,
+        name: Option<&str>,
+        avatar_url: Option<&str>,
+        web_url: Option<&str>,
+    ) -> DomainResult<Self> {
+        let login = login.trim();
+        if login.is_empty() {
+            return Err(GitReviewError::Refused(
+                "A person on the code host needs a name.".to_owned(),
+            ));
+        }
+        Ok(Self {
+            login: login.chars().take(Self::MAX_NAME_CHARS).collect(),
+            name: name
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(|name| name.chars().take(Self::MAX_NAME_CHARS).collect()),
+            avatar_url: avatar_url.and_then(web_address),
+            web_url: web_url.and_then(web_address),
+        })
+    }
+
+    /// The name to show: the one they go by, else their login.
+    pub fn display_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.login)
+    }
+}
+
+/// `value` when it is a plausible web address.
+fn web_address(value: &str) -> Option<String> {
+    let value = value.trim();
+    let scheme_ok = value.starts_with("https://") || value.starts_with("http://");
+    let clean = value.len() <= ForgeAuthor::MAX_URL_BYTES
+        && !value
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace());
+    (scheme_ok && clean).then(|| value.to_owned())
+}
+
 /// How a change request is named in the UI and in text: `#12` on GitHub,
 /// `!12` on GitLab.
 pub fn forge_reference(kind: ForgeKind, number: u64) -> String {

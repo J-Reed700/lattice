@@ -4761,6 +4761,12 @@
           "markdownDescription": "Enables the git_review_cancel_ai_pass command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_change_request command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-change-request",
+          "markdownDescription": "Enables the git_review_change_request command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_compose_ai_pass command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-compose-ai-pass",
@@ -4839,6 +4845,18 @@
           "markdownDescription": "Enables the git_review_files command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_forge_hosts command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-forge-hosts",
+          "markdownDescription": "Enables the git_review_forge_hosts command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_forge_projects command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-forge-projects",
+          "markdownDescription": "Enables the git_review_forge_projects command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_get command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-get",
@@ -4857,6 +4875,12 @@
           "markdownDescription": "Enables the git_review_list command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_list_change_requests command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-list-change-requests",
+          "markdownDescription": "Enables the git_review_list_change_requests command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_list_commits command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-list-commits",
@@ -4869,10 +4893,22 @@
           "markdownDescription": "Enables the git_review_list_refs command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_load_remote_image command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-load-remote-image",
+          "markdownDescription": "Enables the git_review_load_remote_image command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_mark_sent command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-mark-sent",
           "markdownDescription": "Enables the git_review_mark_sent command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_open_change_request command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-open-change-request",
+          "markdownDescription": "Enables the git_review_open_change_request command without any pre-configured scope."
         },
         {
           "description": "Enables the git_review_open_repository command without any pre-configured scope.",
@@ -4893,6 +4929,12 @@
           "markdownDescription": "Enables the git_review_refresh command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_remove_forge_host command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-remove-forge-host",
+          "markdownDescription": "Enables the git_review_remove_forge_host command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_rename command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-rename",
@@ -4909,6 +4951,12 @@
           "type": "string",
           "const": "git-review:allow-git-review-repository-settings",
           "markdownDescription": "Enables the git_review_repository_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_save_forge_host command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-save-forge-host",
+          "markdownDescription": "Enables the git_review_save_forge_host command without any pre-configured scope."
         },
         {
           "description": "Enables the git_review_save_preset command without any pre-configured scope.",
@@ -4953,6 +5001,24 @@
           "markdownDescription": "Enables the git_review_start_ai_pass command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_sync_forge command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-sync-forge",
+          "markdownDescription": "Enables the git_review_sync_forge command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_test_forge_host command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-test-forge-host",
+          "markdownDescription": "Enables the git_review_test_forge_host command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_timeline command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-timeline",
+          "markdownDescription": "Enables the git_review_timeline command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_unwatch command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-unwatch",
@@ -4993,6 +5059,12 @@
           "type": "string",
           "const": "git-review:deny-git-review-cancel-ai-pass",
           "markdownDescription": "Denies the git_review_cancel_ai_pass command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_change_request command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-change-request",
+          "markdownDescription": "Denies the git_review_change_request command without any pre-configured scope."
         },
         {
           "description": "Denies the git_review_compose_ai_pass command without any pre-configured scope.",
@@ -5073,6 +5145,18 @@
           "markdownDescription": "Denies the git_review_files command without any pre-configured scope."
         },
         {
+          "description": "Denies the git_review_forge_hosts command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-forge-hosts",
+          "markdownDescription": "Denies the git_review_forge_hosts command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_forge_projects command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-forge-projects",
+          "markdownDescription": "Denies the git_review_forge_projects command without any pre-configured scope."
+        },
+        {
           "description": "Denies the git_review_get command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:deny-git-review-get",
@@ -5091,6 +5175,12 @@
           "markdownDescription": "Denies the git_review_list command without any pre-configured scope."
         },
         {
+          "description": "Denies the git_review_list_change_requests command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-list-change-requests",
+          "markdownDescription": "Denies the git_review_list_change_requests command without any pre-configured scope."
+        },
+        {
           "description": "Denies the git_review_list_commits command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:deny-git-review-list-commits",
@@ -5103,10 +5193,22 @@
           "markdownDescription": "Denies the git_review_list_refs command without any pre-configured scope."
         },
         {
+          "description": "Denies the git_review_load_remote_image command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-load-remote-image",
+          "markdownDescription": "Denies the git_review_load_remote_image command without any pre-configured scope."
+        },
+        {
           "description": "Denies the git_review_mark_sent command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:deny-git-review-mark-sent",
           "markdownDescription": "Denies the git_review_mark_sent command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_open_change_request command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-open-change-request",
+          "markdownDescription": "Denies the git_review_open_change_request command without any pre-configured scope."
         },
         {
           "description": "Denies the git_review_open_repository command without any pre-configured scope.",
@@ -5127,6 +5229,12 @@
           "markdownDescription": "Denies the git_review_refresh command without any pre-configured scope."
         },
         {
+          "description": "Denies the git_review_remove_forge_host command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-remove-forge-host",
+          "markdownDescription": "Denies the git_review_remove_forge_host command without any pre-configured scope."
+        },
+        {
           "description": "Denies the git_review_rename command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:deny-git-review-rename",
@@ -5143,6 +5251,12 @@
           "type": "string",
           "const": "git-review:deny-git-review-repository-settings",
           "markdownDescription": "Denies the git_review_repository_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_save_forge_host command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-save-forge-host",
+          "markdownDescription": "Denies the git_review_save_forge_host command without any pre-configured scope."
         },
         {
           "description": "Denies the git_review_save_preset command without any pre-configured scope.",
@@ -5185,6 +5299,24 @@
           "type": "string",
           "const": "git-review:deny-git-review-start-ai-pass",
           "markdownDescription": "Denies the git_review_start_ai_pass command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_sync_forge command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-sync-forge",
+          "markdownDescription": "Denies the git_review_sync_forge command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_test_forge_host command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-test-forge-host",
+          "markdownDescription": "Denies the git_review_test_forge_host command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_timeline command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-timeline",
+          "markdownDescription": "Denies the git_review_timeline command without any pre-configured scope."
         },
         {
           "description": "Denies the git_review_unwatch command without any pre-configured scope.",

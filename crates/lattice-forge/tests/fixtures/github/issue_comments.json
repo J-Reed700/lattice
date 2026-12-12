@@ -1,0 +1,22 @@
+[
+  {
+    "id": 301,
+    "node_id": "IC_301",
+    "user": {
+      "login": "bob",
+      "id": 2,
+      "node_id": "U_2",
+      "avatar_url": "https://avatars.github.test/u/2?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.test/users/bob",
+      "html_url": "https://github.test/bob",
+      "type": "User",
+      "site_admin": false,
+      "name": "Bob Builder"
+    },
+    "body": "Can we also handle RTL?",
+    "created_at": "2026-12-01T12:00:00Z",
+    "updated_at": "2026-12-01T12:00:00Z",
+    "html_url": "https://github.test/acme/widgets/pull/12#issuecomment-301"
+  }
+]

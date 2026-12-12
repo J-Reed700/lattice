@@ -435,6 +435,9 @@ pub(super) struct Sections {
     /// The folder's tools are offered beside the review's.
     pub folder_tools: bool,
     pub tools_offered: bool,
+    /// `review_history`, `show_commit` and `blame_lines` are offered: they
+    /// read the repository, which a review with no folder has none of.
+    pub history_tools: bool,
 }
 
 /// `lines`, one per row, within `budget` characters, and a closing line
@@ -465,13 +468,21 @@ fn fit(lines: &[String], extra: usize, budget: usize, closing: impl Fn(usize) ->
     out
 }
 
-fn rules(tools_offered: bool, folder_tools: bool) -> String {
+fn rules(tools_offered: bool, history_tools: bool, folder_tools: bool) -> String {
     let reading = if tools_offered {
-        "Read the change with review_files, review_diff and read_version rather than guessing at \
-         what changed; review_history, show_commit and blame_lines say when and why."
+        let history = if history_tools {
+            "; review_history, show_commit and blame_lines say when and why"
+        } else {
+            ""
+        };
+        format!(
+            "Read the change with review_files, review_diff and read_version rather than \
+             guessing at what changed{history}."
+        )
     } else {
         "You cannot call tools this turn. Answer from what is shown here, and say so when the \
          answer needs code you have not seen."
+            .to_owned()
     };
     let mut out = format!(
         "How to answer about the change:\n\
@@ -525,7 +536,11 @@ fn section(out: &mut String, heading: &str, body: &str) {
 /// was read from the repository follows them in a fence no line of it can
 /// close.
 pub(super) fn render(sections: &Sections, max_chars: usize) -> String {
-    let rules = rules(sections.tools_offered, sections.folder_tools);
+    let rules = rules(
+        sections.tools_offered,
+        sections.history_tools,
+        sections.folder_tools,
+    );
     let note = sections.working_tree.as_deref().unwrap_or_default();
     let top = &sections.header;
     let room = max_chars

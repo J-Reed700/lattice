@@ -262,7 +262,7 @@ fn blame_spans(
     last: u32,
     changes: Option<&[LineChangeDto]>,
 ) -> Result<Vec<BlameRow>> {
-    let repository = session.repository();
+    let repository = session.git()?;
     // The commit is read at the path the base had, unless the lines are the
     // head's of a commit.
     let path_at = file.path_on(if changes.is_some() || side == Side::Base {

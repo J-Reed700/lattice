@@ -2,6 +2,7 @@
 //! it (design §4.3, §9.1).
 
 use super::comparison::ComparisonSpecDto;
+use super::forge::{ChangeRequestSummaryDto, ReviewSourceDto};
 use crate::domain::git_review::HeadKind;
 use serde::{Deserialize, Serialize};
 
@@ -136,6 +137,12 @@ pub struct GitReviewDto {
     pub updated_at: i64,
     pub snapshot: SnapshotDto,
     pub staleness: StalenessDto,
+    /// The pull or merge request the review is linked to, as it was last
+    /// read from its host.
+    pub change_request: Option<ChangeRequestSummaryDto>,
+    /// Where the latest round was read from: the repository on disk, or the
+    /// host's API (the toolbar then says "Reading from GitHub").
+    pub source: ReviewSourceDto,
 }
 
 impl GitReviewDto {
@@ -177,6 +184,18 @@ impl GitReviewDto {
             updated_at,
             snapshot,
             staleness,
+            change_request: None,
+            source: ReviewSourceDto::Local,
+        }
+    }
+
+    /// The review of a change request: which one, and where its latest round
+    /// was read from.
+    pub fn linked(self, change_request: ChangeRequestSummaryDto, source: ReviewSourceDto) -> Self {
+        Self {
+            change_request: Some(change_request),
+            source,
+            ..self
         }
     }
 }
@@ -244,6 +263,8 @@ mod tests {
         assert_eq!(json["snapshot"]["sequence"], 2);
         assert_eq!(json["staleness"]["stale"], false);
         assert!(json["staleness"]["newCommits"].is_null());
+        assert!(json["changeRequest"].is_null());
+        assert_eq!(json["source"], "local");
     }
 
     #[test]

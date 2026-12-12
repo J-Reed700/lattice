@@ -55,6 +55,23 @@ const GLOBAL_CHAT_MODEL_SELECTORS = [
 ];
 const GLOBAL_CHAT_MODEL_OWNERS = ['src/features/settings/**', 'src/features/model/**'];
 
+// A forge is named in one place: Review's label table, src/features/git-review/model/forgeLabels.ts
+// (design 5.5 rule 7). Everything else reads its words (what it calls a change request, the
+// reference prefix, its verdicts) from that table and what a host allows from the capabilities the
+// backend reports, so a third forge is a new row there and not an edit to every component.
+const FORGE_LABELS_FILE = 'src/features/git-review/model/forgeLabels.ts';
+const FORGE_NAME_MESSAGE =
+  'Name no forge here. Take its name and words from forgeLabels (model/forgeLabels.ts) and what a host allows from its capabilities.';
+const FORGE_NOUN_MESSAGE =
+  'Say "change request", or take the forge\'s own noun from forgeLabels (model/forgeLabels.ts): a component does not know which forge it is on.';
+const forgeSelectors = (pattern, message) => [
+  { selector: `Literal[value=/${pattern}/i]`, message },
+  { selector: `TemplateElement[value.raw=/${pattern}/i]`, message },
+  { selector: `JSXText[value=/${pattern}/i]`, message },
+];
+const FORGE_NAME_SELECTORS = forgeSelectors('git(hub|lab)', FORGE_NAME_MESSAGE);
+const FORGE_NOUN_SELECTORS = forgeSelectors('\\b(pull|merge)\\s+requests?\\b', FORGE_NOUN_MESSAGE);
+
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 
 /**
@@ -498,6 +515,30 @@ export default [
     ignores: ['**/__tests__/**', '**/*.test.{ts,tsx}', '**/*.stories.{ts,tsx}', ...GLOBAL_CHAT_MODEL_OWNERS, ...VIEW_NATIVE_ALLOWLIST],
     rules: {
       'no-restricted-syntax': ['error', ...VIEW_NATIVE_SELECTORS, ...GLOBAL_CHAT_MODEL_SELECTORS],
+    },
+  },
+
+  // Review names no forge outside its label table: not in a hook, a store or a model, and in a component not
+  // the forge's noun for a change request either. These blocks carry every selector the files in them need,
+  // since a later block's no-restricted-syntax replaces an earlier one's.
+  {
+    files: ['src/features/git-review/**/*.{ts,tsx}'],
+    ignores: ['**/__tests__/**', '**/*.test.{ts,tsx}', FORGE_LABELS_FILE],
+    rules: {
+      'no-restricted-syntax': ['error', ...GLOBAL_CHAT_MODEL_SELECTORS, ...FORGE_NAME_SELECTORS],
+    },
+  },
+  {
+    files: ['src/features/git-review/components/**/*.{ts,tsx}'],
+    ignores: ['**/__tests__/**', '**/*.test.{ts,tsx}', FORGE_LABELS_FILE],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...VIEW_NATIVE_SELECTORS,
+        ...GLOBAL_CHAT_MODEL_SELECTORS,
+        ...FORGE_NAME_SELECTORS,
+        ...FORGE_NOUN_SELECTORS,
+      ],
     },
   },
 

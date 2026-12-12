@@ -1,0 +1,13 @@
+[
+  {
+    "name": "renamed.rs",
+    "path": "lib/renamed.rs",
+    "sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "size": 85,
+    "type": "file",
+    "url": "https://api.github.test/repos/acme/widgets/contents/lib/renamed.rs?ref=3333333333333333333333333333333333333333",
+    "html_url": "https://github.test/acme/widgets/blob/3333333333333333333333333333333333333333/lib/renamed.rs",
+    "git_url": "https://api.github.test/repos/acme/widgets/git/blobs/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "download_url": null
+  }
+]

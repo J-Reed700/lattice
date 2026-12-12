@@ -101,7 +101,7 @@ export function TiptapViewer({
 
   const editor = useEditor({
     extensions: [
-      ...createExtensions({ onWikilinkClick, diagrams, chatImages }),
+      ...createExtensions({ onWikilinkClick, diagrams, chatImages, fileLinks: () => codeRefsRef.current }),
       Diagrams.configure({ suspendLastBlock: () => suspendLastBlockRef.current }),
       // Viewer only: the note editor keeps a typed `$` as text (extensions/math.ts).
       ...ViewerMath,

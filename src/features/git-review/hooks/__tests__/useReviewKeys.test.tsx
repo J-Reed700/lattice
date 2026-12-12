@@ -63,9 +63,22 @@ describe('the page\'s key listener', () => {
   it('ignores a key nothing binds, and one a later step binds', () => {
     const { handle } = setup();
     press('q');
-    press('o');
     press('Enter', { ...mod, shiftKey: true });
     expect(handle).not.toHaveBeenCalled();
+  });
+
+  it('runs the code host’s key on the page when it has it, and hands it to the strip when it has not', () => {
+    const overview = vi.fn();
+    const linked = setup({ handlers: { overview } });
+    press('o');
+    expect(overview).toHaveBeenCalledOnce();
+    expect(linked.handle).not.toHaveBeenCalled();
+    linked.unmount();
+
+    // A review of local changes registers none, and the strip takes it.
+    const local = setup({ takes: false });
+    press('o');
+    expect(local.handle.mock.calls.map(([action]) => action)).toEqual(['overview']);
   });
 
   it('hands the discussions’ keys to the strip', () => {

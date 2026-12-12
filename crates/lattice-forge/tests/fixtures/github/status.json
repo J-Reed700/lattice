@@ -1,0 +1,10 @@
+{
+  "state": "pending",
+  "sha": "3333333333333333333333333333333333333333",
+  "total_count": 0,
+  "statuses": [],
+  "repository": {
+    "id": 7,
+    "full_name": "acme/widgets"
+  }
+}
