@@ -24,7 +24,15 @@ import {
   orderColumns,
   WIDTH_STEP_PX,
 } from '../model/columns';
-import { discussionOrder, draftsOf, groupByColumn, isOpen, neighbour } from '../model/discussions';
+import {
+  discussionOrder,
+  draftsOf,
+  groupByColumn,
+  holdsSide,
+  isOpen,
+  neighbour,
+  NOT_THIS_FILES_LINES,
+} from '../model/discussions';
 import { useDiscussionViewStore } from '../stores/discussionViewStore';
 import { MIN_COLUMN_PX, useReviewViewStore } from '../stores/reviewViewStore';
 
@@ -273,6 +281,11 @@ export function ColumnStrip({ review, files, ref }: ColumnStripProps) {
       toast.info('Go back to this round to comment', {
         message: 'This column shows the file since an earlier round, and those lines are not the round’s.',
       });
+      return true;
+    }
+    const file = columns.find((column) => column.path === target.path);
+    if (file && !holdsSide(file.status, target.side)) {
+      toast.info(NOT_THIS_FILES_LINES.title, { message: NOT_THIS_FILES_LINES.message });
       return true;
     }
     if (target.path !== current) navigation.goToPath(target.path);
