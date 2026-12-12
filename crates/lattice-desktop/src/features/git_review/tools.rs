@@ -16,6 +16,7 @@ mod commits;
 mod discussing;
 mod reading;
 
+use super::notes::within_bytes;
 use super::references::ReviewNames;
 use super::turn::ReviewTurn;
 use lattice_core::application::contracts::tools::explorer::{arg_str, arg_u32};
@@ -53,6 +54,12 @@ const NAMES: [&str; 9] = [
 
 /// Room kept for a result's header and its note of where to read on.
 pub(super) const FRAMING_CHARS: usize = 300;
+
+/// The most drafts one turn writes, `propose_comment` and `reply_to_discussion`
+/// together. A draft costs the user a look to accept or dismiss it, and what
+/// the model is told by the code it reads is not the user's word, so a turn
+/// with no end of drafts to write is stopped, not trusted.
+pub(super) const DRAFTS_PER_TURN: usize = 50;
 
 /// The argument a result that stopped carries to say where the next call
 /// starts. The model never writes it: the call that reads on is the app's.
@@ -168,16 +175,30 @@ pub(super) fn offset_of(arguments: &Value) -> usize {
         .unwrap_or(0)
 }
 
+/// What a row that alone is longer than the room ends with.
+const ROW_CUT: &str = " […the rest of this row is not shown]";
+
+/// The least a lone row may be cut down to: a result never has less room.
+const ROW_FLOOR: usize = 200;
+
 /// `rows` joined, as many as fit `budget` characters; how many that was.
 pub(super) fn rows_within(rows: &[String], budget: usize) -> (String, usize) {
     let mut out = String::new();
     let mut shown = 0;
     for row in rows {
-        // One row is always shown, or reading on would get nowhere.
+        // One row is always shown, or reading on would get nowhere. One that
+        // is by itself more than the room is cut and says so, rather than be
+        // sliced where the chat cuts a result.
         if shown > 0 && out.len() + row.len() + 1 > budget {
             break;
         }
-        out.push_str(row);
+        let room = budget.max(ROW_FLOOR);
+        if shown == 0 && row.len() + 1 > room {
+            out.push_str(within_bytes(row, room.saturating_sub(ROW_CUT.len() + 1)));
+            out.push_str(ROW_CUT);
+        } else {
+            out.push_str(row);
+        }
         out.push('\n');
         shown += 1;
     }
@@ -592,5 +613,17 @@ mod tests {
         );
         assert_eq!(rows_within(&rows, 14), ("row 1\nrow 2\n".to_owned(), 2));
         assert_eq!(rows_within(&rows, 1), ("row 1\n".to_owned(), 1));
+    }
+
+    #[test]
+    fn a_row_that_alone_is_more_than_the_room_is_cut_and_says_so() {
+        let rows = vec!["x".repeat(5_000), "next".to_owned()];
+        let (text, shown) = rows_within(&rows, 600);
+        assert_eq!(shown, 1);
+        assert!(text.len() <= 601, "{}", text.len());
+        assert!(
+            text.ends_with("[…the rest of this row is not shown]\n"),
+            "{text}"
+        );
     }
 }

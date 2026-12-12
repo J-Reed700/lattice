@@ -6,11 +6,13 @@
 use super::reading::no_text;
 use super::{
     carry_offset, discussions_parameters, offset_of, propose_parameters, reply_parameters,
-    rows_within, Reply, FRAMING_CHARS, LIST_DISCUSSIONS,
+    rows_within, Reply, DRAFTS_PER_TURN, FRAMING_CHARS, LIST_DISCUSSIONS,
 };
 use crate::features::git_review::discussions::Writer;
 use crate::features::git_review::errors::file_not_in_round;
-use crate::features::git_review::notes::{author_label, comment_text, fenced, kind_word, place};
+use crate::features::git_review::notes::{
+    author_label, clipped, comment_text, fenced, kind_word, place,
+};
 use crate::features::git_review::references::ReviewNames;
 use crate::features::git_review::repository;
 use crate::features::git_review::turn::ReviewTurn;
@@ -24,9 +26,16 @@ use lattice_core::domain::git_review::{
 };
 use lattice_core::shared::{AppError, Result};
 use serde_json::Value;
+use std::sync::atomic::Ordering;
 
 /// The most lines one comment may be anchored to.
 const COMMENT_LINES_MOST: u32 = 200;
+
+/// The longest a suggestion is in a list the model reads, in characters.
+const SUGGESTION_CHARS: usize = 1_200;
+
+/// The most comments of one discussion a list shows.
+const COMMENTS_LISTED: usize = 12;
 
 impl ReviewTurn {
     /// `list_discussions`: the review's discussions with their handles.
@@ -88,7 +97,7 @@ impl ReviewTurn {
         let place = place(&self.names, &self.snapshot.id, discussion)?;
         let state = DiscussionState::from(discussion.state).as_str();
         let mut out = format!("{handle} {place} · {state}");
-        for comment in &discussion.comments {
+        for comment in discussion.comments.iter().take(COMMENTS_LISTED) {
             out.push_str(&format!(
                 "\n  {}, {}: {}",
                 author_label(comment),
@@ -98,7 +107,7 @@ impl ReviewTurn {
             if let Some(suggestion) = &comment.suggestion {
                 out.push_str("\n  suggested replacement:\n");
                 out.push_str(
-                    &fenced(suggestion, "")
+                    &fenced(&clipped(suggestion, SUGGESTION_CHARS), "")
                         .lines()
                         .map(|line| format!("    {line}"))
                         .collect::<Vec<_>>()
@@ -106,12 +115,17 @@ impl ReviewTurn {
                 );
             }
         }
+        let unlisted = discussion.comments.len().saturating_sub(COMMENTS_LISTED);
+        if unlisted > 0 {
+            out.push_str(&format!("\n  [{unlisted} more comments not shown.]"));
+        }
         Ok(out)
     }
 
     /// `propose_comment`: a draft comment on lines of the round, refused when
     /// the lines are not there or the comment quotes code they do not hold.
     pub(super) async fn propose_comment(&self, arguments: &Value) -> Result<Reply> {
+        self.ensure_draft_room()?;
         let (at, path, side, start, end, kind, body) =
             self.names.read(&propose_parameters(), arguments, |args| {
                 Ok((
@@ -217,6 +231,7 @@ impl ReviewTurn {
                 self.writer(),
             )
             .await?;
+        self.drafted.fetch_add(1, Ordering::AcqRel);
         let handle = self.names.discussion(&DiscussionId::parse(&created.id)?)?;
         let last = lines.last().unwrap_or_else(|| lines.start());
         let at = self.names.version_lines(
@@ -233,6 +248,7 @@ impl ReviewTurn {
 
     /// `reply_to_discussion`: a draft reply in one of the review's discussions.
     pub(super) async fn reply_to_discussion(&self, arguments: &Value) -> Result<Reply> {
+        self.ensure_draft_room()?;
         let (discussion, body) = self.names.read(&reply_parameters(), arguments, |args| {
             Ok((
                 args.handle::<DiscussionHandle>("discussion")?,
@@ -256,11 +272,24 @@ impl ReviewTurn {
                 self.writer(),
             )
             .await?;
+        self.drafted.fetch_add(1, Ordering::AcqRel);
         let handle = self.names.discussion(&id)?;
         Ok(Reply::text(format!(
             "Drafted a reply in {handle}. It is a draft: the user accepts or dismisses it, and \
              nothing is posted."
         )))
+    }
+
+    /// Refuses a draft once the turn has written as many as it may. The two
+    /// tools that draft run alone, in order, so the count is exact.
+    fn ensure_draft_room(&self) -> Result<()> {
+        if self.drafted.load(Ordering::Acquire) >= DRAFTS_PER_TURN {
+            return Err(AppError::InvalidInput(format!(
+                "This turn has drafted {DRAFTS_PER_TURN} comments, the most one turn writes. Tell \
+                 the user what is left to say; they can ask again."
+            )));
+        }
+        Ok(())
     }
 
     /// Who is writing: the model, in this conversation. The message that

@@ -17,6 +17,7 @@ fn policy(evidence_template: Option<&'static str>) -> TurnSourcePolicy {
     TurnSourcePolicy {
         routes_to_library: false,
         offers_library_tools: false,
+        offers_outside_tools: true,
         infers_intent: false,
         verifies_cited_only: true,
         drops_session_talk: false,

@@ -83,9 +83,10 @@ describe('applyReviewChanged', () => {
     expect(invalidatedKeys()).toEqual([]);
   });
 
-  it('is stale for a ref the comparison names that moved, though neither the head nor the files did', () => {
+  it('is not stale for a ref that moved when neither the head nor the files did, and reads the pickers’ refs and commits again', () => {
     applyReviewChanged(client, changed({ refsChanged: true }));
-    expect(staleness()).toEqual({ stale: true, headMoved: false, filesChanged: false, newCommits: null });
+    expect(staleness()).toEqual({ stale: false, headMoved: false, filesChanged: false, newCommits: null });
+    expect(invalidatedKeys()).toEqual([gitReviewKeys.refsAll, gitReviewKeys.commitsAll]);
   });
 
   it('keeps a count of new commits while the head is still away, and drops it once it is not', () => {

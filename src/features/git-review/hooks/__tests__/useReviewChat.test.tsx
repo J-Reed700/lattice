@@ -138,6 +138,37 @@ describe('sending the comments to the chat', () => {
     await waitFor(() => expect(backend.gitReviewMarkSent).toHaveBeenCalledTimes(1));
   });
 
+  it('waits for the chat to take the message: one still being answered is not sent yet, and one the model could not answer never was', async () => {
+    const { result } = renderChat();
+    await act(async () => {
+      await result.current.actions.sendToChat('unsent');
+    });
+    saveUserMessage(HANDOFF.text, { status: 'pending' });
+    expect(backend.gitReviewMarkSent).not.toHaveBeenCalled();
+    saveUserMessage(HANDOFF.text, { status: 'failed' });
+    expect(backend.gitReviewMarkSent).not.toHaveBeenCalled();
+    saveUserMessage(HANDOFF.text, { status: 'completed' });
+    await waitFor(() => expect(backend.gitReviewMarkSent).toHaveBeenCalledWith(['k1', 'k2']));
+  });
+
+  it('marks the comments of every handoff the message carries, when a second was placed before the first went', async () => {
+    const second = { text: '# Review comments on main…feat\n\n## src/b.rs\n- nit: rename\n', commentIds: ['k3'] };
+    backend.gitReviewComposeHandoff.mockResolvedValueOnce(ok(HANDOFF)).mockResolvedValueOnce(ok(second));
+    const { result } = renderChat();
+    await act(async () => {
+      await result.current.actions.sendToChat('unsent');
+    });
+    await act(async () => {
+      await result.current.actions.sendToChat('unsent');
+    });
+    expect(readDraft(conversationDraftKey('c1'))).toBe(`${HANDOFF.text.trim()}\n\n${second.text}`);
+    saveUserMessage(readDraft(conversationDraftKey('c1')));
+    await waitFor(() => expect(backend.gitReviewMarkSent).toHaveBeenCalledTimes(2));
+    const marked = backend.gitReviewMarkSent.mock.calls.map(([ids]) => ids);
+    expect(marked).toHaveLength(2);
+    expect(marked).toEqual(expect.arrayContaining([['k1', 'k2'], ['k3']]));
+  });
+
   it('says so when marking fails, and does not try again by itself', async () => {
     backend.gitReviewMarkSent.mockResolvedValue(failed('The database is locked.'));
     const { result } = renderChat();
@@ -234,6 +265,36 @@ describe('Review with AI', () => {
     expect(backend.gitReviewComposeAiPass).toHaveBeenCalledWith('r1', EMPTY_FILTER);
     expect(mocks.store.sendMessage).toHaveBeenCalledWith('Review the 3 files shown…', 'c1');
     expect(useReviewViewStore.getState().chatOpen).toBe(true);
+  });
+
+  it('leaves the chat as it was when the message could not be prepared', async () => {
+    useReviewViewStore.setState({ chatOpen: false });
+    backend.gitReviewComposeAiPass.mockResolvedValue(failed('The filter shows no files.'));
+    const { result } = renderChat();
+    await act(async () => {
+      await result.current.actions.reviewWithAi();
+    });
+    expect(useReviewViewStore.getState().chatOpen).toBe(false);
+    expect(mocks.store.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('prepares one message when asked twice before the first is ready', async () => {
+    const composed = deferred<ReturnType<typeof ok>>();
+    backend.gitReviewComposeAiPass.mockReturnValue(composed.promise);
+    const { result } = renderChat();
+    let first!: Promise<void>;
+    act(() => {
+      first = result.current.actions.reviewWithAi();
+    });
+    await act(async () => {
+      await result.current.actions.reviewWithAi();
+    });
+    await act(async () => {
+      composed.resolve(ok('Review the 3 files shown…'));
+      await first;
+    });
+    expect(backend.gitReviewComposeAiPass).toHaveBeenCalledTimes(1);
+    expect(mocks.store.sendMessage).toHaveBeenCalledTimes(1);
   });
 
   it('sends nothing, and says so, while the thread is still answering', async () => {

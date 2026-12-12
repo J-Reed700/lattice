@@ -1,12 +1,10 @@
 import { foldedRanges, unfoldEffect } from '@codemirror/language';
-import { RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension, type Text } from '@codemirror/state';
-import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
+import { StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
+import { Decoration, EditorView } from '@codemirror/view';
 
-/** Lines of a document, 1-based and inclusive. */
-export interface LineRange {
-  startLine: number;
-  endLine: number;
-}
+import { lineMarks, type LineRange } from './lineRange';
+
+export type { LineRange };
 
 /** Sets the highlighted lines, or clears them with `null`. */
 export const setRangeHighlight = StateEffect.define<LineRange | null>();
@@ -26,23 +24,6 @@ export const rangeHighlightField = StateField.define<LineRange | null>({
 /** The lines the editor highlights now, or `null` when none are. */
 export function highlightedLines(state: EditorState): LineRange | null {
   return state.field(rangeHighlightField, false) ?? null;
-}
-
-/**
- * A line decoration on each line of `range` that the document has, leaving out
- * the lines of `except`. The range is by line number, so the marks are rebuilt
- * from it whenever the document changes.
- */
-export function lineMarks(doc: Text, range: LineRange | null, mark: Decoration, except: LineRange | null = null): DecorationSet {
-  if (!range) return Decoration.none;
-  const builder = new RangeSetBuilder<Decoration>();
-  const last = Math.min(range.endLine, doc.lines);
-  for (let line = Math.max(1, range.startLine); line <= last; line += 1) {
-    if (except && line >= except.startLine && line <= except.endLine) continue;
-    const { from } = doc.line(line);
-    builder.add(from, from, mark);
-  }
-  return builder.finish();
 }
 
 export interface RangeHighlightOptions {

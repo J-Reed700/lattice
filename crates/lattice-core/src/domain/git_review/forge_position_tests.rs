@@ -422,6 +422,25 @@ fn head_lines_are_the_new_lines_a_suggestion_would_replace() {
 }
 
 #[test]
+fn a_base_range_over_removed_or_added_lines_has_no_head_lines() {
+    // Old lines 10 and 11 are gone: old 9 and old 12 sit side by side in the
+    // new version, which does not hold what the range covers between them.
+    let removal = build(&Shape {
+        changes: vec![(9, 2, 0)],
+        tail: 10,
+    });
+    let over_removed = position_at(&removal, Side::Base, lines(9, 12)).unwrap();
+    assert_eq!(over_removed.head_lines(), None);
+    // Two lines were added between old 4 and old 5: new 3..8 is not old 3..6.
+    let insertion = two_lines_inserted();
+    let over_added = position_at(&insertion, Side::Base, lines(3, 6)).unwrap();
+    assert_eq!(over_added.head_lines(), None);
+    // Unchanged lines on both sides of a change that is not between them.
+    let beside = position_at(&insertion, Side::Base, lines(5, 6)).unwrap();
+    assert_eq!(beside.head_lines(), Some(lines(7, 8)));
+}
+
+#[test]
 fn an_imported_position_gives_its_side_and_lines() {
     let built = two_lines_inserted();
     let from = |start: LinePoint, end: LinePoint| DiffPosition {

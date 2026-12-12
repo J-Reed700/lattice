@@ -1,5 +1,3 @@
-import { useState } from 'react';
-
 import { CheckCheck, Ellipsis, FileDown, MessageSquarePlus, Pencil, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
 
 import { IconButton } from '@/components/ui/IconButton';
@@ -17,12 +15,13 @@ import { baseName } from '../model/comparison';
 import { plural } from '../model/format';
 import { UNSENT_COMMENTS } from '../model/handoff';
 
-type Open = 'rename' | 'settings' | 'delete' | 'export';
+/** The dialogs the menu opens. The owner keeps them apart from the menu, so they outlive whatever shows the menu. */
+export type ReviewDialog = 'rename' | 'settings' | 'delete' | 'export';
 
 export interface ReviewMenuProps {
   review: Wire.GitReviewDto;
-  /** The review is gone: leave the page that showed it. */
-  onDeleted: () => void;
+  /** A dialog was chosen: it is shown by `ReviewMenuDialogs`, wherever the owner keeps it. */
+  onOpen: (dialog: ReviewDialog) => void;
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -32,12 +31,9 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
  * export them, rename it, mark it done, change its repository's settings,
  * delete it. Sending to the chat is offered where there is a chat to send to.
  */
-export function ReviewMenu({ review, onDeleted }: ReviewMenuProps) {
+export function ReviewMenu({ review, onOpen }: ReviewMenuProps) {
   const chat = useReviewChatActions();
-  const rename = useRenameReview();
   const setState = useSetReviewState();
-  const deleteReview = useDeleteReviewAction(review.id, onDeleted);
-  const [open, setOpen] = useState<Open | null>(null);
   const done = review.state === 'done';
 
   const toggleDone = async () => {
@@ -49,51 +45,72 @@ export function ReviewMenu({ review, onDeleted }: ReviewMenuProps) {
   };
 
   return (
-    <>
-      <Menu
-        label="Review actions"
-        trigger={
-          <IconButton label="More">
-            <Ellipsis />
-          </IconButton>
-        }
-      >
-        {chat && (
-          <MenuItem disabled={chat.busy || review.unsentComments === 0} onSelect={() => void chat.sendToChat(UNSENT_COMMENTS)}>
-            <MessageSquarePlus aria-hidden="true" />
-            {review.unsentComments > 0 ? `Send ${plural(review.unsentComments, 'comment', 'comments')} to chat` : 'Send to chat'}
-          </MenuItem>
-        )}
-        <MenuItem onSelect={() => setOpen('export')}>
-          <FileDown aria-hidden="true" />
-          Export as Markdown…
+    <Menu
+      label="Review actions"
+      trigger={
+        <IconButton label="More">
+          <Ellipsis />
+        </IconButton>
+      }
+    >
+      {chat && (
+        <MenuItem disabled={chat.busy || review.unsentComments === 0} onSelect={() => void chat.sendToChat(UNSENT_COMMENTS)}>
+          <MessageSquarePlus aria-hidden="true" />
+          {review.unsentComments > 0 ? `Send ${plural(review.unsentComments, 'comment', 'comments')} to chat` : 'Send to chat'}
         </MenuItem>
-        <MenuSeparator />
-        <MenuItem onSelect={() => setOpen('rename')}>
-          <Pencil aria-hidden="true" />
-          Rename…
+      )}
+      <MenuItem onSelect={() => onOpen('export')}>
+        <FileDown aria-hidden="true" />
+        Export as Markdown…
+      </MenuItem>
+      <MenuSeparator />
+      <MenuItem onSelect={() => onOpen('rename')}>
+        <Pencil aria-hidden="true" />
+        Rename…
+      </MenuItem>
+      <MenuItem onSelect={() => void toggleDone()}>
+        {done ? <RotateCcw aria-hidden="true" /> : <CheckCheck aria-hidden="true" />}
+        {done ? 'Reopen' : 'Mark done'}
+      </MenuItem>
+      {review.root !== null && (
+        <MenuItem onSelect={() => onOpen('settings')}>
+          <SlidersHorizontal aria-hidden="true" />
+          Repository settings…
         </MenuItem>
-        <MenuItem onSelect={() => void toggleDone()}>
-          {done ? <RotateCcw aria-hidden="true" /> : <CheckCheck aria-hidden="true" />}
-          {done ? 'Reopen' : 'Mark done'}
-        </MenuItem>
-        {review.root !== null && (
-          <MenuItem onSelect={() => setOpen('settings')}>
-            <SlidersHorizontal aria-hidden="true" />
-            Repository settings…
-          </MenuItem>
-        )}
-        <MenuSeparator />
-        <MenuItem variant="destructive" onSelect={() => setOpen('delete')}>
-          <Trash2 aria-hidden="true" />
-          Delete…
-        </MenuItem>
-      </Menu>
+      )}
+      <MenuSeparator />
+      <MenuItem variant="destructive" onSelect={() => onOpen('delete')}>
+        <Trash2 aria-hidden="true" />
+        Delete…
+      </MenuItem>
+    </Menu>
+  );
+}
 
-      {open === 'rename' && (
+export interface ReviewMenuDialogsProps {
+  review: Wire.GitReviewDto;
+  /** The dialog the menu chose; `null` for none. */
+  dialog: ReviewDialog | null;
+  onClose: () => void;
+  /** The review is gone: leave the page that showed it. */
+  onDeleted: () => void;
+}
+
+/**
+ * The menu's dialogs. They are modal, and the toolbar that holds the menu can
+ * fold away (hidden, and only peeking over the columns) while one is open, so
+ * they are rendered by the toolbar itself, outside anything that folds.
+ */
+export function ReviewMenuDialogs({ review, dialog, onClose, onDeleted }: ReviewMenuDialogsProps) {
+  const rename = useRenameReview();
+  const deleteReview = useDeleteReviewAction(review.id, onDeleted);
+
+  return (
+    <>
+      {dialog === 'rename' && (
         <RenameReviewDialog
           title={review.title}
-          onCancel={() => setOpen(null)}
+          onCancel={onClose}
           onSave={async (title) => {
             try {
               await rename.mutateAsync({ reviewId: review.id, title });
@@ -105,13 +122,11 @@ export function ReviewMenu({ review, onDeleted }: ReviewMenuProps) {
           }}
         />
       )}
-      {open === 'export' && <ReviewExportDialog review={review} onClose={() => setOpen(null)} />}
-      {open === 'settings' && review.root !== null && (
-        <RepositorySettingsDialog root={review.root} repositoryName={baseName(review.root)} onClose={() => setOpen(null)} />
+      {dialog === 'export' && <ReviewExportDialog review={review} onClose={onClose} />}
+      {dialog === 'settings' && review.root !== null && (
+        <RepositorySettingsDialog root={review.root} repositoryName={baseName(review.root)} onClose={onClose} />
       )}
-      {open === 'delete' && (
-        <DeleteReviewDialog title={review.title} onCancel={() => setOpen(null)} onDelete={deleteReview} />
-      )}
+      {dialog === 'delete' && <DeleteReviewDialog title={review.title} onCancel={onClose} onDelete={deleteReview} />}
     </>
   );
 }

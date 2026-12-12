@@ -26,14 +26,22 @@ export function KindChip({ kind, className }: { kind: CommentKind; className?: s
 }
 
 /**
+ * Pictures a comment may show: none. The viewer loads whatever address a Markdown image names unless it is given
+ * its pictures, and a comment can be a model's draft made from a repository's own text, so an address in it
+ * (`![](https://host/?secret)`) must not be fetched. One array, so the viewer is not told of a new one each render.
+ */
+const NO_IMAGES: readonly never[] = [];
+
+/**
  * A comment's words, drawn as chat draws a message (Markdown, with raw HTML
- * left out by the renderer), and the change it suggests if it carries one.
- * An empty suggestion is the reader asking for the lines to go.
+ * left out by the renderer, and no picture loaded from an address in it), and
+ * the change it suggests if it carries one. An empty suggestion is the reader
+ * asking for the lines to go.
  */
 export function CommentBody({ body, suggestion }: { body: string; suggestion: string | null }) {
   return (
     <div className="min-w-0 font-sans text-ui leading-relaxed text-text-primary wrap-break-word">
-      <TiptapViewer content={body} diagrams={false} />
+      <TiptapViewer content={body} diagrams={false} images={NO_IMAGES} />
       {suggestion !== null && (
         <figure className="mt-2 overflow-hidden rounded-md border border-border-subtle">
           <figcaption className="border-b border-border-subtle bg-surface-sunken px-2 py-1 text-xs text-text-muted">

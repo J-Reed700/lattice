@@ -43,7 +43,7 @@
 //! - `repository` — the only SQL of a review itself: reviews, rounds, files,
 //!   discussions, marks, presets and per-repository settings
 //! - `binding_repository` — the SQL of a chat's binding to a review and of the
-//!   small reads a turn and a handoff need beside the review's own tables
+//!   small reads a turn needs beside the review's own tables
 //! - `di` — the service's wiring and its accessor on the container
 //! - `plugin::init()` — the `git-review` Tauri plugin
 

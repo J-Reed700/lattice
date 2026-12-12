@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import type * as Wire from '@/lib/bindings';
@@ -9,7 +9,7 @@ import { toast } from '@/stores/toastStore';
 import { useHandoffTracker } from './useHandoffTracker';
 import { useComposeAiPass, useComposeHandoff, useMarkSent } from '../api/chat';
 import { selectionOf, type AskFocus } from '../model/chatFocus';
-import { withHandoff, type HandoffScope, type PendingHandoff } from '../model/handoff';
+import { withHandoff, withPending, type HandoffScope, type PendingHandoff } from '../model/handoff';
 import { useReviewViewStore } from '../stores/reviewViewStore';
 
 import type { ReviewChatActions } from './useReviewChatActions';
@@ -41,12 +41,14 @@ export function useReviewChat({ review, filter, threads }: UseReviewChatOptions)
   const { mutateAsync: composeHandoff, isPending: composingHandoff } = useComposeHandoff();
   const { mutateAsync: composeAiPass, isPending: composingPass } = useComposeAiPass();
   const { mutate: markSent } = useMarkSent();
-  const [pending, setPending] = useState<PendingHandoff | null>(null);
+  // Each handoff waits for its own message: a second placed before the first went must not make it forgotten.
+  const [pending, setPending] = useState<PendingHandoff[]>([]);
+  const preparingPass = useRef(false);
   const [focusRequest, setFocusRequest] = useState(0);
   const { ensureActive } = threads;
 
   useHandoffTracker(pending, (sent) => {
-    setPending(null);
+    setPending((waiting) => waiting.filter((item) => item !== sent));
     if (reviewId === null) return;
     markSent(
       { reviewId, commentIds: sent.commentIds },
@@ -79,34 +81,43 @@ export function useReviewChat({ review, filter, threads }: UseReviewChatOptions)
       // The reader's own words stay; the handoff joins them, so nothing typed is lost.
       const key = conversationDraftKey(conversationId);
       setDraft(key, withHandoff(readDraft(key), handoff.text));
-      setPending({ conversationId, text: handoff.text, commentIds: handoff.commentIds, since: Date.now() });
+      setPending((waiting) =>
+        withPending(waiting, { conversationId, text: handoff.text, commentIds: handoff.commentIds, since: Date.now() }),
+      );
       setFocusRequest((count) => count + 1);
     },
     [composeHandoff, ensureActive, reviewId],
   );
 
   const reviewWithAi = useCallback(async () => {
-    if (reviewId === null) return;
-    useReviewViewStore.getState().setChatOpen(true);
-    let text: string;
+    // A second request while the first is being prepared would only duplicate it.
+    if (reviewId === null || preparingPass.current) return;
+    preparingPass.current = true;
     try {
-      text = await composeAiPass({ reviewId, filter });
-    } catch (cause) {
-      toast.error("Couldn't prepare the review", { message: message(cause) });
-      return;
+      let text: string;
+      try {
+        text = await composeAiPass({ reviewId, filter });
+      } catch (cause) {
+        toast.error("Couldn't prepare the review", { message: message(cause) });
+        return;
+      }
+      const conversationId = await ensureActive();
+      if (conversationId === null) {
+        toast.error("Couldn't open a chat for this review");
+        return;
+      }
+      // The chat opens once there is something to show in it, not before the review could be prepared.
+      useReviewViewStore.getState().setChatOpen(true);
+      // A second turn on a thread that is answering would be refused; say so rather than drop it.
+      if (conversationUiStore.getState().inFlightGenerations.has(conversationId)) {
+        toast.info('The chat is still answering', { message: 'Ask for the review again when it has finished.' });
+        return;
+      }
+      // The chat shows the turn, its drafts as they are written, and any failure.
+      void sendMessage(text, conversationId);
+    } finally {
+      preparingPass.current = false;
     }
-    const conversationId = await ensureActive();
-    if (conversationId === null) {
-      toast.error("Couldn't open a chat for this review");
-      return;
-    }
-    // A second turn on a thread that is answering would be refused; say so rather than drop it.
-    if (conversationUiStore.getState().inFlightGenerations.has(conversationId)) {
-      toast.info('The chat is still answering', { message: 'Ask for the review again when it has finished.' });
-      return;
-    }
-    // The chat shows the turn, its drafts as they are written, and any failure.
-    void sendMessage(text, conversationId);
   }, [composeAiPass, ensureActive, filter, reviewId, sendMessage]);
 
   const askChat = useCallback((focus: AskFocus) => {

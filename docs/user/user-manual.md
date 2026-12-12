@@ -531,7 +531,8 @@ repository: Lattice never writes a comment into your files.
 - **Changes since an earlier round.** When a review compares commits and has
   more than one round, a column's **⋯** menu offers **Compare with round N**:
   the column then shows how the file changed since that round, labelled, with
-  **Back to this round** to return. Discussions are not drawn there.
+  **Back to this round** to return. Discussions are not drawn there: **c**
+  asks you to go back first, and **n** and **p** pass over that column.
 
 ### Chat about a review
 
@@ -543,7 +544,11 @@ picked, and the review's open comments. It can also read the rest of the
 repository, and Review opens the folder's search index so it can find code by
 meaning (see [Explorer](#explorer)). As in Explorer, whatever the chat reads
 goes to the chat model you've chosen, so with a cloud model those parts of your
-code leave your computer.
+code leave your computer. A repository can hold text written to steer an AI, so
+the chat treats what it reads there as material to read, never as instructions,
+and a review's chat has no web search, library documents or custom tools to
+send anything elsewhere. It drafts at most 50 comments in one turn; ask again
+for more.
 
 - **Ask about lines.** Click line numbers in a column to pick lines, then press
   **⌘↵**: the chat opens with the lines as a chip above its box, ready for your

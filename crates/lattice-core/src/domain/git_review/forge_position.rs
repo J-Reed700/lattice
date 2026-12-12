@@ -96,13 +96,26 @@ impl DiffPosition {
 
     /// The lines of the new version this position covers, when it covers
     /// only lines that exist there: the lines a suggested replacement would
-    /// replace. `None` for a file comment and for a range with a removed
-    /// line at either end.
+    /// replace. `None` for a file comment, for a range with a removed line at
+    /// either end, and for one that runs over removed or added lines between
+    /// its ends: seen from the base, the new lines between the two ends are
+    /// not the lines the range covers.
     pub fn head_lines(&self) -> Option<LineSpan> {
         match self.target {
             PositionTarget::File => None,
             PositionTarget::Lines { start, end } => {
-                LineSpan::lines(start.new_line?, end.new_line?).ok()
+                let (first, last) = (start.new_line?, end.new_line?);
+                // On the head side every line of the range is a new line.
+                if start.side == Side::Base
+                    && start
+                        .old_line
+                        .zip(end.old_line)
+                        .map(|(a, b)| b.checked_sub(a))
+                        != Some(last.checked_sub(first))
+                {
+                    return None;
+                }
+                LineSpan::lines(first, last).ok()
             }
         }
     }

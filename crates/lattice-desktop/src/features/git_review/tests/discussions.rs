@@ -527,12 +527,9 @@ async fn the_counts_are_right_after_every_write() {
         .unwrap();
     assert_eq!(s.tally().await, (2, 0, 2));
 
-    let mut tx = s.h.database.begin_write().await.unwrap();
-    let marked = repository::mark_sent_in(&mut tx, &[comment_id(&mine, 0)], 5_000)
+    repository::mark_sent(&s.h.database, &[comment_id(&mine, 0)], 5_000)
         .await
         .unwrap();
-    tx.commit().await.unwrap();
-    assert_eq!(marked, 1);
     assert_eq!(s.tally().await, (2, 0, 1));
 
     s.h.service

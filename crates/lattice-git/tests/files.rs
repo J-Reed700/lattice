@@ -301,6 +301,14 @@ fn gitattributes_mark_generated_and_binary_files() {
     let plain = attrs("plain.txt");
     assert!(plain.diff && !plain.lfs);
 
+    // Several paths looked up together are answered as each is alone.
+    let names = ["gen/a.js", "keep.js", "raw.dat", "blob.bin", "plain.txt"];
+    let together = port.attributes_for(&names.map(path));
+    assert_eq!(together.len(), names.len());
+    for (name, found) in names.iter().zip(together) {
+        assert_eq!(found.unwrap(), attrs(name), "{name}");
+    }
+
     // `-diff` makes a file binary where the source has a path to look it up by.
     assert!(read(&repo, &BlobSource::WorktreeFile(path("raw.dat"))).binary);
     assert!(read(&repo, &staged("raw.dat")).binary);

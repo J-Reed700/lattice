@@ -3,11 +3,13 @@
 use super::error::{DomainResult, GitReviewError};
 use std::fmt;
 
-/// Relative and `/`-separated, as git stores paths: no leading `/`, no empty,
-/// `.` or `..` segment, no NUL, and no `..` hidden behind a backslash
-/// (`a\..\b`). Every path from the frontend or the model is one of these
-/// before anything reads it; worktree reads still go through the folder's
-/// scope, which also refuses a symlink pointing out.
+/// Relative and `/`-separated, as git stores paths: no leading `/` or `\`
+/// (which also rules out a UNC path), no drive (`C:x`), no empty, `.` or `..`
+/// segment, no NUL. A backslash separates segments here as it does on Windows,
+/// so none of those is hidden behind one (`a\..\b`, `a\\b`). Every path from
+/// the frontend or the model is one of these before anything reads it;
+/// worktree reads still go through the folder's scope, which also refuses a
+/// symlink pointing out.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RepoPath(String);
 
@@ -23,22 +25,22 @@ impl RepoPath {
         if value.contains('\0') {
             return Err(refuse("contains a null byte"));
         }
-        if value.starts_with('/') {
+        // Joined under a folder on Windows, a rooted path (`\x`, `\\server\share`)
+        // or one with a drive (`C:x`) replaces the folder instead of going
+        // into it, so they are refused everywhere, as `C:/x` is.
+        if value.starts_with(['/', '\\']) || is_drive_prefixed(value) {
             return Err(refuse("absolute"));
         }
-        for segment in value.split('/') {
+        for segment in value.split(['/', '\\']) {
             if segment.is_empty() {
                 return Err(refuse("has an empty segment"));
             }
             if segment == "." {
                 return Err(refuse("has a `.` segment"));
             }
-            if segment.split('\\').any(is_parent_segment) {
+            if is_parent_segment(segment) {
                 return Err(refuse("steps to a parent folder"));
             }
-        }
-        if is_drive_prefixed(value) {
-            return Err(refuse("absolute"));
         }
         Ok(Self(value.to_owned()))
     }
@@ -88,12 +90,14 @@ fn is_parent_segment(segment: &str) -> bool {
             && segment.chars().all(|c| c == '.' || c == ' '))
 }
 
-/// `C:/x` or `C:\x`: absolute on Windows, so refused everywhere.
+/// A drive letter and a colon: `C:/x` and `C:\x` are absolute on Windows, and
+/// `C:x` is relative to that drive's current folder, which is not this one.
+/// Refused everywhere.
 fn is_drive_prefixed(value: &str) -> bool {
     let mut chars = value.chars();
     matches!(
-        (chars.next(), chars.next(), chars.next()),
-        (Some(letter), Some(':'), Some('/' | '\\') | None) if letter.is_ascii_alphabetic()
+        (chars.next(), chars.next()),
+        (Some(letter), Some(':')) if letter.is_ascii_alphabetic()
     )
 }
 
@@ -111,6 +115,10 @@ mod tests {
         assert_eq!(RepoPath::parse(".gitignore").unwrap().extension(), None);
         // Two dots inside a name are not a parent step.
         assert!(RepoPath::parse("notes/v1..v2.md").is_ok());
+        // A backslash inside a name, and a colon that is not after a drive letter.
+        assert!(RepoPath::parse("dir\\file.txt").is_ok());
+        assert!(RepoPath::parse("notes/c:x").is_ok());
+        assert!(RepoPath::parse("ab:c").is_ok());
     }
 
     #[test]
@@ -128,6 +136,13 @@ mod tests {
             "a\0b",
             "C:/x",
             "c:\\x",
+            "C:x",
+            "c:",
+            "\\x",
+            "\\\\server\\share\\x",
+            "a\\.\\b",
+            "a\\\\b",
+            "a\\",
         ] {
             assert!(RepoPath::parse(bad).is_err(), "{bad:?} must be refused");
         }

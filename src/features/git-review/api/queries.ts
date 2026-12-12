@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 
 import {
   keepPreviousData,
@@ -30,7 +30,9 @@ export const gitReviewKeys = {
   all: ALL,
   repositories: [...ALL, 'repository'] as const,
   repository: (path: string) => [...ALL, 'repository', path] as const,
+  refsAll: [...ALL, 'refs'] as const,
   refs: (root: string, query: string) => [...ALL, 'refs', root, query] as const,
+  commitsAll: [...ALL, 'commits'] as const,
   commits: (root: string, head: string) => [...ALL, 'commits', root, head] as const,
   reviewLists: [...ALL, 'reviews'] as const,
   reviews: (root: string | null) => [...ALL, 'reviews', root] as const,
@@ -210,6 +212,13 @@ export function prefetchFileDiff(
   return queryClient.prefetchQuery(fileDiffQueryOptions(args, api));
 }
 
+/** `prefetchFileDiff` through the page's own API and cache, so a view needs neither the singleton nor the client. */
+export function usePrefetchFileDiff(): (args: Omit<FileDiffArgs, 'extended'>) => Promise<void> {
+  const api = useApi();
+  const client = useQueryClient();
+  return useCallback((args) => prefetchFileDiff(client, args, api), [api, client]);
+}
+
 /** The presets that apply to a repository: its own and the ones for every repository. */
 export function usePresets(root: string | null, enabled = true) {
   const api = useApi();
@@ -292,7 +301,10 @@ export function useSetReviewState() {
 /**
  * A deleted review has nothing left to read, so its own entries are marked
  * stale without being fetched again (the page showing it is about to
- * leave). Its chats go with it when asked, so the conversation lists change too.
+ * leave), and the files and diffs nothing is showing are dropped. The ones
+ * the page still shows go once it has left and their time is up: removing
+ * them under it would read them again. Its chats go with it when asked, so
+ * the conversation lists change too.
  */
 export function useDeleteReview() {
   const api = useApi();
@@ -303,16 +315,18 @@ export function useDeleteReview() {
     },
     onSuccess: async (_result, { reviewId, withConversations }) => {
       const lists = [gitReviewKeys.reviewLists, ...(withConversations ? [conversationKeys.lists] : [])];
+      client.removeQueries({ queryKey: gitReviewKeys.filesOf(reviewId), type: 'inactive' });
+      client.removeQueries({ queryKey: gitReviewKeys.diffsOf(reviewId), type: 'inactive' });
       await Promise.all([invalidate(client, lists), invalidate(client, [gitReviewKeys.review(reviewId)], 'none')]);
     },
   });
 }
 
-/** A new snapshot of the same review: its detail and file lists are read again. */
+/** A new snapshot of the same review: its detail and file lists are read again, and the lists of reviews carry its counts. */
 function onSnapshotChanged(client: QueryClient, outcome: Wire.RefreshOutcomeDto) {
   const reviewId = outcome.review.id;
   client.setQueryData(gitReviewKeys.review(reviewId), outcome.review);
-  return invalidate(client, [gitReviewKeys.review(reviewId), gitReviewKeys.filesOf(reviewId)]);
+  return invalidate(client, [gitReviewKeys.review(reviewId), gitReviewKeys.filesOf(reviewId), gitReviewKeys.reviewLists]);
 }
 
 /** Resolves the comparison again into a new snapshot. */
@@ -359,6 +373,7 @@ function withMark(list: Wire.FileChangeListDto, path: string, mark: Wire.FileCha
  * the earlier request. The ticks still move at once.
  */
 const VIEWED_SCOPE = { id: 'git-review:viewed' } as const;
+const VIEWED_KEY = [...ALL, 'set-viewed'] as const;
 
 /**
  * Marks a file viewed at its current version, or clears the mark. The tick
@@ -366,12 +381,15 @@ const VIEWED_SCOPE = { id: 'git-review:viewed' } as const;
  * replaces it. A refusal puts back that one file's mark and says so, leaving
  * what other marks have shown since as it is. Either way the lists of every
  * round are read again: the mark applies to the latest round, which may not
- * be the one the call named.
+ * be the one the call named. Only the last mark waiting reads: a read made
+ * while another still queues behind it would answer without that mark and
+ * put its tick back for as long as it waits.
  */
 export function useSetViewed() {
   const api = useApi();
   const client = useQueryClient();
   return useMutation<void, Failure, SetViewedArgs, ViewedContext>({
+    mutationKey: VIEWED_KEY,
     scope: VIEWED_SCOPE,
     mutationFn: async ({ reviewId, path, viewed }) => {
       unwrapApiResult(await api.gitReviewSetViewed(reviewId, path, viewed));
@@ -400,7 +418,11 @@ export function useSetViewed() {
         message: error.message,
       });
     },
-    onSettled: (_result, _error, { reviewId }) => invalidate(client, [gitReviewKeys.filesOf(reviewId)]),
+    onSettled: (_result, _error, { reviewId }) => {
+      // This mark is still counted while it settles.
+      if (client.isMutating({ mutationKey: VIEWED_KEY }) > 1) return undefined;
+      return invalidate(client, [gitReviewKeys.filesOf(reviewId)]);
+    },
   });
 }
 
@@ -494,20 +516,25 @@ function inOrder(presets: Wire.PresetDto[], ids: readonly string[]): Wire.Preset
 
 /**
  * The list a repository shows, in the order of `ids`. The new order shows at
- * once, and the backend's answer replaces it.
+ * once, and the backend's answer replaces it; a refusal puts the old order back.
  */
 export function useReorderPresets() {
   const api = useApi();
   const client = useQueryClient();
-  return useMutation<void, Failure, { root: string | null; ids: string[] }>({
+  return useMutation<void, Failure, { root: string | null; ids: string[] }, { before: Wire.PresetDto[] | undefined }>({
     mutationFn: async ({ root, ids }) => {
       unwrapApiResult(await api.gitReviewReorderPresets(root, ids));
     },
-    onMutate: ({ root, ids }) => {
-      client.setQueryData<Wire.PresetDto[]>(
-        gitReviewKeys.presets(root),
-        (presets) => presets && inOrder(presets, ids),
-      );
+    onMutate: async ({ root, ids }) => {
+      const queryKey = gitReviewKeys.presets(root);
+      // A read already on its way would land over the new order.
+      await client.cancelQueries({ queryKey });
+      const before = client.getQueryData<Wire.PresetDto[]>(queryKey);
+      client.setQueryData<Wire.PresetDto[]>(queryKey, (presets) => presets && inOrder(presets, ids));
+      return { before };
+    },
+    onError: (_error, { root }, context) => {
+      if (context?.before) client.setQueryData<Wire.PresetDto[]>(gitReviewKeys.presets(root), context.before);
     },
     onSettled: () => invalidate(client, [gitReviewKeys.presetsAll]),
   });

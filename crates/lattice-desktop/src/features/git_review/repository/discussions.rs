@@ -358,11 +358,36 @@ pub async fn edit(
     Ok(kept)
 }
 
+/// Records that the comments `ids` went into a handoff at `at`, in one unit of
+/// work: the discussions that hold them are read, the domain refuses a draft
+/// among them (`Discussion::mark_sent`), and the marks are written. A comment
+/// that is gone, or a draft, leaves every other mark unwritten.
+pub async fn mark_sent(db: &Database, ids: &[CommentId], at: i64) -> Result<()> {
+    let mut tx = db.begin_write().await.map_err(save_error)?;
+    let mut held_in = load_in(&mut tx, Select::Comments(ids)).await?;
+    for discussion in &mut held_in {
+        let held: Vec<CommentId> = ids
+            .iter()
+            .filter(|id| discussion.comment(id).is_some())
+            .cloned()
+            .collect();
+        discussion.mark_sent(&held, at)?;
+    }
+    let marked = mark_sent_in(&mut tx, ids, at).await?;
+    if usize::try_from(marked).ok() != Some(ids.len()) {
+        return Err(AppError::Conflict(
+            "Some of those comments changed while they were being marked as sent. Try again."
+                .to_owned(),
+        ));
+    }
+    tx.commit().await.map_err(save_error)
+}
+
 /// Records that the posted comments `ids` went into a handoff at `at`, and
 /// returns how many were marked. A draft is never marked: it is not part of
 /// the user's record yet, so a handoff cannot have carried it. Being sent is
 /// not a change to the conversation, so no `updated_at` moves.
-pub async fn mark_sent_in(tx: &mut WriteTx, ids: &[CommentId], at: i64) -> Result<u32> {
+async fn mark_sent_in(tx: &mut WriteTx, ids: &[CommentId], at: i64) -> Result<u32> {
     let mut marked = 0u32;
     for id in ids {
         let result = sqlx::query(

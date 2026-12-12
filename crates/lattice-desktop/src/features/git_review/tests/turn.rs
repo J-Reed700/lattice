@@ -6,6 +6,7 @@
 //! review) are the ones the tool, block and handoff tests use too.
 
 use super::support::{ids, Harness};
+use crate::features::git_review::prompt::FOLDER_NOTE;
 use crate::features::git_review::turn::ReviewTurn;
 use async_trait::async_trait;
 use lattice_core::application::contracts::git_review::{
@@ -141,6 +142,7 @@ impl TurnSourcePort for FakeFolder {
         TurnSourcePolicy {
             routes_to_library: false,
             offers_library_tools: false,
+            offers_outside_tools: true,
             infers_intent: false,
             verifies_cited_only: true,
             drops_session_talk: false,
@@ -422,13 +424,21 @@ async fn the_block_is_the_reviews_then_the_folders_in_what_room_is_left() {
 
     let block = turn.context_block(10_000, true, None).await.unwrap();
 
-    let (reviewing, folder_block) = block.split_once("\n\nFOLDER BLOCK").unwrap();
-    assert!(reviewing.starts_with("Reviewing \""), "{reviewing}");
+    let introduced = format!("\n\n{}\nFOLDER BLOCK", FOLDER_NOTE);
+    let (reviewing, folder_block) = block.split_once(&introduced).unwrap();
+    assert!(
+        reviewing.starts_with("How to answer about the change:"),
+        "{reviewing}"
+    );
     let room: usize = folder_block
         .trim_start_matches(" with room for ")
         .parse()
         .unwrap();
-    assert_eq!(room, 10_000 - reviewing.len(), "the folder gets the rest");
+    assert_eq!(
+        room,
+        10_000 - reviewing.len() - FOLDER_NOTE.len() - 2,
+        "the folder gets the rest, after its introduction"
+    );
     assert!(
         reviewing.len() <= 6_000,
         "the review's block stays within its share"
@@ -436,7 +446,7 @@ async fn the_block_is_the_reviews_then_the_folders_in_what_room_is_left() {
 
     let alone = open_turn(&h, None, None).await;
     let block = alone.context_block(10_000, true, None).await.unwrap();
-    assert!(!block.contains("FOLDER BLOCK"));
+    assert!(!block.contains("FOLDER BLOCK") && !block.contains(FOLDER_NOTE));
 }
 
 #[tokio::test]

@@ -62,6 +62,16 @@ describe('CommentComposer', () => {
     expect(props.onSubmit).toHaveBeenLastCalledWith({ kind: 'comment', body: 'Looks right', suggestion: null });
   });
 
+  it('posts and leaves from any control of the form, not only from the text', async () => {
+    const { props, user } = composer();
+    await user.type(field(), 'Looks right');
+    const kind = screen.getByRole('button', { name: 'Nit' });
+    fireEvent.keyDown(kind, { key: 'Enter', metaKey: true });
+    expect(props.onSubmit).toHaveBeenCalledWith({ kind: 'comment', body: 'Looks right', suggestion: null });
+    fireEvent.keyDown(kind, { key: 'Escape' });
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+  });
+
   it('does not post words that are only space, or while it is posting', async () => {
     const { props, user, rerender } = composer();
     await user.type(field(), '   ');
@@ -142,6 +152,18 @@ describe('suggesting a change', () => {
 });
 
 describe('leaving', () => {
+  it('asks first when only the suggestion was written over, and not for one still as it was offered', async () => {
+    const { props, user } = composer({ quoted: ['x = 1;'] });
+    await user.click(screen.getByRole('button', { name: 'Suggest a change' }));
+    const suggestion = screen.getByRole('textbox', { name: 'Suggested replacement for the lines' });
+    fireEvent.keyDown(suggestion, { key: 'Escape' });
+    expect(props.onCancel).toHaveBeenCalledTimes(1);
+    await user.type(suggestion, ' // checked');
+    fireEvent.keyDown(suggestion, { key: 'Escape' });
+    expect(props.onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+  });
+
   it('with nothing typed, cancels at once, by the button or Escape', async () => {
     const { props, user } = composer();
     fireEvent.keyDown(field(), { key: 'Escape' });
