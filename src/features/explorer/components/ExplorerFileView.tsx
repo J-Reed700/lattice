@@ -147,7 +147,7 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
           <MissingFile root={root} path={openPath} message={file.error.message} />
         ) : text !== null ? (
           <ExplorerCode
-            key={openPath}
+            key={`${root}\n${openPath}`}
             root={root}
             path={openPath}
             text={text}

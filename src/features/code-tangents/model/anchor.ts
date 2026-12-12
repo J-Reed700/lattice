@@ -37,13 +37,27 @@ export interface CodeTangent {
   inherited: number;
 }
 
+/** How many tangents a file has about one version of it, for a list of files. */
+export interface CodeTangentSummary {
+  path: string;
+  /** The commit the tangents were asked at; `null` for the files on disk. */
+  revision: string | null;
+  count: number;
+}
+
 /** The most lines one tangent can quote; the backend refuses more. */
 export const MAX_ANCHOR_LINES = 500;
+
+/** The most bytes of text one tangent can quote, whatever the lines; the backend refuses more. */
+export const MAX_ANCHOR_BYTES = 64 * 1024;
+
+const utf8Bytes = (text: string): number => new TextEncoder().encode(text).length;
 
 /** Why `anchor` cannot start a tangent, in words for the reader, or `null` when it can. */
 export function anchorProblem(anchor: Pick<CodeAnchor, 'lineCount' | 'excerpt'>): string | null {
   if (anchor.lineCount > MAX_ANCHOR_LINES) return `Select ${MAX_ANCHOR_LINES} lines or fewer for a tangent.`;
   if (anchor.excerpt.trim() === '') return 'The selected lines are blank.';
+  if (utf8Bytes(anchor.excerpt) > MAX_ANCHOR_BYTES) return 'The selected lines are too long for a tangent. Select a smaller part of the file.';
   return null;
 }
 

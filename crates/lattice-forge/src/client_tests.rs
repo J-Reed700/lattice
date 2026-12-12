@@ -390,6 +390,31 @@ async fn github_pages_follow_the_link_header() {
 }
 
 #[tokio::test]
+async fn a_list_stops_when_the_pages_read_so_far_hold_the_most_it_may_and_says_there_is_more() {
+    let server = MockServer::start().await;
+    mount_pages(&server, true).await;
+    let client = client(&server, ForgeKind::GitHub, Some(TOKEN), fast());
+    let url = client.url_with(&["items"], &[("per_page", "2")]).unwrap();
+    // Each of the first two pages is five bytes (`[1,2]`).
+    let cut = client
+        .get_pages_within::<u32>(url.clone(), None, 10, 8)
+        .await
+        .unwrap();
+    let Conditional::Modified { value, .. } = cut else {
+        panic!("nothing was sent with an ETag");
+    };
+    assert_eq!((value.items, value.more), (vec![1, 2, 3, 4], true));
+    let whole = client
+        .get_pages_within::<u32>(url, None, 10, 1_000)
+        .await
+        .unwrap();
+    let Conditional::Modified { value, .. } = whole else {
+        panic!("nothing was sent with an ETag");
+    };
+    assert_eq!((value.items, value.more), (vec![1, 2, 3, 4, 5], false));
+}
+
+#[tokio::test]
 async fn gitlab_pages_follow_x_next_page() {
     let server = MockServer::start().await;
     mount_pages(&server, false).await;

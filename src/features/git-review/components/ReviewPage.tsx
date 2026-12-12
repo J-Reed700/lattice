@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useSearchParams } from 'react-router';
 
 import { SectionLoading } from '@/components/LoadingState';
 import { SplitHandle } from '@/components/ui/SplitHandle';
-import { useConversationUiStore } from '@/features/chat/stores/conversationUiStore';
+import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { useCodeTangentSurface } from '@/features/code-tangents';
 import { useExplorerIndexCommands } from '@/features/explorer';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
@@ -12,6 +12,7 @@ import type * as Wire from '@/lib/bindings';
 import { cn } from '@/lib/utils';
 import { toast } from '@/stores/toastStore';
 
+import { createColumnKeep } from './columnKeep';
 import { ColumnStrip, type ColumnStripHandle } from './ColumnStrip';
 import { FileRail } from './FileRail';
 import { FlipIn } from './FlipIn';
@@ -38,6 +39,7 @@ import { useReviewChat } from '../hooks/useReviewChat';
 import { ReviewChatActionsContext } from '../hooks/useReviewChatActions';
 import { useReviewKeys } from '../hooks/useReviewKeys';
 import { useReviewPaletteCommands } from '../hooks/useReviewPaletteCommands';
+import { useReviewShortcutSheet } from '../hooks/useReviewShortcutSheet';
 import { useReviewThread } from '../hooks/useReviewThread';
 import { useReviewThreadHost } from '../hooks/useReviewThreadHost';
 import { useZoomFlip } from '../hooks/useZoomFlip';
@@ -141,10 +143,13 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const { actions: chatActions, focusRequest } = useReviewChat({ review: review.data, filter: filter ?? EMPTY_FILTER, threads });
   // A tangent asked under the lines hangs from this chat's thread, and "Open in panel" needs the chat on screen to open it in.
   useCodeTangentSurface(root === null ? null : { root, reviewId, threadId: threads.ensureActive });
-  const requestedTangent = useConversationUiStore((state) => state.requestedTangent);
+  // "Open in panel" on a tangent opens this chat only for a tangent of one of this review's threads: another review's,
+  // or a folder's in Explorer, is none of this page's to open.
+  const requestedTangent = conversationUiStore((state) => state.requestedTangent);
+  const requestedHere = requestedTangent !== null && threads.threads.some((thread) => thread.id === requestedTangent.parentId);
   useEffect(() => {
-    if (requestedTangent !== null) setChatOpen(true);
-  }, [requestedTangent, setChatOpen]);
+    if (requestedHere) setChatOpen(true);
+  }, [requestedHere, setChatOpen]);
   const changeRequestUrl = useLinkedReview()?.changeRequest?.webUrl ?? null;
   /** A chat reference to a version the strip has no column for, shown read-only beside it. */
   const [reference, setReference] = useState<ReferenceRequest | null>(null);
@@ -166,15 +171,31 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     [zoomTo],
   );
   usePinchZoom(bodyEl, zoomBy);
-  /** What a chat reference asks of the strip: the map has none, so the reference first brings the strip back. */
+  /** Lines a chat reference asked to be shown while the map had no strip: shown once the strip that replaces it is there. */
+  const waitingReveal = useRef<Parameters<ColumnStripHandle['revealLines']> | null>(null);
+  /** What a chat reference asks of the strip: the map has none, so the reference first brings the strip back, at that file. */
   const revealing = useRef({
     scrollToPath: (path: string) => {
-      if (useReviewViewStore.getState().zoom === 'map') useReviewViewStore.getState().setZoom('strip');
-      stripRef.current?.scrollToPath(path);
+      if (stripRef.current) stripRef.current.scrollToPath(path);
+      else zoomTo('strip', path);
     },
-    revealLines: (path: string, side: 'base' | 'head', startLine: number, lineCount: number) =>
-      stripRef.current?.revealLines(path, side, startLine, lineCount),
+    revealLines: (path: string, side: 'base' | 'head', startLine: number, lineCount: number) => {
+      if (stripRef.current) {
+        stripRef.current.revealLines(path, side, startLine, lineCount);
+        return;
+      }
+      waitingReveal.current = [path, side, startLine, lineCount];
+      zoomTo('strip', path);
+    },
   });
+  useLayoutEffect(() => {
+    const waiting = waitingReveal.current;
+    if (waiting === null || stripRef.current === null) return;
+    waitingReveal.current = null;
+    stripRef.current.revealLines(...waiting);
+  });
+  /** The strip's memory of its columns, which the map takes the strip away from and gives back. */
+  const [columnKeep] = useState(createColumnKeep);
   const referenceCount = useRef(0);
   const openReference = useCallback((request: Omit<ReferenceRequest, 'nonce'>) => {
     referenceCount.current += 1;
@@ -217,7 +238,10 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
 
   // Collapsed columns, the focus and the selection belong to the review just left, and so do the discussions
   // that were folded or being written: they outlive the strip, which the map takes away and brings back.
-  useEffect(() => resetSession(), [resetSession, reviewId]);
+  useEffect(() => {
+    resetSession();
+    return resetSession;
+  }, [resetSession, reviewId]);
   const resetDiscussions = useDiscussionViewStore((state) => state.resetSession);
   useEffect(() => {
     resetDiscussions();
@@ -239,7 +263,8 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const linked = (review.data?.changeRequest ?? null) !== null;
   // Arriving from Explorer's switch: the file it was showing, at the line it was at.
   useOpenAtFile({
-    ready: list !== undefined && shown.length > 0,
+    // A round with no files is ready too: the file asked for is then said to have no changes, not waited for forever.
+    ready: list !== undefined,
     readsDisk: review.data !== undefined && review.data.snapshot.headKind !== 'commit',
     stale,
     refreshing,
@@ -308,6 +333,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     [remember],
   );
   useReviewKeys({ enabled: review.data !== undefined, stripRef, handlers });
+  useReviewShortcutSheet();
 
   if (review.isPending) return <SectionLoading message="Opening the review…" />;
   // Only a review that never loaded is lost: one that failed to refresh keeps what it has.
@@ -355,6 +381,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
         review={review.data}
         files={shown}
         zoom={zoom}
+        keep={columnKeep}
         changeRequestUrl={changeRequestUrl}
         onAskChat={chatActions.askChat}
       />
@@ -415,6 +442,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           chatOpen={chatOpen}
           onToggleChat={toggleChat}
           onReviewWithAi={() => void chatActions.reviewWithAi()}
+          reviewWithAiBusy={chatActions.busy}
         />
         <StaleBanner review={review.data} onRefresh={refreshNow} refreshing={refreshing} />
         {/* A row: the chat on its side, the columns, and a read-only column a chat reference opened. */}

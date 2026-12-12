@@ -216,7 +216,12 @@ export function parseGlobs(text: string): string[] {
 
 const sorted = (values: readonly string[] | null): string[] | null => (values === null ? null : [...values].sort());
 
-/** Whether two filters hold the same rules, however their lists are ordered. */
+/**
+ * Whether two filters hold the same rules, however the status and language
+ * lists are ordered. The path patterns are compared in order: a pattern that
+ * starts with `!` takes back what an earlier one matched, so their order is
+ * part of what they mean.
+ */
 export function filtersEqual(a: Filter, b: Filter): boolean {
   return (
     JSON.stringify({ ...a, statuses: sorted(a.statuses), languages: sorted(a.languages), pathText: a.pathText?.trim() ?? null }) ===

@@ -24,6 +24,13 @@ function pinch(target: Element, deltaY: number, at: number, init: WheelEventInit
   return event;
 }
 
+/** What WebKit sends for a pinch: a gesture whose scale starts at 1 and grows as the fingers spread. */
+function gesture(target: Element, type: 'gesturestart' | 'gesturechange', scale = 1): Event {
+  const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { scale });
+  target.dispatchEvent(event);
+  return event;
+}
+
 describe('usePinchZoom', () => {
   it('reports one step in for a pinch that spreads, with the file the fingers were over', () => {
     const onStep = vi.fn();
@@ -83,5 +90,32 @@ describe('usePinchZoom', () => {
     rerender({ target: element });
     pinch(element.querySelector('#inside')!, -PINCH_STEP_DELTA, 0);
     expect(onStep).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads WebKit’s gestures the same way: one step for a pinch, with the file under the fingers', () => {
+    const onStep = vi.fn();
+    renderHook(() => usePinchZoom(element, onStep));
+    const inside = element.querySelector('#inside')!;
+    expect(gesture(inside, 'gesturestart').defaultPrevented).toBe(true);
+    gesture(inside, 'gesturechange', 1.1);
+    expect(onStep).not.toHaveBeenCalled();
+    gesture(inside, 'gesturechange', 1.4);
+    gesture(inside, 'gesturechange', 1.9);
+    expect(onStep).toHaveBeenCalledExactlyOnceWith(1, 'src/a.rs');
+    // The next pinch starts from a scale of 1 again, and closing is a step out.
+    gesture(inside, 'gesturestart');
+    gesture(inside, 'gesturechange', 0.6);
+    expect(onStep).toHaveBeenLastCalledWith(-1, 'src/a.rs');
+  });
+
+  it('leaves a pinch over a dialog to the dialog, wheel and gesture alike', () => {
+    const onStep = vi.fn();
+    element.insertAdjacentHTML('beforeend', '<form role="dialog"><textarea id="field"></textarea></form>');
+    renderHook(() => usePinchZoom(element, onStep));
+    const field = element.querySelector('#field')!;
+    expect(pinch(field, -PINCH_STEP_DELTA, 0).defaultPrevented).toBe(false);
+    gesture(field, 'gesturestart');
+    expect(gesture(field, 'gesturechange', 2).defaultPrevented).toBe(false);
+    expect(onStep).not.toHaveBeenCalled();
   });
 });

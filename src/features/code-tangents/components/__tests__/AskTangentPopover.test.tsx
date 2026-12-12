@@ -114,4 +114,26 @@ describe('AskTangentPopover', () => {
     await user.click(screen.getByRole('button', { name: 'Asking…' }));
     expect(h.ask).not.toHaveBeenCalled();
   });
+
+  it('says so, and asks nothing, when the lines are more than a tangent can hold', async () => {
+    const user = userEvent.setup();
+    render(<AskTangentPopover anchor={{ ...anchor, lineCount: 501 }} onAsked={vi.fn()} onCancel={vi.fn()} />);
+
+    await user.type(screen.getByRole('textbox', { name: 'Your question' }), 'Why?{Enter}');
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Select 500 lines or fewer');
+    expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled();
+    expect(h.ask).not.toHaveBeenCalled();
+  });
+
+  it('keeps its question with the owner when the owner keeps it, and shows the one it was given', async () => {
+    const user = userEvent.setup();
+    const onDraftChange = vi.fn();
+    render(<AskTangentPopover anchor={anchor} onAsked={vi.fn()} onCancel={vi.fn()} draft="Why is" onDraftChange={onDraftChange} />);
+
+    expect(screen.getByRole('textbox', { name: 'Your question' })).toHaveValue('Why is');
+    await user.type(screen.getByRole('textbox', { name: 'Your question' }), '?');
+
+    expect(onDraftChange).toHaveBeenLastCalledWith('Why is?');
+  });
 });

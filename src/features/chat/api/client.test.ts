@@ -17,6 +17,7 @@ const cases: Case[] = [
   ['listConversationTangents', () => chatApi.listConversationTangents('c1'), 'list_conversation_tangents', { request: { conversationId: 'c1' } }],
   ['createCodeTangent', () => chatApi.createCodeTangent({ parentConversationId: 'c1' } as never), 'create_code_tangent', { request: { parentConversationId: 'c1' } }],
   ['listCodeTangents', () => chatApi.listCodeTangents('/repo', 'src/a.ts'), 'list_code_tangents', { request: { root: '/repo', path: 'src/a.ts' } }],
+  ['listCodeTangentSummaries', () => chatApi.listCodeTangentSummaries('/repo'), 'list_code_tangent_summaries', { request: { root: '/repo' } }],
   ['promoteConversationTangent', () => chatApi.promoteConversationTangent('t1'), 'promote_conversation_tangent', { request: { conversationId: 't1' } }],
   ['createConversation', () => chatApi.createConversation('Bread baking', 'Be brief'), 'create_conversation', { request: { title: 'Bread baking', systemPrompt: 'Be brief' } }],
   ['setConversationModelChoice', () => chatApi.setConversationModelChoice('c1', { kind: 'default' } as never), 'set_conversation_model_choice', { conversationId: 'c1', choice: { kind: 'default' } }],

@@ -115,6 +115,24 @@ describe('DiffView in a unified view', () => {
     mount({ base: LONG_BASE, head: LONG_HEAD, wholeFile: true });
     expect(document.querySelector('.cm-collapsedLines')).toBeNull();
   });
+
+  it('opens and folds the unchanged lines in the editor it has, so what is drawn in it is not lost', () => {
+    const { update } = mount({ base: LONG_BASE, head: LONG_HEAD });
+    const before = editors()[0];
+    update({ wholeFile: true });
+    expect(document.querySelector('.cm-collapsedLines')).toBeNull();
+    update({ wholeFile: false });
+    expect(document.querySelector('.cm-collapsedLines')).toHaveTextContent('27 unchanged lines');
+    expect(editors()).toEqual([before]);
+  });
+
+  it('keeps a block the reader is in when the runs fold again, by opening the run that holds it', () => {
+    const inRun: InlineBlock = { key: 'd1', side: 'head', startLine: 20, endLine: 20, note: null, content: <p>content of d1</p> };
+    const { update } = mount({ base: LONG_BASE, head: LONG_HEAD, wholeFile: true, blocks: [inRun] });
+    update({ wholeFile: false, blocks: [inRun] });
+    expect(screen.getByText('content of d1')).toBeInTheDocument();
+    expect(document.querySelector('.cm-collapsedLines')).toBeNull();
+  });
 });
 
 describe('DiffView with a removed block longer than the package draws in full', () => {
@@ -357,6 +375,14 @@ describe('DiffView’s memory', () => {
     const view = editors()[0]!;
     expect(document.querySelector('.cm-collapsedLines')).toBeNull();
     expect(view.scrollDOM.scrollTop).toBe(120);
+  });
+
+  it('keeps the place it was put back at when it goes before the scroll that puts it back is seen', () => {
+    const onMemory = vi.fn();
+    const memory = { key: 'k', scrollTop: 120, expanded: [] };
+    const { unmount } = mount({ base: LONG_BASE, head: LONG_HEAD, memory, onMemory });
+    unmount();
+    expect(onMemory).toHaveBeenCalledWith({ key: 'k', scrollTop: 120, expanded: [[]] });
   });
 
   it('forgets them for another diff', () => {
@@ -674,9 +700,16 @@ describe('DiffView’s revealLines', () => {
     mount({ wholeFile: true, ref });
     expect(() => {
       ref.current!.revealLines('head', 5);
-      // A unified view has one editor, the head's: the removed lines are not lines of a document.
       ref.current!.revealLines('base', 5);
     }).not.toThrow();
+  });
+
+  it('finds a line of the old version in a unified view, where it sits among the new lines, and opens its run', () => {
+    const ref = createRef<DiffViewHandle>();
+    mount({ base: LONG_BASE, head: LONG_HEAD, ref });
+    expect(document.querySelector('.cm-collapsedLines')).not.toBeNull();
+    act(() => ref.current!.revealLines('base', 20));
+    expect(document.querySelector('.cm-collapsedLines')).toBeNull();
   });
 
   it('brings a line of the old version to its own pane in a split view', () => {

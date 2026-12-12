@@ -549,17 +549,14 @@ pub struct OutgoingReview {
     /// The summary, Markdown. May be empty.
     pub body: String,
     /// The forge id the summary already has from an earlier try, if the forge
-    /// gives it one (a GitLab draft note). Reported under
-    /// [`REVIEW_SUMMARY_ID`].
+    /// gives it one (a GitLab draft note). Reported through
+    /// [`PublishProgress::summary_landed`].
     pub body_forge_id: Option<String>,
     pub verdict: ReviewVerdict,
     /// Every comment of the review, those already posted included, so the
     /// adapter can tell a retry from a first try.
     pub comments: Vec<OutgoingComment>,
 }
-
-/// The id under which a review's summary is reported to [`PublishProgress`].
-pub const REVIEW_SUMMARY_ID: &str = "review-summary";
 
 /// What a forge answered to one posted comment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -593,6 +590,12 @@ pub struct SubmittedReview {
     /// Replies that were to resolve their threads and did not, with why. The
     /// replies themselves are on the forge; these are not failures to retry.
     pub resolve_errors: Vec<FailedComment>,
+    /// Why the summary didn't go, when the forge makes it a thing of its own
+    /// (a GitLab draft note) and it failed. Like a failed comment it stops
+    /// the review from being sent, and the retry makes it again. `None` on
+    /// GitHub, whose summary is the review's own body: when that fails,
+    /// `verdict_error` says so.
+    pub summary_error: Option<String>,
     /// The review reached the forge with its verdict.
     pub verdict_applied: bool,
     /// Why the verdict didn't apply, when the rest of the review did.
@@ -605,6 +608,11 @@ pub struct SubmittedReview {
 pub trait PublishProgress: Send + Sync {
     fn landed(&self, local_comment_id: &str, forge_id: &str);
     fn failed(&self, local_comment_id: &str, error: &str);
+    /// The review's summary is on the forge, under `forge_id`. Its own call,
+    /// since it is no comment of the review: a retry hands the id back as
+    /// [`OutgoingReview::body_forge_id`]. A summary that failed is told in
+    /// [`SubmittedReview::summary_error`].
+    fn summary_landed(&self, forge_id: &str);
 }
 
 /// A forge asked Lattice to slow down. Converted to

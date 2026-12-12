@@ -205,7 +205,9 @@ pub struct DiffOptions {
 }
 
 impl DiffOptions {
-    /// Byte-for-byte lines: what anchoring compares with.
+    /// Byte-for-byte lines, terminators included: how a forge compares them.
+    /// Anchors compare through `TextDiffPort::line_map` instead, which counts
+    /// a line as surviving when only its terminator changed.
     pub const EXACT: Self = Self {
         whitespace: Whitespace::Exact,
         eol: Eol::Exact,
@@ -297,8 +299,11 @@ impl LineMap {
         Self::from_runs(runs)
     }
 
-    /// Everything unchanged: a text compared with itself.
+    /// Everything unchanged: a text compared with itself. A text of
+    /// `u32::MAX` lines or more is mapped as one of `u32::MAX - 1`: a run's end
+    /// is `start + len`, and one line fewer keeps it a number.
     pub fn identity(lines: u32) -> Self {
+        let lines = lines.min(u32::MAX - 1);
         Self {
             runs: (lines > 0)
                 .then_some(LineRun {
@@ -446,6 +451,15 @@ mod tests {
             },
         ])
         .is_err());
+    }
+
+    #[test]
+    fn identity_of_the_most_lines_still_maps_without_overflow() {
+        let map = LineMap::identity(u32::MAX);
+        assert_eq!(map.new_line(1), Some(1));
+        assert_eq!(map.new_line(u32::MAX - 1), Some(u32::MAX - 1));
+        assert_eq!(map.new_line(u32::MAX), None);
+        assert_eq!(map.old_line(u32::MAX), None);
     }
 
     #[test]

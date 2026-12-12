@@ -497,6 +497,12 @@ impl crate::features::conversation::chat::ports::ConversationBranches for MockCo
     ) -> Result<Vec<crate::features::conversation::tangent_dto::ConversationTangentDto>> {
         unreachable!("{NO_BRANCHES}")
     }
+    async fn code_tangent_summaries(
+        &self,
+        _root: &str,
+    ) -> Result<Vec<crate::features::conversation::tangent_dto::CodeTangentSummaryDto>> {
+        unreachable!("{NO_BRANCHES}")
+    }
     async fn create_continuation(
         &self,
         _conversation_id: &str,

@@ -91,6 +91,10 @@ pub struct SubmitOutcomeDto {
     /// What didn't go. While any comment has failed the review itself is not
     /// sent; submitting again continues from the first one without an id.
     pub failed: Vec<FailedCommentDto>,
+    /// Why the review's summary didn't go, when it didn't. The summary is not
+    /// a comment, so it is never in `failed`; like a failed comment it keeps
+    /// the review from being sent, and submitting again tries it again.
+    pub summary_error: Option<String>,
     /// Replies that were to resolve their threads and did not. The replies
     /// are on the host; these are not failures to retry.
     pub resolve_errors: Vec<FailedCommentDto>,
@@ -153,6 +157,7 @@ mod tests {
                 comment_id: "c3".to_owned(),
                 error: "The line isn't in the diff".to_owned(),
             }],
+            summary_error: Some("The host is busy".to_owned()),
             resolve_errors: Vec::new(),
             verdict_applied: false,
             verdict_error: None,
@@ -160,6 +165,7 @@ mod tests {
         };
         let json = serde_json::to_value(&outcome).unwrap();
         assert_eq!(json["failed"][0]["commentId"], "c3");
+        assert_eq!(json["summaryError"], "The host is busy");
         assert_eq!(json["verdictApplied"], false);
         assert!(json["webUrl"].is_null());
     }

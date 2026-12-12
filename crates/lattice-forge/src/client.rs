@@ -66,6 +66,11 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const ERROR_BODY_LIMIT: u64 = 16 * 1024;
 /// The most JSON read for one answer.
 const JSON_BODY_LIMIT: u64 = 64 * 1024 * 1024;
+/// The most JSON read across the pages of one list. A list is held whole, so
+/// a limit a page at a time (dozens of pages of up to 64 MiB) would be
+/// gigabytes: past this a list stops after the page that took it there, and
+/// says it has more, as it does at its page limit.
+const PAGES_BODY_LIMIT: u64 = 64 * 1024 * 1024;
 /// How many redirects a read follows.
 pub(crate) const MAX_REDIRECTS: u32 = 3;
 /// How many times a request goes again after a rate-limit reply.
@@ -141,6 +146,9 @@ pub(crate) struct ApiClient {
     writes: tokio::sync::Mutex<Option<Instant>>,
     /// Requests wait until this passes after the forge asked us to slow down.
     blocked_until: Mutex<Option<Instant>>,
+    /// A picture may be served from this machine: only for a test, whose
+    /// forge is here too (see [`Self::with_pictures_here`]).
+    pictures_here: bool,
 }
 
 impl fmt::Debug for ApiClient {
@@ -153,6 +161,10 @@ impl fmt::Debug for ApiClient {
 }
 
 impl ApiClient {
+    /// A client for the forge at `api_base`, for this crate's own tests, which
+    /// may have a picture served from this machine; the app never does (see
+    /// [`Self::with_pictures_here`]).
+    #[cfg(test)]
     pub(crate) fn new(
         host: ForgeHost,
         kind: ForgeKind,
@@ -160,6 +172,22 @@ impl ApiClient {
         read_only: bool,
         tokens: Arc<dyn TokenSource>,
         pacing: Pacing,
+    ) -> Result<Self> {
+        Self::with_pictures_here(host, kind, api_base, read_only, tokens, pacing, true)
+    }
+
+    /// [`Self::new`], saying whether a picture may come from this machine
+    /// when the forge's API is on it: a stranger's picture address is never
+    /// let reach the person's own machine or network, except for a test that
+    /// serves its pictures from the mock forge.
+    pub(crate) fn with_pictures_here(
+        host: ForgeHost,
+        kind: ForgeKind,
+        api_base: &str,
+        read_only: bool,
+        tokens: Arc<dyn TokenSource>,
+        pacing: Pacing,
+        pictures_here: bool,
     ) -> Result<Self> {
         let api_base = parse_api_base(&host, api_base)?;
         let here = is_loopback(&api_base);
@@ -179,13 +207,19 @@ impl ApiClient {
             |_| AppError::InternalError(format!("Lattice couldn't set up a connection to {host}"));
         let http = builder().build().map_err(unbuilt)?;
         // A self-hosted forge may be on the person's own network, but a
-        // picture's host is a stranger's choice: a public-looking name that
-        // resolves to a private address is refused. Only a test, whose forge
-        // is on this machine, serves its pictures from here too.
-        let pictures = if here {
+        // picture's host is a stranger's choice, even when the forge is on
+        // this machine: a public-looking name that resolves to a private
+        // address is refused, and no proxy is used, since a proxy is given
+        // the name and resolves it itself, where the resolver never sees it.
+        // Only a test, whose forge is on this machine, serves its pictures
+        // from here too.
+        let pictures_here = pictures_here && here;
+        let pictures = if pictures_here {
             builder()
         } else {
-            builder().dns_resolver(Arc::new(PublicOnlyResolver))
+            builder()
+                .no_proxy()
+                .dns_resolver(Arc::new(PublicOnlyResolver))
         };
         let pictures = pictures.build().map_err(unbuilt)?;
         Ok(Self {
@@ -199,6 +233,7 @@ impl ApiClient {
             pacing,
             writes: tokio::sync::Mutex::new(None),
             blocked_until: Mutex::new(None),
+            pictures_here,
         })
     }
 
@@ -210,11 +245,11 @@ impl ApiClient {
         self.read_only
     }
 
-    /// Whether the API itself is on this machine, which only happens when a
-    /// test serves it. Such a setup may also serve a picture from here; a
-    /// real host's pictures never come from this machine.
+    /// Whether a picture may be served from this machine: only for a test,
+    /// whose forge is here too. In the app, whatever the forge's own address
+    /// is, a picture's never may be: its address is a stranger's.
     pub(crate) fn is_on_this_machine(&self) -> bool {
-        is_loopback(&self.api_base)
+        self.pictures_here
     }
 
     // --- URLs ---------------------------------------------------------
@@ -310,7 +345,21 @@ impl ApiClient {
         seen: Option<&str>,
         max_pages: u32,
     ) -> Result<Conditional<Pages<T>>> {
+        self.get_pages_within(url, seen, max_pages, PAGES_BODY_LIMIT)
+            .await
+    }
+
+    /// [`Self::get_pages_etag`] reading at most `body_limit` bytes of JSON in
+    /// all, give or take the page that crosses it.
+    async fn get_pages_within<T: DeserializeOwned>(
+        &self,
+        url: Url,
+        seen: Option<&str>,
+        max_pages: u32,
+        body_limit: u64,
+    ) -> Result<Conditional<Pages<T>>> {
         let mut items: Vec<T> = Vec::new();
+        let mut read = 0u64;
         let mut etag = None;
         let mut total = None;
         let mut fetched = 0u32;
@@ -335,8 +384,9 @@ impl ApiClient {
                     .and_then(|total| total.trim().parse::<u64>().ok());
             }
             let next = self.next_page(response.headers());
-            let mut batch: Vec<T> = self.read_json(response).await?;
+            let (mut batch, size): (Vec<T>, u64) = self.read_json_counted(response).await?;
             items.append(&mut batch);
+            read = read.saturating_add(size);
             fetched += 1;
             let Some(next) = next else {
                 return Ok(Conditional::Modified {
@@ -348,7 +398,7 @@ impl ApiClient {
                     etag,
                 });
             };
-            if fetched >= max_pages {
+            if fetched >= max_pages || read >= body_limit {
                 return Ok(Conditional::Modified {
                     value: Pages {
                         items,
@@ -730,6 +780,13 @@ impl ApiClient {
     // --- Reading answers ----------------------------------------------
 
     async fn read_json<T: DeserializeOwned>(&self, response: Response) -> Result<T> {
+        self.read_json_counted(response)
+            .await
+            .map(|(value, _)| value)
+    }
+
+    /// [`Self::read_json`], with how many bytes the answer was.
+    async fn read_json_counted<T: DeserializeOwned>(&self, response: Response) -> Result<(T, u64)> {
         let (body, complete) = read_capped(response, JSON_BODY_LIMIT)
             .await
             .map_err(|error| self.transport_error(&error))?;
@@ -739,13 +796,15 @@ impl ApiClient {
                 self.kind.display_name()
             )));
         }
-        serde_json::from_slice(&body).map_err(|error| {
+        let size = u64::try_from(body.len()).unwrap_or(u64::MAX);
+        let value = serde_json::from_slice(&body).map_err(|error| {
             tracing::debug!(%error, "a forge answer could not be read");
             AppError::Parsing(format!(
                 "{} sent an answer Lattice couldn't read",
                 self.kind.display_name()
             ))
-        })
+        })?;
+        Ok((value, size))
     }
 
     /// The page after this one, from whichever header the forge uses.

@@ -3154,6 +3154,17 @@ async listCodeTangents(request: ListCodeTangentsRequestDto) : Promise<Result<Con
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * How many tangents each file of a repository has, for the counts in its file lists.
+ */
+async listCodeTangentSummaries(request: ListCodeTangentSummariesRequestDto) : Promise<Result<CodeTangentSummaryDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:conversation|list_code_tangent_summaries", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async promoteConversationTangent(request: GetConversationRequestDto) : Promise<Result<ConversationDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:conversation|promote_conversation_tangent", { request }) };
@@ -6829,6 +6840,16 @@ export type CodeReviewSpanDto = { path: string; start: number; end: number }
  * The screen a code tangent was asked from.
  */
 export type CodeSurfaceDto = "explorer" | "review"
+/**
+ * How many tangents one version of one file has: what a list of files shows
+ * beside a name, without reading the tangents themselves. A version is a
+ * commit (`revision`) or the working tree (`null`).
+ */
+export type CodeTangentSummaryDto = {
+/**
+ * Relative to the repository's folder.
+ */
+path: string; revision: string | null; count: number }
 export type CodingExampleDto = { ordinal: number; args: string[]; expected: string; verdict: ExampleVerdict;
 /**
  * Coached, verdict Wrong: what the problem expects.
@@ -11042,6 +11063,10 @@ export type ListBatchJobsResponseDto = {
  */
 jobs: BatchJobSummaryDto[] }
 /**
+ * The tangents on every file of a repository, counted.
+ */
+export type ListCodeTangentSummariesRequestDto = { root: string }
+/**
  * The tangents on one file of a repository.
  */
 export type ListCodeTangentsRequestDto = { root: string; path: string }
@@ -13433,6 +13458,12 @@ published: number;
  */
 failed: FailedCommentDto[];
 /**
+ * Why the review's summary didn't go, when it didn't. The summary is not
+ * a comment, so it is never in `failed`; like a failed comment it keeps
+ * the review from being sent, and submitting again tries it again.
+ */
+summaryError: string | null;
+/**
  * Replies that were to resolve their threads and did not. The replies
  * are on the host; these are not failures to retry.
  */
@@ -14857,6 +14888,7 @@ export type CommandArgs = {
 	list_available_functions: void;
 	list_cloud_models: { provider: CloudProvider };
 	list_clusters: void;
+	list_code_tangent_summaries: { request: ListCodeTangentSummariesRequestDto };
 	list_code_tangents: { request: ListCodeTangentsRequestDto };
 	list_content_edits: { query: ContentEditQuery };
 	list_conversation_linked_documents: { conversationId: string };
@@ -15396,6 +15428,7 @@ export type CommandResults = {
 	list_available_functions: ToolDefinition[];
 	list_cloud_models: CloudModelCatalogDto;
 	list_clusters: ClusterDto[];
+	list_code_tangent_summaries: CodeTangentSummaryDto[];
 	list_code_tangents: ConversationTangentDto[];
 	list_content_edits: ContentEditSummary[];
 	list_conversation_linked_documents: ConversationLinkedDocumentDto[];

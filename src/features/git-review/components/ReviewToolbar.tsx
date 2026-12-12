@@ -13,10 +13,11 @@ import { ComparisonTrigger } from './ComparisonTrigger';
 import { FilterBar, type FilterEditRequest } from './FilterBar';
 import { useLinkedReview } from './forge/ForgeReviewContext';
 import { ForgeToolbarItems } from './forge/ForgeToolbarItems';
-import { PresetMenu } from './PresetMenu';
-import { ReviewMenu } from './ReviewMenu';
+import { PresetMenu, PresetMenuDialogs, type PresetDialog } from './PresetMenu';
+import { ReviewMenu, ReviewMenuDialogs, type ReviewDialog } from './ReviewMenu';
 import { ViewControls } from './ViewControls';
 import { useAcceptDrafts, useDiscussions } from '../api/discussions';
+import { useReviewFiles } from '../api/queries';
 import { baseName } from '../model/comparison';
 import { draftIdsOf } from '../model/discussions';
 import { activeRules, summarizeHidden, type Filter } from '../model/filter';
@@ -46,6 +47,8 @@ export interface ReviewToolbarProps {
   onToggleChat?: () => void;
   /** "Review with AI" (design §10.9). Without it, no button. */
   onReviewWithAi?: () => void;
+  /** The pass is being prepared: a second press would only duplicate it. */
+  reviewWithAiBusy?: boolean;
 }
 
 function Totals({ review, truncated }: { review: Wire.GitReviewDto; truncated: boolean }) {
@@ -91,7 +94,9 @@ function Totals({ review, truncated }: { review: Wire.GitReviewDto; truncated: b
 /**
  * The review's toolbar (design §12.5), in three states the reader cycles with
  * ⌘\: both rows, the first row with the filter summed up, or hidden, which
- * a hover at the top edge reveals over the columns.
+ * a hover at the top edge reveals over the columns. The dialogs its menus open
+ * are kept here, outside the rows: a hidden toolbar folds when focus leaves it
+ * for a dialog, and the dialog must not go with it.
  */
 export function ReviewToolbar({
   review,
@@ -107,6 +112,7 @@ export function ReviewToolbar({
   chatOpen = false,
   onToggleChat,
   onReviewWithAi,
+  reviewWithAiBusy = false,
 }: ReviewToolbarProps) {
   const toolbar = useReviewViewStore((state) => state.toolbar);
   const hideResolved = useDiscussionViewStore((state) => state.hideResolved);
@@ -119,6 +125,8 @@ export function ReviewToolbar({
   const fileRailOpen = useReviewViewStore((state) => state.fileRailOpen);
   const toggleFileRail = useReviewViewStore((state) => state.toggleFileRail);
   const [peeking, setPeeking] = useState(false);
+  const [reviewDialog, setReviewDialog] = useState<ReviewDialog | null>(null);
+  const [presetDialog, setPresetDialog] = useState<PresetDialog | null>(null);
   const overlay = useRef<HTMLElement>(null);
   const pointerInside = useRef(false);
 
@@ -130,11 +138,17 @@ export function ReviewToolbar({
   const flipPath = focusedFile && focusedFile.status !== 'deleted' ? focusedFile.path : null;
   const flipLine = flipPath !== null && selection?.path === flipPath && selection.side === 'head' ? selection.startLine : null;
   const hiddenBy = list?.hiddenBy ?? [];
+  // A language rule would narrow its own choices to the languages it leaves. With one in force they come from the
+  // files the other rules leave; without one, that is the list shown, which is read already.
+  const languageRule = filter.languages !== null;
+  const withoutLanguage = useMemo<Filter>(() => ({ ...filter, languages: null }), [filter]);
+  const others = useReviewFiles(review.id, languageRule && list ? review.snapshot.id : null, withoutLanguage);
+  const choosable = languageRule && others.data?.snapshotId === review.snapshot.id ? others.data.files : files;
   const languages = useMemo(() => {
     const seen = new Set<string>();
-    for (const file of files) if (file.language) seen.add(file.language);
+    for (const file of choosable) if (file.language) seen.add(file.language);
     return [...seen].sort((a, b) => a.localeCompare(b));
-  }, [files]);
+  }, [choosable]);
   const viewed = files.filter((file) => file.viewed === 'yes').length;
   // A linked review is out of date too when its host has new commits, though nothing on disk moved.
   const forgeMoved = useLinkedReview()?.sync.headMoved === true;
@@ -208,7 +222,7 @@ export function ReviewToolbar({
         </Button>
       )}
       {onReviewWithAi && (
-        <Button type="button" variant="outline" size="sm" onClick={onReviewWithAi}>
+        <Button type="button" variant="outline" size="sm" disabled={reviewWithAiBusy} onClick={onReviewWithAi}>
           <Sparkles aria-hidden="true" />
           Review with AI
         </Button>
@@ -240,7 +254,7 @@ export function ReviewToolbar({
       <IconButton label="File list" active={fileRailOpen} onClick={toggleFileRail}>
         <PanelLeft />
       </IconButton>
-      <ReviewMenu review={review} onDeleted={onDeleted} />
+      <ReviewMenu review={review} onOpen={setReviewDialog} />
     </div>
   );
 
@@ -255,10 +269,28 @@ export function ReviewToolbar({
           request={filterRequest}
           onRequestHandled={onFilterRequestHandled}
         />
-        <PresetMenu root={review.root} repositoryName={baseName(review.root)} filter={filter} onApply={onPresetApply} />
+        <PresetMenu root={review.root} filter={filter} onApply={onPresetApply} onOpen={setPresetDialog} />
       </div>
       <ViewControls className="shrink-0" />
     </div>
+  );
+
+  const dialogs = (
+    <>
+      <ReviewMenuDialogs
+        review={review}
+        dialog={reviewDialog}
+        onClose={() => setReviewDialog(null)}
+        onDeleted={onDeleted}
+      />
+      <PresetMenuDialogs
+        root={review.root}
+        repositoryName={baseName(review.root)}
+        filter={filter}
+        dialog={presetDialog}
+        onClose={() => setPresetDialog(null)}
+      />
+    </>
   );
 
   if (toolbar === 'hidden') {
@@ -295,14 +327,18 @@ export function ReviewToolbar({
             {rowTwo}
           </header>
         )}
+        {dialogs}
       </div>
     );
   }
 
   return (
-    <header aria-label="Review toolbar" className="shrink-0 border-b border-border-subtle bg-surface">
-      {rowOne}
-      {toolbar === 'full' && rowTwo}
-    </header>
+    <>
+      <header aria-label="Review toolbar" className="shrink-0 border-b border-border-subtle bg-surface">
+        {rowOne}
+        {toolbar === 'full' && rowTwo}
+      </header>
+      {dialogs}
+    </>
   );
 }

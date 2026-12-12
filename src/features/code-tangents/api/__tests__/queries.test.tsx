@@ -8,10 +8,10 @@ import type * as Wire from '@/lib/bindings';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 
 import { registerCodeTangentSurface } from '../../model/surfaces';
-import { codeTangentKeys, useAskCodeTangent, useCodeTangents } from '../queries';
+import { codeTangentKeys, refreshCodeTangent, useAskCodeTangent, useCodeTangents, useCodeTangentSummaries } from '../queries';
 
 const h = vi.hoisted(() => ({
-  api: { listCodeTangents: vi.fn(), createCodeTangent: vi.fn() },
+  api: { listCodeTangents: vi.fn(), listCodeTangentSummaries: vi.fn(), createCodeTangent: vi.fn() },
   fetchConversationList: vi.fn(),
   sendMessage: vi.fn(),
 }));
@@ -103,6 +103,41 @@ describe('useCodeTangents', () => {
   });
 });
 
+describe('useCodeTangentSummaries', () => {
+  it('lists how many tangents each file has, a row for each version of it, in one read', async () => {
+    const rows = [
+      { path: 'src/app.rs', revision: null, count: 2 },
+      { path: 'src/app.rs', revision: 'abc1234', count: 1 },
+      { path: 'src/lib.rs', revision: null, count: 3 },
+    ];
+    h.api.listCodeTangentSummaries.mockResolvedValue({ ok: true, data: rows });
+
+    const { result } = renderHook(() => useCodeTangentSummaries(ROOT), { wrapper });
+
+    expect(result.current.isPending).toBe(true);
+    await waitFor(() => expect(result.current.summaries).toEqual(rows));
+    expect(h.api.listCodeTangentSummaries).toHaveBeenCalledExactlyOnceWith(ROOT);
+    expect(result.current.isPending).toBe(false);
+  });
+
+  it('reads nothing while there is no folder', () => {
+    const { result } = renderHook(() => useCodeTangentSummaries(null), { wrapper });
+
+    expect(result.current).toEqual({ summaries: [], isPending: false });
+    expect(h.api.listCodeTangentSummaries).not.toHaveBeenCalled();
+  });
+
+  it('is refreshed with a file\'s list when a tangent\'s answers change it', () => {
+    client.setQueryData(codeTangentKeys.summaries(ROOT), []);
+    client.setQueryData(codeTangentKeys.summaries('/other'), []);
+
+    refreshCodeTangent(client, { anchor: { ...anchor, reviewId: null }, parentId: 'p1' });
+
+    expect(client.getQueryState(codeTangentKeys.summaries(ROOT))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(codeTangentKeys.summaries('/other'))?.isInvalidated).toBe(false);
+  });
+});
+
 describe('useAskCodeTangent', () => {
   it('starts the tangent under the thread of the screen it is asked on, and asks the question there', async () => {
     showing('shown-thread');
@@ -150,6 +185,19 @@ describe('useAskCodeTangent', () => {
 
     expect(client.getQueryData<Wire.ConversationTangentDto[]>(conversationKeys.tangents('p1'))?.map((item) => item.conversationId)).toEqual(['t9', 'old']);
     expect(client.getQueryData<Array<{ id: string }>>(codeTangentKeys.file(ROOT, 'src/app.rs'))?.map((item) => item.id)).toEqual(['t9']);
+  });
+
+  it('refreshes the counts of the lists of files when a tangent is made', async () => {
+    showing('p1');
+    client.setQueryData(codeTangentKeys.summaries(ROOT), [{ path: 'src/app.rs', revision: null, count: 1 }]);
+    h.api.createCodeTangent.mockResolvedValue({ ok: true, data: dto('t9') });
+    const { result } = renderHook(() => useAskCodeTangent(), { wrapper });
+
+    await act(async () => {
+      await result.current.ask(anchor);
+    });
+
+    expect(client.getQueryState(codeTangentKeys.summaries(ROOT))?.isInvalidated).toBe(true);
   });
 
   it('leaves a list that was never read to be read, rather than showing only the new tangent', async () => {

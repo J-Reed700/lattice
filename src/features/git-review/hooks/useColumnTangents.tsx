@@ -4,7 +4,7 @@ import { useCodeTangents } from '@/features/code-tangents';
 import type * as Wire from '@/lib/bindings';
 
 import { TangentBlock } from '../components/TangentBlock';
-import { lastTangentLine, tangentNote, tangentsInRound } from '../model/tangents';
+import { fileTangents, lastTangentLine, tangentNote } from '../model/tangents';
 import { useDiscussionViewStore } from '../stores/discussionViewStore';
 
 import type { InlineBlock } from '../components/DiffView';
@@ -13,6 +13,8 @@ export interface ColumnTangentsInput {
   /** The repository's folder; without one there is nothing to read tangents of. */
   root: string | null;
   path: string;
+  /** The file's name in the old version, when it was renamed: the tangents on that version's lines are under it. */
+  oldPath: string | null;
   round: Pick<Wire.SnapshotDto, 'headKind' | 'headCommit' | 'baseCommit'>;
   /** The two versions' text, to tell whether the lines of a tangent on the files on disk are still the ones it was asked about. */
   baseText: string | null;
@@ -28,8 +30,9 @@ export interface ColumnTangentsInput {
  * is kept with the discussions' folds, by the tangent's id; a tangent shows
  * folded until the reader opens it, unless it was just asked.
  */
-export function useColumnTangents({ root, path, round, baseText, headText, enabled }: ColumnTangentsInput): InlineBlock[] {
+export function useColumnTangents({ root, path, oldPath, round, baseText, headText, enabled }: ColumnTangentsInput): InlineBlock[] {
   const { tangents } = useCodeTangents(root, path);
+  const { tangents: underOldName } = useCodeTangents(root, oldPath);
   const folds = useDiscussionViewStore((state) => state.folds);
   const setFold = useDiscussionViewStore((state) => state.setFold);
   const focusedTangent = useDiscussionViewStore((state) => state.focusedTangent);
@@ -38,8 +41,16 @@ export function useColumnTangents({ root, path, round, baseText, headText, enabl
 
   const { headKind, headCommit, baseCommit } = round;
   const placed = useMemo(
-    () => (enabled ? tangentsInRound(tangents, { headKind, headCommit, baseCommit }, { base: baseText, head: headText }) : []),
-    [baseCommit, baseText, enabled, headCommit, headKind, headText, tangents],
+    () =>
+      enabled
+        ? fileTangents(
+            { oldPath },
+            { path: tangents, oldPath: underOldName },
+            { headKind, headCommit, baseCommit },
+            { base: baseText, head: headText },
+          )
+        : [],
+    [baseCommit, baseText, enabled, headCommit, headKind, headText, oldPath, tangents, underOldName],
   );
 
   return useMemo(

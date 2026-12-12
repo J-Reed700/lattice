@@ -1,10 +1,11 @@
 import { vi } from 'vitest';
 
-import type { CodeAnchor, CodeTangent } from '@/features/code-tangents';
+import type { CodeAnchor, CodeTangent, CodeTangentSummary } from '@/features/code-tangents';
 
 /**
  * What tests of Review use in place of `@/features/code-tangents`, whose own
- * tests cover it: the tangents each file has, and a question box and card that
+ * tests cover it: the tangents each file has (and the counts the lists of files
+ * read, which follow from them), and a question box and card that
  * do just enough to be driven. Use it from a factory:
  * `vi.mock('@/features/code-tangents', async () => (await import('../../__tests__/codeTangentsMock')).codeTangentsModule())`.
  */
@@ -41,7 +42,19 @@ export const tangentFixture = (id: string, over: Partial<CodeAnchor> = {}, rest:
   ...rest,
 });
 
+/** The counts the backend would give for `byPath`: a row for each file and version of it. */
+const summariesOfState = (): CodeTangentSummary[] =>
+  [...codeTangentState.byPath].flatMap(([path, tangents]) => {
+    const counts = new Map<string | null, number>();
+    for (const { anchor } of tangents) counts.set(anchor.revision, (counts.get(anchor.revision) ?? 0) + 1);
+    return [...counts].map(([revision, count]) => ({ path, revision, count }));
+  });
+
 export const codeTangentsModule = () => ({
+  useCodeTangentSummaries: vi.fn((root: string | null) => ({
+    summaries: root !== null ? summariesOfState() : [],
+    isPending: false,
+  })),
   useCodeTangents: (root: string | null, path: string | null) => ({
     tangents: root !== null && path !== null ? (codeTangentState.byPath.get(path) ?? []) : [],
     isPending: false,

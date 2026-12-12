@@ -1,8 +1,9 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { useCodeTangentSummaries } from '@/features/code-tangents';
 import { renderWithApi } from '@/tests/renderWithApi';
 
 import '@/tests/interactionDom';
@@ -11,6 +12,7 @@ import { codeTangentState, resetCodeTangents, tangentFixture } from '../../__tes
 import { anchorFixture, commentFixture, discussionFixture } from '../../__tests__/discussionFixtures';
 import { fileFixture, ok, ROOT } from '../../__tests__/fixtures';
 import { useDiscussionViewStore } from '../../stores/discussionViewStore';
+import { useReviewViewStore } from '../../stores/reviewViewStore';
 import { FileRail, type FileRailProps } from '../FileRail';
 
 vi.mock('@/components/TiptapEditor', () => ({
@@ -40,6 +42,8 @@ const FILES = [
   fileFixture('README.md', { status: 'deleted' }),
 ];
 
+afterEach(() => useReviewViewStore.setState(useReviewViewStore.getInitialState(), true));
+
 describe('the file list', () => {
   it('lists each file with its status, its name and the folder it is in', () => {
     render(railOf({ files: FILES, focusedPath: null, onSelect: vi.fn() }));
@@ -65,6 +69,14 @@ describe('the file list', () => {
     expect(screen.getByRole('button', { name: 'src/main.rs, modified, viewed' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'docs/guide.md, renamed, changed since viewed' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'src/new.rs, added' })).toBeInTheDocument();
+  });
+
+  it('lists the files in the order the strip shows its columns', () => {
+    render(railOf({ files: FILES, focusedPath: null, onSelect: vi.fn() }));
+    const order = () => screen.getAllByRole('button').map((button) => button.getAttribute('title'));
+    expect(order()).toEqual(['src/main.rs', 'src/new.rs', 'docs/guide.md', 'README.md']);
+    act(() => useReviewViewStore.getState().setColumnOrder('unviewed'));
+    expect(order()).toEqual(['src/new.rs', 'docs/guide.md', 'README.md', 'src/main.rs']);
   });
 
   it('shows a file at the top level by its name alone', () => {
@@ -265,6 +277,26 @@ describe('the file list as a filmstrip', () => {
     expect(screen.getByRole('button', { name: 'src/a.rs, modified, 1 tangent' })).toBeInTheDocument();
   });
 
+  it('reads the tangent counts once for the whole list, not once for each file', () => {
+    const many = Array.from({ length: 20 }, (_, index) => fileFixture(`src/file${index}.rs`));
+    vi.mocked(useCodeTangentSummaries).mockClear();
+    render(railOf({ files: many, focusedPath: null, onSelect: vi.fn(), root: ROOT, round }));
+    const reads = vi.mocked(useCodeTangentSummaries).mock.calls;
+    expect(reads.length).toBeLessThan(many.length);
+    expect(reads.every(([root]) => root === ROOT)).toBe(true);
+  });
+
+  it('adds up the versions of a file that belong in the round', () => {
+    codeTangentState.byPath.set('src/a.rs', [
+      tangentFixture('t1', { path: 'src/a.rs' }),
+      tangentFixture('t2', { path: 'src/a.rs', revision: round.baseCommit }),
+      tangentFixture('t3', { path: 'src/a.rs', revision: round.baseCommit }),
+      tangentFixture('t4', { path: 'src/a.rs', revision: 'c'.repeat(40) }),
+    ]);
+    render(railOf({ files, focusedPath: null, onSelect: vi.fn(), root: ROOT, round }));
+    expect(screen.getByRole('button', { name: 'src/a.rs, modified, 3 tangents' })).toBeInTheDocument();
+  });
+
   it('asks for no tangents of a review that has no folder', () => {
     codeTangentState.byPath.set('src/a.rs', [tangentFixture('t1', { path: 'src/a.rs' })]);
     render(railOf({ files, focusedPath: null, onSelect: vi.fn(), round }));
@@ -297,6 +329,21 @@ describe('the file list as a filmstrip', () => {
       ]);
       expect(onScrub.mock.calls).toEqual([['src/b.rs'], ['src/c.rs']]);
       expect(onSelect).not.toHaveBeenCalled();
+    });
+
+    it('keeps the pointer for the list once the drag leaves the file it started on, so it goes on outside the list', async () => {
+      render(railOf({ files, focusedPath: null, onSelect: vi.fn(), onScrub: vi.fn() }));
+      const capture = vi.fn();
+      // jsdom has no pointer capture.
+      at('src/a.rs').closest('ul')!.setPointerCapture = capture;
+      const user = userEvent.setup();
+      await user.pointer({ keys: '[MouseLeft>]', target: at('src/a.rs'), coords: { clientX: 5, clientY: 10 } });
+      // Not on pointer down: a captured pointer sends the click to the list instead of the row's button.
+      expect(capture).not.toHaveBeenCalled();
+      await user.pointer({ target: at('src/b.rs'), coords: { clientX: 5, clientY: 30 } });
+      await user.pointer({ target: at('src/c.rs'), coords: { clientX: 5, clientY: 50 } });
+      expect(capture).toHaveBeenCalledTimes(1);
+      await user.pointer({ keys: '[/MouseLeft]', target: at('src/c.rs'), coords: { clientX: 5, clientY: 50 } });
     });
 
     it('does not scrub without a way to, and a plain click still chooses a file', async () => {

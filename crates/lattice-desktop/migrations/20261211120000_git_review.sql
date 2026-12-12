@@ -15,7 +15,7 @@ CREATE INDEX IF NOT EXISTS idx_git_reviews_root ON git_reviews(root, updated_at 
 CREATE TABLE IF NOT EXISTS git_review_snapshots (
     id TEXT PRIMARY KEY NOT NULL,
     review_id TEXT NOT NULL REFERENCES git_reviews(id) ON DELETE CASCADE,
-    sequence INTEGER NOT NULL,
+    sequence INTEGER NOT NULL CHECK (sequence >= 1),
     base_commit TEXT,                   -- NULL for the empty tree
     merge_base TEXT,                    -- when the comparison used one
     head_kind TEXT NOT NULL CHECK (head_kind IN ('commit', 'index', 'worktree')),
@@ -32,26 +32,37 @@ CREATE TABLE IF NOT EXISTS git_review_files (
     snapshot_id TEXT NOT NULL REFERENCES git_review_snapshots(id) ON DELETE CASCADE,
     path TEXT NOT NULL,
     old_path TEXT,
-    status TEXT NOT NULL,               -- added|modified|deleted|renamed|copied|type_changed|submodule
-    similarity INTEGER,
+    status TEXT NOT NULL CHECK (status IN
+        ('added', 'modified', 'deleted', 'renamed', 'copied', 'type_changed', 'submodule')),
+    similarity INTEGER CHECK (similarity IS NULL OR similarity BETWEEN 0 AND 100),
     old_blob TEXT, new_blob TEXT,
-    old_mode TEXT, new_mode TEXT,
-    old_size INTEGER, new_size INTEGER,
-    added INTEGER, removed INTEGER,     -- NULL until computed
-    binary INTEGER NOT NULL DEFAULT 0,
-    generated TEXT,                     -- GeneratedReason, NULL when not generated
-    whitespace_only INTEGER,            -- NULL until computed
-    position INTEGER NOT NULL,          -- tree order
-    PRIMARY KEY (snapshot_id, path)
+    old_mode TEXT, new_mode TEXT,       -- a side that has a blob has its mode
+    old_size INTEGER CHECK (old_size IS NULL OR old_size >= 0),
+    new_size INTEGER CHECK (new_size IS NULL OR new_size >= 0),
+    added INTEGER CHECK (added IS NULL OR added >= 0),   -- NULL until computed
+    removed INTEGER CHECK (removed IS NULL OR removed >= 0),
+    binary INTEGER NOT NULL DEFAULT 0 CHECK (binary IN (0, 1)),
+    generated TEXT CHECK (generated IS NULL OR generated IN
+        ('attribute', 'repository_glob', 'lockfile', 'minified', 'snapshot', 'vendored')),
+                                        -- GeneratedReason, NULL when not generated
+    whitespace_only INTEGER CHECK (whitespace_only IS NULL OR whitespace_only IN (0, 1)),
+                                        -- NULL until computed
+    position INTEGER NOT NULL CHECK (position >= 0),    -- tree order
+    PRIMARY KEY (snapshot_id, path),
+    CHECK ((added IS NULL) = (removed IS NULL)),
+    CHECK (old_blob IS NULL OR old_mode IS NOT NULL),
+    CHECK (new_blob IS NULL OR new_mode IS NOT NULL)
 );
 
 CREATE TABLE IF NOT EXISTS git_review_discussions (
     id TEXT PRIMARY KEY NOT NULL,
     review_id TEXT NOT NULL REFERENCES git_reviews(id) ON DELETE CASCADE,
-    snapshot_id TEXT NOT NULL REFERENCES git_review_snapshots(id),  -- where it is anchored now
+    -- Where it is anchored now. No ON DELETE: a round is not deleted from under
+    -- its discussions; deleting the review takes both.
+    snapshot_id TEXT NOT NULL REFERENCES git_review_snapshots(id),
     path TEXT NOT NULL,
     side TEXT NOT NULL CHECK (side IN ('base', 'head')),
-    start_line INTEGER NOT NULL,
+    start_line INTEGER NOT NULL CHECK (start_line >= 1),
     line_count INTEGER NOT NULL CHECK (line_count >= 1),
     anchor_json TEXT NOT NULL,          -- domain Anchor: blob, text, context
     anchor_status TEXT NOT NULL DEFAULT 'current'
@@ -62,6 +73,9 @@ CREATE TABLE IF NOT EXISTS git_review_discussions (
 );
 CREATE INDEX IF NOT EXISTS idx_git_review_discussions_file
     ON git_review_discussions(review_id, path, start_line);
+-- Deleting a review deletes its rounds, and each finds the discussions anchored to it.
+CREATE INDEX IF NOT EXISTS idx_git_review_discussions_snapshot
+    ON git_review_discussions(snapshot_id);
 
 CREATE TABLE IF NOT EXISTS git_review_comments (
     id TEXT PRIMARY KEY NOT NULL,
@@ -79,6 +93,9 @@ CREATE TABLE IF NOT EXISTS git_review_comments (
 );
 CREATE INDEX IF NOT EXISTS idx_git_review_comments_discussion
     ON git_review_comments(discussion_id, created_at);
+-- Deleting a conversation, any conversation, finds the comments it drafted.
+CREATE INDEX IF NOT EXISTS idx_git_review_comments_conversation
+    ON git_review_comments(conversation_id) WHERE conversation_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS git_review_marks (
     review_id TEXT NOT NULL REFERENCES git_reviews(id) ON DELETE CASCADE,
@@ -94,7 +111,7 @@ CREATE TABLE IF NOT EXISTS git_review_kept_blobs (
     review_id TEXT NOT NULL REFERENCES git_reviews(id) ON DELETE CASCADE,
     blob TEXT NOT NULL,
     text TEXT NOT NULL,
-    size INTEGER NOT NULL,
+    size INTEGER NOT NULL CHECK (size >= 0),
     kept_at INTEGER NOT NULL,
     PRIMARY KEY (review_id, blob)
 );
@@ -104,7 +121,7 @@ CREATE TABLE IF NOT EXISTS git_review_presets (
     root TEXT,                          -- NULL: every repository
     name TEXT NOT NULL,
     filter_json TEXT NOT NULL,
-    position INTEGER NOT NULL,
+    position INTEGER NOT NULL CHECK (position >= 0),
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -116,6 +133,9 @@ CREATE TABLE IF NOT EXISTS git_review_repositories (
     last_preset_id TEXT REFERENCES git_review_presets(id) ON DELETE SET NULL,
     updated_at INTEGER NOT NULL
 );
+-- Deleting a preset finds the repositories that had it as their last.
+CREATE INDEX IF NOT EXISTS idx_git_review_repositories_preset
+    ON git_review_repositories(last_preset_id) WHERE last_preset_id IS NOT NULL;
 
 ALTER TABLE conversations ADD COLUMN review_id TEXT
     REFERENCES git_reviews(id) ON DELETE SET NULL;

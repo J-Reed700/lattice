@@ -11,28 +11,29 @@
 //! domain's, called from here with what the repository answered.
 
 use super::diff_cache::{DiffCache, DiffKey, FileDiff};
-use super::errors::{folder_missing, needs_code_host};
+use super::errors::{folder_missing, no_folder};
 use super::fingerprint::{is_kept, SnapshotFingerprint, Sources};
-use super::forge::{NoRepository, RemoteVersions};
+use super::forge::RemoteVersions;
 use super::kept::KeptTexts;
 use lattice_core::application::ports::git_repository::{
     BlobSource, ChangeOptions, ChangeSet, CommitRange, FileChangeRecord, FileText,
-    FingerprintOptions, GitOpenerPort, GitRepositoryPort, PathAttributes, ReadLimits, TreeSource,
-    WorktreeFingerprint,
+    FingerprintOptions, GitOpenerPort, GitRepositoryPort, PathAttributes, ReadLimits,
+    RepoFingerprint, TreeSource, WorktreeFingerprint,
 };
 use lattice_core::application::ports::text_diff::TextDiffPort;
-use lattice_core::domain::git_review::comparison::{self, ResolvedHead};
 use lattice_core::domain::git_review::filter::GlobMatcher;
 use lattice_core::domain::git_review::generated::classify;
 use lattice_core::domain::git_review::{
-    BlobId, CommitId, ComparisonSpec, DiffOptions, FileChange, FileMode, HeadKind, HeadState,
-    LineMap, LineStats, ObjectFormat, RangeHead, RefName, RepoPath, RevSpec, Side,
+    BlobId, BlobRef, CommitId, ComparisonSpec, DiffOptions, FileChange, FileMode, HeadKind,
+    HeadState, LineMap, LineStats, ObjectFormat, RefName, RepoPath, RevSpec, Side, TextDiff,
 };
 use lattice_core::shared::fs::language::language_for;
 use lattice_core::shared::{AppError, Result};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+mod resolve;
 
 /// Commits counted when saying how many are new.
 pub const NEW_COMMIT_COUNT_LIMIT: usize = 1_000;
@@ -118,20 +119,6 @@ fn tree_of(commit: Option<&CommitId>) -> TreeSource {
     })
 }
 
-/// The branch a `branch` comparison names when it names no base, and what git
-/// calls it (when it is a ref).
-struct DefaultBase {
-    spec: RevSpec,
-    name: Option<RefName>,
-}
-
-/// The ref names a `branch` comparison's rules compare.
-#[derive(Default)]
-struct RefNames {
-    default_branch: Option<RefName>,
-    head_ref: Option<RefName>,
-}
-
 /// What a repository is, as the page that opens it shows.
 pub struct Described {
     pub head: HeadState,
@@ -168,7 +155,9 @@ pub struct Measured {
 }
 
 pub struct ReviewSession {
-    repository: Arc<dyn GitRepositoryPort>,
+    /// `None` for a change request reviewed without a clone: it is read
+    /// through `remote` alone, and whatever needs git says so (`git`).
+    repository: Option<Arc<dyn GitRepositoryPort>>,
     diff: Arc<dyn TextDiffPort>,
     cache: Arc<DiffCache>,
     /// Versions of files from the index or from disk that the review kept
@@ -192,7 +181,7 @@ impl ReviewSession {
             return Err(folder_missing(&path.to_string_lossy()));
         }
         Ok(Self {
-            repository: opener.open(path)?,
+            repository: Some(opener.open(path)?),
             diff,
             cache,
             kept: KeptTexts::default(),
@@ -204,7 +193,7 @@ impl ReviewSession {
     /// shares the handle, the differ and the cache.
     pub fn with_remote(&self, remote: Arc<dyn RemoteVersions>) -> Self {
         Self {
-            repository: Arc::clone(&self.repository),
+            repository: self.repository.clone(),
             diff: Arc::clone(&self.diff),
             cache: Arc::clone(&self.cache),
             kept: self.kept.clone(),
@@ -220,7 +209,7 @@ impl ReviewSession {
         remote: Arc<dyn RemoteVersions>,
     ) -> Self {
         Self {
-            repository: Arc::new(NoRepository),
+            repository: None,
             diff,
             cache,
             kept: KeptTexts::default(),
@@ -233,7 +222,7 @@ impl ReviewSession {
     /// the cache.
     pub fn with_kept(&self, kept: KeptTexts) -> Self {
         Self {
-            repository: Arc::clone(&self.repository),
+            repository: self.repository.clone(),
             diff: Arc::clone(&self.diff),
             cache: Arc::clone(&self.cache),
             kept,
@@ -241,213 +230,25 @@ impl ReviewSession {
         }
     }
 
-    pub fn root(&self) -> &Path {
-        self.repository.root()
+    /// The folder the repository is in; `None` when the review has no folder.
+    pub fn root(&self) -> Option<&Path> {
+        self.repository.as_ref().map(|git| git.root())
+    }
+
+    /// The repository, for what only git can answer (history, blame, refs,
+    /// the staged files and the files on disk): refused, in words for the
+    /// person, when the review has no folder.
+    pub fn git(&self) -> Result<&dyn GitRepositoryPort> {
+        self.repository.as_deref().ok_or_else(no_folder)
     }
 
     /// What the repository is, for the page that opens it.
     pub fn describe(&self) -> Result<Described> {
+        let git = self.git()?;
         Ok(Described {
-            head: self.repository.head()?,
-            default_branch: self.repository.default_branch()?,
-            object_format: self.repository.object_format(),
-        })
-    }
-
-    /// The commit the default branch is at, when there is a default branch
-    /// and it resolves: what refs are counted against.
-    pub fn default_commit(&self, chosen: Option<&RevSpec>) -> Option<CommitId> {
-        let base = self.default_base(chosen).ok()?;
-        self.repository.resolve(&base.spec).ok()
-    }
-
-    pub fn repository(&self) -> &dyn GitRepositoryPort {
-        self.repository.as_ref()
-    }
-
-    /// Resolves `asked` against the repository. `default_base` is the
-    /// repository's own choice of base for a `branch` comparison; without it,
-    /// the detected default branch is.
-    pub fn resolve(
-        &self,
-        asked: &ComparisonSpec,
-        default_base: Option<&RevSpec>,
-    ) -> Result<Resolved> {
-        asked.validate()?;
-        let spec = match asked {
-            ComparisonSpec::Unstaged { .. } => {
-                comparison::effective(asked, self.repository.index_is_empty()?)
-            }
-            other => other.clone(),
-        };
-        let at_head = self.repository.head()?.commit().cloned();
-        let (resolved, names) = match &spec {
-            ComparisonSpec::Uncommitted { .. } => (
-                Resolved::on_disk(
-                    spec.includes_untracked(),
-                    tree_of(at_head.as_ref()),
-                    at_head.clone(),
-                    None,
-                    at_head,
-                ),
-                RefNames::default(),
-            ),
-            ComparisonSpec::Staged => (Resolved::staged(at_head), RefNames::default()),
-            ComparisonSpec::Unstaged { .. } => (
-                Resolved::on_disk(
-                    spec.includes_untracked(),
-                    TreeSource::Index,
-                    None,
-                    None,
-                    at_head,
-                ),
-                RefNames::default(),
-            ),
-            ComparisonSpec::Branch { head, base } => {
-                self.resolve_branch(head, base.as_ref(), default_base)?
-            }
-            ComparisonSpec::Commit { commit } => {
-                let id = self.repository.resolve(commit)?;
-                let parent = self
-                    .repository
-                    .commit(&id)?
-                    .summary
-                    .parents
-                    .into_iter()
-                    .next();
-                (Resolved::committed(parent, None, id), RefNames::default())
-            }
-            ComparisonSpec::Range {
-                base,
-                head,
-                three_dot,
-            } => (
-                self.resolve_range(base, head, *three_dot, at_head)?,
-                RefNames::default(),
-            ),
-            ComparisonSpec::ChangeRequest(_) => return Err(needs_code_host()),
-        };
-        comparison::check_resolved(
-            &spec,
-            resolved.base_commit.as_ref(),
-            match (resolved.head_kind, resolved.head_commit.as_ref()) {
-                (HeadKind::Commit, Some(head)) => ResolvedHead::Commit(head),
-                (HeadKind::Index, _) => ResolvedHead::Index,
-                (HeadKind::Worktree, _) | (HeadKind::Commit, None) => ResolvedHead::Worktree,
-            },
-            names.default_branch.as_ref(),
-            names.head_ref.as_ref(),
-        )?;
-        Ok(resolved)
-    }
-
-    fn resolve_branch(
-        &self,
-        head: &RevSpec,
-        base: Option<&RevSpec>,
-        default_base: Option<&RevSpec>,
-    ) -> Result<(Resolved, RefNames)> {
-        let head_id = self.repository.resolve(head)?;
-        // A default is needed only when no base is named: a repository with
-        // no main, master or origin/HEAD can still review against `develop`.
-        let (base_spec, names) = match base {
-            Some(base) => (base.clone(), RefNames::default()),
-            None => {
-                let default = self.default_base(default_base)?;
-                let names = RefNames {
-                    head_ref: named_ref(head, default.name.as_ref()),
-                    default_branch: default.name,
-                };
-                (default.spec, names)
-            }
-        };
-        let base_id = self.repository.resolve(&base_spec)?;
-        let merge_base = self.merge_base(&base_id, &head_id, base_spec.as_str(), head.as_str())?;
-        Ok((
-            Resolved::committed(Some(merge_base.clone()), Some(merge_base), head_id),
-            names,
-        ))
-    }
-
-    fn resolve_range(
-        &self,
-        base: &RevSpec,
-        head: &RangeHead,
-        three_dot: bool,
-        at_head: Option<CommitId>,
-    ) -> Result<Resolved> {
-        let base_id = self.repository.resolve(base)?;
-        match head {
-            RangeHead::Rev(rev) => {
-                let head_id = self.repository.resolve(rev)?;
-                let base_commit = if three_dot {
-                    self.merge_base(&base_id, &head_id, base.as_str(), rev.as_str())?
-                } else {
-                    base_id
-                };
-                let merge_base = three_dot.then(|| base_commit.clone());
-                Ok(Resolved::committed(Some(base_commit), merge_base, head_id))
-            }
-            RangeHead::Worktree => {
-                let (base_commit, merge_base) = if three_dot {
-                    let head_id = at_head.as_ref().ok_or_else(|| {
-                        AppError::InvalidInput(
-                            "This repository has no commits yet, so there is no history to compare from."
-                                .to_owned(),
-                        )
-                    })?;
-                    let merge_base = self.merge_base(
-                        &base_id,
-                        head_id,
-                        base.as_str(),
-                        "the checked-out commit",
-                    )?;
-                    (merge_base.clone(), Some(merge_base))
-                } else {
-                    (base_id, None)
-                };
-                Ok(Resolved::on_disk(
-                    true,
-                    TreeSource::Commit(base_commit.clone()),
-                    Some(base_commit),
-                    merge_base,
-                    at_head,
-                ))
-            }
-        }
-    }
-
-    /// The merge base of two commits, or a refusal that names what was asked.
-    fn merge_base(
-        &self,
-        base: &CommitId,
-        head: &CommitId,
-        base_label: &str,
-        head_label: &str,
-    ) -> Result<CommitId> {
-        self.repository.merge_base(base, head)?.ok_or_else(|| {
-            AppError::InvalidInput(format!(
-                "{base_label} and {head_label} share no history, so there is no common point to compare from."
-            ))
-        })
-    }
-
-    /// The base a `branch` comparison uses when it names none: the
-    /// repository's own choice, else the detected default branch.
-    fn default_base(&self, chosen: Option<&RevSpec>) -> Result<DefaultBase> {
-        if let Some(spec) = chosen {
-            return Ok(DefaultBase {
-                name: named_ref(spec, None),
-                spec: spec.clone(),
-            });
-        }
-        let detected = self
-            .repository
-            .default_branch()?
-            .ok_or_else(no_default_branch)?;
-        Ok(DefaultBase {
-            spec: RevSpec::parse(detected.as_str())?,
-            name: Some(detected),
+            head: git.head()?,
+            default_branch: git.default_branch()?,
+            object_format: git.object_format(),
         })
     }
 
@@ -474,16 +275,6 @@ impl ReviewSession {
         })
     }
 
-    /// The default branch as a person names it: the repository's own choice
-    /// as typed, else the detected one's short name.
-    fn default_branch_label(&self, chosen: Option<&RevSpec>) -> Option<String> {
-        let base = self.default_base(chosen).ok()?;
-        Some(base.name.as_ref().filter(|_| chosen.is_none()).map_or_else(
-            || base.spec.as_str().to_owned(),
-            |name| name.short().to_owned(),
-        ))
-    }
-
     /// The round's files: what changed between the sides, each with the
     /// attributes git knows (generated, binary), and as many stats as
     /// `budget` of wall-clock time buys. The rest get theirs when first
@@ -499,11 +290,16 @@ impl ReviewSession {
             truncated,
             untracked_truncated,
         } = self
-            .repository
+            .git()?
             .changes(&resolved.base, &resolved.head, &ChangeOptions::default())?;
+        // One lookup for the whole round: asking a path at a time would load
+        // the staged files and every `.gitattributes` again for each file.
+        let paths: Vec<RepoPath> = files.iter().map(|record| record.path.clone()).collect();
+        let attributes = self.attributes_for(&paths);
         let mut files: Vec<FileChange> = files
             .into_iter()
-            .map(|record| self.file_change(record, generated))
+            .zip(attributes)
+            .map(|(record, attributes)| file_change(record, attributes, generated))
             .collect();
         let sources = resolved.sources();
         let started = Instant::now();
@@ -532,33 +328,38 @@ impl ReviewSession {
         })
     }
 
-    fn file_change(&self, record: FileChangeRecord, generated: &dyn GlobMatcher) -> FileChange {
-        let attributes = self.attributes(&record.path);
-        FileChange {
-            generated: classify(&record.path, attributes.generated, generated),
-            binary: !attributes.diff,
-            language: language_for(record.path.as_str()),
-            stats: None,
-            whitespace_only: None,
-            path: record.path,
-            old_path: record.old_path,
-            status: record.status,
-            old: record.old,
-            new: record.new,
-        }
+    /// What `.gitattributes` says about each of `paths`, in order. A path
+    /// whose attributes can't be read is treated as an ordinary text file
+    /// rather than failing the round it is in.
+    fn attributes_for(&self, paths: &[RepoPath]) -> Vec<PathAttributes> {
+        // A review with no folder has no `.gitattributes` to read.
+        let Some(git) = self.repository.as_deref() else {
+            return paths.iter().map(|_| ordinary_attributes()).collect();
+        };
+        let mut found = git.attributes_for(paths).into_iter();
+        paths
+            .iter()
+            .map(|path| match found.next() {
+                Some(Ok(attributes)) => attributes,
+                Some(Err(error)) => {
+                    tracing::debug!(%path, %error, "Could not read a path's attributes");
+                    ordinary_attributes()
+                }
+                None => ordinary_attributes(),
+            })
+            .collect()
     }
 
-    /// What `.gitattributes` says about a path. A path whose attributes can't
-    /// be read is treated as an ordinary text file rather than failing the
-    /// round it is in.
+    /// What `.gitattributes` says about a path, as [`Self::attributes_for`]
+    /// says it.
     fn attributes(&self, path: &RepoPath) -> PathAttributes {
-        self.repository.attributes(path).unwrap_or_else(|error| {
+        // A review with no folder has no `.gitattributes` to read.
+        let Some(git) = self.repository.as_deref() else {
+            return ordinary_attributes();
+        };
+        git.attributes(path).unwrap_or_else(|error| {
             tracing::debug!(%path, %error, "Could not read a path's attributes");
-            PathAttributes {
-                generated: None,
-                diff: true,
-                lfs: false,
-            }
+            ordinary_attributes()
         })
     }
 
@@ -567,20 +368,29 @@ impl ReviewSession {
     pub fn measure(&self, sources: &Sources, file: &FileChange) -> Result<Option<Measured>> {
         let base = self.load(&sources.base, file, Side::Base, &ReadLimits::DEFAULT)?;
         let head = self.load(&sources.head, file, Side::Head, &ReadLimits::DEFAULT)?;
-        Ok(self.measured(file, &base, &head))
+        Ok(self.measured(file, &base, &head, None))
     }
 
     /// What the two versions of `file` say about it: its line counts as the
     /// columns show them (the default options), and whether every change in
-    /// it is whitespace (found on the exact diff, so a change the default
-    /// options ignore, such as trailing spaces or line endings, still counts).
-    /// Or that it is binary. `None` when a version was not read (too large)
-    /// or the file is a submodule, which is not entered.
+    /// it is whitespace (a change the default options ignore, such as
+    /// trailing spaces or line endings, still counts). Or that it is binary.
+    /// `None` when a version was not read (too large) or the file is a
+    /// submodule, which is not entered.
+    ///
+    /// `shown` is the diff of the two texts under the default options, when
+    /// the caller has it already; without it one is made, and it is the only
+    /// diff this needs. Whether the changes are all whitespace is one answer
+    /// on any diff that has changes (`TextDiff::whitespace_only` does not
+    /// depend on the options), and when the default options see no change the
+    /// texts differ in nothing but what those options ignore exactly when
+    /// they are not the same text.
     pub fn measured(
         &self,
         file: &FileChange,
         base: &Option<FileText>,
         head: &Option<FileText>,
+        shown: Option<&TextDiff>,
     ) -> Option<Measured> {
         if is_submodule(file) {
             return None;
@@ -597,17 +407,28 @@ impl ReviewSession {
         }
         // A version that is there but unread (too large) leaves nothing to count.
         let (old, new) = texts(base, head)?;
-        let shown = self.diff.diff(old, new, &DiffOptions::default());
-        let exact = self.diff.diff(old, new, &DiffOptions::EXACT);
+        let made;
+        let shown = match shown {
+            Some(shown) => shown,
+            None => {
+                made = self.diff.diff(old, new, &DiffOptions::default());
+                &made
+            }
+        };
         let mode_only =
             matches!((&file.old, &file.new), (Some(old), Some(new)) if old.id == new.id);
+        let whitespace_only = if shown.changes.is_empty() {
+            old != new
+        } else {
+            shown.whitespace_only
+        };
         Some(Measured {
             stats: Some(LineStats {
                 added: shown.added,
                 removed: shown.removed,
             }),
             // A change of mode alone changes no line, and is not whitespace.
-            whitespace_only: Some(!mode_only && exact.whitespace_only),
+            whitespace_only: Some(!mode_only && whitespace_only),
             binary: false,
         })
     }
@@ -621,12 +442,14 @@ impl ReviewSession {
         options: &DiffOptions,
         limits: &ReadLimits,
     ) -> Result<Arc<FileDiff>> {
+        let lfs = self.attributes(&file.path).lfs;
         let key = sources.are_kept().then(|| DiffKey {
             old: file.old.as_ref().map(|blob| blob.id.clone()),
             new: file.new.as_ref().map(|blob| blob.id.clone()),
             options: *options,
             extended: limits.max_bytes > ReadLimits::DEFAULT.max_bytes,
             binary: file.binary,
+            lfs,
         });
         if let Some(hit) = key.as_ref().and_then(|key| self.cache.get(key)) {
             return Ok(hit);
@@ -646,7 +469,7 @@ impl ReviewSession {
         let diff = Arc::new(FileDiff {
             base,
             head,
-            lfs: self.attributes(&file.path).lfs,
+            lfs,
             diff,
         });
         if let Some(key) = key {
@@ -680,7 +503,7 @@ impl ReviewSession {
                 return Ok(Some(version));
             }
         }
-        let text = match self.repository.read(&source, limits) {
+        let text = match self.git().and_then(|git| git.read(&source, limits)) {
             Ok(text) => text,
             // The commit isn't in the repository (it was never fetched, or
             // there is none): its host has it.
@@ -721,20 +544,44 @@ impl ReviewSession {
     /// A side's text when it can be had: `None` for a file that is absent,
     /// binary, too large or unreadable, which re-anchoring treats alike.
     pub fn side_text(&self, tree: &TreeSource, file: &FileChange, side: Side) -> Option<String> {
-        self.load(tree, file, side, &ReadLimits::DEFAULT)
+        self.side_text_within(tree, file, side, &ReadLimits::DEFAULT)
+    }
+
+    /// [`Self::side_text`] under `limits`, for a read the person asked to
+    /// make past the usual size.
+    pub fn side_text_within(
+        &self,
+        tree: &TreeSource,
+        file: &FileChange,
+        side: Side,
+        limits: &ReadLimits,
+    ) -> Option<String> {
+        self.load(tree, file, side, limits)
             .ok()
             .flatten()
             .and_then(|text| text.text)
     }
 
     /// The text of a blob, when it can be had: git's, or else the review's
-    /// kept copy of a version git does not hold.
-    pub fn blob_text(&self, blob: &BlobId) -> Option<String> {
-        self.repository
-            .read(&BlobSource::Blob(blob.clone()), &ReadLimits::DEFAULT)
+    /// kept copy of a version git does not hold, or else, for a version that
+    /// was a commit's `at`, the host's. A host is asked for a file by commit
+    /// and path, not by blob, so what it gives is taken only when it is the
+    /// blob asked for.
+    pub fn blob_text(&self, blob: &BlobId, at: Option<(&CommitId, &RepoPath)>) -> Option<String> {
+        self.git()
+            .and_then(|git| git.read(&BlobSource::Blob(blob.clone()), &ReadLimits::DEFAULT))
             .ok()
             .and_then(|text| text.text)
             .or_else(|| self.kept.text(blob).map(str::to_owned))
+            .or_else(|| {
+                let (commit, path) = at?;
+                self.remote
+                    .as_ref()?
+                    .read(commit, path, &ReadLimits::DEFAULT)
+                    .ok()
+                    .filter(|text| &text.id == blob)
+                    .and_then(|text| text.text)
+            })
     }
 
     /// For each line of `old`, the line of `new` it became, if it survived
@@ -745,14 +592,15 @@ impl ReviewSession {
     }
 
     /// `path` as it was at `commit`; `None` when the commit has no file there
-    /// (a directory, a submodule or nothing).
+    /// (a directory, a submodule or nothing). The repository answers when it
+    /// can, the code host otherwise.
     pub fn file_at(
         &self,
         commit: &CommitId,
         path: &RepoPath,
         limits: &ReadLimits,
     ) -> Result<Option<(FileText, bool)>> {
-        let entry = match self.repository.entry_at(commit, path) {
+        let entry = match self.git().and_then(|git| git.entry_at(commit, path)) {
             Ok(entry) => entry,
             Err(local) => {
                 return self
@@ -763,8 +611,25 @@ impl ReviewSession {
         let Some(entry) = entry else {
             return Ok(None);
         };
-        let text = self.repository.read(&BlobSource::Blob(entry.id), limits)?;
+        let text = self.git()?.read(&BlobSource::Blob(entry.id), limits)?;
         Ok(Some((text, self.attributes(path).lfs)))
+    }
+
+    /// The blob `path` has at `commit`; `None` when the commit has no file
+    /// there. The repository answers when it can, the code host otherwise,
+    /// which names no file mode, so a file it gives is an ordinary one.
+    pub fn entry_at(&self, commit: &CommitId, path: &RepoPath) -> Result<Option<BlobRef>> {
+        match self.git().and_then(|git| git.entry_at(commit, path)) {
+            Ok(entry) => Ok(entry),
+            Err(local) => match self.file_at_remote(commit, path, &ReadLimits::DEFAULT) {
+                Some(found) => Ok(found?.map(|(text, _)| BlobRef {
+                    id: text.id,
+                    mode: FileMode::Regular,
+                    size: Some(text.size),
+                })),
+                None => Err(local),
+            },
+        }
     }
 
     /// `path` at `commit` from the code host, when the session has one. A file
@@ -787,9 +652,15 @@ impl ReviewSession {
     /// What the round `resolved` is, with the digests that tell later whether
     /// the repository has moved on from it.
     pub fn fingerprint(&self, resolved: &Resolved) -> Result<SnapshotFingerprint> {
-        let parts = self
-            .repository
-            .fingerprint(&resolved.fingerprint_options())?;
+        let options = resolved.fingerprint_options();
+        // A round of two commits depends on nothing the repository's
+        // fingerprint reads (the staged and on-disk files, and the refs a
+        // review does not use), so it is not asked.
+        let parts = if options.index || options.worktree.is_some() {
+            self.git()?.fingerprint(&options)?
+        } else {
+            RepoFingerprint::default()
+        };
         Ok(SnapshotFingerprint {
             base: resolved.base.clone(),
             head: resolved.head.clone(),
@@ -806,10 +677,37 @@ impl ReviewSession {
             head: now.clone(),
             exclude: vec![before.clone()],
         };
-        let commits = self
-            .repository
-            .commits(&range, None, NEW_COMMIT_COUNT_LIMIT)?;
+        let commits = self.git()?.commits(&range, None, NEW_COMMIT_COUNT_LIMIT)?;
         Ok(u32::try_from(commits.len()).unwrap_or(u32::MAX))
+    }
+}
+
+/// A changed path as a round lists it, with what its attributes say.
+fn file_change(
+    record: FileChangeRecord,
+    attributes: PathAttributes,
+    generated: &dyn GlobMatcher,
+) -> FileChange {
+    FileChange {
+        generated: classify(&record.path, attributes.generated, generated),
+        binary: !attributes.diff,
+        language: language_for(record.path.as_str()),
+        stats: None,
+        whitespace_only: None,
+        path: record.path,
+        old_path: record.old_path,
+        status: record.status,
+        old: record.old,
+        new: record.new,
+    }
+}
+
+/// A path with no attribute of note: text, not generated, not tracked by LFS.
+const fn ordinary_attributes() -> PathAttributes {
+    PathAttributes {
+        generated: None,
+        diff: true,
+        lfs: false,
     }
 }
 
@@ -853,23 +751,4 @@ fn texts<'a>(base: &'a Option<FileText>, head: &'a Option<FileText>) -> Option<(
         Some(file) => file.text.as_deref(),
     };
     Some((side(base)?, side(head)?))
-}
-
-fn no_default_branch() -> AppError {
-    AppError::InvalidInput(
-        "This repository has no main or master branch to compare against. Pick a base branch."
-            .to_owned(),
-    )
-}
-
-/// The ref a revision names, as far as its spelling says: a full ref name, the
-/// short name of `known` (the default branch), or a local branch's name.
-fn named_ref(spec: &RevSpec, known: Option<&RefName>) -> Option<RefName> {
-    let text = spec.as_str();
-    if let Some(known) = known.filter(|known| known.as_str() == text || known.short() == text) {
-        return Some(known.clone());
-    }
-    RefName::parse(text)
-        .ok()
-        .or_else(|| RefName::branch(text).ok())
 }

@@ -6,6 +6,7 @@ use lattice_core::shared::error::AppError;
 use lattice_core::shared::persistence::Database;
 
 const ROOT: &str = "/work/lattice";
+const COMMIT: &str = "3fa9c1d0e7b2a8c4d5e6f7a8b9c0d1e2f3a4b5c6";
 
 fn anchor(path: &str, start_line: u32, line_count: u32, revision: Option<&str>) -> CodeAnchor {
     CodeAnchor::new(CodeAnchorParts {
@@ -21,8 +22,17 @@ fn anchor(path: &str, start_line: u32, line_count: u32, revision: Option<&str>) 
     .unwrap()
 }
 
-/// The seeded thread, reading the folder the anchors are in.
+/// The seeded thread, reading the folder the anchors are in, and the review
+/// the anchors say they were asked in.
 async fn bound_thread(pool: &sqlx::SqlitePool) -> String {
+    sqlx::query(
+        "INSERT INTO git_reviews (id, root, title, comparison_json, created_at, updated_at)
+         VALUES ('review-1', ?, 'Review', '{}', 1, 1)",
+    )
+    .bind(ROOT)
+    .execute(pool)
+    .await
+    .unwrap();
     let parent = seed_thread(pool).await;
     sqlx::query("UPDATE conversations SET explorer_root = ? WHERE id = ?")
         .bind(ROOT)
@@ -214,6 +224,83 @@ async fn the_tangents_of_a_file_are_listed_in_file_order_and_of_that_file_only()
 }
 
 #[tokio::test]
+async fn the_tangents_of_a_folder_are_counted_by_file_and_version() {
+    let pool = create_test_pool().await;
+    setup_schema(&pool).await;
+    let parent = bound_thread(&pool).await;
+    let repo = ConversationRepository::new(Database::new(pool.clone()));
+    for (path, line, revision) in [
+        ("src/a.rs", 30, None),
+        ("src/a.rs", 10, None),
+        ("src/a.rs", 10, Some(COMMIT)),
+        ("src/b.rs", 5, None),
+    ] {
+        repo.create_code_tangent(&parent, &anchor(path, line, 2, revision))
+            .await
+            .unwrap();
+    }
+
+    let counted = repo.code_tangent_summaries(ROOT).await.unwrap();
+
+    let counts: Vec<(&str, Option<&str>, u32)> = counted
+        .iter()
+        .map(|summary| {
+            (
+                summary.path.as_str(),
+                summary.revision.as_deref(),
+                summary.count,
+            )
+        })
+        .collect();
+    assert_eq!(
+        counts,
+        vec![
+            ("src/a.rs", None, 2),
+            ("src/a.rs", Some(COMMIT), 1),
+            ("src/b.rs", None, 1),
+        ]
+    );
+    assert!(repo
+        .code_tangent_summaries("/work/other")
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn a_tangent_is_stored_under_the_folder_as_its_thread_names_it() {
+    let pool = create_test_pool().await;
+    setup_schema(&pool).await;
+    let parent = bound_thread(&pool).await;
+    let repo = ConversationRepository::new(Database::new(pool.clone()));
+    let spelled_otherwise = CodeAnchor::new(CodeAnchorParts {
+        root: format!("{ROOT}/"),
+        path: "src/a.rs".into(),
+        start_line: 10,
+        line_count: 2,
+        revision: None,
+        excerpt: "fn main() {}\n".into(),
+        surface: CodeSurface::Explorer,
+        review_id: None,
+    })
+    .unwrap();
+
+    let tangent = repo
+        .create_code_tangent(&parent, &spelled_otherwise)
+        .await
+        .unwrap();
+
+    assert_eq!(tangent.code.unwrap().root, ROOT);
+    assert_eq!(
+        repo.list_code_tangents(ROOT, "src/a.rs")
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn a_tangent_made_a_conversation_leaves_the_code_it_was_about() {
     let pool = create_test_pool().await;
     setup_schema(&pool).await;
@@ -233,6 +320,13 @@ async fn a_tangent_made_a_conversation_leaves_the_code_it_was_about() {
         .await
         .unwrap()
         .is_empty());
+    assert!(repo.code_tangent_summaries(ROOT).await.unwrap().is_empty());
+    // Its turns follow the screen again, not the lines it was asked about.
+    assert!(repo
+        .code_tangent_focus(&tangent.conversation_id)
+        .await
+        .unwrap()
+        .is_none());
     assert!(repo.list_tangents(&parent).await.unwrap().is_empty());
     assert_eq!(repo.find_all(None, None).await.unwrap().len(), 2);
 }
@@ -339,7 +433,7 @@ async fn a_tangents_turns_look_at_its_lines_in_the_working_tree_and_at_no_file_f
         .await
         .unwrap();
     let at_a_commit = repo
-        .create_code_tangent(&parent, &anchor("src/a.rs", 10, 3, Some("3fa9c1d0e7")))
+        .create_code_tangent(&parent, &anchor("src/a.rs", 10, 3, Some(COMMIT)))
         .await
         .unwrap();
 

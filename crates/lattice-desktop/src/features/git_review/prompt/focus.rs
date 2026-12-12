@@ -1,7 +1,8 @@
 //! The file in focus, as the review block shows it: its two versions' names,
 //! what the user selected, and its diff, the selected lines first.
 
-use crate::features::git_review::unified::{self, Hunk};
+use crate::features::git_review::notes::{clipped, one_line, NAME_CHARS};
+use crate::features::git_review::unified::{self, Hunk, LINE_CHARS};
 use lattice_core::application::contracts::git_review::LineChangeDto;
 use lattice_core::domain::git_review::{text_lines, LineSpan, RepoPath, Side};
 
@@ -46,7 +47,10 @@ impl Focus {
             (None, Some(head)) => format!("head {head} (added: it has no base)"),
             (None, None) => String::new(),
         };
-        let mut out = format!("In focus: {}: {versions}", self.path);
+        let mut out = format!(
+            "In focus: {}: {versions}",
+            one_line(self.path.as_str(), NAME_CHARS)
+        );
         if let Some(selection) = self.selection {
             let side = match self.side {
                 Side::Base => "base",
@@ -157,7 +161,7 @@ impl Focus {
             else {
                 break;
             };
-            let row = format!("{number:>width$}│ {line}\n");
+            let row = format!("{number:>width$}│ {}\n", clipped(line, LINE_CHARS));
             if out.len() + row.len() > room {
                 out.push_str("[The selection goes on; read_version reads the rest.]\n");
                 break;

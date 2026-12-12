@@ -226,6 +226,11 @@ pub trait ConversationBranches: Send + Sync {
         root: &str,
         path: &str,
     ) -> Result<Vec<crate::features::conversation::tangent_dto::ConversationTangentDto>>;
+    /// How many side threads each file of a repository has, without reading them.
+    async fn code_tangent_summaries(
+        &self,
+        root: &str,
+    ) -> Result<Vec<crate::features::conversation::tangent_dto::CodeTangentSummaryDto>>;
     /// A fresh conversation in the same space whose only message stands in
     /// for the summarized old thread.
     async fn create_continuation(

@@ -508,8 +508,8 @@ async fn a_review_that_stops_half_way_is_continued_and_nothing_is_posted_twice()
         "no review reached the host"
     );
 
-    // The person tries again.
-    pending(&t, &[&second]).await;
+    // The person tries again: what failed goes with the retry, with no need to
+    // put it back into the review first.
     let outcome =
         t.h.service
             .submit_forge_review(&id, "Looks good", ReviewVerdict::Comment, &[])
@@ -563,7 +563,10 @@ async fn with_new_commits_a_review_is_not_sent_and_the_person_is_told_to_refresh
             .submit_forge_review(&id, "", ReviewVerdict::Comment, &[])
             .await
             .unwrap_err();
-    assert!(matches!(error, AppError::Conflict(_)));
+    assert!(
+        matches!(error, AppError::ConcurrentModification { .. }),
+        "the page offers a refresh for this and for nothing else: {error}"
+    );
     assert!(error.to_string().contains("Refresh"), "{error}");
     assert!(t.forge.reviews().is_empty());
     assert_eq!(
@@ -644,8 +647,7 @@ async fn a_comment_that_cannot_be_placed_fails_the_review_with_nothing_sent_unti
         PublishStateDto::Pending
     );
 
-    // "Post as file comment".
-    pending(&t, &[&far]).await;
+    // "Post as file comment": the one that failed goes again, with the other.
     let outcome =
         t.h.service
             .submit_forge_review(&id, "", ReviewVerdict::Comment, std::slice::from_ref(&far))
@@ -681,6 +683,141 @@ async fn only_one_publication_of_a_review_runs_at_a_time() {
     assert!(t.forge.posted().is_empty() && t.forge.reviews().is_empty());
     drop(_first);
     t.h.service.comment_now(&comment, false).await.unwrap();
+}
+
+#[tokio::test]
+async fn while_a_review_is_being_published_its_comments_its_threads_and_the_review_are_left_alone()
+{
+    let t = ForgeHarness::new().await;
+    let review = open(&t).await;
+    let (_, comment) = comment_on(&t, &review, 4, "Hmm").await;
+    pending(&t, &[&comment]).await;
+    let (id, _) = ids(&review);
+    t.forge.set_threads(vec![thread_at(
+        "T1",
+        3,
+        vec![said("c1", "bob", "Clamp?", 10)],
+    )]);
+    let hub = t.h.service.forge_hub().unwrap();
+    let turn = hub.publishing().begin(&id).unwrap();
+
+    let busy = |result: Result<(), AppError>| assert!(matches!(result, Err(AppError::Conflict(_))));
+    busy(
+        t.h.service
+            .set_publish_mode(std::slice::from_ref(&comment), PublishState::Local)
+            .await,
+    );
+    busy(
+        t.h.service
+            .edit_comment(
+                &comment,
+                None,
+                Some(CommentBody::parse("Changed").unwrap()),
+                None,
+            )
+            .await
+            .map(|_| ()),
+    );
+    busy(t.h.service.delete_comment(&comment).await);
+    busy(
+        t.h.service
+            .delete(&super::support::RecordedThreads::default(), &id, false)
+            .await,
+    );
+    assert_eq!(
+        state_of(&t, &review, &comment).await.publish_state,
+        PublishStateDto::Pending,
+        "nothing of it moved"
+    );
+
+    // A sync reads the threads the host has; while a publication runs those
+    // include comments it has not written down yet, so none is made.
+    let before = t.forge.called("threads");
+    let skipped = t.h.service.sync_forge(&id).await.unwrap();
+    assert!(!skipped.changed);
+    assert_eq!(t.forge.called("threads"), before);
+
+    drop(turn);
+    t.h.service.sync_forge(&id).await.unwrap();
+    assert_eq!(t.forge.called("threads"), before + 1);
+    t.h.service
+        .set_publish_mode(std::slice::from_ref(&comment), PublishState::Local)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_summary_the_host_refuses_is_not_a_comment_and_a_retry_sends_it_again() {
+    let t = ForgeHarness::new().await;
+    let review = open(&t).await;
+    let (_, comment) = comment_on(&t, &review, 3, "Why THREE?").await;
+    pending(&t, &[&comment]).await;
+    t.forge.fail_summary_once();
+    let (id, _) = ids(&review);
+
+    let outcome =
+        t.h.service
+            .submit_forge_review(&id, "Looks good", ReviewVerdict::Comment, &[])
+            .await
+            .unwrap();
+    assert!(
+        outcome.failed.is_empty(),
+        "the summary is not one of the comments"
+    );
+    assert_eq!(
+        outcome.summary_error.as_deref(),
+        Some("The summary was refused.")
+    );
+    assert!(!outcome.verdict_applied);
+    assert_eq!(
+        state_of(&t, &review, &comment).await.publish_state,
+        PublishStateDto::Pending,
+        "the comment did nothing wrong"
+    );
+
+    let outcome =
+        t.h.service
+            .submit_forge_review(&id, "Looks good", ReviewVerdict::Comment, &[])
+            .await
+            .unwrap();
+    assert_eq!(outcome.summary_error, None);
+    assert!(outcome.verdict_applied && outcome.failed.is_empty());
+    assert_eq!(
+        state_of(&t, &review, &comment).await.publish_state,
+        PublishStateDto::Published
+    );
+}
+
+#[tokio::test]
+async fn a_comment_that_is_on_the_host_is_not_taken_out_of_the_review() {
+    let t = ForgeHarness::new().await;
+    let review = open(&t).await;
+    let (_, first) = comment_on(&t, &review, 3, "Why THREE?").await;
+    let (_, second) = comment_on(&t, &review, 5, "And five?").await;
+    pending(&t, &[&first, &second]).await;
+    t.forge.fail_once(second.as_str());
+    let (id, _) = ids(&review);
+    t.h.service
+        .submit_forge_review(&id, "", ReviewVerdict::Comment, &[])
+        .await
+        .unwrap();
+
+    // The first has landed on the host and waits there for the review.
+    assert!(matches!(
+        t.h.service
+            .set_publish_mode(std::slice::from_ref(&first), PublishState::Local)
+            .await,
+        Err(AppError::InvalidInput(_))
+    ));
+    // The second failed, never reached it, and can be left out.
+    t.h.service
+        .set_publish_mode(std::slice::from_ref(&second), PublishState::Local)
+        .await
+        .unwrap();
+    assert_eq!(
+        state_of(&t, &review, &second).await.publish_state,
+        PublishStateDto::Local
+    );
 }
 
 // ---- resolving and the conversation ----------------------------------------------------------------------------------------

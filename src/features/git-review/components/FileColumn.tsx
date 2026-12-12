@@ -19,7 +19,8 @@ import { useInterdiff } from '../api/discussions';
 import { useFileDiff } from '../api/queries';
 import { useColumnDiscussions } from '../hooks/useColumnDiscussions';
 import { useColumnTangents } from '../hooks/useColumnTangents';
-import { clampWidth, WIDTH_STEP_PX } from '../model/columns';
+import { sameSelection } from '../model/anchors';
+import { clampWidth, isComparing, WIDTH_STEP_PX } from '../model/columns';
 import { statusLabel } from '../model/filter';
 import { lineStats, plural } from '../model/format';
 import { availableActions, codeAnchorFor, explorerPath, type SelectionAction } from '../model/selectionActions';
@@ -271,12 +272,14 @@ export function FileColumn({
   diffRef,
 }: FileColumnProps) {
   const navigate = useNavigate();
-  // "Load anyway" reads past the usual limit, once; "Show whole file" opens the folded runs.
-  const [choices, setChoices] = useState(remembered ?? NO_CHOICES);
+  // "Load anyway" reads past the usual limit, once; "Show whole file" opens the folded runs. They are about
+  // one round's text: a column that outlives a refresh starts the new round with what the strip kept for it.
+  const [held, setHeld] = useState({ snapshotId, choices: remembered ?? NO_CHOICES });
+  const choices = held.snapshotId === snapshotId ? held.choices : (remembered ?? NO_CHOICES);
   const { extended, wholeFile, since } = choices;
   const choose = (choice: Partial<ColumnChoices>) => {
     const next = { ...choices, ...choice };
-    setChoices(next);
+    setHeld({ snapshotId, choices: next });
     onChoices?.(next);
   };
   const drag = useRef<{ x: number; width: number; moved: boolean } | null>(null);
@@ -290,7 +293,7 @@ export function FileColumn({
   });
   // The rounds before the latest, which this file can be compared with (design §12.2).
   const earlierRounds = Array.from({ length: Math.max(0, (latestRound ?? 1) - 1) }, (_unused, index) => index + 1);
-  const comparing = since !== null && since >= 1 && since < (latestRound ?? 1);
+  const comparing = isComparing(since, latestRound);
   const interdiff = useInterdiff({
     reviewId,
     path: file.path,
@@ -304,6 +307,7 @@ export function FileColumn({
   const view = comparing ? interdiff : query;
   const column = useColumnDiscussions({
     path: file.path,
+    oldPath: file.oldPath,
     reviewId,
     snapshotId,
     discussions,
@@ -313,10 +317,12 @@ export function FileColumn({
   });
   const baseText = query.data?.base?.text ?? null;
   const headText = query.data?.head?.text ?? null;
-  const tangents = useColumnTangents({ root, path: file.path, round, baseText, headText, enabled: !comparing });
+  const tangents = useColumnTangents({ root, path: file.path, oldPath: file.oldPath, round, baseText, headText, enabled: !comparing });
   const blocks = useMemo(() => [...column.blocks, ...tangents], [column.blocks, tangents]);
   // The lines picked here, the question being asked about them and the comment being written on them decide what floats.
   const asking = useDiscussionViewStore((state) => state.asking);
+  const askDraft = useDiscussionViewStore((state) => state.askDraft);
+  const setAskDraft = useDiscussionViewStore((state) => state.setAskDraft);
   const composer = useDiscussionViewStore((state) => state.composer);
   const revealKey = useDiscussionViewStore((state) => state.reveal);
   const closeAsk = useDiscussionViewStore((state) => state.closeAsk);
@@ -329,7 +335,16 @@ export function FileColumn({
 
   if (collapsed) {
     return (
-      <div role="group" aria-label={label} className="review-column review-column--collapsed" style={{ width }} onPointerDownCapture={onFocus}>
+      <div
+        role="group"
+        aria-label={label}
+        data-path={file.path}
+        data-focused={focused || undefined}
+        className="review-column review-column--collapsed"
+        style={{ width }}
+        onPointerDownCapture={onFocus}
+        onFocusCapture={onFocus}
+      >
         <button
           type="button"
           className="review-column__tab"
@@ -361,12 +376,14 @@ export function FileColumn({
 
   const oneSided = file.status === 'added' ? 'New file' : file.status === 'deleted' ? 'Deleted file' : null;
   const whole = wholeFile || openUnchanged;
-  const memoryKey = [snapshotId, mode, options.whitespace, options.eol, extended, whole, comparing ? since : ''].join('|');
+  // Whether the unchanged lines are open is not part of it: that is changed in the editors in place, which keep their place.
+  const memoryKey = [snapshotId, mode, options.whitespace, options.eol, extended, comparing ? since : ''].join('|');
   const tangentReveal = revealKey !== null && tangents.some((block) => block.key === revealKey) ? revealKey : null;
 
   // What floats against the lines picked here: the question box once Ask was chosen, else the bar of actions.
   const picked = !comparing && selection?.path === file.path ? selection : null;
-  const questioned = !comparing && asking?.path === file.path ? asking : null;
+  // The box asks about the lines it was opened on, which must be the lines that are picked: it floats against the pick.
+  const questioned = !comparing && asking?.path === file.path && sameSelection(selection, asking) ? asking : null;
   let floating: DiffViewProps['floating'] = null;
   if (questioned && root !== null) {
     const asked = (tangent: CodeTangent) => {
@@ -382,9 +399,13 @@ export function FileColumn({
       reviewId,
       round,
       selection: questioned,
+      oldPath: file.oldPath,
       text: questioned.side === 'base' ? baseText : headText,
     });
-    floating = { room: 190, node: <AskTangentPopover anchor={anchor} onAsked={asked} onCancel={closeAsk} /> };
+    floating = {
+      room: 190,
+      node: <AskTangentPopover anchor={anchor} onAsked={asked} onCancel={closeAsk} draft={askDraft} onDraftChange={setAskDraft} />,
+    };
   } else if (picked && composer?.path !== file.path && onAction) {
     floating = {
       room: 40,

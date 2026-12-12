@@ -1,14 +1,12 @@
 import { useCallback } from 'react';
 
-import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
 import type * as Wire from '@/lib/bindings';
 import { unwrapApiResult, type ApiError } from '@/types/api/result';
 
-import { discussionKeys } from './discussions';
-import { forgeKeys } from './forge';
-import { gitReviewKeys } from './queries';
+import { discussionsChanged, publishedToHost } from './invalidation';
 import { newestLocalComment, type PublishMode } from '../model/publish';
 
 import type { SubmitVerdict } from '../model/forgeLabels';
@@ -22,23 +20,6 @@ import type { SubmitVerdict } from '../model/forgeLabels';
 
 type Failure = ApiError;
 
-/**
- * A write to the host changes the discussions (published, failed or pending
- * comments), the change request and its conversation (a comment, a verdict),
- * and the review's totals. It does so even when it fails part of the way, so
- * the lists are read again either way.
- */
-const published = async (client: QueryClient, reviewId: string): Promise<void> => {
-  await Promise.all(
-    [
-      discussionKeys.of(reviewId),
-      forgeKeys.changeRequest(reviewId),
-      forgeKeys.timeline(reviewId),
-      gitReviewKeys.review(reviewId),
-    ].map((queryKey) => client.invalidateQueries({ queryKey })),
-  );
-};
-
 /** Gathers comments into the review being built, or keeps them to Lattice. Nothing reaches the host. */
 export function useSetPublishMode() {
   const api = useApi();
@@ -47,11 +28,7 @@ export function useSetPublishMode() {
     mutationFn: async ({ commentIds, mode }) => {
       unwrapApiResult(await api.gitReviewSetPublishMode(commentIds, mode));
     },
-    onSettled: (_result, _error, { reviewId }) =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: discussionKeys.of(reviewId) }),
-        client.invalidateQueries({ queryKey: gitReviewKeys.review(reviewId) }),
-      ]),
+    onSettled: (_result, _error, { reviewId }) => discussionsChanged(client, reviewId),
   });
 }
 
@@ -60,13 +37,22 @@ export function useSetPublishMode() {
  * review being built: "Add to review" is what writing a comment there means
  * (design §11.2). A discussion that holds no comment of yours waiting is left
  * alone. The caller decides whether the review is linked and writable.
+ *
+ * It never rejects: the comment is already written, and one that could not be
+ * gathered stays in Lattice with its badge offering "Add to review" to try
+ * again, so a refusal here has nothing left to stop.
  */
 export function useQueueForReview(reviewId: string) {
   const { mutateAsync } = useSetPublishMode();
   return useCallback(
     async (discussion: Wire.DiscussionDto): Promise<void> => {
       const comment = newestLocalComment(discussion);
-      if (comment) await mutateAsync({ reviewId, commentIds: [comment.id], mode: 'pending' });
+      if (!comment) return;
+      try {
+        await mutateAsync({ reviewId, commentIds: [comment.id], mode: 'pending' });
+      } catch {
+        // See above: the comment is kept, and its badge says where it stands.
+      }
     },
     [mutateAsync, reviewId],
   );
@@ -85,7 +71,7 @@ export function useCommentNow() {
   const client = useQueryClient();
   return useMutation<Wire.CommentDto, Failure, CommentNowArgs>({
     mutationFn: async ({ commentId, asFile }) => unwrapApiResult(await api.gitReviewCommentNow(commentId, asFile ?? false)),
-    onSettled: (_result, _error, { reviewId }) => published(client, reviewId),
+    onSettled: (_result, _error, { reviewId }) => publishedToHost(client, reviewId),
   });
 }
 
@@ -108,7 +94,7 @@ export function useSubmitForgeReview() {
   return useMutation<Wire.SubmitOutcomeDto, Failure, SubmitReviewArgs>({
     mutationFn: async ({ reviewId, body, verdict, fileCommentIds }) =>
       unwrapApiResult(await api.gitReviewSubmitForgeReview(reviewId, body, verdict, fileCommentIds ?? [])),
-    onSettled: (_result, _error, { reviewId }) => published(client, reviewId),
+    onSettled: (_result, _error, { reviewId }) => publishedToHost(client, reviewId),
   });
 }
 
@@ -119,7 +105,7 @@ export function useSetForgeResolved() {
   return useMutation<Wire.DiscussionDto, Failure, { reviewId: string; discussionId: string; resolved: boolean }>({
     mutationFn: async ({ discussionId, resolved }) =>
       unwrapApiResult(await api.gitReviewSetForgeResolved(discussionId, resolved)),
-    onSettled: (_result, _error, { reviewId }) => published(client, reviewId),
+    onSettled: (_result, _error, { reviewId }) => publishedToHost(client, reviewId),
   });
 }
 
@@ -129,6 +115,6 @@ export function usePostTimelineComment() {
   const client = useQueryClient();
   return useMutation<Wire.TimelineItemDto, Failure, { reviewId: string; body: string }>({
     mutationFn: async ({ reviewId, body }) => unwrapApiResult(await api.gitReviewPostTimelineComment(reviewId, body)),
-    onSettled: (_result, _error, { reviewId }) => published(client, reviewId),
+    onSettled: (_result, _error, { reviewId }) => publishedToHost(client, reviewId),
   });
 }

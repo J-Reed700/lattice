@@ -131,13 +131,18 @@ describe('the texts that leave a review', () => {
 });
 
 describe('marking comments sent (design §12.7)', () => {
-  it('names the comments, then reads the discussions, the review and the lists that count them again', async () => {
+  it('names the comments, then reads the discussions, the files’ counts, the review and the lists that count them again', async () => {
     const gitReviewMarkSent = vi.fn().mockResolvedValue(ok(null));
     api = createTestApi({ gitReviewMarkSent });
     const { result } = renderHook(() => useMarkSent(), { wrapper });
     await run(result, { reviewId: 'r1', commentIds: ['k1', 'k2'] });
     expect(gitReviewMarkSent).toHaveBeenCalledWith(['k1', 'k2']);
-    expect(invalidatedKeys()).toEqual([discussionKeys.of('r1'), gitReviewKeys.review('r1'), gitReviewKeys.reviewLists]);
+    expect(invalidatedKeys()).toEqual([
+      discussionKeys.of('r1'),
+      gitReviewKeys.filesOf('r1'),
+      gitReviewKeys.review('r1'),
+      gitReviewKeys.reviewLists,
+    ]);
   });
 
   it('leaves the caches as they were when the backend refuses', async () => {

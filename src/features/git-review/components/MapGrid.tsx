@@ -7,10 +7,11 @@ import type * as Wire from '@/lib/bindings';
 import { Minimap } from './Minimap';
 import { StatusBadge } from './StatusBadge';
 import { useSetViewed } from '../api/queries';
-import { useTangentCount } from '../hooks/useTangentCount';
+import { useTangentCounts } from '../hooks/useTangentCounts';
 import { directoryOf, dividersBefore, orderColumns } from '../model/columns';
 import { describeFile, splitPath } from '../model/fileLabels';
 import { lineStats, plural } from '../model/format';
+import { nextTileVertically, type TileRect } from '../model/mapNavigation';
 import { biggestChange } from '../model/minimap';
 import { useReviewViewStore } from '../stores/reviewViewStore';
 
@@ -40,6 +41,14 @@ function tileButton(grid: HTMLElement | null, path: string | null): HTMLElement 
   return null;
 }
 
+/** Where each tile is on screen, for the vertical arrows. */
+function tileRects(grid: HTMLElement): TileRect[] {
+  return Array.from(grid.querySelectorAll<HTMLElement>('[data-path]'), (tile) => {
+    const { top, left } = tile.getBoundingClientRect();
+    return { path: tile.dataset.path ?? '', top, left };
+  });
+}
+
 /** How many tiles a row of the grid holds right now, which the browser decides from the width. */
 function columnsOf(grid: HTMLElement): number {
   const tracks = getComputedStyle(grid).gridTemplateColumns.split(' ').filter((track) => track !== '' && track !== 'none');
@@ -50,8 +59,8 @@ interface FileTileProps {
   file: Wire.FileChangeDto;
   reviewId: string;
   snapshotId: string;
-  root: string | null;
-  round: RoundRevisions;
+  /** How many tangents of the round the file has. */
+  tangents: number;
   biggest: number;
   /** The file the reader is in. */
   lit: boolean;
@@ -63,10 +72,9 @@ interface FileTileProps {
 }
 
 /** One file of the map: what its column's header says, and a thumbnail of where it changed. */
-function FileTile({ file, reviewId, snapshotId, root, round, biggest, lit, tabbable, onOpen, onFocus, onToggleViewed }: FileTileProps) {
+function FileTile({ file, reviewId, snapshotId, tangents, biggest, lit, tabbable, onOpen, onFocus, onToggleViewed }: FileTileProps) {
   const { directory, name } = splitPath(file.path);
   const discussions = file.openDiscussions;
-  const tangents = useTangentCount(root, file.path, round);
   return (
     <li data-path={file.path} data-flip={file.path} data-viewed={file.viewed === 'yes' || undefined} data-lit={lit || undefined} className="review-tile">
       <button
@@ -131,6 +139,8 @@ export function MapGrid({ reviewId, snapshotId, files, focusedPath, root, round,
   const setViewed = useSetViewed();
   const tiles = useMemo(() => orderColumns(files, columnOrder), [columnOrder, files]);
   const biggest = useMemo(() => biggestChange(files), [files]);
+  // One read for every tile of the map, not one per file.
+  const tangentsOf = useTangentCounts(root, round);
   const headings = useMemo(() => {
     const paths = tiles.map((file) => file.path);
     // In tree order a heading names each directory as it starts; in any other order it would be on every tile.
@@ -153,8 +163,12 @@ export function MapGrid({ reviewId, snapshotId, files, focusedPath, root, round,
     const step = MOVES[event.key];
     if (step === undefined) return;
     event.preventDefault();
-    const across = event.key === 'ArrowUp' || event.key === 'ArrowDown' ? columnsOf(event.currentTarget) : 1;
-    const next = tiles[Math.min(Math.max(at + step * across, 0), tiles.length - 1)];
+    const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown';
+    // A heading breaks the rows, so a row up or down is found by where the tiles are, not by counting columns. Where
+    // that finds none (a grid without a layout, or the first or last row) the count is the fallback.
+    const seen = vertical ? nextTileVertically(tileRects(event.currentTarget), file.path, step < 0 ? -1 : 1) : null;
+    const across = vertical ? columnsOf(event.currentTarget) : 1;
+    const next = tiles.find((tile) => tile.path === seen) ?? tiles[Math.min(Math.max(at + step * across, 0), tiles.length - 1)];
     if (!next) return;
     setFocusedPath(next.path);
     tileButton(grid.current, next.path)?.focus();
@@ -191,8 +205,7 @@ export function MapGrid({ reviewId, snapshotId, files, focusedPath, root, round,
               file={file}
               reviewId={reviewId}
               snapshotId={snapshotId}
-              root={root}
-              round={round}
+              tangents={tangentsOf(file)}
               biggest={biggest}
               lit={file.path === focusedPath}
               tabbable={file.path === tabbable}

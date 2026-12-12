@@ -33,7 +33,7 @@ describe('useSelectionActions', () => {
 
   it('copies the lines’ reference, and says what it copied', async () => {
     const { result } = renderHook(() => useSelectionActions(null));
-    result.current.copyLink(picked);
+    result.current.copyLink(picked, null);
     expect(writeText).toHaveBeenCalledWith('src/a.rs#L7-L8');
     await waitFor(() => expect(titles()).toEqual(['Link copied']));
     expect(useToastStore.getState().toasts[0]?.message).toBe('src/a.rs#L7-L8');
@@ -41,14 +41,14 @@ describe('useSelectionActions', () => {
 
   it('adds the page of the change request the review is linked to', () => {
     const { result } = renderHook(() => useSelectionActions('https://host.example/p/1'));
-    result.current.copyLink(picked);
+    result.current.copyLink(picked, null);
     expect(writeText).toHaveBeenCalledWith('src/a.rs#L7-L8 · https://host.example/p/1');
   });
 
   it('says when the clipboard refuses', async () => {
     writeText.mockRejectedValue(new Error('denied'));
     const { result } = renderHook(() => useSelectionActions(null));
-    result.current.copyLink(picked);
+    result.current.copyLink(picked, null);
     await waitFor(() => expect(titles()).toEqual(["Couldn't copy the link"]));
   });
 

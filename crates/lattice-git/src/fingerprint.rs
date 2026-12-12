@@ -16,15 +16,14 @@ use crate::error::read_failed;
 use crate::limits::FINGERPRINT_STAT_PATHS;
 use crate::repo::GixRepository;
 use crate::view;
-use crate::worktree::{self, Files, Seen, Smallest, Tracked};
+use crate::worktree::{self, Files, Reach, Seen, Smallest, Tracked};
 use gix::index::entry::Flags;
 use gix::refs::TargetRef;
 use lattice_core::application::ports::git_repository::{FingerprintOptions, RepoFingerprint};
-use lattice_core::domain::git_review::HeadState;
+use lattice_core::domain::git_review::{HeadState, RepoPath};
 use lattice_core::shared::error::Result;
 use sha2::{Digest, Sha256};
 use std::fs::Metadata;
-use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 pub(crate) fn of(repo: &GixRepository, options: &FingerprintOptions) -> Result<RepoFingerprint> {
@@ -44,7 +43,6 @@ pub(crate) fn of(repo: &GixRepository, options: &FingerprintOptions) -> Result<R
             Some(worktree_digest(
                 &handle,
                 &files,
-                &repo.root,
                 request.untracked && Config::read(&handle).untracked,
             )?)
         }
@@ -142,12 +140,7 @@ fn index_digest(handle: &gix::Repository) -> Result<String> {
 /// the others only add their name to a sum that doesn't depend on order: nothing
 /// grows with the number of paths, and the digest is the same for the same
 /// worktree however the walk went.
-fn worktree_digest(
-    handle: &gix::Repository,
-    files: &Files,
-    root: &Path,
-    untracked: bool,
-) -> Result<String> {
+fn worktree_digest(handle: &gix::Repository, files: &Files, untracked: bool) -> Result<String> {
     let mut kept: Smallest<(String, u8)> = Smallest::new(FINGERPRINT_STAT_PATHS);
     let mut beyond = Lanes::default();
     worktree::stream(handle, untracked, |seen| {
@@ -169,13 +162,17 @@ fn worktree_digest(
         if marker == b'g' {
             continue;
         }
-        match std::fs::symlink_metadata(root.join(&path)) {
-            Ok(metadata) => {
+        // Through the folder's scope like every other read of the worktree: a
+        // path that leads out of the repository is not stat-ed, and is
+        // digested as absent, as one that can't be shown is.
+        let reached = RepoPath::parse(&path).ok().map(|path| files.reach(&path));
+        match reached {
+            Some(Reach::At(_, metadata)) => {
                 hasher.update(metadata.len().to_le_bytes());
                 hasher.update(modified_nanos(&metadata).to_le_bytes());
                 hasher.update([u8::from(is_executable(&metadata))]);
             }
-            Err(_) => hasher.update(b"absent"),
+            Some(Reach::Absent | Reach::Outside) | None => hasher.update(b"absent"),
         }
     }
     // Paths past the bound still count, so a burst of new files moves it.

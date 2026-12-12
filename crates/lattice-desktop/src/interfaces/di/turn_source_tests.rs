@@ -189,7 +189,10 @@ async fn a_code_tangents_turn_shows_its_own_lines_not_the_file_open_beside_it() 
     );
 
     let at_a_commit = tangents
-        .create_code_tangent("folder", &anchor(Some("3fa9c1d0e7"))?)
+        .create_code_tangent(
+            "folder",
+            &anchor(Some("3fa9c1d0e7b2a8c4d5e6f7a8b9c0d1e2f3a4b5c6"))?,
+        )
         .await?;
     let shown = container
         .turn_source(&at_a_commit.conversation_id, &open_elsewhere, names())

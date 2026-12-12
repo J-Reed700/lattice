@@ -113,6 +113,7 @@
     "conversation:allow-list-conversation-tangents",
     "conversation:allow-create-code-tangent",
     "conversation:allow-list-code-tangents",
+    "conversation:allow-list-code-tangent-summaries",
     "conversation:allow-promote-conversation-tangent",
     "conversation:allow-list-conversations",
     "conversation:allow-get-conversation",

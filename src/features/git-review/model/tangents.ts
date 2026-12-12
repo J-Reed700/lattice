@@ -6,10 +6,10 @@
  * disk), not by a round, so it follows the code and not the review. Pure.
  */
 
-import type { CodeTangent } from '@/features/code-tangents';
+import type { CodeTangent, CodeTangentSummary } from '@/features/code-tangents';
 import type * as Wire from '@/lib/bindings';
 
-import { lastLineOf, textLines, type NoteInfo, type Side } from './anchors';
+import { anchorPath, lastLineOf, textLines, type NoteInfo, type Side } from './anchors';
 import { plural } from './format';
 
 /** What a round's two sides are, for matching a tangent's revision. */
@@ -83,6 +83,61 @@ export function tangentsInRound(
     placed.push({ tangent, side });
   }
   return placed.sort((a, b) => a.tangent.anchor.startLine - b.tangent.anchor.startLine || a.tangent.updatedAt - b.tangent.updatedAt);
+}
+
+/**
+ * The tangents a file's column draws, from those read for each of its names:
+ * the ones on its new version's lines are under its name, and the ones on its
+ * old version's under the name it had there, which is another for a renamed
+ * file. A tangent of either name on the other side is about a file that is not
+ * this one.
+ */
+export function fileTangents(
+  file: { oldPath: string | null },
+  read: { path: readonly CodeTangent[]; oldPath: readonly CodeTangent[] },
+  round: RoundRevisions,
+  texts: { base: string | null; head: string | null },
+): PlacedTangent[] {
+  if (file.oldPath === null) return tangentsInRound(read.path, round, texts);
+  const underOldName = new Set(read.oldPath.map((tangent) => tangent.id));
+  return tangentsInRound([...read.path, ...read.oldPath], round, texts).filter(
+    ({ tangent, side }) => underOldName.has(tangent.id) === (side === 'base'),
+  );
+}
+
+/** How many tangents of one name belong in the round, by the side of it they are on. */
+export type SideCounts = Readonly<Record<Side, number>>;
+
+/**
+ * How many tangents each name has that belong in the round, by side, for the
+ * list of files and the map, from the backend's counts by file and version. A
+ * version the round has neither as base nor as head does not count; with no
+ * round, every one does, as the head's. The counts cannot tell whether the
+ * lines of a tangent on the files on disk have since moved, which a column,
+ * with the text in hand, can.
+ */
+export function tangentCounts(
+  summaries: readonly CodeTangentSummary[],
+  round: RoundRevisions | undefined,
+): ReadonlyMap<string, SideCounts> {
+  const counts = new Map<string, Record<Side, number>>();
+  for (const { path, revision, count } of summaries) {
+    const side = round ? tangentSide(revision, round) : 'head';
+    if (side === null) continue;
+    const held = counts.get(path) ?? { base: 0, head: 0 };
+    held[side] += count;
+    counts.set(path, held);
+  }
+  return counts;
+}
+
+/**
+ * How many tangents a file's tile shows: those on its new version's lines,
+ * under its name, and those on its old version's, under the name it had
+ * there, as its column draws them (`fileTangents`).
+ */
+export function tangentCountOf(counts: ReadonlyMap<string, SideCounts>, file: { path: string; oldPath: string | null }): number {
+  return (counts.get(file.path)?.head ?? 0) + (counts.get(anchorPath(file, 'base'))?.base ?? 0);
 }
 
 /** The last line a tangent is about. */

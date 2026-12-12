@@ -420,6 +420,7 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             lattice::features::conversation::plugin::list_conversation_tangents,
             lattice::features::conversation::plugin::create_code_tangent,
             lattice::features::conversation::plugin::list_code_tangents,
+            lattice::features::conversation::plugin::list_code_tangent_summaries,
             lattice::features::conversation::plugin::promote_conversation_tangent,
             lattice::features::conversation::plugin::continue_in_new_conversation,
             lattice::features::conversation::plugin::compact_conversation,

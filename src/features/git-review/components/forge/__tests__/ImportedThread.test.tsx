@@ -18,7 +18,7 @@ import {
   userFixture,
 } from './forgeFixtures';
 import { discussionFixture } from '../../../__tests__/discussionFixtures';
-import { ok } from '../../../__tests__/fixtures';
+import { failed, ok } from '../../../__tests__/fixtures';
 import { forgeLabels } from '../../../model/forgeLabels';
 import { DiscussionWidget, replyDraftKey, type DiscussionWidgetProps } from '../../DiscussionWidget';
 
@@ -150,6 +150,13 @@ describe('answering a thread on the host, by what the host allows', () => {
     expect(gitReviewSetDiscussionState).not.toHaveBeenCalled();
   });
 
+  it('says why a thread could not be resolved, beside the button', async () => {
+    const gitReviewSetForgeResolved = vi.fn().mockResolvedValue(failed('GitLab says the token is not allowed to do that.'));
+    const { user } = thread(forgeThreadFixture(), { api: { gitReviewSetForgeResolved } });
+    await user.click(screen.getByRole('button', { name: 'Resolve' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('GitLab says the token is not allowed to do that.');
+  });
+
   it('replies add to the review being built, and join the host’s thread when it is submitted', async () => {
     const mine = ownCommentFixture({ id: 'mine', publishState: 'local', createdAt: 1_800_000_000_000, body: 'Yes, clamp it' });
     const gitReviewAddComment = vi.fn().mockResolvedValue(ok(forgeThreadFixture({ comments: [forgeCommentFixture(), mine] })));
@@ -179,7 +186,7 @@ describe('a discussion of the reader’s own in a linked review', () => {
     expect(gitReviewSetForgeResolved).not.toHaveBeenCalled();
   });
 
-  it('adds a reply to the review being built, as a comment there is meant to be', async () => {
+  it('keeps a reply in Lattice: the host takes a reply into a thread it has, and this one is not on it', async () => {
     const mine = ownCommentFixture({ id: 'mine', publishState: 'local', createdAt: 1_800_000_000_000 });
     const gitReviewAddComment = vi.fn().mockResolvedValue(ok(discussionFixture({ origin: 'local', comments: [ownCommentFixture({ id: 'c1' }), mine] })));
     const gitReviewSetPublishMode = vi.fn().mockResolvedValue(ok(null));
@@ -187,7 +194,8 @@ describe('a discussion of the reader’s own in a linked review', () => {
     await user.click(screen.getByRole('button', { name: 'Reply' }));
     await user.type(screen.getByRole('textbox', { name: 'Reply' }), 'Agreed');
     await user.click(screen.getByRole('button', { name: 'Reply' }));
-    await vi.waitFor(() => expect(gitReviewSetPublishMode).toHaveBeenCalledWith(['mine'], 'pending'));
+    await vi.waitFor(() => expect(gitReviewAddComment).toHaveBeenCalled());
+    expect(gitReviewSetPublishMode).not.toHaveBeenCalled();
   });
 
   it('is not gathered into a review when the host cannot be written to, nor outside a linked review', async () => {

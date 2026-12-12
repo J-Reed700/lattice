@@ -335,6 +335,40 @@ describe('the toolbar', () => {
     expect(toolbar()).toBeInTheDocument();
   });
 
+  it('keeps a dialog its menu opened when the hidden toolbar folds away', async () => {
+    useReviewViewStore.setState({ toolbar: 'hidden' });
+    const { user } = renderPage();
+    await screen.findByTestId('strip');
+    fireEvent.mouseEnter(document.querySelector('.review-toolbar-edge') as HTMLElement);
+    await user.click(within(toolbar()).getByRole('button', { name: 'More' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Rename…' }));
+    await screen.findByRole('dialog', { name: 'Rename review' });
+
+    // Behind a modal dialog the toolbar is out of the accessibility tree, so it is found as the DOM has it.
+    const bar = document.querySelector('header[aria-label="Review toolbar"]') as HTMLElement;
+    fireEvent.mouseLeave(bar);
+    await waitFor(() => expect(document.querySelector('header[aria-label="Review toolbar"]')).toBeNull());
+    expect(screen.getByRole('dialog', { name: 'Rename review' })).toBeInTheDocument();
+  });
+
+  it('offers the languages of every file the other rules leave, not only those the language rule shows', async () => {
+    useReviewViewStore.setState({ toolbar: 'full' });
+    const all = [fileFixture('a.rs', { language: 'rust' }), fileFixture('b.md', { language: 'markdown' })];
+    const gitReviewFiles = vi.fn((_review: string, snapshotId: string, filter: Wire.FilterDto) =>
+      Promise.resolve(
+        ok(listFixture(all.filter((file) => filter.languages === null || (file.language !== null && filter.languages.includes(file.language))), { snapshotId })),
+      ),
+    );
+    const { user } = renderPage({
+      gitReviewFiles,
+      gitReviewRepositorySettings: vi.fn().mockResolvedValue(ok(settingsFixture({ lastPresetId: 'p1' }))),
+      gitReviewPresets: vi.fn().mockResolvedValue(ok([presetFixture({ filter: { ...EMPTY_FILTER, languages: ['rust'] } })])),
+    });
+    await user.click(await within(await screen.findByRole('banner', { name: 'Review toolbar' })).findByRole('button', { name: /Edit filter: Language: Rust/ }));
+    expect(await screen.findByRole('checkbox', { name: 'Markdown' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Rust' })).toBeChecked();
+  });
+
   it('refreshes the review into a new round, lit when the repository has moved', async () => {
     const stale = reviewFixture({ staleness: { stale: true, headMoved: true, filesChanged: false, newCommits: 2 } });
     const refreshed = reviewFixture({ latestSequence: 2, snapshot: { ...reviewFixture().snapshot, id: 's2', sequence: 2 } });
@@ -750,6 +784,13 @@ describe('arriving from Explorer', () => {
     arriving({}, `root=${encodeURIComponent(ROOT)}&path=docs%2Fnone.md`);
     await screen.findByTestId('strip');
     await waitFor(() => expect(useToastStore.getState().toasts.map((toast) => toast.title)).toEqual(['docs/none.md has no changes in this review']));
+    expect(mocks.revealLines).not.toHaveBeenCalled();
+  });
+
+  it('says so when the round has no files at all, instead of waiting for one', async () => {
+    arriving({ gitReviewFiles: vi.fn().mockResolvedValue(ok(listFixture([]))) });
+    await waitFor(() => expect(useToastStore.getState().toasts.map((toast) => toast.title)).toEqual(['src/a.rs has no changes in this review']));
+    expect(where()).toHaveTextContent(/^\/review\?review=r1$/);
     expect(mocks.revealLines).not.toHaveBeenCalled();
   });
 

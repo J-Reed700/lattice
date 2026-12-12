@@ -98,7 +98,8 @@ function markersOf(doc: Text, marks: readonly GutterMark[], shape: IconNode): Ra
 }
 
 const theme = EditorView.baseTheme({
-  '.cm-annotation-gutter': { width: '22px', cursor: 'default' },
+  // Wide enough for one mark; a line with several widens the column to hold them all, not to clip all but the first.
+  '.cm-annotation-gutter': { minWidth: '22px', cursor: 'default' },
   '.cm-annotation-gutter .cm-gutterElement': { display: 'flex', alignItems: 'center', justifyContent: 'center' },
   '.cm-gutter-marks': { display: 'inline-flex', alignItems: 'center', gap: '1px' },
   '.cm-gutter-mark': {

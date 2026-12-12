@@ -7,8 +7,8 @@ use super::chat::{
 use crate::features::conversation::chat::ports::{ChatRuntime, ConversationBranches};
 use crate::features::conversation::code_tangent::CodeAnchor;
 use crate::features::conversation::tangent_dto::{
-    ConversationTangentDto, CreateCodeTangentRequestDto, CreateTangentRequestDto,
-    ListCodeTangentsRequestDto,
+    CodeTangentSummaryDto, ConversationTangentDto, CreateCodeTangentRequestDto,
+    CreateTangentRequestDto, ListCodeTangentSummariesRequestDto, ListCodeTangentsRequestDto,
 };
 use lattice_core::application::contracts::images::ChatImageDto;
 use lattice_core::domain::models::model_ref::ModelRef;
@@ -57,6 +57,18 @@ pub async fn list_code_tangents_impl(
     runtime
         .conversation_branches()
         .list_code_tangents(&request.root, &request.path)
+        .await
+        .map_err(ApiError::from)
+}
+
+/// How many tangents each file of a repository has, for a list of files.
+pub async fn list_code_tangent_summaries_impl(
+    request: ListCodeTangentSummariesRequestDto,
+    runtime: &dyn ChatRuntime,
+) -> Result<Vec<CodeTangentSummaryDto>, ApiError> {
+    runtime
+        .conversation_branches()
+        .code_tangent_summaries(&request.root)
         .await
         .map_err(ApiError::from)
 }

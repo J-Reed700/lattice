@@ -148,6 +148,95 @@ fn drafts_that_are_all_present_or_all_gone_are_none_of_them_discarded() {
     assert!(discarded_drafts(&[], &held(&["11"])).is_empty());
 }
 
+// --- Drafts an earlier try made whose answer was lost -------------------------------
+
+fn review_of(comments: Vec<OutgoingComment>) -> OutgoingReview {
+    OutgoingReview {
+        submission: "submission-1".into(),
+        head: commit('c'),
+        body: "Overall: fine.".into(),
+        body_forge_id: None,
+        verdict: ReviewVerdict::Comment,
+        comments,
+    }
+}
+
+fn drafts(items: &[(&str, &str)]) -> Drafts {
+    Drafts {
+        ids: items.iter().map(|(id, _)| (*id).to_owned()).collect(),
+        notes: items.iter().map(|(_, note)| (*note).to_owned()).collect(),
+        more: false,
+    }
+}
+
+fn named(local_id: &str) -> OutgoingComment {
+    OutgoingComment {
+        local_id: local_id.into(),
+        ..comment(on(lines(5, 5)), "Why?", None)
+    }
+}
+
+#[test]
+fn a_draft_with_the_mark_of_a_comment_or_the_submission_is_the_reviews_own() {
+    let review = review_of(vec![named("c1"), named("c10")]);
+    let held = drafts(&[
+        ("7", &with_marker("Why?", &comment_marker("c10"))),
+        (
+            "8",
+            &with_marker("Overall: fine.", &review_marker("submission-1")),
+        ),
+        ("9", "Somebody else's draft"),
+    ]);
+    assert_eq!(
+        made_earlier(&review, &held, &[]),
+        Adopted {
+            summary: Some("8".to_owned()),
+            comments: vec![("c10".to_owned(), "7".to_owned())],
+        },
+        "c1 is not c10, and an unmarked draft is nobody's"
+    );
+    assert!(holds_foreign_draft(&held.ids, &["7", "8"]));
+}
+
+#[test]
+fn a_draft_the_review_knows_or_another_submission_made_is_not_taken() {
+    let review = review_of(vec![named("c1")]);
+    let held = drafts(&[
+        ("7", &with_marker("Why?", &comment_marker("c1"))),
+        (
+            "8",
+            &with_marker("Overall: fine.", &review_marker("submission-2")),
+        ),
+    ]);
+    assert_eq!(made_earlier(&review, &held, &["7"]), Adopted::default());
+    // Two drafts for one comment: the second stays unknown.
+    let twice = drafts(&[
+        ("7", &with_marker("Why?", &comment_marker("c1"))),
+        ("8", &with_marker("Why?", &comment_marker("c1"))),
+    ]);
+    assert_eq!(
+        made_earlier(&review, &twice, &[]),
+        Adopted {
+            summary: None,
+            comments: vec![("c1".to_owned(), "7".to_owned())],
+        }
+    );
+}
+
+// --- A comment that can't be sent as written -------------------------------------------
+
+#[test]
+fn a_comment_is_checked_as_it_will_be_sent() {
+    assert!(check_draft(&comment(on(lines(5, 7)), "Why?", None), &refs()).is_ok());
+    let reply_target = OutgoingTarget::Reply {
+        thread: ForgeThreadId::new("abc"),
+        resolve_thread: false,
+    };
+    assert!(check_draft(&comment(reply_target, "Done.", Some("x\n")), &refs()).is_err());
+    let on_file = DiffPosition::file(RepoPath::parse("src/a.rs").unwrap(), None);
+    assert!(check_draft(&comment(on(on_file), "Whole.", Some("x\n")), &refs()).is_err());
+}
+
 // --- Which refusals mean "not the range" ----------------------------------------
 
 #[test]
@@ -362,6 +451,8 @@ struct Recorder {
 
 impl PublishProgress for Recorder {
     fn landed(&self, _local_comment_id: &str, _forge_id: &str) {}
+
+    fn summary_landed(&self, _forge_id: &str) {}
 
     fn failed(&self, local_comment_id: &str, error: &str) {
         self.failed

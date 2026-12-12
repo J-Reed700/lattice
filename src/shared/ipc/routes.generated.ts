@@ -316,6 +316,7 @@ export const COMMAND_PLUGINS = {
   list_available_functions: 'functions',
   list_cloud_models: 'settings',
   list_clusters: 'corpus-shape',
+  list_code_tangent_summaries: 'conversation',
   list_code_tangents: 'conversation',
   list_content_edits: 'edits',
   list_conversation_linked_documents: 'conversation',

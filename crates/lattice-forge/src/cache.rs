@@ -23,8 +23,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lattice_core::domain::git_review::{BlobId, CommitId, ObjectFormat};
 use lattice_core::shared::error::Result;
@@ -68,7 +68,6 @@ struct Entry {
 
 #[derive(Debug, Default)]
 struct State {
-    loaded: bool,
     entries: HashMap<PathBuf, Entry>,
     total: u64,
     clock: u64,
@@ -103,11 +102,17 @@ impl State {
     }
 }
 
+/// A temporary file this old was left by a write that never finished. A
+/// younger one may be a write in flight, which is not the cache's to remove.
+const STALE_TEMP: Duration = Duration::from_secs(60 * 60);
+
 #[derive(Debug)]
 pub(crate) struct ContentCache {
     root: PathBuf,
     max_bytes: u64,
     state: Mutex<State>,
+    /// Set once the directory has been read into `state`.
+    loaded: OnceLock<()>,
     temp_counter: AtomicU64,
 }
 
@@ -119,6 +124,7 @@ impl ContentCache {
             root,
             max_bytes,
             state: Mutex::new(State::default()),
+            loaded: OnceLock::new(),
             temp_counter: AtomicU64::new(0),
         }
     }
@@ -227,62 +233,26 @@ impl ContentCache {
     }
 
     /// Reads the cache directory once, so a restart keeps what the last run
-    /// left and counts it against the limit. Leftover temporary files are
-    /// from a write that never finished.
+    /// left and counts it against the limit. Every first use waits for the
+    /// read, since nothing is known before it, but the entries' lock is not
+    /// held while the directory is walked, only to put what was found in it.
     fn load(&self) {
-        let mut state = self.state.lock();
-        if state.loaded {
-            return;
-        }
-        state.loaded = true;
-        if let Ok(leftovers) = fs::read_dir(self.root.join("tmp")) {
-            for leftover in leftovers.flatten() {
-                let _ = fs::remove_file(leftover.path());
-            }
-        }
-        let mut found: Vec<(PathBuf, u64, u64)> = Vec::new();
-        for kind in ["blobs", "refs"] {
-            let Ok(shards) = fs::read_dir(self.root.join(kind)) else {
-                continue;
-            };
-            for shard in shards.flatten() {
-                let Ok(files) = fs::read_dir(shard.path()) else {
-                    continue;
-                };
-                for file in files.flatten() {
-                    let Ok(metadata) = file.metadata() else {
-                        continue;
-                    };
-                    if !metadata.is_file() {
-                        continue;
-                    }
-                    let used = metadata
-                        .modified()
-                        .ok()
-                        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                        .map_or(0, |since| {
-                            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-                        });
-                    let relative = Path::new(kind)
-                        .join(shard.file_name())
-                        .join(file.file_name());
-                    found.push((relative, metadata.len(), used));
+        self.loaded.get_or_init(|| {
+            sweep_stale_temporary_files(&self.root.join("tmp"));
+            let found = scan(&self.root);
+            let overflow = {
+                let mut state = self.state.lock();
+                for (relative, size, used) in found {
+                    state.total = state.total.saturating_add(size);
+                    state.clock = state.clock.max(used);
+                    state.entries.insert(relative, Entry { size, used });
                 }
+                state.total > self.max_bytes
+            };
+            if overflow {
+                self.evict(&[]);
             }
-        }
-        // Oldest first, so that stamps handed out from here on stay above
-        // every loaded entry's while keeping their order.
-        found.sort_by_key(|(_, _, used)| *used);
-        for (relative, size, used) in found {
-            state.total = state.total.saturating_add(size);
-            state.clock = state.clock.max(used);
-            state.entries.insert(relative, Entry { size, used });
-        }
-        let overflow = state.total > self.max_bytes;
-        drop(state);
-        if overflow {
-            self.evict(&[]);
-        }
+        });
     }
 
     /// Drops the least recently used entries until the cache fits, never
@@ -330,6 +300,63 @@ impl ContentCache {
             let _ = file.set_modified(SystemTime::now());
         }
     }
+}
+
+/// Removes the temporary files an earlier run left behind: those old enough
+/// not to be a write somebody is still making.
+fn sweep_stale_temporary_files(temp_dir: &Path) {
+    let Ok(leftovers) = fs::read_dir(temp_dir) else {
+        return;
+    };
+    for leftover in leftovers.flatten() {
+        let stale = leftover
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= STALE_TEMP);
+        if stale {
+            let _ = fs::remove_file(leftover.path());
+        }
+    }
+}
+
+/// Every entry under `root`: its path relative to it, its size, and when it
+/// was last used (its modification time), oldest first, so that stamps handed
+/// out from here on stay above every loaded entry's while keeping their order.
+fn scan(root: &Path) -> Vec<(PathBuf, u64, u64)> {
+    let mut found: Vec<(PathBuf, u64, u64)> = Vec::new();
+    for kind in ["blobs", "refs"] {
+        let Ok(shards) = fs::read_dir(root.join(kind)) else {
+            continue;
+        };
+        for shard in shards.flatten() {
+            let Ok(files) = fs::read_dir(shard.path()) else {
+                continue;
+            };
+            for file in files.flatten() {
+                let Ok(metadata) = file.metadata() else {
+                    continue;
+                };
+                if !metadata.is_file() {
+                    continue;
+                }
+                let used = metadata
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                    .map_or(0, |since| {
+                        u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+                    });
+                let relative = Path::new(kind)
+                    .join(shard.file_name())
+                    .join(file.file_name());
+                found.push((relative, metadata.len(), used));
+            }
+        }
+    }
+    found.sort_by_key(|(_, _, used)| *used);
+    found
 }
 
 fn blob_relative_path(blob: &BlobId) -> PathBuf {

@@ -153,6 +153,10 @@ export function useColumnNavigation({ scrollerRef, files, offsets, total, diffOf
     const was = path === null ? -1 : before.paths.indexOf(path);
     const moved = was < 0 || before.offsets[was] !== offsets[index];
     ours.current = true;
+    // The browser scrolls only what no longer fits, so a layout change may be followed by no scroll at all, and
+    // then nothing would call this one ours and done: the reader's next scroll would be read as ours.
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => latest.current.settle(), SETTLE_MS);
     if (index >= 0 && (landing.current || moved)) latest.current.moveTo(index, false);
   }, [files, offsets, total]);
 

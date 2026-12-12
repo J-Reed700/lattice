@@ -11,7 +11,7 @@ export interface SelectionActions {
   /** Opens the question box on the lines: the answer becomes a tangent under them. */
   ask: (target: LineSelection) => void;
   /** Puts a reference to the lines on the clipboard. */
-  copyLink: (target: LineSelection) => void;
+  copyLink: (target: LineSelection, oldPath: string | null) => void;
   /** Opens the lines in Explorer: the flip from the Reviewer to the Explorer. */
   explore: (root: string, target: LineSelection) => void;
 }
@@ -37,8 +37,8 @@ export function useSelectionActions(changeRequestUrl: string | null): SelectionA
   );
 
   const copyLink = useCallback(
-    (target: LineSelection) => {
-      const link = selectionLink(target, changeRequestUrl);
+    (target: LineSelection, oldPath: string | null) => {
+      const link = selectionLink(target, oldPath, changeRequestUrl);
       void navigator.clipboard
         ?.writeText(link)
         .then(() => toast.success('Link copied', { message: link }))

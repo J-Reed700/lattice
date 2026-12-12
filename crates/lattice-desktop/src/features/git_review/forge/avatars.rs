@@ -75,7 +75,9 @@ pub fn encode(image: &RemoteImage) -> String {
 }
 
 /// `url` asking for a small picture, as each host's avatar addresses take
-/// it. An address that can't be read is left as it is.
+/// it. An address that can't be read is left as it is, and so is a signed
+/// one: a host that signs the address (object storage behind a private
+/// GitLab) signed it as it is, and one more parameter breaks the signature.
 fn sized(kind: ForgeKind, url: &str) -> String {
     let Ok(mut parsed) = Url::parse(url) else {
         return url.to_owned();
@@ -84,11 +86,25 @@ fn sized(kind: ForgeKind, url: &str) -> String {
         ForgeKind::GitHub => "s",
         ForgeKind::GitLab => "width",
     };
-    if parsed.query_pairs().any(|(name, _)| name == key) {
+    if is_signed(&parsed) || parsed.query_pairs().any(|(name, _)| name == key) {
         return url.to_owned();
     }
     parsed.query_pairs_mut().append_pair(key, ASKED_PIXELS);
     parsed.into()
+}
+
+/// Whether the address carries what proves it was issued by the host: a
+/// signature, a token or an expiry, under the names S3 (`X-Amz-Signature`),
+/// Google (`X-Goog-Signature`), Azure (`sig`) and the like use.
+fn is_signed(url: &Url) -> bool {
+    url.query_pairs().any(|(name, _)| {
+        let name = name.to_ascii_lowercase();
+        name.contains("sig")
+            || name.contains("token")
+            || name.contains("expires")
+            || name.starts_with("x-amz-")
+            || name.starts_with("x-goog-")
+    })
 }
 
 #[cfg(test)]
@@ -111,6 +127,19 @@ mod tests {
             "a size the host already names stays"
         );
         assert_eq!(sized(ForgeKind::GitHub, "not a url"), "not a url");
+    }
+
+    #[test]
+    fn a_signed_address_is_asked_for_exactly_as_it_was_given() {
+        for signed in [
+            "https://store.example/a.png?X-Amz-Signature=abc&X-Amz-Expires=60",
+            "https://store.example/a.png?X-Goog-Algorithm=GOOG4&X-Goog-Credential=c",
+            "https://store.example/a.png?sv=2024&sig=abc",
+            "https://gitlab.example/uploads/a.png?token=abc",
+            "https://cdn.example/a.png?Expires=1700000000&Key-Pair-Id=K",
+        ] {
+            assert_eq!(sized(ForgeKind::GitLab, signed), signed, "{signed}");
+        }
     }
 
     #[test]

@@ -140,6 +140,28 @@ export function describeSync(outcome: Wire.SyncOutcomeDto): string | null {
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 
+// Hosts and their addresses ------------------------------------------------------
+
+/**
+ * Whether no code host is connected yet: none of them holds a token. The
+ * backend always lists github.com and gitlab.com, ready to connect, so an
+ * empty list is not what "nothing connected" looks like. `false` while the
+ * hosts are still being read.
+ */
+export const noHostConnected = (hosts: readonly Wire.ForgeHostDto[] | undefined): boolean =>
+  hosts?.every((host) => !host.hasToken) ?? false;
+
+/** An address the host sent, when the page may link to it: `http` and `https` only, whatever else it was. */
+export function webAddress(address: string | null | undefined): string | null {
+  if (!address) return null;
+  try {
+    const { protocol } = new URL(address);
+    return protocol === 'http:' || protocol === 'https:' ? address : null;
+  } catch {
+    return null;
+  }
+}
+
 // Opening one -------------------------------------------------------------------
 
 /** What was typed in the box that opens a change request. */

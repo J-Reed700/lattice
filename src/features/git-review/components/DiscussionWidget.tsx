@@ -13,7 +13,6 @@ import { CommentItem } from './CommentItem';
 import { DraftComment } from './DraftComment';
 import { ForgeThreadReply, ForgeThreadResolve } from './forge/ForgeThreadActions';
 import { useAddComment, useSetDiscussionState } from '../api/discussions';
-import { useQueueNewComment } from '../hooks/useQueueNewComment';
 import {
   anchorLabel,
   commentCount,
@@ -58,8 +57,6 @@ export function DiscussionWidget({ discussion, reviewId, folded, focused, onTogg
   const reply = useAddComment();
   // A thread imported from the code host belongs to it: it is read there, answered there and resolved there.
   const imported = discussion.origin === 'forge';
-  // In a linked review a reply of yours joins the review you are building, to post when you submit it.
-  const queue = useQueueNewComment(reviewId);
   const outdated = isOutdated(discussion);
   const gone = isFileGone(discussion);
   const resolved = isResolved(discussion);
@@ -164,8 +161,9 @@ export function DiscussionWidget({ discussion, reviewId, folded, focused, onTogg
                 reply.mutate(
                   { reviewId, discussionId: discussion.id, kind, body, suggestion },
                   {
-                    onSuccess: (updated) => {
-                      void queue?.(updated);
+                    // A reply here stays in Lattice, in a linked review too: the host takes a reply into a thread
+                    // it has, and this discussion is not on it yet, so the review would be refused with the reply in it.
+                    onSuccess: () => {
                       clearDraft(key);
                       setReplying(false);
                     },

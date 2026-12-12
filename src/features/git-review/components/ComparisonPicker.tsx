@@ -18,6 +18,7 @@ import {
   type ComparisonDraft,
   type ComparisonMode,
 } from '../model/comparison';
+import { noHostConnected } from '../model/forge';
 
 const DEFAULT_BASE = { label: 'Default branch', description: 'The merge base with it, so only what the branch added shows' };
 
@@ -58,7 +59,7 @@ export function ComparisonPicker({ repository, value = null, submitLabel, pendin
   // and where nothing is connected yet, so the way in is there to find.
   const projects = useForgeProjects(root);
   const hosts = useForgeHosts();
-  const offersRequests = (projects.data?.length ?? 0) > 0 || hosts.data?.length === 0;
+  const offersRequests = (projects.data?.length ?? 0) > 0 || noHostConnected(hosts.data);
   const [requesting, setRequesting] = useState(false);
   const tab: Tab = requesting && offersRequests ? REQUEST_TAB.id : draft.mode;
   const tabs = useMemo(() => (offersRequests ? [...COMPARISON_MODES, REQUEST_TAB] : COMPARISON_MODES), [offersRequests]);

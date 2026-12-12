@@ -8,6 +8,7 @@
 //! cannot reach the database or the model. The wire twin and its mapper are in
 //! `tangent_dto`.
 
+use lattice_core::domain::git_review::{CommitId, RepoPath};
 use std::fmt;
 
 /// The most lines one tangent quotes. A tangent is a question about a piece of
@@ -50,6 +51,7 @@ impl CodeSurface {
 pub enum CodeAnchorError {
     NoRoot,
     BadPath,
+    UnquotablePath,
     NoLines,
     TooManyLines { lines: u32 },
     BadRevision,
@@ -62,6 +64,9 @@ impl fmt::Display for CodeAnchorError {
         match self {
             Self::NoRoot => f.write_str("Open a folder before asking about its code."),
             Self::BadPath => f.write_str("That file is not inside the folder."),
+            Self::UnquotablePath => f.write_str(
+                "That file's name has a line break, a backtick or another control character, which a tangent can't quote.",
+            ),
             Self::NoLines => f.write_str("Select some lines of code for a tangent."),
             Self::TooManyLines { lines } => write!(
                 f,
@@ -96,26 +101,24 @@ pub struct CodeAnchorParts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeAnchor {
     root: String,
-    path: String,
+    path: RepoPath,
     start_line: u32,
     line_count: u32,
-    revision: Option<String>,
+    revision: Option<CommitId>,
     excerpt: String,
     surface: CodeSurface,
     review_id: Option<String>,
 }
 
 impl CodeAnchor {
-    /// Checks the parts and builds the anchor. `path` is relative to `root` and
-    /// stays inside it; `revision` is a commit's hexadecimal name, or `None` for
-    /// the working tree; a blank `review_id` is none.
+    /// Checks the parts and builds the anchor. `path` is relative to `root`,
+    /// stays inside it and can be quoted in a prompt; `revision` is a full
+    /// commit id, or `None` for the working tree; a blank `review_id` is none.
     pub fn new(parts: CodeAnchorParts) -> Result<Self, CodeAnchorError> {
         if parts.root.trim().is_empty() {
             return Err(CodeAnchorError::NoRoot);
         }
-        if !is_inside_root(&parts.path) {
-            return Err(CodeAnchorError::BadPath);
-        }
+        let path = parse_path(&parts.path)?;
         if parts.start_line < 1 || parts.line_count < 1 {
             return Err(CodeAnchorError::NoLines);
         }
@@ -126,8 +129,7 @@ impl CodeAnchor {
         }
         let revision = match parts.revision.as_deref().map(str::trim) {
             None | Some("") => None,
-            Some(name) if is_commit_name(name) => Some(name.to_ascii_lowercase()),
-            Some(_) => return Err(CodeAnchorError::BadRevision),
+            Some(name) => Some(CommitId::parse(name).map_err(|_| CodeAnchorError::BadRevision)?),
         };
         if parts.excerpt.trim().is_empty() {
             return Err(CodeAnchorError::EmptyExcerpt);
@@ -141,7 +143,7 @@ impl CodeAnchor {
             .filter(|id| !id.is_empty());
         Ok(Self {
             root: parts.root,
-            path: parts.path,
+            path,
             start_line: parts.start_line,
             line_count: parts.line_count,
             revision,
@@ -156,7 +158,7 @@ impl CodeAnchor {
     }
 
     pub fn path(&self) -> &str {
-        &self.path
+        self.path.as_str()
     }
 
     pub fn start_line(&self) -> u32 {
@@ -173,7 +175,7 @@ impl CodeAnchor {
     }
 
     pub fn revision(&self) -> Option<&str> {
-        self.revision.as_deref()
+        self.revision.as_ref().map(CommitId::as_str)
     }
 
     pub fn excerpt(&self) -> &str {
@@ -199,8 +201,7 @@ impl CodeAnchor {
 
     /// What the tangent is called in a list: the file and the lines.
     pub fn title(&self) -> String {
-        let file = self.path.rsplit('/').next().unwrap_or(&self.path);
-        format!("{file} · {}", self.lines_label())
+        format!("{} · {}", self.path.file_name(), self.lines_label())
     }
 
     /// The first thing in the tangent's transcript: the lines, as quoted data
@@ -217,31 +218,39 @@ impl CodeAnchor {
         let fence = "`".repeat(longest_run(&self.excerpt, '`').max(2) + 1);
         let language = self
             .path
-            .rsplit_once('.')
-            .map(|(_, extension)| extension)
+            .extension()
             .filter(|extension| extension.chars().all(|c| c.is_ascii_alphanumeric()))
             .unwrap_or("");
         let code = self.excerpt.trim_end_matches(['\r', '\n']);
         format!(
             "The user selected {} of `{}`{place} and wants to ask about them in a separate thread. The lines, as they read when the question was started:\n\n{fence}{language}\n{code}\n{fence}",
             self.lines_label(),
-            self.path
+            self.path.as_str()
         )
     }
 }
 
-/// A path under the root: relative, non-empty, and never stepping out of it.
-fn is_inside_root(path: &str) -> bool {
-    !path.trim().is_empty()
-        && !path.starts_with('/')
-        && !path.starts_with('\\')
-        && !path.contains('\0')
-        && !path.split(['/', '\\']).any(|segment| segment == "..")
+/// A path under the root that a prompt can carry. Git's rules for a path
+/// (`RepoPath`: relative, no `..` or empty segment) decide where it may point;
+/// on top of them it must not start with a backslash or a drive (`C:foo` is
+/// relative to a drive's own folder on Windows), and it is quoted in the
+/// tangent's first message and named in its title, so no line break, backtick
+/// or other control character may be in it to end the quotation early.
+fn parse_path(path: &str) -> Result<RepoPath, CodeAnchorError> {
+    if path.trim().is_empty() || path.starts_with('\\') || is_drive_relative(path) {
+        return Err(CodeAnchorError::BadPath);
+    }
+    let parsed = RepoPath::parse(path).map_err(|_| CodeAnchorError::BadPath)?;
+    if path.chars().any(|c| c.is_control() || c == '`') {
+        return Err(CodeAnchorError::UnquotablePath);
+    }
+    Ok(parsed)
 }
 
-/// A commit's name as git prints it: 7 to 64 hexadecimal digits.
-fn is_commit_name(name: &str) -> bool {
-    (7..=64).contains(&name.len()) && name.chars().all(|c| c.is_ascii_hexdigit())
+/// `C:foo`: a drive letter and a colon.
+fn is_drive_relative(path: &str) -> bool {
+    let mut chars = path.chars();
+    matches!((chars.next(), chars.next()), (Some(letter), Some(':')) if letter.is_ascii_alphabetic())
 }
 
 /// The longest run of `target` in `text`, so a fence can be longer than any in it.

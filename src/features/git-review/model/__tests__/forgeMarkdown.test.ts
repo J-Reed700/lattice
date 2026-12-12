@@ -33,6 +33,41 @@ describe('raw HTML a template leaves behind', () => {
   });
 });
 
+describe('what is code', () => {
+  it('is a fence of four backticks as a whole, whatever shorter fences it quotes', () => {
+    const fenced = '````md\n```html\n<img src="https://img.test/a.png">\n```\n<!-- keep -->\n````';
+    const { text, images } = prepareMarkdown(`before\n${fenced}\nafter <b>x</b>`, WEB);
+    expect(text).toBe(`before\n${fenced}\nafter x`);
+    expect(images).toEqual([]);
+  });
+
+  it('is a fence only when it is closed by as long a one, with nothing after it', () => {
+    const open = '```js\n<br> not closed\n```` still not closed here\n``` and not here\n[x](javascript:alert(1))\n';
+    expect(prepareMarkdown(open, WEB).text).toBe(open.trim());
+    const closed = '```js\n<br>\n`````\n[x](javascript:alert(1))';
+    expect(prepareMarkdown(closed, WEB).text).toBe('```js\n<br>\n`````\nx');
+  });
+
+  it('is not a fence when the line that looks like one holds a backtick of its own', () => {
+    const { text, images } = prepareMarkdown('```a`b\n<img src="https://img.test/a.png">', WEB);
+    expect(images).toEqual(['https://img.test/a.png']);
+    expect(text).toBe('```a`b\n![](img-1)');
+  });
+
+  it('is an inline span too: a line keeps what it quotes, and is edited around it', () => {
+    const { text, images } = prepareMarkdown(
+      'Use `<div>` and ``a ` <b> b`` not `![x](https://img.test/a.png)` but ![y](https://img.test/b.png)<br>done',
+      WEB,
+    );
+    expect(text).toBe('Use `<div>` and ``a ` <b> b`` not `![x](https://img.test/a.png)` but ![y](img-1)  \ndone');
+    expect(images).toEqual(['https://img.test/b.png']);
+  });
+
+  it('is only text where a backtick is never closed, and a mark of its own in the text is dropped', () => {
+    expect(prepareMarkdown('a ` <b>b</b> \uE0000\uE001 c', WEB).text).toBe('a ` b 0 c');
+  });
+});
+
 describe('links', () => {
   it('resolves a relative one against the change request’s own address', () => {
     expect(prepareMarkdown('[the doc](../docs/a.md) and [root](/team/app)', WEB).text).toBe(

@@ -13,6 +13,7 @@ const BASE = 'b'.repeat(40);
 const INPUT: ColumnTangentsInput = {
   root: ROOT,
   path: 'src/a.rs',
+  oldPath: null,
   round: { headKind: 'worktree', headCommit: BASE, baseCommit: BASE },
   baseText: 'one\ntwo\n',
   headText: 'one\ntwo\nthree\n',

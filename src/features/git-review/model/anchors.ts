@@ -77,10 +77,21 @@ export const sameRange = (a: LineRange | null, b: LineRange | null): boolean =>
 export const lastLineOf = ({ startLine, lineCount }: Pick<LineSelection, 'startLine' | 'lineCount'>): number =>
   startLine + Math.max(1, lineCount) - 1;
 
-/** The lines a reader picked, as the anchor a new discussion is made on. */
-export function selectionToAnchor(snapshotId: string, selection: LineSelection): Wire.AnchorDto {
+/**
+ * The path an anchor on `side` of a file names. A column is keyed by the file's
+ * own path, but the base's lines are of the file as the base had it: a renamed
+ * file's are under the name it had, as the backend looks them up.
+ */
+export const anchorPath = (file: { path: string; oldPath: string | null }, side: Side): string =>
+  side === 'base' ? (file.oldPath ?? file.path) : file.path;
+
+/**
+ * The lines a reader picked, as the anchor a new discussion is made on.
+ * `oldPath` is the name the file had before a rename or copy, if it has one.
+ */
+export function selectionToAnchor(snapshotId: string, selection: LineSelection, oldPath: string | null = null): Wire.AnchorDto {
   const { side, path, startLine, lineCount } = selection;
-  return { snapshotId, side, path, startLine, lineCount };
+  return { snapshotId, side, path: anchorPath({ path, oldPath }, side), startLine, lineCount };
 }
 
 /** The lines a discussion is anchored to, as a selection. */
@@ -96,6 +107,25 @@ export const sameSelection = (a: LineSelection | null, b: LineSelection | null):
     a.side === b.side &&
     a.startLine === b.startLine &&
     a.lineCount === b.lineCount);
+
+/**
+ * Where a position of the old text is in the new text of a unified view. Lines the change touched are drawn above
+ * the new lines that took their place, so a position inside one is where those start; a position past a change is
+ * moved by how much longer or shorter the new text came out. `chunks` are the changed runs, in order, as the merge
+ * view keeps them (`toA`/`toB` are one past their last line).
+ */
+export function headPositionOf(
+  chunks: ReadonlyArray<{ fromA: number; toA: number; fromB: number; toB: number }>,
+  posA: number,
+): number {
+  let shift = 0;
+  for (const chunk of chunks) {
+    if (posA < chunk.fromA) break;
+    if (posA < chunk.toA) return chunk.fromB;
+    shift += chunk.toB - chunk.fromB - (chunk.toA - chunk.fromA);
+  }
+  return posA + shift;
+}
 
 /** A text's lines as the backend counts them: a line ends at `\n`, and a final `\n` starts no line. */
 export function textLines(text: string | null): string[] {

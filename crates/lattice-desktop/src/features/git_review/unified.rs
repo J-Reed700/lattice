@@ -13,11 +13,16 @@
 //!       12 │+    log(a);
 //! ```
 
+use super::notes::clipped;
 use lattice_core::application::contracts::git_review::LineChangeDto;
 use lattice_core::domain::git_review::text_lines;
 
 /// Unchanged lines shown around each change.
 pub(super) const CONTEXT_LINES: u32 = 3;
+
+/// A minified bundle can put a whole file on one line; past this a line is
+/// clipped, so one line cannot spend the whole room of a result.
+pub(super) const LINE_CHARS: usize = 600;
 
 /// The narrowest a line-number column is.
 const MIN_WIDTH: usize = 4;
@@ -100,7 +105,12 @@ fn row(old: Option<u32>, new: Option<u32>, marker: char, text: &str, width: usiz
         Some(number) => format!("{number:>width$}"),
         None => " ".repeat(width),
     };
-    format!("{}{} │{marker}{text}", cell(old), cell(new))
+    format!(
+        "{}{} │{marker}{}",
+        cell(old),
+        cell(new),
+        clipped(text, LINE_CHARS)
+    )
 }
 
 fn hunk_of(group: &[LineChangeDto], old: &[&str], new: &[&str], width: usize) -> Option<Hunk> {
@@ -324,6 +334,22 @@ mod tests {
         );
         assert_eq!(number_width(12_000), 5);
         assert_eq!(number_width(10), 4);
+    }
+
+    #[test]
+    fn a_line_longer_than_a_result_can_spare_is_clipped_in_the_diff() {
+        let minified = "x".repeat(5_000);
+        let hunks = hunks("a\n", &format!("{minified}\n"), &[change((1, 1), (1, 1))]);
+        let added = hunks[0]
+            .lines
+            .iter()
+            .find(|line| line.contains("│+"))
+            .unwrap();
+        assert!(
+            added.ends_with(&format!("{}…", "x".repeat(LINE_CHARS))),
+            "{added}"
+        );
+        assert!(added.len() < LINE_CHARS + 40);
     }
 
     #[test]

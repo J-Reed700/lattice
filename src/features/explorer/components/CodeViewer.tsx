@@ -16,7 +16,7 @@ import { resolveLanguage } from '@/lib/code/languages';
 import { fillLanguageSlot, languageSlot } from '@/lib/code/languageSlot';
 import { lineSelection, setLineSelection } from '@/lib/code/lineSelection';
 import { lineTooltip, setTooltipLine } from '@/lib/code/lineTooltip';
-import { rangeHighlight, revealLines, setRangeHighlight } from '@/lib/code/rangeHighlight';
+import { rangeHighlight, rangeHighlightField, revealLines, setRangeHighlight } from '@/lib/code/rangeHighlight';
 import { viewerTheme } from '@/lib/code/viewerTheme';
 
 export interface CodeViewerProps {
@@ -81,11 +81,18 @@ export function CodeViewer({
 }: CodeViewerProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  // The editor that is showing now, which what the owner gives the viewer (marks, blocks, the pick) is put into: it
+  // follows every editor there is, whatever made a new one, so none is left without them.
+  const [editor, setEditor] = useState<EditorView | null>(null);
   // The gutter reads the latest callbacks without rebuilding the editor.
   const onSelectRef = useRef(onSelectLines);
+  // A new editor starts from the latest language; a change of it alone is
+  // applied to the open editor, below.
+  const languageRef = useRef(language);
   const onPressMarkRef = useRef(onPressMark);
   useLayoutEffect(() => {
     onSelectRef.current = onSelectLines;
+    languageRef.current = language;
     onPressMarkRef.current = onPressMark;
   });
   // The elements the editor draws for the blocks under lines, which `renderInline` fills, and the one the actions sit in.
@@ -104,14 +111,19 @@ export function CodeViewer({
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const codeLanguage = resolveLanguage(path, language);
+    const codeLanguage = resolveLanguage(path, languageRef.current);
     const view = new EditorView({
       parent: host,
       state: EditorState.create({
         doc: text,
         extensions: [
           gutterMarks({ onPress: (id) => onPressMarkRef.current?.(id), shape: icons.gitBranch }),
-          lineSelection({ onSelect: (range) => onSelectRef.current(range), className: 'cm-explorer-selected' }),
+          lineSelection({
+            onSelect: (range) => onSelectRef.current(range),
+            className: 'cm-explorer-selected',
+            // A line an answer points at shows as pointed at, not as picked.
+            exclude: rangeHighlightField,
+          }),
           folding,
           languageSlot(codeLanguage),
           codeHighlighting,
@@ -129,37 +141,48 @@ export function CodeViewer({
       }),
     });
     viewRef.current = view;
-    fillLanguageSlot(view, codeLanguage, () => viewRef.current === view);
+    setEditor(view);
     return () => {
       view.destroy();
       viewRef.current = null;
+      setEditor(null);
     };
-  }, [actionsHost, hostBlock, language, path, text]);
+  }, [actionsHost, hostBlock, path, text]);
+
+  // The grammar loads after the text shows, and a new language for the same
+  // file recolors the open editor: its marks, folds and scroll stay put.
+  useEffect(() => {
+    if (!editor) return;
+    let wanted = true;
+    fillLanguageSlot(editor, resolveLanguage(path, language), () => wanted && viewRef.current === editor);
+    return () => {
+      wanted = false;
+    };
+  }, [editor, language, path]);
 
   useEffect(() => {
-    viewRef.current?.dispatch({ effects: [setLineSelection.of(selection), setRangeHighlight.of(highlight)] });
-  }, [selection, highlight, path, text]);
+    editor?.dispatch({ effects: [setLineSelection.of(selection), setRangeHighlight.of(highlight)] });
+  }, [editor, selection, highlight]);
 
   useEffect(() => {
-    viewRef.current?.dispatch({ effects: setGutterMarks.of(marks ?? []) });
-  }, [marks, path, text]);
+    editor?.dispatch({ effects: setGutterMarks.of(marks ?? []) });
+  }, [editor, marks]);
 
   useEffect(() => {
-    viewRef.current?.dispatch({ effects: setInlineBlocks.of(inlines ?? []) });
-  }, [inlines, path, text]);
+    editor?.dispatch({ effects: setInlineBlocks.of(inlines ?? []) });
+  }, [editor, inlines]);
 
   const actionsLine = selection && selectionActions ? selection.endLine : null;
   useEffect(() => {
-    viewRef.current?.dispatch({ effects: setTooltipLine.of(actionsLine) });
-  }, [actionsLine, path, text]);
+    editor?.dispatch({ effects: setTooltipLine.of(actionsLine) });
+  }, [editor, actionsLine]);
 
   // Scroll to a reference each time one is revealed, even the same one twice,
   // opening any fold that hides it.
   useEffect(() => {
-    const view = viewRef.current;
-    if (!view || !highlight || highlightNonce === null) return;
-    revealLines(view, highlight);
-  }, [highlightNonce, highlight, path, text]);
+    if (!editor || !highlight || highlightNonce === null) return;
+    revealLines(editor, highlight);
+  }, [editor, highlightNonce, highlight]);
 
   // ⌘F finds in the open file from anywhere on the page, unless the reader
   // is typing somewhere else (the chat composer) or working in a dialog.

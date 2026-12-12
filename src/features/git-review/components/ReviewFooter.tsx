@@ -12,7 +12,7 @@ import { useReviewChatActions } from '../hooks/useReviewChatActions';
 import { plural } from '../model/format';
 import { UNSENT_COMMENTS } from '../model/handoff';
 import { describeProgress, reviewProgress } from '../model/progress';
-import { pendingEntries } from '../model/publish';
+import { queuedEntries } from '../model/publish';
 
 export interface ReviewFooterProps extends Pick<ZoomControlsProps, 'zoom' | 'onZoom' | 'codePx' | 'onCodeSize'> {
   review: Wire.GitReviewDto;
@@ -34,8 +34,8 @@ export function ReviewFooter({ review, files, zoom, onZoom, codePx, onCodeSize }
   const publishing = linked?.capabilities?.readOnly === false;
   const discussions = useDiscussions(review.id, null, publishing);
   const progress = reviewProgress(files);
-  // Waiting to be published in a linked review, to be sent to the chat in any other.
-  const waiting = publishing ? pendingEntries(discussions.data ?? []).length : review.unsentComments;
+  // Waiting to be published in a linked review (what the next submit sends), to be sent to the chat in any other.
+  const waiting = publishing ? queuedEntries(discussions.data ?? []).length : review.unsentComments;
 
   return (
     <footer aria-label="Review progress" className="review-footer">
