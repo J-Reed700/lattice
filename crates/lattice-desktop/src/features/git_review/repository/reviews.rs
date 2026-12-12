@@ -7,11 +7,11 @@ use super::{
     bind_size, count, db_error, flag, integer, optional_count, optional_integer, optional_text,
     text,
 };
-use crate::features::git_review::errors::{review_not_found, unreadable};
+use crate::features::git_review::errors::{file_not_in_round, review_not_found, unreadable};
 use lattice_core::domain::git_review::viewed::Mark;
 use lattice_core::domain::git_review::{
     BlobId, BlobRef, ChangeKind, ChangeStatus, CommitId, ComparisonSpec, DiscussionId, FileChange,
-    FileMode, GeneratedReason, HeadKind, LineStats, RepoPath, ReviewId, SnapshotId,
+    FileMode, GeneratedReason, HeadKind, LineStats, RepoPath, ReviewId, ReviewState, SnapshotId,
 };
 use lattice_core::shared::fs::language::language_for;
 use lattice_core::shared::persistence::{Database, WriteTx};
@@ -19,30 +19,6 @@ use lattice_core::shared::{AppError, Result};
 use sqlx::sqlite::SqliteRow;
 use sqlx::SqliteConnection;
 use std::collections::HashMap;
-
-/// Whether the user is still reading the review.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReviewState {
-    Open,
-    Done,
-}
-
-impl ReviewState {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Open => "open",
-            Self::Done => "done",
-        }
-    }
-
-    fn parse(value: &str) -> Result<Self> {
-        match value {
-            "open" => Ok(Self::Open),
-            "done" => Ok(Self::Done),
-            other => Err(unreadable("review state", other)),
-        }
-    }
-}
 
 /// A review: one repository's comparison, as the user asked it.
 #[derive(Debug, Clone, PartialEq)]
@@ -379,18 +355,28 @@ pub async fn update_stats(db: &Database, snapshot: &SnapshotId, stats: &[FileSta
 /// Replaces what a round says the repository was like, for a refresh that
 /// found the repository changed in ways the round does not show: the round
 /// itself, its files and commits, stay as they are.
+///
+/// Only the review's latest round says where the repository stands. A round
+/// another refresh has since followed with the next is left as it was: what
+/// this refresh saw is not what that round was made from.
 pub async fn update_fingerprint(
     db: &Database,
     snapshot: &SnapshotId,
     fingerprint: &str,
 ) -> Result<()> {
     let mut tx = db.begin_write().await.map_err(save_error)?;
-    sqlx::query("UPDATE git_review_snapshots SET fingerprint = ? WHERE id = ?")
-        .bind(fingerprint)
-        .bind(snapshot.as_str())
-        .execute(&mut *tx)
-        .await
-        .map_err(save_error)?;
+    sqlx::query(
+        "UPDATE git_review_snapshots SET fingerprint = ?
+         WHERE id = ?
+           AND NOT EXISTS (SELECT 1 FROM git_review_snapshots later
+                           WHERE later.review_id = git_review_snapshots.review_id
+                             AND later.sequence > git_review_snapshots.sequence)",
+    )
+    .bind(fingerprint)
+    .bind(snapshot.as_str())
+    .execute(&mut *tx)
+    .await
+    .map_err(save_error)?;
     tx.commit().await.map_err(save_error)
 }
 
@@ -430,37 +416,47 @@ pub async fn set_review_state(
     tx.commit().await.map_err(save_error)
 }
 
-/// Marks a file viewed at `blob`, or, with `None`, clears the mark.
+/// Marks a file viewed at the version the review's latest round shows, or,
+/// with `viewed: false`, clears the mark. The round is read in the same unit
+/// of work that writes the mark, so the mark is about the version of the round
+/// it was read from, and a review deleted meanwhile is not found rather than
+/// a refused write.
 pub async fn set_viewed(
     db: &Database,
     review: &ReviewId,
     path: &RepoPath,
-    blob: Option<&BlobId>,
+    viewed: bool,
     now: i64,
 ) -> Result<()> {
     let mut tx = db.begin_write().await.map_err(save_error)?;
-    match blob {
-        Some(blob) => {
-            sqlx::query(
-                "INSERT INTO git_review_marks (review_id, path, viewed_blob, viewed_at)
-                 VALUES (?, ?, ?, ?)
-                 ON CONFLICT(review_id, path) DO UPDATE SET
-                    viewed_blob = excluded.viewed_blob, viewed_at = excluded.viewed_at",
-            )
+    let latest = latest_snapshot_in(&mut tx, review)
+        .await?
+        .ok_or_else(review_not_found)?;
+    let file = file_in(&mut tx, &latest.id, path)
+        .await?
+        .ok_or_else(|| file_not_in_round(path))?;
+    if viewed {
+        let blob = file.viewed_blob().ok_or_else(|| {
+            AppError::InvalidState(format!("{path} has no version to mark as viewed."))
+        })?;
+        sqlx::query(
+            "INSERT INTO git_review_marks (review_id, path, viewed_blob, viewed_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(review_id, path) DO UPDATE SET
+                viewed_blob = excluded.viewed_blob, viewed_at = excluded.viewed_at",
+        )
+        .bind(review.as_str())
+        .bind(path.as_str())
+        .bind(blob.as_str())
+        .bind(now)
+        .execute(&mut *tx)
+        .await
+    } else {
+        sqlx::query("DELETE FROM git_review_marks WHERE review_id = ? AND path = ?")
             .bind(review.as_str())
             .bind(path.as_str())
-            .bind(blob.as_str())
-            .bind(now)
             .execute(&mut *tx)
             .await
-        }
-        None => {
-            sqlx::query("DELETE FROM git_review_marks WHERE review_id = ? AND path = ?")
-                .bind(review.as_str())
-                .bind(path.as_str())
-                .execute(&mut *tx)
-                .await
-        }
     }
     .map_err(save_error)?;
     tx.commit().await.map_err(save_error)
@@ -718,19 +714,30 @@ pub async fn snapshot_file(
         .begin_read()
         .await
         .map_err(db_error("read the review's file"))?;
-    let row = sqlx::query(concat!(
+    let file = file_in(&mut read, snapshot, path).await?;
+    read.commit()
+        .await
+        .map_err(db_error("read the review's file"))?;
+    Ok(file)
+}
+
+async fn file_in(
+    conn: &mut SqliteConnection,
+    snapshot: &SnapshotId,
+    path: &RepoPath,
+) -> Result<Option<FileChange>> {
+    sqlx::query(concat!(
         file_select!(),
         " WHERE snapshot_id = ? AND path = ?"
     ))
     .bind(snapshot.as_str())
     .bind(path.as_str())
-    .fetch_optional(&mut *read)
+    .fetch_optional(&mut *conn)
     .await
-    .map_err(db_error("read the review's file"))?;
-    read.commit()
-        .await
-        .map_err(db_error("read the review's file"))?;
-    row.as_ref().map(file_from_row).transpose()
+    .map_err(db_error("read the review's file"))?
+    .as_ref()
+    .map(file_from_row)
+    .transpose()
 }
 
 async fn snapshot_in(
@@ -805,7 +812,7 @@ fn review_from_row(row: &SqliteRow) -> Result<ReviewRecord> {
         root: optional_text(row, "r_root")?,
         title: text(row, "r_title")?,
         comparison: comparison_from_json(&text(row, "r_comparison")?)?,
-        state: ReviewState::parse(&text(row, "r_state")?)?,
+        state: ReviewState::parse(&text(row, "r_state")?).map_err(bad_review)?,
         created_at: integer(row, "r_created_at")?,
         updated_at: integer(row, "r_updated_at")?,
     })

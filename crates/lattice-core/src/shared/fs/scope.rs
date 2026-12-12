@@ -11,6 +11,7 @@
 
 use crate::shared::error::{AppError, Result};
 use crate::shared::path_safety::reject_parent_components;
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone)]
@@ -32,16 +33,22 @@ pub struct ScopedPath {
 
 impl Scope {
     /// Opens a scope at an existing directory, given as an absolute path.
+    /// Whitespace around the path is ignored, as in a path typed or pasted by
+    /// a person; a caller holding a real path uses [`Self::open_path`].
     pub fn open(root: &str) -> Result<Self> {
-        let trimmed = root.trim();
-        let raw = Path::new(trimmed);
-        if trimmed.is_empty() || !raw.is_absolute() {
+        Self::open_path(Path::new(root.trim()))
+    }
+
+    /// Like [`Self::open`], but the path is taken as it is: a folder whose name
+    /// is not UTF-8, or ends in a space, opens as itself.
+    pub fn open_path(root: &Path) -> Result<Self> {
+        if root.as_os_str().is_empty() || !root.is_absolute() {
             return Err(AppError::InvalidInput(
                 "Choose a folder by its full path.".to_string(),
             ));
         }
-        let canonical = std::fs::canonicalize(raw)
-            .map_err(|_| AppError::NotFound(format!("Folder not found: {trimmed}")))?;
+        let canonical = std::fs::canonicalize(root)
+            .map_err(|_| AppError::NotFound(format!("Folder not found: {}", root.display())))?;
         if !canonical.is_dir() {
             return Err(AppError::InvalidInput(format!(
                 "Not a folder: {}",
@@ -103,8 +110,16 @@ impl Scope {
         let lexical = parts
             .iter()
             .fold(self.root.clone(), |path, part| path.join(part));
-        let canonical = std::fs::canonicalize(&lexical)
-            .map_err(|_| AppError::NotFound(format!("No such file or folder: {relative}")))?;
+        let canonical = std::fs::canonicalize(&lexical).map_err(|error| match error.kind() {
+            // A folder on the way that cannot be searched is not a missing
+            // file. It is not a refusal either: `PermissionDenied` here means
+            // the path points outside the folder, and callers read it so.
+            ErrorKind::PermissionDenied => AppError::Io {
+                message: format!("{relative} can't be read: {error}"),
+                kind: format!("{:?}", error.kind()),
+            },
+            _ => AppError::NotFound(format!("No such file or folder: {relative}")),
+        })?;
         if !canonical.starts_with(&self.root) {
             return Err(AppError::PermissionDenied(format!(
                 "{relative} points outside the folder"
@@ -117,15 +132,20 @@ impl Scope {
         })
     }
 
-    /// The scope-relative form of a path a walker produced under the root.
+    /// The scope-relative form of a path a walker produced under the root, or
+    /// `None` for one that is not under it. `strip_prefix` is only lexical, so
+    /// a `..` after the root (`<root>/src/../../etc`) would pass for a path
+    /// inside it; a walker never produces one, and it is refused here.
     pub fn relative_of(&self, path: &Path) -> Option<String> {
         let rest = path.strip_prefix(&self.root).ok()?;
-        Some(
-            rest.components()
-                .map(|component| component.as_os_str().to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/"),
-        )
+        let parts: Option<Vec<_>> = rest
+            .components()
+            .map(|component| match component {
+                Component::Normal(part) => Some(part.to_string_lossy()),
+                _ => None,
+            })
+            .collect();
+        Some(parts?.join("/"))
     }
 }
 
@@ -338,6 +358,66 @@ mod tests {
         );
         assert_eq!(scope.relative_of(scope.root()), Some(String::new()));
         assert_eq!(scope.relative_of(dir.path().parent().unwrap()), None);
+    }
+
+    #[test]
+    fn a_path_that_climbs_back_out_is_not_named_relative_to_the_root() {
+        let (_dir, scope) = fixture();
+
+        let climbing = scope.root().join("src").join("..").join("..").join("etc");
+
+        assert_eq!(scope.relative_of(&climbing), None);
+    }
+
+    /// A folder that cannot be searched is not reported as a missing file, and
+    /// is not the refusal that means "points outside the folder".
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_searched_is_not_reported_missing() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (dir, scope) = fixture();
+        let locked = dir.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("inside.txt"), b"x").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // The permission check is not enforced for the superuser.
+        let enforced = std::fs::read_dir(&locked).is_err();
+
+        let result = scope.resolve("locked/inside.txt");
+
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if enforced {
+            let error = result.unwrap_err();
+            assert!(
+                matches!(&error, AppError::Io { message, kind }
+                    if kind == "PermissionDenied" && message.starts_with("locked/inside.txt can't be read")),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_scope_opens_at_a_path_as_it_is_written() {
+        let (dir, scope) = fixture();
+        let padded = dir.path().join("padded ");
+        std::fs::create_dir(&padded).unwrap();
+
+        assert_eq!(Scope::open_path(scope.root()).unwrap().root(), scope.root());
+        // `open` ignores the whitespace around a typed path; `open_path` keeps it as the name.
+        assert_eq!(
+            Scope::open(&format!("  {}  ", scope.root().display()))
+                .unwrap()
+                .root(),
+            scope.root()
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            Scope::open_path(&padded).unwrap().root(),
+            padded.canonicalize().unwrap()
+        );
+        assert!(Scope::open_path(Path::new("relative/path")).is_err());
+        assert!(Scope::open_path(Path::new("")).is_err());
     }
 
     #[test]

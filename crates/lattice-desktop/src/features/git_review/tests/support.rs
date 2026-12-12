@@ -56,6 +56,7 @@ pub struct FakeRepo {
     root: PathBuf,
     state: Mutex<State>,
     reads: AtomicUsize,
+    attribute_batches: AtomicUsize,
 }
 
 fn digest(value: &impl Hash) -> String {
@@ -82,6 +83,7 @@ impl FakeRepo {
                 ..State::default()
             }),
             reads: AtomicUsize::new(0),
+            attribute_batches: AtomicUsize::new(0),
         })
     }
 
@@ -148,6 +150,11 @@ impl FakeRepo {
     /// How many versions of files have been read.
     pub fn reads(&self) -> usize {
         self.reads.load(Ordering::SeqCst)
+    }
+
+    /// How many times several paths' attributes have been asked for at once.
+    pub fn attribute_batches(&self) -> usize {
+        self.attribute_batches.load(Ordering::SeqCst)
     }
 
     fn files_of(state: &State, source: &TreeSource) -> Result<Files> {
@@ -478,6 +485,11 @@ impl GitRepositoryPort for FakeRepo {
                 diff: true,
                 lfs: false,
             }))
+    }
+
+    fn attributes_for(&self, paths: &[RepoPath]) -> Vec<Result<PathAttributes>> {
+        self.attribute_batches.fetch_add(1, Ordering::SeqCst);
+        paths.iter().map(|path| self.attributes(path)).collect()
     }
 
     fn blame(&self, _at: &CommitId, _path: &RepoPath, _lines: LineSpan) -> Result<Vec<BlameSpan>> {

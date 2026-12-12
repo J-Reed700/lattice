@@ -15,8 +15,8 @@ use super::errors::{folder_missing, needs_code_host};
 use super::fingerprint::{is_kept, SnapshotFingerprint, Sources};
 use lattice_core::application::ports::git_repository::{
     BlobSource, ChangeOptions, ChangeSet, CommitRange, FileChangeRecord, FileText,
-    FingerprintOptions, GitOpenerPort, GitRepositoryPort, PathAttributes, ReadLimits, TreeSource,
-    WorktreeFingerprint,
+    FingerprintOptions, GitOpenerPort, GitRepositoryPort, PathAttributes, ReadLimits,
+    RepoFingerprint, TreeSource, WorktreeFingerprint,
 };
 use lattice_core::application::ports::text_diff::TextDiffPort;
 use lattice_core::domain::git_review::comparison::{self, ResolvedHead};
@@ -24,7 +24,7 @@ use lattice_core::domain::git_review::filter::GlobMatcher;
 use lattice_core::domain::git_review::generated::classify;
 use lattice_core::domain::git_review::{
     BlobId, CommitId, ComparisonSpec, DiffOptions, FileChange, FileMode, HeadKind, HeadState,
-    LineMap, LineStats, ObjectFormat, RangeHead, RefName, RepoPath, RevSpec, Side,
+    LineMap, LineStats, ObjectFormat, RangeHead, RefName, RepoPath, RevSpec, Side, TextDiff,
 };
 use lattice_core::shared::fs::language::language_for;
 use lattice_core::shared::{AppError, Result};
@@ -449,9 +449,14 @@ impl ReviewSession {
         } = self
             .repository
             .changes(&resolved.base, &resolved.head, &ChangeOptions::default())?;
+        // One lookup for the whole round: asking a path at a time would load
+        // the staged files and every `.gitattributes` again for each file.
+        let paths: Vec<RepoPath> = files.iter().map(|record| record.path.clone()).collect();
+        let attributes = self.attributes_for(&paths);
         let mut files: Vec<FileChange> = files
             .into_iter()
-            .map(|record| self.file_change(record, generated))
+            .zip(attributes)
+            .map(|(record, attributes)| file_change(record, attributes, generated))
             .collect();
         let sources = resolved.sources();
         let started = Instant::now();
@@ -480,33 +485,30 @@ impl ReviewSession {
         })
     }
 
-    fn file_change(&self, record: FileChangeRecord, generated: &dyn GlobMatcher) -> FileChange {
-        let attributes = self.attributes(&record.path);
-        FileChange {
-            generated: classify(&record.path, attributes.generated, generated),
-            binary: !attributes.diff,
-            language: language_for(record.path.as_str()),
-            stats: None,
-            whitespace_only: None,
-            path: record.path,
-            old_path: record.old_path,
-            status: record.status,
-            old: record.old,
-            new: record.new,
-        }
+    /// What `.gitattributes` says about each of `paths`, in order. A path
+    /// whose attributes can't be read is treated as an ordinary text file
+    /// rather than failing the round it is in.
+    fn attributes_for(&self, paths: &[RepoPath]) -> Vec<PathAttributes> {
+        let mut found = self.repository.attributes_for(paths).into_iter();
+        paths
+            .iter()
+            .map(|path| match found.next() {
+                Some(Ok(attributes)) => attributes,
+                Some(Err(error)) => {
+                    tracing::debug!(%path, %error, "Could not read a path's attributes");
+                    ordinary_attributes()
+                }
+                None => ordinary_attributes(),
+            })
+            .collect()
     }
 
-    /// What `.gitattributes` says about a path. A path whose attributes can't
-    /// be read is treated as an ordinary text file rather than failing the
-    /// round it is in.
+    /// What `.gitattributes` says about a path, as [`Self::attributes_for`]
+    /// says it.
     fn attributes(&self, path: &RepoPath) -> PathAttributes {
         self.repository.attributes(path).unwrap_or_else(|error| {
             tracing::debug!(%path, %error, "Could not read a path's attributes");
-            PathAttributes {
-                generated: None,
-                diff: true,
-                lfs: false,
-            }
+            ordinary_attributes()
         })
     }
 
@@ -515,20 +517,29 @@ impl ReviewSession {
     pub fn measure(&self, sources: &Sources, file: &FileChange) -> Result<Option<Measured>> {
         let base = self.load(&sources.base, file, Side::Base, &ReadLimits::DEFAULT)?;
         let head = self.load(&sources.head, file, Side::Head, &ReadLimits::DEFAULT)?;
-        Ok(self.measured(file, &base, &head))
+        Ok(self.measured(file, &base, &head, None))
     }
 
     /// What the two versions of `file` say about it: its line counts as the
     /// columns show them (the default options), and whether every change in
-    /// it is whitespace (found on the exact diff, so a change the default
-    /// options ignore, such as trailing spaces or line endings, still counts).
-    /// Or that it is binary. `None` when a version was not read (too large)
-    /// or the file is a submodule, which is not entered.
+    /// it is whitespace (a change the default options ignore, such as
+    /// trailing spaces or line endings, still counts). Or that it is binary.
+    /// `None` when a version was not read (too large) or the file is a
+    /// submodule, which is not entered.
+    ///
+    /// `shown` is the diff of the two texts under the default options, when
+    /// the caller has it already; without it one is made, and it is the only
+    /// diff this needs. Whether the changes are all whitespace is one answer
+    /// on any diff that has changes (`TextDiff::whitespace_only` does not
+    /// depend on the options), and when the default options see no change the
+    /// texts differ in nothing but what those options ignore exactly when
+    /// they are not the same text.
     pub fn measured(
         &self,
         file: &FileChange,
         base: &Option<FileText>,
         head: &Option<FileText>,
+        shown: Option<&TextDiff>,
     ) -> Option<Measured> {
         if is_submodule(file) {
             return None;
@@ -545,17 +556,28 @@ impl ReviewSession {
         }
         // A version that is there but unread (too large) leaves nothing to count.
         let (old, new) = texts(base, head)?;
-        let shown = self.diff.diff(old, new, &DiffOptions::default());
-        let exact = self.diff.diff(old, new, &DiffOptions::EXACT);
+        let made;
+        let shown = match shown {
+            Some(shown) => shown,
+            None => {
+                made = self.diff.diff(old, new, &DiffOptions::default());
+                &made
+            }
+        };
         let mode_only =
             matches!((&file.old, &file.new), (Some(old), Some(new)) if old.id == new.id);
+        let whitespace_only = if shown.changes.is_empty() {
+            old != new
+        } else {
+            shown.whitespace_only
+        };
         Some(Measured {
             stats: Some(LineStats {
                 added: shown.added,
                 removed: shown.removed,
             }),
             // A change of mode alone changes no line, and is not whitespace.
-            whitespace_only: Some(!mode_only && exact.whitespace_only),
+            whitespace_only: Some(!mode_only && whitespace_only),
             binary: false,
         })
     }
@@ -569,12 +591,14 @@ impl ReviewSession {
         options: &DiffOptions,
         limits: &ReadLimits,
     ) -> Result<Arc<FileDiff>> {
+        let lfs = self.attributes(&file.path).lfs;
         let key = sources.are_kept().then(|| DiffKey {
             old: file.old.as_ref().map(|blob| blob.id.clone()),
             new: file.new.as_ref().map(|blob| blob.id.clone()),
             options: *options,
             extended: limits.max_bytes > ReadLimits::DEFAULT.max_bytes,
             binary: file.binary,
+            lfs,
         });
         if let Some(hit) = key.as_ref().and_then(|key| self.cache.get(key)) {
             return Ok(hit);
@@ -594,7 +618,7 @@ impl ReviewSession {
         let diff = Arc::new(FileDiff {
             base,
             head,
-            lfs: self.attributes(&file.path).lfs,
+            lfs,
             diff,
         });
         if let Some(key) = key {
@@ -676,9 +700,15 @@ impl ReviewSession {
     /// What the round `resolved` is, with the digests that tell later whether
     /// the repository has moved on from it.
     pub fn fingerprint(&self, resolved: &Resolved) -> Result<SnapshotFingerprint> {
-        let parts = self
-            .repository
-            .fingerprint(&resolved.fingerprint_options())?;
+        let options = resolved.fingerprint_options();
+        // A round of two commits depends on nothing the repository's
+        // fingerprint reads (the staged and on-disk files, and the refs a
+        // review does not use), so it is not asked.
+        let parts = if options.index || options.worktree.is_some() {
+            self.repository.fingerprint(&options)?
+        } else {
+            RepoFingerprint::default()
+        };
         Ok(SnapshotFingerprint {
             base: resolved.base.clone(),
             head: resolved.head.clone(),
@@ -699,6 +729,35 @@ impl ReviewSession {
             .repository
             .commits(&range, None, NEW_COMMIT_COUNT_LIMIT)?;
         Ok(u32::try_from(commits.len()).unwrap_or(u32::MAX))
+    }
+}
+
+/// A changed path as a round lists it, with what its attributes say.
+fn file_change(
+    record: FileChangeRecord,
+    attributes: PathAttributes,
+    generated: &dyn GlobMatcher,
+) -> FileChange {
+    FileChange {
+        generated: classify(&record.path, attributes.generated, generated),
+        binary: !attributes.diff,
+        language: language_for(record.path.as_str()),
+        stats: None,
+        whitespace_only: None,
+        path: record.path,
+        old_path: record.old_path,
+        status: record.status,
+        old: record.old,
+        new: record.new,
+    }
+}
+
+/// A path with no attribute of note: text, not generated, not tracked by LFS.
+const fn ordinary_attributes() -> PathAttributes {
+    PathAttributes {
+        generated: None,
+        diff: true,
+        lfs: false,
     }
 }
 
