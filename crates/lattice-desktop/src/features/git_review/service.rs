@@ -1,0 +1,424 @@
+//! The Review service: what the commands ask of the feature (design §5.3).
+//!
+//! It orchestrates. A rule (which comparisons are valid, how an anchor moves,
+//! what a filter hides) is the domain's; git is the repository port's;
+//! persistence is `repository`'s. This holds the one thing every use case
+//! shares, the opened repositories, and the use cases that need nothing
+//! more: opening a repository, listing refs and commits, reading, renaming,
+//! finishing and deleting reviews. Rounds are in `snapshots`, file lists and
+//! presets in `filters`, diffs and marks in `diffs`.
+//!
+//! Git work is synchronous and runs on the blocking pool, as Explorer's
+//! filesystem work does; the service never holds a database unit of work
+//! across it.
+
+use super::diff_cache::DiffCache;
+use super::errors::review_not_found;
+use super::repository::{self, RepositorySettings, ReviewRecord, ReviewSummary, SnapshotRecord};
+use super::session::ReviewSession;
+use lattice_core::application::contracts::git_review::{
+    CommitSummaryDto, GitRepositoryDto, GitReviewDto, GitReviewSummaryDto, HeadStateDto,
+    RefSummaryDto, ReviewStateDto, SnapshotDto, StalenessDto,
+};
+use lattice_core::application::ports::git_repository::{
+    CommitRange, GitOpenerPort, RefFilter, RefKind,
+};
+use lattice_core::application::ports::text_diff::TextDiffPort;
+use lattice_core::domain::git_review::{
+    CommitId, DomainResult, RepoPath, RevSpec, ReviewId, ReviewState,
+};
+use lattice_core::shared::persistence::Database;
+use lattice_core::shared::{AppError, Result};
+use lru::LruCache;
+use parking_lot::Mutex;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Opened repositories kept at once. A repository's handle holds file
+/// handles and caches; a person reviews a few repositories at a time.
+const MAX_SESSIONS: usize = 8;
+
+/// The longest review title, in characters.
+const MAX_TITLE_CHARS: usize = 200;
+
+/// Refs a picker lists by default, and the most it can ask for.
+const DEFAULT_REF_LIMIT: u32 = 200;
+const MAX_REF_LIMIT: u32 = 1_000;
+
+/// Commits a picker lists by default, and the most it can ask for.
+const DEFAULT_COMMIT_LIMIT: u32 = 100;
+const MAX_COMMIT_LIMIT: u32 = 500;
+
+/// Wall-clock time a new round spends computing line stats before it lists
+/// the rest without them (design §6.8).
+pub const STATS_BUDGET: Duration = Duration::from_secs(3);
+
+/// Unix milliseconds. A function, so tests can fix it.
+pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
+
+/// What deleting a review needs from the conversations bound to it. A
+/// conversation is built on the chat, which Review does not name, so Review
+/// names this port instead and the composition root binds it to the app's
+/// conversation delete.
+#[async_trait::async_trait]
+pub trait ReviewThreads: Send + Sync {
+    /// Deletes a conversation with its in-flight turn, messages and
+    /// attachments.
+    async fn delete_thread(&self, conversation_id: &str) -> Result<()>;
+}
+
+pub struct GitReviewService {
+    pub(super) database: Database,
+    opener: Arc<dyn GitOpenerPort>,
+    diff: Arc<dyn TextDiffPort>,
+    cache: Arc<DiffCache>,
+    sessions: Mutex<LruCache<String, Arc<ReviewSession>>>,
+    clock: Clock,
+    pub(super) stats_budget: Duration,
+}
+
+impl GitReviewService {
+    pub fn new(
+        database: Database,
+        opener: Arc<dyn GitOpenerPort>,
+        diff: Arc<dyn TextDiffPort>,
+    ) -> Self {
+        Self {
+            database,
+            opener,
+            diff,
+            cache: Arc::new(DiffCache::new(DiffCache::DEFAULT_CAPACITY)),
+            sessions: Mutex::new(LruCache::new(
+                NonZeroUsize::new(MAX_SESSIONS).unwrap_or(NonZeroUsize::MIN),
+            )),
+            clock: Arc::new(|| chrono::Utc::now().timestamp_millis()),
+            stats_budget: STATS_BUDGET,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_stats_budget(mut self, budget: Duration) -> Self {
+        self.stats_budget = budget;
+        self
+    }
+
+    pub(super) fn now(&self) -> i64 {
+        (self.clock)()
+    }
+
+    /// Opens the repository containing `path`, afresh: a handle kept from an
+    /// earlier look is replaced, so what the user opens is what is on disk.
+    async fn open_session(&self, path: &str) -> Result<Arc<ReviewSession>> {
+        let folder = PathBuf::from(path.trim());
+        if !folder.is_absolute() {
+            return Err(AppError::InvalidInput(
+                "Choose a folder by its full path.".to_owned(),
+            ));
+        }
+        let (opener, diff, cache) = (
+            Arc::clone(&self.opener),
+            Arc::clone(&self.diff),
+            Arc::clone(&self.cache),
+        );
+        let session = blocking(move || ReviewSession::open(opener.as_ref(), &folder, diff, cache))
+            .await
+            .map(Arc::new)?;
+        self.sessions
+            .lock()
+            .put(root_key(session.root()), Arc::clone(&session));
+        Ok(session)
+    }
+
+    /// The repository at `root`, opened once and kept.
+    pub(super) async fn session(&self, root: &str) -> Result<Arc<ReviewSession>> {
+        if let Some(session) = self.sessions.lock().get(root) {
+            return Ok(Arc::clone(session));
+        }
+        self.open_session(root).await
+    }
+
+    /// The repository a review was made in.
+    pub(super) async fn session_for(&self, review: &ReviewRecord) -> Result<Arc<ReviewSession>> {
+        let Some(root) = review.root.as_deref() else {
+            return Err(AppError::InvalidState(
+                "This review has no folder on disk to read.".to_owned(),
+            ));
+        };
+        self.session(root).await
+    }
+
+    /// The root a repository's reviews and presets are kept under: that of the
+    /// repository containing `path`, as the opener names it. A folder inside
+    /// the repository, or one reached by another spelling of the same place
+    /// (`/tmp` for `/private/tmp`), then finds what was saved under the root.
+    /// A folder that can't be opened (gone, or no longer a repository) stays as
+    /// given, so what was saved under it can still be listed.
+    pub(super) async fn root_of(&self, path: &str) -> String {
+        match self.session(path).await {
+            Ok(session) => root_key(session.root()),
+            Err(error) => {
+                tracing::debug!(%error, "A folder can't be opened, so it is used as it was given");
+                path.trim().to_owned()
+            }
+        }
+    }
+
+    /// [`Self::root_of`] for a root that may be left out.
+    pub(super) async fn optional_root_of(&self, path: Option<&str>) -> Option<String> {
+        match path {
+            Some(path) => Some(self.root_of(path).await),
+            None => None,
+        }
+    }
+
+    /// What the repository's settings say, or nothing set.
+    pub(super) async fn settings(&self, root: &str) -> Result<RepositorySettings> {
+        Ok(repository::read_settings(&self.database, root)
+            .await?
+            .unwrap_or_else(|| RepositorySettings::unset(root)))
+    }
+
+    pub async fn open_repository(&self, path: &str) -> Result<GitRepositoryDto> {
+        let session = self.open_session(path).await?;
+        let root = root_key(session.root());
+        let settings = self.settings(&root).await?;
+        let described = {
+            let session = Arc::clone(&session);
+            blocking(move || session.describe()).await?
+        };
+        let detected = described
+            .default_branch
+            .as_ref()
+            .map(|name| name.short().to_owned());
+        Ok(GitRepositoryDto {
+            name: session
+                .root()
+                .file_name()
+                .map_or_else(|| root.clone(), |name| name.to_string_lossy().into_owned()),
+            root,
+            head: HeadStateDto::from(&described.head),
+            default_branch: settings
+                .default_base
+                .as_ref()
+                .map(|base| base.as_str().to_owned())
+                .or_else(|| detected.clone()),
+            detected_default_branch: detected,
+            object_format: described.object_format.into(),
+        })
+    }
+
+    /// Branches, remote branches and tags matching `query`, each counted
+    /// against the default branch.
+    pub async fn list_refs(
+        &self,
+        root: &str,
+        query: Option<String>,
+        limit: Option<u32>,
+    ) -> Result<Vec<RefSummaryDto>> {
+        let session = self.session(root).await?;
+        let settings = self.settings(&root_key(session.root())).await?;
+        let limit = limit.unwrap_or(DEFAULT_REF_LIMIT).clamp(1, MAX_REF_LIMIT);
+        blocking(move || {
+            let filter = RefFilter {
+                kinds: vec![RefKind::Local, RefKind::Remote, RefKind::Tag],
+                query: query
+                    .map(|query| query.trim().to_owned())
+                    .filter(|query| !query.is_empty()),
+                compare_with: session.default_commit(settings.default_base.as_ref()),
+            };
+            let refs = session.repository().refs(&filter, limit as usize)?;
+            Ok(refs.iter().map(RefSummaryDto::from).collect())
+        })
+        .await
+    }
+
+    /// Commits reachable from `head` and not from `exclude`, newest first;
+    /// only those touching `path` when given.
+    pub async fn list_commits(
+        &self,
+        root: &str,
+        head: RevSpec,
+        exclude: Option<RevSpec>,
+        path: Option<RepoPath>,
+        limit: Option<u32>,
+    ) -> Result<Vec<CommitSummaryDto>> {
+        let session = self.session(root).await?;
+        let limit = limit
+            .unwrap_or(DEFAULT_COMMIT_LIMIT)
+            .clamp(1, MAX_COMMIT_LIMIT);
+        blocking(move || {
+            let repository = session.repository();
+            let range = CommitRange {
+                head: repository.resolve(&head)?,
+                exclude: exclude
+                    .map(|exclude| repository.resolve(&exclude))
+                    .transpose()?
+                    .into_iter()
+                    .collect(),
+            };
+            let commits = repository.commits(&range, path.as_ref(), limit as usize)?;
+            Ok(commits.iter().map(CommitSummaryDto::from).collect())
+        })
+        .await
+    }
+
+    /// Reviews, most recently touched first; those of one repository when
+    /// `root` is given.
+    pub async fn list(&self, root: Option<&str>) -> Result<Vec<GitReviewSummaryDto>> {
+        let root = self.optional_root_of(root).await;
+        Ok(repository::list_reviews(&self.database, root.as_deref())
+            .await?
+            .iter()
+            .map(summary_dto)
+            .collect())
+    }
+
+    /// The review with its latest round, and whether the repository has moved
+    /// on from it.
+    pub async fn get(&self, id: &ReviewId) -> Result<GitReviewDto> {
+        let summary = repository::review_summary(&self.database, id)
+            .await?
+            .ok_or_else(review_not_found)?;
+        let staleness = self.staleness(&summary.review, &summary.snapshot).await?;
+        Ok(review_dto(&summary, staleness))
+    }
+
+    /// The review as it is stored, with `staleness` as the caller knows it.
+    pub(super) async fn review_dto(
+        &self,
+        id: &ReviewId,
+        staleness: StalenessDto,
+    ) -> Result<GitReviewDto> {
+        let summary = repository::review_summary(&self.database, id)
+            .await?
+            .ok_or_else(review_not_found)?;
+        Ok(review_dto(&summary, staleness))
+    }
+
+    pub async fn rename(&self, id: &ReviewId, title: &str) -> Result<()> {
+        let title = validated_title(title)?;
+        repository::rename_review(&self.database, id, &title, self.now()).await
+    }
+
+    pub async fn set_state(&self, id: &ReviewId, state: ReviewState) -> Result<()> {
+        repository::set_review_state(&self.database, id, state, self.now()).await
+    }
+
+    /// Deletes a review with its rounds, discussions and marks. Its
+    /// conversations are deleted too when asked; otherwise they stay as
+    /// ordinary threads of the folder.
+    ///
+    /// Not one unit of work, and it can't be: deleting a conversation cancels
+    /// its turn, deletes its attachments and releases its pictures' files, and
+    /// opens write units of its own, which the review's would block. So the
+    /// conversations go first, one by one, and the review last: a failure
+    /// partway leaves the review with the conversations that remain, and
+    /// deleting again finishes the job.
+    pub async fn delete(
+        &self,
+        threads: &dyn ReviewThreads,
+        id: &ReviewId,
+        with_conversations: bool,
+    ) -> Result<()> {
+        if with_conversations {
+            for conversation in repository::review_conversations(&self.database, id).await? {
+                threads.delete_thread(&conversation).await?;
+            }
+        }
+        repository::delete_review(&self.database, id).await
+    }
+}
+
+/// The key a repository's session is kept under: its canonical root.
+pub(super) fn root_key(root: &Path) -> String {
+    root.to_string_lossy().into_owned()
+}
+
+/// Runs git work on the blocking pool.
+pub(super) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| AppError::InternalError(format!("A Review task failed: {error}")))?
+}
+
+/// A fresh id for a record, in the shape the domain's ids take.
+pub(super) fn fresh_id<T>(parse: fn(&str) -> DomainResult<T>) -> Result<T> {
+    Ok(parse(&uuid::Uuid::new_v4().to_string())?)
+}
+
+/// A title the user typed: trimmed, not empty, not longer than a title can
+/// be.
+pub(super) fn validated_title(title: &str) -> Result<String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(AppError::InvalidInput("A review needs a title.".to_owned()));
+    }
+    if title.chars().count() > MAX_TITLE_CHARS {
+        return Err(AppError::InvalidInput(format!(
+            "A review's title is limited to {MAX_TITLE_CHARS} characters."
+        )));
+    }
+    Ok(title.to_owned())
+}
+
+pub(super) fn state_dto(state: ReviewState) -> ReviewStateDto {
+    match state {
+        ReviewState::Open => ReviewStateDto::Open,
+        ReviewState::Done => ReviewStateDto::Done,
+    }
+}
+
+pub(super) fn snapshot_dto(snapshot: &SnapshotRecord) -> SnapshotDto {
+    SnapshotDto {
+        id: snapshot.id.as_str().to_owned(),
+        sequence: snapshot.sequence,
+        base_commit: snapshot.base_commit.as_ref().map(commit_text),
+        merge_base: snapshot.merge_base.as_ref().map(commit_text),
+        head_kind: snapshot.head_kind.into(),
+        head_commit: snapshot.head_commit.as_ref().map(commit_text),
+        created_at: snapshot.created_at,
+        truncated: snapshot.truncated,
+    }
+}
+
+fn commit_text(commit: &CommitId) -> String {
+    commit.as_str().to_owned()
+}
+
+pub(super) fn summary_dto(summary: &ReviewSummary) -> GitReviewSummaryDto {
+    let review = &summary.review;
+    GitReviewSummaryDto {
+        id: review.id.as_str().to_owned(),
+        root: review.root.clone(),
+        title: review.title.clone(),
+        comparison: (&review.comparison).into(),
+        state: state_dto(review.state),
+        latest_sequence: summary.snapshot.sequence,
+        files_changed: summary.files_changed,
+        added: summary.added,
+        removed: summary.removed,
+        stats_complete: summary.stats_pending == 0,
+        open_discussions: summary.open_discussions,
+        draft_comments: summary.draft_comments,
+        unsent_comments: summary.unsent_comments,
+        updated_at: review.updated_at,
+    }
+}
+
+fn review_dto(summary: &ReviewSummary, staleness: StalenessDto) -> GitReviewDto {
+    GitReviewDto::new(
+        summary_dto(summary),
+        snapshot_dto(&summary.snapshot),
+        staleness,
+    )
+}

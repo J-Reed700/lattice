@@ -69,6 +69,14 @@ pub trait GitRepositoryPort: Send + Sync + std::fmt::Debug {
     /// to, and is never followed.
     fn read(&self, source: &BlobSource, limits: &ReadLimits) -> Result<FileText>;
     fn attributes(&self, path: &RepoPath) -> Result<PathAttributes>;
+    /// [`attributes`](Self::attributes) for each of `paths`, in order: one
+    /// answer per path, a failure in its own slot. An adapter that can share
+    /// what one lookup loads (the staged files, the `.gitattributes` files)
+    /// between paths should, since asking a path at a time loads it again for
+    /// each; the default asks one at a time.
+    fn attributes_for(&self, paths: &[RepoPath]) -> Vec<Result<PathAttributes>> {
+        paths.iter().map(|path| self.attributes(path)).collect()
+    }
     /// Who last changed each of `lines` of `path` as of `at`. A span longer
     /// than 2,000 lines is clipped to its first 2,000: the spans returned say
     /// how far it got.

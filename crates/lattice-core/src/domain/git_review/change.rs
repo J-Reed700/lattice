@@ -202,6 +202,15 @@ impl FileChange {
         self.new.as_ref().or(self.old.as_ref()).map(|blob| &blob.id)
     }
 
+    /// The path this file was renamed from. A copy has none: its source is
+    /// still a file of its own, so whatever is attached to the source stays
+    /// with the source rather than following to the copy.
+    pub fn renamed_from(&self) -> Option<&RepoPath> {
+        self.old_path
+            .as_ref()
+            .filter(|_| self.status.kind() == ChangeKind::Renamed)
+    }
+
     /// The path on `side`: the old path of a rename or copy on the base side.
     pub fn path_on(&self, side: super::lines::Side) -> &RepoPath {
         match side {
@@ -273,5 +282,38 @@ impl HeadState {
             Self::Branch { commit, .. } | Self::Detached { commit } => Some(commit),
             Self::Unborn { .. } => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(status: ChangeStatus, old_path: Option<&str>) -> FileChange {
+        FileChange {
+            path: RepoPath::parse("src/new.rs").unwrap(),
+            old_path: old_path.map(|path| RepoPath::parse(path).unwrap()),
+            status,
+            old: None,
+            new: None,
+            stats: None,
+            whitespace_only: None,
+            binary: false,
+            generated: None,
+            language: None,
+        }
+    }
+
+    #[test]
+    fn a_rename_follows_its_old_path_and_a_copy_does_not() {
+        let renamed = file(ChangeStatus::Renamed { similarity: 90 }, Some("src/old.rs"));
+        let copied = file(ChangeStatus::Copied { similarity: 90 }, Some("src/old.rs"));
+
+        assert_eq!(
+            renamed.renamed_from().map(RepoPath::as_str),
+            Some("src/old.rs")
+        );
+        assert_eq!(copied.renamed_from(), None);
+        assert_eq!(file(ChangeStatus::Modified, None).renamed_from(), None);
     }
 }

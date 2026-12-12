@@ -530,6 +530,32 @@ fn main() {
                 ]),
             )
             .plugin(
+                "git-review",
+                tauri_build::InlinedPlugin::new().commands(&[
+                    "git_review_open_repository",
+                    "git_review_list_refs",
+                    "git_review_list_commits",
+                    "git_review_create",
+                    "git_review_list",
+                    "git_review_get",
+                    "git_review_set_comparison",
+                    "git_review_refresh",
+                    "git_review_rename",
+                    "git_review_set_state",
+                    "git_review_delete",
+                    "git_review_files",
+                    "git_review_file_diff",
+                    "git_review_file_at",
+                    "git_review_set_viewed",
+                    "git_review_presets",
+                    "git_review_save_preset",
+                    "git_review_delete_preset",
+                    "git_review_reorder_presets",
+                    "git_review_repository_settings",
+                    "git_review_set_repository_settings",
+                ]),
+            )
+            .plugin(
                 "learning",
                 tauri_build::InlinedPlugin::new().commands(&[
                     "get_learning_plan",
