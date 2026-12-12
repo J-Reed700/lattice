@@ -248,13 +248,14 @@ pub(super) fn read_prefix(file: impl Read, limit: u64) -> std::io::Result<(Vec<u
 /// handing each to `visit` until it returns false, and counts them all. Read
 /// in one pass with constant memory: a line longer than [`LINE_PIECE_BYTES`]
 /// arrives in pieces, each with the line's number. Invalid UTF-8 is
-/// replaced, as the viewer replaces it.
+/// replaced, as the viewer replaces it. `path` is a file's name exactly, as
+/// [`read_file`] gave it or a reference holds it.
 pub(super) fn scan_lines(
     scope: &Scope,
     path: &str,
     visit: &mut dyn FnMut(u32, &str) -> bool,
 ) -> Result<u32> {
-    let file = scope.resolve(path)?;
+    let file = scope.resolve_exact(path)?;
     let read_error = |error: std::io::Error| AppError::FileRead {
         path: file.relative.clone(),
         reason: error.to_string(),

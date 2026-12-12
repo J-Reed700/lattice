@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
-import { isEditable, useFileBuffer, useSaveFile, type FileVersion } from '@/features/file-edit';
+import { dirtyPaths, isEditable, useFileBuffer, useSaveFile, type FileVersion } from '@/features/file-edit';
 import type * as Wire from '@/lib/bindings';
 import { toast } from '@/stores/toastStore';
 
@@ -8,6 +8,7 @@ import { useAcceptDrafts } from '../api/discussions';
 import { useReadForEdit } from '../api/readForEdit';
 import { applySuggestion, SUGGESTION_MOVED } from '../model/applySuggestion';
 import { sameText } from '../model/editText';
+import { flushColumnEdits } from '../stores/editViewStore';
 
 /** How long the toast that offers to take the change back stays. */
 const UNDO_MS = 12_000;
@@ -28,6 +29,14 @@ export interface ApplySuggestion {
 }
 
 const failure = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+const UNSAVED_EDITS = 'This file has unsaved edits';
+
+/** Whether the file has unsaved work, counting typing an Edit-mode column has not handed to the buffer yet. */
+function unsavedIn(root: string, path: string): boolean {
+  flushColumnEdits();
+  return dirtyPaths(root).includes(path);
+}
 
 /**
  * Applies a suggestion comment to the file on disk (design §12.13): read the
@@ -71,6 +80,11 @@ export function useApplySuggestion({ root, reviewId, discussion, comment }: UseA
 
   const undo = useCallback(
     async (applied: string, fingerprint: string, before: string) => {
+      // Typed since the suggestion went in: taking it back would write over that.
+      if (unsavedIn(root, path)) {
+        toast.info(UNSAVED_EDITS, { message: 'Save or discard them, then undo the suggestion.' });
+        return;
+      }
       const saved = await write({ root, path, text: applied, fingerprint }, before);
       if (saved !== null) toast.success('Took the suggestion back');
     },
@@ -78,14 +92,14 @@ export function useApplySuggestion({ root, reviewId, discussion, comment }: UseA
   );
 
   const run = useCallback(async () => {
-    const { buffer: held, read: look, comment: given, discussion: on, accept: acceptDrafts } = latest.current;
+    const { read: look, comment: given, discussion: on, accept: acceptDrafts } = latest.current;
     const version = await look(root, path);
     if (!isEditable(version)) {
       toast.info("This file can't be edited", { message: version.reason });
       return;
     }
-    if (held.dirty) {
-      toast.info('This file has unsaved edits', { message: 'Save or discard them, then apply the suggestion.' });
+    if (unsavedIn(root, path)) {
+      toast.info(UNSAVED_EDITS, { message: 'Save or discard them, then apply the suggestion.' });
       return;
     }
     const { anchor, quoted } = on;

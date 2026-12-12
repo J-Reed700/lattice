@@ -107,6 +107,23 @@ describe('turning Edit on', () => {
     expect(editing()).toBe(true);
   });
 
+  it('is not turned on for another review opened while the round was read again, nor after the page closed', async () => {
+    let finish: () => void = () => undefined;
+    const refresh = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    const { result, rerender, props, unmount } = mount({ review: stale(), refresh });
+    act(() => result.current.toggle());
+    rerender({ ...props, review: { ...stale(), id: 'another' } });
+    await act(async () => finish());
+    await settle();
+    expect(editing()).toBe(false);
+
+    act(() => result.current.toggle());
+    unmount();
+    await act(async () => finish());
+    await settle();
+    expect(editing()).toBe(false);
+  });
+
   it('is refused in a review of commits, in words', async () => {
     const { result } = mount({ review: ofCommits() });
     expect(result.current.blocked).toBe('This review compares commits, which are history');

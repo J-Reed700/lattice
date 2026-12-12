@@ -52,7 +52,8 @@ function track(key: string, result: Promise<SaveResult>): void {
  * disk version `text` was made from, as a suggestion is made from the file as
  * it was read. The save is against that version, so a disk that moved since is a
  * conflict, not something to write over, and the write is its own, never joined
- * to another.
+ * to another. Its text did not come from an editor, so once it is saved it is
+ * what the editors show, as a merge the person saved is.
  */
 export function saveFile(environment: Environment, root: string, path: string, text: string, from?: string): Promise<SaveResult> {
   const key = bufferKey(root, path);
@@ -125,8 +126,9 @@ async function attempt(
       const outcome = unwrapApiResult(await api.explorerSaveFile(root, path, expected, sending));
       if (outcome.kind === 'saved') {
         const after = useBufferStore.getState();
-        // A merge the person saved is now the file, and what the editors show.
-        if (sending === text) after.saved(root, path, { text, fingerprint: outcome.fingerprint });
+        // Text that is not the editor's own (a merge the person saved, a write made from a disk version) is now the
+        // file, and what the editors show.
+        if (sending === text && from === undefined) after.saved(root, path, { text, fingerprint: outcome.fingerprint });
         else after.adopt(root, path, { text: sending, fingerprint: outcome.fingerprint });
         refreshReaders();
         return { kind: 'saved', fingerprint: outcome.fingerprint };

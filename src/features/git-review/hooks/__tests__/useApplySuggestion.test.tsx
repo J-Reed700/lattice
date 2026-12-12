@@ -9,6 +9,7 @@ import { anchorFixture, commentFixture, discussionFixture, draftFixture } from '
 import { bufferOf, fileEdit, fileOnDisk, resetFileEdit, typedInto } from '../../__tests__/fileEditMock';
 import { explorerFileFixture, failed, ok, ROOT } from '../../__tests__/fixtures';
 import { SUGGESTION_MOVED } from '../../model/applySuggestion';
+import { registerColumnFlush } from '../../stores/editViewStore';
 import { useApplySuggestion } from '../useApplySuggestion';
 
 vi.mock('@/features/file-edit', async () => (await import('../../__tests__/fileEditMock')).fileEditModule());
@@ -95,6 +96,29 @@ describe('applying a suggestion', () => {
     act(() => result.current.apply());
     await waitFor(() => expect(lastToast()).toMatchObject({ title: 'This file has unsaved edits' }));
     expect(fileEdit.saves).toEqual([]);
+  });
+
+  it('counts what an Edit-mode column has not handed to the buffer yet as unsaved', async () => {
+    const unregister = registerColumnFlush(() => typedInto(ROOT, PATH, 'typed a moment ago\n'));
+    try {
+      const { result } = mount();
+      act(() => result.current.apply());
+      await waitFor(() => expect(lastToast()).toMatchObject({ title: 'This file has unsaved edits' }));
+      expect(fileEdit.saves).toEqual([]);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('takes nothing back over what was typed since it went in, and says so', async () => {
+    const { result } = mount();
+    act(() => result.current.apply());
+    await waitFor(() => expect(lastToast()?.title).toBe('Applied the suggestion'));
+    const undo = lastToast()?.action?.onClick;
+    act(() => typedInto(ROOT, PATH, 'typed after\n'));
+    await act(async () => undo?.());
+    await waitFor(() => expect(lastToast()).toMatchObject({ title: 'This file has unsaved edits', message: 'Save or discard them, then undo the suggestion.' }));
+    expect(fileEdit.saves).toHaveLength(1);
   });
 
   it('says why a file that cannot be edited is not', async () => {

@@ -346,6 +346,17 @@ describe('useSaveFile', () => {
       expect(explorerSaveFile).toHaveBeenCalledWith(ROOT, PATH, 'f0', 'one\ntwo\n');
     });
 
+    it('is what the editors show once it is saved, as no editor typed it', async () => {
+      const explorerSaveFile = vi.fn().mockResolvedValue(ok({ kind: 'saved', fingerprint: 'f2' }));
+      const { wrapper } = setup({ explorerSaveFile });
+      startEditing('one\n', 'f1');
+      const { result } = renderHook(() => useSaveFile(), { wrapper });
+
+      await result.current.save(ROOT, PATH, 'one\ntwo\n', 'f1');
+
+      expect(buffer()).toMatchObject({ baseFingerprint: 'f2', baseText: 'one\ntwo\n', draft: null, epoch: 1 });
+    });
+
     it('is its own text against its own version when another save came first, so it can meet the disk\'s change instead of writing over it', async () => {
       const first = deferred<ReturnType<typeof ok>>();
       const explorerSaveFile = vi

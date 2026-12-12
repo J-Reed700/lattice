@@ -45,10 +45,23 @@ async function askThenClose(): Promise<void> {
  * is closed again and the handshake finds no hold. It covers the whole app, so
  * the questions are for every folder at once, whichever screen is showing.
  *
+ * A reload (an error screen's Reload, or the page in a browser) drops the
+ * buffers without closing anything, so the page also asks the webview to
+ * question it, which the webview does where it can (WebView2, a browser; not
+ * WKWebView, which goes ahead).
+ *
  * Mount it once at the app root, beside `FileEditDialogs`. Outside the desktop
- * app there is no native close to hold, and it does nothing.
+ * app there is no native close to hold.
  */
 export function WindowCloseGuard() {
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      flushEditors();
+      if (unsavedFolders().length > 0) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
   useEffect(() => {
     if (!isTauri()) return;
     let asking = false;

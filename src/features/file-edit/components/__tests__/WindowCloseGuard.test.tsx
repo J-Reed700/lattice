@@ -150,6 +150,16 @@ describe('the window closing', () => {
     expect(questions()).toEqual([]);
   });
 
+  it('asks the webview to question a reload while a file has unsaved work, in the desktop app or not', () => {
+    h.tauri = false;
+    render(<WindowCloseGuard />);
+    const reload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+
+    expect(reload()).toBe(true);
+    dirty(APP, 'src/a.rs');
+    expect(reload()).toBe(false);
+  });
+
   it('stops holding the close when it is taken away', () => {
     dirty(APP, 'src/a.rs');
     const { unmount } = render(<WindowCloseGuard />);

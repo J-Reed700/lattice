@@ -49,6 +49,8 @@ export function useEditMode({ review, refresh, recheck }: UseEditModeInput): Edi
   const [entering, setEntering] = useState(false);
   // Turning it on is under way, which a second press must not start again.
   const starting = useRef(false);
+  // Moves when another review opens or the page closes: Edit is not turned on for one it was not asked for.
+  const session = useRef(0);
   const latest = useRef({ root, guard, blocked, stale, refresh, recheck });
   useLayoutEffect(() => {
     latest.current = { root, guard, blocked, stale, refresh, recheck };
@@ -62,6 +64,7 @@ export function useEditMode({ review, refresh, recheck }: UseEditModeInput): Edi
       return;
     }
     if (behind) {
+      const asked = session.current;
       starting.current = true;
       setEntering(true);
       try {
@@ -73,6 +76,7 @@ export function useEditMode({ review, refresh, recheck }: UseEditModeInput): Edi
         starting.current = false;
         setEntering(false);
       }
+      if (session.current !== asked) return;
     }
     useEditViewStore.getState().begin();
   }, []);
@@ -107,8 +111,12 @@ export function useEditMode({ review, refresh, recheck }: UseEditModeInput): Edi
   // A review is opened in its own session: Edit never carries over from another.
   const reviewId = review?.id ?? null;
   useEffect(() => {
+    session.current += 1;
     useEditViewStore.getState().end();
-    return () => useEditViewStore.getState().end();
+    return () => {
+      session.current += 1;
+      useEditViewStore.getState().end();
+    };
   }, [reviewId]);
 
   // A comparison that stops being of the files on disk ends Edit; there is nothing left to save to.

@@ -362,7 +362,7 @@ Saving changes only that file's text. Lattice never creates, renames, deletes,
 stages or commits files, and doesn't edit anything inside a `.git` folder.
 Only a text file that opened whole (UTF-8, no NUL bytes, not too large to show)
 can be edited, and the **Edit** button says why when it can't. A file can be at
-most 8 MiB after saving. The file keeps its own line endings (CRLF or LF),
+most 2 MiB after saving. The file keeps its own line endings (CRLF or LF),
 byte-order mark, permissions, and, if it is a link, stays a link. A save writes
 to a temporary file beside it and then swaps it in, so a failed save never
 leaves half a file.
