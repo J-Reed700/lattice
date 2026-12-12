@@ -9,8 +9,9 @@ use super::dto::{
     ExplorerEntryDto, ExplorerEntryKind, ExplorerFileDto, ExplorerListingDto,
     ExplorerSearchMatchDto, ExplorerSearchResultDto,
 };
-use super::scope::{Scope, ScopedPath};
 use ignore::WalkBuilder;
+use lattice_core::shared::fs::language::language_for;
+use lattice_core::shared::fs::scope::{Scope, ScopedPath};
 use lattice_core::shared::path_safety::reject_parent_components;
 use lattice_core::shared::{AppError, Result};
 use regex::{Regex, RegexBuilder};
@@ -595,9 +596,8 @@ pub(super) fn locate_file_with_bounds(
     if wanted.is_empty() {
         return Ok(Vec::new());
     }
-    reject_parent_components(Path::new(&wanted)).map_err(|reason| {
-        AppError::PermissionDenied(format!("An Explorer path {reason}: {path}"))
-    })?;
+    reject_parent_components(Path::new(&wanted))
+        .map_err(|reason| AppError::PermissionDenied(format!("A path {reason}: {path}")))?;
     if let Ok(found) = scope.resolve(&wanted) {
         if found.canonical.is_file() {
             return Ok(vec![found.relative]);
@@ -697,53 +697,4 @@ fn glob_regex(pattern: &str) -> Result<Regex> {
     }
     out.push('$');
     Regex::new(&out).map_err(|error| AppError::InvalidInput(format!("Invalid pattern: {error}")))
-}
-
-/// A language name for the viewer and the prompt's code fences.
-pub fn language_for(path: &str) -> Option<String> {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    match name {
-        "Dockerfile" => return Some("dockerfile".to_string()),
-        "Makefile" | "makefile" | "GNUmakefile" => return Some("makefile".to_string()),
-        _ => {}
-    }
-    let extension = name.rsplit_once('.')?.1.to_ascii_lowercase();
-    let language = match extension.as_str() {
-        "rs" => Some("rust"),
-        "ts" | "mts" | "cts" => Some("typescript"),
-        "tsx" => Some("tsx"),
-        "js" | "mjs" | "cjs" => Some("javascript"),
-        "jsx" => Some("jsx"),
-        "py" | "pyi" => Some("python"),
-        "go" => Some("go"),
-        "java" => Some("java"),
-        "kt" | "kts" => Some("kotlin"),
-        "swift" => Some("swift"),
-        "c" | "h" => Some("c"),
-        "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => Some("cpp"),
-        "cs" => Some("csharp"),
-        "rb" => Some("ruby"),
-        "php" => Some("php"),
-        "sh" | "bash" | "zsh" => Some("shell"),
-        "json" | "jsonc" => Some("json"),
-        "toml" => Some("toml"),
-        "yaml" | "yml" => Some("yaml"),
-        "md" | "markdown" | "mdx" => Some("markdown"),
-        "html" | "htm" => Some("html"),
-        "css" => Some("css"),
-        "scss" | "sass" => Some("scss"),
-        "sql" => Some("sql"),
-        "xml" | "svg" | "plist" => Some("xml"),
-        "lua" => Some("lua"),
-        "dart" => Some("dart"),
-        "zig" => Some("zig"),
-        "ex" | "exs" => Some("elixir"),
-        "hs" => Some("haskell"),
-        "scala" => Some("scala"),
-        "r" => Some("r"),
-        "vue" => Some("vue"),
-        "svelte" => Some("svelte"),
-        _ => None,
-    };
-    language.map(str::to_string)
 }

@@ -7,6 +7,7 @@ use crate::features::conversation::dto::MessageDto;
 use crate::features::conversation::ConversationServiceTrait;
 use lattice_core::application::contracts::replies::ReplyPieceDto;
 use lattice_core::application::contracts::sources::SourceDto;
+use lattice_core::application::contracts::turn_focus::TurnFocus;
 use lattice_core::domain::conversation::MessageRole;
 use lattice_core::domain::ConversationMessage;
 use lattice_core::shared::error::{AppError, Result};
@@ -109,8 +110,9 @@ async fn replies_of(
     messages: &[ConversationMessage],
 ) -> Result<HashMap<String, Vec<ReplyPieceDto>>> {
     let names = runtime.kept_names().open(conversation_id).await?;
+    // A transcript is read back with nothing open beside it, so no focus.
     let source = runtime
-        .turn_source(conversation_id, None, Arc::clone(&names))
+        .turn_source(conversation_id, &TurnFocus::default(), Arc::clone(&names))
         .await?;
     let mut replies = HashMap::new();
     for message in messages

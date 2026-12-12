@@ -37,7 +37,6 @@ pub mod run;
 pub mod search;
 pub mod store;
 pub mod tool;
-mod watcher;
 
 #[cfg(test)]
 mod tests;

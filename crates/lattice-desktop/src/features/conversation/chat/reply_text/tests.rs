@@ -158,8 +158,7 @@ fn the_frontend_gets_text_and_references_in_order() {
 
 fn folder_source(names: Arc<TurnNames>) -> (tempfile::TempDir, TurnSource) {
     let dir = tempfile::tempdir().unwrap();
-    let scope =
-        crate::features::explorer::scope::Scope::open(dir.path().to_str().unwrap()).unwrap();
+    let scope = lattice_core::shared::fs::scope::Scope::open(dir.path().to_str().unwrap()).unwrap();
     let turn =
         crate::features::explorer::prompt::ExplorerTurn::with_index(scope, None, None, names);
     (dir, Arc::new(turn))

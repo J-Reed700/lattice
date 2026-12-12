@@ -83,6 +83,30 @@ describe('CodeViewer', () => {
     await waitFor(() => expect(view().state.facet(language)?.name).toBe('shell'));
   });
 
+  it('recolors the open editor when only the language changes, keeping its marks', async () => {
+    const { rerender } = showViewer({
+      path: 'scripts/bootstrap',
+      text: 'echo "$HOME"\nexit 0\n',
+      language: null,
+      selection: { startLine: 2, endLine: 2 },
+      highlight: { startLine: 1, endLine: 1 },
+      highlightNonce: 1,
+    });
+    const mounted = editor();
+    expect(view().state.facet(language)).toBeNull();
+
+    rerender({ language: 'shell' });
+    await waitFor(() => expect(view().state.facet(language)?.name).toBe('shell'));
+    expect(editor()).toBe(mounted);
+    expect(lineClass(2)).toContain('cm-explorer-selected');
+    expect(lineClass(1)).toContain('cm-explorer-highlight');
+
+    rerender({ language: null });
+    expect(editor()).toBe(mounted);
+    expect(view().state.facet(language)).toBeNull();
+    expect(lineClass(2)).toContain('cm-explorer-selected');
+  });
+
   it('marks picked and referenced lines, the reference winning where they overlap', () => {
     showViewer({ selection: { startLine: 3, endLine: 5 }, highlight: { startLine: 5, endLine: 6 }, highlightNonce: 1 });
     expect(lineClass(3)).toContain('cm-explorer-selected');

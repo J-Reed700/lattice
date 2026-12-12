@@ -15,9 +15,9 @@
 //! ready or paused.
 
 use super::dto::FolderIndexStatusDto;
-use crate::features::explorer::scope::Scope;
 use crate::infrastructure::passage_index::{self, Counts, EmbedTurns, PassageStore, Vectors};
 use lattice_core::application::ports::EmbeddingPort;
+use lattice_core::shared::fs::scope::Scope;
 use lattice_core::shared::Result;
 use parking_lot::Mutex;
 use std::path::PathBuf;

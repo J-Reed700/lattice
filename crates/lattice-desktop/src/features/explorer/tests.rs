@@ -1,6 +1,6 @@
 use super::dto::ExplorerEntryKind;
 use super::fs::{self, SearchRequest, WalkBounds};
-use super::scope::Scope;
+use lattice_core::shared::fs::scope::Scope;
 use lattice_core::shared::testing::links::{self, LinkKind};
 use lattice_core::shared::AppError;
 use std::path::Path;
@@ -51,44 +51,6 @@ fn search_paths(scope: &Scope, query: &str) -> Vec<String> {
     let mut paths: Vec<String> = result.matches.into_iter().map(|m| m.path).collect();
     paths.sort();
     paths
-}
-
-#[test]
-fn a_parent_dir_component_is_refused() {
-    let (_dir, scope) = fixture();
-    let error = scope.resolve("src/../../etc/passwd").unwrap_err();
-    assert!(matches!(error, AppError::PermissionDenied(_)), "{error:?}");
-    assert!(scope.resolve("..").is_err());
-}
-
-#[test]
-fn a_nul_byte_in_a_path_is_refused_not_reported_missing() {
-    let (_dir, scope) = fixture();
-    let error = scope.resolve("src/main\0.rs").unwrap_err();
-    assert!(matches!(error, AppError::PermissionDenied(_)), "{error:?}");
-}
-
-#[test]
-fn a_backslash_separated_parent_is_refused_on_every_platform() {
-    let (_dir, scope) = fixture();
-    let error = scope.resolve("src\\..\\..\\etc").unwrap_err();
-    assert!(matches!(error, AppError::PermissionDenied(_)), "{error:?}");
-}
-
-#[cfg(windows)]
-#[test]
-fn a_dots_only_segment_is_refused_not_reported_missing_on_windows() {
-    let (_dir, scope) = fixture();
-    let error = scope.resolve("src/.../x").unwrap_err();
-    assert!(matches!(error, AppError::PermissionDenied(_)), "{error:?}");
-}
-
-#[test]
-fn an_absolute_path_is_refused_even_inside_the_root() {
-    let (_dir, scope) = fixture();
-    let inside = scope.root().join("src/main.rs");
-    let error = scope.resolve(inside.to_str().unwrap()).unwrap_err();
-    assert!(matches!(error, AppError::PermissionDenied(_)), "{error:?}");
 }
 
 fn links_pointing_out_of_the_root_are_refused_and_not_listed(kind: LinkKind) {
@@ -143,35 +105,6 @@ fn a_symlink_pointing_out_of_the_root_is_refused_and_not_listed() {
 #[test]
 fn a_junction_pointing_out_of_the_root_is_refused_and_not_listed() {
     links_pointing_out_of_the_root_are_refused_and_not_listed(LinkKind::Junction);
-}
-
-fn a_link_staying_inside_the_root_resolves(kind: LinkKind) {
-    let (_dir, scope) = fixture();
-    if !links::link_dir(kind, &scope.root().join("src"), &scope.root().join("alias")).unwrap() {
-        return;
-    }
-    let resolved = scope.resolve("alias/main.rs").unwrap();
-    assert_eq!(resolved.relative, "alias/main.rs", "{kind}");
-    assert!(resolved.canonical.starts_with(scope.root()), "{kind}");
-}
-
-#[test]
-fn a_symlink_staying_inside_the_root_resolves() {
-    a_link_staying_inside_the_root_resolves(LinkKind::Symlink);
-}
-
-#[cfg(windows)]
-#[test]
-fn a_junction_staying_inside_the_root_resolves() {
-    a_link_staying_inside_the_root_resolves(LinkKind::Junction);
-}
-
-#[test]
-fn the_root_must_be_an_existing_absolute_directory() {
-    let (_dir, scope) = fixture();
-    assert!(Scope::open("relative/path").is_err());
-    assert!(Scope::open(scope.root().join("README.md").to_str().unwrap()).is_err());
-    assert!(Scope::open(scope.root().join("missing").to_str().unwrap()).is_err());
 }
 
 #[test]
@@ -983,6 +916,20 @@ fn locate_file_keeps_dotfiles_and_refuses_parent_components() {
             Err(AppError::PermissionDenied(_))
         ));
     }
+}
+
+/// The refusal reads the way the folder boundary's own does, whichever of the
+/// two catches the path.
+#[test]
+fn locate_file_refuses_a_parent_component_in_the_boundarys_words() {
+    let (_dir, scope) = fixture();
+    let Err(AppError::PermissionDenied(message)) = fs::locate_file(&scope, "src/../main.rs") else {
+        panic!("a parent component is refused");
+    };
+    assert_eq!(
+        message,
+        "A path contains a parent-directory component: src/../main.rs"
+    );
 }
 
 #[test]

@@ -6,7 +6,6 @@ use super::store;
 use super::tool;
 use crate::features::explorer::file_refs::FileNames;
 use crate::features::explorer::prompt::{self, ExplorerTurn, FolderPassages};
-use crate::features::explorer::scope::Scope;
 use crate::features::explorer::tools;
 use crate::features::search::trait_def::HybridSearchUseCaseFactory;
 use crate::infrastructure::passage_index::chunking::lines::{
@@ -24,6 +23,7 @@ use lattice_core::application::ports::vector_search_port::VectorSearchPort;
 use lattice_core::application::ports::EmbeddingPort;
 use lattice_core::application::ports::TextSearchPort;
 use lattice_core::application::services::model_contract::kept::TurnNames;
+use lattice_core::shared::fs::scope::Scope;
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::runtime::jobs::{JobRecord, JobRuntime, JobStatus};
 use lattice_core::shared::Result;

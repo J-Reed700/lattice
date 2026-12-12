@@ -4,6 +4,7 @@ use super::*;
 use crate::features::conversation::chat::ports::SettingsDto;
 use crate::features::conversation::ConversationServiceTrait;
 use lattice_core::application::contracts::images::ChatImageDto;
+use lattice_core::application::contracts::turn_focus::TurnFocus;
 use lattice_core::application::ports::llm_port::{ModelRequirements, PinnedModel, ToolSupport};
 use lattice_core::application::ports::{LLMPort, ToolDefinition};
 use lattice_core::application::services::model_contract::kept::TurnNames;
@@ -90,6 +91,15 @@ impl PreparedTurn {
             return Err(cancelled());
         }
         Ok(())
+    }
+}
+
+/// What the request says each surface beside the chat is showing: the one
+/// place a turn's focus is built, for the turn source to check against what
+/// its conversation is bound to.
+pub(super) fn turn_focus(preferences: Option<&ToolPreferences>) -> TurnFocus {
+    TurnFocus {
+        explorer: preferences.and_then(|preferences| preferences.explorer_focus.clone()),
     }
 }
 
@@ -208,11 +218,7 @@ pub(super) async fn prepare_turn(
     // is the boundary for every folder tool, and the open file the request
     // names is checked against it here, once.
     let source = container
-        .turn_source(
-            &conv_id,
-            tool_preferences.and_then(|preferences| preferences.explorer_focus.as_ref()),
-            Arc::clone(&names),
-        )
+        .turn_source(&conv_id, &turn_focus(tool_preferences), Arc::clone(&names))
         .await?;
 
     let conv_service = container.conversation_service();
@@ -398,11 +404,7 @@ pub(super) async fn resume_turn(
     .await;
     let names = open_names(container, &conv_id).await?;
     let source = container
-        .turn_source(
-            &conv_id,
-            preferences.and_then(|preferences| preferences.explorer_focus.as_ref()),
-            Arc::clone(&names),
-        )
+        .turn_source(&conv_id, &turn_focus(preferences), Arc::clone(&names))
         .await?;
     let settings = container.settings().await.unwrap_or_default();
     let prompt_settings = normalize_prompt_settings(settings.llm.prompts.clone());
