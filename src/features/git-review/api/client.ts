@@ -4,6 +4,7 @@ import type { ApiResult } from '@/types';
 
 import { gitReviewChatApi } from './chatClient';
 import { gitReviewDiscussionsApi } from './discussionsClient';
+import { gitReviewForgeApi } from './forgeClient';
 import { gitReviewPassApi } from './passClient';
 
 /**
@@ -125,4 +126,5 @@ export const gitReviewApi = {
   ...gitReviewDiscussionsApi,
   ...gitReviewChatApi,
   ...gitReviewPassApi,
+  ...gitReviewForgeApi,
 };

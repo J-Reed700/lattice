@@ -1,0 +1,16 @@
+{
+  "url": "https://api.github.test/repos/acme/widgets/compare/2222222222222222222222222222222222222222...3333333333333333333333333333333333333333",
+  "status": "ahead",
+  "ahead_by": 3,
+  "behind_by": 0,
+  "total_commits": 3,
+  "base_commit": {
+    "sha": "2222222222222222222222222222222222222222"
+  },
+  "merge_base_commit": {
+    "sha": "1111111111111111111111111111111111111111",
+    "node_id": "C_1"
+  },
+  "commits": [],
+  "files": []
+}

@@ -10,6 +10,8 @@ import { cn } from '@/lib/utils';
 
 import { ComparisonTrigger } from './ComparisonTrigger';
 import { FilterBar, type FilterEditRequest } from './FilterBar';
+import { useLinkedReview } from './forge/ForgeReviewContext';
+import { ForgeToolbarItems } from './forge/ForgeToolbarItems';
 import { PresetMenu } from './PresetMenu';
 import { ReviewMenu } from './ReviewMenu';
 import { ViewControls } from './ViewControls';
@@ -127,7 +129,9 @@ export function ReviewToolbar({
     return [...seen].sort((a, b) => a.localeCompare(b));
   }, [files]);
   const viewed = files.filter((file) => file.viewed === 'yes').length;
-  const stale = describeStaleness(review.staleness);
+  // A linked review is out of date too when its host has new commits, though nothing on disk moved.
+  const forgeMoved = useLinkedReview()?.sync.headMoved === true;
+  const stale = describeStaleness(review.staleness) ?? (forgeMoved ? 'The change request has new commits' : null);
   const rules = activeRules(filter).length;
   const hidden = summarizeHidden(hiddenBy).total;
   const refreshKey = shortcutFor('refresh');
@@ -171,6 +175,7 @@ export function ReviewToolbar({
           {viewed.toLocaleString()} of {files.length.toLocaleString()} {hidden > 0 && 'shown '}viewed
         </p>
       )}
+      <ForgeToolbarItems onRefresh={onRefresh} refreshing={refreshing} />
       {toolbar === 'compact' && (
         <p className="min-w-0 truncate text-xs text-text-muted">
           {rules === 0 ? 'No filter' : `Filter: ${plural(rules, 'rule', 'rules')}`}

@@ -74,6 +74,9 @@ pub struct LineSpan {
 }
 
 impl LineSpan {
+    /// The first line of a file: where a comment on a whole file sits.
+    pub const FIRST_LINE: Self = Self { start: 1, count: 1 };
+
     pub fn new(start: u32, count: u32) -> DomainResult<Self> {
         if start == 0 || start.checked_add(count).is_none() {
             return Err(GitReviewError::InvalidLineSpan { start, count });

@@ -101,6 +101,7 @@ impl Watching {
             files_changed,
             refs_changed,
             discussions_changed: false,
+            forge_changed: false,
         }
     }
 }

@@ -13,6 +13,7 @@
 
 use super::anchor::{Anchor, AnchorStatus};
 use super::error::{DomainResult, GitReviewError};
+use super::forge::ForgeAuthor;
 use super::ids::{CommentId, DiscussionId, ReviewId};
 use std::collections::HashSet;
 use std::fmt;
@@ -242,6 +243,11 @@ pub struct Comment {
     /// comment's), kept as soon as the host returns it so a retry never posts
     /// twice.
     pub forge_comment_id: Option<String>,
+    /// Who wrote a comment from the code host. Only such a comment has one:
+    /// the user's own comments, published or not, are the user's.
+    pub forge_author: Option<ForgeAuthor>,
+    /// Where the comment is on the code host, when the host says.
+    pub forge_url: Option<String>,
     /// The chat that drafted it.
     pub conversation_id: Option<String>,
     /// The assistant message that drafted it.
@@ -271,6 +277,8 @@ impl Comment {
             publish: PublishState::Local,
             publish_error: None,
             forge_comment_id: None,
+            forge_author: None,
+            forge_url: None,
             conversation_id: None,
             message_id: None,
             sent_at: None,
@@ -319,6 +327,16 @@ impl Comment {
         }
     }
 
+    /// Says who wrote a comment imported from the code host, and where it is
+    /// there.
+    pub fn with_forge_origin(self, author: ForgeAuthor, url: Option<String>) -> Self {
+        Self {
+            forge_author: Some(author),
+            forge_url: url,
+            ..self
+        }
+    }
+
     /// Whether the assistant's draft is still waiting for the user.
     pub fn is_draft(&self) -> bool {
         self.status == CommentStatus::Draft
@@ -339,6 +357,9 @@ impl Comment {
         }
         if (self.publish == PublishState::Failed) != self.publish_error.is_some() {
             return refuse("A comment has a publishing error exactly when publishing failed.");
+        }
+        if self.forge_author.is_some() && self.author != Author::Forge {
+            return refuse("Only a comment from the code host has an author there.");
         }
         Ok(())
     }
@@ -366,7 +387,7 @@ impl Comment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Removed {
     /// The comment is out of the discussion, which goes on without it.
-    Comment(Comment),
+    Comment(Box<Comment>),
     /// It was the discussion's last comment, so the whole discussion goes.
     /// The discussion itself is left as it was, for the caller to drop.
     Discussion(DiscussionId),
@@ -683,7 +704,7 @@ impl Discussion {
         }
         let comment = self.comments.remove(position);
         self.touch(now);
-        Ok(Removed::Comment(comment))
+        Ok(Removed::Comment(Box::new(comment)))
     }
 
     fn set_state(&mut self, state: DiscussionState, now: i64) -> DomainResult<()> {

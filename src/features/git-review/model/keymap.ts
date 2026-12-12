@@ -31,7 +31,7 @@ export type ReviewActionHandlers = Partial<Record<ReviewAction, () => void>>;
 export type KeyScope = 'strip' | 'page';
 
 /** The delivery step an action arrives in; the table lists them all, only some are bound yet. */
-export type KeySince = 'v1' | 'discussions' | 'chat' | 'forge';
+export type KeySince = 'v1' | 'discussions' | 'chat' | 'forge' | 'publish';
 
 export interface ReviewKey {
   action: ReviewAction;
@@ -68,12 +68,12 @@ export const REVIEW_KEYMAP: readonly ReviewKey[] = [
   { action: 'toggleChat', keys: ['⌘J'], label: 'Show or hide the chat', scope: 'page', since: 'chat' },
   { action: 'swapChatSide', keys: ['⌘⇧L'], label: 'Chat on the left or the right', scope: 'page', since: 'chat' },
   { action: 'askChat', keys: ['⌘↵'], label: 'Ask the chat about the selection', scope: 'strip', since: 'chat' },
-  { action: 'overview', keys: ['o'], label: 'Overview column and back', scope: 'strip', since: 'forge' },
-  { action: 'submitReview', keys: ['⌘⇧↵'], label: 'Submit the review', scope: 'page', since: 'forge' },
+  { action: 'overview', keys: ['o'], label: 'Overview column and back', scope: 'page', since: 'forge' },
+  { action: 'submitReview', keys: ['⌘⇧↵'], label: 'Submit the review', scope: 'page', since: 'publish' },
 ];
 
 /** What is bound so far. Later steps list their keys in the table and switch on here. */
-const BOUND_SINCE: ReadonlySet<KeySince> = new Set<KeySince>(['v1', 'discussions', 'chat']);
+const BOUND_SINCE: ReadonlySet<KeySince> = new Set<KeySince>(['v1', 'discussions', 'chat', 'forge']);
 
 export const isBound = (entry: ReviewKey): boolean => BOUND_SINCE.has(entry.since);
 

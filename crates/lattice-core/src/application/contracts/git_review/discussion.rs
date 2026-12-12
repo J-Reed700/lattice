@@ -3,17 +3,19 @@
 //!
 //! The wire carries what the columns draw: where a discussion sits, the lines
 //! it quotes, its state and its comments. What belongs to the code host of a
-//! linked change request (publish state, the host's ids) stays off it until
-//! those reviews can be read.
+//! linked change request (who wrote a comment there, where it is) is on a
+//! comment and a discussion too; the host's own ids are not, since the page
+//! never needs them.
 //!
 //! A DTO is a shape and nothing more. What a page sends goes through the
 //! domain's constructors (`SnapshotId::parse`, `RepoPath::parse`,
 //! `LineSpan::new`, `Suggestion::parse`), so a value that reaches the feature
 //! has passed its invariants.
 
+use super::forge::{ForgeUserDto, OriginDto};
 use crate::domain::git_review::{
     Anchor, AnchorStatus, Author, Comment, CommentKind, CommentStatus, Discussion, DiscussionState,
-    LineSpan, RepoPath, Side, SnapshotId, Suggestion,
+    LineSpan, Origin, RepoPath, Side, SnapshotId, Suggestion,
 };
 use crate::shared::error::AppError;
 use serde::{Deserialize, Serialize};
@@ -240,6 +242,11 @@ pub struct CommentDto {
     /// Unix milliseconds.
     pub created_at: i64,
     pub edited_at: Option<i64>,
+    /// Who wrote a comment from the code host; `None` for the user's and the
+    /// assistant's.
+    pub forge_author: Option<ForgeUserDto>,
+    /// Where the comment is on the code host, when it is there.
+    pub forge_url: Option<String>,
 }
 
 impl From<&Comment> for CommentDto {
@@ -258,6 +265,8 @@ impl From<&Comment> for CommentDto {
             sent_at: comment.sent_at,
             created_at: comment.created_at,
             edited_at: comment.edited_at,
+            forge_author: comment.forge_author.as_ref().map(ForgeUserDto::from),
+            forge_url: comment.forge_url.clone(),
         }
     }
 }
@@ -278,6 +287,10 @@ pub struct DiscussionDto {
     /// Unix milliseconds.
     pub created_at: i64,
     pub updated_at: i64,
+    /// Whether the thread started here or on the code host.
+    pub origin: OriginDto,
+    /// Where the thread is on the code host, when it is there.
+    pub forge_url: Option<String>,
 }
 
 impl From<&Discussion> for DiscussionDto {
@@ -291,6 +304,11 @@ impl From<&Discussion> for DiscussionDto {
             comments: discussion.comments.iter().map(CommentDto::from).collect(),
             created_at: discussion.created_at,
             updated_at: discussion.updated_at,
+            origin: match discussion.origin {
+                Origin::Local => OriginDto::Local,
+                Origin::Forge => OriginDto::Forge,
+            },
+            forge_url: discussion.forge_url.clone(),
         }
     }
 }
@@ -402,12 +420,54 @@ mod tests {
     }
 
     #[test]
-    fn nothing_that_belongs_to_a_code_host_is_on_the_wire() {
+    fn a_local_discussion_says_so_and_carries_nothing_from_a_code_host() {
         let json = serde_json::to_value(DiscussionDto::from(&discussion())).unwrap();
-        let text = json.to_string();
-        for forge_only in ["publish", "forge", "messageId"] {
-            assert!(!text.contains(forge_only), "{forge_only} must stay off");
+        assert_eq!(json["origin"], "local");
+        assert!(json["forgeUrl"].is_null());
+        let comment = &json["comments"][0];
+        for absent in ["forgeAuthor", "forgeUrl"] {
+            assert!(comment[absent].is_null(), "{absent}");
         }
+        let text = json.to_string();
+        for never in ["messageId", "forgeCommentId", "forgeThreadId"] {
+            assert!(
+                !text.contains(never),
+                "{never} is the backend's, not the page's"
+            );
+        }
+    }
+
+    #[test]
+    fn a_thread_from_the_host_carries_who_wrote_each_comment_there() {
+        use crate::domain::git_review::ForgeAuthor;
+        let mut thread = discussion();
+        thread.origin = Origin::Forge;
+        thread.forge_thread_id = Some("T1".to_owned());
+        thread.forge_url = Some("https://git.example/pull/1#r1".to_owned());
+        thread.comments = vec![Comment::from_forge(
+            CommentId::parse("f1").unwrap(),
+            CommentBody::parse("Should this clamp?").unwrap(),
+            None,
+            "77".to_owned(),
+            10,
+            None,
+        )
+        .with_forge_origin(
+            ForgeAuthor::new("bob", Some("Bob"), Some("https://avatars.example/b"), None).unwrap(),
+            Some("https://git.example/pull/1#r77".to_owned()),
+        )];
+        let json = serde_json::to_value(DiscussionDto::from(&thread)).unwrap();
+        assert_eq!(json["origin"], "forge");
+        assert_eq!(json["forgeUrl"], "https://git.example/pull/1#r1");
+        let comment = &json["comments"][0];
+        assert_eq!(comment["author"], "forge");
+        assert_eq!(comment["forgeAuthor"]["login"], "bob");
+        assert_eq!(comment["forgeUrl"], "https://git.example/pull/1#r77");
+        assert!(comment["forgeAuthor"]["avatar"].is_null());
+        assert!(
+            !json.to_string().contains("avatars.example"),
+            "the page is never handed an address a host serves a picture from"
+        );
     }
 
     #[test]

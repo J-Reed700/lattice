@@ -7,6 +7,7 @@ use super::comment::{
     PublishState, Removed, Suggestion,
 };
 use super::error::GitReviewError;
+use super::forge::ForgeAuthor;
 use super::ids::{CommentId, DiscussionId, ReviewId, SnapshotId};
 use super::lines::{LineSpan, Side};
 use super::path::RepoPath;
@@ -322,6 +323,27 @@ fn a_comment_that_contradicts_itself_does_not_validate() {
     assert!(reason_without_failure.validate().is_err());
     failed_without_reason.publish_error = Some("boom".to_owned());
     assert_eq!(failed_without_reason.validate(), Ok(()));
+}
+
+#[test]
+fn only_a_comment_from_the_host_has_an_author_there() {
+    let alice = ForgeAuthor::new("alice", None, None, None).unwrap();
+    let imported = from_forge("f1", "9", 1)
+        .with_forge_origin(alice.clone(), Some("https://host.example/c/9".to_owned()));
+    assert_eq!(imported.forge_author.as_ref(), Some(&alice));
+    assert_eq!(
+        imported.forge_url.as_deref(),
+        Some("https://host.example/c/9")
+    );
+    assert_eq!(imported.validate(), Ok(()));
+
+    let mut impostor = by_user("c1", 1).with_forge_origin(alice, None);
+    assert!(
+        impostor.validate().is_err(),
+        "the user's own comment is not someone else's"
+    );
+    impostor.forge_author = None;
+    assert_eq!(impostor.validate(), Ok(()));
 }
 
 // ---- starting and validating a discussion ----------------------------------------------------------

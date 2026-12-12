@@ -277,3 +277,65 @@ fn references_use_each_forges_prefix() {
     assert_eq!(forge_reference(ForgeKind::GitHub, 12), "#12");
     assert_eq!(forge_reference(ForgeKind::GitLab, 12), "!12");
 }
+
+#[test]
+fn a_person_on_the_host_has_a_login_and_only_web_addresses() {
+    let person = ForgeAuthor::new(
+        "  alice ",
+        Some(" Alice A. "),
+        Some("https://avatars.example/u/1?v=4"),
+        Some("http://git.example/alice"),
+    )
+    .unwrap();
+    assert_eq!(person.login, "alice");
+    assert_eq!(person.name.as_deref(), Some("Alice A."));
+    assert_eq!(person.display_name(), "Alice A.");
+    assert_eq!(
+        person.avatar_url.as_deref(),
+        Some("https://avatars.example/u/1?v=4")
+    );
+    assert_eq!(person.web_url.as_deref(), Some("http://git.example/alice"));
+
+    let plain = ForgeAuthor::new("bob", Some("  "), None, None).unwrap();
+    assert_eq!(plain.name, None);
+    assert_eq!(plain.display_name(), "bob");
+    assert!(ForgeAuthor::new("  ", None, None, None).is_err());
+}
+
+#[test]
+fn an_address_that_is_not_a_web_address_is_left_out() {
+    for bad in [
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "data:image/png;base64,AAAA",
+        "//avatars.example/u/1",
+        "https://a.example/with space",
+        "https://a.example/\u{7}bell",
+        "",
+    ] {
+        let person = ForgeAuthor::new("alice", None, Some(bad), Some(bad)).unwrap();
+        assert_eq!(person.avatar_url, None, "{bad:?}");
+        assert_eq!(person.web_url, None, "{bad:?}");
+    }
+    let long = format!(
+        "https://a.example/{}",
+        "x".repeat(ForgeAuthor::MAX_URL_BYTES)
+    );
+    assert_eq!(
+        ForgeAuthor::new("alice", None, Some(&long), None)
+            .unwrap()
+            .avatar_url,
+        None
+    );
+}
+
+#[test]
+fn a_very_long_name_is_cut_not_refused() {
+    let person =
+        ForgeAuthor::new(&"a".repeat(1_000), Some(&"b".repeat(1_000)), None, None).unwrap();
+    assert_eq!(person.login.chars().count(), ForgeAuthor::MAX_NAME_CHARS);
+    assert_eq!(
+        person.name.map(|name| name.chars().count()),
+        Some(ForgeAuthor::MAX_NAME_CHARS)
+    );
+}

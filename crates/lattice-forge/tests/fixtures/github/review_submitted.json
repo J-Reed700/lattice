@@ -1,0 +1,21 @@
+{
+  "id": 555,
+  "node_id": "PRR_555",
+  "user": {
+    "login": "alice",
+    "id": 1,
+    "node_id": "U_1",
+    "avatar_url": "https://avatars.github.test/u/1?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.test/users/alice",
+    "html_url": "https://github.test/alice",
+    "type": "User",
+    "site_admin": false,
+    "name": "Alice Example"
+  },
+  "body": "",
+  "state": "APPROVED",
+  "html_url": "https://github.test/acme/widgets/pull/12#pullrequestreview-555",
+  "submitted_at": "2026-12-03T08:01:00Z",
+  "commit_id": "3333333333333333333333333333333333333333"
+}

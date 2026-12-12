@@ -54,6 +54,8 @@ export function DiscussionWidget({ discussion, reviewId, folded, focused, onTogg
   const [replying, setReplying] = useState(() => readDraft(key) !== '');
   const setState = useSetDiscussionState();
   const reply = useAddComment();
+  // A thread imported from the code host belongs to it: it is read here, and answered and resolved there.
+  const imported = discussion.origin === 'forge';
   const outdated = isOutdated(discussion);
   const gone = isFileGone(discussion);
   const resolved = isResolved(discussion);
@@ -104,17 +106,19 @@ export function DiscussionWidget({ discussion, reviewId, folded, focused, onTogg
         ) : (
           <span className="flex-1" />
         )}
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={setState.isPending}
-          onClick={() =>
-            setState.mutate({ reviewId, discussionId: discussion.id, state: resolved ? 'open' : 'resolved' })
-          }
-        >
-          {resolved ? 'Reopen' : 'Resolve'}
-        </Button>
+        {!imported && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={setState.isPending}
+            onClick={() =>
+              setState.mutate({ reviewId, discussionId: discussion.id, state: resolved ? 'open' : 'resolved' })
+            }
+          >
+            {resolved ? 'Reopen' : 'Resolve'}
+          </Button>
+        )}
       </header>
       {!folded && (
         <>
@@ -140,7 +144,7 @@ export function DiscussionWidget({ discussion, reviewId, folded, focused, onTogg
               ),
             )}
           </div>
-          {replying ? (
+          {imported ? null : replying ? (
             <CommentComposer
               mode="reply"
               label="Reply"

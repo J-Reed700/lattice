@@ -1,0 +1,15 @@
+[
+  {
+    "sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "filename": "lib/renamed.rs",
+    "status": "renamed",
+    "additions": 3,
+    "deletions": 1,
+    "changes": 4,
+    "blob_url": "https://github.test/acme/widgets/blob/3333333333333333333333333333333333333333/lib/renamed.rs",
+    "raw_url": "https://github.test/acme/widgets/raw/3333333333333333333333333333333333333333/lib/renamed.rs",
+    "contents_url": "https://api.github.test/repos/acme/widgets/contents/lib/renamed.rs?ref=3333333333333333333333333333333333333333",
+    "patch": "@@ -1,2 +1,3 @@\n a\n+b\n c",
+    "previous_filename": "lib/old.rs"
+  }
+]

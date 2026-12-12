@@ -12,6 +12,10 @@
 //! serde records (`records`), because the domain has no serde.
 
 pub mod discussions;
+mod forge_hosts;
+mod forge_links;
+mod forge_records;
+mod forge_sync;
 mod kept_blobs;
 mod presets;
 mod records;
@@ -26,6 +30,15 @@ pub use discussions::{
 };
 #[cfg(test)]
 pub use discussions::{insert_test_discussion, TestDiscussion};
+pub use forge_hosts::{
+    find_host, list_hosts, record_verified, remove_host, save_host, HostRecord, HostRemoval,
+};
+pub use forge_links::{
+    append_linked_snapshot, attach_root, comment_authors, create_linked_review, latest_source,
+    link, review_of, save_state, touch_synced, LinkRecord, LinkState, SnapshotSource,
+};
+pub use forge_records::StoredValidators;
+pub use forge_sync::{apply_sync, ThreadUpdate, ThreadWrites};
 pub use kept_blobs::kept_texts;
 pub use presets::{delete_preset, list_presets, reorder_presets, save_preset, Preset};
 pub use reviews::{

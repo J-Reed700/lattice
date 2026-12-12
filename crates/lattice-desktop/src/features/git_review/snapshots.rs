@@ -85,6 +85,10 @@ impl GitReviewService {
     /// Resolves the comparison again and, when what it shows has changed,
     /// makes the next round, moving every discussion with it.
     pub async fn refresh(&self, id: &ReviewId) -> Result<RefreshOutcomeDto> {
+        // A review of a change request reads the request again from its host.
+        if let Some(outcome) = self.refresh_change_request(id).await? {
+            return Ok(outcome);
+        }
         self.next_round(id, None).await
     }
 
@@ -242,6 +246,11 @@ impl GitReviewService {
         review: &ReviewRecord,
         snapshot: &SnapshotRecord,
     ) -> Result<StalenessDto> {
+        if let ComparisonSpec::ChangeRequest(request) = &review.comparison {
+            return self
+                .change_request_staleness(review, snapshot, request)
+                .await;
+        }
         let Some(stored) = SnapshotFingerprint::parse(&snapshot.fingerprint) else {
             return Ok(unresolvable());
         };

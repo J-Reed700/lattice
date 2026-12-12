@@ -304,7 +304,11 @@ impl Container {
 
         tracing::debug!("CoreModule initialized");
 
-        let git_review = super::modules::review::git_review_service(core.database().clone());
+        let git_review = super::modules::review::git_review_service(
+            core.database().clone(),
+            Arc::clone(core.credentials()),
+            core.data_dir(),
+        );
 
         // Each module builds its own dependencies. Stack frames are independent.
 

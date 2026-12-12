@@ -1,0 +1,50 @@
+{
+  "total_count": 2,
+  "incomplete_results": false,
+  "items": [
+    {
+      "number": 12,
+      "title": "Add column strip",
+      "state": "open",
+      "draft": false,
+      "user": {
+        "login": "alice",
+        "id": 1,
+        "node_id": "U_1",
+        "avatar_url": "https://avatars.github.test/u/1?v=4",
+        "gravatar_id": "",
+        "url": "https://api.github.test/users/alice",
+        "html_url": "https://github.test/alice",
+        "type": "User",
+        "site_admin": false,
+        "name": "Alice Example"
+      },
+      "updated_at": "2026-12-02T10:30:00Z",
+      "pull_request": {
+        "merged_at": null
+      }
+    },
+    {
+      "number": 9,
+      "title": "Fix the rail",
+      "state": "closed",
+      "draft": false,
+      "user": {
+        "login": "bob",
+        "id": 2,
+        "node_id": "U_2",
+        "avatar_url": "https://avatars.github.test/u/2?v=4",
+        "gravatar_id": "",
+        "url": "https://api.github.test/users/bob",
+        "html_url": "https://github.test/bob",
+        "type": "User",
+        "site_admin": false,
+        "name": "Bob Builder"
+      },
+      "updated_at": "2026-11-20T10:00:00Z",
+      "pull_request": {
+        "merged_at": "2026-11-20T10:00:00Z"
+      }
+    }
+  ]
+}

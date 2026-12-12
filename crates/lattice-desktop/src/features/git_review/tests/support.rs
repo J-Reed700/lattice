@@ -52,6 +52,8 @@ struct State {
     ignored: Vec<String>,
     /// The ignore rules can't be read.
     ignore_fails: bool,
+    /// The repository's remotes, as `(name, fetch URL)`.
+    remotes: Vec<(String, String)>,
     next_commit: u32,
 }
 
@@ -155,6 +157,14 @@ impl FakeRepo {
     /// Makes the ignore rules leave out `path` and everything under it.
     pub fn ignore(&self, path: &str) {
         self.state.lock().ignored.push(path.to_owned());
+    }
+
+    /// Gives the repository a remote.
+    pub fn add_remote(&self, name: &str, fetch_url: &str) {
+        self.state
+            .lock()
+            .remotes
+            .push((name.to_owned(), fetch_url.to_owned()));
     }
 
     /// Makes the ignore rules unreadable, so every check of them fails.
@@ -543,7 +553,16 @@ impl GitRepositoryPort for FakeRepo {
     }
 
     fn remotes(&self) -> Result<Vec<Remote>> {
-        Ok(Vec::new())
+        Ok(self
+            .state
+            .lock()
+            .remotes
+            .iter()
+            .map(|(name, fetch_url)| Remote {
+                name: name.clone(),
+                fetch_url: fetch_url.clone(),
+            })
+            .collect())
     }
 }
 

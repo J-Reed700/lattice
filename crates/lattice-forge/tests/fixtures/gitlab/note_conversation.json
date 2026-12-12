@@ -1,0 +1,30 @@
+{
+  "id": 302,
+  "type": null,
+  "body": "Thanks, merging soon.",
+  "attachment": null,
+  "author": {
+    "id": 1,
+    "username": "alice",
+    "name": "Alice Example",
+    "state": "active",
+    "locked": false,
+    "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/1/avatar.png",
+    "web_url": "https://gitlab.test/alice"
+  },
+  "created_at": "2026-12-03T09:00:00Z",
+  "updated_at": "2026-12-03T09:00:00Z",
+  "system": false,
+  "noteable_id": 40012,
+  "noteable_type": "MergeRequest",
+  "project_id": 77,
+  "commit_id": null,
+  "position": null,
+  "resolvable": false,
+  "confidential": false,
+  "internal": false,
+  "imported": false,
+  "imported_from": "none",
+  "noteable_iid": 12,
+  "commands_changes": {}
+}

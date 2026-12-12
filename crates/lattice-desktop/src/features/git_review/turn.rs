@@ -39,7 +39,8 @@ use lattice_core::application::services::tool_handles::{
 };
 use lattice_core::domain::git_review::filter::Filter;
 use lattice_core::domain::git_review::{
-    ChangeKind, DiffOptions, HeadKind, HeadState, LineSpan, RepoPath, Side, SnapshotId,
+    ChangeKind, ComparisonSpec, DiffOptions, HeadKind, HeadState, LineSpan, RepoPath, Side,
+    SnapshotId,
 };
 use lattice_core::shared::{AppError, Result};
 use serde_json::Value;
@@ -218,8 +219,18 @@ impl ReviewTurn {
                 .map(|checked_out| prompt::working_tree_note(&checked_out)),
             _ => None,
         };
+        // A linked review's block also names the request and quotes its
+        // description (design §11.11).
+        let header_text = match self.service.change_request_block(&self.review).await {
+            Ok(Some(request)) => format!("{}\n{request}", header.text()),
+            Ok(None) => header.text(),
+            Err(error) => {
+                debug!(%error, "Could not read the change request for the review block");
+                header.text()
+            }
+        };
         Ok(Sections {
-            header: header.text(),
+            header: header_text,
             working_tree,
             files: shown.files.iter().map(prompt::file_line).collect(),
             focus: self.focus_section(&everything).await,
@@ -449,6 +460,16 @@ async fn open_session(
     review: &ReviewRecord,
 ) -> Option<Arc<ReviewSession>> {
     let Some(root) = review.root.as_deref() else {
+        // A change request reviewed without a clone is read through its host.
+        if matches!(review.comparison, ComparisonSpec::ChangeRequest(_)) {
+            return match service.session_for(review).await {
+                Ok(session) => Some(session),
+                Err(error) => {
+                    warn!(%error, "A review's code host can't be reached; the turn runs without it");
+                    None
+                }
+            };
+        }
         warn!(review = %review.id, "A review has no folder on disk; the turn runs without it");
         return None;
     };
@@ -590,7 +611,9 @@ impl TurnSourcePort for ReviewTurn {
         if let Some(inner) = &self.inner {
             inner.add_tools(turn_tools);
         }
-        for definition in tools::definitions() {
+        let linked = matches!(self.review.comparison, ComparisonSpec::ChangeRequest(_))
+            .then(tools::change_request_definition);
+        for definition in tools::definitions().into_iter().chain(linked) {
             if !turn_tools.iter().any(|tool| tool.name == definition.name) {
                 turn_tools.push(definition);
             }

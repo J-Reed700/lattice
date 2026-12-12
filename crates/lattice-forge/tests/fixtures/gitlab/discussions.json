@@ -1,0 +1,529 @@
+[
+  {
+    "id": "7aaac3d329cd5f20403ddc3e1f3e8e28da555076",
+    "individual_note": true,
+    "notes": [
+      {
+        "id": 401,
+        "type": null,
+        "body": "added ~ui ~review labels",
+        "attachment": null,
+        "author": {
+          "id": 1,
+          "username": "alice",
+          "name": "Alice Example",
+          "state": "active",
+          "locked": false,
+          "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/1/avatar.png",
+          "web_url": "https://gitlab.test/alice"
+        },
+        "created_at": "2026-12-01T09:01:00.000Z",
+        "updated_at": "2026-12-01T09:01:00.000Z",
+        "system": true,
+        "noteable_id": 40012,
+        "noteable_type": "MergeRequest",
+        "project_id": 77,
+        "commit_id": null,
+        "position": null,
+        "resolvable": false,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": 12,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "3a3f586f2f2dab01a6257c7592c634f1ef0486f0",
+    "individual_note": true,
+    "notes": [
+      {
+        "id": 402,
+        "type": null,
+        "body": "added 2 commits\n\n* 5555555 - Add the strip model\n* 6666666 - Draw the strip",
+        "attachment": null,
+        "author": {
+          "id": 1,
+          "username": "alice",
+          "name": "Alice Example",
+          "state": "active",
+          "locked": false,
+          "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/1/avatar.png",
+          "web_url": "https://gitlab.test/alice"
+        },
+        "created_at": "2026-12-01T09:25:00.000Z",
+        "updated_at": "2026-12-01T09:25:00.000Z",
+        "system": true,
+        "noteable_id": 40012,
+        "noteable_type": "MergeRequest",
+        "project_id": 77,
+        "commit_id": null,
+        "position": null,
+        "resolvable": false,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": 12,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "9d4a543c0d0ffa8402fc13ec2044f39b89ac93fa",
+    "individual_note": true,
+    "notes": [
+      {
+        "id": 403,
+        "type": null,
+        "body": "marked this merge request as **ready**",
+        "attachment": null,
+        "author": {
+          "id": 1,
+          "username": "alice",
+          "name": "Alice Example",
+          "state": "active",
+          "locked": false,
+          "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/1/avatar.png",
+          "web_url": "https://gitlab.test/alice"
+        },
+        "created_at": "2026-12-01T09:30:00.000Z",
+        "updated_at": "2026-12-01T09:30:00.000Z",
+        "system": true,
+        "noteable_id": 40012,
+        "noteable_type": "MergeRequest",
+        "project_id": 77,
+        "commit_id": null,
+        "position": null,
+        "resolvable": false,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": 12,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "aa43bb242ff659cbd0b39e597eff865ddb6a6d1e",
+    "individual_note": false,
+    "notes": [
+      {
+        "id": 101,
+        "type": "DiffNote",
+        "body": "Why this?",
+        "attachment": null,
+        "author": {
+          "id": 2,
+          "username": "bob",
+          "name": "Bob Builder",
+          "state": "active",
+          "locked": false,
+          "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/2/avatar.png",
+          "web_url": "https://gitlab.test/bob"
+        },
+        "created_at": "2026-12-01T10:00:00.000Z",
+        "updated_at": "2026-12-01T10:00:00.000Z",
+        "system": false,
+        "noteable_id": 40012,
+        "noteable_type": "MergeRequest",
+        "project_id": 77,
+        "commit_id": "",
+        "position": {
+          "base_sha": "1111111111111111111111111111111111111111",
+          "start_sha": "2222222222222222222222222222222222222222",
+          "head_sha": "3333333333333333333333333333333333333333",
+          "old_path": "src/a.rs",
+          "new_path": "src/a.rs",
+          "position_type": "text",
+          "old_line": null,
+          "new_line": 7,
+          "line_range": null,
+          "ignore_whitespace_change": false
+        },
+        "resolvable": true,
+        "resolved": false,
+        "resolved_by": null,
+        "resolved_at": null,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": null,
+        "commands_changes": {}
+      },
+      {
+        "id": 102,
+        "type": "DiffNote",
+        "body": "Because the strip needs it.",
+        "attachment": null,
+        "author": {
+          "id": 1,
+          "username": "alice",
+          "name": "Alice Example",
+          "state": "active",
+          "locked": false,
+          "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/1/avatar.png",
+          "web_url": "https://gitlab.test/alice"
+        },
+        "created_at": "2026-12-01T10:30:00.000Z",
+        "updated_at": "2026-12-01T10:30:00.000Z",
+        "system": false,
+        "noteable_id": 40012,
+        "noteable_type": "MergeRequest",
+        "project_id": 77,
+        "commit_id": "",
+        "position": {
+          "base_sha": "1111111111111111111111111111111111111111",
+          "start_sha": "2222222222222222222222222222222222222222",
+          "head_sha": "3333333333333333333333333333333333333333",
+          "old_path": "src/a.rs",
+          "new_path": "src/a.rs",
+          "position_type": "text",
+          "old_line": null,
+          "new_line": 7,
+          "line_range": null,
+          "ignore_whitespace_change": false
+        },
+        "resolvable": true,
+        "resolved": false,
+        "resolved_by": null,
+        "resolved_at": null,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": null,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "8df4e6be11c344d4372cbff3a78433fb436efc2d",
+    "individual_note": false,
+    "notes": [
+      {
+        "id": 103,
+        "type": "DiffNote",
+        "body": "Prefer this.\n\n```suggestion:-0+0\nlet n = 2;\n```",
+        "attachment": null,
+        "author": {
+          "id": 3,
+          "username": "carol",
+          "name": "Carol Coder",
+          "state": "active",
+          "locked": false,
+          "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/3/avatar.png",
+          "web_url": "https://gitlab.test/carol"
+        },
+        "created_at": "2026-12-01T11:00:00.000Z",
+        "updated_at": "2026-12-01T11:00:00.000Z",
+        "system": false,
+        "noteable_id": 40012,
+        "noteable_type": "MergeRequest",
+        "project_id": 77,
+        "commit_id": "",
+        "position": {
+          "base_sha": "1111111111111111111111111111111111111111",
+          "start_sha": "2222222222222222222222222222222222222222",
+          "head_sha": "3333333333333333333333333333333333333333",
+          "old_path": "src/a.rs",
+          "new_path": "src/a.rs",
+          "position_type": "text",
+          "old_line": null,
+          "new_line": 12,
+          "line_range": null,
+          "ignore_whitespace_change": false
+        },
+        "resolvable": true,
+        "resolved": true,
+        "resolved_by": {
+          "id": 3,
+          "username": "carol",
+          "name": "Carol Coder",
+          "state": "active",
+          "locked": false,
+          "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/3/avatar.png",
+          "web_url": "https://gitlab.test/carol"
+        },
+        "resolved_at": "2026-12-01T11:10:00.000Z",
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": null,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "cf294fc9921eba1751279ffdd2ac9969021cf65c",
+    "individual_note": false,
+    "notes": [
+      {
+        "id": 104,
+        "type": "DiffNote",
+        "body": "Extract these.",
+        "attachment": null,
+        "author": {
+          "id": 2,
+          "username": "bob",
+          "name": "Bob Builder",
+          "state": "active",
+          "locked": false,
+          "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/2/avatar.png",
+          "web_url": "https://gitlab.test/bob"
+        },
+        "created_at": "2026-12-01T11:30:00.000Z",
+        "updated_at": "2026-12-01T11:30:00.000Z",
+        "system": false,
+        "noteable_id": 40012,
+        "noteable_type": "MergeRequest",
+        "project_id": 77,
+        "commit_id": "",
+        "position": {
+          "base_sha": "1111111111111111111111111111111111111111",
+          "start_sha": "2222222222222222222222222222222222222222",
+          "head_sha": "3333333333333333333333333333333333333333",
+          "old_path": "src/a.rs",
+          "new_path": "src/a.rs",
+          "position_type": "text",
+          "old_line": null,
+          "new_line": 22,
+          "line_range": {
+            "start": {
+              "line_code": "c46b6f3386ba91fc8fcb5f960fd24012ff3c1460_0_20",
+              "type": "new",
+              "old_line": null,
+              "new_line": 20
+            },
+            "end": {
+              "line_code": "c46b6f3386ba91fc8fcb5f960fd24012ff3c1460_0_22",
+              "type": "new",
+              "old_line": null,
+              "new_line": 22
+            }
+          },
+          "ignore_whitespace_change": false
+        },
+        "resolvable": true,
+        "resolved": false,
+        "resolved_by": null,
+        "resolved_at": null,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": null,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "a8a8577391c4fa5c6afa99b54637846639fa7b5c",
+    "individual_note": false,
+    "notes": [
+      {
+        "id": 106,
+        "type": "DiffNote",
+        "body": "Needs a title.",
+        "attachment": null,
+        "author": {
+          "id": 3,
+          "username": "carol",
+          "name": "Carol Coder",
+          "state": "active",
+          "locked": false,
+          "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/3/avatar.png",
+          "web_url": "https://gitlab.test/carol"
+        },
+        "created_at": "2026-12-01T11:45:00.000Z",
+        "updated_at": "2026-12-01T11:45:00.000Z",
+        "system": false,
+        "noteable_id": 40012,
+        "noteable_type": "MergeRequest",
+        "project_id": 77,
+        "commit_id": "",
+        "position": {
+          "base_sha": "1111111111111111111111111111111111111111",
+          "start_sha": "2222222222222222222222222222222222222222",
+          "head_sha": "3333333333333333333333333333333333333333",
+          "old_path": "docs/new.md",
+          "new_path": "docs/new.md",
+          "position_type": "file"
+        },
+        "resolvable": true,
+        "resolved": false,
+        "resolved_by": null,
+        "resolved_at": null,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": null,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "16d78e904bedf945ca0ff3d9c8b9a454402d949a",
+    "individual_note": false,
+    "notes": [
+      {
+        "id": 105,
+        "type": "DiffNote",
+        "body": "Old remark.",
+        "attachment": null,
+        "author": {
+          "id": 2,
+          "username": "bob",
+          "name": "Bob Builder",
+          "state": "active",
+          "locked": false,
+          "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/2/avatar.png",
+          "web_url": "https://gitlab.test/bob"
+        },
+        "created_at": "2026-11-30T10:00:00.000Z",
+        "updated_at": "2026-11-30T10:00:00.000Z",
+        "system": false,
+        "noteable_id": 40012,
+        "noteable_type": "MergeRequest",
+        "project_id": 77,
+        "commit_id": "",
+        "position": {
+          "base_sha": "1111111111111111111111111111111111111111",
+          "start_sha": "2222222222222222222222222222222222222222",
+          "head_sha": "4444444444444444444444444444444444444444",
+          "old_path": "src/a.rs",
+          "new_path": "src/a.rs",
+          "position_type": "text",
+          "old_line": null,
+          "new_line": 5,
+          "line_range": null,
+          "ignore_whitespace_change": false
+        },
+        "resolvable": true,
+        "resolved": false,
+        "resolved_by": null,
+        "resolved_at": null,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": null,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "269fcf911541e1d5a6ff71a32323ed69563c1962",
+    "individual_note": true,
+    "notes": [
+      {
+        "id": 301,
+        "type": null,
+        "body": "Can we also handle RTL?",
+        "attachment": null,
+        "author": {
+          "id": 2,
+          "username": "bob",
+          "name": "Bob Builder",
+          "state": "active",
+          "locked": false,
+          "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/2/avatar.png",
+          "web_url": "https://gitlab.test/bob"
+        },
+        "created_at": "2026-12-01T12:00:00.000Z",
+        "updated_at": "2026-12-01T12:00:00.000Z",
+        "system": false,
+        "noteable_id": 40012,
+        "noteable_type": "MergeRequest",
+        "project_id": 77,
+        "commit_id": null,
+        "position": null,
+        "resolvable": false,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": 12,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "f501f7b985c1a888f2cca247baf797041cf53db5",
+    "individual_note": true,
+    "notes": [
+      {
+        "id": 404,
+        "type": null,
+        "body": "approved this merge request",
+        "attachment": null,
+        "author": {
+          "id": 2,
+          "username": "bob",
+          "name": "Bob Builder",
+          "state": "active",
+          "locked": false,
+          "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/2/avatar.png",
+          "web_url": "https://gitlab.test/bob"
+        },
+        "created_at": "2026-12-02T09:00:00.000Z",
+        "updated_at": "2026-12-02T09:00:00.000Z",
+        "system": true,
+        "noteable_id": 40012,
+        "noteable_type": "MergeRequest",
+        "project_id": 77,
+        "commit_id": null,
+        "position": null,
+        "resolvable": false,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": 12,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "3cd872fe0d5603d2eb14ae75028b1b41143acfc0",
+    "individual_note": true,
+    "notes": [
+      {
+        "id": 405,
+        "type": null,
+        "body": "added 1 commit\n\n* 3333333 - Scroll the strip sideways",
+        "attachment": null,
+        "author": {
+          "id": 1,
+          "username": "alice",
+          "name": "Alice Example",
+          "state": "active",
+          "locked": false,
+          "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/1/avatar.png",
+          "web_url": "https://gitlab.test/alice"
+        },
+        "created_at": "2026-12-02T10:05:00.000Z",
+        "updated_at": "2026-12-02T10:05:00.000Z",
+        "system": true,
+        "noteable_id": 40012,
+        "noteable_type": "MergeRequest",
+        "project_id": 77,
+        "commit_id": null,
+        "position": null,
+        "resolvable": false,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": 12,
+        "commands_changes": {}
+      }
+    ]
+  }
+]

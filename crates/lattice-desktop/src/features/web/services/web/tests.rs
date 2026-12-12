@@ -2,6 +2,7 @@
 use super::page::{decode_response_text, read_bounded_body};
 use super::*;
 use crate::features::web::services::provenance::PageProvenance;
+use lattice_core::shared::http::public_only::is_blocked_ip;
 use std::time::Instant;
 use url::Url;
 

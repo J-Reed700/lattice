@@ -13,6 +13,7 @@
 use super::diff_cache::{DiffCache, DiffKey, FileDiff};
 use super::errors::{folder_missing, needs_code_host};
 use super::fingerprint::{is_kept, SnapshotFingerprint, Sources};
+use super::forge::{NoRepository, RemoteVersions};
 use super::kept::KeptTexts;
 use lattice_core::application::ports::git_repository::{
     BlobSource, ChangeOptions, ChangeSet, CommitRange, FileChangeRecord, FileText,
@@ -174,6 +175,9 @@ pub struct ReviewSession {
     /// (`kept`): read from here, as the round recorded them, where those
     /// sources can no longer give them. Empty unless the caller asked.
     kept: KeptTexts,
+    /// Where a commit's file is read when the repository doesn't have it: the
+    /// code host of a linked change request (`forge::sources`).
+    remote: Option<Arc<dyn RemoteVersions>>,
 }
 
 impl ReviewSession {
@@ -192,7 +196,36 @@ impl ReviewSession {
             diff,
             cache,
             kept: KeptTexts::default(),
+            remote: None,
         })
+    }
+
+    /// This repository, reading from `remote` what it doesn't have. Cheap: it
+    /// shares the handle, the differ and the cache.
+    pub fn with_remote(&self, remote: Arc<dyn RemoteVersions>) -> Self {
+        Self {
+            repository: Arc::clone(&self.repository),
+            diff: Arc::clone(&self.diff),
+            cache: Arc::clone(&self.cache),
+            kept: self.kept.clone(),
+            remote: Some(remote),
+        }
+    }
+
+    /// A session with no repository at all: a change request reviewed without
+    /// a clone, read through `remote` alone.
+    pub fn remote_only(
+        diff: Arc<dyn TextDiffPort>,
+        cache: Arc<DiffCache>,
+        remote: Arc<dyn RemoteVersions>,
+    ) -> Self {
+        Self {
+            repository: Arc::new(NoRepository),
+            diff,
+            cache,
+            kept: KeptTexts::default(),
+            remote: Some(remote),
+        }
     }
 
     /// This repository, read with `kept` as the versions the review kept of
@@ -204,6 +237,7 @@ impl ReviewSession {
             diff: Arc::clone(&self.diff),
             cache: Arc::clone(&self.cache),
             kept,
+            remote: self.remote.clone(),
         }
     }
 
@@ -646,7 +680,15 @@ impl ReviewSession {
                 return Ok(Some(version));
             }
         }
-        let text = self.repository.read(&source, limits)?;
+        let text = match self.repository.read(&source, limits) {
+            Ok(text) => text,
+            // The commit isn't in the repository (it was never fetched, or
+            // there is none): its host has it.
+            Err(local) => match self.read_remote(tree, file, side, limits) {
+                Some(remote) => remote?,
+                None => return Err(local),
+            },
+        };
         let moved_on = !is_kept(tree)
             && file
                 .blob_on(side)
@@ -658,6 +700,22 @@ impl ReviewSession {
             )));
         }
         Ok(Some(text))
+    }
+
+    /// One side of a file from the code host, when the side is a commit and
+    /// the session has a host to ask.
+    fn read_remote(
+        &self,
+        tree: &TreeSource,
+        file: &FileChange,
+        side: Side,
+        limits: &ReadLimits,
+    ) -> Option<Result<FileText>> {
+        let remote = self.remote.as_ref()?;
+        let TreeSource::Commit(commit) = tree else {
+            return None;
+        };
+        Some(remote.read(commit, file.path_on(side), limits))
     }
 
     /// A side's text when it can be had: `None` for a file that is absent,
@@ -694,11 +752,36 @@ impl ReviewSession {
         path: &RepoPath,
         limits: &ReadLimits,
     ) -> Result<Option<(FileText, bool)>> {
-        let Some(entry) = self.repository.entry_at(commit, path)? else {
+        let entry = match self.repository.entry_at(commit, path) {
+            Ok(entry) => entry,
+            Err(local) => {
+                return self
+                    .file_at_remote(commit, path, limits)
+                    .unwrap_or(Err(local))
+            }
+        };
+        let Some(entry) = entry else {
             return Ok(None);
         };
         let text = self.repository.read(&BlobSource::Blob(entry.id), limits)?;
         Ok(Some((text, self.attributes(path).lfs)))
+    }
+
+    /// `path` at `commit` from the code host, when the session has one. A file
+    /// the host says isn't there is no file, as it is for the repository.
+    fn file_at_remote(
+        &self,
+        commit: &CommitId,
+        path: &RepoPath,
+        limits: &ReadLimits,
+    ) -> Option<Result<Option<(FileText, bool)>>> {
+        let remote = self.remote.as_ref()?;
+        Some(match remote.read(commit, path, limits) {
+            // A host has no LFS attributes to say, so the file reads as itself.
+            Ok(text) => Ok(Some((text, false))),
+            Err(AppError::HttpStatus { status: 404, .. }) => Ok(None),
+            Err(error) => Err(error),
+        })
     }
 
     /// What the round `resolved` is, with the digests that tell later whether

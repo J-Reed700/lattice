@@ -1,0 +1,441 @@
+import type { ReactNode } from 'react';
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { listen } from '@tauri-apps/api/event';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+
+import { ApiProvider, type ApiClient } from '@/contexts/ApiContext';
+import type * as Wire from '@/lib/bindings';
+import { createTestApi } from '@/tests/apiClient';
+import { ErrorCode } from '@/types/api/errorCodes';
+
+import { failed, ok, reviewFixture } from '../../__tests__/fixtures';
+import {
+  changeRequestFixture,
+  hostFixture,
+  linkedReviewFixture,
+  projectFixture,
+  refFixture,
+  userFixture,
+} from '../../components/forge/__tests__/forgeFixtures';
+import { discussionKeys } from '../discussions';
+import { REVIEW_CHANGED_EVENT } from '../events';
+import {
+  applyForgeChanged,
+  BACKOFF_MS,
+  forgeKeys,
+  IDLE_RUNS_BEFORE_BACKOFF,
+  POLL_MS,
+  useChangeRequest,
+  useChangeRequests,
+  useForgeEvents,
+  useForgeHosts,
+  useForgeProjects,
+  useForgeSync,
+  useOpenChangeRequest,
+  useRemoteImages,
+  useRemoveForgeHost,
+  useSaveForgeHost,
+  useSyncForge,
+  useTestForgeHost,
+  useTimeline,
+} from '../forge';
+import { gitReviewKeys, useRefreshReview } from '../queries';
+
+let client: QueryClient;
+let api: ApiClient;
+const wrapper = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={client}>
+    <ApiProvider client={api}>{children}</ApiProvider>
+  </QueryClientProvider>
+);
+
+const watchInvalidations = (queryClient: QueryClient) => vi.spyOn(queryClient, 'invalidateQueries');
+let invalidated: ReturnType<typeof watchInvalidations>;
+const invalidatedKeys = () => invalidated.mock.calls.map(([filters]) => filters?.queryKey);
+
+beforeEach(() => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  invalidated = watchInvalidations(client);
+  api = createTestApi({});
+});
+
+async function run<Variables>(result: { current: { mutateAsync: (variables: Variables) => Promise<unknown> } }, variables: Variables) {
+  await act(async () => {
+    await result.current.mutateAsync(variables);
+  });
+}
+
+const outcome = (over: Partial<Wire.SyncOutcomeDto> = {}): Wire.SyncOutcomeDto => ({
+  changed: false,
+  newThreads: 0,
+  updatedThreads: 0,
+  removedThreads: 0,
+  headMoved: false,
+  ...over,
+});
+
+describe('the keys', () => {
+  it('nest, so a write can name every list it makes stale', () => {
+    const query = { reviewRequested: false, mine: false, open: true, text: null };
+    expect(forgeKeys.list('h', 'a/b', query).slice(0, forgeKeys.listsAll.length)).toEqual(forgeKeys.listsAll);
+    expect(forgeKeys.projects('/code').slice(0, forgeKeys.projectsAll.length)).toEqual(forgeKeys.projectsAll);
+    for (const key of [forgeKeys.hosts, forgeKeys.changeRequest('r1'), forgeKeys.timeline('r1'), forgeKeys.image('r1', 'u')]) {
+      expect(key.slice(0, gitReviewKeys.all.length)).toEqual(gitReviewKeys.all);
+    }
+    expect(forgeKeys.changeRequest('r1')).not.toEqual(forgeKeys.changeRequest('r2'));
+  });
+});
+
+describe('the hosts', () => {
+  it('are read, and listed once for every reader', async () => {
+    const gitReviewForgeHosts = vi.fn().mockResolvedValue(ok([hostFixture()]));
+    api = createTestApi({ gitReviewForgeHosts });
+    const first = renderHook(() => useForgeHosts(), { wrapper });
+    renderHook(() => useForgeHosts(), { wrapper });
+    await waitFor(() => expect(first.result.current.data).toHaveLength(1));
+    expect(gitReviewForgeHosts).toHaveBeenCalledTimes(1);
+  });
+
+  it('are not read while not asked for', () => {
+    const gitReviewForgeHosts = vi.fn();
+    api = createTestApi({ gitReviewForgeHosts });
+    renderHook(() => useForgeHosts(false), { wrapper });
+    expect(gitReviewForgeHosts).not.toHaveBeenCalled();
+  });
+
+  it('make the hosts, every change request list and the projects stale when one is saved or removed', async () => {
+    const gitReviewSaveForgeHost = vi.fn().mockResolvedValue(ok(hostFixture()));
+    const gitReviewRemoveForgeHost = vi.fn().mockResolvedValue(ok(null));
+    api = createTestApi({ gitReviewSaveForgeHost, gitReviewRemoveForgeHost });
+    const save = renderHook(() => useSaveForgeHost(), { wrapper });
+    await run(save.result, { host: 'git.example.com', kind: 'gitlab', token: 'secret' });
+    expect(gitReviewSaveForgeHost).toHaveBeenCalledWith({ host: 'git.example.com', kind: 'gitlab', token: 'secret' });
+    expect(invalidatedKeys()).toEqual([forgeKeys.hosts, forgeKeys.listsAll, forgeKeys.projectsAll]);
+
+    invalidated.mockClear();
+    const remove = renderHook(() => useRemoveForgeHost(), { wrapper });
+    await run(remove.result, { host: 'git.example.com' });
+    expect(gitReviewRemoveForgeHost).toHaveBeenCalledWith('git.example.com');
+    expect(invalidatedKeys()).toEqual([forgeKeys.hosts, forgeKeys.listsAll, forgeKeys.projectsAll]);
+  });
+
+  it('say who the token is for, and read the list again whether or not the host accepted it', async () => {
+    const gitReviewTestForgeHost = vi.fn().mockResolvedValueOnce(ok(userFixture())).mockResolvedValueOnce(failed('Bad credentials'));
+    api = createTestApi({ gitReviewTestForgeHost });
+    const { result } = renderHook(() => useTestForgeHost(), { wrapper });
+    await run(result, { host: 'git.example.com' });
+    expect(invalidatedKeys()).toEqual([forgeKeys.hosts]);
+    await act(async () => {
+      await expect(result.current.mutateAsync({ host: 'git.example.com' })).rejects.toThrow('Bad credentials');
+    });
+    expect(invalidatedKeys()).toEqual([forgeKeys.hosts, forgeKeys.hosts]);
+  });
+});
+
+describe('the projects and their change requests', () => {
+  it('are read for a repository, and not without one', async () => {
+    const gitReviewForgeProjects = vi.fn().mockResolvedValue(ok([projectFixture()]));
+    api = createTestApi({ gitReviewForgeProjects });
+    const { result } = renderHook(() => useForgeProjects('/code/app'), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual([projectFixture()]));
+    expect(gitReviewForgeProjects).toHaveBeenCalledWith('/code/app');
+    renderHook(() => useForgeProjects(null), { wrapper });
+    expect(gitReviewForgeProjects).toHaveBeenCalledTimes(1);
+  });
+
+  it('are listed for a project and a query, each query on its own', async () => {
+    const gitReviewListChangeRequests = vi.fn().mockResolvedValue(ok([]));
+    api = createTestApi({ gitReviewListChangeRequests });
+    const project = projectFixture();
+    const mine = { reviewRequested: false, mine: true, open: true, text: null };
+    const asked = { reviewRequested: true, mine: false, open: true, text: null };
+    renderHook(() => useChangeRequests(project, mine), { wrapper });
+    renderHook(() => useChangeRequests(project, asked), { wrapper });
+    await waitFor(() => expect(gitReviewListChangeRequests).toHaveBeenCalledTimes(2));
+    expect(gitReviewListChangeRequests).toHaveBeenCalledWith(project, mine);
+    expect(gitReviewListChangeRequests).toHaveBeenCalledWith(project, asked);
+    renderHook(() => useChangeRequests(null, mine), { wrapper });
+    expect(gitReviewListChangeRequests).toHaveBeenCalledTimes(2);
+  });
+
+  it('open the review of a change request, which is put in the cache, and the review lists are read again', async () => {
+    const review = linkedReviewFixture({ id: 'r9' });
+    const gitReviewOpenChangeRequest = vi.fn().mockResolvedValue(ok(review));
+    api = createTestApi({ gitReviewOpenChangeRequest });
+    const { result } = renderHook(() => useOpenChangeRequest(), { wrapper });
+    await run(result, { target: { ref: refFixture() }, root: '/code/app' });
+    expect(gitReviewOpenChangeRequest).toHaveBeenCalledWith({ ref: refFixture() }, '/code/app');
+    expect(client.getQueryData(gitReviewKeys.review('r9'))).toEqual(review);
+    expect(invalidatedKeys()).toContainEqual(gitReviewKeys.reviewLists);
+  });
+
+  it('leave the review lists alone when the host refuses', async () => {
+    api = createTestApi({ gitReviewOpenChangeRequest: vi.fn().mockResolvedValue(failed('No token for git.example.com')) });
+    const { result } = renderHook(() => useOpenChangeRequest(), { wrapper });
+    await act(async () => {
+      await expect(result.current.mutateAsync({ target: { url: 'https://git.example.com/a/b/-/merge_requests/1' } })).rejects.toThrow(
+        'No token',
+      );
+    });
+    expect(invalidatedKeys()).toEqual([]);
+  });
+});
+
+describe('a linked change request', () => {
+  it('is read for the review, and not while the review is not linked', async () => {
+    const gitReviewChangeRequest = vi.fn().mockResolvedValue(ok(changeRequestFixture()));
+    api = createTestApi({ gitReviewChangeRequest });
+    const { result } = renderHook(() => useChangeRequest('r1', true), { wrapper });
+    await waitFor(() => expect(result.current.data?.title).toBe('Add column strip'));
+    expect(gitReviewChangeRequest).toHaveBeenCalledWith('r1');
+    renderHook(() => useChangeRequest('r2', false), { wrapper });
+    expect(gitReviewChangeRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('is read again every minute while the page is visible, and not while it is hidden', async () => {
+    api = createTestApi({ gitReviewChangeRequest: vi.fn().mockResolvedValue(ok(changeRequestFixture())) });
+    const { result } = renderHook(() => useChangeRequest('r1', true), { wrapper });
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    const interval = client.getQueryCache().find({ queryKey: forgeKeys.changeRequest('r1') })?.observers[0]?.options.refetchInterval;
+    expect(typeof interval).toBe('function');
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    visibility.mockReturnValue('visible');
+    expect((interval as () => unknown)()).toBe(POLL_MS);
+    visibility.mockReturnValue('hidden');
+    expect((interval as () => unknown)()).toBe(false);
+    visibility.mockRestore();
+  });
+
+  it('has a conversation, read for the review', async () => {
+    const timeline: Wire.TimelineDto = { items: [{ kind: 'commits', count: 2, headSha: 'a'.repeat(40), at: 1 }], truncated: true };
+    const gitReviewTimeline = vi.fn().mockResolvedValue(ok(timeline));
+    api = createTestApi({ gitReviewTimeline });
+    const { result } = renderHook(() => useTimeline('r1', true), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual(timeline));
+    expect(gitReviewTimeline).toHaveBeenCalledWith('r1');
+  });
+
+  it('has pictures that the backend fetches, one at a time, and only when asked', async () => {
+    const gitReviewLoadRemoteImage = vi.fn(async (_reviewId: string, url: string) =>
+      url.endsWith('bad.png') ? failed('Not an image') : ok('data:image/png;base64,AAAA'),
+    );
+    api = createTestApi({ gitReviewLoadRemoteImage });
+    const urls = ['https://img.test/a.png', 'https://img.test/bad.png'];
+    const idle = renderHook(() => useRemoteImages('r1', urls, false), { wrapper });
+    expect(gitReviewLoadRemoteImage).not.toHaveBeenCalled();
+    expect(idle.result.current.map((image) => image.fetchStatus)).toEqual(['idle', 'idle']);
+
+    const asked = renderHook(() => useRemoteImages('r1', urls, true), { wrapper });
+    await waitFor(() => expect(asked.result.current.every((image) => !image.isPending)).toBe(true));
+    expect(gitReviewLoadRemoteImage).toHaveBeenCalledWith('r1', urls[0]);
+    expect(asked.result.current.map((image) => image.data ?? null)).toEqual(['data:image/png;base64,AAAA', null]);
+    expect(asked.result.current[1]?.isError).toBe(true);
+  });
+});
+
+describe('what a sync made stale', () => {
+  const FIVE = [
+    forgeKeys.changeRequest('r1'),
+    forgeKeys.timeline('r1'),
+    discussionKeys.of('r1'),
+    gitReviewKeys.filesOf('r1'),
+    gitReviewKeys.review('r1'),
+  ];
+
+  it('is the change request, the conversation, the discussions and the counts they feed', async () => {
+    await applyForgeChanged(client, 'r1');
+    expect(invalidatedKeys()).toEqual(FIVE);
+  });
+
+  it('is nothing when the sync found nothing', async () => {
+    api = createTestApi({ gitReviewSyncForge: vi.fn().mockResolvedValue(ok(outcome())) });
+    const { result } = renderHook(() => useSyncForge(), { wrapper });
+    await run(result, { reviewId: 'r1' });
+    expect(invalidatedKeys()).toEqual([]);
+  });
+
+  it('is those five when it found something', async () => {
+    api = createTestApi({ gitReviewSyncForge: vi.fn().mockResolvedValue(ok(outcome({ changed: true, newThreads: 1 }))) });
+    const { result } = renderHook(() => useSyncForge(), { wrapper });
+    await run(result, { reviewId: 'r1' });
+    expect(invalidatedKeys()).toEqual(FIVE);
+  });
+});
+
+describe('the sync loop', () => {
+  let gitReviewSyncForge: Mock<ApiClient['gitReviewSyncForge']>;
+  let focused = true;
+
+  const mount = (enabled = true) => renderHook(() => useForgeSync('r1', enabled), { wrapper });
+  /** Lets timers and the promises they start settle. */
+  const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    focused = true;
+    vi.spyOn(document, 'hasFocus').mockImplementation(() => focused);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    gitReviewSyncForge = vi.fn().mockResolvedValue(ok(outcome({ changed: true })));
+    api = createTestApi({ gitReviewSyncForge });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('syncs when the page opens, and says so', async () => {
+    const { result } = mount();
+    await pass(0);
+    expect(gitReviewSyncForge).toHaveBeenCalledTimes(1);
+    expect(gitReviewSyncForge).toHaveBeenCalledWith('r1');
+    expect(result.current.status).toMatchObject({ state: 'synced', outcome: outcome({ changed: true }) });
+    expect(result.current.headMoved).toBe(false);
+  });
+
+  it('does nothing while the review is not linked', async () => {
+    const { result } = mount(false);
+    await pass(10 * POLL_MS);
+    expect(gitReviewSyncForge).not.toHaveBeenCalled();
+    expect(result.current.status).toEqual({ state: 'idle' });
+    await act(async () => result.current.syncNow());
+    expect(gitReviewSyncForge).not.toHaveBeenCalled();
+  });
+
+  it('syncs every minute while the page is visible and focused', async () => {
+    mount();
+    await pass(0);
+    await pass(POLL_MS);
+    expect(gitReviewSyncForge).toHaveBeenCalledTimes(2);
+    await pass(POLL_MS);
+    expect(gitReviewSyncForge).toHaveBeenCalledTimes(3);
+  });
+
+  it('waits while the page is not focused, and goes on when it is', async () => {
+    mount();
+    await pass(0);
+    focused = false;
+    await pass(POLL_MS);
+    await pass(POLL_MS);
+    expect(gitReviewSyncForge).toHaveBeenCalledTimes(1);
+    focused = true;
+    await pass(POLL_MS);
+    expect(gitReviewSyncForge).toHaveBeenCalledTimes(2);
+  });
+
+  it('backs off to five minutes after three syncs that found nothing', async () => {
+    gitReviewSyncForge.mockResolvedValue(ok(outcome()));
+    mount();
+    await pass(0);
+    for (let run = 1; run < IDLE_RUNS_BEFORE_BACKOFF; run += 1) await pass(POLL_MS);
+    expect(gitReviewSyncForge).toHaveBeenCalledTimes(IDLE_RUNS_BEFORE_BACKOFF);
+    await pass(POLL_MS);
+    expect(gitReviewSyncForge).toHaveBeenCalledTimes(IDLE_RUNS_BEFORE_BACKOFF);
+    await pass(BACKOFF_MS - POLL_MS);
+    expect(gitReviewSyncForge).toHaveBeenCalledTimes(IDLE_RUNS_BEFORE_BACKOFF + 1);
+  });
+
+  it('starts the count again when the reader asks for a sync', async () => {
+    gitReviewSyncForge.mockResolvedValue(ok(outcome()));
+    const { result } = mount();
+    await pass(0);
+    for (let run = 1; run < IDLE_RUNS_BEFORE_BACKOFF; run += 1) await pass(POLL_MS);
+    await act(async () => result.current.syncNow());
+    const before = gitReviewSyncForge.mock.calls.length;
+    await pass(POLL_MS);
+    expect(gitReviewSyncForge.mock.calls.length).toBe(before + 1);
+  });
+
+  it('remembers that the change request has new commits, even when a later sync is refused', async () => {
+    gitReviewSyncForge.mockResolvedValueOnce(ok(outcome({ headMoved: true }))).mockResolvedValue(failed('Offline'));
+    const { result } = mount();
+    await pass(0);
+    expect(result.current.headMoved).toBe(true);
+    await pass(POLL_MS);
+    expect(result.current.status).toMatchObject({ state: 'failed', message: 'Offline', rateLimited: false });
+    expect(result.current.headMoved).toBe(true);
+  });
+
+  it('says when a host asked it to slow down, and waits the long time', async () => {
+    api = createTestApi({
+      gitReviewSyncForge: vi.fn().mockResolvedValue({
+        ok: false,
+        error: 'Slow down',
+        details: { code: ErrorCode.RATE_LIMIT_EXCEEDED, message: 'Slow down', details: null },
+      }),
+    });
+    const { result } = mount();
+    await pass(0);
+    const status = result.current.status;
+    expect(status).toMatchObject({ state: 'failed', rateLimited: true, message: 'Slow down' });
+    if (status.state === 'failed') expect(status.retryAt - status.at).toBe(BACKOFF_MS);
+  });
+
+  it('asks again at once after a refresh made a new round of the review', async () => {
+    api = createTestApi({
+      gitReviewSyncForge,
+      gitReviewRefresh: vi.fn().mockResolvedValue(
+        ok({ review: reviewFixture({ id: 'r1' }), moved: 0, outdated: 0, fileGone: 0 } satisfies Wire.RefreshOutcomeDto),
+      ),
+    });
+    const { result } = renderHook(
+      () => ({ sync: useForgeSync('r1', true), refresh: useRefreshReview() }),
+      { wrapper },
+    );
+    await pass(0);
+    expect(gitReviewSyncForge).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await result.current.refresh.mutateAsync({ reviewId: 'r1' });
+    });
+    await pass(0);
+    expect(gitReviewSyncForge).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops when the page goes', async () => {
+    const { unmount } = mount();
+    await pass(0);
+    unmount();
+    await pass(10 * POLL_MS);
+    expect(gitReviewSyncForge).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('what the backend imports on its own', () => {
+  let handler: ((event: { payload: unknown }) => void) | undefined;
+  const unlisten = vi.fn();
+
+  beforeEach(() => {
+    handler = undefined;
+    unlisten.mockReset();
+    vi.mocked(listen).mockReset();
+    vi.mocked(listen).mockImplementation(((_name: string, callback: (event: { payload: unknown }) => void) => {
+      handler = callback;
+      return Promise.resolve(unlisten);
+    }) as unknown as typeof listen);
+  });
+
+  it('is applied when the event says the host changed something, for this review only', async () => {
+    renderHook(() => useForgeEvents('r1', true), { wrapper });
+    await waitFor(() => expect(handler).toBeDefined());
+    expect(vi.mocked(listen).mock.calls[0]?.[0]).toBe(REVIEW_CHANGED_EVENT);
+    act(() => handler?.({ payload: { reviewId: 'r2', forgeChanged: true } }));
+    act(() => handler?.({ payload: { reviewId: 'r1', forgeChanged: false, headMoved: true } }));
+    act(() => handler?.({ payload: 'nonsense' }));
+    expect(invalidatedKeys()).toEqual([]);
+    act(() => handler?.({ payload: { reviewId: 'r1', forgeChanged: true } }));
+    expect(invalidatedKeys()).toContainEqual(forgeKeys.changeRequest('r1'));
+    expect(invalidatedKeys()).toContainEqual(forgeKeys.timeline('r1'));
+    expect(invalidatedKeys()).toContainEqual(discussionKeys.of('r1'));
+  });
+
+  it('is not listened for while the review is not linked, and stops with the page', async () => {
+    const idle = renderHook(() => useForgeEvents('r1', false), { wrapper });
+    idle.unmount();
+    expect(listen).not.toHaveBeenCalled();
+    const live = renderHook(() => useForgeEvents('r1', true), { wrapper });
+    live.unmount();
+    await waitFor(() => expect(unlisten).toHaveBeenCalledTimes(1));
+  });
+});

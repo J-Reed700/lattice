@@ -42,7 +42,7 @@ pub use comparison::{
 };
 pub use error::{DomainResult, GitReviewError};
 pub use filter::{FileFacts, Filter, Filtered, GlobMatcher, GlobPattern, HiddenReason, NoGlobs};
-pub use forge::{ChangeRequestRef, ForgeHost, ForgeKind, ProjectPath};
+pub use forge::{ChangeRequestRef, ForgeAuthor, ForgeHost, ForgeKind, ProjectPath};
 pub use generated::{classify, BuiltIn, GeneratedReason, BUILT_IN};
 pub use ids::{
     BlobId, CommentId, CommitId, DiscussionId, ObjectFormat, PresetId, RefName, RevSpec, ReviewId,

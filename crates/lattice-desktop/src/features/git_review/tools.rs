@@ -12,6 +12,7 @@
 //! result the model reads and acts on, not an error that ends the turn.
 
 mod blame;
+mod change_request;
 mod commits;
 mod discussing;
 mod reading;
@@ -37,6 +38,8 @@ pub(super) const BLAME_LINES: &str = "blame_lines";
 pub(super) const LIST_DISCUSSIONS: &str = "list_discussions";
 pub(super) const PROPOSE_COMMENT: &str = "propose_comment";
 pub(super) const REPLY_TO_DISCUSSION: &str = "reply_to_discussion";
+/// Offered only on turns of a review of a change request (design §11.11).
+pub(super) const CHANGE_REQUEST: &str = "change_request";
 
 /// Every review tool, in the order the model is offered them.
 const NAMES: [&str; 9] = [
@@ -59,7 +62,13 @@ pub(super) const FRAMING_CHARS: usize = 300;
 const OFFSET: &str = "offset";
 
 pub(super) fn is_review_tool(name: &str) -> bool {
-    NAMES.contains(&name)
+    NAMES.contains(&name) || name == CHANGE_REQUEST
+}
+
+/// The definition of `change_request`, which a review of a change request adds
+/// to the nine every review has.
+pub(super) fn change_request_definition() -> ToolDefinition {
+    change_request::definition()
 }
 
 /// Whether the tool only reads, so it may run alongside the other calls of
@@ -446,6 +455,7 @@ pub(super) fn activity_label(tool: &str, arguments: &Value) -> String {
             None => "Drafted a comment".to_owned(),
         },
         REPLY_TO_DISCUSSION => "Drafted a reply".to_owned(),
+        CHANGE_REQUEST => "Read the pull request".to_owned(),
         other => format!("Running {other}"),
     }
 }
@@ -477,6 +487,7 @@ impl ReviewTurn {
             LIST_DISCUSSIONS => self.list_discussions(arguments, room).await,
             PROPOSE_COMMENT => self.propose_comment(arguments).await,
             REPLY_TO_DISCUSSION => self.reply_to_discussion(arguments).await,
+            CHANGE_REQUEST => self.change_request(arguments, room).await,
             other => Err(AppError::InvalidInput(format!(
                 "There is no review tool named {other}."
             ))),

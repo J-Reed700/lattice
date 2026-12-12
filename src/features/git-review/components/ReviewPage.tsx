@@ -12,6 +12,9 @@ import { toast } from '@/stores/toastStore';
 
 import { ColumnStrip, type ColumnStripHandle } from './ColumnStrip';
 import { FileRail } from './FileRail';
+import { ForgeHostsDialog } from './forge/ForgeHostsDialog';
+import { ForgeReviewProvider } from './forge/ForgeReviewContext';
+import { OverviewColumn } from './forge/OverviewColumn';
 import { ReferenceColumn } from './ReferenceColumn';
 import { ReviewChat } from './ReviewChat';
 import { ReviewStart } from './ReviewStart';
@@ -21,6 +24,7 @@ import { StaleBanner } from './StaleBanner';
 import { useReviewEvents } from '../api/events';
 import { useRefreshReview, useReview, useReviewFiles, useStatsRefresh } from '../api/queries';
 import { useElementWidth } from '../hooks/useElementWidth';
+import { usePasteChangeRequest } from '../hooks/usePasteChangeRequest';
 import { useRepositoryFilter } from '../hooks/useRepositoryFilter';
 import { useReviewChat } from '../hooks/useReviewChat';
 import { ReviewChatActionsContext } from '../hooks/useReviewChatActions';
@@ -31,6 +35,7 @@ import { useReviewThreadHost } from '../hooks/useReviewThreadHost';
 import { describeNoChanges } from '../model/comparison';
 import { EMPTY_FILTER, type Filter } from '../model/filter';
 import { REVIEW_START_PATH } from '../model/paths';
+import { useForgeViewStore } from '../stores/forgeViewStore';
 import { DEFAULT_CHAT_PX, MAX_CHAT_PX, MIN_CHAT_PX, useReviewViewStore } from '../stores/reviewViewStore';
 
 import type { FilterEditRequest } from './FilterBar';
@@ -69,6 +74,9 @@ function Notice({ children, action }: { children: ReactNode; action?: { label: s
 function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const navigate = useAppNavigate();
   const stripRef = useRef<ColumnStripHandle>(null);
+  /** The linked change request's column, and the columns' own place: `o` goes to one and back to the other. */
+  const overviewRef = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const review = useReview(reviewId);
   const refresh = useRefreshReview();
   // The repository's starting filter is read once its review is; the filter then belongs to this page.
@@ -169,8 +177,21 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   );
 
   const stale = review.data?.staleness.stale === true;
+  const linked = (review.data?.changeRequest ?? null) !== null;
+  const toggleOverview = useCallback(() => {
+    if (overviewRef.current?.contains(document.activeElement)) {
+      bodyRef.current?.focus();
+      return;
+    }
+    const { overview, setOverview } = useForgeViewStore.getState();
+    if (overview !== 'pinned') setOverview('pinned');
+    // A column that was hidden or folded mounts on the render this press causes.
+    setTimeout(() => document.querySelector<HTMLElement>('[data-review-overview]')?.focus(), 0);
+  }, []);
   const handlers = useMemo<ReviewActionHandlers>(
     () => ({
+      // The key for a linked change request: a review of local changes has no Overview.
+      ...(linked ? { overview: toggleOverview } : {}),
       cycleToolbar,
       toggleDiffMode,
       toggleWrap,
@@ -186,7 +207,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
       toggleChat,
       swapChatSide,
     }),
-    [cycleToolbar, refreshNow, refreshing, stale, swapChatSide, toggleChat, toggleDiffMode, toggleWrap],
+    [cycleToolbar, linked, refreshNow, refreshing, stale, swapChatSide, toggleChat, toggleDiffMode, toggleOverview, toggleWrap],
   );
   const applyPreset = useCallback(
     (preset: Wire.PresetDto) => {
@@ -296,7 +317,10 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
               onSelect={(path) => stripRef.current?.scrollToPath(path)}
             />
           )}
-          <div className="relative min-h-0 min-w-0 flex-1">{body}</div>
+          <OverviewColumn ref={overviewRef} review={review.data} />
+          <div ref={bodyRef} tabIndex={-1} className="relative min-h-0 min-w-0 flex-1 outline-hidden">
+            {body}
+          </div>
           {reference && (
             <ReferenceColumn request={reference} reviewId={reviewId} root={root} onClose={() => setReference(null)} />
           )}
@@ -319,6 +343,16 @@ export function ReviewPage() {
   const cycleToolbar = useReviewViewStore((state) => state.cycleToolbar);
   const open = useReview(reviewId);
   useReviewPaletteCommands({ root: open.data?.root ?? root, reviewOpen: reviewId !== null, onToggleToolbar: cycleToolbar });
+  // A link to a change request pasted anywhere on the page opens it; with no host or token for it, the hosts are one click away.
+  const [hostsOpen, setHostsOpen] = useState(false);
+  const needHost = useCallback(() => setHostsOpen(true), []);
+  usePasteChangeRequest({ root: open.data?.root ?? root, onNeedsHost: needHost });
 
-  return reviewId ? <ReviewWorkspace key={reviewId} reviewId={reviewId} /> : <ReviewStart root={root} />;
+  return (
+    // The change request a review is linked to is read once, here, for everything under the page.
+    <ForgeReviewProvider key={reviewId ?? ''} review={open.data}>
+      {reviewId ? <ReviewWorkspace key={reviewId} reviewId={reviewId} /> : <ReviewStart root={root} />}
+      {hostsOpen && <ForgeHostsDialog onClose={() => setHostsOpen(false)} />}
+    </ForgeReviewProvider>
+  );
 }

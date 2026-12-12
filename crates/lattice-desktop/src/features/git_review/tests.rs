@@ -5,11 +5,15 @@
 //! are written and counted, what two rounds differ by, what a round keeps of
 //! the files git does not hold, what a watch announces, what a chat bound to a
 //! review is told, can ask and hands on, and what the background pass of
-//! "Review with AI" reads, writes and survives.
+//! "Review with AI" reads, writes and survives, and, with a code host in
+//! memory (`forge_support`), how a pull or merge request is opened, read,
+//! synced and refreshed (`forge`).
 
 mod diffs;
 mod discussions;
 mod files;
+mod forge;
+mod forge_support;
 mod handoff;
 mod interdiff;
 mod kept;

@@ -21,13 +21,19 @@ pub(super) fn kind_word(kind: CommentKindDto) -> &'static str {
     CommentKind::from(kind).as_str()
 }
 
-/// Who wrote a comment, in words a reader of the list can tell apart.
-pub(super) fn author_label(comment: &CommentDto) -> &'static str {
+/// Who wrote a comment, in words a reader of the list can tell apart. A comment
+/// from the code host says whose it is there (design §11.11).
+pub(super) fn author_label(comment: &CommentDto) -> String {
     match (comment.author, comment.status) {
-        (AuthorDto::User, _) => "you",
-        (AuthorDto::Assistant, CommentStatusDto::Draft) => "an assistant draft",
-        (AuthorDto::Assistant, CommentStatusDto::Posted) => "the assistant, accepted by you",
-        (AuthorDto::Forge, _) => "the code host",
+        (AuthorDto::User, _) => "you".to_owned(),
+        (AuthorDto::Assistant, CommentStatusDto::Draft) => "an assistant draft".to_owned(),
+        (AuthorDto::Assistant, CommentStatusDto::Posted) => {
+            "the assistant, accepted by you".to_owned()
+        }
+        (AuthorDto::Forge, _) => match &comment.forge_author {
+            Some(author) => format!("@{} on the code host", author.login),
+            None => "the code host".to_owned(),
+        },
     }
 }
 

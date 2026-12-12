@@ -12,6 +12,8 @@ export const commentFixture = (over: Partial<Wire.CommentDto> = {}): Wire.Commen
   sentAt: null,
   createdAt: 1_700_000_000_000,
   editedAt: null,
+  forgeAuthor: null,
+  forgeUrl: null,
   ...over,
 });
 
@@ -37,5 +39,7 @@ export const discussionFixture = (over: Partial<Wire.DiscussionDto> = {}): Wire.
   comments: [commentFixture()],
   createdAt: 1_700_000_000_000,
   updatedAt: 1_700_000_000_000,
+  origin: 'local',
+  forgeUrl: null,
   ...over,
 });
