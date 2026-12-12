@@ -7,8 +7,8 @@ use crate::features::learning::repository::LearningRepository;
 use crate::features::learning::tutor::CourseTurn;
 use crate::interfaces::di::Container;
 use async_trait::async_trait;
-use lattice_core::application::contracts::explorer::ExplorerFocusDto;
 use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult, ToolDefinition};
+use lattice_core::application::contracts::turn_focus::TurnFocus;
 use lattice_core::application::ports::llm_port::{
     ModelRequirements, OptionalLlmLoader, PinnedModel,
 };
@@ -127,14 +127,14 @@ impl ChatStorage for Container {
     async fn turn_source(
         &self,
         conversation_id: &str,
-        focus: Option<&ExplorerFocusDto>,
+        focus: &TurnFocus,
         names: Arc<TurnNames>,
     ) -> Result<Option<TurnSource>> {
         let folder = FolderTurn::resolve(
             self.database(),
             self.folder_index().map(Arc::as_ref),
             conversation_id,
-            focus,
+            focus.explorer.as_ref(),
             Arc::clone(&names),
         )
         .await?;

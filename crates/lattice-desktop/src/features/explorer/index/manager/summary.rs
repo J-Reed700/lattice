@@ -7,10 +7,10 @@ use crate::features::explorer::index::dto::{
     FolderIndexState, FolderIndexStatusDto, FolderIndexSummaryDto, FolderIndexSummaryState,
 };
 use crate::features::explorer::index::store::{self, IndexEntry};
-use crate::features::explorer::scope::Scope;
 use crate::infrastructure::passage_index::registry::dir_bytes;
 use crate::infrastructure::passage_index::store::DB_FILE;
 use crate::infrastructure::passage_index::{Counts, PassageStore};
+use lattice_core::shared::fs::scope::Scope;
 use lattice_core::shared::{runtime::jobs::JobStatus, AppError, Result};
 use std::path::{Path, PathBuf};
 use tracing::warn;

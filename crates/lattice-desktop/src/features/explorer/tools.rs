@@ -11,7 +11,6 @@
 use super::file_refs::FileNames;
 use super::fs::{self, SearchRequest};
 use super::index::tool as folder_index_tool;
-use super::scope::Scope;
 use lattice_core::application::contracts::tools::explorer::{
     arg_str, arg_u32, folder_path, TOOL_FIND_FILES, TOOL_LIST_DIRECTORY, TOOL_READ_FILE,
     TOOL_SEARCH_FILES,
@@ -19,6 +18,7 @@ use lattice_core::application::contracts::tools::explorer::{
 use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult};
 use lattice_core::application::ports::ToolDefinition;
 use lattice_core::application::services::tool_handles::{Resume, SourceResult};
+use lattice_core::shared::fs::scope::Scope;
 use lattice_core::shared::{AppError, Result};
 use serde_json::Value;
 

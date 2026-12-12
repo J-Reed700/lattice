@@ -7,9 +7,9 @@ use crate::features::explorer::index::dto::{FolderIndexState, FolderIndexStatusD
 use crate::features::explorer::index::run::{Indexer, Limits, Outcome, StatusCell};
 use crate::features::explorer::index::search::FolderSearch;
 use crate::features::explorer::index::store;
-use crate::features::explorer::index::watcher::{self, Change, ChangeReceiver, FolderWatcher};
-use crate::features::explorer::scope::Scope;
+use crate::infrastructure::fs_watch::{self, Change, ChangeReceiver, FsWatcher};
 use crate::infrastructure::passage_index::{EmbedTurns, LiveIndex, PassageTextSearch, Priority};
+use lattice_core::shared::fs::scope::Scope;
 use lattice_core::shared::Result;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,9 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
+
+/// What the folder's watcher is called in its log lines and errors.
+const WATCHER_LABEL: &str = "Folder index watcher";
 
 /// Watcher batches past this many paths are cheaper as one full pass.
 const RESCAN_PATHS: usize = 2_000;
@@ -115,7 +118,7 @@ impl FolderIndexManager {
         // Watching starts before the build, so a save made during a long
         // build is picked up after it rather than missed.
         let cancel = self.background.token().child_token();
-        let watching = match watcher::watch(&root, self.config.debounce) {
+        let watching = match fs_watch::watch(&root, self.config.debounce, WATCHER_LABEL) {
             Ok((watcher, changes)) => {
                 let task = WatchTask {
                     manager: Weak::clone(&self.me),
@@ -325,7 +328,7 @@ struct WatchTask {
 }
 
 impl WatchTask {
-    async fn run(self, _watcher: FolderWatcher, mut changes: ChangeReceiver) {
+    async fn run(self, _watcher: FsWatcher, mut changes: ChangeReceiver) {
         loop {
             let first = tokio::select! {
                 biased;

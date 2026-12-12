@@ -3,8 +3,9 @@
 
 use super::index::dto::FolderIndexStatusDto;
 use super::index::manager::FolderIndexManager;
-use super::{dto::*, folders, fs, scope::Scope};
+use super::{dto::*, folders, fs};
 use crate::interfaces::di::Container;
+use lattice_core::shared::fs::scope::Scope;
 use lattice_core::shared::{ipc::ApiError, AppError};
 use std::sync::Arc;
 use tauri::{

@@ -15,4 +15,5 @@ pub mod sources;
 pub mod system_stats;
 pub mod tags;
 pub mod tools;
+pub mod turn_focus;
 pub mod web;
