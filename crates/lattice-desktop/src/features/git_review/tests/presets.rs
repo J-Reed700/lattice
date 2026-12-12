@@ -60,8 +60,9 @@ async fn a_repository_lists_its_own_presets_and_the_shared_ones_in_the_order_the
 #[tokio::test]
 async fn a_folder_inside_the_repository_asks_for_the_repositorys_presets() {
     let h = Harness::new().await;
-    let inside = format!("{}/src", h.root);
+    let inside = std::path::Path::new(&h.root).join("src");
     std::fs::create_dir(&inside).unwrap();
+    let inside = inside.to_string_lossy().into_owned();
 
     let saved = save(&h, Some(inside.as_str()), "Mine").await;
 
