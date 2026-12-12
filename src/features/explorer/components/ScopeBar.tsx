@@ -43,7 +43,8 @@ export function ScopeBar({
 }: ScopeBarProps) {
   const navigate = useAppNavigate();
   return (
-    <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface px-3">
+    // A narrow bar keeps its buttons in reach: the folder's name gives way, then the buttons' words.
+    <div className="@container flex h-11 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface px-3">
       {onToggleTree && (
         <button
           type="button"
@@ -58,8 +59,8 @@ export function ScopeBar({
       )}
       <Folder className="h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
       <p className="flex min-w-0 items-baseline gap-2 text-ui" title={root.root}>
-        <span className="shrink-0 font-medium text-text-primary">{root.name}</span>
-        <span className="min-w-0 truncate text-xs text-text-muted">{root.root}</span>
+        <span className="min-w-0 truncate font-medium text-text-primary">{root.name}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-text-muted">{root.root}</span>
       </p>
       {indexStatus && (
         <IndexStatusPill status={indexStatus} onRebuild={() => onRebuildIndex?.()} onRetry={() => onRetryIndex?.()} />
@@ -71,9 +72,10 @@ export function ScopeBar({
         size="sm"
         onClick={() => navigate(`/review?${new URLSearchParams({ root: root.root }).toString()}`)}
         title="Read this folder's git changes in Review"
+        className="@max-xl:w-7 @max-xl:px-0"
       >
         <GitCompareArrows className="h-3.5 w-3.5 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
-        Review changes
+        <span className="@max-xl:sr-only">Review changes</span>
       </Button>
       {onSettings && (
         <Button
@@ -95,9 +97,10 @@ export function ScopeBar({
         onClick={onClose}
         disabled={closing}
         aria-busy={closing || undefined}
+        className="@max-xl:w-7 @max-xl:px-0"
       >
         <X className="h-3.5 w-3.5 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
-        {closing ? 'Closing…' : 'Close folder'}
+        <span className="@max-xl:sr-only">{closing ? 'Closing…' : 'Close folder'}</span>
       </Button>
     </div>
   );
