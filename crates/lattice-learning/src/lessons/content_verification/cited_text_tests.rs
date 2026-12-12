@@ -112,6 +112,7 @@ fn cite_as(n: u32, relation: Relation, anchors: Vec<QuoteDto>) -> ReplyPieceDto 
             number: n,
             lines: None,
             name: None,
+            revision: None,
             support: Some(SupportDto { relation, anchors }),
         },
     }

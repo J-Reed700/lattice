@@ -4,6 +4,7 @@ use super::{
     TurnStepDto, VerificationReadyDto,
 };
 use lattice_core::application::contracts::explorer::ExplorerFocusDto;
+use lattice_core::application::contracts::git_review::GitReviewFocusDto;
 use lattice_core::application::contracts::replies::ReplyReferenceDto;
 pub(super) use lattice_core::application::contracts::sources::SourceDto;
 use serde::{Deserialize, Serialize};
@@ -214,6 +215,12 @@ pub struct ToolPreferences {
     /// folder; ignored when it has none, and dropped when it does not resolve.
     #[serde(default)]
     pub explorer_focus: Option<ExplorerFocusDto>,
+    /// The column a review is focused on, its selected lines and the columns
+    /// on screen, sent with each turn of a conversation bound to a review.
+    /// Resolved against the review's latest round; ignored when the
+    /// conversation has no review, and dropped when it does not resolve.
+    #[serde(default)]
+    pub git_review_focus: Option<GitReviewFocusDto>,
     /// The message already carries everything the turn may use: no retrieval,
     /// tools or source verification. Backend callers only; never deserialized. Not
     /// the same as `knowledge_base: false`, which only declines to force a vault

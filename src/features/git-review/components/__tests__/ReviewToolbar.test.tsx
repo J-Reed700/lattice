@@ -53,6 +53,43 @@ beforeEach(() => {
   useDiscussionViewStore.setState(initialDiscussions, true);
 });
 
+describe('the chat buttons', () => {
+  it('are not there until the page gives the toolbar something to do with them', () => {
+    toolbar();
+    expect(screen.queryByRole('button', { name: 'Chat' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Review with AI' })).toBeNull();
+  });
+
+  it('show the chat button as pressed while the chat is open, with its key in the tooltip text, and toggle it', async () => {
+    const onToggleChat = vi.fn();
+    const { user, unmount } = toolbar({ onToggleChat, chatOpen: true });
+    const button = screen.getByRole('button', { name: 'Chat' });
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+    expect(button).toHaveAttribute('title', 'Show or hide the chat (⌘J)');
+    await user.click(button);
+    expect(onToggleChat).toHaveBeenCalledTimes(1);
+    unmount();
+    toolbar({ onToggleChat, chatOpen: false });
+    expect(screen.getByRole('button', { name: 'Chat' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('start a review with the model from the toolbar', async () => {
+    const onReviewWithAi = vi.fn();
+    const { user } = toolbar({ onReviewWithAi });
+    await user.click(screen.getByRole('button', { name: 'Review with AI' }));
+    expect(onReviewWithAi).toHaveBeenCalledTimes(1);
+  });
+
+  it('leave the model\'s review alone while one is being prepared', async () => {
+    const onReviewWithAi = vi.fn();
+    const { user } = toolbar({ onReviewWithAi, reviewWithAiBusy: true });
+    const button = screen.getByRole('button', { name: 'Review with AI' });
+    expect(button).toBeDisabled();
+    await user.click(button);
+    expect(onReviewWithAi).not.toHaveBeenCalled();
+  });
+});
+
 describe('Accept all drafts', () => {
   const drafted = [
     discussionFixture({ id: 'd1', comments: [commentFixture(), draftFixture({ id: 'c-a' })] }),

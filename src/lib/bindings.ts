@@ -554,6 +554,65 @@ async gitReviewUnwatch(reviewId: string) : Promise<Result<null, ApiError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Makes the conversation a chat about the review. The conversation must
+ * already be an Explorer thread of the review's folder.
+ */
+async gitReviewBindConversation(conversationId: string, reviewId: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_bind_conversation", { conversationId, reviewId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The message "Send to chat" puts in the composer, and the comments it
+ * carries.
+ */
+async gitReviewComposeHandoff(reviewId: string, scope: HandoffScopeDto) : Promise<Result<HandoffDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_compose_handoff", { reviewId, scope }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Records that these comments went to a chat, so the next handoff leaves
+ * them out.
+ */
+async gitReviewMarkSent(commentIds: string[]) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_mark_sent", { commentIds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The message "Review with AI" sends in the review's chat, for the files
+ * `filter` shows.
+ */
+async gitReviewComposeAiPass(reviewId: string, filter: FilterDto) : Promise<Result<string, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_compose_ai_pass", { reviewId, filter }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The review's comments as a Markdown document.
+ */
+async gitReviewExportMarkdown(reviewId: string, scope: HandoffScopeDto) : Promise<Result<string, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_export_markdown", { reviewId, scope }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getLearningPlan(id: string) : Promise<Result<LearningPlanDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:learning|get_learning_plan", { id }) };
@@ -6784,6 +6843,12 @@ forkedFromMessageId: string | null;
  */
 explorerRoot: string | null;
 /**
+ * The review a Review thread is bound to. Review threads also have an
+ * `explorer_root` (their repository's folder); Chat and Explorer leave
+ * them out of their lists, and Review lists them.
+ */
+reviewId: string | null;
+/**
  * The course a tutor chat teaches from. Set only on tutor chats, which
  * live in the course's Tutor tab; Chat leaves them out of its list.
  */
@@ -8418,6 +8483,29 @@ detectedDefaultBranch: string | null; objectFormat: ObjectFormatDto }
  * plain object type.
  */
 export type GitReviewDto = { id: string; root: string | null; title: string; comparison: ComparisonSpecDto; state: ReviewStateDto; latestSequence: number; filesChanged: number; added: number; removed: number; statsComplete: boolean; openDiscussions: number; draftComments: number; unsentComments: number; updatedAt: number; snapshot: SnapshotDto; staleness: StalenessDto }
+export type GitReviewFocusDto = { reviewId: string;
+/**
+ * The round the page is showing.
+ */
+snapshotId: string;
+/**
+ * The focused column's file.
+ */
+path: string | null; side: SideDto | null;
+/**
+ * The lines selected in the focused column, on `side`.
+ */
+selection: LineSpanDto | null;
+/**
+ * The columns on screen, in order.
+ */
+visiblePaths: string[];
+/**
+ * The page's filter, when it sends one: the turn's list of changed files
+ * then shows what the filter shows and says what it hides. Without it
+ * the block lists the whole round.
+ */
+filter?: FilterDto | null }
 /**
  * A review in a list: what it compares and where it stands.
  */
@@ -8459,6 +8547,27 @@ unsentComments: number;
  * Unix milliseconds.
  */
 updatedAt: number }
+/**
+ * The message "Send to chat" puts in the composer, and the comments it
+ * carries, which the page marks as sent once the message is.
+ */
+export type HandoffDto = { text: string; commentIds: string[] }
+/**
+ * Which comments a handoff or an export carries.
+ */
+export type HandoffScopeDto =
+/**
+ * The comments no handoff has carried yet.
+ */
+"unsent" |
+/**
+ * Every comment the user has accepted or written.
+ */
+"all" |
+/**
+ * These comments, by id.
+ */
+{ comments: string[] }
 /**
  * What a snapshot's head side is.
  */
@@ -11458,7 +11567,7 @@ export type ReplyReferenceDto = {
  */
 written: string;
 /**
- * `source` or `file`.
+ * `source`, `file` or `revision`.
  */
 kind: string;
 /**
@@ -11469,6 +11578,10 @@ number: number; lines?: LinesDto | null;
  * What a kind drawn by name shows: a file's path.
  */
 name?: string | null;
+/**
+ * Which version of a file in a review a `revision` reference points at.
+ */
+revision?: RevisionTargetDto | null;
 /**
  * How the marked sentence uses its source; none when nothing says.
  */
@@ -11864,6 +11977,15 @@ export type ReviewStudyCardRequestDto = { reviewId: string; cardId: string; expe
  * A selected option records a quiz answer; otherwise the rating records recall.
  */
 selectedOption: number | null; rating: StudyRating }
+/**
+ * Which side of a file's change a version of it is.
+ */
+export type RevisionSideDto = "base" | "head"
+/**
+ * The version of a file in a review that a reference points at: a side of
+ * the file in one round of the review, or the file as one commit holds it.
+ */
+export type RevisionTargetDto = { at: "inSnapshot"; snapshotId: string; side: RevisionSideDto; path: string } | { at: "atCommit"; commit: string; path: string }
 /**
  * A sentence the machine rewrote, with what replaced it, as plain text.
  */
@@ -13175,7 +13297,14 @@ focusDocumentIds?: string[] | null;
  * of an Explorer conversation. Resolved against the conversation's stored
  * folder; ignored when it has none, and dropped when it does not resolve.
  */
-explorerFocus?: ExplorerFocusDto | null }
+explorerFocus?: ExplorerFocusDto | null;
+/**
+ * The column a review is focused on, its selected lines and the columns
+ * on screen, sent with each turn of a conversation bound to a review.
+ * Resolved against the review's latest round; ignored when the
+ * conversation has no review, and dropped when it does not resolve.
+ */
+gitReviewFocus?: GitReviewFocusDto | null }
 /**
  * What was said in a recording made in the app.
  */
@@ -14069,6 +14198,9 @@ export type CommandArgs = {
 	git_review_accept_drafts: { commentIds: string[] };
 	git_review_add_comment: { discussionId: string; kind: CommentKindDto; body: string; suggestion?: string | null };
 	git_review_add_discussion: { reviewId: string; anchor: AnchorDto; kind: CommentKindDto; body: string; suggestion?: string | null };
+	git_review_bind_conversation: { conversationId: string; reviewId: string };
+	git_review_compose_ai_pass: { reviewId: string; filter: FilterDto };
+	git_review_compose_handoff: { reviewId: string; scope: HandoffScopeDto };
 	git_review_create: { root: string; comparison: ComparisonSpecDto; title?: string | null };
 	git_review_delete: { reviewId: string; withConversations: boolean };
 	git_review_delete_comment: { commentId: string };
@@ -14076,6 +14208,7 @@ export type CommandArgs = {
 	git_review_discussions: { reviewId: string; path?: string | null };
 	git_review_dismiss_drafts: { commentIds: string[] };
 	git_review_edit_comment: { commentId: string; kind?: CommentKindDto | null; body?: string | null; suggestion?: SuggestionEditDto | null };
+	git_review_export_markdown: { reviewId: string; scope: HandoffScopeDto };
 	git_review_file_at: { reviewId: string; path: string; commit: string };
 	git_review_file_diff: { reviewId: string; snapshotId: string; path: string; options: DiffOptionsDto; extended: boolean };
 	git_review_files: { reviewId: string; snapshotId: string; filter: FilterDto };
@@ -14084,6 +14217,7 @@ export type CommandArgs = {
 	git_review_list: void | { root?: string | null };
 	git_review_list_commits: { root: string; head: string; exclude?: string | null; path?: string | null; limit?: number | null };
 	git_review_list_refs: { root: string; query?: string | null; limit?: number | null };
+	git_review_mark_sent: { commentIds: string[] };
 	git_review_open_repository: { path: string };
 	git_review_presets: void | { root?: string | null };
 	git_review_refresh: { reviewId: string };
@@ -14583,6 +14717,9 @@ export type CommandResults = {
 	git_review_accept_drafts: null;
 	git_review_add_comment: DiscussionDto;
 	git_review_add_discussion: DiscussionDto;
+	git_review_bind_conversation: null;
+	git_review_compose_ai_pass: string;
+	git_review_compose_handoff: HandoffDto;
 	git_review_create: GitReviewDto;
 	git_review_delete: null;
 	git_review_delete_comment: null;
@@ -14590,6 +14727,7 @@ export type CommandResults = {
 	git_review_discussions: DiscussionDto[];
 	git_review_dismiss_drafts: null;
 	git_review_edit_comment: DiscussionDto;
+	git_review_export_markdown: string;
 	git_review_file_at: FileSideDto;
 	git_review_file_diff: FileDiffDto;
 	git_review_files: FileChangeListDto;
@@ -14598,6 +14736,7 @@ export type CommandResults = {
 	git_review_list: GitReviewSummaryDto[];
 	git_review_list_commits: CommitSummaryDto[];
 	git_review_list_refs: RefSummaryDto[];
+	git_review_mark_sent: null;
 	git_review_open_repository: GitRepositoryDto;
 	git_review_presets: PresetDto[];
 	git_review_refresh: RefreshOutcomeDto;

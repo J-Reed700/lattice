@@ -93,7 +93,7 @@ You can switch providers or models any time under **Settings → AI → Chat** a
 | **References** | `Ctrl+5` | `⌘5` | Saved passages and bookmarked answers |
 | **Explorer** | `Ctrl+6` | `⌘6` | Open a local code/project folder beside a chat that reads the files |
 | **Studio** | `Ctrl+7` | `⌘7` | Courses, lessons, practice sessions, quizzes, and spaced-repetition flashcards |
-| **Review** | `Ctrl+8` | `⌘8` | Read a git repository's changes, one column per file |
+| **Review** | `Ctrl+8` | `⌘8` | Read a git repository's changes, one column per file, beside a chat that can read them |
 | **Import** | `Ctrl+I` | `⌘I` | Add PDFs, Word docs, Markdown, code files, audio, or web URLs |
 | **Command palette** | `Ctrl+K` | `⌘K` | Jump anywhere or run any action |
 | **Settings** | `Ctrl+,` | `⌘,` | AI providers, API keys, local models, theme, vault mirror, and logs |
@@ -106,7 +106,7 @@ See the [Getting Started Guide](docs/user/getting-started.md) and [User Manual](
 - **Search that understands meaning.** Indexing runs locally: text is extracted, embedded on-device, and stored in SQLite, blending exact keywords with semantic vector similarity.
 - **Chat with receipts.** Ask questions against your library and get answers with clickable footnoted citations that open the exact source passage beside the chat.
 - **Voice, on-device.** Whisper transcribes speech and Kokoro reads answers and lessons aloud locally; imported audio becomes searchable timestamped transcripts.
-- **Explorer & Journal.** Browse local folders alongside a code-aware chat, or write in a journal linked to your sources and conversations.
+- **Explorer, Review & Journal.** Browse local folders alongside a code-aware chat, read a repository's git changes in columns beside a chat that sees both versions and can hand your comments to a coding agent, or write in a journal linked to your sources and conversations.
 
 ## Developer setup
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import type { RevisionTargetDto } from '@/lib/bindings';
 import { cites, filePiece, reply, said } from '@/tests/replyFixtures';
 
 import {
@@ -15,6 +16,7 @@ import {
   QUOTE_START,
   replyOf,
   replyPlainText,
+  revisionFromAttribute,
   withoutMarks,
   writtenOf,
   type ReplyPiece,
@@ -115,6 +117,59 @@ describe('reply pieces', () => {
     it('keeps its curly quotes in plain text, copy and export', () => {
       expect(replyPlainText(speech)).toBe('The guide says “Tea is hot.” Then.');
       expect(drawReply(speech).readable).toBe('The guide says “Tea is hot.” Then [2].');
+    });
+  });
+});
+
+describe('a reference in a review\'s thread', () => {
+  const target: RevisionTargetDto = { at: 'inSnapshot', snapshotId: 's1', side: 'base', path: 'src/a.rs' };
+  const revisionPiece = (revision: RevisionTargetDto): ReplyPiece => ({
+    type: 'reference',
+    reference: { written: '[r1:11-12]', kind: 'revision', number: 1, name: 'src/a.rs', lines: { first: 11, last: 12 }, revision },
+  });
+
+  it('is drawn as a file reference that remembers which version it points at', () => {
+    const drawn = drawReply([said('See '), revisionPiece(target), said('.')], true);
+    expect(drawn.markdown).toBe(`See \`${fileMarkFor(0)}src/a.rs:11-12\`.`);
+    expect(drawn.readable).toBe('See `src/a.rs:11-12`.');
+    expect(drawn.files).toEqual([{ name: 'src/a.rs', lines: { first: 11, last: 12 }, revision: target }]);
+  });
+
+  it('reads as the file and its lines in plain text', () => {
+    expect(replyPlainText([revisionPiece(target)])).toBe('src/a.rs:11-12');
+  });
+
+  it('leaves a plain file reference with no version', () => {
+    const drawn = drawReply([filePiece(1, 'src/a.rs', 3, 4)], true);
+    expect(drawn.files[0]).not.toHaveProperty('revision');
+  });
+});
+
+describe('a version a chip carries', () => {
+  it('is read back from its attribute, in either shape', () => {
+    const inRound: RevisionTargetDto = { at: 'inSnapshot', snapshotId: 's1', side: 'head', path: 'src/a.rs' };
+    const atCommit: RevisionTargetDto = { at: 'atCommit', commit: 'd4e5f6a', path: 'src/a.rs' };
+    expect(revisionFromAttribute(JSON.stringify(inRound))).toEqual(inRound);
+    expect(revisionFromAttribute(JSON.stringify(atCommit))).toEqual(atCommit);
+  });
+
+  it('is nothing for an attribute that is missing, is not JSON or is not a version', () => {
+    expect(revisionFromAttribute(undefined)).toBeNull();
+    expect(revisionFromAttribute('')).toBeNull();
+    expect(revisionFromAttribute('not json')).toBeNull();
+    expect(revisionFromAttribute('null')).toBeNull();
+    expect(revisionFromAttribute('"src/a.rs"')).toBeNull();
+    expect(revisionFromAttribute(JSON.stringify({ at: 'elsewhere', path: 'a.rs' }))).toBeNull();
+    expect(revisionFromAttribute(JSON.stringify({ at: 'inSnapshot', snapshotId: 's1', side: 'middle', path: 'a.rs' }))).toBeNull();
+    expect(revisionFromAttribute(JSON.stringify({ at: 'inSnapshot', side: 'head', path: 'a.rs' }))).toBeNull();
+    expect(revisionFromAttribute(JSON.stringify({ at: 'atCommit', commit: 7, path: 'a.rs' }))).toBeNull();
+  });
+
+  it('keeps only the fields of its shape', () => {
+    expect(revisionFromAttribute(JSON.stringify({ at: 'atCommit', commit: 'abc', path: 'a.rs', extra: true }))).toEqual({
+      at: 'atCommit',
+      commit: 'abc',
+      path: 'a.rs',
     });
   });
 });

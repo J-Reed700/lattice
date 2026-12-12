@@ -64,9 +64,6 @@ describe('the page\'s key listener', () => {
     const { handle } = setup();
     press('q');
     press('o');
-    press('a');
-    press('d');
-    press('Enter', mod);
     press('Enter', { ...mod, shiftKey: true });
     expect(handle).not.toHaveBeenCalled();
   });
@@ -76,12 +73,34 @@ describe('the page\'s key listener', () => {
     press('n');
     press('p');
     press('c');
-    expect(handle.mock.calls.map(([action]) => action)).toEqual(['nextDiscussion', 'prevDiscussion', 'comment']);
+    press('a');
+    press('d');
+    press('Enter', mod);
+    expect(handle.mock.calls.map(([action]) => action)).toEqual([
+      'nextDiscussion',
+      'prevDiscussion',
+      'comment',
+      'acceptDraft',
+      'dismissDraft',
+      'askChat',
+    ]);
   });
 
-  it('does not repeat the key that comments while it is held down', () => {
+  it('runs the chat’s page keys itself, and leaves them to the page', () => {
+    const toggleChat = vi.fn();
+    const swapChatSide = vi.fn();
+    const { handle } = setup({ handlers: { toggleChat, swapChatSide } });
+    press('j', mod);
+    press('L', { ...mod, shiftKey: true });
+    expect(toggleChat).toHaveBeenCalledOnce();
+    expect(swapChatSide).toHaveBeenCalledOnce();
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it('does not repeat a key that comments or settles drafts while it is held down', () => {
     const { handle } = setup();
     press('c', { repeat: true });
+    press('a', { repeat: true });
     expect(handle).not.toHaveBeenCalled();
   });
 
@@ -128,7 +147,8 @@ describe('where a key is somebody else\'s', () => {
   it('leaves the keys of a comment being written to the composer: they are typed, not run', () => {
     const { handle } = setup();
     const field = inside('<textarea aria-label="Comment"></textarea>');
-    for (const key of ['n', 'p', 'c']) press(key, {}, field);
+    for (const key of ['n', 'p', 'c', 'a', 'd']) press(key, {}, field);
+    press('Enter', mod, field);
     expect(handle).not.toHaveBeenCalled();
   });
 

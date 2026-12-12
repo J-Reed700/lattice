@@ -1,0 +1,6 @@
+/* A read-only column a chat reference opened: the lines the answer pointed at,
+   in the accent with a rule down the edge, as Explorer marks them. */
+.review-reference-code .cm-review-reference {
+  background: hsl(var(--accent) / 0.12);
+  box-shadow: inset 2px 0 0 hsl(var(--accent));
+}

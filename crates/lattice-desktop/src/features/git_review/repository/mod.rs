@@ -19,7 +19,8 @@ mod settings;
 
 pub use discussions::{
     comment_gone, discussion_gone, edit, find_discussion, insert_discussion, list_discussions,
-    review_discussions, AnchorUpdate, DiscussionCount, FileScope, Select, StoredDiscussion,
+    mark_sent, review_discussions, AnchorUpdate, DiscussionCount, FileScope, Select,
+    StoredDiscussion,
 };
 #[cfg(test)]
 pub use discussions::{insert_test_discussion, TestDiscussion};

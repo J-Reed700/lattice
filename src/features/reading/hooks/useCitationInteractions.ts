@@ -3,8 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import type { CitationHover } from '@/features/reading/components/CitationHoverCard';
 import type { ClaimHover } from '@/features/reading/components/SentenceHoverCard';
 import { useReaderStore } from '@/features/reading/stores/readerStore';
+import type { LinesDto, RevisionTargetDto } from '@/lib/bindings';
 import type { SourceWithMetadata } from '@/types/conversation';
 import { createCitationMap } from '@/utils/citations';
+import { revisionFromAttribute } from '@/utils/replyPieces';
 
 interface CitationInteractionOptions {
   sources: SourceWithMetadata[];
@@ -22,6 +24,8 @@ interface CitationInteractionOptions {
   codeRefs?: {
     reveal: (path: string, range: { startLine: number; endLine: number }) => void;
     open: (path: string) => void;
+    /** A reference to one version of a file a review read; absent where a chip never names one. */
+    revealRevision?: (target: RevisionTargetDto, lines: LinesDto | null) => void;
   };
 }
 
@@ -210,7 +214,11 @@ export function useCitationInteractions({
       event.preventDefault();
       const startLine = Number(codeRef.dataset.codeRefStart);
       const endLine = Number(codeRef.dataset.codeRefEnd);
-      if (codeRef.dataset.codeRefStart && Number.isInteger(startLine) && Number.isInteger(endLine)) {
+      const named = Boolean(codeRef.dataset.codeRefStart) && Number.isInteger(startLine) && Number.isInteger(endLine);
+      const revision = revisionFromAttribute(codeRef.dataset.codeRefRevision);
+      if (revision && codeRefs.revealRevision) {
+        codeRefs.revealRevision(revision, named ? { first: startLine, last: endLine } : null);
+      } else if (named) {
         codeRefs.reveal(path, { startLine, endLine });
       } else {
         codeRefs.open(path);

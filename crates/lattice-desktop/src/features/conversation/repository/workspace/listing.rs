@@ -24,6 +24,7 @@ pub(super) struct ConversationListRow {
     pub(super) forked_from_conversation_id: Option<String>,
     pub(super) forked_from_message_id: Option<String>,
     pub(super) explorer_root: Option<String>,
+    pub(super) review_id: Option<String>,
     pub(super) program_id: Option<String>,
     pub(super) lesson_id: Option<String>,
 }
@@ -62,6 +63,7 @@ impl ConversationListRow {
             forked_from_conversation_id: self.forked_from_conversation_id,
             forked_from_message_id: self.forked_from_message_id,
             explorer_root: self.explorer_root,
+            review_id: self.review_id,
             program_id: self.program_id,
             lesson_id: self.lesson_id,
             tangent_parent_id: None,
@@ -135,6 +137,7 @@ impl<'a> ConversationListing<'a> {
             c.forked_from_conversation_id,
             c.forked_from_message_id,
             c.explorer_root,
+            c.review_id,
             c.program_id,
             c.lesson_id,
             (

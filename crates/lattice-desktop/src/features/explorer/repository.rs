@@ -335,7 +335,8 @@ pub async fn delete_folder(db: &Database, root: &str) -> Result<()> {
         .map_err(folder_error("remove the Explorer folder"))
 }
 
-/// How many threads each folder has, keyed by root.
+/// How many threads each folder has, keyed by root. A review's threads
+/// (`review_id` set) belong to the review, not to the folder's list.
 pub async fn thread_counts(db: &Database) -> Result<HashMap<String, u32>> {
     let mut read = db
         .begin_read()
@@ -343,7 +344,8 @@ pub async fn thread_counts(db: &Database) -> Result<HashMap<String, u32>> {
         .map_err(folder_error("count the Explorer threads"))?;
     let rows = sqlx::query(
         "SELECT explorer_root, COUNT(*) AS threads FROM conversations
-         WHERE explorer_root IS NOT NULL AND tangent_parent_id IS NULL GROUP BY explorer_root",
+         WHERE explorer_root IS NOT NULL AND tangent_parent_id IS NULL AND review_id IS NULL
+         GROUP BY explorer_root",
     )
     .fetch_all(&mut *read)
     .await
@@ -365,13 +367,15 @@ pub async fn thread_counts(db: &Database) -> Result<HashMap<String, u32>> {
 
 /// The ids of the folder's top-level threads. Their tangents cascade with
 /// them, so returning both would try to delete a child that is already gone.
+/// A review's threads are left to the review: removing the folder leaves them.
 pub async fn folder_threads(db: &Database, root: &str) -> Result<Vec<String>> {
     let mut read = db
         .begin_read()
         .await
         .map_err(folder_error("list the Explorer threads"))?;
     let threads = sqlx::query_scalar(
-        "SELECT id FROM conversations WHERE explorer_root = ? AND tangent_parent_id IS NULL",
+        "SELECT id FROM conversations
+         WHERE explorer_root = ? AND tangent_parent_id IS NULL AND review_id IS NULL",
     )
     .bind(root)
     .fetch_all(&mut *read)

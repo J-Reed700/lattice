@@ -1,4 +1,4 @@
-import { CheckCheck, Ellipsis, Pencil, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { CheckCheck, Ellipsis, FileDown, MessageSquarePlus, Pencil, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
 
 import { IconButton } from '@/components/ui/IconButton';
 import { Menu, MenuItem, MenuSeparator } from '@/components/ui/Menu';
@@ -7,12 +7,16 @@ import { toast } from '@/stores/toastStore';
 
 import { RepositorySettingsDialog } from './RepositorySettingsDialog';
 import { DeleteReviewDialog, RenameReviewDialog } from './ReviewDialogs';
+import { ReviewExportDialog } from './ReviewExportDialog';
 import { useRenameReview, useSetReviewState } from '../api/queries';
 import { useDeleteReviewAction } from '../hooks/useDeleteReviewAction';
+import { useReviewChatActions } from '../hooks/useReviewChatActions';
 import { baseName } from '../model/comparison';
+import { plural } from '../model/format';
+import { UNSENT_COMMENTS } from '../model/handoff';
 
 /** The dialogs the menu opens. The owner keeps them apart from the menu, so they outlive whatever shows the menu. */
-export type ReviewDialog = 'rename' | 'settings' | 'delete';
+export type ReviewDialog = 'rename' | 'settings' | 'delete' | 'export';
 
 export interface ReviewMenuProps {
   review: Wire.GitReviewDto;
@@ -22,8 +26,13 @@ export interface ReviewMenuProps {
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** What can be done to the review as a whole: rename it, mark it done, change its repository's settings, delete it. */
+/**
+ * What can be done to the review as a whole: hand its comments to the chat or
+ * export them, rename it, mark it done, change its repository's settings,
+ * delete it. Sending to the chat is offered where there is a chat to send to.
+ */
 export function ReviewMenu({ review, onOpen }: ReviewMenuProps) {
+  const chat = useReviewChatActions();
   const setState = useSetReviewState();
   const done = review.state === 'done';
 
@@ -44,6 +53,17 @@ export function ReviewMenu({ review, onOpen }: ReviewMenuProps) {
         </IconButton>
       }
     >
+      {chat && (
+        <MenuItem disabled={chat.busy || review.unsentComments === 0} onSelect={() => void chat.sendToChat(UNSENT_COMMENTS)}>
+          <MessageSquarePlus aria-hidden="true" />
+          {review.unsentComments > 0 ? `Send ${plural(review.unsentComments, 'comment', 'comments')} to chat` : 'Send to chat'}
+        </MenuItem>
+      )}
+      <MenuItem onSelect={() => onOpen('export')}>
+        <FileDown aria-hidden="true" />
+        Export as Markdown…
+      </MenuItem>
+      <MenuSeparator />
       <MenuItem onSelect={() => onOpen('rename')}>
         <Pencil aria-hidden="true" />
         Rename…
@@ -102,6 +122,7 @@ export function ReviewMenuDialogs({ review, dialog, onClose, onDeleted }: Review
           }}
         />
       )}
+      {dialog === 'export' && <ReviewExportDialog review={review} onClose={onClose} />}
       {dialog === 'settings' && review.root !== null && (
         <RepositorySettingsDialog root={review.root} repositoryName={baseName(review.root)} onClose={onClose} />
       )}
