@@ -20,6 +20,7 @@ import {
   useDeletePreset,
   useDeleteReview,
   useFileDiff,
+  usePrefetchFileDiff,
   useRefreshReview,
   useRememberPreset,
   useRenameReview,
@@ -163,6 +164,15 @@ describe("a file's diff", () => {
     expect(shown.result.current.data).toEqual(diff);
     expect(gitReviewFileDiff).toHaveBeenCalledTimes(1);
   });
+
+  it('is fetched ahead through the page\'s own API when a view asks for it', async () => {
+    const gitReviewFileDiff = vi.fn().mockResolvedValue(ok(diff));
+    api = createTestApi({ gitReviewFileDiff });
+    const { result } = renderHook(() => usePrefetchFileDiff(), { wrapper });
+    await result.current({ reviewId: 'r1', snapshotId: 's1', path: 'a.rs', options: OPTIONS });
+    expect(gitReviewFileDiff).toHaveBeenCalledWith('r1', 's1', 'a.rs', OPTIONS, false);
+    expect(client.getQueryData(gitReviewKeys.diff('r1', 's1', 'a.rs', OPTIONS, false))).toEqual(diff);
+  });
 });
 
 describe('what each write makes stale (design §12.7)', () => {
@@ -203,6 +213,18 @@ describe('what each write makes stale (design §12.7)', () => {
     expect(refetchTypes()).toEqual(['active', 'none']);
   });
 
+  it('deleting a review drops the files and diffs nothing is showing, and leaves another review\'s', async () => {
+    client.setQueryData(gitReviewKeys.files('r1', 's1', EMPTY_FILTER), list('a.rs'));
+    client.setQueryData(gitReviewKeys.diff('r1', 's1', 'a.rs', OPTIONS, false), { path: 'a.rs' });
+    client.setQueryData(gitReviewKeys.files('r2', 's1', EMPTY_FILTER), list('a.rs'));
+    api = createTestApi({ gitReviewDelete: vi.fn().mockResolvedValue(ok(null)) });
+    const { result } = renderHook(() => useDeleteReview(), { wrapper });
+    await run(result, { reviewId: 'r1', withConversations: false });
+    expect(client.getQueryData(gitReviewKeys.files('r1', 's1', EMPTY_FILTER))).toBeUndefined();
+    expect(client.getQueryData(gitReviewKeys.diff('r1', 's1', 'a.rs', OPTIONS, false))).toBeUndefined();
+    expect(client.getQueryData(gitReviewKeys.files('r2', 's1', EMPTY_FILTER))).toBeDefined();
+  });
+
   it('deleting a review with its conversations: the conversation lists too', async () => {
     api = createTestApi({ gitReviewDelete: vi.fn().mockResolvedValue(ok(null)) });
     const { result } = renderHook(() => useDeleteReview(), { wrapper });
@@ -210,14 +232,14 @@ describe('what each write makes stale (design §12.7)', () => {
     expect(invalidatedKeys()).toEqual([gitReviewKeys.reviewLists, conversationKeys.lists, gitReviewKeys.review('r1')]);
   });
 
-  it('refreshing: the review detail and its files, the new round shown at once', async () => {
+  it('refreshing: the review detail, its files and the review lists, the new round shown at once', async () => {
     const refreshed = review({ latestSequence: 2, snapshot: { ...review().snapshot, id: 's2', sequence: 2 } });
     const gitReviewRefresh = vi.fn().mockResolvedValue(ok({ review: refreshed, moved: 0, outdated: 0, fileGone: 0 }));
     api = createTestApi({ gitReviewRefresh });
     const { result } = renderHook(() => useRefreshReview(), { wrapper });
     await run(result, { reviewId: 'r1' });
     expect(gitReviewRefresh).toHaveBeenCalledWith('r1');
-    expect(invalidatedKeys()).toEqual([gitReviewKeys.review('r1'), gitReviewKeys.filesOf('r1')]);
+    expect(invalidatedKeys()).toEqual([gitReviewKeys.review('r1'), gitReviewKeys.filesOf('r1'), gitReviewKeys.reviewLists]);
     expect(client.getQueryData(gitReviewKeys.review('r1'))).toEqual(refreshed);
   });
 
@@ -227,7 +249,7 @@ describe('what each write makes stale (design §12.7)', () => {
     const { result } = renderHook(() => useSetComparison(), { wrapper });
     await run(result, { reviewId: 'r1', comparison: { mode: 'staged' } });
     expect(gitReviewSetComparison).toHaveBeenCalledWith('r1', { mode: 'staged' });
-    expect(invalidatedKeys()).toEqual([gitReviewKeys.review('r1'), gitReviewKeys.filesOf('r1')]);
+    expect(invalidatedKeys()).toEqual([gitReviewKeys.review('r1'), gitReviewKeys.filesOf('r1'), gitReviewKeys.reviewLists]);
   });
 
   it('marking a file viewed: the files of every round of the review', async () => {
@@ -279,6 +301,20 @@ describe('what each write makes stale (design §12.7)', () => {
       await done;
     });
     expect(invalidatedKeys()).toEqual([gitReviewKeys.presetsAll]);
+  });
+
+  it('reordering presets that the backend refuses puts the old order back', async () => {
+    const presets: Wire.PresetDto[] = [
+      { id: 'p1', root: null, name: 'One', filter: EMPTY_FILTER, position: 0 },
+      { id: 'p2', root: null, name: 'Two', filter: EMPTY_FILTER, position: 1 },
+    ];
+    client.setQueryData(gitReviewKeys.presets('/code/lattice'), presets);
+    api = createTestApi({ gitReviewReorderPresets: vi.fn().mockResolvedValue({ ok: false, error: 'The new order must list every preset once.' }) });
+    const { result } = renderHook(() => useReorderPresets(), { wrapper });
+    await act(async () => {
+      await expect(result.current.mutateAsync({ root: '/code/lattice', ids: ['p2', 'p1'] })).rejects.toThrow('The new order must list every preset once.');
+    });
+    expect(client.getQueryData<Wire.PresetDto[]>(gitReviewKeys.presets('/code/lattice'))?.map((preset) => preset.id)).toEqual(['p1', 'p2']);
   });
 
   it("saving a repository's settings: the settings, the repository reads and every file list", async () => {
@@ -354,6 +390,35 @@ describe('marking viewed shows at once', () => {
       await expect(result.current.mutateAsync({ reviewId: 'r1', snapshotId: 's1', path: 'a.rs', viewed: true })).rejects.toThrow('The review is gone.');
     });
     expect(viewedOf('a.rs')).toBe('no');
+  });
+
+  it('reads the lists again only once the last of several marks has been written', async () => {
+    client.setQueryData(key, list('a.rs', 'b.rs'));
+    const first = deferred<{ ok: true; data: null }>();
+    const second = deferred<{ ok: true; data: null }>();
+    const gitReviewSetViewed = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    api = createTestApi({ gitReviewSetViewed });
+    const { result } = renderHook(() => useSetViewed(), { wrapper });
+    let done!: Promise<unknown>[];
+    act(() => {
+      done = [
+        result.current.mutateAsync({ reviewId: 'r1', snapshotId: 's1', path: 'a.rs', viewed: true }),
+        result.current.mutateAsync({ reviewId: 'r1', snapshotId: 's1', path: 'b.rs', viewed: true }),
+      ];
+    });
+    await waitFor(() => expect(viewedOf('b.rs')).toBe('yes'));
+    await act(async () => {
+      first.resolve(ok(null));
+      await done[0];
+    });
+    // The second mark has not been written: reading now would answer without it and undo its tick.
+    expect(invalidatedKeys()).toEqual([]);
+    expect(viewedOf('b.rs')).toBe('yes');
+    await act(async () => {
+      second.resolve(ok(null));
+      await done[1];
+    });
+    expect(invalidatedKeys()).toEqual([gitReviewKeys.filesOf('r1')]);
   });
 
   it('leaves the lists of other rounds alone', async () => {

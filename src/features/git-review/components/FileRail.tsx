@@ -8,14 +8,16 @@ import { cn } from '@/lib/utils';
 import { NotInRound } from './NotInRound';
 import { StatusBadge } from './StatusBadge';
 import { useDiscussions } from '../api/discussions';
+import { orderColumns } from '../model/columns';
 import { groupByPath, isFileGone, visibleDiscussions } from '../model/discussions';
 import { statusLabel } from '../model/filter';
 import { plural } from '../model/format';
 import { useDiscussionViewStore } from '../stores/discussionViewStore';
+import { useReviewViewStore } from '../stores/reviewViewStore';
 
 export interface FileRailProps {
   reviewId: string;
-  /** The files the backend returned, in tree order: what the strip shows. */
+  /** The files the backend returned, in tree order; the rail lists them in the order the strip shows its columns. */
   files: readonly Wire.FileChangeDto[];
   focusedPath: string | null;
   onSelect: (path: string) => void;
@@ -31,14 +33,16 @@ function describeFile(file: Wire.FileChangeDto): string {
 }
 
 /**
- * A thin list of the columns: status, name, whether it is viewed and how many
- * discussions are open on it. Pressing one scrolls the strip to its column;
- * the focused column stays marked and in view. Under it, "Not in this round"
- * lists the discussions on files the round no longer has, which no column
- * shows, so it is there even when the round has no files left.
+ * A thin list of the columns, in their order: status, name, whether it is
+ * viewed and how many discussions are open on it. Pressing one scrolls the
+ * strip to its column; the focused column stays marked and in view. Under it,
+ * "Not in this round" lists the discussions on files the round no longer has,
+ * which no column shows, so it is there even when the round has no files left.
  */
 export function FileRail({ reviewId, files, focusedPath, onSelect }: FileRailProps) {
   const list = useRef<HTMLUListElement>(null);
+  const order = useReviewViewStore((state) => state.columnOrder);
+  const columns = useMemo(() => orderColumns(files, order), [files, order]);
   const discussions = useDiscussions(reviewId);
   const hideResolved = useDiscussionViewStore((state) => state.hideResolved);
   const gone = useMemo(() => {
@@ -59,7 +63,7 @@ export function FileRail({ reviewId, files, focusedPath, onSelect }: FileRailPro
       className="flex w-[232px] shrink-0 flex-col border-r border-border-subtle bg-surface-sunken/70"
     >
       <ul ref={list} className="min-h-0 flex-1 overflow-y-auto py-1.5">
-        {files.map((file) => {
+        {columns.map((file) => {
           const slash = file.path.lastIndexOf('/');
           const name = file.path.slice(slash + 1);
           const directory = slash > 0 ? file.path.slice(0, slash) : '';

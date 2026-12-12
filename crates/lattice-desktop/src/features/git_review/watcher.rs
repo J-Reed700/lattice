@@ -18,10 +18,16 @@
 //! wasted look costs less than a missed change.
 //!
 //! Windows share one watch per review. Each `watch` counts, each `unwatch`
-//! takes its count back, and the watch ends with the last.
+//! takes its count back, and the watch ends with the last, or with the review
+//! (`end_watch`). One caller at a time sets a watch up, and each setup is
+//! numbered ([`Arming`]): a setup whose watch was let go meanwhile, or that a
+//! newer one replaced, finds so when it arrives and takes nothing. A new
+//! comparison can put the head elsewhere (commits to the files on disk), and
+//! what is watched depends on it, so the watch is set up again for it.
 //!
 //! While a watch is live, `get` answers with what the last look found instead
-//! of walking the repository again on every call.
+//! of walking the repository again on every call, and never waits for a look
+//! that is walking it.
 
 use super::errors::review_not_found;
 use super::repository::{self, ReviewRecord, SnapshotRecord};
@@ -29,15 +35,16 @@ use super::service::{blocking, GitReviewService};
 use super::session::ReviewSession;
 use crate::infrastructure::fs_watch::{self, Change, ChangeReceiver, FsWatcher};
 use lattice_core::application::contracts::git_review::{ReviewChangedDto, StalenessDto};
-use lattice_core::application::ports::git_repository::FingerprintOptions;
+use lattice_core::application::ports::git_repository::{FingerprintOptions, GitRepositoryPort};
 use lattice_core::domain::git_review::{HeadKind, RepoPath, ReviewId, SnapshotId};
 use lattice_core::shared::Result;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
+use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use tokio::task::JoinHandle;
 
@@ -76,18 +83,40 @@ impl Known {
     }
 }
 
+/// What a live watch's looks and `get` share.
+pub(super) struct Looks {
+    /// What the last look found. Held only to read and to write it, never
+    /// across a walk of the repository, so `get` does not wait for one.
+    known: AsyncMutex<Known>,
+    /// Held for the whole of a look, so looks go one at a time.
+    one_at_a_time: AsyncMutex<()>,
+    /// How many looks have finished.
+    done: AtomicU32,
+}
+
+impl Looks {
+    fn new() -> Self {
+        Self {
+            known: AsyncMutex::new(Known::new()),
+            one_at_a_time: AsyncMutex::new(()),
+            done: AtomicU32::new(0),
+        }
+    }
+}
+
 /// A live watch: the debounced watchers, the tasks that turn their changes
-/// into looks, and what the last look found. Dropping it stops all of them.
-struct Armed {
+/// into looks, and what the looks found. Dropping it stops all of them.
+pub(super) struct Armed {
+    /// The kind of head it was set up for, which decides whether the files on
+    /// disk are watched.
+    head: HeadKind,
     tasks: Vec<JoinHandle<()>>,
     _watchers: Vec<FsWatcher>,
     /// Asks for a look, as a change under a watched path does: what tests
     /// stand in for the watchers with.
     #[cfg(test)]
     nudge: mpsc::Sender<()>,
-    known: Arc<AsyncMutex<Known>>,
-    /// How many looks have finished.
-    looks: Arc<AtomicU32>,
+    looks: Arc<Looks>,
 }
 
 impl Drop for Armed {
@@ -102,8 +131,9 @@ impl Drop for Armed {
 struct Entry {
     /// Windows that have asked to watch the review and not yet let go.
     holders: u32,
-    /// Someone is setting the watch up, so nobody else needs to.
-    arming: bool,
+    /// The setup under way, by its number. `None` when no one is setting the
+    /// watch up.
+    arming: Option<u64>,
     /// `None` while arming, or when there is nothing to watch (the folder is
     /// gone): the page still opens, it just isn't told about changes.
     armed: Option<Armed>,
@@ -113,44 +143,105 @@ struct Entry {
 #[derive(Default)]
 pub(super) struct Watches {
     live: Mutex<HashMap<ReviewId, Entry>>,
+    /// Numbers the setups, each higher than the one before.
+    setups: AtomicU64,
 }
 
-impl Watches {
-    /// Counts one more window on the review. True when the caller is the one
-    /// to set the watch up.
-    fn join(&self, review: &ReviewId) -> bool {
-        let mut live = self.live.lock();
-        let entry = live.entry(review.clone()).or_default();
-        entry.holders = entry.holders.saturating_add(1);
-        let arm = entry.armed.is_none() && !entry.arming;
-        entry.arming |= arm;
-        arm
-    }
+/// The right to set a review's watch up, held while it is done. It ends in
+/// [`finish`](Self::finish), with what the setup made. One dropped before that
+/// (its caller gave up) gives the right back, so the review can be set up
+/// again rather than wait forever for a setup that will never arrive.
+pub(super) struct Arming<'a> {
+    watches: &'a Watches,
+    review: ReviewId,
+    number: u64,
+    finished: bool,
+}
 
-    /// Takes the watch a caller set up, unless every window has let go of the
-    /// review meanwhile or another watch got there first.
-    fn arrived(&self, review: &ReviewId, armed: Option<Armed>) {
-        let unused = {
-            let mut live = self.live.lock();
-            match live.get_mut(review) {
-                Some(entry) => {
-                    entry.arming = false;
-                    if entry.armed.is_none() && entry.holders > 0 {
-                        entry.armed = armed;
-                        None
-                    } else {
-                        armed
+impl Arming<'_> {
+    /// Hands in what the setup made, which is taken unless the setup was
+    /// overtaken: every window let go of the review meanwhile, or a newer
+    /// setup was begun. It replaces the watch the review had, if any. Returns
+    /// what the new watch's looks share when it was taken, for its first look.
+    pub(super) fn finish(mut self, armed: Option<Armed>) -> Option<Arc<Looks>> {
+        self.finished = true;
+        let (taken, spare) = {
+            let mut live = self.watches.live.lock();
+            match live.get_mut(&self.review) {
+                Some(entry) if entry.arming == Some(self.number) => {
+                    entry.arming = None;
+                    match armed {
+                        Some(armed) => (Some(Arc::clone(&armed.looks)), entry.armed.replace(armed)),
+                        None => (None, None),
                     }
                 }
-                None => armed,
+                _ => (None, armed),
             }
         };
         // Stopping a watch can wait on its thread: not under the lock.
-        drop(unused);
+        drop(spare);
+        taken
+    }
+}
+
+impl Drop for Arming<'_> {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        let mut live = self.watches.live.lock();
+        if let Some(entry) = live.get_mut(&self.review) {
+            if entry.arming == Some(self.number) {
+                entry.arming = None;
+            }
+        }
+    }
+}
+
+impl Watches {
+    /// Counts one more window on the review. `Some` when the caller is the one
+    /// to set the watch up.
+    pub(super) fn join(&self, review: &ReviewId) -> Option<Arming<'_>> {
+        let mut live = self.live.lock();
+        let entry = live.entry(review.clone()).or_default();
+        entry.holders = entry.holders.saturating_add(1);
+        if entry.armed.is_some() || entry.arming.is_some() {
+            return None;
+        }
+        Some(self.begin(review, entry))
+    }
+
+    /// Asks to set up again the watch of a review that is watched, for a head
+    /// of kind `head`. `None` when nobody watches the review, or its watch is
+    /// already one for that kind of head. A setup under way is overtaken: it
+    /// may have been begun for the head the review had.
+    pub(super) fn renew(&self, review: &ReviewId, head: HeadKind) -> Option<Arming<'_>> {
+        let mut live = self.live.lock();
+        let entry = live.get_mut(review)?;
+        let current =
+            entry.arming.is_none() && entry.armed.as_ref().is_some_and(|armed| armed.head == head);
+        if current {
+            return None;
+        }
+        Some(self.begin(review, entry))
+    }
+
+    fn begin(&self, review: &ReviewId, entry: &mut Entry) -> Arming<'_> {
+        let number = self
+            .setups
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
+        entry.arming = Some(number);
+        Arming {
+            watches: self,
+            review: review.clone(),
+            number,
+            finished: false,
+        }
     }
 
     /// Takes one window off the review; the watch ends with the last.
-    fn leave(&self, review: &ReviewId) {
+    pub(super) fn leave(&self, review: &ReviewId) {
         let ended = {
             let mut live = self.live.lock();
             let last = live.get_mut(review).map(|entry| {
@@ -166,10 +257,18 @@ impl Watches {
         drop(ended);
     }
 
-    fn known(&self, review: &ReviewId) -> Option<Arc<AsyncMutex<Known>>> {
+    /// Ends the review's watch whoever holds it: the review is gone. The
+    /// windows' own `unwatch`es then find nothing to take.
+    fn end(&self, review: &ReviewId) {
+        let ended = self.live.lock().remove(review);
+        // Stopping a watch can wait on its thread: not under the lock.
+        drop(ended);
+    }
+
+    fn looks_of(&self, review: &ReviewId) -> Option<Arc<Looks>> {
         let live = self.live.lock();
         let armed = live.get(review)?.armed.as_ref()?;
-        Some(Arc::clone(&armed.known))
+        Some(Arc::clone(&armed.looks))
     }
 
     #[cfg(test)]
@@ -196,9 +295,23 @@ impl Watches {
     /// How many looks the review's watch has finished.
     #[cfg(test)]
     pub(super) fn looks(&self, review: &ReviewId) -> Option<u32> {
+        Some(self.looks_of(review)?.done.load(Ordering::SeqCst))
+    }
+
+    /// The kind of head the review's watch was set up for.
+    #[cfg(test)]
+    pub(super) fn head_of(&self, review: &ReviewId) -> Option<HeadKind> {
         let live = self.live.lock();
-        let armed = live.get(review)?.armed.as_ref()?;
-        Some(armed.looks.load(Ordering::SeqCst))
+        Some(live.get(review)?.armed.as_ref()?.head)
+    }
+
+    /// Whether a setup of the review's watch is under way.
+    #[cfg(test)]
+    pub(super) fn arming(&self, review: &ReviewId) -> bool {
+        self.live
+            .lock()
+            .get(review)
+            .is_some_and(|entry| entry.arming.is_some())
     }
 }
 
@@ -228,10 +341,23 @@ pub(super) struct Relevance {
 }
 
 impl Relevance {
-    pub(super) fn for_review(root: &Path, head: HeadKind) -> Self {
+    /// What matters to a review whose round has a head of kind `head`, in the
+    /// repository `git` opened: the directories git itself resolved for it,
+    /// not any a file in the worktree names.
+    pub(super) fn for_review(git: &dyn GitRepositoryPort, head: HeadKind) -> Self {
+        Self::of(git.git_dir(), git.common_dir(), git.root(), head)
+    }
+
+    /// The same from the places themselves: the git directory, the common one
+    /// (the same directory unless this is a linked worktree) and the worktree.
+    pub(super) fn of(git_dir: &Path, common_dir: &Path, worktree: &Path, head: HeadKind) -> Self {
+        let mut git_dirs = vec![git_dir.to_path_buf()];
+        if common_dir != git_dir {
+            git_dirs.push(common_dir.to_path_buf());
+        }
         Self {
-            git_dirs: git_dirs(root),
-            worktree: (head == HeadKind::Worktree).then(|| root.to_path_buf()),
+            git_dirs,
+            worktree: (head == HeadKind::Worktree).then(|| worktree.to_path_buf()),
         }
     }
 
@@ -293,41 +419,6 @@ impl Relevance {
     }
 }
 
-/// The git directories of the repository whose worktree is `root`: its `.git`
-/// directory, or, for a linked worktree or a submodule where `.git` is a file
-/// pointing elsewhere, the directory it names and the common directory that
-/// holds the refs. Empty when `root` has neither.
-pub(super) fn git_dirs(root: &Path) -> Vec<PathBuf> {
-    let dot_git = root.join(".git");
-    // repository-barrier-allow: the repository's own directory is the resource being watched, not state the feature decides on
-    if dot_git.is_dir() {
-        return std::fs::canonicalize(&dot_git).into_iter().collect();
-    }
-    let Ok(pointer) = std::fs::read_to_string(&dot_git) else {
-        return Vec::new();
-    };
-    let Some(target) = pointer
-        .lines()
-        .find_map(|line| line.strip_prefix("gitdir:"))
-        .map(str::trim)
-    else {
-        return Vec::new();
-    };
-    // `join` takes an absolute target as it is.
-    let Ok(gitdir) = std::fs::canonicalize(root.join(target)) else {
-        return Vec::new();
-    };
-    let mut dirs = vec![gitdir.clone()];
-    if let Ok(common) = std::fs::read_to_string(gitdir.join("commondir")) {
-        if let Ok(common) = std::fs::canonicalize(gitdir.join(common.trim())) {
-            if common != gitdir {
-                dirs.push(common);
-            }
-        }
-    }
-    dirs
-}
-
 /// What one look concluded about the watch.
 enum Looked {
     Seen,
@@ -345,18 +436,16 @@ impl GitReviewService {
         let (record, snapshot) = repository::review_with_latest(&self.database, review)
             .await?
             .ok_or_else(review_not_found)?;
-        if !self.watches.join(review) {
+        let Some(arming) = self.watches.join(review) else {
             return Ok(());
-        }
+        };
         let armed = self.arm(review, &record, snapshot.head_kind).await;
-        let first = armed
-            .as_ref()
-            .map(|armed| (Arc::clone(&armed.known), Arc::clone(&armed.looks)));
-        self.watches.arrived(review, armed);
         // The first look, once the watch is in place: a change made since the
-        // page last asked is not lost, and the page learns of it now.
-        if let Some((known, looks)) = first {
-            if let Err(error) = self.counted_look(review, &known, &looks).await {
+        // page last asked is not lost, and the page learns of it now. A watch
+        // that was let go, or replaced, while it was being set up is not
+        // looked at.
+        if let Some(looks) = arming.finish(armed) {
+            if let Err(error) = self.counted_look(review, &looks).await {
                 tracing::debug!(%error, "A review's first look failed");
             }
         }
@@ -369,6 +458,30 @@ impl GitReviewService {
         self.watches.leave(review);
     }
 
+    /// Ends the review's watch for every window: the review was deleted.
+    pub(super) fn end_watch(&self, review: &ReviewId) {
+        self.watches.end(review);
+    }
+
+    /// Sets the review's watch up again for the round it has now, when that
+    /// round's head is another kind than the watch was made for: a new
+    /// comparison can compare the files on disk where it compared commits, and
+    /// only a watch of the worktree hears them change. Nothing is done for a
+    /// review nobody watches. The new round is fresh, so there is no first
+    /// look.
+    pub(super) async fn rewatch(self: &Arc<Self>, review: &ReviewId) {
+        let Ok(Some((record, snapshot))) =
+            repository::review_with_latest(&self.database, review).await
+        else {
+            return;
+        };
+        let Some(arming) = self.watches.renew(review, snapshot.head_kind) else {
+            return;
+        };
+        let armed = self.arm(review, &record, snapshot.head_kind).await;
+        arming.finish(armed);
+    }
+
     /// The staleness `get` reports: the last look's, while the review is being
     /// watched and the look was of this round, else a walk of the repository.
     pub(super) async fn latest_staleness(
@@ -376,16 +489,24 @@ impl GitReviewService {
         review: &ReviewRecord,
         snapshot: &SnapshotRecord,
     ) -> Result<StalenessDto> {
-        let Some(known) = self.watches.known(&review.id) else {
+        let Some(looks) = self.watches.looks_of(&review.id) else {
             return self.staleness(review, snapshot).await;
         };
-        // Held across the walk, as a look holds it, so the two never disagree.
-        let mut known = known.lock().await;
         let round = round_key(snapshot);
+        {
+            let known = looks.known.lock().await;
+            if known.round.as_ref() == Some(&round) {
+                return Ok(known.staleness);
+            }
+        }
+        // Walked without `known` held: a look must not wait for this walk to
+        // record what it found, nor another `get` to read it.
+        let staleness = self.staleness(review, snapshot).await?;
+        let mut known = looks.known.lock().await;
+        // A look that finished meanwhile has the later word on this round.
         if known.round.as_ref() == Some(&round) {
             return Ok(known.staleness);
         }
-        let staleness = self.staleness(review, snapshot).await?;
         known.round = Some(round);
         known.staleness = staleness;
         Ok(staleness)
@@ -406,33 +527,34 @@ impl GitReviewService {
                 return None;
             }
         };
-        let root = session.root().to_path_buf();
-        let (relevance, watchers, receivers) = blocking(move || {
-            let relevance = Relevance::for_review(&root, head);
-            let mut watchers = Vec::new();
-            let mut receivers = Vec::new();
-            for path in relevance.watch_paths() {
-                match fs_watch::watch(&path, DEBOUNCE, WATCHER_LABEL) {
-                    Ok((watcher, changes)) => {
-                        watchers.push(watcher);
-                        receivers.push(changes);
-                    }
-                    Err(error) => {
-                        tracing::debug!(%error, path = %path.display(), "A review's repository can't be watched here");
+        let (relevance, watchers, receivers) = {
+            let session = Arc::clone(&session);
+            blocking(move || {
+                let relevance = Relevance::for_review(session.repository(), head);
+                let mut watchers = Vec::new();
+                let mut receivers = Vec::new();
+                for path in relevance.watch_paths() {
+                    match fs_watch::watch(&path, DEBOUNCE, WATCHER_LABEL) {
+                        Ok((watcher, changes)) => {
+                            watchers.push(watcher);
+                            receivers.push(changes);
+                        }
+                        Err(error) => {
+                            tracing::debug!(%error, path = %path.display(), "A review's repository can't be watched here");
+                        }
                     }
                 }
-            }
-            Ok((relevance, watchers, receivers))
-        })
-        .await
-        .ok()?;
+                Ok((relevance, watchers, receivers))
+            })
+            .await
+            .ok()?
+        };
         if receivers.is_empty() {
             return None;
         }
         let relevance = Arc::new(relevance);
         let (nudge, bursts) = mpsc::channel(1);
-        let known = Arc::new(AsyncMutex::new(Known::new()));
-        let looks = Arc::new(AtomicU32::new(0));
+        let looks = Arc::new(Looks::new());
         let mut tasks = Vec::new();
         for changes in receivers {
             // raw-spawn: ends with its watch, which aborts it when the last window lets go
@@ -448,28 +570,22 @@ impl GitReviewService {
             Arc::downgrade(self),
             review.clone(),
             bursts,
-            Arc::clone(&known),
             Arc::clone(&looks),
         )));
         Some(Armed {
+            head,
             tasks,
             _watchers: watchers,
             #[cfg(test)]
             nudge,
-            known,
             looks,
         })
     }
 
     /// A look, counted whether it succeeded or not.
-    async fn counted_look(
-        &self,
-        review: &ReviewId,
-        known: &AsyncMutex<Known>,
-        looks: &AtomicU32,
-    ) -> Result<Looked> {
-        let looked = self.look(review, known).await;
-        looks.fetch_add(1, Ordering::SeqCst);
+    async fn counted_look(&self, review: &ReviewId, looks: &Looks) -> Result<Looked> {
+        let looked = self.look(review, looks).await;
+        looks.done.fetch_add(1, Ordering::SeqCst);
         looked
     }
 
@@ -479,8 +595,12 @@ impl GitReviewService {
     /// The first look of a round compares with "nothing has moved": a round
     /// that was just made (or just refreshed) starts fresh, so the first thing
     /// found after it is news.
-    async fn look(&self, review: &ReviewId, known: &AsyncMutex<Known>) -> Result<Looked> {
-        let mut known = known.lock().await;
+    ///
+    /// The repository is walked with no lock on what is known held: `get`
+    /// reads it, and must not wait behind the walk. Looks themselves go one at
+    /// a time, so what each finds is compared with what the one before found.
+    async fn look(&self, review: &ReviewId, looks: &Looks) -> Result<Looked> {
+        let _turn = looks.one_at_a_time.lock().await;
         let Some((record, snapshot)) =
             repository::review_with_latest(&self.database, review).await?
         else {
@@ -489,6 +609,7 @@ impl GitReviewService {
         let staleness = self.staleness(&record, &snapshot).await?;
         let refs = self.refs_digest(&record).await;
         let round = round_key(&snapshot);
+        let mut known = looks.known.lock().await;
         let before = if known.round.as_ref() == Some(&round) {
             known.staleness
         } else {
@@ -534,7 +655,9 @@ fn round_key(snapshot: &SnapshotRecord) -> RoundKey {
 }
 
 /// Turns what one watcher reports into requests for a look: the bursts in
-/// which some change can matter.
+/// which some change can matter. Ends when nothing is listening for the
+/// requests any more (the review is gone), since nothing it forwards would be
+/// heard.
 async fn forward(
     mut changes: ChangeReceiver,
     relevance: Arc<Relevance>,
@@ -543,8 +666,11 @@ async fn forward(
 ) {
     while let Some(change) = changes.recv().await {
         if burst_matters(change, &relevance, &session).await {
-            // A request already waiting covers this one.
-            let _ = nudge.try_send(());
+            match nudge.try_send(()) {
+                // A request already waiting covers this one.
+                Ok(()) | Err(TrySendError::Full(())) => {}
+                Err(TrySendError::Closed(())) => break,
+            }
         }
     }
 }
@@ -595,8 +721,7 @@ async fn run(
     service: Weak<GitReviewService>,
     review: ReviewId,
     mut requests: mpsc::Receiver<()>,
-    known: Arc<AsyncMutex<Known>>,
-    looks: Arc<AtomicU32>,
+    looks: Arc<Looks>,
 ) {
     while requests.recv().await.is_some() {
         // One look covers every request that arrived while the last one ran.
@@ -604,9 +729,12 @@ async fn run(
         let Some(service) = service.upgrade() else {
             break;
         };
-        match service.counted_look(&review, &known, &looks).await {
+        match service.counted_look(&review, &looks).await {
             Ok(Looked::Seen) => {}
-            Ok(Looked::Gone) => break,
+            Ok(Looked::Gone) => {
+                service.end_watch(&review);
+                break;
+            }
             Err(error) => tracing::debug!(%error, "A review's look failed"),
         }
     }

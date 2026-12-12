@@ -30,6 +30,7 @@ vi.mock('@/features/chat/components/ChatPanel', () => ({
   ),
 }));
 vi.mock('../ReviewChatDrafts', () => ({ ReviewChatDrafts: ({ conversationId }: { conversationId: string }) => <p>Drafts of {conversationId}</p> }));
+vi.mock('../ReviewChatPass', () => ({ ReviewChatPass: ({ reviewId }: { reviewId: string }) => <p>Pass of {reviewId}</p> }));
 vi.mock('../ReviewSelectionChip', () => ({ ReviewSelectionChip: () => <span>Selected lines chip</span> }));
 
 const thread = (id: string, title: string, updatedAt = '2026-12-10T12:00:00Z') => ({ id, title, updatedAt });
@@ -58,9 +59,10 @@ function show(threads: ReviewThreads, focusRequest = 0) {
 }
 
 describe('the chat column', () => {
-  it('shows the active thread in the ordinary chat, with the drafts line and the selection chip in the composer', () => {
+  it('shows the active thread in the ordinary chat, with the pass and drafts lines and the selection chip in the composer', () => {
     show(threadsOf());
     expect(screen.getByTestId('scoped-conversation')).toHaveAttribute('data-conversation-id', 't1');
+    expect(screen.getByTestId('composer-notice')).toHaveTextContent('Pass of r1');
     expect(screen.getByTestId('composer-notice')).toHaveTextContent('Drafts of t1');
     expect(screen.getByTestId('composer-chips')).toHaveTextContent('Selected lines chip');
     expect(screen.getByRole('button', { name: /Fix the parser · Dec 10/ })).toBeInTheDocument();

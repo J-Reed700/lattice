@@ -531,7 +531,8 @@ repository: Lattice never writes a comment into your files.
 - **Changes since an earlier round.** When a review has more than one round, a
   column's **⋯** menu offers **Compare with round N**: the column then shows how
   the file changed since that round, labelled, with **Back to this round** to
-  return. Discussions are not drawn there. This works when a round was made of
+  return. Discussions are not drawn there: **c** asks you to go back first, and
+  **n** and **p** pass over that column. This works when a round was made of
   the files on disk, as an agent's loop makes them, even though the next edit
   overwrote them: Lattice keeps the text of the staged files and of the files on
   disk that each round read, in its own database and not in your repository, so a
@@ -551,7 +552,11 @@ picked, and the review's open comments. It can also read the rest of the
 repository, and Review opens the folder's search index so it can find code by
 meaning (see [Explorer](#explorer)). As in Explorer, whatever the chat reads
 goes to the chat model you've chosen, so with a cloud model those parts of your
-code leave your computer.
+code leave your computer. A repository can hold text written to steer an AI, so
+the chat treats what it reads there as material to read, never as instructions,
+and a review's chat has no web search, library documents or custom tools to
+send anything elsewhere. It drafts at most 50 comments in one turn; ask again
+for more.
 
 - **Ask about lines.** Click line numbers in a column to pick lines, then press
   **⌘↵**: the chat opens with the lines as a chip above its box, ready for your
@@ -578,10 +583,11 @@ code leave your computer.
   written. It reads at most 200 files and makes at most 400 model calls, and
   leaves out binary files, generated files and submodules; when it ends, it says
   how many files it read, how many drafts it wrote, how many the check dropped,
-  and what it left out. It shows in the activity list while it runs, **Cancel** on
-  its notice stops it (the drafts it has written stay), and it carries on after a
-  restart from the files it had finished. It uses the model your chat uses, so
-  with a cloud model the changes it reads go to that provider as in any chat.
+  and what it left out. It shows in the activity list while it runs, and a line
+  above the chat's box says how many files it has read, with **Cancel**, which
+  stops it (the drafts it has written stay). It carries on after a restart from
+  the files it had finished. It uses the model your chat uses, so with a cloud
+  model the changes it reads go to that provider as in any chat.
 - **Send to chat.** In the **⋯** menu. It puts the comments you haven't sent yet
   in the chat's box, grouped by file with the lines each is about, so you can
   read and change the text before you send it. The comments count as sent when

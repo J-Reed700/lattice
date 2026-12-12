@@ -12,30 +12,31 @@ import { wasSent, type PendingHandoff } from '../model/handoff';
  * sent only then, not when the text is placed: a reader who clears the
  * composer, or whose message fails, has sent nothing.
  *
- * It watches the conversation's saved messages in the cache, which the chat
- * keeps up to date as turns land, and never fetches. `onSent` runs once per
- * pending handoff.
+ * It watches the saved messages of every conversation a handoff waits in, in
+ * the cache, which the chat keeps up to date as turns land, and never
+ * fetches. `onSent` runs once per pending handoff, each for its own comments.
  */
-export function useHandoffTracker(pending: PendingHandoff | null, onSent: (pending: PendingHandoff) => void): void {
+export function useHandoffTracker(pending: readonly PendingHandoff[], onSent: (pending: PendingHandoff) => void): void {
   const client = useQueryClient();
   const sent = useEffectEvent(onSent);
 
   useEffect(() => {
-    if (!pending) return;
-    const key = conversationKeys.messages(pending.conversationId);
-    const hash = hashKey(key);
-    let done = false;
+    if (pending.length === 0) return;
+    const hashes = new Set(pending.map((item) => hashKey(conversationKeys.messages(item.conversationId))));
+    const done = new Set<PendingHandoff>();
     const check = () => {
-      if (done) return;
-      const messages = client.getQueryData<ConversationMessage[]>(key);
-      if (messages && wasSent(pending, messages)) {
-        done = true;
-        sent(pending);
+      for (const item of pending) {
+        if (done.has(item)) continue;
+        const messages = client.getQueryData<ConversationMessage[]>(conversationKeys.messages(item.conversationId));
+        if (messages && wasSent(item, messages)) {
+          done.add(item);
+          sent(item);
+        }
       }
     };
     check();
     const unsubscribe = client.getQueryCache().subscribe((event) => {
-      if (event.type === 'updated' && event.query.queryHash === hash) check();
+      if (event.type === 'updated' && hashes.has(event.query.queryHash)) check();
     });
     return unsubscribe;
   }, [client, pending]);

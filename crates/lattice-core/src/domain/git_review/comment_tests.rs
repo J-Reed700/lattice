@@ -314,6 +314,17 @@ fn a_comment_that_contradicts_itself_does_not_validate() {
     forge_draft.status = CommentStatus::Draft;
     assert!(forge_draft.validate().is_err());
 
+    let mut unidentified_forge = from_forge("f1", "1", 1);
+    unidentified_forge.forge_comment_id = None;
+    assert!(unidentified_forge.validate().is_err());
+
+    let mut users_draft = by_user("c1", 1);
+    users_draft.status = CommentStatus::Draft;
+    assert!(
+        users_draft.validate().is_err(),
+        "the user's own comment is never a draft"
+    );
+
     let mut failed_without_reason = by_user("c1", 1);
     failed_without_reason.publish = PublishState::Failed;
     assert!(failed_without_reason.validate().is_err());

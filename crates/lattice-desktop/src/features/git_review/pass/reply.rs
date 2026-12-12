@@ -54,11 +54,15 @@ pub fn verdicts(reply: &str, asked: usize) -> Result<Vec<Verdict>, Unreadable> {
             let n = usize::try_from(n)
                 .ok()
                 .filter(|n| (1..=asked).contains(n))?;
+            // A word that is neither a yes nor a no decides nothing: the
+            // draft is counted as not decided, not as dropped.
             let keep = match item.get("keep")? {
                 Value::Bool(keep) => *keep,
-                Value::String(word) => {
-                    matches!(word.trim().to_lowercase().as_str(), "true" | "yes" | "keep")
-                }
+                Value::String(word) => match word.trim().to_lowercase().as_str() {
+                    "true" | "yes" | "keep" => true,
+                    "false" | "no" | "drop" => false,
+                    _ => return None,
+                },
                 _ => return None,
             };
             Some(Verdict { n, keep })
@@ -67,43 +71,51 @@ pub fn verdicts(reply: &str, asked: usize) -> Result<Vec<Verdict>, Unreadable> {
 }
 
 /// The list the answer holds: the answer is one, or an object that holds one
-/// under one of `keys`, or a list sits inside it between text and a fence.
+/// under one of `keys`, or one comment on its own, or the same sits inside it
+/// between prose and a fence.
+///
+/// Prose around the list may hold brackets of its own (`[src/a.rs]`, `[1]`),
+/// so every opening bracket is tried, and the first complete JSON value from
+/// it is read whatever follows. A list found that way must be empty or hold a
+/// comment, so that `[1]` in a sentence is not mistaken for the answer.
 fn list_in(reply: &str, keys: &[&str]) -> Option<Vec<Value>> {
     let whole = reply.trim();
-    let candidates = [
-        Some(whole),
-        between(whole, '[', ']'),
-        between(whole, '{', '}'),
-    ];
-    for candidate in candidates.into_iter().flatten() {
-        let Ok(value) = serde_json::from_str::<Value>(candidate) else {
-            continue;
-        };
-        match value {
-            Value::Array(items) => return Some(items),
-            Value::Object(map) => {
-                for key in keys {
-                    if let Some(Value::Array(items)) = map.get(*key) {
-                        return Some(items.clone());
-                    }
-                }
-                // One comment on its own, not in a list.
-                if map.contains_key("comment") || map.contains_key("body") {
-                    return Some(vec![Value::Object(map)]);
-                }
-            }
-            _ => {}
-        }
+    if let Some(items) = serde_json::from_str::<Value>(whole)
+        .ok()
+        .and_then(|value| list_of(value, keys))
+    {
+        return Some(items);
     }
-    None
+    whole
+        .char_indices()
+        .filter(|(_, c)| matches!(c, '[' | '{'))
+        .find_map(|(at, _)| {
+            let value = serde_json::Deserializer::from_str(whole.get(at..)?)
+                .into_iter::<Value>()
+                .next()?
+                .ok()?;
+            list_of(value, keys)
+                .filter(|items| items.is_empty() || items.iter().any(Value::is_object))
+        })
 }
 
-/// The text from the first `open` to the last `close`, both included.
-fn between(text: &str, open: char, close: char) -> Option<&str> {
-    let start = text.find(open)?;
-    let end = text.rfind(close)?;
-    text.get(start..end.checked_add(close.len_utf8())?)
-        .filter(|found| found.len() >= 2)
+/// The list `value` is, or holds under one of `keys`; or `value` alone, when
+/// it is one comment.
+fn list_of(value: Value, keys: &[&str]) -> Option<Vec<Value>> {
+    match value {
+        Value::Array(items) => Some(items),
+        Value::Object(map) => {
+            for key in keys {
+                if let Some(Value::Array(items)) = map.get(*key) {
+                    return Some(items.clone());
+                }
+            }
+            // One comment on its own, not in a list.
+            (map.contains_key("comment") || map.contains_key("body"))
+                .then(|| vec![Value::Object(map)])
+        }
+        _ => None,
+    }
 }
 
 fn finding(value: &Value) -> Result<Finding, String> {

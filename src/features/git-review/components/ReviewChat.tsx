@@ -10,6 +10,7 @@ import { ScopedConversationProvider } from '@/features/chat/components/tangents/
 import { cn } from '@/lib/utils';
 
 import { ReviewChatDrafts } from './ReviewChatDrafts';
+import { ReviewChatPass } from './ReviewChatPass';
 import { ReviewSelectionChip } from './ReviewSelectionChip';
 import { useComposerFocus } from '../hooks/useComposerFocus';
 
@@ -32,7 +33,8 @@ export interface ReviewChatProps {
  * The chat column (design §12.6): this review's threads and the ordinary chat,
  * `ExplorerChat`'s shape. The chat sees the diff, the column in focus and the
  * lines picked, which the chip above the composer shows; the drafts it writes
- * appear in the columns, and a line above the composer says that they wait.
+ * appear in the columns, and a line above the composer says that they wait. A
+ * background review in progress has a line there too.
  */
 export function ReviewChat({ reviewId, threads, focusRequest }: ReviewChatProps) {
   const [open, setOpen] = useState(false);
@@ -114,7 +116,12 @@ export function ReviewChat({ reviewId, threads, focusRequest }: ReviewChatProps)
       {threads.activeId ? (
         <ScopedConversationProvider conversationId={threads.activeId}>
           <ChatPanel
-            composerNotice={<ReviewChatDrafts reviewId={reviewId} conversationId={threads.activeId} />}
+            composerNotice={
+              <>
+                <ReviewChatPass reviewId={reviewId} />
+                <ReviewChatDrafts reviewId={reviewId} conversationId={threads.activeId} />
+              </>
+            }
             composerChips={<ReviewSelectionChip />}
           />
         </ScopedConversationProvider>

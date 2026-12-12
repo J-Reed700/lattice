@@ -4,6 +4,7 @@
 use super::support::{ids, Harness};
 use super::turn::{bound_chat, feature_review, names, open_turn, refused, run, said, CHAT};
 use crate::features::git_review::discussions::Writer;
+use crate::features::git_review::tools::DRAFTS_PER_TURN;
 use crate::features::git_review::turn::ReviewTurn;
 use lattice_core::application::contracts::git_review::{
     AnchorDto, AuthorDto, CommentKindDto, CommentStatusDto, DiscussionDto, DiscussionStateDto,
@@ -13,7 +14,7 @@ use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult};
 use lattice_core::application::ports::git_repository::GitRepositoryPort;
 use lattice_core::application::ports::turn_source::TurnSourcePort;
 use lattice_core::application::services::tool_handles::{
-    Discussion as DiscussionHandle, Resume, SourceResult,
+    Discussion as DiscussionHandle, Resume, RevisionFileRef, SourceResult,
 };
 use lattice_core::domain::git_review::{
     CommentBody, CommentKind, ComparisonSpec, DiscussionId, DiscussionState, RevSpec,
@@ -552,6 +553,226 @@ async fn show_commit_refuses_a_commit_that_is_not_there_and_a_file_it_did_not_to
     assert_eq!(untouched, "b.rs wasn't changed in that commit.");
 }
 
+/// `old.rs` renamed to `new.rs`, `gone.rs` deleted and `fresh.rs` added by commit 2.
+async fn a_commit_that_renames_deletes_and_adds() -> (Harness, String, String) {
+    let h = Harness::new().await;
+    let c1 = h
+        .repo
+        .add_commit(None, &[("old.rs", "fn a() {}\n"), ("gone.rs", "bye\n")]);
+    h.repo.set_branch("main", &c1);
+    let c2 = h.repo.add_commit(
+        Some(&c1),
+        &[("new.rs", "fn a() {}\n"), ("fresh.rs", "hi\n")],
+    );
+    h.repo.set_branch("feat", &c2);
+    h.repo.check_out("feat");
+    let review = h
+        .service
+        .create(
+            &h.root,
+            ComparisonSpec::Branch {
+                head: RevSpec::parse("feat").unwrap(),
+                base: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    bound_chat(&h, &review).await;
+    (h, c1.as_str().to_owned(), c2.as_str().to_owned())
+}
+
+fn at_commit(commit: &str, path: &str) -> RevisionFileRef {
+    RevisionFileRef::AtCommit {
+        commit: commit.to_owned(),
+        path: path.to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn show_commit_names_each_side_of_a_file_at_the_path_it_has_in_that_commit() {
+    let (h, before, after) = a_commit_that_renames_deletes_and_adds().await;
+    let turn = open_turn(&h, None, None).await;
+
+    let renamed = said(
+        &run(
+            &turn,
+            "show_commit",
+            json!({"commit": after, "path": "new.rs"}),
+        )
+        .await,
+    );
+    assert!(
+        renamed.contains("new.rs in this commit: before [r2] · after [r1]\n"),
+        "{renamed}"
+    );
+    // The old path asks for the same file, and the same names.
+    let by_old_path = said(
+        &run(
+            &turn,
+            "show_commit",
+            json!({"commit": after, "path": "old.rs"}),
+        )
+        .await,
+    );
+    assert!(
+        by_old_path.contains("new.rs in this commit: before [r2] · after [r1]\n"),
+        "{by_old_path}"
+    );
+    let deleted = said(
+        &run(
+            &turn,
+            "show_commit",
+            json!({"commit": after, "path": "gone.rs"}),
+        )
+        .await,
+    );
+    assert!(
+        deleted.contains("gone.rs in this commit: before [r3] (deleted: it has no after)\n"),
+        "{deleted}"
+    );
+    let added = said(
+        &run(
+            &turn,
+            "show_commit",
+            json!({"commit": after, "path": "fresh.rs"}),
+        )
+        .await,
+    );
+    assert!(
+        added.contains("fresh.rs in this commit: after [r4] (added: it has no before)\n"),
+        "{added}"
+    );
+
+    // Every name is a file that exists where it says: the page opens them as such.
+    let held: Vec<RevisionFileRef> = turn
+        .names
+        .held_versions()
+        .into_iter()
+        .map(|(_, version)| version)
+        .collect();
+    assert_eq!(
+        held,
+        [
+            at_commit(&after, "new.rs"),
+            at_commit(&before, "old.rs"),
+            at_commit(&before, "gone.rs"),
+            at_commit(&after, "fresh.rs"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_commit_with_more_files_than_the_room_holds_lists_them_in_pages_that_carry_on() {
+    let h = Harness::new().await;
+    let c1 = h.repo.add_commit(None, &[("keep.txt", "x\n")]);
+    h.repo.set_branch("main", &c1);
+    let named: Vec<(String, String)> = (0..60)
+        .map(|n| (format!("f{n:02}.txt"), "one\n".to_owned()))
+        .chain([("keep.txt".to_owned(), "x\n".to_owned())])
+        .collect();
+    let refs: Vec<(&str, &str)> = named
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let c2 = h.repo.add_commit(Some(&c1), &refs);
+    h.repo.set_branch("feat", &c2);
+    h.repo.check_out("feat");
+    let review = h
+        .service
+        .create(
+            &h.root,
+            ComparisonSpec::Branch {
+                head: RevSpec::parse("feat").unwrap(),
+                base: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    bound_chat(&h, &review).await;
+    let turn = open_turn(&h, None, None).await;
+
+    let first = run_in(&turn, "show_commit", json!({"commit": c2.as_str()}), 900).await;
+    let text = said(&first);
+    let shown = text.matches("\nA f").count();
+    assert!(shown > 0 && shown < 60, "{shown}: {text}");
+    assert!(
+        text.ends_with(&format!("[{} more files not shown.]", 60 - shown)),
+        "{text}"
+    );
+    let resume = resume_of(&first).expect("a cut list says where to read on");
+    assert_eq!(
+        (resume.tool.as_str(), &resume.arguments["offset"]),
+        ("show_commit", &json!(shown))
+    );
+
+    let next = said(&run_in(&turn, &resume.tool, resume.arguments, 20_000).await);
+    assert!(
+        next.contains(&format!("\nA f{shown:02}.txt")) && next.contains("60 files changed:"),
+        "{next}"
+    );
+    assert!(
+        !next.contains("\nA f00.txt") && !next.contains("more files not shown"),
+        "{next}"
+    );
+}
+
+#[tokio::test]
+async fn one_changed_block_longer_than_the_room_is_read_in_pieces_that_carry_on() {
+    let added: String = (1..=300).map(|n| format!("row {n}\n")).collect();
+    let (h, _review) = files_on_disk(&[("big.txt", &added)]).await;
+    let turn = open_turn(&h, None, None).await;
+
+    let mut seen: Vec<String> = Vec::new();
+    let mut arguments = json!({"path": "big.txt"});
+    let mut calls = 0;
+    loop {
+        calls += 1;
+        let result = run_in(&turn, "review_diff", arguments.clone(), 700).await;
+        let text = said(&result);
+        seen.extend(
+            text.lines()
+                .filter(|line| line.contains("│+row "))
+                .map(str::to_owned),
+        );
+        match resume_of(&result) {
+            Some(resume) => {
+                assert!(
+                    text.contains("more rows of this changed block not shown"),
+                    "{text}"
+                );
+                assert_eq!(resume.tool, "review_diff");
+                arguments = resume.arguments;
+            }
+            None => break,
+        }
+        assert!(calls < 100, "reading on gets nowhere");
+    }
+
+    assert_eq!(seen.len(), 300, "every row is read");
+    let distinct: std::collections::HashSet<&String> = seen.iter().collect();
+    assert_eq!(distinct.len(), 300, "and none twice");
+    assert!(calls > 1);
+}
+
+#[tokio::test]
+async fn a_minified_line_is_clipped_in_a_diff_and_says_so() {
+    let minified = "x".repeat(10_000);
+    let (h, _review) = files_on_disk(&[("min.js", &minified)]).await;
+    let turn = open_turn(&h, None, None).await;
+
+    let text = said(&run_in(&turn, "review_diff", json!({"path": "min.js"}), 3_000).await);
+
+    assert!(
+        text.contains(&format!("│+{}…", "x".repeat(600))),
+        "{}",
+        text.len()
+    );
+    assert!(text.len() < 1_500, "{}", text.len());
+    assert!(text.ends_with("[End of the diff.]"));
+}
+
 #[tokio::test]
 async fn blame_says_which_lines_are_not_committed_yet() {
     let h = Harness::new().await;
@@ -642,6 +863,91 @@ async fn blame_cannot_start_from_the_staged_files() {
     assert!(
         refusal.contains("starts from the staged files"),
         "{refusal}"
+    );
+    assert!(
+        !refusal.contains("Blame the head version"),
+        "it does not send the model to the side it asked for: {refusal}"
+    );
+    assert!(refusal.contains("review_history"), "{refusal}");
+    let base = refused(
+        &run(
+            &turn,
+            "blame_lines",
+            json!({"path": "a.rs", "start_line": 1, "side": "base"}),
+        )
+        .await,
+    );
+    assert!(base.contains("starts from the staged files"), "{base}");
+}
+
+#[tokio::test]
+async fn blame_of_a_new_file_stops_at_its_last_line_whatever_the_default_stretch() {
+    let (h, _review) = files_on_disk(&[("new.txt", "one\ntwo\nthree\n")]).await;
+    let turn = open_turn(&h, None, None).await;
+
+    let text = said(&run(&turn, "blame_lines", json!({"path": "new.txt"})).await);
+
+    assert_eq!(
+        text,
+        "Blame of new.txt lines 1–3 (head version):\n[r1:1-3] uncommitted"
+    );
+    let past = refused(
+        &run(
+            &turn,
+            "blame_lines",
+            json!({"path": "new.txt", "start_line": 9}),
+        )
+        .await,
+    );
+    assert_eq!(past, "new.txt has 3 lines; start_line 9 is past the end.");
+}
+
+#[tokio::test]
+async fn blame_refuses_a_side_the_file_does_not_have() {
+    let h = Harness::new().await;
+    let c1 = h
+        .repo
+        .add_commit(None, &[("keep.txt", "x\n"), ("gone.txt", "bye\n")]);
+    h.repo.set_branch("main", &c1);
+    h.repo
+        .set_worktree(&[("keep.txt", "x\n"), ("new.txt", "hello\n")]);
+    let review = h
+        .service
+        .create(
+            &h.root,
+            ComparisonSpec::Uncommitted { untracked: true },
+            None,
+        )
+        .await
+        .unwrap();
+    bound_chat(&h, &review).await;
+    let turn = open_turn(&h, None, None).await;
+
+    assert_eq!(
+        refused(&run(&turn, "blame_lines", json!({"path": "gone.txt"})).await),
+        "gone.txt has no head version in this review: it was deleted. Blame the base version instead."
+    );
+    assert_eq!(
+        refused(
+            &run(
+                &turn,
+                "blame_lines",
+                json!({"path": "new.txt", "side": "base"})
+            )
+            .await
+        ),
+        "new.txt has no base version in this review: it was added. Blame the head version instead."
+    );
+    assert_eq!(
+        said(
+            &run(
+                &turn,
+                "blame_lines",
+                json!({"path": "gone.txt", "side": "base"})
+            )
+            .await
+        ),
+        "No blame information for gone.txt lines 1–200 (base version)."
     );
 }
 
@@ -1120,4 +1426,111 @@ async fn an_unknown_tool_is_a_refusal_not_an_error() {
         .await
         .unwrap();
     assert!(refused(&result).contains("There is no review tool named review_everything"));
+}
+
+#[tokio::test]
+async fn a_long_suggestion_and_a_long_thread_are_cut_in_the_list_and_say_so() {
+    let (h, review) = feature_review().await;
+    bound_chat(&h, &review).await;
+    let (review_id, _) = ids(&review);
+    let first = h
+        .service
+        .add_discussion(
+            &review_id,
+            anchor(&review, "a.rs", 2, 1),
+            CommentKind::Nit,
+            CommentBody::parse("Use this").unwrap(),
+            Some(lattice_core::domain::git_review::Suggestion::parse(&"y".repeat(5_000)).unwrap()),
+            Writer::User,
+        )
+        .await
+        .unwrap();
+    for n in 0..14 {
+        h.service
+            .add_comment(
+                &DiscussionId::parse(&first.id).unwrap(),
+                CommentKind::Comment,
+                CommentBody::parse(&format!("Reply {n}")).unwrap(),
+                None,
+                Writer::User,
+            )
+            .await
+            .unwrap();
+    }
+    let turn = open_turn(&h, None, None).await;
+
+    let text = said(&run(&turn, "list_discussions", json!({})).await);
+
+    assert!(
+        text.contains(&format!("{}…", "y".repeat(1_200))),
+        "{}",
+        text.len()
+    );
+    assert!(!text.contains(&"y".repeat(1_201)));
+    assert!(text.contains("[3 more comments not shown.]"), "{text}");
+    assert!(text.len() < 4_000, "{}", text.len());
+}
+
+#[tokio::test]
+async fn a_turn_writes_only_so_many_drafts() {
+    let (h, review) = feature_review().await;
+    bound_chat(&h, &review).await;
+    let turn = open_turn(&h, None, None).await;
+    let first = said(
+        &run(
+            &turn,
+            "propose_comment",
+            json!({"path": "a.rs", "start_line": 2, "kind": "nit", "body": "Rename"}),
+        )
+        .await,
+    );
+    let handle = first.split_whitespace().nth(1).unwrap().to_owned();
+    assert!(handle.starts_with("[k"), "{first}");
+
+    for n in 1..DRAFTS_PER_TURN {
+        let reply = run(
+            &turn,
+            "reply_to_discussion",
+            json!({"discussion": handle, "body": format!("Reply {n}")}),
+        )
+        .await;
+        assert!(reply.success, "draft {n}: {:?}", reply.error_message);
+    }
+
+    let over_reply = refused(
+        &run(
+            &turn,
+            "reply_to_discussion",
+            json!({"discussion": handle, "body": "One more"}),
+        )
+        .await,
+    );
+    assert!(
+        over_reply.contains(&format!(
+            "{DRAFTS_PER_TURN} comments, the most one turn writes"
+        )),
+        "{over_reply}"
+    );
+    let over_comment = refused(
+        &run(
+            &turn,
+            "propose_comment",
+            json!({"path": "a.rs", "start_line": 3, "kind": "nit", "body": "Another"}),
+        )
+        .await,
+    );
+    assert!(
+        over_comment.contains("the most one turn writes"),
+        "{over_comment}"
+    );
+
+    // The next turn starts again.
+    let next = open_turn(&h, None, None).await;
+    let fresh = run(
+        &next,
+        "propose_comment",
+        json!({"path": "a.rs", "start_line": 3, "kind": "nit", "body": "Another"}),
+    )
+    .await;
+    assert!(fresh.success, "{:?}", fresh.error_message);
 }

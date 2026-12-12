@@ -97,6 +97,7 @@ pub(super) fn policy(role: CourseRole) -> TurnSourcePolicy {
 const BASE_POLICY: TurnSourcePolicy = TurnSourcePolicy {
     routes_to_library: false,
     offers_library_tools: true,
+    offers_outside_tools: true,
     infers_intent: false,
     verifies_cited_only: false,
     drops_session_talk: true,

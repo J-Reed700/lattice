@@ -5,14 +5,14 @@
 use super::support::{Harness, RecordedThreads};
 use crate::features::git_review::kept::{Keep, KeptBlob};
 use crate::features::git_review::repository::{
-    self, insert_test_discussion, AnchorUpdate, FileStats, ReviewRecord, ReviewState,
-    SnapshotAppend, SnapshotRecord, TestDiscussion,
+    self, insert_test_discussion, AnchorUpdate, FileStats, ReviewRecord, SnapshotAppend,
+    SnapshotRecord, TestDiscussion,
 };
 use lattice_core::domain::git_review::anchor::capture;
 use lattice_core::domain::git_review::{
     AnchorStatus, BlobId, BlobRef, ChangeStatus, CommitId, ComparisonSpec, DiscussionId,
-    FileChange, FileMode, GeneratedReason, HeadKind, LineSpan, LineStats, RepoPath, ReviewId, Side,
-    SnapshotId,
+    FileChange, FileMode, GeneratedReason, HeadKind, LineSpan, LineStats, RepoPath, ReviewId,
+    ReviewState, Side, SnapshotId,
 };
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::AppError;
@@ -179,6 +179,43 @@ async fn a_review_its_first_round_and_its_files_are_stored_and_read_back_as_they
     assert_eq!(listing.context.review, record("r1"));
     assert_eq!(listing.context.snapshot, round("r1-1", "r1", 1));
     assert_eq!(listing.context.latest_sequence, 1);
+}
+
+#[tokio::test]
+async fn a_file_is_found_by_the_path_it_has_on_a_side_and_a_renamed_one_by_each_name() {
+    let (db, _) = database().await;
+    made(&db, "r1", &[modified("a.rs"), renamed()]).await;
+    let round = snapshot_id("r1-1");
+    let find = |path: &str, side: Side| {
+        let (db, round, path) = (db.clone(), round.clone(), RepoPath::parse(path).unwrap());
+        async move {
+            repository::snapshot_file_on(&db, &round, &path, side)
+                .await
+                .unwrap()
+                .map(|file| file.path.as_str().to_owned())
+        }
+    };
+
+    assert_eq!(find("a.rs", Side::Head).await.as_deref(), Some("a.rs"));
+    assert_eq!(find("a.rs", Side::Base).await.as_deref(), Some("a.rs"));
+    assert_eq!(
+        find("src/new.rs", Side::Head).await.as_deref(),
+        Some("src/new.rs")
+    );
+    assert_eq!(
+        find("src/old.rs", Side::Base).await.as_deref(),
+        Some("src/new.rs")
+    );
+    assert_eq!(
+        find("src/old.rs", Side::Head).await,
+        None,
+        "the old name is the base's"
+    );
+    assert_eq!(
+        find("src/new.rs", Side::Base).await,
+        None,
+        "and the new name is the head's"
+    );
 }
 
 #[tokio::test]
@@ -424,10 +461,10 @@ async fn viewed_marks_are_replaced_and_cleared() {
     made(&db, "r1", &[modified("a.rs")]).await;
     let path = RepoPath::parse("a.rs").unwrap();
 
-    repository::set_viewed(&db, &review_id("r1"), &path, Some(&blob('5')), 20)
+    repository::set_viewed(&db, &review_id("r1"), &path, true, 20)
         .await
         .unwrap();
-    repository::set_viewed(&db, &review_id("r1"), &path, Some(&blob('6')), 30)
+    repository::set_viewed(&db, &review_id("r1"), &path, true, 30)
         .await
         .unwrap();
     let listing = repository::snapshot_listing(&db, &review_id("r1"), &snapshot_id("r1-1"))
@@ -435,10 +472,14 @@ async fn viewed_marks_are_replaced_and_cleared() {
         .unwrap()
         .unwrap();
     assert_eq!(listing.marks.len(), 1);
-    assert_eq!(listing.marks[0].blob, blob('6'));
+    assert_eq!(
+        listing.marks[0].blob,
+        blob('2'),
+        "the version the round shows"
+    );
     assert_eq!(listing.marks[0].viewed_at, 30);
 
-    repository::set_viewed(&db, &review_id("r1"), &path, None, 40)
+    repository::set_viewed(&db, &review_id("r1"), &path, false, 40)
         .await
         .unwrap();
     let listing = repository::snapshot_listing(&db, &review_id("r1"), &snapshot_id("r1-1"))
@@ -459,7 +500,7 @@ async fn deleting_a_review_removes_everything_that_hangs_on_it_and_nothing_else(
         &db,
         &review_id("r1"),
         &RepoPath::parse("a.rs").unwrap(),
-        Some(&blob('5')),
+        true,
         1,
     )
     .await

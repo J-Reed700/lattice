@@ -51,9 +51,23 @@ pub(super) struct ChatPool {
     /// What sharing with the pool saves.
     pub(super) key: String,
     keys: Vec<String>,
+    /// What the user says about themselves in this chat reaches the pool
+    /// unless they keep it to the chat. A review's thread with no folder is no
+    /// member of any pool, so there it stays in the chat until the user shares
+    /// it by hand.
+    shares: bool,
 }
 
 impl ChatPool {
+    /// The scope an item of this chat's has before the user chooses one.
+    pub(super) fn default_scope(&self) -> &'static str {
+        if self.shares {
+            self.kind.name()
+        } else {
+            "conversation"
+        }
+    }
+
     /// What `conversation` may read, as a filter on `i`, `a` and `c`. Bind
     /// [`Self::bind_values`] to its four parameters, in order.
     pub(super) fn readable_by_sql(&self) -> String {
@@ -93,8 +107,13 @@ impl ConversationRepository {
         connection: &mut SqliteConnection,
         conversation: &str,
     ) -> Result<ChatPool> {
-        let (space, root, course): (String, Option<String>, Option<String>) = sqlx::query_as(
-            "SELECT space_id,explorer_root,program_id FROM conversations WHERE id=?",
+        let (space, root, course, review): (
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ) = sqlx::query_as(
+            "SELECT space_id,explorer_root,program_id,review_id FROM conversations WHERE id=?",
         )
         .bind(conversation)
         .fetch_optional(&mut *connection)
@@ -102,14 +121,28 @@ impl ConversationRepository {
         .ok_or_else(|| AppError::NotFound("Conversation not found".into()))?;
         // In the order a turn reads them: a folder, then a course.
         let Some(root) = root else {
-            let (kind, key) = match course {
-                Some(course) => (PoolKind::Course, course),
-                None => (PoolKind::Space, space),
-            };
-            return Ok(ChatPool {
-                kind,
-                keys: vec![key.clone()],
-                key,
+            return Ok(match (course, review) {
+                (Some(course), _) => ChatPool {
+                    kind: PoolKind::Course,
+                    keys: vec![course.clone()],
+                    key: course,
+                    shares: true,
+                },
+                // The space's own members leave a review's thread out
+                // (`PoolKind::members`), so it is not read as one: it reads
+                // what is shared by hand and nothing else of the space's.
+                (None, Some(_)) => ChatPool {
+                    kind: PoolKind::Space,
+                    keys: Vec::new(),
+                    key: space,
+                    shares: false,
+                },
+                (None, None) => ChatPool {
+                    kind: PoolKind::Space,
+                    keys: vec![space.clone()],
+                    key: space,
+                    shares: true,
+                },
             });
         };
         let listed: Vec<String> = sqlx::query_scalar("SELECT root FROM explorer_folders")
@@ -134,13 +167,14 @@ impl ConversationRepository {
             kind: PoolKind::Folder,
             key,
             keys,
+            shares: true,
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{pool_root, PoolKind};
+    use super::{pool_root, ConversationRepository, PoolKind};
 
     #[test]
     fn a_folder_inside_a_listed_folder_takes_the_outermost() {
@@ -156,11 +190,9 @@ mod tests {
         assert_eq!(pool_root("/ab", &listed), "/ab");
     }
 
-    /// A review's thread has the folder's root, so it is in the folder's pool;
-    /// a review without a folder would otherwise fall into its space's. It
-    /// belongs to neither, so what it learns is not shared by accident.
-    #[tokio::test]
-    async fn a_review_thread_is_not_a_member_of_its_space_pool() {
+    /// A migrated database with a plain chat and the thread of a review that
+    /// has no folder, and the space the plain chat is in.
+    async fn plain_chat_and_review_thread() -> (sqlx::SqlitePool, String) {
         let pool = lattice_core::shared::testing::sqlite::migrated_in_memory()
             .await
             .unwrap();
@@ -185,6 +217,15 @@ mod tests {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
+        (pool, space)
+    }
+
+    /// A review's thread has the folder's root, so it is in the folder's pool;
+    /// a review without a folder would otherwise fall into its space's. It
+    /// belongs to neither, so what it learns is not shared by accident.
+    #[tokio::test]
+    async fn a_review_thread_is_not_a_member_of_its_space_pool() {
+        let (pool, space) = plain_chat_and_review_thread().await;
 
         // The clause is the pool's own constant text, not input.
         let sql = format!(
@@ -198,5 +239,32 @@ mod tests {
             .unwrap();
 
         assert_eq!(members, ["plain"]);
+    }
+
+    /// The pool a chat is given and the members of that pool agree: a review's
+    /// thread with no folder is given no space to read from, and what it says
+    /// about itself is kept to the chat, not listed as shared with the space.
+    #[tokio::test]
+    async fn a_review_thread_with_no_folder_is_given_no_pool_to_read_or_share_with() {
+        let (pool, _space) = plain_chat_and_review_thread().await;
+        let mut connection = pool.acquire().await.unwrap();
+
+        let plain = ConversationRepository::chat_pool(&mut connection, "plain")
+            .await
+            .unwrap();
+        let thread = ConversationRepository::chat_pool(&mut connection, "review-thread")
+            .await
+            .unwrap();
+
+        assert_eq!((plain.default_scope(), plain.keys.len()), ("space", 1));
+        assert_eq!(
+            (thread.default_scope(), thread.keys.len()),
+            ("conversation", 0)
+        );
+        assert_eq!(thread.kind, PoolKind::Space);
+        assert_eq!(
+            thread.key, plain.key,
+            "sharing by hand still means the space"
+        );
     }
 }

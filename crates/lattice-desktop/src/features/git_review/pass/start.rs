@@ -89,16 +89,6 @@ impl GitReviewService {
                 "That chat isn't about this review, so the drafts have nowhere to go.".to_owned(),
             ));
         }
-        let live = jobs.store().live(KIND).await?;
-        if live
-            .iter()
-            .any(|job| job.subject_id.as_deref() == Some(review.as_str()))
-        {
-            return Err(AppError::InvalidState(
-                "Review with AI is already reading this review. Let it finish, or cancel it, and ask again."
-                    .to_owned(),
-            ));
-        }
         let files = count(covered.paths.len());
         let request = PassRequest {
             review_id: review.as_str().to_owned(),
@@ -112,26 +102,33 @@ impl GitReviewService {
         let requested = serde_json::to_value(&request).map_err(|error| {
             AppError::InternalError(format!("Could not describe the pass to queue: {error}"))
         })?;
-        let job = jobs
-            .submit(&NewJob {
-                kind: KIND.to_owned(),
-                subject_id: Some(review.as_str().to_owned()),
-                operation_id: format!(
-                    "git-review-pass:{}:{}",
-                    review.as_str(),
-                    uuid::Uuid::new_v4()
-                ),
-                payload_hash: hex::encode(Sha256::digest(requested.to_string().as_bytes())),
-                requested,
-                progress_total: files,
-                message: "Waiting for its turn".to_owned(),
-            })
-            .await?;
+        // Whether a pass is already reading the review, and saving this one,
+        // are one unit of work: a second ask at the same moment finds the first.
+        let job = NewJob {
+            kind: KIND.to_owned(),
+            subject_id: Some(review.as_str().to_owned()),
+            operation_id: format!(
+                "git-review-pass:{}:{}",
+                review.as_str(),
+                uuid::Uuid::new_v4()
+            ),
+            payload_hash: hex::encode(Sha256::digest(requested.to_string().as_bytes())),
+            requested,
+            progress_total: files,
+            message: "Waiting for its turn".to_owned(),
+        };
+        let Some(admitted) = repository::queue_pass(&self.database, review, &job).await? else {
+            return Err(AppError::InvalidState(
+                "Review with AI is already reading this review. Let it finish, or cancel it, and ask again."
+                    .to_owned(),
+            ));
+        };
+        jobs.submitted(&admitted.id).await;
         Ok(AiPassDto {
             mode: AiPassModeDto::Job,
             files,
             not_covered: covered.left_out(),
-            job_id: Some(job.id),
+            job_id: Some(admitted.id),
             verify,
         })
     }
@@ -153,6 +150,32 @@ impl GitReviewService {
         match jobs.cancel(job).await {
             Ok(_) | Err(AppError::InvalidState(_)) => Ok(()),
             Err(error) => Err(error),
+        }
+    }
+
+    /// Cancels the passes still queued or reading `review`, which is gone: they
+    /// would only go on asking the model about files nothing can hold drafts
+    /// for. The review is already deleted, so a pass that cannot be cancelled
+    /// is logged, not an error of the delete (it ends at its next call, saying
+    /// the review was deleted).
+    pub(in crate::features::git_review) async fn cancel_passes_of(&self, review: &ReviewId) {
+        let Some(jobs) = self.pass.jobs() else {
+            return;
+        };
+        let live = match jobs.store().live(KIND).await {
+            Ok(live) => live,
+            Err(error) => {
+                tracing::warn!(%error, "Could not look for the passes of a deleted review");
+                return;
+            }
+        };
+        for job in live
+            .iter()
+            .filter(|job| job.subject_id.as_deref() == Some(review.as_str()))
+        {
+            if let Err(error) = jobs.cancel(&job.id).await {
+                tracing::warn!(%error, job = %job.id, "Could not cancel the pass of a deleted review");
+            }
         }
     }
 }

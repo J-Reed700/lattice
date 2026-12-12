@@ -288,8 +288,14 @@ pub(super) fn render_prompt(
         || can_open_pages
         || prior_evidence_context.is_some();
 
+    // A turn that is offered nothing outside its source (a review) has no
+    // web search to go back to, so deep research doesn't ask for one.
     let searches_again =
-        deep_research_searches_again(flags, tool_preferences, llm.supports_tool_calling());
+        deep_research_searches_again(flags, tool_preferences, llm.supports_tool_calling())
+            && turn
+                .source
+                .as_ref()
+                .is_none_or(|source| source.policy().offers_outside_tools);
     let offered = offered_tools(
         container,
         llm,
@@ -765,6 +771,16 @@ pub(super) fn offered_tools(
     if source.is_some_and(|source| !source.policy().offers_library_tools) && !flags.force_kb_search
     {
         turn_tools.retain(|tool| !LIBRARY_TOOL_NAMES.contains(&tool.name.as_str()));
+    }
+    // A source whose content others wrote (a repository under review) can
+    // carry text that asks the model to read or send what it was not asked
+    // about. Whatever the user turned on, such a turn has no tool that reaches
+    // outside the source and the conversation.
+    if source.is_some_and(|source| !source.policy().offers_outside_tools) {
+        turn_tools.retain(|tool| {
+            !OUTSIDE_TOOL_NAMES.contains(&tool.name.as_str())
+                && !enabled_custom_names.contains(tool.name.as_str())
+        });
     }
     // The folder tools ride on top of whichever branch was chosen above, the
     // way history access does: a turn grounded in library passages may still

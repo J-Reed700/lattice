@@ -15,7 +15,7 @@ use super::fingerprint::SnapshotFingerprint;
 use super::globs::GlobSet;
 use super::kept::{self, Keep, KeptBlob};
 use super::reanchor::{reanchor_discussions, Reanchoring};
-use super::repository::{self, ReviewRecord, ReviewState, SnapshotAppend, SnapshotRecord};
+use super::repository::{self, ReviewRecord, SnapshotAppend, SnapshotRecord};
 use super::service::{blocking, fresh_id, validated_title, GitReviewService};
 use super::session::{Captured, ReviewSession};
 use lattice_core::application::contracts::git_review::{
@@ -23,7 +23,7 @@ use lattice_core::application::contracts::git_review::{
 };
 use lattice_core::domain::git_review::comparison::default_title;
 use lattice_core::domain::git_review::{
-    BlobId, ComparisonSpec, DiscussionId, FileChange, ReviewId, SnapshotId,
+    BlobId, ComparisonSpec, DiscussionId, FileChange, ReviewId, ReviewState, SnapshotId,
 };
 use lattice_core::shared::Result;
 use std::sync::Arc;
@@ -90,13 +90,16 @@ impl GitReviewService {
 
     /// Changes what the review compares and makes a round of it.
     pub async fn set_comparison(
-        &self,
+        self: &Arc<Self>,
         id: &ReviewId,
         asked: ComparisonSpec,
     ) -> Result<RefreshOutcomeDto> {
         asked.validate()?;
         refuse_change_request(&asked)?;
-        self.next_round(id, Some(asked)).await
+        let outcome = self.next_round(id, Some(asked)).await?;
+        // What is watched depends on the kind of head the comparison has.
+        self.rewatch(id).await;
+        Ok(outcome)
     }
 
     async fn next_round(
