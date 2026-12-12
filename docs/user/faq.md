@@ -76,7 +76,7 @@ Only these things, and only when you use them:
 - **Web search and Wikipedia** in Chat. These run only when you turn them on for a turn (`/web`, `/wiki`, or their chips). Web search queries go to DuckDuckGo and the pages it finds. Wikipedia queries go to wikipedia.org.
 - **Cloud models.** If you set the chat provider to OpenAI or Anthropic, your prompts and the passages retrieved from your library are sent to that provider.
 - **Your own servers.** A llama.cpp or Ollama server you point Lattice at, and any custom tools you add in **Settings > AI > Tools**.
-- **Code hosts.** Only if you add a GitHub or GitLab host and a token in **Review**. Lattice then asks that host for the pull or merge requests you open, and for what is new in them. The token stays in your keychain. Avatars are fetched by Lattice, and pictures in a description only when you press **Load images**. With a cloud model, a review chat sends that turn's prompt and what the chat reads to the provider, like any chat.
+- **Code hosts.** Only if you add a GitHub or GitLab host and a token in **Review**. Lattice then asks that host for the pull or merge requests you open, and sends what you choose to publish: comments, replies and reviews. The token stays in your keychain. Avatars are fetched by Lattice, and pictures in a description only when you press **Load images**. With a cloud model, a review chat sends that turn's prompt and what the chat reads to the provider, like any chat.
 - **Update checks**, only when you click **Check for updates**.
 
 **Settings > General > Privacy** has switches for anonymous usage statistics and crash reports. Both are off by default, and this version doesn't send either. Crash reports are only written to the `crashes/` folder in Lattice's app data.

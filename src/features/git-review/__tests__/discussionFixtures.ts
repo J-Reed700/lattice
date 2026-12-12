@@ -14,6 +14,8 @@ export const commentFixture = (over: Partial<Wire.CommentDto> = {}): Wire.Commen
   editedAt: null,
   forgeAuthor: null,
   forgeUrl: null,
+  publishState: 'local',
+  publishError: null,
   ...over,
 });
 

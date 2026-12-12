@@ -251,6 +251,30 @@ pub fn validators_from_json(json: &str) -> Result<StoredValidators> {
     })
 }
 
+/// A review's submission that has not finished: the ids that let a retry
+/// continue it and not start another (design §11.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingReview {
+    /// The value every retry of this submission carries to the host.
+    pub submission: String,
+    /// The id the host gave the review's summary on an earlier try, when it
+    /// gives one.
+    #[serde(default)]
+    pub body_forge_id: Option<String>,
+    /// The head the review was made for: a submission made for another head
+    /// is another submission.
+    #[serde(default)]
+    pub head: Option<String>,
+}
+
+pub fn pending_review_to_json(pending: &PendingReview) -> Result<String> {
+    serde_json::to_string(pending).map_err(|error| write_error("an unfinished review", error))
+}
+
+pub fn pending_review_from_json(json: &str) -> Result<PendingReview> {
+    serde_json::from_str(json).map_err(|error| unreadable("unfinished review", error))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,5 +401,18 @@ mod tests {
             "a row made before any sync has nothing to send"
         );
         assert!(validators_from_json("[").is_err());
+    }
+
+    #[test]
+    fn an_unfinished_review_remembers_which_submission_it_is() {
+        let pending = PendingReview {
+            submission: "sub-1".to_owned(),
+            body_forge_id: Some("draft-9".to_owned()),
+            head: Some("a".repeat(40)),
+        };
+        let json = pending_review_to_json(&pending).unwrap();
+        assert_eq!(pending_review_from_json(&json).unwrap(), pending);
+        let bare = pending_review_from_json(r#"{"submission":"s"}"#).unwrap();
+        assert_eq!((bare.body_forge_id, bare.head), (None, None));
     }
 }

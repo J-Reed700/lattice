@@ -25,6 +25,9 @@
 //! - `sync` — asking the host what is new
 //! - `overview` — the request's page: its description, state, checks and
 //!   conversation, and pictures fetched for the page
+//! - `publish` — everything that reaches the host (publish states, Comment
+//!   now, replies, resolving, submitting a review, comments on the request),
+//!   kept in files of its own
 //! - `avatars`, `refusals`, `linked` — small helpers
 
 mod avatars;
@@ -37,6 +40,7 @@ mod open;
 mod overview;
 mod place;
 mod projects;
+pub mod publish;
 mod refresh;
 mod refusals;
 mod sources;

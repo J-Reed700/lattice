@@ -30,3 +30,15 @@ pub fn no_change_request_in(address: &str) -> AppError {
         "{shown} doesn't name a pull or merge request on a host you've added."
     ))
 }
+
+/// What the person must do after the host's head moved before a write.
+///
+/// Its own kind of error, not a `Conflict`: the host answers other writes with
+/// conflicts too (a review of someone else's drafts, a 409), and the page
+/// offers "Refresh" only for this one.
+pub fn head_moved() -> AppError {
+    AppError::ConcurrentModification {
+        resource: "the change request".to_owned(),
+        details: "New commits since this round. Refresh, then submit.".to_owned(),
+    }
+}

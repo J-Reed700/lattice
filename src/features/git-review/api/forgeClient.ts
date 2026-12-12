@@ -14,7 +14,8 @@ export type OpenTarget = { url: string; ref?: never } | { ref: Wire.ChangeReques
  * change request with its conversation. The backend holds every token and
  * makes every request to a host; nothing here, and nothing in the page, talks
  * to one. Kept apart from `client.ts` so the two stay small, and spread into
- * it so every method is on the app's API like the others.
+ * it so every method is on the app's API like the others. What writes to a
+ * host is `forgePublishClient.ts`.
  */
 export const gitReviewForgeApi = {
   /** The hosts Lattice has been given, with who each token is for. Never a token. */

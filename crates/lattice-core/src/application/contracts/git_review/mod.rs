@@ -21,6 +21,7 @@ mod files;
 mod filter;
 mod focus;
 mod forge;
+mod forge_publish;
 mod handoff;
 mod pass;
 mod repository;
@@ -44,6 +45,9 @@ pub use forge::{
     ChangeRequestSummaryDto, ChecksDto, ChecksStateDto, ForgeCapabilitiesDto, ForgeHostDto,
     ForgeKindDto, ForgeProjectDto, ForgeUserDto, OriginDto, ReviewSourceDto, ReviewerDto,
     ReviewerVerdictDto, SyncOutcomeDto, TimelineDto, TimelineItemDto,
+};
+pub use forge_publish::{
+    FailedCommentDto, PublishModeDto, PublishStateDto, ReviewVerdictDto, SubmitOutcomeDto,
 };
 pub use handoff::{HandoffDto, HandoffScopeDto};
 pub use pass::{AiPassDto, AiPassModeDto};

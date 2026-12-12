@@ -60,25 +60,28 @@ describe('the page\'s key listener', () => {
     expect(cycleToolbar).toHaveBeenCalledOnce();
   });
 
-  it('ignores a key nothing binds, and one a later step binds', () => {
+  it('ignores a key nothing binds', () => {
     const { handle } = setup();
     press('q');
-    press('Enter', { ...mod, shiftKey: true });
     expect(handle).not.toHaveBeenCalled();
   });
 
-  it('runs the code host’s key on the page when it has it, and hands it to the strip when it has not', () => {
+  it('runs the code host’s keys on the page when it has them, and hands them to the strip when it has not', () => {
     const overview = vi.fn();
-    const linked = setup({ handlers: { overview } });
+    const submitReview = vi.fn();
+    const linked = setup({ handlers: { overview, submitReview } });
     press('o');
+    press('Enter', { ...mod, shiftKey: true });
     expect(overview).toHaveBeenCalledOnce();
+    expect(submitReview).toHaveBeenCalledOnce();
     expect(linked.handle).not.toHaveBeenCalled();
     linked.unmount();
 
-    // A review of local changes registers none, and the strip takes it.
+    // A review of local changes registers neither, and the strip takes neither.
     const local = setup({ takes: false });
     press('o');
-    expect(local.handle.mock.calls.map(([action]) => action)).toEqual(['overview']);
+    press('Enter', { ...mod, shiftKey: true });
+    expect(local.handle.mock.calls.map(([action]) => action)).toEqual(['overview', 'submitReview']);
   });
 
   it('hands the discussions’ keys to the strip', () => {

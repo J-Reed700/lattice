@@ -5,6 +5,7 @@ import { mockIPC } from '@/tests/setup';
 
 import { projectFixture, refFixture } from '../../components/forge/__tests__/forgeFixtures';
 import { gitReviewForgeApi } from '../forgeClient';
+import { gitReviewForgePublishApi } from '../forgePublishClient';
 
 const lastCall = () => mockIPC.mock.calls[mockIPC.mock.calls.length - 1] as [string, Record<string, unknown>];
 
@@ -15,6 +16,7 @@ beforeEach(() => {
 
 describe.each([
   ['gitReviewForgeApi', gitReviewForgeApi],
+  ['gitReviewForgePublishApi', gitReviewForgePublishApi],
 ])('%s', (_name, api) => {
   it('sends every method to a registered command through the plugin that owns it', async () => {
     for (const [name, call] of Object.entries(api) as [string, (...args: unknown[]) => Promise<unknown>][]) {
@@ -86,5 +88,27 @@ describe('gitReviewForgeApi', () => {
     const ref = refFixture();
     await gitReviewForgeApi.gitReviewOpenChangeRequest({ ref }, '/code/app');
     expect(lastCall()[1]).toEqual({ url: null, changeRequest: ref, root: '/code/app' });
+  });
+});
+
+describe('gitReviewForgePublishApi', () => {
+  it('names its arguments as the commands receive them', async () => {
+    await gitReviewForgePublishApi.gitReviewSetPublishMode(['c1', 'c2'], 'pending');
+    expect(lastCall()).toEqual(['plugin:git-review|git_review_set_publish_mode', { commentIds: ['c1', 'c2'], mode: 'pending' }]);
+    await gitReviewForgePublishApi.gitReviewCommentNow('c1');
+    expect(lastCall()).toEqual(['plugin:git-review|git_review_comment_now', { commentId: 'c1', asFile: false }]);
+    await gitReviewForgePublishApi.gitReviewCommentNow('c1', true);
+    expect(lastCall()[1]).toEqual({ commentId: 'c1', asFile: true });
+    await gitReviewForgePublishApi.gitReviewSubmitForgeReview('r1', 'Looks good', 'approve');
+    expect(lastCall()).toEqual([
+      'plugin:git-review|git_review_submit_forge_review',
+      { reviewId: 'r1', body: 'Looks good', verdict: 'approve', fileCommentIds: [] },
+    ]);
+    await gitReviewForgePublishApi.gitReviewSubmitForgeReview('r1', '', 'comment', ['c4']);
+    expect(lastCall()[1]).toEqual({ reviewId: 'r1', body: '', verdict: 'comment', fileCommentIds: ['c4'] });
+    await gitReviewForgePublishApi.gitReviewSetForgeResolved('d1', true);
+    expect(lastCall()).toEqual(['plugin:git-review|git_review_set_forge_resolved', { discussionId: 'd1', resolved: true }]);
+    await gitReviewForgePublishApi.gitReviewPostTimelineComment('r1', 'Thanks');
+    expect(lastCall()).toEqual(['plugin:git-review|git_review_post_timeline_comment', { reviewId: 'r1', body: 'Thanks' }]);
   });
 });

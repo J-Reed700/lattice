@@ -12,6 +12,7 @@ import { ComparisonTrigger } from './ComparisonTrigger';
 import { FilterBar, type FilterEditRequest } from './FilterBar';
 import { useLinkedReview } from './forge/ForgeReviewContext';
 import { ForgeToolbarItems } from './forge/ForgeToolbarItems';
+import { SubmitReviewButton } from './forge/SubmitReviewButton';
 import { PresetMenu, PresetMenuDialogs, type PresetDialog } from './PresetMenu';
 import { ReviewMenu, ReviewMenuDialogs, type ReviewDialog } from './ReviewMenu';
 import { ViewControls } from './ViewControls';
@@ -232,6 +233,7 @@ export function ReviewToolbar({
           Chat
         </Button>
       )}
+      <SubmitReviewButton reviewId={review.id} />
       <Button
         type="button"
         variant={stale ? 'default' : 'outline'}

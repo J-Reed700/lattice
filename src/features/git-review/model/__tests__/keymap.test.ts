@@ -49,10 +49,8 @@ const BOUND_KEYS: Array<[string, KeyboardEventInit, ReviewAction]> = [
   ['Enter', mod, 'askChat'],
   // The code host's step.
   ['o', {}, 'overview'],
+  ['Enter', { ...mod, shiftKey: true }, 'submitReview'],
 ];
-
-/** Listed in the table, bound by a later step. */
-const LATER_KEYS: Array<[string, KeyboardEventInit]> = [['Enter', { ...mod, shiftKey: true }]];
 
 describe('the table', () => {
   it('has one entry for each action', () => {
@@ -71,7 +69,7 @@ describe('the table', () => {
   it('says who runs each action and when it arrives', () => {
     for (const entry of REVIEW_KEYMAP) {
       expect(['strip', 'page']).toContain(entry.scope);
-      expect(['v1', 'discussions', 'chat', 'forge', 'publish']).toContain(entry.since);
+      expect(['v1', 'discussions', 'chat', 'forge']).toContain(entry.since);
       expect(entry.keys.length).toBeGreaterThan(0);
       expect(entry.label).not.toBe('');
     }
@@ -81,6 +79,7 @@ describe('the table', () => {
       'filterPath',
       'overview',
       'refresh',
+      'submitReview',
       'swapChatSide',
       'toggleChat',
       'toggleDiffMode',
@@ -88,7 +87,7 @@ describe('the table', () => {
     ]);
   });
 
-  it('binds the first step, the discussions’, the chat’s and the code host’s reading, and not yet its publishing', () => {
+  it('binds the first step, the discussions’, the chat’s and the code host’s', () => {
     expect(new Set(boundReviewKeys().map((entry) => entry.since))).toEqual(new Set(['v1', 'discussions', 'chat', 'forge']));
     expect(boundReviewKeys().map((entry) => entry.action).sort()).toEqual(
       [...new Set(BOUND_KEYS.map(([, , action]) => action)), 'firstColumn'].sort(),
@@ -102,17 +101,13 @@ describe('the table', () => {
     expect(shortcutFor('toggleChat')).toBe('⌘J');
     expect(shortcutFor('comment')).toBe('c');
     expect(shortcutFor('overview')).toBe('o');
-    expect(shortcutFor('submitReview')).toBeUndefined();
+    expect(shortcutFor('submitReview')).toBe('⌘⇧↵');
   });
 });
 
 describe('matching a press', () => {
   it.each(BOUND_KEYS)('%s reads as its action', (key, init, action) => {
     expect(matchReviewKey(press(key, init), null)).toEqual({ action, pending: null });
-  });
-
-  it.each(LATER_KEYS)('%s does nothing until the step that binds it', (key, init) => {
-    expect(matchReviewKey(press(key, init), null)).toEqual({ action: null, pending: null });
   });
 
   it('takes g g as the first column, and waits after the first g', () => {

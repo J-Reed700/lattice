@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest';
 
 import type * as Wire from '@/lib/bindings';
 
-import { EVERY_HOST_NAME, EVERY_NOUN_PLURAL, forgeLabels, SELF_HOSTED_KINDS, WELL_KNOWN_HOSTS } from '../forgeLabels';
+import { capabilitiesFixture, READ_ONLY_CAPABILITIES } from '../../components/forge/__tests__/forgeFixtures';
+import {
+  allowedVerdicts,
+  EVERY_HOST_NAME,
+  EVERY_NOUN_PLURAL,
+  forgeLabels,
+  SELF_HOSTED_KINDS,
+  WELL_KNOWN_HOSTS,
+} from '../forgeLabels';
 
 const KINDS: Wire.ForgeKindDto[] = ['github', 'gitlab'];
 
@@ -12,6 +20,7 @@ describe('the label table', () => {
     for (const kind of KINDS) {
       const labels = forgeLabels(kind);
       expect(Object.keys(labels).sort()).toEqual(Object.keys(neutral).sort());
+      expect(Object.keys(labels.verdicts).sort()).toEqual(['approve', 'comment', 'requestChanges']);
       expect(Object.keys(labels.reviewerVerdicts).sort()).toEqual(['approved', 'changesRequested', 'commented', 'requested']);
       expect(labels.token?.scopes.length).toBeGreaterThan(0);
       expect(labels.Icon).toBeDefined();
@@ -41,5 +50,17 @@ describe('the label table', () => {
       { host: 'gitlab.com', kind: 'gitlab' },
     ]);
     expect(SELF_HOSTED_KINDS.map((option) => option.kind)).toEqual(['github', 'gitlab']);
+  });
+});
+
+describe('the verdicts a host allows', () => {
+  it('offers every verdict where the host can approve and request changes', () => {
+    expect(allowedVerdicts(capabilitiesFixture())).toEqual(['comment', 'approve', 'requestChanges']);
+  });
+
+  it('leaves out what the host cannot do, and always keeps Comment', () => {
+    expect(allowedVerdicts(capabilitiesFixture({ requestChanges: false }))).toEqual(['comment', 'approve']);
+    expect(allowedVerdicts(capabilitiesFixture({ approve: false }))).toEqual(['comment', 'requestChanges']);
+    expect(allowedVerdicts(READ_ONLY_CAPABILITIES)).toEqual(['comment']);
   });
 });
