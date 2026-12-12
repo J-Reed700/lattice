@@ -20,6 +20,7 @@ import { useMessageEvidence } from '@/features/chat/hooks/useMessageEvidence';
 import { useRevealStreamingRef } from '@/features/chat/hooks/useRevealStreamingRef';
 import { useChatFigures } from '@/features/chat/images/useChatFigures';
 import { openInFolder, revealInFolder } from '@/features/chat/model/folderThreadHost';
+import { revealInReview, revealOnDiskInReview } from '@/features/chat/model/reviewThreadHost';
 import { attachAnchoredOccurrences } from '@/features/reading/citations';
 import { CitationHoverCard } from '@/features/reading/components/CitationHoverCard';
 import { CitationSourcesRow } from '@/features/reading/components/CitationSourcesRow';
@@ -171,7 +172,12 @@ export const Message = memo(({
   const explorerRoot = useConversationsStore(
     (s) => s.conversations.find((c) => c.id === conversationId)?.explorerRoot ?? null,
   );
-  const showsCodeRefs = !isUser && Boolean(explorerRoot);
+  // A review's thread is bound to its repository's folder as well, so it shows
+  // the same chips; they open in the review, which the folder's surface isn't showing.
+  const reviewId = useConversationsStore(
+    (s) => s.conversations.find((c) => c.id === conversationId)?.reviewId ?? null,
+  );
+  const showsCodeRefs = !isUser && Boolean(explorerRoot || reviewId);
 
   // In flight, the live event stream is the trace; once persisted, the message
   // metadata is. Never both, and never a stale one.
@@ -203,7 +209,8 @@ export const Message = memo(({
 
   const drawn = useDrawnReply(message, !isUser, showsCodeRefs);
   const normalizedMarkdownContent = drawn ? drawn.readable : message.content;
-  useRevealStreamingRef(drawn?.files, showsCodeRefs && isPending);
+  // A review keeps the reader's place: its columns do not move while an answer streams.
+  useRevealStreamingRef(drawn?.files, showsCodeRefs && isPending && !reviewId);
 
   const {
     isEditing,
@@ -236,7 +243,12 @@ export const Message = memo(({
   } = useMessageEvidence({
     sources, ownerKey: messageId ?? domMessageId ?? '', conversationId: conversationId ?? activeConversationId ?? null,
     isAssistantWithSources,
-    showCitations, claimVerdicts, showsCodeRefs, revealInExplorer: revealInFolder, openInExplorer: openInFolder,
+    showCitations, claimVerdicts, showsCodeRefs,
+    revealInExplorer: reviewId
+      ? (path, range) => revealOnDiskInReview(path, { first: range.startLine, last: range.endLine })
+      : revealInFolder,
+    openInExplorer: reviewId ? (path) => revealOnDiskInReview(path, null) : openInFolder,
+    revealRevision: reviewId ? revealInReview : undefined,
   });
   const figures = useChatFigures(message, citationMap);
   useEffect(() => {

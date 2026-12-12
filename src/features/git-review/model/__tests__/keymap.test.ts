@@ -41,16 +41,17 @@ const BOUND_KEYS: Array<[string, KeyboardEventInit, ReviewAction]> = [
   ['n', {}, 'nextDiscussion'],
   ['p', {}, 'prevDiscussion'],
   ['c', {}, 'comment'],
+  // The chat's step.
+  ['a', {}, 'acceptDraft'],
+  ['d', {}, 'dismissDraft'],
+  ['j', mod, 'toggleChat'],
+  ['L', { ...mod, shiftKey: true }, 'swapChatSide'],
+  ['Enter', mod, 'askChat'],
 ];
 
 /** Listed in the table, bound by a later step. */
 const LATER_KEYS: Array<[string, KeyboardEventInit]> = [
-  ['a', {}],
-  ['d', {}],
   ['o', {}],
-  ['j', mod],
-  ['L', { ...mod, shiftKey: true }],
-  ['Enter', mod],
   ['Enter', { ...mod, shiftKey: true }],
 ];
 
@@ -76,11 +77,11 @@ describe('the table', () => {
       expect(entry.label).not.toBe('');
     }
     const pageActions = REVIEW_KEYMAP.filter((entry) => entry.scope === 'page' && isBound(entry)).map((entry) => entry.action);
-    expect(pageActions.sort()).toEqual(['cycleToolbar', 'filterPath', 'refresh', 'toggleDiffMode', 'toggleWrap']);
+    expect(pageActions.sort()).toEqual(['cycleToolbar', 'filterPath', 'refresh', 'swapChatSide', 'toggleChat', 'toggleDiffMode', 'toggleWrap']);
   });
 
-  it('binds the first step and the discussions’, and not yet the chat’s', () => {
-    expect(new Set(boundReviewKeys().map((entry) => entry.since))).toEqual(new Set(['v1', 'discussions']));
+  it('binds the first step, the discussions’ and the chat’s, and not yet the code host’s', () => {
+    expect(new Set(boundReviewKeys().map((entry) => entry.since))).toEqual(new Set(['v1', 'discussions', 'chat']));
     expect(boundReviewKeys().map((entry) => entry.action).sort()).toEqual(
       [...new Set(BOUND_KEYS.map(([, , action]) => action)), 'firstColumn'].sort(),
     );
@@ -90,8 +91,9 @@ describe('the table', () => {
     expect(shortcutFor('toggleWrap')).toBe('w');
     expect(shortcutFor('refresh')).toBe('r');
     expect(shortcutFor('cycleToolbar')).toBe('⌘\\');
+    expect(shortcutFor('toggleChat')).toBe('⌘J');
     expect(shortcutFor('comment')).toBe('c');
-    expect(shortcutFor('toggleChat')).toBeUndefined();
+    expect(shortcutFor('overview')).toBeUndefined();
   });
 });
 

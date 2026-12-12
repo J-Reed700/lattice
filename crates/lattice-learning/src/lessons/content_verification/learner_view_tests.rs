@@ -364,6 +364,7 @@ fn a_lesson_reads_with_numbered_citations_its_statements_stand_on() {
             number: 1,
             lines: None,
             name: None,
+            revision: None,
             support: Some(SupportDto {
                 relation,
                 anchors: Vec::new(),

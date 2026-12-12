@@ -17,8 +17,9 @@ export type DiffMode = 'unified' | 'split';
 export type ToolbarState = 'full' | 'compact' | 'hidden';
 export type ColumnOrder = 'tree' | 'largest' | 'discussions' | 'unviewed';
 export type ColumnWidth = { kind: 'fit'; across: 1 | 2 | 3 } | { kind: 'px'; px: number };
+export type ChatSide = 'left' | 'right';
 
-/** Lines the reader picked in a column; sent with the next chat turn once Review has a chat. */
+/** Lines the reader picked in a column; sent with the next turn of the review's chat. */
 export interface LineSelection {
   path: string;
   side: 'base' | 'head';
@@ -32,6 +33,10 @@ export const MAX_COLUMN_PX = 2400;
 export const DEFAULT_UNIFIED_PX = 760;
 /** Per-column widths are kept for this many reviews, the ones touched last. */
 export const MAX_REVIEWS_WITH_WIDTHS = 50;
+/** The chat column's width: what Explorer's chat starts at, and what it may be dragged to. */
+export const DEFAULT_CHAT_PX = 440;
+export const MIN_CHAT_PX = 340;
+export const MAX_CHAT_PX = 900;
 
 export const REVIEW_VIEW_STORAGE_KEY = 'review.view';
 const STORAGE_VERSION = 1;
@@ -54,6 +59,15 @@ export interface ReviewViewState {
   setColumnOrder: (order: ColumnOrder) => void;
   fileRailOpen: boolean;
   toggleFileRail: () => void;
+  /** The chat beside the columns: shown or collapsed to nothing, on which side, how wide. */
+  chatOpen: boolean;
+  setChatOpen: (open: boolean) => void;
+  toggleChat: () => void;
+  chatSide: ChatSide;
+  swapChatSide: () => void;
+  chatWidth: number;
+  /** Clamped to the allowed range. */
+  setChatWidth: (px: number) => void;
   autoCollapseViewed: boolean;
   setAutoCollapseViewed: (on: boolean) => void;
   /** Widths the reader dragged columns to, by review and path. */
@@ -69,6 +83,9 @@ export interface ReviewViewState {
   setFocusedPath: (path: string | null) => void;
   selection: LineSelection | null;
   setSelection: (selection: LineSelection | null) => void;
+  /** The paths of the columns on screen, which the chat is told about with each turn. Published by the strip. */
+  visiblePaths: string[];
+  setVisiblePaths: (paths: readonly string[]) => void;
   /** Forgets what belongs to the review just left: collapsed columns, focus and selection. */
   resetSession: () => void;
 }
@@ -82,6 +99,9 @@ type PersistedView = Pick<
   | 'defaultWidth'
   | 'columnOrder'
   | 'fileRailOpen'
+  | 'chatOpen'
+  | 'chatSide'
+  | 'chatWidth'
   | 'autoCollapseViewed'
   | 'columnWidths'
   | 'columnWidthReviews'
@@ -95,6 +115,9 @@ const DEFAULTS: PersistedView = {
   defaultWidth: { kind: 'px', px: DEFAULT_UNIFIED_PX },
   columnOrder: 'tree',
   fileRailOpen: true,
+  chatOpen: true,
+  chatSide: 'right',
+  chatWidth: DEFAULT_CHAT_PX,
   autoCollapseViewed: false,
   columnWidths: {},
   columnWidthReviews: [],
@@ -103,6 +126,8 @@ const DEFAULTS: PersistedView = {
 const NEXT_TOOLBAR: Record<ToolbarState, ToolbarState> = { full: 'compact', compact: 'hidden', hidden: 'full' };
 
 export const clampColumnPx = (px: number): number => Math.round(Math.min(MAX_COLUMN_PX, Math.max(MIN_COLUMN_PX, px)));
+
+export const clampChatPx = (px: number): number => Math.round(Math.min(MAX_CHAT_PX, Math.max(MIN_CHAT_PX, px)));
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -166,6 +191,12 @@ export function sanitizePersisted(value: unknown): PersistedView {
     defaultWidth: sanitizeWidth(stored.defaultWidth),
     columnOrder: oneOf(['tree', 'largest', 'discussions', 'unviewed'], stored.columnOrder, DEFAULTS.columnOrder),
     fileRailOpen: typeof stored.fileRailOpen === 'boolean' ? stored.fileRailOpen : DEFAULTS.fileRailOpen,
+    chatOpen: typeof stored.chatOpen === 'boolean' ? stored.chatOpen : DEFAULTS.chatOpen,
+    chatSide: oneOf(['left', 'right'], stored.chatSide, DEFAULTS.chatSide),
+    chatWidth:
+      typeof stored.chatWidth === 'number' && Number.isFinite(stored.chatWidth)
+        ? clampChatPx(stored.chatWidth)
+        : DEFAULTS.chatWidth,
     autoCollapseViewed:
       typeof stored.autoCollapseViewed === 'boolean' ? stored.autoCollapseViewed : DEFAULTS.autoCollapseViewed,
     ...sanitizeWidths(stored.columnWidths, stored.columnWidthReviews),
@@ -179,6 +210,7 @@ export const useReviewViewStore = create<ReviewViewState>()(
       collapsed: {},
       focusedPath: null,
       selection: null,
+      visiblePaths: [],
 
       cycleToolbar: () => set((state) => ({ toolbar: NEXT_TOOLBAR[state.toolbar] })),
       setDiffMode: (diffMode) => set({ diffMode }),
@@ -188,6 +220,12 @@ export const useReviewViewStore = create<ReviewViewState>()(
       setDefaultWidth: (width) => set({ defaultWidth: sanitizeWidth(width) }),
       setColumnOrder: (columnOrder) => set({ columnOrder }),
       toggleFileRail: () => set((state) => ({ fileRailOpen: !state.fileRailOpen })),
+      setChatOpen: (chatOpen) => set({ chatOpen }),
+      toggleChat: () => set((state) => ({ chatOpen: !state.chatOpen })),
+      swapChatSide: () => set((state) => ({ chatSide: state.chatSide === 'right' ? 'left' : 'right' })),
+      setChatWidth: (px) => {
+        if (Number.isFinite(px)) set({ chatWidth: clampChatPx(px) });
+      },
       setAutoCollapseViewed: (autoCollapseViewed) => set({ autoCollapseViewed }),
 
       setColumnWidth: (reviewId, path, px) =>
@@ -221,7 +259,13 @@ export const useReviewViewStore = create<ReviewViewState>()(
         }),
       setFocusedPath: (focusedPath) => set({ focusedPath }),
       setSelection: (selection) => set({ selection }),
-      resetSession: () => set({ collapsed: {}, focusedPath: null, selection: null }),
+      setVisiblePaths: (paths) =>
+        set((state) =>
+          state.visiblePaths.length === paths.length && state.visiblePaths.every((path, at) => path === paths[at])
+            ? state
+            : { visiblePaths: [...paths] },
+        ),
+      resetSession: () => set({ collapsed: {}, focusedPath: null, selection: null, visiblePaths: [] }),
     }),
     {
       name: REVIEW_VIEW_STORAGE_KEY,
@@ -234,6 +278,9 @@ export const useReviewViewStore = create<ReviewViewState>()(
         defaultWidth: state.defaultWidth,
         columnOrder: state.columnOrder,
         fileRailOpen: state.fileRailOpen,
+        chatOpen: state.chatOpen,
+        chatSide: state.chatSide,
+        chatWidth: state.chatWidth,
         autoCollapseViewed: state.autoCollapseViewed,
         columnWidths: state.columnWidths,
         columnWidthReviews: state.columnWidthReviews,

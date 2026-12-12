@@ -15,8 +15,10 @@ export interface CodeRefMarksOptions {
   getFiles: () => readonly FileTarget[];
 }
 
-function chipAttrs(path: string, lines: LineRange | null): Record<string, string> {
+function chipAttrs(path: string, lines: LineRange | null, revision?: FileTarget['revision']): Record<string, string> {
   const attrs: Record<string, string> = { class: 'code-ref-chip', 'data-code-ref': path, role: 'button' };
+  // The version of the file a review's thread points at; whoever hosts the viewer opens it.
+  if (revision) attrs['data-code-ref-revision'] = JSON.stringify(revision);
   if (lines) {
     attrs['data-code-ref-start'] = String(lines.startLine);
     attrs['data-code-ref-end'] = String(lines.endLine);
@@ -71,7 +73,7 @@ export const CodeRefMarks = Extension.create<CodeRefMarksOptions>({
                   Decoration.inline(
                     labelFrom,
                     labelFrom + fileLabel(file).length,
-                    chipAttrs(file.name, file.lines && { startLine: file.lines.first, endLine: file.lines.last }),
+                    chipAttrs(file.name, file.lines && { startLine: file.lines.first, endLine: file.lines.last }, file.revision),
                   ),
                 );
               }

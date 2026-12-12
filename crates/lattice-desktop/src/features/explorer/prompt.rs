@@ -51,6 +51,7 @@ pub(crate) const FOLDER_TEMPLATE: &str = "Answer the user's question about the f
 pub(crate) const FOLDER_POLICY: TurnSourcePolicy = TurnSourcePolicy {
     routes_to_library: false,
     offers_library_tools: false,
+    offers_outside_tools: true,
     infers_intent: false,
     verifies_cited_only: true,
     drops_session_talk: false,

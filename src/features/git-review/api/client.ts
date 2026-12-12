@@ -2,6 +2,7 @@ import type * as Wire from '@/lib/bindings';
 import { apiCall } from '@/shared/ipc/transport';
 import type { ApiResult } from '@/types';
 
+import { gitReviewChatApi } from './chatClient';
 import { gitReviewDiscussionsApi } from './discussionsClient';
 
 /**
@@ -121,4 +122,5 @@ export const gitReviewApi = {
     apiCall('git_review_set_repository_settings', { settings }),
 
   ...gitReviewDiscussionsApi,
+  ...gitReviewChatApi,
 };

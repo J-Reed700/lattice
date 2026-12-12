@@ -3,6 +3,7 @@ use crate::features::conversation::chat::ports::*;
 use crate::features::conversation::repository::{BranchRepository, ConversationRepository};
 use crate::features::explorer::prompt::ExplorerTurn as FolderTurn;
 use crate::features::function_calling::{FunctionExecutorTrait, FunctionRegistryTrait};
+use crate::features::git_review::turn::ReviewTurn;
 use crate::features::learning::repository::LearningRepository;
 use crate::features::learning::tutor::CourseTurn;
 use crate::interfaces::di::Container;
@@ -138,8 +139,24 @@ impl ChatStorage for Container {
             Arc::clone(&names),
         )
         .await?;
-        if let Some(folder) = folder {
-            return Ok(Some(Arc::new(folder)));
+        let folder: Option<TurnSource> = folder.map(|folder| Arc::new(folder) as TurnSource);
+        // A conversation bound to a review reads the review beside its folder:
+        // the review's turn decorates the folder's. A review whose folder has
+        // gone, or that was deleted, gives no review turn, and the conversation
+        // runs as the folder's thread or a plain chat.
+        let review = ReviewTurn::resolve(
+            self.git_review(),
+            conversation_id,
+            focus.git_review.as_ref(),
+            Arc::clone(&names),
+            folder.clone(),
+        )
+        .await?;
+        if let Some(review) = review {
+            return Ok(Some(Arc::new(review)));
+        }
+        if folder.is_some() {
+            return Ok(folder);
         }
         let container = self.clone();
         let course = CourseTurn::resolve(

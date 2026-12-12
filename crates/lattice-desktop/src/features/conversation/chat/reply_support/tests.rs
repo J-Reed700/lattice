@@ -136,6 +136,7 @@ fn unquoted_exact_source_words_wrap_as_quoted_and_mark_quotes_with_snapshot_span
                     number: 1,
                     lines: None,
                     name: None,
+                    revision: None,
                     support: Some(SupportDto {
                         relation: Relation::Quotes,
                         anchors: vec![QuoteDto {

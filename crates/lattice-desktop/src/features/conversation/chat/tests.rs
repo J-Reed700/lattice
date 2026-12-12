@@ -261,6 +261,7 @@ fn test_search_flags_respect_followup_turn_mode() {
         enabled_tools: None,
         focus_document_ids: None,
         explorer_focus: None,
+        git_review_focus: None,
         closed_book: false,
     };
 
@@ -284,6 +285,7 @@ fn a_closed_book_turn_cannot_be_reopened_by_any_other_preference() {
         enabled_tools: Some(vec!["wiki_search".to_string()]),
         focus_document_ids: None,
         explorer_focus: None,
+        git_review_focus: None,
         closed_book: true,
     };
 
@@ -320,6 +322,7 @@ fn test_deep_research_gets_a_longer_generation_budget() {
         enabled_tools: None,
         focus_document_ids: None,
         explorer_focus: None,
+        git_review_focus: None,
         closed_book: false,
     };
     let chat = generation_time_budget(SearchFlags::from_preferences(Some(&prefs)));
@@ -342,6 +345,7 @@ fn test_search_flags_query_turn_mode_forces_retrieval() {
         enabled_tools: None,
         focus_document_ids: None,
         explorer_focus: None,
+        git_review_focus: None,
         closed_book: false,
     };
 
