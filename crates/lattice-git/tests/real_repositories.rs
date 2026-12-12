@@ -448,6 +448,8 @@ fn a_repository_whose_files_are_kept_in_another_folder_is_not_opened() {
     assert!(matches!(error, AppError::InvalidInput(_)), "{error:?}");
 }
 
+// Windows drops a trailing space from a file name, so no such file can be made there.
+#[cfg(unix)]
 #[test]
 fn a_path_name_that_ends_in_a_space_is_that_file() {
     let Some(repo) = Repo::init(false) else {
@@ -488,10 +490,18 @@ fn what_cant_be_opened_or_resolved_says_why() {
         opener.open(&repo.path().join("a.txt")),
         Err(AppError::InvalidInput(_))
     ));
-    assert!(matches!(
-        opener.open(&repo.path().join("a.txt/inside")),
-        Err(AppError::InvalidInput(_))
-    ));
+    // A path through a file: Unix says it is not a folder, Windows that it is not there.
+    let through_a_file = opener.open(&repo.path().join("a.txt").join("inside"));
+    #[cfg(unix)]
+    assert!(
+        matches!(through_a_file, Err(AppError::InvalidInput(_))),
+        "{through_a_file:?}"
+    );
+    #[cfg(windows)]
+    assert!(
+        matches!(through_a_file, Err(AppError::NotFound(_))),
+        "{through_a_file:?}"
+    );
 
     let port = repo.open();
     let resolve = |spec: &str| port.resolve(&RevSpec::parse(spec).unwrap());

@@ -409,9 +409,10 @@ async fn a_folder_that_is_not_a_repository_is_refused_in_the_openers_words() {
     );
     assert_eq!(message, "Choose a folder by its full path.");
 
+    let nowhere = elsewhere.path().join("nowhere");
     let gone = h
         .service
-        .create("/nowhere/at/all", uncommitted(), None)
+        .create(&nowhere.to_string_lossy(), uncommitted(), None)
         .await;
     assert!(matches!(gone, Err(AppError::NotFound(_))), "{gone:?}");
 }
