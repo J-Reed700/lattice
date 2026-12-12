@@ -63,6 +63,26 @@ describe('Explorer session invariants', () => {
     expect([...store.getState().expanded]).toEqual(['src', 'src/deep']);
   });
 
+  it('shows a linked file with its folders expanded, once in the history, without touching other folders', () => {
+    store.getState().setExpanded('docs', true);
+    store.getState().openFile('README.md');
+    store.getState().setSelection(range);
+    store.getState().showFile('src/deep/file.ts');
+    expect(store.getState().openPath).toBe('src/deep/file.ts');
+    expect([...store.getState().expanded].sort()).toEqual(['docs', 'src', 'src/deep']);
+    expect(store.getState().back).toEqual(['README.md']);
+    expect(store.getState().selection).toBeNull();
+    // Showing the open file again changes nothing, the history included.
+    const before = store.getState();
+    store.getState().showFile('src/deep/file.ts');
+    expect(store.getState()).toBe(before);
+    // A folder above it closed since is opened again; the history stays.
+    store.getState().setExpanded('src/deep', false);
+    store.getState().showFile('src/deep/file.ts');
+    expect(store.getState().expanded.has('src/deep')).toBe(true);
+    expect(store.getState().back).toEqual(['README.md']);
+  });
+
   it('retargets chained aliases while preserving citation lines and history', () => {
     store.getState().openFile('README.md');
     store.getState().reveal('file.ts', range);

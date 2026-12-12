@@ -24,6 +24,7 @@ levels:
 | `/files` | `FilesSectionErrorBoundary` | Library |
 | `/chat` | `QASectionErrorBoundary` | Chat |
 | `/explorer` | `ExplorerSectionErrorBoundary` | Explorer |
+| `/review` | `ReviewSectionErrorBoundary` | Review |
 | `/studio` | `StudioSectionErrorBoundary` | Studio |
 | `/settings` | `SettingsSectionErrorBoundary` | Settings |
 
@@ -83,6 +84,7 @@ import {
   FilesSectionErrorBoundary,    // "Library"
   QASectionErrorBoundary,       // "Chat"
   ExplorerSectionErrorBoundary, // "Explorer"
+  ReviewSectionErrorBoundary,   // "Review"
   StudioSectionErrorBoundary,   // "Studio" (lives in StudioSectionErrorBoundary.tsx)
   SettingsSectionErrorBoundary, // "Settings"
   DailySectionErrorBoundary,    // "Journal"

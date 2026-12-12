@@ -93,6 +93,7 @@ You can switch providers or models any time under **Settings → AI → Chat** a
 | **References** | `Ctrl+5` | `⌘5` | Saved passages and bookmarked answers |
 | **Explorer** | `Ctrl+6` | `⌘6` | Open a local code/project folder beside a chat that reads the files |
 | **Studio** | `Ctrl+7` | `⌘7` | Courses, lessons, practice sessions, quizzes, and spaced-repetition flashcards |
+| **Review** | `Ctrl+8` | `⌘8` | Read a git repository's changes, one column per file |
 | **Import** | `Ctrl+I` | `⌘I` | Add PDFs, Word docs, Markdown, code files, audio, or web URLs |
 | **Command palette** | `Ctrl+K` | `⌘K` | Jump anywhere or run any action |
 | **Settings** | `Ctrl+,` | `⌘,` | AI providers, API keys, local models, theme, vault mirror, and logs |

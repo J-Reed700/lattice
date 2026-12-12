@@ -7,6 +7,7 @@ import {
   ExplorerSectionErrorBoundary,
   FilesSectionErrorBoundary,
   QASectionErrorBoundary,
+  ReviewSectionErrorBoundary,
   SearchSectionErrorBoundary,
   SettingsSectionErrorBoundary,
   StudioSectionErrorBoundary,
@@ -24,6 +25,7 @@ const JournalWorkspace = lazy(() => import('@/features/journal').then((m) => ({ 
 const ReferenceInbox = lazy(() => import('@/features/references').then((m) => ({ default: m.ReferenceInbox })));
 const ExplorerPage = lazy(() => import('./features/explorer').then((m) => ({ default: m.ExplorerPage })));
 const LearningStudioPage = lazy(() => import('@/features/learning').then((m) => ({ default: m.LearningStudioPage })));
+const ReviewPage = lazy(() => import('./features/git-review').then((m) => ({ default: m.ReviewPage })));
 const ComparePage = lazy(() => import('./features/compare').then((m) => ({ default: m.ComparePage })));
 const Settings = lazy(() => import('./features/settings').then((m) => ({ default: m.Settings })));
 
@@ -95,6 +97,7 @@ export const router = createBrowserRouter([
             element: <Page id="explorer" boundary={ExplorerSectionErrorBoundary}><ExplorerPage /></Page>,
           },
           { path: 'studio', element: <Page id="studio" boundary={StudioSectionErrorBoundary}><LearningStudioPage /></Page> },
+          { path: 'review', element: <Page id="review" boundary={ReviewSectionErrorBoundary}><ReviewPage /></Page> },
           { path: 'compare', element: <Page id="compare"><ComparePage /></Page> },
           {
             path: 'settings',
