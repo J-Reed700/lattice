@@ -26,6 +26,14 @@ export const DIVIDER_PX = 22;
 /** What `[` and `]` change a column's width by. */
 export const WIDTH_STEP_PX = 80;
 
+/**
+ * Whether a column shows its file since an earlier round (design §12.2): a round was chosen and it is before the
+ * latest (a refresh can make the chosen round the latest). What it shows then are the lines of a comparison,
+ * which are not the round's own, so nothing is written on them.
+ */
+export const isComparing = (since: number | null, latestRound: number | undefined): boolean =>
+  since !== null && since >= 1 && since < (latestRound ?? 1);
+
 /** Lines changed, or `null` while the backend has not counted them. */
 function changedLines({ added, removed }: ColumnFile): number | null {
   return added === null || removed === null ? null : added + removed;

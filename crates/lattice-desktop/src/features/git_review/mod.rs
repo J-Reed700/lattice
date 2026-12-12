@@ -25,6 +25,12 @@
 //! - `reanchor` — moving discussions' anchors to a new round
 //! - `filters` — a round's files through a filter, presets, repository settings
 //! - `diffs` — a file's diff, a file at another commit, "viewed" marks
+//! - `discussions` — starting, replying to, editing and resolving discussions,
+//!   and the assistant's drafts
+//! - `interdiff` — a file between two rounds
+//! - `watcher` — while a window has a review open, noticing that its
+//!   repository moved on
+//! - `events` — the port that tells the page (`git-review://changed`)
 //! - `fingerprint` — what a round resolved to, in the string it stores
 //! - `diff_cache` — recent diffs, bounded to 64 MiB
 //! - `globs` — `.gitignore`-style patterns compiled for the domain's rules
@@ -36,16 +42,20 @@
 pub mod di;
 mod diff_cache;
 mod diffs;
+mod discussions;
 mod errors;
+pub mod events;
 mod filters;
 mod fingerprint;
 mod globs;
+mod interdiff;
 pub mod plugin;
 mod reanchor;
 mod repository;
 pub mod service;
 mod session;
 mod snapshots;
+mod watcher;
 
 #[cfg(test)]
 mod tests;

@@ -17,7 +17,7 @@ const press = (key: string, init: KeyboardEventInit = {}) => new KeyboardEvent('
 const mod: KeyboardEventInit = isMacOS() ? { metaKey: true } : { ctrlKey: true };
 const actionOf = (event: KeyboardEvent, pending: string | null = null) => matchReviewKey(event, pending).action;
 
-/** Every key PR 4 binds, written out here and not read from the table, so the table is held to the design. */
+/** Every key bound so far, written out here and not read from the table, so the table is held to the design. */
 const BOUND_KEYS: Array<[string, KeyboardEventInit, ReviewAction]> = [
   ['l', {}, 'nextColumn'],
   ['ArrowRight', {}, 'nextColumn'],
@@ -37,13 +37,14 @@ const BOUND_KEYS: Array<[string, KeyboardEventInit, ReviewAction]> = [
   ['/', {}, 'filterPath'],
   ['r', {}, 'refresh'],
   ['\\', mod, 'cycleToolbar'],
+  // The discussions' step.
+  ['n', {}, 'nextDiscussion'],
+  ['p', {}, 'prevDiscussion'],
+  ['c', {}, 'comment'],
 ];
 
 /** Listed in the table, bound by a later step. */
 const LATER_KEYS: Array<[string, KeyboardEventInit]> = [
-  ['n', {}],
-  ['p', {}],
-  ['c', {}],
   ['a', {}],
   ['d', {}],
   ['o', {}],
@@ -78,8 +79,8 @@ describe('the table', () => {
     expect(pageActions.sort()).toEqual(['cycleToolbar', 'filterPath', 'refresh', 'toggleDiffMode', 'toggleWrap']);
   });
 
-  it('binds only what PR 4 has: the first step', () => {
-    expect(new Set(boundReviewKeys().map((entry) => entry.since))).toEqual(new Set(['v1']));
+  it('binds the first step and the discussions’, and not yet the chat’s', () => {
+    expect(new Set(boundReviewKeys().map((entry) => entry.since))).toEqual(new Set(['v1', 'discussions']));
     expect(boundReviewKeys().map((entry) => entry.action).sort()).toEqual(
       [...new Set(BOUND_KEYS.map(([, , action]) => action)), 'firstColumn'].sort(),
     );
@@ -89,6 +90,7 @@ describe('the table', () => {
     expect(shortcutFor('toggleWrap')).toBe('w');
     expect(shortcutFor('refresh')).toBe('r');
     expect(shortcutFor('cycleToolbar')).toBe('⌘\\');
+    expect(shortcutFor('comment')).toBe('c');
     expect(shortcutFor('toggleChat')).toBeUndefined();
   });
 });

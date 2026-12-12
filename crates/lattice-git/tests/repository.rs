@@ -83,6 +83,33 @@ fn any_folder_inside_the_worktree_finds_its_root() {
 }
 
 #[test]
+fn the_git_directory_is_the_one_git_resolves_and_a_linked_worktree_shares_the_common_one() {
+    let Some(repo) = Repo::init(false) else {
+        return;
+    };
+    repo.write("a.txt", "a\n");
+    repo.commit_all("one");
+    let port = repo.open();
+    let dot_git = repo.canonical().join(".git");
+    assert_eq!(port.git_dir(), dot_git);
+    assert_eq!(port.common_dir(), dot_git);
+
+    let elsewhere = tempfile::tempdir().unwrap();
+    let linked = elsewhere.path().join("w");
+    repo.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "other",
+        linked.to_str().unwrap(),
+    ]);
+    let port = GixOpener::new().open(&linked).unwrap();
+    assert_eq!(port.git_dir(), dot_git.join("worktrees").join("w"));
+    assert_eq!(port.common_dir(), dot_git);
+}
+
+#[test]
 fn head_is_unborn_on_a_branch_and_detached() {
     let Some(repo) = Repo::init(false) else {
         return;

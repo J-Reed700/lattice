@@ -426,6 +426,134 @@ async gitReviewSetRepositorySettings(settings: RepositorySettingsDto) : Promise<
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * The review's discussions with their comments, by file and line; one file's
+ * when `path` is given.
+ */
+async gitReviewDiscussions(reviewId: string, path: string | null) : Promise<Result<DiscussionDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_discussions", { reviewId, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Starts a discussion on the lines `anchor` names, in the review's latest
+ * round. The user's comment is posted at once.
+ */
+async gitReviewAddDiscussion(reviewId: string, anchor: AnchorDto, kind: CommentKindDto, body: string, suggestion: string | null) : Promise<Result<DiscussionDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_add_discussion", { reviewId, anchor, kind, body, suggestion }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Replies in a discussion.
+ */
+async gitReviewAddComment(discussionId: string, kind: CommentKindDto, body: string, suggestion: string | null) : Promise<Result<DiscussionDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_add_comment", { discussionId, kind, body, suggestion }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Changes a comment: what is left out stays. `suggestion` says whether to
+ * keep the comment's suggestion, take it away or replace it.
+ */
+async gitReviewEditComment(commentId: string, kind: CommentKindDto | null, body: string | null, suggestion: SuggestionEditDto | null) : Promise<Result<DiscussionDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_edit_comment", { commentId, kind, body, suggestion }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes a comment; the last comment of a discussion takes the discussion
+ * with it.
+ */
+async gitReviewDeleteComment(commentId: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_delete_comment", { commentId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Resolves a discussion, or opens it again.
+ */
+async gitReviewSetDiscussionState(discussionId: string, state: DiscussionStateDto) : Promise<Result<DiscussionDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_set_discussion_state", { discussionId, state }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Accepts the assistant's drafts into the user's record.
+ */
+async gitReviewAcceptDrafts(commentIds: string[]) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_accept_drafts", { commentIds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Throws the assistant's drafts away.
+ */
+async gitReviewDismissDrafts(commentIds: string[]) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_dismiss_drafts", { commentIds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A file's version at the head of round `from_sequence` against its version
+ * at the head of the latest round. Only rounds of commits can be compared.
+ */
+async gitReviewInterdiff(reviewId: string, path: string, fromSequence: number, options: DiffOptionsDto, extended: boolean) : Promise<Result<FileDiffDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_interdiff", { reviewId, path, fromSequence, options, extended }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Starts watching the review's repository, so a change to what the review is
+ * compared with is announced as `git-review://changed`. Each window that
+ * calls it must call `git_review_unwatch` when it lets go.
+ */
+async gitReviewWatch(reviewId: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_watch", { reviewId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Lets go of a watch started by `git_review_watch`.
+ */
+async gitReviewUnwatch(reviewId: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_unwatch", { reviewId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getLearningPlan(id: string) : Promise<Result<LearningPlanDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:learning|get_learning_plan", { id }) };
@@ -4902,6 +5030,36 @@ export type AddLearningTextSourceRequestDto = { operationId: string; sourceId: s
 export type AddLearningWebSourceRequestDto = { operationId: string; sourceId: string; versionId: string; programId: string; url: string; freshnessPolicy: LearningSourcePolicy }
 export type AdoptLearningSourceVersionRequestDto = { operationId: string; programId: string; sourceId: string; versionId: string; expectedRevision: number }
 /**
+ * Where a discussion is attached: lines of one version of a file in a round.
+ * What the page sends to start a discussion names only the place; the
+ * anchored text is read from the round, never taken from the page.
+ */
+export type AnchorDto = { snapshotId: string; side: SideDto; path: string;
+/**
+ * 1-based.
+ */
+startLine: number; lineCount: number }
+/**
+ * Whether a discussion's lines are where it says they are in the round.
+ */
+export type AnchorStatusDto =
+/**
+ * On the lines it was made on.
+ */
+"current" |
+/**
+ * The lines survived a refresh at new line numbers.
+ */
+"moved" |
+/**
+ * The lines changed; the discussion shows them as a quote.
+ */
+"outdated" |
+/**
+ * Its file is not in this round.
+ */
+"file_gone"
+/**
  * Structured error information for API responses.
  *
  * Contains an error code for programmatic handling, a human-readable message,
@@ -5363,6 +5521,18 @@ export type AttemptStatus =
  * The grader gave no assessment; a regrade tries again.
  */
 "couldnt_grade"
+/**
+ * Who wrote a comment.
+ */
+export type AuthorDto = "user" |
+/**
+ * The model, through a review tool.
+ */
+"assistant" |
+/**
+ * Someone on the code host of a linked change request.
+ */
+"forge"
 /**
  * One line of the backend's file log. Lines that do not match the log format
  * carry only `message` (the raw line) and an `Unknown` level.
@@ -6255,6 +6425,44 @@ export type CodingRunScope =
  * One input of the learner's choosing.
  */
 "input"
+/**
+ * One entry in a discussion.
+ */
+export type CommentDto = { id: string; author: AuthorDto; kind: CommentKindDto;
+/**
+ * Markdown.
+ */
+body: string;
+/**
+ * The code proposed in place of the anchored lines, exactly as written;
+ * empty means "delete these lines".
+ */
+suggestion: string | null; status: CommentStatusDto;
+/**
+ * The chat that drafted it.
+ */
+conversationId: string | null;
+/**
+ * When it was last included in a handoff, Unix milliseconds.
+ */
+sentAt: number | null;
+/**
+ * Unix milliseconds.
+ */
+createdAt: number; editedAt: number | null }
+/**
+ * What a comment is: few and fixed, so a handoff and the model's
+ * instructions can sort by it.
+ */
+export type CommentKindDto = "comment" | "question" | "must_fix" | "nit" | "praise"
+/**
+ * Whether a comment is part of the user's record.
+ */
+export type CommentStatusDto =
+/**
+ * The assistant's, waiting for the user to accept or dismiss it.
+ */
+"draft" | "posted"
 export type CommitSummaryDto = { id: string; shortId: string; subject: string;
 /**
  * The author's name.
@@ -6952,6 +7160,27 @@ export type DiffLine = { kind: DiffKind; text: string }
 export type DiffOptionsDto = { whitespace: WhitespaceDto; eol: EolDto }
 export type Difficulty = "easy" | "medium" | "hard"
 export type DiscardLearningCurriculumRevisionRequestDto = { operationId: string; programId: string; revisionId: string; expectedRevision: number }
+/**
+ * A thread of comments on one anchor.
+ */
+export type DiscussionDto = { id: string; anchor: AnchorDto; anchorStatus: AnchorStatusDto;
+/**
+ * The anchored lines as they were when the discussion was made: what an
+ * outdated discussion shows in place of the lines it can no longer find.
+ */
+quoted: string[]; state: DiscussionStateDto;
+/**
+ * In the order they were written; never empty.
+ */
+comments: CommentDto[];
+/**
+ * Unix milliseconds.
+ */
+createdAt: number; updatedAt: number }
+/**
+ * Whether a discussion still needs attention.
+ */
+export type DiscussionStateDto = "open" | "resolved"
 /**
  * Document metadata DTO for display in UI
  *
@@ -11598,6 +11827,32 @@ versionId: string }
  * Request payload for `revert_content_edit`.
  */
 export type RevertContentEditRequest = { revertId: string; editId: string; expectedRevision: string; andLater: boolean }
+/**
+ * A review's repository or discussions moved. `head_moved` and `files_changed`
+ * say how the repository stands against the review's latest round now, not
+ * what just changed: an event with both false says it matches the round again
+ * (an edit was undone), so the page can drop its banner.
+ */
+export type ReviewChangedDto = { reviewId: string;
+/**
+ * The head commit is another one: a new commit, a rebase, a checkout.
+ */
+headMoved: boolean;
+/**
+ * The base, the staged files or the files on disk differ from the
+ * latest round.
+ */
+filesChanged: boolean;
+/**
+ * Some ref moved, so the pickers' lists of branches and tags are out of
+ * date.
+ */
+refsChanged: boolean;
+/**
+ * A discussion or comment was written outside the page's own mutations:
+ * the model drafted one during a chat turn.
+ */
+discussionsChanged: boolean }
 export type ReviewLearningRecallCardRequestDto = { reviewId: string; programId: string; cardId: string; expectedReviewCount: number; rating: StudyRating; selectedOption: number | null }
 /**
  * A section of the lesson: its index and title.
@@ -12004,6 +12259,18 @@ findingKeys: string[]; settle: TeachingSettleDto }
  * The key's issues of one severity and how many of them were found.
  */
 export type SeverityTallyDto = { severity: CodeReviewSeverity; found: number; halfFound: number; total: number }
+/**
+ * Which version of a file.
+ */
+export type SideDto =
+/**
+ * The old version.
+ */
+"base" |
+/**
+ * The new version.
+ */
+"head"
 export type SignatureParam = { name: string;
 /**
  * The Python annotation: `list[int]`.
@@ -12496,6 +12763,24 @@ url?: string | null;
 citationId: number; support: SupportDto }
 export type SubmitLearningDiagnosticRequestDto = { operationId: string; programId: string; diagnosticId: string; expectedRevision: number; responses: LearningDiagnosticResponseDto[]; saveOnly?: boolean; expectedDiagnosticRevision?: number | null }
 export type SubmitLearningPracticeAttemptRequestDto = { operationId: string; programId: string; sessionId: string; expectedRevision: number }
+/**
+ * What an edit does to a comment's suggestion. A suggestion can be empty
+ * (delete the lines), so "no suggestion" and "leave it" need words of their
+ * own rather than an absent value.
+ */
+export type SuggestionEditDto =
+/**
+ * The comment keeps the suggestion it has.
+ */
+{ action: "keep" } |
+/**
+ * The comment ends up with none.
+ */
+{ action: "remove" } |
+/**
+ * The comment's suggestion becomes `text`.
+ */
+{ action: "replace"; text: string }
 /**
  * What the hidden suite made of the learner's files as a whole, run beside the key's fixes of the planted issues the
  * learner left.
@@ -13781,13 +14066,21 @@ export type CommandArgs = {
 	get_version: void;
 	get_version_info: void;
 	get_web_page_snapshot: { conversationId: string; url: string };
+	git_review_accept_drafts: { commentIds: string[] };
+	git_review_add_comment: { discussionId: string; kind: CommentKindDto; body: string; suggestion?: string | null };
+	git_review_add_discussion: { reviewId: string; anchor: AnchorDto; kind: CommentKindDto; body: string; suggestion?: string | null };
 	git_review_create: { root: string; comparison: ComparisonSpecDto; title?: string | null };
 	git_review_delete: { reviewId: string; withConversations: boolean };
+	git_review_delete_comment: { commentId: string };
 	git_review_delete_preset: { id: string };
+	git_review_discussions: { reviewId: string; path?: string | null };
+	git_review_dismiss_drafts: { commentIds: string[] };
+	git_review_edit_comment: { commentId: string; kind?: CommentKindDto | null; body?: string | null; suggestion?: SuggestionEditDto | null };
 	git_review_file_at: { reviewId: string; path: string; commit: string };
 	git_review_file_diff: { reviewId: string; snapshotId: string; path: string; options: DiffOptionsDto; extended: boolean };
 	git_review_files: { reviewId: string; snapshotId: string; filter: FilterDto };
 	git_review_get: { reviewId: string };
+	git_review_interdiff: { reviewId: string; path: string; fromSequence: number; options: DiffOptionsDto; extended: boolean };
 	git_review_list: void | { root?: string | null };
 	git_review_list_commits: { root: string; head: string; exclude?: string | null; path?: string | null; limit?: number | null };
 	git_review_list_refs: { root: string; query?: string | null; limit?: number | null };
@@ -13799,9 +14092,12 @@ export type CommandArgs = {
 	git_review_repository_settings: { root: string };
 	git_review_save_preset: { id?: string | null; root?: string | null; name: string; filter: FilterDto };
 	git_review_set_comparison: { reviewId: string; comparison: ComparisonSpecDto };
+	git_review_set_discussion_state: { discussionId: string; state: DiscussionStateDto };
 	git_review_set_repository_settings: { settings: RepositorySettingsDto };
 	git_review_set_state: { reviewId: string; state: ReviewStateDto };
 	git_review_set_viewed: { reviewId: string; path: string; viewed: boolean };
+	git_review_unwatch: { reviewId: string };
+	git_review_watch: { reviewId: string };
 	health_check: void;
 	hybrid_search: { args: HybridSearchArgs };
 	import_settings: { request: ImportSettingsRequest };
@@ -14284,13 +14580,21 @@ export type CommandResults = {
 	get_version: string;
 	get_version_info: VersionInfoDto;
 	get_web_page_snapshot: WebPageSnapshotDto | null;
+	git_review_accept_drafts: null;
+	git_review_add_comment: DiscussionDto;
+	git_review_add_discussion: DiscussionDto;
 	git_review_create: GitReviewDto;
 	git_review_delete: null;
+	git_review_delete_comment: null;
 	git_review_delete_preset: null;
+	git_review_discussions: DiscussionDto[];
+	git_review_dismiss_drafts: null;
+	git_review_edit_comment: DiscussionDto;
 	git_review_file_at: FileSideDto;
 	git_review_file_diff: FileDiffDto;
 	git_review_files: FileChangeListDto;
 	git_review_get: GitReviewDto;
+	git_review_interdiff: FileDiffDto;
 	git_review_list: GitReviewSummaryDto[];
 	git_review_list_commits: CommitSummaryDto[];
 	git_review_list_refs: RefSummaryDto[];
@@ -14302,9 +14606,12 @@ export type CommandResults = {
 	git_review_repository_settings: RepositorySettingsDto;
 	git_review_save_preset: PresetDto;
 	git_review_set_comparison: RefreshOutcomeDto;
+	git_review_set_discussion_state: DiscussionDto;
 	git_review_set_repository_settings: RepositorySettingsDto;
 	git_review_set_state: null;
 	git_review_set_viewed: null;
+	git_review_unwatch: null;
+	git_review_watch: null;
 	health_check: HealthStatus;
 	hybrid_search: SearchResultDto[];
 	import_settings: SettingsDto;

@@ -6,22 +6,34 @@
 //! blocking pool inside the service, never on the command's own task.
 //!
 //! Commands are grouped by topic: reviews and their rounds (`reviews`), a
-//! round's files and diffs (`files`), filters and settings (`presets`).
+//! round's files and diffs (`files`), filters and settings (`presets`),
+//! and discussions, round interdiff and the repository watch (`discussions`).
 
 mod args;
+mod discussions;
 mod files;
 mod presets;
 mod reviews;
 
+pub use discussions::*;
 pub use files::*;
 pub use presets::*;
 pub use reviews::*;
 
+use crate::interfaces::di::Container;
 use tauri::plugin::{Builder, TauriPlugin};
-use tauri::Runtime;
+use tauri::{Manager, Runtime};
 
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("git-review")
+        .setup(|app, _api| {
+            // The service is built before the app exists; from here on what
+            // changes in a review reaches every window.
+            app.state::<Container>()
+                .git_review()
+                .set_events(super::events::app_events(app.clone()));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             git_review_open_repository,
             git_review_list_refs,
@@ -43,7 +55,18 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             git_review_delete_preset,
             git_review_reorder_presets,
             git_review_repository_settings,
-            git_review_set_repository_settings
+            git_review_set_repository_settings,
+            git_review_discussions,
+            git_review_add_discussion,
+            git_review_add_comment,
+            git_review_edit_comment,
+            git_review_delete_comment,
+            git_review_set_discussion_state,
+            git_review_accept_drafts,
+            git_review_dismiss_drafts,
+            git_review_interdiff,
+            git_review_watch,
+            git_review_unwatch
         ])
         .build()
 }

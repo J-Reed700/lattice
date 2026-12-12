@@ -39,6 +39,12 @@ struct OldVersion {
 /// path it has there. A head anchor follows a rename to the file's new name
 /// (not a copy, whose source is still a file of its own); a base anchor stays
 /// on the base path.
+///
+/// A rename shows against the base only for a file the base has. A file that is
+/// new in both rounds (an agent wrote it, then moved it) shows as new under
+/// each name, with nothing to say it is the same file; the anchor finds it by
+/// the version it was made on, when exactly one file of the round holds that
+/// version.
 fn find_file<'a>(
     files: &'a [FileChange],
     anchor: &Anchor,
@@ -52,12 +58,24 @@ fn find_file<'a>(
                     .iter()
                     .find(|file| file.renamed_from() == Some(&anchor.path))
             })
+            .or_else(|| holding_version(files, anchor))
             .map(|file| (file, &file.path)),
         Side::Base => files
             .iter()
             .find(|file| file.path_on(Side::Base) == &anchor.path)
             .map(|file| (file, file.path_on(Side::Base))),
     }
+}
+
+/// The one file of the round whose head version is the one `anchor` was made
+/// on. More than one (a copy) leaves it ambiguous, so none.
+fn holding_version<'a>(files: &'a [FileChange], anchor: &Anchor) -> Option<&'a FileChange> {
+    let version = anchor.blob.as_ref()?;
+    let mut holders = files
+        .iter()
+        .filter(|file| file.new.as_ref().is_some_and(|new| &new.id == version));
+    let only = holders.next()?;
+    holders.next().is_none().then_some(only)
 }
 
 /// Re-anchors every discussion in `stored` to the round whose files are
