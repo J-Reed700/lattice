@@ -5449,6 +5449,7 @@ dependencies = [
  "jsonschema",
  "keyring",
  "lattice-core",
+ "lattice-forge",
  "lattice-git",
  "lattice-index",
  "lattice-learning",
@@ -5529,6 +5530,29 @@ dependencies = [
  "zeroize",
  "zip",
  "zstd",
+]
+
+[[package]]
+name = "lattice-forge"
+version = "1.0.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "hex",
+ "lattice-core",
+ "parking_lot 0.12.5",
+ "proptest",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha1_smol",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+ "urlencoding",
+ "wiremock",
 ]
 
 [[package]]

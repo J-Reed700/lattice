@@ -1,0 +1,46 @@
+[
+  {
+    "id": 501,
+    "node_id": "RC_501",
+    "user": {
+      "login": "alice",
+      "id": 1,
+      "node_id": "U_1",
+      "avatar_url": "https://avatars.github.test/u/1?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.test/users/alice",
+      "html_url": "https://github.test/alice",
+      "type": "User",
+      "site_admin": false,
+      "name": "Alice Example"
+    },
+    "body": "Thread comment A",
+    "path": "src/a.rs",
+    "created_at": "2026-12-03T08:00:00Z",
+    "updated_at": "2026-12-03T08:00:00Z",
+    "html_url": "https://github.test/acme/widgets/pull/12#discussion_r501",
+    "commit_id": "3333333333333333333333333333333333333333"
+  },
+  {
+    "id": 502,
+    "node_id": "RC_502",
+    "user": {
+      "login": "alice",
+      "id": 1,
+      "node_id": "U_1",
+      "avatar_url": "https://avatars.github.test/u/1?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.test/users/alice",
+      "html_url": "https://github.test/alice",
+      "type": "User",
+      "site_admin": false,
+      "name": "Alice Example"
+    },
+    "body": "Thread comment B",
+    "path": "src/a.rs",
+    "created_at": "2026-12-03T08:00:00Z",
+    "updated_at": "2026-12-03T08:00:00Z",
+    "html_url": "https://github.test/acme/widgets/pull/12#discussion_r502",
+    "commit_id": "3333333333333333333333333333333333333333"
+  }
+]

@@ -2,6 +2,7 @@
 
 pub mod auth_header;
 pub mod client;
+pub mod public_only;
 pub mod url_identity;
 
 pub use auth_header::auth_header_map;

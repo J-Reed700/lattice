@@ -16,7 +16,7 @@ use super::globs::GlobSet;
 use super::kept::{self, Keep, KeptBlob};
 use super::reanchor::{reanchor_discussions, Reanchoring};
 use super::repository::{self, ReviewRecord, SnapshotAppend, SnapshotRecord};
-use super::service::{blocking, fresh_id, validated_title, GitReviewService};
+use super::service::{blocking, folder_key, fresh_id, root_key, validated_title, GitReviewService};
 use super::session::{Captured, ReviewSession};
 use lattice_core::application::contracts::git_review::{
     GitReviewDto, RefreshOutcomeDto, StalenessDto,
@@ -58,7 +58,7 @@ impl GitReviewService {
             .map(|title| validated_title(&title))
             .transpose()?;
         let session = self.session(root).await?;
-        let root = session.root().to_string_lossy().into_owned();
+        let root = folder_key(&session)?;
         let settings = self.settings(&root).await?;
         let (captured, kept) = self.capture(&session, &asked, &settings).await?;
         let now = self.now();
@@ -85,6 +85,10 @@ impl GitReviewService {
     /// Resolves the comparison again and, when what it shows has changed,
     /// makes the next round, moving every discussion with it.
     pub async fn refresh(&self, id: &ReviewId) -> Result<RefreshOutcomeDto> {
+        // A review of a change request reads the request again from its host.
+        if let Some(outcome) = self.refresh_change_request(id).await? {
+            return Ok(outcome);
+        }
         self.next_round(id, None).await
     }
 
@@ -113,7 +117,7 @@ impl GitReviewService {
         let comparison = asked.unwrap_or_else(|| review.comparison.clone());
         let comparison_changes = comparison != review.comparison;
         let session = self.session_for(&review).await?;
-        let settings = self.settings(&session.root().to_string_lossy()).await?;
+        let settings = self.settings(&folder_key(&session)?).await?;
         let stored = repository::review_discussions(&self.database, id).await?;
         let read: Vec<DiscussionId> = stored
             .iter()
@@ -142,8 +146,10 @@ impl GitReviewService {
                     return Ok(Round::Unchanged(Box::new(captured.fingerprint)));
                 }
                 let sources = captured.resolved.sources();
+                // The repository holds every version these discussions were
+                // made on, or the review kept it: no host is asked for one.
                 let reanchoring =
-                    reanchor_discussions(&session, &stored, &captured.files, &sources, &next);
+                    reanchor_discussions(&session, &stored, &captured.files, &sources, &next, None);
                 let kept = kept::collect(&session, &sources, &captured.files, &limits);
                 Ok(Round::Next {
                     captured: Box::new(captured),
@@ -245,6 +251,11 @@ impl GitReviewService {
         review: &ReviewRecord,
         snapshot: &SnapshotRecord,
     ) -> Result<StalenessDto> {
+        if let ComparisonSpec::ChangeRequest(request) = &review.comparison {
+            return self
+                .change_request_staleness(review, snapshot, request)
+                .await;
+        }
         let Some(stored) = SnapshotFingerprint::parse(&snapshot.fingerprint) else {
             return Ok(unresolvable());
         };
@@ -257,7 +268,11 @@ impl GitReviewService {
                 return Ok(unresolvable());
             }
         };
-        let settings = self.settings(&session.root().to_string_lossy()).await?;
+        // Without a folder there is nothing to compare the round with.
+        let Some(root) = session.root().map(root_key) else {
+            return Ok(unresolvable());
+        };
+        let settings = self.settings(&root).await?;
         let comparison = review.comparison.clone();
         blocking(move || {
             let now = session

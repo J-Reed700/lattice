@@ -47,13 +47,12 @@ const BOUND_KEYS: Array<[string, KeyboardEventInit, ReviewAction]> = [
   ['j', mod, 'toggleChat'],
   ['L', { ...mod, shiftKey: true }, 'swapChatSide'],
   ['Enter', mod, 'askChat'],
+  // The code host's step.
+  ['o', {}, 'overview'],
 ];
 
 /** Listed in the table, bound by a later step. */
-const LATER_KEYS: Array<[string, KeyboardEventInit]> = [
-  ['o', {}],
-  ['Enter', { ...mod, shiftKey: true }],
-];
+const LATER_KEYS: Array<[string, KeyboardEventInit]> = [['Enter', { ...mod, shiftKey: true }]];
 
 describe('the table', () => {
   it('has one entry for each action', () => {
@@ -72,16 +71,25 @@ describe('the table', () => {
   it('says who runs each action and when it arrives', () => {
     for (const entry of REVIEW_KEYMAP) {
       expect(['strip', 'page']).toContain(entry.scope);
-      expect(['v1', 'discussions', 'chat', 'forge']).toContain(entry.since);
+      expect(['v1', 'discussions', 'chat', 'forge', 'publish']).toContain(entry.since);
       expect(entry.keys.length).toBeGreaterThan(0);
       expect(entry.label).not.toBe('');
     }
     const pageActions = REVIEW_KEYMAP.filter((entry) => entry.scope === 'page' && isBound(entry)).map((entry) => entry.action);
-    expect(pageActions.sort()).toEqual(['cycleToolbar', 'filterPath', 'refresh', 'swapChatSide', 'toggleChat', 'toggleDiffMode', 'toggleWrap']);
+    expect(pageActions.sort()).toEqual([
+      'cycleToolbar',
+      'filterPath',
+      'overview',
+      'refresh',
+      'swapChatSide',
+      'toggleChat',
+      'toggleDiffMode',
+      'toggleWrap',
+    ]);
   });
 
-  it('binds the first step, the discussions’ and the chat’s, and not yet the code host’s', () => {
-    expect(new Set(boundReviewKeys().map((entry) => entry.since))).toEqual(new Set(['v1', 'discussions', 'chat']));
+  it('binds the first step, the discussions’, the chat’s and the code host’s reading, and not yet its publishing', () => {
+    expect(new Set(boundReviewKeys().map((entry) => entry.since))).toEqual(new Set(['v1', 'discussions', 'chat', 'forge']));
     expect(boundReviewKeys().map((entry) => entry.action).sort()).toEqual(
       [...new Set(BOUND_KEYS.map(([, , action]) => action)), 'firstColumn'].sort(),
     );
@@ -93,7 +101,8 @@ describe('the table', () => {
     expect(shortcutFor('cycleToolbar')).toBe('⌘\\');
     expect(shortcutFor('toggleChat')).toBe('⌘J');
     expect(shortcutFor('comment')).toBe('c');
-    expect(shortcutFor('overview')).toBeUndefined();
+    expect(shortcutFor('overview')).toBe('o');
+    expect(shortcutFor('submitReview')).toBeUndefined();
   });
 });
 

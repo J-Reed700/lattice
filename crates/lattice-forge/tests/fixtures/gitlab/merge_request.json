@@ -1,0 +1,150 @@
+{
+  "id": 40012,
+  "iid": 12,
+  "project_id": 77,
+  "title": "Add column strip",
+  "description": "Adds the column strip.\n\n- columns scroll sideways",
+  "state": "opened",
+  "created_at": "2026-12-01T09:00:00.000Z",
+  "updated_at": "2026-12-02T10:30:00.000Z",
+  "merged_by": null,
+  "merge_user": null,
+  "merged_at": null,
+  "closed_by": null,
+  "closed_at": null,
+  "target_branch": "main",
+  "source_branch": "feat/strip",
+  "user_notes_count": 6,
+  "upvotes": 0,
+  "downvotes": 0,
+  "author": {
+    "id": 1,
+    "username": "alice",
+    "name": "Alice Example",
+    "state": "active",
+    "locked": false,
+    "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/1/avatar.png",
+    "web_url": "https://gitlab.test/alice"
+  },
+  "assignees": [],
+  "assignee": null,
+  "reviewers": [
+    {
+      "id": 3,
+      "username": "carol",
+      "name": "Carol Coder",
+      "state": "active",
+      "locked": false,
+      "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/3/avatar.png",
+      "web_url": "https://gitlab.test/carol"
+    }
+  ],
+  "source_project_id": 77,
+  "target_project_id": 77,
+  "labels": [
+    "ui",
+    "review"
+  ],
+  "draft": false,
+  "work_in_progress": false,
+  "milestone": null,
+  "merge_when_pipeline_succeeds": false,
+  "merge_status": "can_be_merged",
+  "detailed_merge_status": "mergeable",
+  "sha": "3333333333333333333333333333333333333333",
+  "merge_commit_sha": null,
+  "squash_commit_sha": null,
+  "discussion_locked": null,
+  "should_remove_source_branch": null,
+  "force_remove_source_branch": false,
+  "prepared_at": "2026-12-01T09:00:00.000Z",
+  "reference": "!12",
+  "references": {
+    "short": "!12",
+    "relative": "!12",
+    "full": "acme/team/widgets!12"
+  },
+  "web_url": "https://gitlab.test/acme/team/widgets/-/merge_requests/12",
+  "time_stats": {
+    "time_estimate": 0,
+    "total_time_spent": 0,
+    "human_time_estimate": null,
+    "human_total_time_spent": null
+  },
+  "squash": false,
+  "squash_on_merge": false,
+  "task_completion_status": {
+    "count": 0,
+    "completed_count": 0
+  },
+  "has_conflicts": false,
+  "blocking_discussions_resolved": false,
+  "approvals_before_merge": null,
+  "subscribed": true,
+  "changes_count": "3",
+  "latest_build_started_at": "2026-12-02T10:01:10.000Z",
+  "latest_build_finished_at": "2026-12-02T10:05:30.000Z",
+  "first_deployed_to_production_at": null,
+  "pipeline": {
+    "id": 9001,
+    "iid": 31,
+    "project_id": 77,
+    "sha": "3333333333333333333333333333333333333333",
+    "ref": "refs/merge-requests/12/head",
+    "status": "failed",
+    "source": "merge_request_event",
+    "created_at": "2026-12-02T10:01:00.000Z",
+    "updated_at": "2026-12-02T10:05:30.000Z",
+    "web_url": "https://gitlab.test/acme/team/widgets/-/pipelines/9001"
+  },
+  "head_pipeline": {
+    "id": 9001,
+    "iid": 31,
+    "project_id": 77,
+    "sha": "3333333333333333333333333333333333333333",
+    "ref": "refs/merge-requests/12/head",
+    "status": "failed",
+    "source": "merge_request_event",
+    "created_at": "2026-12-02T10:01:00.000Z",
+    "updated_at": "2026-12-02T10:05:30.000Z",
+    "web_url": "https://gitlab.test/acme/team/widgets/-/pipelines/9001",
+    "before_sha": "0000000000000000000000000000000000000000",
+    "tag": false,
+    "yaml_errors": null,
+    "user": {
+      "id": 1,
+      "username": "alice",
+      "name": "Alice Example",
+      "state": "active",
+      "locked": false,
+      "avatar_url": "https://gitlab.test/uploads/-/system/user/avatar/1/avatar.png",
+      "web_url": "https://gitlab.test/alice"
+    },
+    "started_at": "2026-12-02T10:01:10.000Z",
+    "finished_at": "2026-12-02T10:05:30.000Z",
+    "committed_at": null,
+    "duration": 210,
+    "queued_duration": 3,
+    "coverage": null,
+    "detailed_status": {
+      "icon": "status_failed",
+      "text": "failed",
+      "label": "failed",
+      "group": "failed",
+      "tooltip": "failed",
+      "has_details": true,
+      "details_path": "/acme/team/widgets/-/pipelines/9001",
+      "illustration": null
+    }
+  },
+  "diff_refs": {
+    "base_sha": "1111111111111111111111111111111111111111",
+    "head_sha": "3333333333333333333333333333333333333333",
+    "start_sha": "2222222222222222222222222222222222222222"
+  },
+  "merge_error": null,
+  "first_contribution": false,
+  "user": {
+    "can_merge": true
+  }
+}

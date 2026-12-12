@@ -12,6 +12,7 @@
 //! result the model reads and acts on, not an error that ends the turn.
 
 mod blame;
+mod change_request;
 mod commits;
 mod discussing;
 mod reading;
@@ -38,6 +39,8 @@ pub(super) const BLAME_LINES: &str = "blame_lines";
 pub(super) const LIST_DISCUSSIONS: &str = "list_discussions";
 pub(super) const PROPOSE_COMMENT: &str = "propose_comment";
 pub(super) const REPLY_TO_DISCUSSION: &str = "reply_to_discussion";
+/// Offered only on turns of a review of a change request (design §11.11).
+pub(super) const CHANGE_REQUEST: &str = "change_request";
 
 /// Every review tool, in the order the model is offered them.
 const NAMES: [&str; 9] = [
@@ -51,6 +54,10 @@ const NAMES: [&str; 9] = [
     PROPOSE_COMMENT,
     REPLY_TO_DISCUSSION,
 ];
+
+/// The tools that read the repository's history, which a review with no
+/// folder (a change request opened from a link, with no clone) has none of.
+const HISTORY: [&str; 3] = [REVIEW_HISTORY, SHOW_COMMIT, BLAME_LINES];
 
 /// Room kept for a result's header and its note of where to read on.
 pub(super) const FRAMING_CHARS: usize = 300;
@@ -66,7 +73,13 @@ pub(super) const DRAFTS_PER_TURN: usize = 50;
 const OFFSET: &str = "offset";
 
 pub(super) fn is_review_tool(name: &str) -> bool {
-    NAMES.contains(&name)
+    NAMES.contains(&name) || name == CHANGE_REQUEST
+}
+
+/// The definition of `change_request`, which a review of a change request adds
+/// to the nine every review has.
+pub(super) fn change_request_definition() -> ToolDefinition {
+    change_request::definition()
 }
 
 /// Whether the tool only reads, so it may run alongside the other calls of
@@ -354,14 +367,15 @@ pub(super) fn reply_parameters() -> Parameters {
         .text("body", "The reply, in Markdown.")
 }
 
-/// The definitions of the review's tools.
-pub(super) fn definitions() -> Vec<ToolDefinition> {
+/// The definitions of the review's tools: all of them, or, for a review with
+/// no repository, those that do not read its history.
+pub(super) fn definitions(has_repository: bool) -> Vec<ToolDefinition> {
     let tool = |name: &str, description: &str, parameters: &Parameters| ToolDefinition {
         name: name.to_owned(),
         description: description.to_owned(),
         parameters: parameters.schema().as_json().clone(),
     };
-    vec![
+    let all = vec![
         tool(
             REVIEW_FILES,
             "List the files the change under review touches, each with its kind of change, its \
@@ -421,7 +435,10 @@ pub(super) fn definitions() -> Vec<ToolDefinition> {
              dismisses; nothing is posted.",
             &reply_parameters(),
         ),
-    ]
+    ];
+    all.into_iter()
+        .filter(|definition| has_repository || !HISTORY.contains(&definition.name.as_str()))
+        .collect()
 }
 
 /// The step label shown while a call runs and kept on the turn record.
@@ -467,6 +484,7 @@ pub(super) fn activity_label(tool: &str, arguments: &Value) -> String {
             None => "Drafted a comment".to_owned(),
         },
         REPLY_TO_DISCUSSION => "Drafted a reply".to_owned(),
+        CHANGE_REQUEST => "Read the pull request".to_owned(),
         other => format!("Running {other}"),
     }
 }
@@ -498,6 +516,7 @@ impl ReviewTurn {
             LIST_DISCUSSIONS => self.list_discussions(arguments, room).await,
             PROPOSE_COMMENT => self.propose_comment(arguments).await,
             REPLY_TO_DISCUSSION => self.reply_to_discussion(arguments).await,
+            CHANGE_REQUEST => self.change_request(arguments, room).await,
             other => Err(AppError::InvalidInput(format!(
                 "There is no review tool named {other}."
             ))),
@@ -518,7 +537,7 @@ mod tests {
 
     #[test]
     fn every_tool_is_offered_once_and_only_two_of_them_write() {
-        let definitions = definitions();
+        let definitions = definitions(true);
         let names: Vec<&str> = definitions.iter().map(|tool| tool.name.as_str()).collect();
         assert_eq!(names, NAMES);
         let writers: Vec<&str> = NAMES
@@ -528,6 +547,19 @@ mod tests {
             .collect();
         assert_eq!(writers, [PROPOSE_COMMENT, REPLY_TO_DISCUSSION]);
         assert!(!is_review_tool("read_file") && !only_reads("read_file"));
+    }
+
+    #[test]
+    fn a_review_with_no_repository_is_not_offered_the_tools_that_read_history() {
+        let offered: Vec<String> = definitions(false)
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect();
+        assert_eq!(offered.len(), NAMES.len() - HISTORY.len());
+        for name in HISTORY {
+            assert!(!offered.iter().any(|offered| offered == name), "{name}");
+        }
+        assert!(offered.iter().any(|offered| offered == READ_VERSION));
     }
 
     #[test]

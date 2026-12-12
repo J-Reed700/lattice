@@ -9,11 +9,39 @@
 use super::fingerprint::Sources;
 use super::repository::{AnchorUpdate, StoredDiscussion};
 use super::session::ReviewSession;
+use lattice_core::application::ports::git_repository::TreeSource;
 use lattice_core::domain::git_review::anchor::{self, NewVersion};
 use lattice_core::domain::git_review::{
-    Anchor, AnchorStatus, BlobId, FileChange, LineMap, RepoPath, Side, SnapshotId,
+    Anchor, AnchorStatus, BlobId, CommitId, FileChange, LineMap, RepoPath, Side, SnapshotId,
 };
 use std::collections::HashMap;
+
+/// The round the discussions are being moved from, for a review whose
+/// versions are read by commit and path: a code host gives a file that way,
+/// not by blob id, so without a clone it is how the version an anchor was
+/// made on is found again.
+pub struct Earlier<'a> {
+    pub snapshot: &'a SnapshotId,
+    pub sources: &'a Sources,
+}
+
+impl Earlier<'_> {
+    /// Where the version `anchor` was made on can be read by commit and path:
+    /// when the anchor is still on this round and that side is a commit.
+    fn locate<'b>(&'b self, anchor: &'b Anchor) -> Option<(&'b CommitId, &'b RepoPath)> {
+        if self.snapshot != &anchor.snapshot_id {
+            return None;
+        }
+        let tree = match anchor.side {
+            Side::Base => &self.sources.base,
+            Side::Head => &self.sources.head,
+        };
+        match tree {
+            TreeSource::Commit(commit) => Some((commit, &anchor.path)),
+            _ => None,
+        }
+    }
+}
 
 /// Where a refresh moved the discussions' anchors.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -94,6 +122,7 @@ pub fn reanchor_discussions(
     files: &[FileChange],
     sources: &Sources,
     snapshot: &SnapshotId,
+    earlier: Option<&Earlier<'_>>,
 ) -> Reanchoring {
     let mut result = Reanchoring::default();
     // A file read for one discussion serves the others in it, and so does an
@@ -137,7 +166,10 @@ pub fn reanchor_discussions(
                             let version = old_versions
                                 .entry((path.clone(), old.side, seen.clone()))
                                 .or_insert_with(|| {
-                                    let text = session.blob_text(seen);
+                                    let text = session.blob_text(
+                                        seen,
+                                        earlier.and_then(|earlier| earlier.locate(old)),
+                                    );
                                     let map = text
                                         .as_deref()
                                         .zip(new_text)

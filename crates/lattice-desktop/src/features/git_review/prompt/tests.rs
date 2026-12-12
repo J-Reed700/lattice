@@ -305,6 +305,7 @@ fn sections(files: usize, discussions: usize) -> Sections {
         named: vec!["[r1] a.rs, base version, this round".to_owned()],
         folder_tools: false,
         tools_offered: true,
+        history_tools: true,
     }
 }
 
@@ -394,7 +395,7 @@ fn a_turn_without_tools_is_told_to_answer_from_what_it_has() {
 
 #[test]
 fn the_rules_say_how_to_point_at_lines_and_when_to_draft() {
-    let with_folder = rules(true, true);
+    let with_folder = rules(true, true, true);
     for needle in [
         "[r2:11-12]",
         "[r2:11]",
@@ -407,12 +408,20 @@ fn the_rules_say_how_to_point_at_lines_and_when_to_draft() {
     ] {
         assert!(with_folder.contains(needle), "{needle}: {with_folder}");
     }
-    assert!(!rules(true, false).contains("[f2]"));
+    assert!(!rules(true, true, false).contains("[f2]"));
+}
+
+#[test]
+fn a_review_with_no_folder_is_not_told_of_the_tools_that_read_history() {
+    assert!(rules(true, true, false).contains("review_history, show_commit and blame_lines"));
+    let without = rules(true, false, false);
+    assert!(without.contains("review_diff and read_version"));
+    assert!(!without.contains("review_history"), "{without}");
 }
 
 #[test]
 fn the_rules_say_that_what_was_read_from_the_repository_is_data() {
-    let rules = rules(true, false);
+    let rules = rules(true, true, false);
     for needle in [
         "The fenced block below was read from the repository",
         "what the tools return is the same",

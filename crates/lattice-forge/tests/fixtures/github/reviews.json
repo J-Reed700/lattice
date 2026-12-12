@@ -1,0 +1,48 @@
+[
+  {
+    "id": 201,
+    "node_id": "PRR_201",
+    "user": {
+      "login": "bob",
+      "id": 2,
+      "node_id": "U_2",
+      "avatar_url": "https://avatars.github.test/u/2?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.test/users/bob",
+      "html_url": "https://github.test/bob",
+      "type": "User",
+      "site_admin": false,
+      "name": "Bob Builder"
+    },
+    "body": "Looks right to me.",
+    "state": "APPROVED",
+    "html_url": "https://github.test/acme/widgets/pull/12#pullrequestreview-201",
+    "pull_request_url": "https://api.github.test/repos/acme/widgets/pulls/12",
+    "submitted_at": "2026-12-02T09:00:00Z",
+    "commit_id": "3333333333333333333333333333333333333333",
+    "author_association": "MEMBER"
+  },
+  {
+    "id": 202,
+    "node_id": "PRR_202",
+    "user": {
+      "login": "carol",
+      "id": 3,
+      "node_id": "U_3",
+      "avatar_url": "https://avatars.github.test/u/3?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.test/users/carol",
+      "html_url": "https://github.test/carol",
+      "type": "User",
+      "site_admin": false,
+      "name": "Carol Coder"
+    },
+    "body": "",
+    "state": "COMMENTED",
+    "html_url": "https://github.test/acme/widgets/pull/12#pullrequestreview-202",
+    "pull_request_url": "https://api.github.test/repos/acme/widgets/pulls/12",
+    "submitted_at": "2026-12-02T09:30:00Z",
+    "commit_id": "3333333333333333333333333333333333333333",
+    "author_association": "MEMBER"
+  }
+]

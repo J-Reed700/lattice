@@ -36,14 +36,12 @@ mod pacing;
 mod page;
 mod search;
 
-pub(crate) use address_guard::is_blocked_ip;
 pub(crate) use address_guard::{check_public_url, validate_url_resolved};
-use address_guard::{
-    check_url_host, redirect_policy, refuse_blocked_addresses, PublicOnlyResolver,
-};
+use address_guard::{check_url_host, redirect_policy};
 pub use bounded::{BoundedBody, BoundedFetchError};
 pub(crate) use hops::HttpHops;
 use lattice_core::shared::error::WithCauses;
+use lattice_core::shared::http::public_only::{refuse_blocked_addresses, PublicOnlyResolver};
 pub(crate) use pacing::{SitePacer, MIN_SITE_REQUEST_INTERVAL};
 use page::{parse_fetchable_url, Want};
 

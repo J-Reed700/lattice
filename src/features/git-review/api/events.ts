@@ -9,6 +9,7 @@ import { toast } from '@/stores/toastStore';
 import { logger } from '@/utils/logger';
 
 import { discussionKeys } from './discussions';
+import { applyForgeChanged } from './forge';
 import { gitReviewKeys } from './queries';
 import { describeRefreshOutcome, isRefreshOutcome } from '../model/staleness';
 
@@ -18,19 +19,15 @@ import { describeRefreshOutcome, isRefreshOutcome } from '../model/staleness';
  * was written outside the page's own mutations (a model's draft during a
  * turn). Staleness goes into the review's data and never into a diff: a
  * round is pinned, and a column that rewrote itself would lose the reader's
- * place (design §4.3).
+ * place (design §4.3). A sync that found something on the code host of a
+ * linked change request arrives as the same event, so the page has the one
+ * listener.
  */
 
 export const REVIEW_CHANGED_EVENT = 'git-review://changed';
 
-/** The payload of `git-review://changed`. */
-export interface ReviewChanged {
-  reviewId: string;
-  headMoved: boolean;
-  filesChanged: boolean;
-  refsChanged: boolean;
-  discussionsChanged: boolean;
-}
+/** The payload of `git-review://changed`, as the backend sends it. */
+export type ReviewChanged = Wire.ReviewChangedDto;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -38,13 +35,14 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /** The event's payload if it is one; anything else is not ours to act on. A flag it leaves out is false. */
 export function parseReviewChanged(payload: unknown): ReviewChanged | null {
   if (!isRecord(payload) || typeof payload.reviewId !== 'string') return null;
-  const flag = (name: string) => payload[name] === true;
+  const flag = (name: Exclude<keyof ReviewChanged, 'reviewId'>) => payload[name] === true;
   return {
     reviewId: payload.reviewId,
     headMoved: flag('headMoved'),
     filesChanged: flag('filesChanged'),
     refsChanged: flag('refsChanged'),
     discussionsChanged: flag('discussionsChanged'),
+    forgeChanged: flag('forgeChanged'),
   };
 }
 
@@ -66,6 +64,12 @@ function withStaleness(review: Wire.GitReviewDto, event: ReviewChanged): Wire.Gi
   return same ? review : { ...review, staleness: next };
 }
 
+/** The review stale for the new commits the code host reports, and otherwise as it was: what it says of the files is not the host's to take back. */
+function withForgeHead(review: Wire.GitReviewDto): Wire.GitReviewDto {
+  const { staleness } = review;
+  return staleness.stale && staleness.headMoved ? review : { ...review, staleness: { ...staleness, stale: true, headMoved: true } };
+}
+
 /**
  * Puts one event into the cache. The movement of the repository (the banner,
  * the lit Refresh) is written into the review's data, with no read; refs that
@@ -73,8 +77,23 @@ function withStaleness(review: Wire.GitReviewDto, event: ReviewChanged): Wire.Gi
  * written elsewhere makes the lists, the files' counts and the review's totals
  * read again. An event that only says a discussion changed says nothing of the
  * repository, so it leaves the staleness as it is.
+ *
+ * A sync's event (`forgeChanged`) says what the code host holds, not how the
+ * repository stands against the round: it can only add that the request has
+ * new commits, and it makes the change request, its conversation, the
+ * discussions and what they feed read again, once.
  */
 export function applyReviewChanged(client: QueryClient, event: ReviewChanged): void {
+  if (event.forgeChanged) {
+    if (event.headMoved) {
+      client.setQueryData<Wire.GitReviewDto>(
+        gitReviewKeys.review(event.reviewId),
+        (review) => review && withForgeHead(review),
+      );
+    }
+    void applyForgeChanged(client, event.reviewId);
+    return;
+  }
   const moved = event.headMoved || event.filesChanged;
   if (moved || !event.discussionsChanged) {
     client.setQueryData<Wire.GitReviewDto>(

@@ -15,8 +15,9 @@
 //! across it.
 
 use super::diff_cache::DiffCache;
-use super::errors::review_not_found;
+use super::errors::{no_folder, review_not_found};
 use super::events::{NoEvents, ReviewEvents};
+use super::forge::{ForgeHub, RemoteVersions};
 use super::kept::KeptLimits;
 use super::pass::PassSlot;
 use super::repository::{self, RepositorySettings, ReviewRecord, ReviewSummary, SnapshotRecord};
@@ -26,12 +27,14 @@ use lattice_core::application::contracts::git_review::{
     CommitSummaryDto, GitRepositoryDto, GitReviewDto, GitReviewSummaryDto, HeadStateDto,
     RefSummaryDto, ReviewStateDto, SnapshotDto, StalenessDto,
 };
+use lattice_core::application::ports::credentials_port::CredentialsPort;
+use lattice_core::application::ports::forge::ForgeRegistryFactory;
 use lattice_core::application::ports::git_repository::{
     CommitRange, GitOpenerPort, RefFilter, RefKind,
 };
 use lattice_core::application::ports::text_diff::TextDiffPort;
 use lattice_core::domain::git_review::{
-    CommitId, DomainResult, RepoPath, RevSpec, ReviewId, ReviewState,
+    CommitId, ComparisonSpec, DomainResult, RepoPath, RevSpec, ReviewId, ReviewState,
 };
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::{AppError, Result};
@@ -47,7 +50,7 @@ use std::time::Duration;
 const MAX_SESSIONS: usize = 8;
 
 /// The longest review title, in characters.
-const MAX_TITLE_CHARS: usize = 200;
+pub(super) const MAX_TITLE_CHARS: usize = 200;
 
 /// Refs a picker lists by default, and the most it can ask for.
 const DEFAULT_REF_LIMIT: u32 = 200;
@@ -91,6 +94,9 @@ pub struct GitReviewService {
     /// The background pass of "Review with AI" (`pass`), once the app has
     /// handed the service its job runtime and a model.
     pub(super) pass: PassSlot,
+    /// The code hosts and the registry built from them (`forge`), once the
+    /// composition root has handed the service its factory.
+    pub(super) forge: RwLock<Option<Arc<ForgeHub>>>,
 }
 
 impl GitReviewService {
@@ -113,6 +119,7 @@ impl GitReviewService {
             watches: Watches::default(),
             kept_limits: KeptLimits::default(),
             pass: PassSlot::default(),
+            forge: RwLock::new(None),
         }
     }
 
@@ -130,6 +137,22 @@ impl GitReviewService {
 
     pub(super) fn events(&self) -> Arc<dyn ReviewEvents> {
         Arc::clone(&self.events.read())
+    }
+
+    /// Hands the service the code hosts: how to build a registry of them, and
+    /// the keychain their tokens are kept in. Set once, by the composition
+    /// root; reviews of change requests need it.
+    pub fn set_forge(
+        &self,
+        factory: Arc<dyn ForgeRegistryFactory>,
+        credentials: Arc<dyn CredentialsPort>,
+    ) {
+        *self.forge.write() = Some(Arc::new(ForgeHub::new(factory, credentials)));
+    }
+
+    /// A session with no repository, which reads through `remote` alone.
+    pub(super) fn remote_only_session(&self, remote: Arc<dyn RemoteVersions>) -> ReviewSession {
+        ReviewSession::remote_only(Arc::clone(&self.diff), Arc::clone(&self.cache), remote)
     }
 
     #[cfg(test)]
@@ -167,7 +190,7 @@ impl GitReviewService {
             .map(Arc::new)?;
         self.sessions
             .lock()
-            .put(root_key(session.root()), Arc::clone(&session));
+            .put(folder_key(&session)?, Arc::clone(&session));
         Ok(session)
     }
 
@@ -179,12 +202,14 @@ impl GitReviewService {
         self.open_session(root).await
     }
 
-    /// The repository a review was made in.
+    /// The repository a review was made in. A review of a change request reads
+    /// through its host too, for what the repository doesn't have.
     pub(super) async fn session_for(&self, review: &ReviewRecord) -> Result<Arc<ReviewSession>> {
+        if let ComparisonSpec::ChangeRequest(request) = &review.comparison {
+            return self.change_request_session(review, request).await;
+        }
         let Some(root) = review.root.as_deref() else {
-            return Err(AppError::InvalidState(
-                "This review has no folder on disk to read.".to_owned(),
-            ));
+            return Err(no_folder());
         };
         self.session(root).await
     }
@@ -196,8 +221,12 @@ impl GitReviewService {
     /// A folder that can't be opened (gone, or no longer a repository) stays as
     /// given, so what was saved under it can still be listed.
     pub(super) async fn root_of(&self, path: &str) -> String {
-        match self.session(path).await {
-            Ok(session) => root_key(session.root()),
+        match self
+            .session(path)
+            .await
+            .and_then(|session| folder_key(&session))
+        {
+            Ok(root) => root,
             Err(error) => {
                 tracing::debug!(%error, "A folder can't be opened, so it is used as it was given");
                 path.trim().to_owned()
@@ -222,7 +251,7 @@ impl GitReviewService {
 
     pub async fn open_repository(&self, path: &str) -> Result<GitRepositoryDto> {
         let session = self.open_session(path).await?;
-        let root = root_key(session.root());
+        let root = folder_key(&session)?;
         let settings = self.settings(&root).await?;
         let described = {
             let session = Arc::clone(&session);
@@ -233,8 +262,7 @@ impl GitReviewService {
             .as_ref()
             .map(|name| name.short().to_owned());
         Ok(GitRepositoryDto {
-            name: session
-                .root()
+            name: Path::new(&root)
                 .file_name()
                 .map_or_else(|| root.clone(), |name| name.to_string_lossy().into_owned()),
             root,
@@ -258,7 +286,7 @@ impl GitReviewService {
         limit: Option<u32>,
     ) -> Result<Vec<RefSummaryDto>> {
         let session = self.session(root).await?;
-        let settings = self.settings(&root_key(session.root())).await?;
+        let settings = self.settings(&folder_key(&session)?).await?;
         let limit = limit.unwrap_or(DEFAULT_REF_LIMIT).clamp(1, MAX_REF_LIMIT);
         blocking(move || {
             let filter = RefFilter {
@@ -268,7 +296,7 @@ impl GitReviewService {
                     .filter(|query| !query.is_empty()),
                 compare_with: session.default_commit(settings.default_base.as_ref()),
             };
-            let refs = session.repository().refs(&filter, limit as usize)?;
+            let refs = session.git()?.refs(&filter, limit as usize)?;
             Ok(refs.iter().map(RefSummaryDto::from).collect())
         })
         .await
@@ -289,7 +317,7 @@ impl GitReviewService {
             .unwrap_or(DEFAULT_COMMIT_LIMIT)
             .clamp(1, MAX_COMMIT_LIMIT);
         blocking(move || {
-            let repository = session.repository();
+            let repository = session.git()?;
             let range = CommitRange {
                 head: repository.resolve(&head)?,
                 exclude: exclude
@@ -324,7 +352,8 @@ impl GitReviewService {
         let staleness = self
             .latest_staleness(&summary.review, &summary.snapshot)
             .await?;
-        Ok(review_dto(&summary, staleness))
+        self.with_change_request(&summary, review_dto(&summary, staleness))
+            .await
     }
 
     /// The review as it is stored, with `staleness` as the caller knows it.
@@ -336,7 +365,8 @@ impl GitReviewService {
         let summary = repository::review_summary(&self.database, id)
             .await?
             .ok_or_else(review_not_found)?;
-        Ok(review_dto(&summary, staleness))
+        self.with_change_request(&summary, review_dto(&summary, staleness))
+            .await
     }
 
     pub async fn rename(&self, id: &ReviewId, title: &str) -> Result<()> {
@@ -380,6 +410,12 @@ impl GitReviewService {
 /// The key a repository's session is kept under: its canonical root.
 pub(super) fn root_key(root: &Path) -> String {
     root.to_string_lossy().into_owned()
+}
+
+/// The key of the repository `session` opened. A session made from a folder
+/// always has one; a change request read without a clone has none.
+pub(super) fn folder_key(session: &ReviewSession) -> Result<String> {
+    Ok(root_key(session.git()?.root()))
 }
 
 /// Runs git work on the blocking pool.

@@ -1,0 +1,24 @@
+[
+  {
+    "name": "a.rs",
+    "path": "src/a.rs",
+    "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "size": 120,
+    "type": "file",
+    "url": "https://api.github.test/repos/acme/widgets/contents/src/a.rs?ref=1111111111111111111111111111111111111111",
+    "html_url": "https://github.test/acme/widgets/blob/1111111111111111111111111111111111111111/src/a.rs",
+    "git_url": "https://api.github.test/repos/acme/widgets/git/blobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "download_url": null
+  },
+  {
+    "name": "other.rs",
+    "path": "src/other.rs",
+    "sha": "ffffffffffffffffffffffffffffffffffffffff",
+    "size": 5,
+    "type": "file",
+    "url": "https://api.github.test/repos/acme/widgets/contents/src/other.rs?ref=1111111111111111111111111111111111111111",
+    "html_url": "https://github.test/acme/widgets/blob/1111111111111111111111111111111111111111/src/other.rs",
+    "git_url": "https://api.github.test/repos/acme/widgets/git/blobs/ffffffffffffffffffffffffffffffffffffffff",
+    "download_url": null
+  }
+]

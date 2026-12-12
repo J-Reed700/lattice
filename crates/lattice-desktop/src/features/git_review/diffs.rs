@@ -84,7 +84,7 @@ impl GitReviewService {
     }
 
     /// `path` as it was at `commit`, which is any revision the repository
-    /// can resolve.
+    /// can resolve; for a review with no folder, a full commit id.
     pub async fn file_at(
         &self,
         review: &ReviewId,
@@ -97,7 +97,7 @@ impl GitReviewService {
         let session = self.session_for(&review).await?;
         let file = path.clone();
         let found = blocking(move || {
-            let commit = session.repository().resolve(&commit)?;
+            let commit = session.commit_of(&commit)?;
             Ok(session
                 .file_at(&commit, &file, &ReadLimits::DEFAULT)?
                 .map(|(text, lfs)| FileSideDto::new(&text, lfs)))

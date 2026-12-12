@@ -37,6 +37,12 @@ pub fn folder_missing(root: &str) -> AppError {
     ))
 }
 
+/// The review has no folder on disk to read, for what only the folder's
+/// repository can say.
+pub fn no_folder() -> AppError {
+    AppError::InvalidState("This review has no folder on disk to read.".to_owned())
+}
+
 /// Data this feature wrote and cannot read back.
 pub fn unreadable(what: &str, reason: impl std::fmt::Display) -> AppError {
     AppError::InvalidData(format!(

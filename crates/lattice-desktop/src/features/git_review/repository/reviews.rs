@@ -218,7 +218,7 @@ pub async fn append_snapshot(db: &Database, append: &SnapshotAppend<'_>) -> Resu
     tx.commit().await.map_err(save_error)
 }
 
-async fn insert_review_in(tx: &mut WriteTx, review: &ReviewRecord) -> Result<()> {
+pub(super) async fn insert_review_in(tx: &mut WriteTx, review: &ReviewRecord) -> Result<()> {
     sqlx::query(
         "INSERT INTO git_reviews (id, root, title, comparison_json, state, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -236,7 +236,7 @@ async fn insert_review_in(tx: &mut WriteTx, review: &ReviewRecord) -> Result<()>
     .map_err(save_error)
 }
 
-async fn insert_snapshot_in(tx: &mut WriteTx, snapshot: &SnapshotRecord) -> Result<()> {
+pub(super) async fn insert_snapshot_in(tx: &mut WriteTx, snapshot: &SnapshotRecord) -> Result<()> {
     sqlx::query(
         "INSERT INTO git_review_snapshots
             (id, review_id, sequence, base_commit, merge_base, head_kind, head_commit,
@@ -259,7 +259,7 @@ async fn insert_snapshot_in(tx: &mut WriteTx, snapshot: &SnapshotRecord) -> Resu
     .map_err(save_error)
 }
 
-async fn insert_files_in(
+pub(super) async fn insert_files_in(
     tx: &mut WriteTx,
     snapshot: &SnapshotId,
     files: &[FileChange],
@@ -299,7 +299,11 @@ async fn insert_files_in(
 
 /// Refuses the append unless `sequence` is the round after the review's
 /// latest.
-async fn ensure_next_round_in(tx: &mut WriteTx, review: &ReviewId, sequence: u32) -> Result<()> {
+pub(super) async fn ensure_next_round_in(
+    tx: &mut WriteTx,
+    review: &ReviewId,
+    sequence: u32,
+) -> Result<()> {
     let latest: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(sequence), 0) FROM git_review_snapshots WHERE review_id = ?",
     )
@@ -317,7 +321,7 @@ async fn ensure_next_round_in(tx: &mut WriteTx, review: &ReviewId, sequence: u32
 
 /// Marks the review touched, and, when a new comparison is why, stores it and
 /// the title that goes with it (`None` keeps the title the review has).
-async fn touch_review_in(
+pub(super) async fn touch_review_in(
     tx: &mut WriteTx,
     review: &ReviewId,
     comparison: Option<&ComparisonSpec>,

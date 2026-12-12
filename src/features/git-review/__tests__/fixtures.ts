@@ -46,6 +46,8 @@ export const reviewFixture = (overrides: Partial<Wire.GitReviewDto> = {}): Wire.
     truncated: false,
   },
   staleness: { stale: false, headMoved: false, filesChanged: false, newCommits: null },
+  changeRequest: null,
+  source: 'local',
   ...overrides,
 });
 

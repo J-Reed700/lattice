@@ -34,6 +34,10 @@
 //! - `pass` — the background pass of "Review with AI" for a change too large
 //!   for one turn: the `git_review.pass` job, its plan, its model calls and the
 //!   drafts it writes
+//! - `forge` — reviews of pull and merge requests: the code hosts and their
+//!   tokens, opening a change request, reading its files through the host
+//!   when the repository lacks them, importing its threads, its overview and
+//!   conversation
 //! - `watcher` — while a window has a review open, noticing that its
 //!   repository moved on
 //! - `events` — the port that tells the page (`git-review://changed`)
@@ -63,6 +67,7 @@ mod errors;
 pub mod events;
 mod filters;
 mod fingerprint;
+mod forge;
 mod globs;
 mod handoff;
 mod interdiff;

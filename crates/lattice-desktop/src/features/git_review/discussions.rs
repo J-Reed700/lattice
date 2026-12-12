@@ -100,14 +100,20 @@ impl GitReviewService {
             old_path: renamed_from.as_ref(),
         });
         let found = repository::list_discussions(&self.database, review, scope).await?;
-        Ok(found.iter().map(DiscussionDto::from).collect())
+        let mut shown: Vec<DiscussionDto> = found.iter().map(DiscussionDto::from).collect();
+        // The pictures of the people on a code host's comments.
+        self.with_avatars(review, &mut shown).await;
+        Ok(shown)
     }
 
     pub async fn discussion(&self, id: &DiscussionId) -> Result<DiscussionDto> {
-        repository::find_discussion(&self.database, id)
+        let found = repository::find_discussion(&self.database, id)
             .await?
-            .map(|discussion| DiscussionDto::from(&discussion))
-            .ok_or_else(discussion_gone)
+            .ok_or_else(discussion_gone)?;
+        let mut shown = DiscussionDto::from(&found);
+        self.with_avatars(&found.review_id, std::slice::from_mut(&mut shown))
+            .await;
+        Ok(shown)
     }
 
     /// Starts a discussion on the lines `anchor` names, opened by a comment

@@ -1,0 +1,20 @@
+{
+  "id": 103,
+  "node_id": "RC_103",
+  "user": {
+    "login": "alice",
+    "id": 1,
+    "node_id": "U_1",
+    "avatar_url": "https://avatars.github.test/u/1?v=4",
+    "html_url": "https://github.test/alice",
+    "type": "User"
+  },
+  "body": "Thread comment A\n\n```suggestion\nlet n = 2;\n```",
+  "path": "src/a.rs",
+  "line": 7,
+  "side": "RIGHT",
+  "created_at": "2026-12-03T08:00:00Z",
+  "updated_at": "2026-12-03T08:00:00Z",
+  "html_url": "https://github.test/acme/widgets/pull/12#discussion_r103",
+  "commit_id": "3333333333333333333333333333333333333333"
+}

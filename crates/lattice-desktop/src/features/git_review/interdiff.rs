@@ -22,6 +22,7 @@ use super::fingerprint::{is_kept, SnapshotFingerprint, Sources};
 use super::kept::{BLOB_MAX_BYTES, REVIEW_MAX_BYTES};
 use super::repository;
 use super::service::{blocking, GitReviewService};
+use super::session::ReviewSession;
 use lattice_core::application::contracts::git_review::{FileDiffDto, FileSideDto, TextDiffDto};
 use lattice_core::application::ports::git_repository::{
     ChangeOptions, FileChangeRecord, GitRepositoryPort, ReadLimits, RenameOptions, TreeSource,
@@ -116,16 +117,10 @@ impl GitReviewService {
                         .head_commit
                         .as_ref()
                         .ok_or_else(|| unreadable("round", "a head commit that is not named"))?;
-                    earlier_in_commit(
-                        session.repository(),
-                        commit,
-                        &after.head,
-                        &path,
-                        file.new.is_some(),
-                    )?
+                    earlier_in_commit(&session, commit, &after.head, &path, file.new.is_some())?
                 }
                 HeadKind::Index | HeadKind::Worktree => {
-                    earlier_on_disk(session.repository(), &before, &listed, &path, from_sequence)?
+                    earlier_on_disk(&session, &before, &listed, &path, from_sequence)?
                 }
             };
             let sides = Sources {
@@ -137,8 +132,8 @@ impl GitReviewService {
             // which says nothing of these two versions (a binary file that was
             // replaced by text before the earlier round).
             let binary = session
-                .repository()
-                .attributes(&path)
+                .git()
+                .and_then(|git| git.attributes(&path))
                 .is_ok_and(|attributes| !attributes.diff);
             let between = FileChange {
                 status: status_between(&earlier, file.new.as_ref()),
@@ -193,14 +188,14 @@ fn sources_of(fingerprint: &str) -> Result<Sources> {
 /// detection says it had between that commit and the latest head. A file that
 /// exists under neither is new since that round.
 fn earlier_in_commit(
-    git: &dyn GitRepositoryPort,
+    session: &ReviewSession,
     before: &CommitId,
     after: &TreeSource,
     path: &RepoPath,
     exists_now: bool,
 ) -> Result<Earlier> {
     let tree = TreeSource::Commit(before.clone());
-    if let Some(entry) = git.entry_at(before, path)? {
+    if let Some(entry) = session.entry_at(before, path)? {
         return Ok(Earlier {
             path: path.clone(),
             blob: Some(entry),
@@ -208,7 +203,9 @@ fn earlier_in_commit(
             tree,
         });
     }
-    if exists_now {
+    // Rename detection is git's. A review with no folder can't follow a file
+    // that was renamed between the rounds, so the file reads as new.
+    if let (true, Ok(git)) = (exists_now, session.git()) {
         if let Some(record) = renamed_since(git, before, after, path)? {
             if let Some(old_path) = record.old_path {
                 return Ok(Earlier {
@@ -283,7 +280,7 @@ fn renamed_since(
 /// base was the staged files kept nothing of the files it did not list, so a
 /// file it did not list cannot be read as it was.
 fn earlier_on_disk(
-    git: &dyn GitRepositoryPort,
+    session: &ReviewSession,
     sources: &Sources,
     listed: &[FileChange],
     path: &RepoPath,
@@ -304,7 +301,7 @@ fn earlier_on_disk(
     match &sources.base {
         _ if renamed_away => Ok(here(None, TreeSource::Empty)),
         TreeSource::Commit(base) => Ok(here(
-            git.entry_at(base, path)?,
+            session.entry_at(base, path)?,
             TreeSource::Commit(base.clone()),
         )),
         TreeSource::Empty => Ok(here(None, TreeSource::Empty)),

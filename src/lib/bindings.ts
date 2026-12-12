@@ -640,6 +640,135 @@ async gitReviewCancelAiPass(jobId: string) : Promise<Result<null, ApiError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * The code hosts: those the person added, and github.com and gitlab.com
+ * when they haven't, ready to connect.
+ */
+async gitReviewForgeHosts() : Promise<Result<ForgeHostDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_forge_hosts") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Saves a host and, when one is given, its token, which goes to the
+ * keychain and is never sent back. `api_base` left out is the default
+ * address of the host's kind; `read_only` left out keeps what the host had.
+ */
+async gitReviewSaveForgeHost(host: string, kind: ForgeKindDto, apiBase: string | null, aliases: string[], token: string | null, readOnly: boolean | null) : Promise<Result<ForgeHostDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_save_forge_host", { host, kind, apiBase, aliases, token, readOnly }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Removes a host and deletes its token.
+ */
+async gitReviewRemoveForgeHost(host: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_remove_forge_host", { host }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Asks the host who its token belongs to.
+ */
+async gitReviewTestForgeHost(host: string) : Promise<Result<ForgeUserDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_test_forge_host", { host }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The projects the repository at `root`'s remotes name on hosts the person
+ * added.
+ */
+async gitReviewForgeProjects(root: string) : Promise<Result<ForgeProjectDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_forge_projects", { root }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A project's change requests that satisfy `query`.
+ */
+async gitReviewListChangeRequests(project: ForgeProjectDto, query: ChangeRequestQueryDto) : Promise<Result<ChangeRequestSummaryDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_list_change_requests", { project, query }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Opens a pull or merge request as a review, by its web address (`url`) or
+ * by which one it is (`change_request`). A request that already has a review
+ * opens that one. `root` is the folder it is opened from: it becomes the
+ * review's folder when it is a clone of the request's project.
+ */
+async gitReviewOpenChangeRequest(url: string | null, changeRequest: ChangeRequestRefDto | null, root: string | null) : Promise<Result<GitReviewDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_open_change_request", { url, changeRequest, root }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The change request a review is of, as the last sync read it.
+ */
+async gitReviewChangeRequest(reviewId: string) : Promise<Result<ChangeRequestDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_change_request", { reviewId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The change request's conversation, oldest first.
+ */
+async gitReviewTimeline(reviewId: string) : Promise<Result<TimelineDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_timeline", { reviewId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Asks the host what is new and writes it down: threads, replies, the
+ * request itself. Makes no round.
+ */
+async gitReviewSyncForge(reviewId: string) : Promise<Result<SyncOutcomeDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_sync_forge", { reviewId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A picture a description points at, fetched by the backend, as a data URL.
+ */
+async gitReviewLoadRemoteImage(reviewId: string, url: string) : Promise<Result<string, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_load_remote_image", { reviewId, url }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getLearningPlan(id: string) : Promise<Result<LearningPlanDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:learning|get_learning_plan", { id }) };
@@ -5891,6 +6020,66 @@ export type ChangeCoursePlanEntriesRequestDto = { programId: string; outlineRevi
 export type ChangeKindDto = "added" | "modified" | "deleted" | "renamed" | "copied" | "type_changed" | "submodule"
 export type ChangeLearningPracticeModeRequestDto = { operationId: string; programId: string; sessionId: string; expectedRevision: number; mode: LearningPracticeMode }
 /**
+ * A change request as its page shows it: the summary's fields, spelled out
+ * rather than flattened so the generated TypeScript stays one plain object
+ * type.
+ */
+export type ChangeRequestDto = { ref: ChangeRequestRefDto; reference: string; title: string; author: ForgeUserDto; state: ChangeRequestStateDto; draft: boolean; updatedAt: number; reviewRequested: boolean;
+/**
+ * Markdown, untrusted: the page sanitizes it before it renders it.
+ */
+descriptionMd: string; sourceBranch: string; targetBranch: string;
+/**
+ * The merge base the request is compared from.
+ */
+baseSha: string;
+/**
+ * The target branch's tip.
+ */
+startSha: string; headSha: string; webUrl: string; labels: string[]; reviewers: ReviewerDto[]; checks: ChecksDto | null;
+/**
+ * How many commits it has: at least this many when the host's list was
+ * cut short.
+ */
+commits: number; capabilities: ForgeCapabilitiesDto; createdAt: number }
+/**
+ * Which change requests a list asks for. Flags combine: a request must
+ * satisfy all that are set.
+ */
+export type ChangeRequestQueryDto = { reviewRequested: boolean; mine: boolean;
+/**
+ * Not merged or closed. Off lists every state.
+ */
+open: boolean; text: string | null }
+/**
+ * One change request: host, project and number.
+ */
+export type ChangeRequestRefDto = { host: string; project: string; number: number }
+/**
+ * Where a change request stands. A draft is a state of its own.
+ */
+export type ChangeRequestStateDto = "open" | "draft" | "merged" | "closed"
+/**
+ * A change request in a list, and the first lines of its page.
+ */
+export type ChangeRequestSummaryDto = { ref: ChangeRequestRefDto;
+/**
+ * How the host names it: `#12` or `!12`.
+ */
+reference: string; title: string; author: ForgeUserDto; state: ChangeRequestStateDto;
+/**
+ * The state is `draft`. Nobody is asked to review a draft.
+ */
+draft: boolean;
+/**
+ * Unix milliseconds.
+ */
+updatedAt: number;
+/**
+ * The token's user has been asked to review it.
+ */
+reviewRequested: boolean }
+/**
  * What the window needs to show a stored picture. Travels in the stream
  * event and in `metadata.images`; the bytes travel over `lattice-image`.
  */
@@ -6093,6 +6282,11 @@ quotedSource: SourceRefDto | null;
  * The passages the checker compared.
  */
 passages: ClaimEvidencePassageDto[]; at: number }
+export type ChecksDto = { state: ChecksStateDto; passed: number; failed: number; pending: number; webUrl: string | null }
+/**
+ * Where a change request's checks (or pipeline) stand.
+ */
+export type ChecksStateDto = "passed" | "failed" | "pending"
 export type ChecksumRequest = { algorithm: string; value: string }
 /**
  * A conversation that has this document among its linked documents.
@@ -6574,7 +6768,16 @@ sentAt: number | null;
 /**
  * Unix milliseconds.
  */
-createdAt: number; editedAt: number | null }
+createdAt: number; editedAt: number | null;
+/**
+ * Who wrote a comment from the code host; `None` for the user's and the
+ * assistant's.
+ */
+forgeAuthor: ForgeUserDto | null;
+/**
+ * Where the comment is on the code host, when it is there.
+ */
+forgeUrl: string | null }
 /**
  * What a comment is: few and fixed, so a handoff and the model's
  * instructions can sort by it.
@@ -7307,7 +7510,15 @@ comments: CommentDto[];
 /**
  * Unix milliseconds.
  */
-createdAt: number; updatedAt: number }
+createdAt: number; updatedAt: number;
+/**
+ * Whether the thread started here or on the code host.
+ */
+origin: OriginDto;
+/**
+ * Where the thread is on the code host, when it is there.
+ */
+forgeUrl: string | null }
 /**
  * Whether a discussion still needs attention.
  */
@@ -8375,6 +8586,50 @@ export type FolderIndexSummaryState =
  * No index yet.
  */
 "notIndexed" | "tooLarge" | "refused" | "error"
+/**
+ * What a host lets a review do. A button reads one of these, never the
+ * forge's kind.
+ */
+export type ForgeCapabilitiesDto = { approve: boolean; requestChanges: boolean; resolveThreads: boolean; multiLine: boolean; fileComments: boolean; suggestions: boolean; pendingReviews: boolean;
+/**
+ * Nothing may be published to the host: its token can't write, or the
+ * person chose so. Publish controls stay hidden.
+ */
+readOnly: boolean }
+/**
+ * A code host the person has added (or can add: github.com and gitlab.com
+ * are always listed). The token is never here, only whether one is saved.
+ */
+export type ForgeHostDto = { host: string; kind: ForgeKindDto; apiBase: string; webBase: string;
+/**
+ * Other names the host goes by, such as SSH config aliases.
+ */
+aliases: string[];
+/**
+ * Who the token was last found to belong to.
+ */
+username: string | null; readOnly: boolean; hasToken: boolean;
+/**
+ * When the token was last tested, Unix milliseconds.
+ */
+verifiedAt: number | null }
+/**
+ * Which forge a host is. The page names it only in its label table.
+ */
+export type ForgeKindDto = "github" | "gitlab"
+/**
+ * A project on a configured host that one of a repository's remotes names.
+ */
+export type ForgeProjectDto = { host: string; kind: ForgeKindDto; path: string; webUrl: string }
+/**
+ * A person on a code host.
+ */
+export type ForgeUserDto = { login: string; name: string | null;
+/**
+ * A data URL the backend fetched; the page never loads an address from
+ * a host (design §13). Absent until it has.
+ */
+avatar: string | null; webUrl: string | null }
 export type ForkConversationRequestDto = { conversationId: string;
 /**
  * Copy messages up to and including this id. `None` copies everything.
@@ -8548,7 +8803,17 @@ detectedDefaultBranch: string | null; objectFormat: ObjectFormatDto }
  * spelled out rather than flattened so the generated TypeScript stays one
  * plain object type.
  */
-export type GitReviewDto = { id: string; root: string | null; title: string; comparison: ComparisonSpecDto; state: ReviewStateDto; latestSequence: number; filesChanged: number; added: number; removed: number; statsComplete: boolean; openDiscussions: number; draftComments: number; unsentComments: number; updatedAt: number; snapshot: SnapshotDto; staleness: StalenessDto }
+export type GitReviewDto = { id: string; root: string | null; title: string; comparison: ComparisonSpecDto; state: ReviewStateDto; latestSequence: number; filesChanged: number; added: number; removed: number; statsComplete: boolean; openDiscussions: number; draftComments: number; unsentComments: number; updatedAt: number; snapshot: SnapshotDto; staleness: StalenessDto;
+/**
+ * The pull or merge request the review is linked to, as it was last
+ * read from its host.
+ */
+changeRequest: ChangeRequestSummaryDto | null;
+/**
+ * Where the latest round was read from: the repository on disk, or the
+ * host's API (the toolbar then says "Reading from GitHub").
+ */
+source: ReviewSourceDto }
 export type GitReviewFocusDto = { reviewId: string;
 /**
  * The round the page is showing.
@@ -11123,6 +11388,10 @@ contentPath: string;
 title?: string | null }
 export type OpenLearningPracticeSourceRequestDto = { operationId: string; programId: string; sessionId: string; expectedRevision: number; sourceId: string; versionId: string }
 /**
+ * How a thread started, as a discussion shows it.
+ */
+export type OriginDto = "local" | "forge"
+/**
  * The other open claims of the lesson checked against the attached source.
  */
 export type OtherClaimsCheckedDto = {
@@ -12031,18 +12300,41 @@ refsChanged: boolean;
  * A discussion or comment was written outside the page's own mutations:
  * the model drafted one during a chat turn.
  */
-discussionsChanged: boolean }
+discussionsChanged: boolean;
+/**
+ * A sync found something new on the code host of a linked change
+ * request: the page asks again for the change request, its conversation
+ * and the discussions.
+ */
+forgeChanged: boolean }
 export type ReviewLearningRecallCardRequestDto = { reviewId: string; programId: string; cardId: string; expectedReviewCount: number; rating: StudyRating; selectedOption: number | null }
 /**
  * A section of the lesson: its index and title.
  */
 export type ReviewSectionDto = { index: number; title: string }
+/**
+ * Where a review's latest round was read from.
+ */
+export type ReviewSourceDto =
+/**
+ * The repository on disk.
+ */
+"local" |
+/**
+ * The code host's API.
+ */
+"forge"
 export type ReviewStateDto = "open" | "done"
 export type ReviewStudyCardRequestDto = { reviewId: string; cardId: string; expectedReviews: number;
 /**
  * A selected option records a quiz answer; otherwise the rating records recall.
  */
 selectedOption: number | null; rating: StudyRating }
+export type ReviewerDto = { user: ForgeUserDto; verdict: ReviewerVerdictDto }
+/**
+ * What one reviewer has said.
+ */
+export type ReviewerVerdictDto = "approved" | "changesRequested" | "commented" | "requested"
 /**
  * Which side of a file's change a version of it is.
  */
@@ -12993,6 +13285,19 @@ export type SuiteVerdict =
  */
 export type SupportDto = { relation: Relation; anchors: QuoteDto[] }
 /**
+ * What a sync of a linked review found.
+ */
+export type SyncOutcomeDto = {
+/**
+ * Something the page shows changed: a thread, a comment, the request.
+ */
+changed: boolean; newThreads: number; updatedThreads: number; removedThreads: number;
+/**
+ * The change request has commits the latest round does not: refresh to
+ * read them.
+ */
+headMoved: boolean }
+/**
  * Sync settings.
  */
 export type SyncSettingsDto = {
@@ -13283,6 +13588,20 @@ export type ThinkingOverrideDto =
  * No request thinks, whatever the model.
  */
 "off"
+/**
+ * The conversation as it was read: what the host holds, and whether the
+ * host held more than Lattice reads.
+ */
+export type TimelineDto = { items: TimelineItemDto[];
+/**
+ * The host held more than Lattice reads, so the newest entries are
+ * missing.
+ */
+truncated: boolean }
+/**
+ * One entry of a change request's conversation, oldest first.
+ */
+export type TimelineItemDto = { kind: "comment"; id: string; author: ForgeUserDto; bodyMd: string; at: number; webUrl: string | null } | { kind: "review"; author: ForgeUserDto; verdict: ReviewerVerdictDto; bodyMd: string; at: number } | { kind: "commits"; count: number; headSha: string; at: number } | { kind: "state"; state: ChangeRequestStateDto; by: ForgeUserDto | null; at: number }
 /**
  * Tool (function) definition for LLM function calling
  *
@@ -14266,6 +14585,7 @@ export type CommandArgs = {
 	git_review_add_discussion: { reviewId: string; anchor: AnchorDto; kind: CommentKindDto; body: string; suggestion?: string | null };
 	git_review_bind_conversation: { conversationId: string; reviewId: string };
 	git_review_cancel_ai_pass: { jobId: string };
+	git_review_change_request: { reviewId: string };
 	git_review_compose_ai_pass: { reviewId: string; filter: FilterDto };
 	git_review_compose_handoff: { reviewId: string; scope: HandoffScopeDto };
 	git_review_create: { root: string; comparison: ComparisonSpecDto; title?: string | null };
@@ -14279,18 +14599,25 @@ export type CommandArgs = {
 	git_review_file_at: { reviewId: string; path: string; commit: string };
 	git_review_file_diff: { reviewId: string; snapshotId: string; path: string; options: DiffOptionsDto; extended: boolean };
 	git_review_files: { reviewId: string; snapshotId: string; filter: FilterDto };
+	git_review_forge_hosts: void;
+	git_review_forge_projects: { root: string };
 	git_review_get: { reviewId: string };
 	git_review_interdiff: { reviewId: string; path: string; fromSequence: number; options: DiffOptionsDto; extended: boolean };
 	git_review_list: void | { root?: string | null };
+	git_review_list_change_requests: { project: ForgeProjectDto; query: ChangeRequestQueryDto };
 	git_review_list_commits: { root: string; head: string; exclude?: string | null; path?: string | null; limit?: number | null };
 	git_review_list_refs: { root: string; query?: string | null; limit?: number | null };
+	git_review_load_remote_image: { reviewId: string; url: string };
 	git_review_mark_sent: { commentIds: string[] };
+	git_review_open_change_request: void | { url?: string | null; changeRequest?: ChangeRequestRefDto | null; root?: string | null };
 	git_review_open_repository: { path: string };
 	git_review_presets: void | { root?: string | null };
 	git_review_refresh: { reviewId: string };
+	git_review_remove_forge_host: { host: string };
 	git_review_rename: { reviewId: string; title: string };
 	git_review_reorder_presets: { root?: string | null; ids: string[] };
 	git_review_repository_settings: { root: string };
+	git_review_save_forge_host: { host: string; kind: ForgeKindDto; apiBase?: string | null; aliases: string[]; token?: string | null; readOnly?: boolean | null };
 	git_review_save_preset: { id?: string | null; root?: string | null; name: string; filter: FilterDto };
 	git_review_set_comparison: { reviewId: string; comparison: ComparisonSpecDto };
 	git_review_set_discussion_state: { discussionId: string; state: DiscussionStateDto };
@@ -14298,6 +14625,9 @@ export type CommandArgs = {
 	git_review_set_state: { reviewId: string; state: ReviewStateDto };
 	git_review_set_viewed: { reviewId: string; path: string; viewed: boolean };
 	git_review_start_ai_pass: { reviewId: string; filter: FilterDto; conversationId: string; verify?: boolean | null };
+	git_review_sync_forge: { reviewId: string };
+	git_review_test_forge_host: { host: string };
+	git_review_timeline: { reviewId: string };
 	git_review_unwatch: { reviewId: string };
 	git_review_watch: { reviewId: string };
 	health_check: void;
@@ -14787,6 +15117,7 @@ export type CommandResults = {
 	git_review_add_discussion: DiscussionDto;
 	git_review_bind_conversation: null;
 	git_review_cancel_ai_pass: null;
+	git_review_change_request: ChangeRequestDto;
 	git_review_compose_ai_pass: string;
 	git_review_compose_handoff: HandoffDto;
 	git_review_create: GitReviewDto;
@@ -14800,18 +15131,25 @@ export type CommandResults = {
 	git_review_file_at: FileSideDto;
 	git_review_file_diff: FileDiffDto;
 	git_review_files: FileChangeListDto;
+	git_review_forge_hosts: ForgeHostDto[];
+	git_review_forge_projects: ForgeProjectDto[];
 	git_review_get: GitReviewDto;
 	git_review_interdiff: FileDiffDto;
 	git_review_list: GitReviewSummaryDto[];
+	git_review_list_change_requests: ChangeRequestSummaryDto[];
 	git_review_list_commits: CommitSummaryDto[];
 	git_review_list_refs: RefSummaryDto[];
+	git_review_load_remote_image: string;
 	git_review_mark_sent: null;
+	git_review_open_change_request: GitReviewDto;
 	git_review_open_repository: GitRepositoryDto;
 	git_review_presets: PresetDto[];
 	git_review_refresh: RefreshOutcomeDto;
+	git_review_remove_forge_host: null;
 	git_review_rename: null;
 	git_review_reorder_presets: null;
 	git_review_repository_settings: RepositorySettingsDto;
+	git_review_save_forge_host: ForgeHostDto;
 	git_review_save_preset: PresetDto;
 	git_review_set_comparison: RefreshOutcomeDto;
 	git_review_set_discussion_state: DiscussionDto;
@@ -14819,6 +15157,9 @@ export type CommandResults = {
 	git_review_set_state: null;
 	git_review_set_viewed: null;
 	git_review_start_ai_pass: AiPassDto;
+	git_review_sync_forge: SyncOutcomeDto;
+	git_review_test_forge_host: ForgeUserDto;
+	git_review_timeline: TimelineDto;
 	git_review_unwatch: null;
 	git_review_watch: null;
 	health_check: HealthStatus;
