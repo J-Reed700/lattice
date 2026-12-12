@@ -18,11 +18,6 @@ pub fn no_hosts_in_this_build() -> AppError {
     AppError::InvalidState("Code hosts aren't available here.".to_owned())
 }
 
-/// The review has no folder on disk to read.
-pub fn no_folder() -> AppError {
-    AppError::InvalidState("This review has no folder on disk to read.".to_owned())
-}
-
 /// The review is not of a pull or merge request.
 pub fn not_linked() -> AppError {
     AppError::InvalidState("This review isn't of a pull or merge request.".to_owned())

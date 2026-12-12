@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { listen } from '@tauri-apps/api/event';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
@@ -20,7 +19,6 @@ import {
   userFixture,
 } from '../../components/forge/__tests__/forgeFixtures';
 import { discussionKeys } from '../discussions';
-import { REVIEW_CHANGED_EVENT } from '../events';
 import {
   applyForgeChanged,
   BACKOFF_MS,
@@ -29,7 +27,6 @@ import {
   POLL_MS,
   useChangeRequest,
   useChangeRequests,
-  useForgeEvents,
   useForgeHosts,
   useForgeProjects,
   useForgeSync,
@@ -67,6 +64,15 @@ async function run<Variables>(result: { current: { mutateAsync: (variables: Vari
   });
 }
 
+/** What a host being saved or removed makes stale. */
+const HOST_CHANGED = [
+  forgeKeys.hosts,
+  forgeKeys.listsAll,
+  forgeKeys.projectsAll,
+  forgeKeys.changeRequestsAll,
+  forgeKeys.timelinesAll,
+];
+
 const outcome = (over: Partial<Wire.SyncOutcomeDto> = {}): Wire.SyncOutcomeDto => ({
   changed: false,
   newThreads: 0,
@@ -81,6 +87,10 @@ describe('the keys', () => {
     const query = { reviewRequested: false, mine: false, open: true, text: null };
     expect(forgeKeys.list('h', 'a/b', query).slice(0, forgeKeys.listsAll.length)).toEqual(forgeKeys.listsAll);
     expect(forgeKeys.projects('/code').slice(0, forgeKeys.projectsAll.length)).toEqual(forgeKeys.projectsAll);
+    expect(forgeKeys.changeRequest('r1').slice(0, forgeKeys.changeRequestsAll.length)).toEqual(forgeKeys.changeRequestsAll);
+    expect(forgeKeys.timeline('r1').slice(0, forgeKeys.timelinesAll.length)).toEqual(forgeKeys.timelinesAll);
+    // The lists of requests are not the requests of a review: one's key never starts with the other's.
+    expect(forgeKeys.listsAll).not.toEqual(forgeKeys.changeRequestsAll);
     for (const key of [forgeKeys.hosts, forgeKeys.changeRequest('r1'), forgeKeys.timeline('r1'), forgeKeys.image('r1', 'u')]) {
       expect(key.slice(0, gitReviewKeys.all.length)).toEqual(gitReviewKeys.all);
     }
@@ -105,20 +115,20 @@ describe('the hosts', () => {
     expect(gitReviewForgeHosts).not.toHaveBeenCalled();
   });
 
-  it('make the hosts, every change request list and the projects stale when one is saved or removed', async () => {
+  it('make the hosts, every change request list, the projects and every linked change request stale when one is saved or removed', async () => {
     const gitReviewSaveForgeHost = vi.fn().mockResolvedValue(ok(hostFixture()));
     const gitReviewRemoveForgeHost = vi.fn().mockResolvedValue(ok(null));
     api = createTestApi({ gitReviewSaveForgeHost, gitReviewRemoveForgeHost });
     const save = renderHook(() => useSaveForgeHost(), { wrapper });
     await run(save.result, { host: 'git.example.com', kind: 'gitlab', token: 'secret' });
     expect(gitReviewSaveForgeHost).toHaveBeenCalledWith({ host: 'git.example.com', kind: 'gitlab', token: 'secret' });
-    expect(invalidatedKeys()).toEqual([forgeKeys.hosts, forgeKeys.listsAll, forgeKeys.projectsAll]);
+    expect(invalidatedKeys()).toEqual(HOST_CHANGED);
 
     invalidated.mockClear();
     const remove = renderHook(() => useRemoveForgeHost(), { wrapper });
     await run(remove.result, { host: 'git.example.com' });
     expect(gitReviewRemoveForgeHost).toHaveBeenCalledWith('git.example.com');
-    expect(invalidatedKeys()).toEqual([forgeKeys.hosts, forgeKeys.listsAll, forgeKeys.projectsAll]);
+    expect(invalidatedKeys()).toEqual(HOST_CHANGED);
   });
 
   it('say who the token is for, and read the list again whether or not the host accepted it', async () => {
@@ -393,49 +403,52 @@ describe('the sync loop', () => {
     expect(gitReviewSyncForge).toHaveBeenCalledTimes(2);
   });
 
+  /** The first sync stays under way until the function this returns is given its answer. */
+  function holdTheFirst() {
+    type Answer = Awaited<ReturnType<ApiClient['gitReviewSyncForge']>>;
+    let finish: (answer: Answer) => void = () => undefined;
+    gitReviewSyncForge.mockImplementationOnce(
+      () =>
+        new Promise<Answer>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    return (answer: Answer) => finish(answer);
+  }
+
+  it('runs one sync after the one under way, however many ask for one meanwhile', async () => {
+    const finish = holdTheFirst();
+    const { result } = mount();
+    await pass(0);
+    expect(gitReviewSyncForge).toHaveBeenCalledTimes(1);
+    act(() => {
+      void result.current.syncNow();
+      void result.current.syncNow();
+      void result.current.syncNow();
+    });
+    await pass(0);
+    expect(gitReviewSyncForge).toHaveBeenCalledTimes(1);
+    finish(ok(outcome()));
+    await pass(0);
+    expect(gitReviewSyncForge).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts none after the page has gone, though one was waiting for the sync under way', async () => {
+    const finish = holdTheFirst();
+    const { result, unmount } = mount();
+    await pass(0);
+    act(() => void result.current.syncNow());
+    unmount();
+    finish(ok(outcome()));
+    await pass(10 * POLL_MS);
+    expect(gitReviewSyncForge).toHaveBeenCalledTimes(1);
+  });
+
   it('stops when the page goes', async () => {
     const { unmount } = mount();
     await pass(0);
     unmount();
     await pass(10 * POLL_MS);
     expect(gitReviewSyncForge).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('what the backend imports on its own', () => {
-  let handler: ((event: { payload: unknown }) => void) | undefined;
-  const unlisten = vi.fn();
-
-  beforeEach(() => {
-    handler = undefined;
-    unlisten.mockReset();
-    vi.mocked(listen).mockReset();
-    vi.mocked(listen).mockImplementation(((_name: string, callback: (event: { payload: unknown }) => void) => {
-      handler = callback;
-      return Promise.resolve(unlisten);
-    }) as unknown as typeof listen);
-  });
-
-  it('is applied when the event says the host changed something, for this review only', async () => {
-    renderHook(() => useForgeEvents('r1', true), { wrapper });
-    await waitFor(() => expect(handler).toBeDefined());
-    expect(vi.mocked(listen).mock.calls[0]?.[0]).toBe(REVIEW_CHANGED_EVENT);
-    act(() => handler?.({ payload: { reviewId: 'r2', forgeChanged: true } }));
-    act(() => handler?.({ payload: { reviewId: 'r1', forgeChanged: false, headMoved: true } }));
-    act(() => handler?.({ payload: 'nonsense' }));
-    expect(invalidatedKeys()).toEqual([]);
-    act(() => handler?.({ payload: { reviewId: 'r1', forgeChanged: true } }));
-    expect(invalidatedKeys()).toContainEqual(forgeKeys.changeRequest('r1'));
-    expect(invalidatedKeys()).toContainEqual(forgeKeys.timeline('r1'));
-    expect(invalidatedKeys()).toContainEqual(discussionKeys.of('r1'));
-  });
-
-  it('is not listened for while the review is not linked, and stops with the page', async () => {
-    const idle = renderHook(() => useForgeEvents('r1', false), { wrapper });
-    idle.unmount();
-    expect(listen).not.toHaveBeenCalled();
-    const live = renderHook(() => useForgeEvents('r1', true), { wrapper });
-    live.unmount();
-    await waitFor(() => expect(unlisten).toHaveBeenCalledTimes(1));
   });
 });

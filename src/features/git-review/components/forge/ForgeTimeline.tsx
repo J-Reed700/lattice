@@ -3,8 +3,8 @@ import { useMemo } from 'react';
 import { ExternalLink, GitCommitVertical, MessageSquare } from 'lucide-react';
 
 import { ForgeAvatar } from './ForgeAvatar';
+import { HostLink } from './HostLink';
 import { describeEvent, displayName, oldestFirst, reviewVerb, type TimelineItem } from '../../model/forge';
-import { prepareMarkdown } from '../../model/forgeMarkdown';
 import { whenAgo } from '../../model/format';
 import { CommentBody } from '../CommentBody';
 
@@ -23,7 +23,6 @@ export interface ForgeTimelineProps {
 }
 
 function TimelineComment({ item, webUrl, labels }: { item: Comment | Review; webUrl: string; labels: ForgeLabels }) {
-  const body = useMemo(() => prepareMarkdown(item.bodyMd, webUrl, 'links').text, [item.bodyMd, webUrl]);
   const link = item.kind === 'comment' ? item.webUrl : null;
   const heading = item.kind === 'review' ? reviewVerb(item.verdict) : null;
   return (
@@ -33,19 +32,15 @@ function TimelineComment({ item, webUrl, labels }: { item: Comment | Review; web
         <span className="min-w-0 truncate font-medium text-text-primary">{displayName(item.author)}</span>
         {heading && <span>{heading}</span>}
         <span className="shrink-0 text-text-muted">{whenAgo(item.at)}</span>
-        {link && (
-          <a
-            href={link}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={`Open the comment on ${labels.host}`}
-            className="ml-auto rounded-sm text-text-muted hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <ExternalLink aria-hidden="true" className="h-3 w-3" />
-          </a>
-        )}
+        <HostLink
+          href={link}
+          aria-label={`Open the comment on ${labels.host}`}
+          className="ml-auto rounded-sm text-text-muted hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ExternalLink aria-hidden="true" className="h-3 w-3" />
+        </HostLink>
       </p>
-      {body !== '' && <CommentBody body={body} suggestion={null} />}
+      <CommentBody body={item.bodyMd} suggestion={null} webUrl={webUrl} />
     </li>
   );
 }

@@ -8,7 +8,7 @@ use lattice_core::application::ports::forge::ForgeUser;
 use lattice_core::domain::git_review::forge::{ChangeRequestState, ReviewerVerdict};
 use serde::Deserialize;
 
-use crate::common::ghost;
+use crate::common::{ghost, web_address_field};
 
 #[derive(Debug, Clone, Deserialize)]
 pub(super) struct User {
@@ -17,7 +17,7 @@ pub(super) struct User {
     pub name: Option<String>,
     #[serde(default)]
     pub avatar_url: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "web_address_field")]
     pub html_url: Option<String>,
 }
 
@@ -201,7 +201,7 @@ pub(super) struct Review {
     pub state: String,
     #[serde(default)]
     pub submitted_at: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "web_address_field")]
     pub html_url: Option<String>,
 }
 
@@ -225,7 +225,7 @@ pub(super) struct IssueComment {
     #[serde(default)]
     pub body: Option<String>,
     pub created_at: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "web_address_field")]
     pub html_url: Option<String>,
 }
 
@@ -239,7 +239,7 @@ pub(super) struct ReviewComment {
     pub body: Option<String>,
     pub created_at: String,
     pub updated_at: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "web_address_field")]
     pub html_url: Option<String>,
 }
 
@@ -247,7 +247,7 @@ pub(super) struct ReviewComment {
 #[derive(Debug, Deserialize)]
 pub(super) struct SubmittedReviewReply {
     pub id: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "web_address_field")]
     pub html_url: Option<String>,
 }
 
@@ -385,7 +385,7 @@ pub(super) struct GqlComment {
     pub state: Option<String>,
     #[serde(default)]
     pub database_id: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "web_address_field")]
     pub url: Option<String>,
     #[serde(default)]
     pub body: Option<String>,
@@ -407,7 +407,7 @@ pub(super) struct GqlActor {
     pub login: String,
     #[serde(default)]
     pub avatar_url: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "web_address_field")]
     pub url: Option<String>,
     #[serde(default)]
     pub name: Option<String>,

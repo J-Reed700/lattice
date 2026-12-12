@@ -17,6 +17,7 @@ mod forge_links;
 mod forge_records;
 mod forge_sync;
 mod kept_blobs;
+mod passes;
 mod presets;
 mod records;
 mod reviews;
@@ -25,7 +26,7 @@ mod settings;
 
 pub use discussions::{
     comment_gone, discussion_gone, edit, find_discussion, insert_discussion, list_discussions,
-    mark_sent_in, review_discussions, AnchorUpdate, DiscussionCount, FileScope, Select,
+    mark_sent, review_discussions, AnchorUpdate, DiscussionCount, FileScope, Select,
     StoredDiscussion,
 };
 #[cfg(test)]
@@ -40,12 +41,13 @@ pub use forge_links::{
 pub use forge_records::StoredValidators;
 pub use forge_sync::{apply_sync, ThreadUpdate, ThreadWrites};
 pub use kept_blobs::kept_texts;
+pub use passes::queue_pass;
 pub use presets::{delete_preset, list_presets, reorder_presets, save_preset, Preset};
 pub use reviews::{
     append_snapshot, create_review, delete_review, list_reviews, rename_review,
     review_conversations, review_record, review_summary, review_with_latest, set_review_state,
-    set_viewed, snapshot_context, snapshot_file, snapshot_files, snapshot_listing,
-    update_fingerprint, update_stats, FileStats, ReviewRecord, ReviewState, ReviewSummary,
+    set_viewed, snapshot_context, snapshot_file, snapshot_file_on, snapshot_files,
+    snapshot_listing, update_fingerprint, update_stats, FileStats, ReviewRecord, ReviewSummary,
     SnapshotAppend, SnapshotListing, SnapshotRecord,
 };
 pub use rounds::round_head;

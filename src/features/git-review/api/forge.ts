@@ -8,7 +8,6 @@ import {
   type QueryClient,
   type QueryKey,
 } from '@tanstack/react-query';
-import { listen } from '@tauri-apps/api/event';
 
 import { useApi } from '@/contexts/ApiContext';
 import type * as Wire from '@/lib/bindings';
@@ -16,7 +15,6 @@ import { ErrorCode } from '@/types/api/errorCodes';
 import { unwrapApiResult, type ApiError } from '@/types/api/result';
 
 import { discussionKeys } from './discussions';
-import { REVIEW_CHANGED_EVENT } from './events';
 import { gitReviewKeys } from './queries';
 import { isRefreshOutcome } from '../model/staleness';
 
@@ -56,7 +54,11 @@ export const forgeKeys = {
   listsAll: [...gitReviewKeys.all, 'forge', 'change-requests'] as const,
   list: (host: string, project: string, query: ChangeRequestQuery) =>
     [...gitReviewKeys.all, 'forge', 'change-requests', host, project, query] as const,
+  /** Every linked change request: what a host's token decides whether it can be read. */
+  changeRequestsAll: [...gitReviewKeys.all, 'forge', 'change-request'] as const,
   changeRequest: (reviewId: string) => [...gitReviewKeys.all, 'forge', 'change-request', reviewId] as const,
+  /** Every conversation, for the same reason. */
+  timelinesAll: [...gitReviewKeys.all, 'forge', 'timeline'] as const,
   timeline: (reviewId: string) => [...gitReviewKeys.all, 'forge', 'timeline', reviewId] as const,
   image: (reviewId: string, url: string) => [...gitReviewKeys.all, 'forge', 'image', reviewId, url] as const,
 };
@@ -64,6 +66,15 @@ export const forgeKeys = {
 const invalidateAll = async (client: QueryClient, keys: readonly QueryKey[]): Promise<void> => {
   await Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey })));
 };
+
+/** What a host being saved or removed makes stale: the lists, and every change request and conversation a token may now open or close. */
+const HOST_CHANGED = [
+  forgeKeys.hosts,
+  forgeKeys.listsAll,
+  forgeKeys.projectsAll,
+  forgeKeys.changeRequestsAll,
+  forgeKeys.timelinesAll,
+] as const;
 
 // Hosts ---------------------------------------------------------------------
 
@@ -83,15 +94,16 @@ export type SaveHostArgs = Parameters<typeof gitReviewForgeApi.gitReviewSaveForg
 
 /**
  * Adds a host, or changes one. A new token can make a repository's remotes
- * resolve and a request list readable, so the project and change request
- * lists are read again with the hosts (design §12.7).
+ * resolve, a request list readable and a linked change request that was
+ * refused readable, so all of them are read again with the hosts (design
+ * §12.7).
  */
 export function useSaveForgeHost() {
   const api = useApi();
   const client = useQueryClient();
   return useMutation<Wire.ForgeHostDto, Failure, SaveHostArgs>({
     mutationFn: async (host) => unwrapApiResult(await api.gitReviewSaveForgeHost(host)),
-    onSuccess: () => invalidateAll(client, [forgeKeys.hosts, forgeKeys.listsAll, forgeKeys.projectsAll]),
+    onSuccess: () => invalidateAll(client, HOST_CHANGED),
   });
 }
 
@@ -103,7 +115,7 @@ export function useRemoveForgeHost() {
     mutationFn: async ({ host }) => {
       unwrapApiResult(await api.gitReviewRemoveForgeHost(host));
     },
-    onSuccess: () => invalidateAll(client, [forgeKeys.hosts, forgeKeys.listsAll, forgeKeys.projectsAll]),
+    onSuccess: () => invalidateAll(client, HOST_CHANGED),
   });
 }
 
@@ -276,6 +288,8 @@ export function useForgeSync(reviewId: string, enabled: boolean): ForgeSync {
     /** How long to wait after the sync that just ended: a host that asked us to slow down is left alone for the long wait. */
     let wait = POLL_MS;
     let running: Promise<void> | null = null;
+    /** The one sync that follows the one under way, shared by everyone who asked meanwhile. */
+    let following: Promise<void> | null = null;
 
     const interval = () => (quiet >= IDLE_RUNS_BEFORE_BACKOFF ? BACKOFF_MS : POLL_MS);
     const here = () => document.visibilityState === 'visible' && document.hasFocus();
@@ -311,10 +325,21 @@ export function useForgeSync(reviewId: string, enabled: boolean): ForgeSync {
       return running;
     };
 
-    /** A sync after the one under way, so an answer that was asked for before a refresh is never the one shown after it. */
+    /**
+     * A sync after the one under way, so an answer that was asked for before a
+     * refresh is never the one shown after it. Everyone who asks while one is
+     * under way shares the single sync that follows it, and none starts once
+     * the page has gone.
+     */
     const sync = (fresh: boolean): Promise<void> => {
       if (fresh) quiet = 0;
-      return running ? running.then(once) : once();
+      if (stopped) return Promise.resolve();
+      if (running === null) return once();
+      following ??= running.then(() => {
+        following = null;
+        return stopped ? undefined : once();
+      });
+      return following;
     };
 
     const tick = async (): Promise<void> => {
@@ -350,24 +375,4 @@ export function useForgeSync(reviewId: string, enabled: boolean): ForgeSync {
 
   const syncNow = useCallback(() => run.current(), []);
   return useMemo(() => ({ status, headMoved, syncNow }), [headMoved, status, syncNow]);
-}
-
-/**
- * `git-review://changed` with `forgeChanged`: a sync that found something
- * (the backend runs them too, not only the page) makes the change request,
- * its conversation and the discussions stale. The page's own events hook
- * handles every other flag of the same event.
- */
-export function useForgeEvents(reviewId: string, enabled: boolean): void {
-  const client = useQueryClient();
-  useEffect(() => {
-    if (!enabled) return;
-    const listening = listen<unknown>(REVIEW_CHANGED_EVENT, (event) => {
-      const payload = event.payload;
-      if (typeof payload !== 'object' || payload === null) return;
-      const { reviewId: from, forgeChanged } = payload as { reviewId?: unknown; forgeChanged?: unknown };
-      if (from === reviewId && forgeChanged === true) void applyForgeChanged(client, reviewId);
-    }).catch(() => () => undefined);
-    return () => void listening.then((unlisten) => unlisten());
-  }, [client, enabled, reviewId]);
 }

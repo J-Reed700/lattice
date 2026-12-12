@@ -39,6 +39,24 @@ pub struct Prepared {
     pub below: Vec<String>,
 }
 
+impl Prepared {
+    /// The characters this draft takes when it is shown to the model to be
+    /// checked: its lines with their context, its words, its replacement.
+    pub fn size(&self) -> usize {
+        let lines = [&self.above, &self.lines, &self.below]
+            .into_iter()
+            .flatten()
+            .fold(0usize, |total, line| total.saturating_add(line.len()));
+        let replacement = self
+            .suggestion
+            .as_ref()
+            .map_or(0, |suggestion| suggestion.as_str().len());
+        lines
+            .saturating_add(self.body.as_str().len())
+            .saturating_add(replacement)
+    }
+}
+
 /// Checks `finding` against `version`, the text of the side of `path` it is
 /// about in the round `snapshot`.
 pub fn prepare(
@@ -106,6 +124,17 @@ pub fn is_duplicate(existing: &[DiscussionDto], draft: &Prepared) -> bool {
                 .iter()
                 .any(|comment| comment.body.trim() == draft.body.as_str())
     })
+}
+
+/// Whether two drafts of one answer are the same comment: the same lines of
+/// the same side of the same file, in the same words. A model that lists a
+/// finding twice is not written twice.
+pub fn says_the_same(earlier: &Prepared, draft: &Prepared) -> bool {
+    earlier.place.path == draft.place.path
+        && earlier.place.side == draft.place.side
+        && earlier.place.start_line == draft.place.start_line
+        && earlier.place.line_count == draft.place.line_count
+        && earlier.body.as_str() == draft.body.as_str()
 }
 
 impl GitReviewService {

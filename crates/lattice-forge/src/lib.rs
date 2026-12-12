@@ -64,6 +64,7 @@ pub use client::Pacing;
 
 use cache::ContentCache;
 use client::{parse_api_base, ApiClient};
+use parking_lot::Mutex;
 use remotes::HostRule;
 
 /// What the content cache may hold on disk (design §11.4).
@@ -117,6 +118,9 @@ impl ForgeRegistry {
     /// A host whose addresses can't be used is left out and logged, so one
     /// bad row never takes the others down; [`ForgeHostConfig::validate`]
     /// says why when it is saved.
+    ///
+    /// A registry built again later should come from one
+    /// [`ForgeRegistryBuilder`] instead, which keeps what must outlive it.
     pub fn new(
         hosts: Vec<ForgeHostConfig>,
         tokens: Arc<dyn TokenSource>,
@@ -132,13 +136,92 @@ impl ForgeRegistry {
         cache_dir: PathBuf,
         pacing: Pacing,
     ) -> Self {
-        let cache = Arc::new(ContentCache::new(cache_dir, CACHE_LIMIT_BYTES));
+        ForgeRegistryBuilder::with_pacing(tokens, cache_dir, pacing).build(hosts)
+    }
+}
+
+/// What a host's client is made from: a client is kept for a host as long as
+/// none of these change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ClientSpec {
+    kind: ForgeKind,
+    api_base: String,
+    read_only: bool,
+}
+
+impl ClientSpec {
+    fn of(config: &ForgeHostConfig) -> Self {
+        Self {
+            kind: config.kind,
+            api_base: config.api_base.trim().to_owned(),
+            read_only: config.read_only,
+        }
+    }
+}
+
+/// Builds the registry again each time a host is saved or removed, keeping
+/// what has to outlive any one registry:
+///
+/// - the content cache, one for the directory: two caches over it would each
+///   count its bytes against the limit, and a new one's first use would sweep
+///   what the old one's writes were still putting there;
+/// - the client of every host that did not change, which holds the host's
+///   `Retry-After` backoff and the one-write-at-a-time gate: a host the person
+///   was told to wait for stays waited for when another host is added.
+pub struct ForgeRegistryBuilder {
+    tokens: Arc<dyn TokenSource>,
+    pacing: Pacing,
+    cache: Arc<ContentCache>,
+    clients: Mutex<HashMap<String, (ClientSpec, Arc<ApiClient>)>>,
+    pictures_here: bool,
+}
+
+impl ForgeRegistryBuilder {
+    /// A builder reading tokens from `tokens` and keeping the content cache
+    /// in `cache_dir`.
+    pub fn new(tokens: Arc<dyn TokenSource>, cache_dir: PathBuf) -> Self {
+        Self::with_pacing(tokens, cache_dir, Pacing::default())
+    }
+
+    /// [`Self::new`], pacing requests as `pacing` says.
+    pub fn with_pacing(tokens: Arc<dyn TokenSource>, cache_dir: PathBuf, pacing: Pacing) -> Self {
+        Self {
+            tokens,
+            pacing,
+            cache: Arc::new(ContentCache::new(cache_dir, CACHE_LIMIT_BYTES)),
+            clients: Mutex::new(HashMap::new()),
+            pictures_here: cfg!(test),
+        }
+    }
+
+    /// Lets a picture be served from this machine when a host's API is on it.
+    /// For tests, which serve pictures from a mock forge here; the app never
+    /// calls it, since a picture's address is a stranger's and must never reach
+    /// the person's own machine or network.
+    #[must_use]
+    pub fn serving_pictures_from_this_machine(mut self) -> Self {
+        self.pictures_here = true;
+        self
+    }
+
+    /// A registry over `hosts`, as [`ForgeRegistry::new`] makes one.
+    pub fn build(&self, hosts: Vec<ForgeHostConfig>) -> ForgeRegistry {
+        let mut kept = self.clients.lock();
+        let mut now: HashMap<String, (ClientSpec, Arc<ApiClient>)> = HashMap::new();
         let mut rules = Vec::new();
         let mut forges: HashMap<String, Arc<dyn ForgePort>> = HashMap::new();
         for config in hosts {
-            let built = build_forge(&config, &tokens, &cache, pacing);
-            match built {
-                Ok(forge) => {
+            let spec = ClientSpec::of(&config);
+            // Every config is checked, reused client or not: its website
+            // address may be what changed.
+            let client = config
+                .validate()
+                .and_then(|()| match kept.get(config.host.as_str()) {
+                    Some((was, client)) if *was == spec => Ok(Arc::clone(client)),
+                    _ => make_client(&config, &self.tokens, self.pacing, self.pictures_here),
+                });
+            match client {
+                Ok(client) => {
                     rules.push(HostRule {
                         host: config.host.clone(),
                         kind: config.kind,
@@ -149,41 +232,63 @@ impl ForgeRegistry {
                             .filter(|alias| !alias.is_empty())
                             .collect(),
                     });
-                    forges.insert(config.host.as_str().to_owned(), forge);
+                    forges.insert(
+                        config.host.as_str().to_owned(),
+                        build_forge(&config, Arc::clone(&client), &self.cache),
+                    );
+                    now.insert(config.host.as_str().to_owned(), (spec, client));
                 }
                 Err(error) => {
                     tracing::warn!(host = %config.host, %error, "a forge host was left out");
                 }
             }
         }
-        Self { rules, forges }
+        // A host that was removed, or can no longer be used, forgets its state.
+        *kept = now;
+        ForgeRegistry { rules, forges }
+    }
+
+    /// The client now kept for `host`.
+    #[cfg(test)]
+    fn client_of(&self, host: &str) -> Option<Arc<ApiClient>> {
+        self.clients
+            .lock()
+            .get(host)
+            .map(|(_, client)| Arc::clone(client))
     }
 }
 
-fn build_forge(
+fn make_client(
     config: &ForgeHostConfig,
     tokens: &Arc<dyn TokenSource>,
-    cache: &Arc<ContentCache>,
     pacing: Pacing,
-) -> Result<Arc<dyn ForgePort>> {
-    config.validate()?;
-    let client = Arc::new(ApiClient::new(
+    pictures_here: bool,
+) -> Result<Arc<ApiClient>> {
+    Ok(Arc::new(ApiClient::with_pictures_here(
         config.host.clone(),
         config.kind,
         &config.api_base,
         config.read_only,
         Arc::clone(tokens),
         pacing,
-    )?);
+        pictures_here,
+    )?))
+}
+
+fn build_forge(
+    config: &ForgeHostConfig,
+    client: Arc<ApiClient>,
+    cache: &Arc<ContentCache>,
+) -> Arc<dyn ForgePort> {
     let web_base = config.web_base.trim().trim_end_matches('/').to_owned();
-    Ok(match config.kind {
+    match config.kind {
         ForgeKind::GitHub => Arc::new(github::GithubForge::new(client, Arc::clone(cache))),
         ForgeKind::GitLab => Arc::new(gitlab::GitlabForge::new(
             client,
             Arc::clone(cache),
             web_base,
         )),
-    })
+    }
 }
 
 impl ForgeRegistryPort for ForgeRegistry {

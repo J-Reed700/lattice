@@ -10,7 +10,7 @@
 use super::errors::snapshot_not_found;
 use super::globs::GlobSet;
 use super::repository::{self, DiscussionCount, Preset, RepositorySettings, SnapshotListing};
-use super::service::{blocking, fresh_id, root_key, GitReviewService};
+use super::service::{blocking, folder_key, fresh_id, GitReviewService};
 use lattice_core::application::contracts::git_review::{
     FileChangeDto, FileChangeListDto, FilterDto, HiddenCountDto, PresetDto, RepositorySettingsDto,
 };
@@ -42,7 +42,8 @@ impl GitReviewService {
     /// The presets a repository's filter bar lists: its own and the shared
     /// ones. With no `root`, the shared ones alone.
     pub async fn presets(&self, root: Option<&str>) -> Result<Vec<PresetDto>> {
-        Ok(repository::list_presets(&self.database, root)
+        let root = self.optional_root_of(root).await;
+        Ok(repository::list_presets(&self.database, root.as_deref())
             .await?
             .iter()
             .map(preset_dto)
@@ -70,6 +71,7 @@ impl GitReviewService {
             None => fresh_id(PresetId::parse)?,
         };
         let root = root.filter(|root| !root.trim().is_empty());
+        let root = self.optional_root_of(root.as_deref()).await;
         let saved = repository::save_preset(
             &self.database,
             &id,
@@ -89,13 +91,14 @@ impl GitReviewService {
     /// Puts the repository's presets in `order`, which must name each of them
     /// once.
     pub async fn reorder_presets(&self, root: Option<&str>, order: &[PresetId]) -> Result<()> {
-        repository::reorder_presets(&self.database, root, order).await
+        let root = self.optional_root_of(root).await;
+        repository::reorder_presets(&self.database, root.as_deref(), order).await
     }
 
     /// What Review keeps for the repository at `root`.
     pub async fn repository_settings(&self, root: &str) -> Result<RepositorySettingsDto> {
         let session = self.session(root).await?;
-        let settings = self.settings(&root_key(session.root())).await?;
+        let settings = self.settings(&folder_key(&session)?).await?;
         Ok(settings_dto(&settings))
     }
 
@@ -108,7 +111,7 @@ impl GitReviewService {
     ) -> Result<RepositorySettingsDto> {
         let session = self.session(&dto.root).await?;
         let settings = RepositorySettings {
-            root: root_key(session.root()),
+            root: folder_key(&session)?,
             default_base: dto
                 .default_base
                 .filter(|base| !base.trim().is_empty())
@@ -128,15 +131,11 @@ impl GitReviewService {
         if let Some(base) = settings.default_base.clone() {
             let session = std::sync::Arc::clone(&session);
             blocking(move || {
-                session
-                    .repository()
-                    .resolve(&base)
-                    .map(|_| ())
-                    .map_err(|_| {
-                        AppError::InvalidInput(format!(
-                            "\"{base}\" isn't a branch or revision in this repository."
-                        ))
-                    })
+                session.git()?.resolve(&base).map(|_| ()).map_err(|_| {
+                    AppError::InvalidInput(format!(
+                        "\"{base}\" isn't a branch or revision in this repository."
+                    ))
+                })
             })
             .await?;
         }
@@ -190,14 +189,11 @@ fn list_files(listing: &SnapshotListing, filter: &Filter) -> Result<FileChangeLi
 }
 
 /// The discussions in a file: those anchored to its path, and, for a renamed
-/// or copied file, to the path it had.
+/// file, to the path it had. A copy's source is a file of its own, which keeps
+/// its discussions.
 fn discussions_in(counts: &HashMap<String, DiscussionCount>, file: &FileChange) -> DiscussionCount {
     let own = counts.get(file.path.as_str()).copied().unwrap_or_default();
-    match file
-        .old_path
-        .as_ref()
-        .and_then(|old| counts.get(old.as_str()))
-    {
+    match file.renamed_from().and_then(|old| counts.get(old.as_str())) {
         Some(old) => DiscussionCount {
             total: own.total.saturating_add(old.total),
             open: own.open.saturating_add(old.open),

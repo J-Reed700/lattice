@@ -342,18 +342,25 @@ impl Comment {
         self.status == CommentStatus::Draft
     }
 
-    /// Whether the comment holds together: a draft is not published, a
-    /// comment from the code host is published, and the error is there
-    /// exactly when publishing failed.
+    /// Whether the comment holds together: only the assistant writes drafts,
+    /// a draft is not published, a comment from the code host is published
+    /// and has the host's id for it, and the error is there exactly when
+    /// publishing failed.
     pub fn validate(&self) -> DomainResult<()> {
         let refuse = |reason: &str| Err(GitReviewError::Refused(reason.to_owned()));
         if self.is_draft() && self.publish != PublishState::Local {
             return refuse("A draft can't be published until it is accepted.");
         }
+        if self.is_draft() && self.author == Author::User {
+            return refuse("Only the assistant's comments are drafts.");
+        }
         if self.author == Author::Forge
             && (self.status != CommentStatus::Posted || self.publish != PublishState::Published)
         {
             return refuse("A comment from the code host is on the code host already.");
+        }
+        if self.author == Author::Forge && self.forge_comment_id.is_none() {
+            return refuse("A comment from the code host has the host's id for it.");
         }
         if (self.publish == PublishState::Failed) != self.publish_error.is_some() {
             return refuse("A comment has a publishing error exactly when publishing failed.");

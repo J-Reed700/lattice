@@ -16,7 +16,7 @@ import { StatusBadge } from './StatusBadge';
 import { useInterdiff } from '../api/discussions';
 import { useFileDiff } from '../api/queries';
 import { useColumnDiscussions } from '../hooks/useColumnDiscussions';
-import { clampWidth, WIDTH_STEP_PX } from '../model/columns';
+import { clampWidth, isComparing, WIDTH_STEP_PX } from '../model/columns';
 import { statusLabel } from '../model/filter';
 import { lineStats, plural } from '../model/format';
 import { MAX_COLUMN_PX, MIN_COLUMN_PX, type DiffMode, type LineSelection } from '../stores/reviewViewStore';
@@ -257,12 +257,14 @@ export function FileColumn({
   diffRef,
 }: FileColumnProps) {
   const navigate = useNavigate();
-  // "Load anyway" reads past the usual limit, once; "Show whole file" opens the folded runs.
-  const [choices, setChoices] = useState(remembered ?? NO_CHOICES);
+  // "Load anyway" reads past the usual limit, once; "Show whole file" opens the folded runs. They are about
+  // one round's text: a column that outlives a refresh starts the new round with what the strip kept for it.
+  const [held, setHeld] = useState({ snapshotId, choices: remembered ?? NO_CHOICES });
+  const choices = held.snapshotId === snapshotId ? held.choices : (remembered ?? NO_CHOICES);
   const { extended, wholeFile, since } = choices;
   const choose = (choice: Partial<ColumnChoices>) => {
     const next = { ...choices, ...choice };
-    setChoices(next);
+    setHeld({ snapshotId, choices: next });
     onChoices?.(next);
   };
   const drag = useRef<{ x: number; width: number; moved: boolean } | null>(null);
@@ -276,7 +278,7 @@ export function FileColumn({
   });
   // The rounds before the latest, which this file can be compared with (design §12.2).
   const earlierRounds = Array.from({ length: Math.max(0, (latestRound ?? 1) - 1) }, (_unused, index) => index + 1);
-  const comparing = since !== null && since >= 1 && since < (latestRound ?? 1);
+  const comparing = isComparing(since, latestRound);
   const interdiff = useInterdiff({
     reviewId,
     path: file.path,
@@ -290,6 +292,7 @@ export function FileColumn({
   const view = comparing ? interdiff : query;
   const column = useColumnDiscussions({
     path: file.path,
+    oldPath: file.oldPath,
     reviewId,
     snapshotId,
     discussions,
@@ -303,7 +306,16 @@ export function FileColumn({
 
   if (collapsed) {
     return (
-      <div role="group" aria-label={label} className="review-column review-column--collapsed" style={{ width }} onPointerDownCapture={onFocus}>
+      <div
+        role="group"
+        aria-label={label}
+        data-path={file.path}
+        data-focused={focused || undefined}
+        className="review-column review-column--collapsed"
+        style={{ width }}
+        onPointerDownCapture={onFocus}
+        onFocusCapture={onFocus}
+      >
         <button
           type="button"
           className="review-column__tab"

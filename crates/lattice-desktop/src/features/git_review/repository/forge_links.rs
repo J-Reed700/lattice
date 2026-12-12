@@ -229,6 +229,11 @@ pub async fn touch_synced(db: &Database, review: &ReviewId, at: i64) -> Result<(
 
 /// Gives a review that was made without a folder the folder of a clone, once
 /// there is one. A review that has a folder keeps it.
+///
+/// The chats bound to the review were made without a folder too, and the
+/// folder's tools and code tangents follow a chat's own folder, so they get
+/// it in the same unit of work: a chat the person already pointed at a folder
+/// keeps that one.
 pub async fn attach_root(db: &Database, review: &ReviewId, root: &str, now: i64) -> Result<bool> {
     let mut tx = db.begin_write().await.map_err(save_error)?;
     let result = sqlx::query(
@@ -241,8 +246,20 @@ pub async fn attach_root(db: &Database, review: &ReviewId, root: &str, now: i64)
     .execute(&mut *tx)
     .await
     .map_err(save_error)?;
+    let attached = result.rows_affected() > 0;
+    if attached {
+        sqlx::query(
+            "UPDATE conversations SET explorer_root = ?
+             WHERE review_id = ? AND explorer_root IS NULL",
+        )
+        .bind(root)
+        .bind(review.as_str())
+        .execute(&mut *tx)
+        .await
+        .map_err(save_error)?;
+    }
     tx.commit().await.map_err(save_error)?;
-    Ok(result.rows_affected() > 0)
+    Ok(attached)
 }
 
 async fn exists_in(tx: &mut WriteTx, cr: &ChangeRequestRef) -> Result<bool> {

@@ -1,15 +1,13 @@
-import { useMemo } from 'react';
-
 import { ExternalLink } from 'lucide-react';
 
 import type * as Wire from '@/lib/bindings';
 
 import { ForgeAvatar } from './ForgeAvatar';
 import { useLinkedReview } from './ForgeReviewContext';
+import { HostLink } from './HostLink';
 import { authorLabel } from '../../model/discussions';
 import { displayName } from '../../model/forge';
 import { forgeLabels } from '../../model/forgeLabels';
-import { prepareMarkdown } from '../../model/forgeMarkdown';
 import { whenAgo } from '../../model/format';
 import { CommentBody } from '../CommentBody';
 
@@ -24,8 +22,6 @@ export function ForgeComment({ comment }: { comment: Wire.CommentDto }) {
   const words = linked?.labels ?? forgeLabels(null);
   const webUrl = linked?.changeRequest?.webUrl ?? null;
   const { forgeAuthor: author } = comment;
-  // Forge text is untrusted: its pictures become links, and its links are checked.
-  const body = useMemo(() => prepareMarkdown(comment.body, webUrl, 'links').text, [comment.body, webUrl]);
   return (
     <div data-comment={comment.id} className="flex flex-col gap-1">
       <p className="flex min-w-0 items-center gap-1.5 text-xs text-text-secondary">
@@ -36,19 +32,15 @@ export function ForgeComment({ comment }: { comment: Wire.CommentDto }) {
           {whenAgo(comment.createdAt)}
           {comment.editedAt !== null && ' · edited'}
         </span>
-        {comment.forgeUrl && (
-          <a
-            href={comment.forgeUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-sm text-text-secondary underline-offset-4 hover:text-text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            on {words.host}
-            <ExternalLink aria-hidden="true" className="h-3 w-3" />
-          </a>
-        )}
+        <HostLink
+          href={comment.forgeUrl}
+          className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-sm text-text-secondary underline-offset-4 hover:text-text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          on {words.host}
+          <ExternalLink aria-hidden="true" className="h-3 w-3" />
+        </HostLink>
       </p>
-      <CommentBody body={body} suggestion={comment.suggestion} />
+      <CommentBody body={comment.body} suggestion={comment.suggestion} webUrl={webUrl} />
     </div>
   );
 }

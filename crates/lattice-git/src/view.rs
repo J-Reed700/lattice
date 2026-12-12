@@ -145,7 +145,7 @@ pub(crate) fn worktree_entries(
             continue;
         };
         let staged = entries.get(&path).map(|entry| (entry.mode, entry.id));
-        match files.probe(name, staged.map(|(mode, _)| mode)) {
+        match files.probe(&path, staged.map(|(mode, _)| mode)) {
             Probe::Absent => {
                 entries.remove(&path);
             }
@@ -182,7 +182,7 @@ pub(crate) fn worktree_entries(
         if entries.contains_key(&path) {
             continue;
         }
-        if let Probe::Present(present) = files.probe(name, None) {
+        if let Probe::Present(present) = files.probe(&path, None) {
             let id = files.id_of(handle, &present)?;
             entries.insert(
                 path.clone(),

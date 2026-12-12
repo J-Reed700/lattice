@@ -83,11 +83,11 @@ vi.mock('../ColumnStrip', async () => {
 vi.mock('../ReviewToolbar', async () => {
   const { ReviewMenu } = await vi.importActual<typeof import('../ReviewMenu')>('../ReviewMenu');
   return {
-    ReviewToolbar: ({ review, chatOpen, onToggleChat, onReviewWithAi, onDeleted }: ReviewToolbarProps) => (
+    ReviewToolbar: ({ review, chatOpen, onToggleChat, onReviewWithAi }: ReviewToolbarProps) => (
       <header role="banner" aria-label="Review toolbar">
         <button type="button" aria-pressed={chatOpen} onClick={onToggleChat}>Chat</button>
         <button type="button" onClick={onReviewWithAi}>Review with AI</button>
-        <ReviewMenu review={review} onDeleted={onDeleted} />
+        <ReviewMenu review={review} onOpen={() => {}} />
       </header>
     ),
   };

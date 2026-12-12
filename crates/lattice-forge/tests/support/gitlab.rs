@@ -336,7 +336,12 @@ pub async fn publishing_with(server: &MockServer, flaky: Flaky, quirk: Quirk) {
             let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
             let note = body["note"].as_str().unwrap_or_default().to_owned();
             let mut drafts = creating.lock().unwrap();
-            if flaky == Flaky::ReplyOnce && !drafts.refused && note.contains("Reply one") {
+            let refused_once = match flaky {
+                Flaky::ReplyOnce => note.contains("Reply one"),
+                Flaky::SummaryOnce => note.contains("Overall: good."),
+                Flaky::Never => false,
+            };
+            if refused_once && !drafts.refused {
                 drafts.refused = true;
                 return ResponseTemplate::new(500)
                     .set_body_json(json!({ "message": "500 Internal Server Error" }));

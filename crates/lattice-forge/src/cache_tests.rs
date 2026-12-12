@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use lattice_core::domain::git_review::{BlobId, CommitId, ObjectFormat};
 
@@ -184,4 +185,25 @@ async fn the_async_calls_read_and_write_through_the_blocking_ones() {
     assert_eq!(cache.get(key("a")).await, None);
     cache.put(key("a"), blob(&bytes), bytes.clone()).await;
     assert_eq!(cache.get(key("a")).await, Some(bytes));
+}
+
+#[test]
+fn a_temporary_file_is_swept_only_when_it_is_too_old_to_be_a_write_in_flight() {
+    let dir = tempfile::tempdir().unwrap();
+    let temp = dir.path().join("tmp");
+    fs::create_dir_all(&temp).unwrap();
+    let (old, fresh) = (temp.join("old"), temp.join("fresh"));
+    fs::write(&old, b"x").unwrap();
+    fs::write(&fresh, b"x").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(2 * 60 * 60))
+        .unwrap();
+
+    ContentCache::new(dir.path().to_path_buf(), 1 << 20).load();
+
+    assert!(!old.exists(), "left by a write that never finished");
+    assert!(fresh.exists(), "may be another handle's write in flight");
 }

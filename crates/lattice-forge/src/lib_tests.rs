@@ -233,3 +233,65 @@ fn the_registry_is_a_port_and_prints_only_its_hosts() {
     let port: Arc<dyn ForgeRegistryPort> = Arc::new(registry);
     assert!(port.forge("github.com").is_some());
 }
+
+#[test]
+fn a_registry_built_again_keeps_the_client_of_a_host_that_did_not_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let builder = ForgeRegistryBuilder::new(Arc::new(NoTokens), dir.path().join("forge-cache"));
+    let github = config(
+        "github.com",
+        ForgeKind::GitHub,
+        "https://api.github.com",
+        &[],
+        false,
+    );
+    let gitlab = config(
+        "gitlab.example.com",
+        ForgeKind::GitLab,
+        "https://gitlab.example.com/api/v4",
+        &[],
+        false,
+    );
+    builder.build(vec![github.clone()]);
+    let first = builder.client_of("github.com").unwrap();
+
+    // Another host is added: GitHub's client, which holds the wait GitHub
+    // asked for, carries over.
+    let registry = builder.build(vec![github.clone(), gitlab]);
+    assert!(Arc::ptr_eq(
+        &first,
+        &builder.client_of("github.com").unwrap()
+    ));
+    assert!(registry.forge("gitlab.example.com").is_some());
+
+    // The same host at another address is another client; a host that was
+    // removed is forgotten.
+    let mut moved = github;
+    moved.api_base = "https://ghe.example.com/api/v3".to_owned();
+    builder.build(vec![moved]);
+    assert!(!Arc::ptr_eq(
+        &first,
+        &builder.client_of("github.com").unwrap()
+    ));
+    assert!(builder.client_of("gitlab.example.com").is_none());
+}
+
+#[test]
+fn a_host_whose_address_cannot_be_used_is_left_out_whether_or_not_its_client_was_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let builder = ForgeRegistryBuilder::new(Arc::new(NoTokens), dir.path().join("forge-cache"));
+    let mut github = config(
+        "github.com",
+        ForgeKind::GitHub,
+        "https://api.github.com",
+        &[],
+        false,
+    );
+    assert!(builder
+        .build(vec![github.clone()])
+        .forge("github.com")
+        .is_some());
+    // Only its website address changed, and it is not one.
+    github.web_base = "not an address".to_owned();
+    assert!(builder.build(vec![github]).forge("github.com").is_none());
+}

@@ -115,3 +115,27 @@ fn the_base_side_is_checked_against_the_base_text() {
 
     assert_eq!(draft.place.side, SideDto::Base);
 }
+
+#[test]
+fn a_finding_listed_twice_is_one_comment_but_other_words_or_lines_are_another() {
+    let draft = |first: u32, body: &str| {
+        prepare(&snapshot(), &path(), &finding(first, first, body), FILE).unwrap()
+    };
+
+    assert!(says_the_same(&draft(3, "Why?"), &draft(3, "Why?")));
+    assert!(!says_the_same(&draft(3, "Why?"), &draft(3, "How?")));
+    assert!(!says_the_same(&draft(3, "Why?"), &draft(2, "Why?")));
+}
+
+#[test]
+fn a_draft_weighs_its_lines_its_words_and_its_replacement() {
+    let mut with = finding(3, 3, "Why?");
+    with.suggestion = Some("let b = 1;".to_owned());
+
+    let plain = prepare(&snapshot(), &path(), &finding(3, 3, "Why?"), FILE).unwrap();
+    let replaced = prepare(&snapshot(), &path(), &with, FILE).unwrap();
+
+    let lines: usize = FILE.lines().map(str::len).sum();
+    assert_eq!(plain.size(), lines + "Why?".len());
+    assert_eq!(replaced.size(), plain.size() + "let b = 1;".len());
+}

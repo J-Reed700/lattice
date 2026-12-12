@@ -26,7 +26,7 @@ use sqlx::SqlitePool;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -61,9 +61,16 @@ struct State {
 #[derive(Debug)]
 pub struct FakeRepo {
     root: PathBuf,
+    /// Where a real repository's git directory would be; nothing is there
+    /// until a test makes it.
+    git_dir: PathBuf,
     state: Mutex<State>,
     reads: AtomicUsize,
+    attribute_batches: AtomicUsize,
     ignore_checks: AtomicUsize,
+    /// Fingerprints wait while this is set, as a slow walk of a big
+    /// repository would.
+    stalled: AtomicBool,
 }
 
 fn digest(value: &impl Hash) -> String {
@@ -83,6 +90,7 @@ fn refuse(message: &str) -> AppError {
 impl FakeRepo {
     pub fn new(root: PathBuf) -> Arc<Self> {
         Arc::new(Self {
+            git_dir: root.join(".git"),
             root,
             state: Mutex::new(State {
                 checked_out: Some("main".to_owned()),
@@ -90,7 +98,9 @@ impl FakeRepo {
                 ..State::default()
             }),
             reads: AtomicUsize::new(0),
+            attribute_batches: AtomicUsize::new(0),
             ignore_checks: AtomicUsize::new(0),
+            stalled: AtomicBool::new(false),
         })
     }
 
@@ -172,6 +182,11 @@ impl FakeRepo {
         self.state.lock().ignore_fails = fails;
     }
 
+    /// Makes every fingerprint wait until this is called with `false`.
+    pub fn stall_fingerprints(&self, stalled: bool) {
+        self.stalled.store(stalled, Ordering::SeqCst);
+    }
+
     /// How many times the ignore rules have been asked about paths.
     pub fn ignore_checks(&self) -> usize {
         self.ignore_checks.load(Ordering::SeqCst)
@@ -180,6 +195,11 @@ impl FakeRepo {
     /// How many versions of files have been read.
     pub fn reads(&self) -> usize {
         self.reads.load(Ordering::SeqCst)
+    }
+
+    /// How many times several paths' attributes have been asked for at once.
+    pub fn attribute_batches(&self) -> usize {
+        self.attribute_batches.load(Ordering::SeqCst)
     }
 
     fn files_of(state: &State, source: &TreeSource) -> Result<Files> {
@@ -247,6 +267,14 @@ fn blob_ref(text: &str) -> BlobRef {
 impl GitRepositoryPort for FakeRepo {
     fn root(&self) -> &Path {
         &self.root
+    }
+
+    fn git_dir(&self) -> &Path {
+        &self.git_dir
+    }
+
+    fn common_dir(&self) -> &Path {
+        &self.git_dir
     }
 
     fn object_format(&self) -> ObjectFormat {
@@ -512,6 +540,11 @@ impl GitRepositoryPort for FakeRepo {
             }))
     }
 
+    fn attributes_for(&self, paths: &[RepoPath]) -> Vec<Result<PathAttributes>> {
+        self.attribute_batches.fetch_add(1, Ordering::SeqCst);
+        paths.iter().map(|path| self.attributes(path)).collect()
+    }
+
     fn ignored(&self, paths: &[RepoPath]) -> Result<Vec<bool>> {
         self.ignore_checks.fetch_add(1, Ordering::SeqCst);
         let state = self.state.lock();
@@ -539,6 +572,9 @@ impl GitRepositoryPort for FakeRepo {
     }
 
     fn fingerprint(&self, options: &FingerprintOptions) -> Result<RepoFingerprint> {
+        while self.stalled.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let state = self.state.lock();
         Ok(RepoFingerprint {
             head: state

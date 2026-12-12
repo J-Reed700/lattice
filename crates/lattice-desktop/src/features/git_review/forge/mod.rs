@@ -44,7 +44,7 @@ mod sync;
 
 pub(super) use hub::ForgeHub;
 pub(super) use open::OpenTarget;
-pub(super) use sources::{NoRepository, RemoteVersions};
+pub(super) use sources::RemoteVersions;
 
 use super::service::GitReviewService;
 use lattice_core::application::ports::forge::ForgePort;

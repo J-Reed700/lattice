@@ -33,19 +33,7 @@ impl GitReviewService {
     pub async fn change_request(&self, id: &ReviewId) -> Result<ChangeRequestDto> {
         let linked = self.linked_review(id).await?;
         let host = repository::find_host(&self.database, &linked.cr.host).await?;
-        // A host without a token is not reached, not even for a picture, and
-        // nothing can be published to it.
-        let has_token = self
-            .forge_hub()?
-            .credentials()
-            .has_api_key(&token_service(&linked.cr.host))
-            .await
-            .unwrap_or(false);
-        let forge = if has_token {
-            self.forge_for(&linked.cr.host).await.ok()
-        } else {
-            None
-        };
+        let forge = self.reachable_forge(&linked.cr.host).await?;
         let kind = host
             .map(|host| host.kind)
             .or_else(|| forge.as_ref().map(|forge| forge.kind()))
@@ -172,11 +160,29 @@ impl GitReviewService {
     }
 
     /// The host and forge of a review of a change request, when both are
-    /// there.
+    /// there and the host's token is.
     async fn forge_of_review(&self, review: &ReviewId) -> Option<(ForgeHost, Arc<dyn ForgePort>)> {
         let linked = self.linked_review(review).await.ok()?;
-        let forge = self.forge_for(&linked.cr.host).await.ok()?;
+        let forge = self.reachable_forge(&linked.cr.host).await.ok()??;
         Some((linked.cr.host, forge))
+    }
+
+    /// The forge of `host`, unless it has no token. A host without one is not
+    /// reached, not even for a picture (a host that was removed keeps its row
+    /// for the reviews linked through it, and loses its token), and nothing
+    /// can be published to it.
+    async fn reachable_forge(&self, host: &ForgeHost) -> Result<Option<Arc<dyn ForgePort>>> {
+        let has_token = self
+            .forge_hub()?
+            .credentials()
+            .has_api_key(&token_service(host))
+            .await
+            .unwrap_or(false);
+        Ok(if has_token {
+            self.forge_for(host).await.ok()
+        } else {
+            None
+        })
     }
 
     /// The pictures of `people` by the address each is served from, as data

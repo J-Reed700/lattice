@@ -48,6 +48,19 @@ describe('the tab that opens a change request from its host', () => {
     expect(await screen.findByRole('tab', { name: 'Change request' })).toBeInTheDocument();
   });
 
+  it('is there for the hosts the backend always lists when none has a token, which is how a new person sees them', async () => {
+    picker({
+      gitReviewForgeProjects: vi.fn().mockResolvedValue(ok([])),
+      gitReviewForgeHosts: vi.fn().mockResolvedValue(
+        ok([
+          hostFixture({ host: 'github.com', kind: 'github', hasToken: false, username: null, verifiedAt: null }),
+          hostFixture({ host: 'gitlab.com', hasToken: false, username: null, verifiedAt: null }),
+        ]),
+      ),
+    });
+    expect(await screen.findByRole('tab', { name: 'Change request' })).toBeInTheDocument();
+  });
+
   it('is not there for a repository none of whose remotes is on a connected host', async () => {
     const gitReviewForgeHosts = vi.fn().mockResolvedValue(ok([hostFixture()]));
     picker({ gitReviewForgeProjects: vi.fn().mockResolvedValue(ok([])), gitReviewForgeHosts });

@@ -15,14 +15,12 @@
 //! across it.
 
 use super::diff_cache::DiffCache;
-use super::errors::review_not_found;
+use super::errors::{no_folder, review_not_found};
 use super::events::{NoEvents, ReviewEvents};
 use super::forge::{ForgeHub, RemoteVersions};
 use super::kept::KeptLimits;
 use super::pass::PassSlot;
-use super::repository::{
-    self, RepositorySettings, ReviewRecord, ReviewState, ReviewSummary, SnapshotRecord,
-};
+use super::repository::{self, RepositorySettings, ReviewRecord, ReviewSummary, SnapshotRecord};
 use super::session::ReviewSession;
 use super::watcher::Watches;
 use lattice_core::application::contracts::git_review::{
@@ -36,7 +34,7 @@ use lattice_core::application::ports::git_repository::{
 };
 use lattice_core::application::ports::text_diff::TextDiffPort;
 use lattice_core::domain::git_review::{
-    CommitId, ComparisonSpec, DomainResult, RepoPath, RevSpec, ReviewId,
+    CommitId, ComparisonSpec, DomainResult, RepoPath, RevSpec, ReviewId, ReviewState,
 };
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::{AppError, Result};
@@ -192,7 +190,7 @@ impl GitReviewService {
             .map(Arc::new)?;
         self.sessions
             .lock()
-            .put(root_key(session.root()), Arc::clone(&session));
+            .put(folder_key(&session)?, Arc::clone(&session));
         Ok(session)
     }
 
@@ -211,11 +209,37 @@ impl GitReviewService {
             return self.change_request_session(review, request).await;
         }
         let Some(root) = review.root.as_deref() else {
-            return Err(AppError::InvalidState(
-                "This review has no folder on disk to read.".to_owned(),
-            ));
+            return Err(no_folder());
         };
         self.session(root).await
+    }
+
+    /// The root a repository's reviews and presets are kept under: that of the
+    /// repository containing `path`, as the opener names it. A folder inside
+    /// the repository, or one reached by another spelling of the same place
+    /// (`/tmp` for `/private/tmp`), then finds what was saved under the root.
+    /// A folder that can't be opened (gone, or no longer a repository) stays as
+    /// given, so what was saved under it can still be listed.
+    pub(super) async fn root_of(&self, path: &str) -> String {
+        match self
+            .session(path)
+            .await
+            .and_then(|session| folder_key(&session))
+        {
+            Ok(root) => root,
+            Err(error) => {
+                tracing::debug!(%error, "A folder can't be opened, so it is used as it was given");
+                path.trim().to_owned()
+            }
+        }
+    }
+
+    /// [`Self::root_of`] for a root that may be left out.
+    pub(super) async fn optional_root_of(&self, path: Option<&str>) -> Option<String> {
+        match path {
+            Some(path) => Some(self.root_of(path).await),
+            None => None,
+        }
     }
 
     /// What the repository's settings say, or nothing set.
@@ -227,7 +251,7 @@ impl GitReviewService {
 
     pub async fn open_repository(&self, path: &str) -> Result<GitRepositoryDto> {
         let session = self.open_session(path).await?;
-        let root = root_key(session.root());
+        let root = folder_key(&session)?;
         let settings = self.settings(&root).await?;
         let described = {
             let session = Arc::clone(&session);
@@ -238,8 +262,7 @@ impl GitReviewService {
             .as_ref()
             .map(|name| name.short().to_owned());
         Ok(GitRepositoryDto {
-            name: session
-                .root()
+            name: Path::new(&root)
                 .file_name()
                 .map_or_else(|| root.clone(), |name| name.to_string_lossy().into_owned()),
             root,
@@ -263,7 +286,7 @@ impl GitReviewService {
         limit: Option<u32>,
     ) -> Result<Vec<RefSummaryDto>> {
         let session = self.session(root).await?;
-        let settings = self.settings(&root_key(session.root())).await?;
+        let settings = self.settings(&folder_key(&session)?).await?;
         let limit = limit.unwrap_or(DEFAULT_REF_LIMIT).clamp(1, MAX_REF_LIMIT);
         blocking(move || {
             let filter = RefFilter {
@@ -273,7 +296,7 @@ impl GitReviewService {
                     .filter(|query| !query.is_empty()),
                 compare_with: session.default_commit(settings.default_base.as_ref()),
             };
-            let refs = session.repository().refs(&filter, limit as usize)?;
+            let refs = session.git()?.refs(&filter, limit as usize)?;
             Ok(refs.iter().map(RefSummaryDto::from).collect())
         })
         .await
@@ -294,7 +317,7 @@ impl GitReviewService {
             .unwrap_or(DEFAULT_COMMIT_LIMIT)
             .clamp(1, MAX_COMMIT_LIMIT);
         blocking(move || {
-            let repository = session.repository();
+            let repository = session.git()?;
             let range = CommitRange {
                 head: repository.resolve(&head)?,
                 exclude: exclude
@@ -312,7 +335,8 @@ impl GitReviewService {
     /// Reviews, most recently touched first; those of one repository when
     /// `root` is given.
     pub async fn list(&self, root: Option<&str>) -> Result<Vec<GitReviewSummaryDto>> {
-        Ok(repository::list_reviews(&self.database, root)
+        let root = self.optional_root_of(root).await;
+        Ok(repository::list_reviews(&self.database, root.as_deref())
             .await?
             .iter()
             .map(summary_dto)
@@ -357,6 +381,13 @@ impl GitReviewService {
     /// Deletes a review with its rounds, discussions and marks. Its
     /// conversations are deleted too when asked; otherwise they stay as
     /// ordinary threads of the folder.
+    ///
+    /// Not one unit of work, and it can't be: deleting a conversation cancels
+    /// its turn, deletes its attachments and releases its pictures' files, and
+    /// opens write units of its own, which the review's would block. So the
+    /// conversations go first, one by one, and the review last: a failure
+    /// partway leaves the review with the conversations that remain, and
+    /// deleting again finishes the job.
     pub async fn delete(
         &self,
         threads: &dyn ReviewThreads,
@@ -368,13 +399,23 @@ impl GitReviewService {
                 threads.delete_thread(&conversation).await?;
             }
         }
-        repository::delete_review(&self.database, id).await
+        repository::delete_review(&self.database, id).await?;
+        self.cancel_passes_of(id).await;
+        // Nothing is left to watch, whichever windows still have it open.
+        self.end_watch(id);
+        Ok(())
     }
 }
 
 /// The key a repository's session is kept under: its canonical root.
 pub(super) fn root_key(root: &Path) -> String {
     root.to_string_lossy().into_owned()
+}
+
+/// The key of the repository `session` opened. A session made from a folder
+/// always has one; a change request read without a clone has none.
+pub(super) fn folder_key(session: &ReviewSession) -> Result<String> {
+    Ok(root_key(session.git()?.root()))
 }
 
 /// Runs git work on the blocking pool.

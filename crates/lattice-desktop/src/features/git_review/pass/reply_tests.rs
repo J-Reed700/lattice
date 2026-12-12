@@ -47,6 +47,24 @@ fn an_object_that_holds_the_list_or_is_one_comment_is_read() {
 }
 
 #[test]
+fn brackets_in_the_prose_around_the_list_do_not_hide_it() {
+    let two = r#"[{"start_line": 1, "comment": "a"}, {"start_line": 2, "comment": "b"}]"#;
+    let named =
+        format!("I read [src/a.rs] and [2] things stand out:\n```json\n{two}\n```\nThat is all.");
+
+    let found = findings(&named).unwrap();
+
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[1].clone().unwrap().first, 2);
+    let verdicts = verdicts(
+        r#"Comment [1] is real, [2] is not: [{"n": 1, "keep": true}, {"n": 2, "keep": false}]"#,
+        2,
+    )
+    .unwrap();
+    assert_eq!(verdicts.len(), 2);
+}
+
+#[test]
 fn an_empty_list_says_there_is_nothing_to_comment_on() {
     assert!(findings("[]").unwrap().is_empty());
     assert!(findings("```json\n[]\n```").unwrap().is_empty());
@@ -147,6 +165,21 @@ fn verdicts_name_the_comment_they_are_about() {
             Verdict { n: 3, keep: true },
         ],
         "a verdict about a comment that was not asked about is dropped"
+    );
+}
+
+#[test]
+fn a_word_that_is_neither_yes_nor_no_decides_nothing() {
+    let found = verdicts(
+        r#"[{"n": 1, "keep": "no"}, {"n": 2, "keep": "maybe"}, {"n": 3, "keep": "Drop"}]"#,
+        3,
+    )
+    .unwrap();
+
+    assert_eq!(
+        found,
+        [Verdict { n: 1, keep: false }, Verdict { n: 3, keep: false }],
+        "`maybe` is a draft nobody decided, which the pass counts as unchecked"
     );
 }
 

@@ -99,9 +99,13 @@ pub(crate) async fn read_text(
         )));
     }
     let format = key.commit.format();
+    let limits = *limits;
     if let Some(bytes) = cache.get(key.clone()).await {
-        let id = git_blob_id(&bytes, format)?;
-        return Ok(decode(&bytes, None, limits, id));
+        return decoded(move || {
+            let id = git_blob_id(&bytes, format)?;
+            Ok(decode(&bytes, None, &limits, id))
+        })
+        .await;
     }
     let read = client
         .get_capped(url, accept, limits.max_bytes.saturating_add(1))
@@ -109,14 +113,29 @@ pub(crate) async fn read_text(
     if !read.complete {
         let size = read.declared.unwrap_or(0);
         let id = unread_id(&key, size)?;
-        return Ok(decode(&read.bytes, read.declared, limits, id));
+        return Ok(decode(&read.bytes, read.declared, &limits, id));
     }
-    let id = git_blob_id(&read.bytes, format)?;
-    let text = decode(&read.bytes, read.declared, limits, id.clone());
+    let (text, id, bytes) = decoded(move || {
+        let id = git_blob_id(&read.bytes, format)?;
+        let text = decode(&read.bytes, read.declared, &limits, id.clone());
+        Ok((text, id, read.bytes))
+    })
+    .await?;
     if !text.too_large {
-        cache.put(key, id, read.bytes).await;
+        cache.put(key, id, bytes).await;
     }
     Ok(text)
+}
+
+/// Runs `work`, which hashes and decodes a file of up to megabytes, on the
+/// blocking pool: it is no work for an async worker, which a slow read would
+/// hold up for every other request.
+async fn decoded<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| AppError::InternalError(format!("Reading a file stopped: {error}")))?
 }
 
 /// Which line ending a text uses: `\n` (or no line break at all), `\r\n` for

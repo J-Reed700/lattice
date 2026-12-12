@@ -4,6 +4,7 @@ import type * as Wire from '@/lib/bindings';
 import { cn } from '@/lib/utils';
 
 import { ForgeAvatar } from './ForgeAvatar';
+import { HostLink } from './HostLink';
 import {
   describeChecks,
   describeState,
@@ -50,18 +51,14 @@ function ChecksRow({ checks, labels }: { checks: NonNullable<Wire.ChangeRequestD
       <span className="text-text-secondary">
         {labels.checks}: <span className={TONE_TEXT[tone]}>{text}</span>
       </span>
-      {checks.webUrl && (
-        <a
-          href={checks.webUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={cn(LINK, 'text-text-muted')}
-          aria-label={`Open ${labels.checks.toLowerCase()} on ${labels.host}`}
-        >
-          Open
-          <ExternalLink aria-hidden="true" className="h-3 w-3" />
-        </a>
-      )}
+      <HostLink
+        href={checks.webUrl}
+        className={cn(LINK, 'text-text-muted')}
+        aria-label={`Open ${labels.checks.toLowerCase()} on ${labels.host}`}
+      >
+        Open
+        <ExternalLink aria-hidden="true" className="h-3 w-3" />
+      </HostLink>
     </p>
   );
 }
@@ -103,10 +100,10 @@ export function ChangeRequestHeader({ changeRequest, labels, totals }: ChangeReq
           {state.label}
         </span>
         <span className="flex-1" />
-        <a href={changeRequest.webUrl} target="_blank" rel="noopener noreferrer" className={cn(LINK, 'text-text-secondary')}>
+        <HostLink href={changeRequest.webUrl} className={cn(LINK, 'text-text-secondary')}>
           Open on {labels.host}
           <ExternalLink aria-hidden="true" className="h-3 w-3" />
-        </a>
+        </HostLink>
       </p>
       <h2 className="text-[15px] font-semibold leading-snug tracking-[-0.01em] text-text-primary wrap-break-word">
         {changeRequest.title}

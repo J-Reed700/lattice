@@ -142,6 +142,13 @@ describe('anchors and selections', () => {
     expect(anchorToSelection(anchor)).toEqual(selection);
   });
 
+  it('anchor a renamed file’s base lines under the name it had, and its head lines under the name it has', () => {
+    const renamed = { ...selection, path: 'src/new.rs' };
+    expect(selectionToAnchor('s1', renamed, 'src/old.rs').path).toBe('src/old.rs');
+    expect(selectionToAnchor('s1', { ...renamed, side: 'head' }, 'src/old.rs').path).toBe('src/new.rs');
+    expect(selectionToAnchor('s1', renamed, null).path).toBe('src/new.rs');
+  });
+
   it('name where a run of lines ends, and when two picks are the same', () => {
     expect(lastLineOf(selection)).toBe(6);
     expect(lastLineOf({ startLine: 9, lineCount: 0 })).toBe(9);

@@ -50,6 +50,10 @@ pub const UNIT_MIN_CHARS: usize = 2_000;
 /// The most pieces of files one call reads.
 pub const UNIT_MAX_PIECES: usize = 8;
 
+/// The most drafts one check call is asked about, so a check stays as small as
+/// a call to read changes whatever a model drafted.
+pub const VERIFY_MAX_DRAFTS: usize = 8;
+
 /// How many changed lines a file has, as far as its stats say.
 pub fn changed_lines(file: &FileChangeDto) -> u32 {
     match (file.added, file.removed) {
@@ -202,6 +206,31 @@ fn clip(block: &str, budget: usize) -> (String, usize) {
         kept.push_str(line.get(..end).unwrap_or_default());
     }
     (kept, left)
+}
+
+/// How the drafts of one call are split into checks: `sizes` is what each draft
+/// takes in a check, and the answer is how many drafts, in order, each check
+/// holds. A check takes drafts until the next would take it past `budget`
+/// characters or [`VERIFY_MAX_DRAFTS`]; a draft larger than `budget` is checked
+/// alone.
+pub fn verify_batches(sizes: &[usize], budget: usize) -> Vec<usize> {
+    let mut batches = Vec::new();
+    let (mut count, mut chars) = (0usize, 0usize);
+    for size in sizes {
+        let full =
+            count > 0 && (count >= VERIFY_MAX_DRAFTS || chars.saturating_add(*size) > budget);
+        if full {
+            batches.push(count);
+            count = 0;
+            chars = 0;
+        }
+        count = count.saturating_add(1);
+        chars = chars.saturating_add(*size);
+    }
+    if count > 0 {
+        batches.push(count);
+    }
+    batches
 }
 
 /// A piece of one file's diff, to be read in a call.

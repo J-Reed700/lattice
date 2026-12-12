@@ -30,19 +30,23 @@ pub(crate) fn git_review_service(
     let diff: Arc<dyn TextDiffPort> = Arc::new(lattice_git::ImaraDiff::new());
     let service = build(database, opener, diff);
     let factory = ForgeFactory {
-        tokens: Arc::new(KeychainTokens {
-            credentials: Arc::clone(&credentials),
-        }),
-        cache_dir: data_dir.join("git-review").join("forge-cache"),
+        builder: lattice_forge::ForgeRegistryBuilder::new(
+            Arc::new(KeychainTokens {
+                credentials: Arc::clone(&credentials),
+            }),
+            data_dir.join("git-review").join("forge-cache"),
+        ),
     };
     service.set_forge(Arc::new(factory), credentials);
     service
 }
 
-/// Builds `lattice-forge`'s registry from the hosts the person added.
+/// Builds `lattice-forge`'s registry from the hosts the person added. It is
+/// built again whenever one is saved or removed, so the builder is kept: the
+/// content cache and the rate-limit state of the hosts that did not change
+/// carry over from one registry to the next.
 struct ForgeFactory {
-    tokens: Arc<dyn lattice_forge::TokenSource>,
-    cache_dir: std::path::PathBuf,
+    builder: lattice_forge::ForgeRegistryBuilder,
 }
 
 impl ForgeRegistryFactory for ForgeFactory {
@@ -51,11 +55,7 @@ impl ForgeRegistryFactory for ForgeFactory {
     }
 
     fn build(&self, hosts: Vec<ForgeHostSettings>) -> Arc<dyn ForgeRegistryPort> {
-        Arc::new(lattice_forge::ForgeRegistry::new(
-            hosts.iter().map(config_of).collect(),
-            Arc::clone(&self.tokens),
-            self.cache_dir.clone(),
-        ))
+        Arc::new(self.builder.build(hosts.iter().map(config_of).collect()))
     }
 }
 

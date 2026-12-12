@@ -10,17 +10,19 @@ use super::support::{all_files, ids};
 use crate::features::git_review::discussions::Writer;
 use crate::features::git_review::forge::OpenTarget;
 use crate::features::git_review::repository;
+use crate::features::git_review::service::blocking;
 use lattice_core::application::contracts::git_review::{
     AnchorDto, AnchorStatusDto, AuthorDto, ComparisonSpecDto, DiscussionDto, DiscussionStateDto,
     GitReviewDto, OriginDto, ReviewSourceDto, SideDto, TimelineItemDto,
 };
 use lattice_core::application::ports::forge::TimelineItem;
+use lattice_core::application::ports::git_repository::ReadLimits;
 use lattice_core::domain::git_review::forge::{
     ChangeRequestState, ForgeCapabilities, ReviewerVerdict,
 };
 use lattice_core::domain::git_review::forge_position::DiffPosition;
 use lattice_core::domain::git_review::{
-    CommentBody, CommentId, CommentKind, DiffOptions, ForgeKind,
+    CommentBody, CommentId, CommentKind, DiffOptions, ForgeKind, RevSpec,
 };
 use lattice_core::shared::AppError;
 
@@ -380,6 +382,22 @@ async fn a_review_made_without_a_folder_gets_the_folder_of_a_clone_it_is_opened_
     let t = ForgeHarness::new().await;
     let first = open(&t).await;
     assert_eq!(first.root, None);
+    // Two chats about the review: one made without a folder, and one the
+    // person had already pointed at another folder.
+    for (chat, root) in [
+        ("chat-bare", None),
+        ("chat-pointed", Some("/work/elsewhere")),
+    ] {
+        sqlx::query(
+            "INSERT INTO conversations (id, title, explorer_root, review_id) VALUES (?, 'chat', ?, ?)",
+        )
+        .bind(chat)
+        .bind(root)
+        .bind(&first.id)
+        .execute(&t.h.pool)
+        .await
+        .unwrap();
+    }
     t.h.repo.add_remote("origin", "https://github.com/o/r.git");
     let again =
         t.h.service
@@ -388,6 +406,25 @@ async fn a_review_made_without_a_folder_gets_the_folder_of_a_clone_it_is_opened_
             .unwrap();
     assert_eq!(again.id, first.id);
     assert_eq!(again.root.as_deref(), Some(t.h.root.as_str()));
+    // The folder's tools and code tangents follow the chat's own folder, so
+    // the chat made without one gets the review's, in the same unit of work.
+    let chats: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT id, explorer_root FROM conversations WHERE review_id = ? ORDER BY id",
+    )
+    .bind(&first.id)
+    .fetch_all(&t.h.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        chats,
+        [
+            ("chat-bare".to_owned(), Some(t.h.root.clone())),
+            (
+                "chat-pointed".to_owned(),
+                Some("/work/elsewhere".to_owned())
+            ),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -436,6 +473,108 @@ async fn a_file_of_the_round_is_diffed_from_what_the_host_sent_and_read_once() {
         .await
         .unwrap();
     assert_eq!(t.forge.reads(), 3);
+}
+
+// ---- a review with no folder -----------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_review_with_no_folder_reads_a_commit_from_the_host_by_its_full_id() {
+    let t = ForgeHarness::new().await;
+    let review = open(&t).await;
+    let (id, _) = ids(&review);
+    let base = RevSpec::parse(commit(1).as_str()).unwrap();
+    let side =
+        t.h.service
+            .file_at(&id, path("src/a.rs"), base)
+            .await
+            .unwrap();
+    assert_eq!(side.text.as_deref(), Some(BASE_A));
+    // A branch, or a short id, is the repository's to resolve, and there is none.
+    for spec in ["main", "abc1234"] {
+        let refused =
+            t.h.service
+                .file_at(&id, path("src/a.rs"), RevSpec::parse(spec).unwrap())
+                .await
+                .unwrap_err();
+        assert!(
+            matches!(refused, AppError::InvalidInput(_)),
+            "{spec}: {refused}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_review_with_no_folder_has_nothing_to_watch() {
+    let t = ForgeHarness::new().await;
+    let review = open(&t).await;
+    let (id, _) = ids(&review);
+    t.h.service.watch(&id).await.unwrap();
+    assert_eq!(t.h.service.watches.holders(&id), 1);
+    assert_eq!(
+        t.h.service.watches.looks(&id),
+        None,
+        "no watch was armed, not even on the folder the app was started in"
+    );
+    t.h.service.unwatch(&id);
+    assert_eq!(t.h.service.watches.holders(&id), 0);
+}
+
+#[tokio::test]
+async fn what_changed_in_a_file_between_two_rounds_is_read_from_the_host_without_a_folder() {
+    let t = ForgeHarness::new().await;
+    let review = open(&t).await;
+    let (id, _) = ids(&review);
+    let pushed = format!("zero\n{HEAD_A}");
+    t.forge.move_head(
+        commit(7),
+        &[
+            ("src/a.rs", pushed.as_str()),
+            ("src/b.rs", "b1\n"),
+            ("src/c.rs", "new\n"),
+        ],
+    );
+    t.h.service
+        .refresh_change_request(&id)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let between =
+        t.h.service
+            .interdiff(&id, &path("src/a.rs"), 1, DiffOptions::default(), false)
+            .await
+            .unwrap();
+    assert_eq!(between.base.unwrap().text.as_deref(), Some(HEAD_A));
+    assert_eq!(between.head.unwrap().text.as_deref(), Some(pushed.as_str()));
+}
+
+#[tokio::test]
+async fn a_version_is_found_by_its_blob_through_the_host_only_where_the_commit_and_path_say_it_was()
+{
+    let t = ForgeHarness::new().await;
+    let review = open(&t).await;
+    let (id, _) = ids(&review);
+    let record = repository::review_record(&t.h.service.database, &id)
+        .await
+        .unwrap()
+        .unwrap();
+    let session = t.h.service.session_for(&record).await.unwrap();
+    // The session waits on the host, which it does on the blocking pool.
+    let (alone, there, elsewhere) = blocking(move || {
+        let (text, _) = session
+            .file_at(&commit(2), &path("src/a.rs"), &ReadLimits::DEFAULT)?
+            .unwrap();
+        Ok((
+            session.blob_text(&text.id, None),
+            session.blob_text(&text.id, Some((&commit(2), &path("src/a.rs")))),
+            session.blob_text(&text.id, Some((&commit(1), &path("src/a.rs")))),
+        ))
+    })
+    .await
+    .unwrap();
+    assert_eq!(alone, None, "a host is asked for a file by commit and path");
+    assert_eq!(there.as_deref(), Some(HEAD_A));
+    assert_eq!(elsewhere, None, "what it gave there is another blob");
 }
 
 // ---- imported threads ------------------------------------------------------------------------------------------------------
@@ -606,6 +745,36 @@ async fn a_second_sync_that_finds_nothing_new_changes_nothing() {
         (0, 0, 0)
     );
     assert_eq!(discussions(&t, &review).await, before);
+}
+
+#[tokio::test]
+async fn an_author_the_host_renamed_is_kept_so_the_next_sync_finds_nothing_new() {
+    let t = ForgeHarness::new().await;
+    let review = open(&t).await;
+    let (id, _) = ids(&review);
+    t.forge
+        .set_threads(vec![thread_at("T1", 3, vec![said("c1", "bob", "Hi", 10)])]);
+    t.h.service.sync_forge(&id).await.unwrap();
+
+    let mut renamed = said("c1", "bob", "Hi", 10);
+    renamed.author.name = Some("Robert B.".to_owned());
+    t.forge
+        .set_threads(vec![thread_at("T1", 3, vec![renamed.clone()])]);
+    assert_eq!(
+        t.h.service.sync_forge(&id).await.unwrap().updated_threads,
+        1
+    );
+
+    // The host says the same again: what was written is what it says.
+    t.forge.set_threads(vec![thread_at("T1", 3, vec![renamed])]);
+    let again = t.h.service.sync_forge(&id).await.unwrap();
+    assert!(!again.changed);
+    assert_eq!(again.updated_threads, 0);
+    let author = discussions(&t, &review).await[0].comments[0]
+        .forge_author
+        .clone()
+        .unwrap();
+    assert_eq!(author.name.as_deref(), Some("Robert B."));
 }
 
 #[tokio::test]

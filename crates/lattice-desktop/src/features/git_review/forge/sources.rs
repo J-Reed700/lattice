@@ -13,22 +13,14 @@
 //! async. [`ForgeVersions`] is the one bridge: it waits for the host's answer
 //! on the runtime the work was started from.
 
-use super::refusals::no_folder;
+use crate::features::git_review::errors::no_folder;
 use crate::features::git_review::repository::ReviewRecord;
 use crate::features::git_review::service::GitReviewService;
 use crate::features::git_review::session::ReviewSession;
 use lattice_core::application::ports::forge::{ForgePort, ForgeProject};
-use lattice_core::application::ports::git_repository::{
-    BlameSpan, BlobSource, ChangeOptions, ChangeSet, CommitDetail, CommitRange, CommitSummary,
-    FileText, FingerprintOptions, GitRepositoryPort, PathAttributes, ReadLimits, RefFilter,
-    RefSummary, Remote, RepoFingerprint, TreeSource,
-};
-use lattice_core::domain::git_review::{
-    BlobRef, ChangeRequestRef, CommitId, HeadState, LineSpan, ObjectFormat, RefName, RepoPath,
-    RevSpec,
-};
+use lattice_core::application::ports::git_repository::{FileText, ReadLimits};
+use lattice_core::domain::git_review::{ChangeRequestRef, CommitId, RepoPath};
 use lattice_core::shared::{AppError, Result};
-use std::path::Path;
 use std::sync::Arc;
 use tokio::runtime::Handle;
 
@@ -71,98 +63,12 @@ impl ForgeVersions {
 
 impl RemoteVersions for ForgeVersions {
     fn read(&self, commit: &CommitId, path: &RepoPath, limits: &ReadLimits) -> Result<FileText> {
+        // `Handle::block_on` panics on a runtime worker: every caller is a
+        // `ReviewSession` method, which Review runs on the blocking pool
+        // (`service::blocking`), where waiting on the runtime is the
+        // documented way to bridge in.
         self.runtime
             .block_on(self.forge.read(&self.project, commit, path, limits))
-    }
-}
-
-/// The repository of a review that has no folder: every question that needs
-/// one says so. What a review of a change request reads goes through
-/// [`RemoteVersions`], which a session asks when the repository can't answer.
-#[derive(Debug, Default)]
-pub struct NoRepository;
-
-impl GitRepositoryPort for NoRepository {
-    fn root(&self) -> &Path {
-        Path::new("")
-    }
-
-    fn object_format(&self) -> ObjectFormat {
-        ObjectFormat::Sha1
-    }
-
-    fn head(&self) -> Result<HeadState> {
-        Err(no_folder())
-    }
-
-    fn default_branch(&self) -> Result<Option<RefName>> {
-        Err(no_folder())
-    }
-
-    fn refs(&self, _filter: &RefFilter, _limit: usize) -> Result<Vec<RefSummary>> {
-        Err(no_folder())
-    }
-
-    fn resolve(&self, _spec: &RevSpec) -> Result<CommitId> {
-        Err(no_folder())
-    }
-
-    fn merge_base(&self, _a: &CommitId, _b: &CommitId) -> Result<Option<CommitId>> {
-        Err(no_folder())
-    }
-
-    fn commits(
-        &self,
-        _range: &CommitRange,
-        _path: Option<&RepoPath>,
-        _limit: usize,
-    ) -> Result<Vec<CommitSummary>> {
-        Err(no_folder())
-    }
-
-    fn commit(&self, _id: &CommitId) -> Result<CommitDetail> {
-        Err(no_folder())
-    }
-
-    fn changes(
-        &self,
-        _from: &TreeSource,
-        _to: &TreeSource,
-        _options: &ChangeOptions,
-    ) -> Result<ChangeSet> {
-        Err(no_folder())
-    }
-
-    fn entry_at(&self, _commit: &CommitId, _path: &RepoPath) -> Result<Option<BlobRef>> {
-        Err(no_folder())
-    }
-
-    fn index_is_empty(&self) -> Result<bool> {
-        Err(no_folder())
-    }
-
-    fn read(&self, _source: &BlobSource, _limits: &ReadLimits) -> Result<FileText> {
-        Err(no_folder())
-    }
-
-    fn attributes(&self, _path: &RepoPath) -> Result<PathAttributes> {
-        Err(no_folder())
-    }
-
-    fn ignored(&self, _paths: &[RepoPath]) -> Result<Vec<bool>> {
-        Err(no_folder())
-    }
-
-    fn blame(&self, _at: &CommitId, _path: &RepoPath, _lines: LineSpan) -> Result<Vec<BlameSpan>> {
-        Err(no_folder())
-    }
-
-    fn fingerprint(&self, _options: &FingerprintOptions) -> Result<RepoFingerprint> {
-        Err(no_folder())
-    }
-
-    fn remotes(&self) -> Result<Vec<Remote>> {
-        Err(no_folder())
     }
 }
 

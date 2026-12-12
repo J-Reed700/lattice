@@ -134,6 +134,29 @@ async fn a_file_renamed_since_that_round_is_read_under_the_name_it_had() {
 }
 
 #[tokio::test]
+async fn a_file_that_was_binary_at_the_base_is_compared_by_its_text_between_rounds() {
+    let h = Harness::new().await;
+    let base = h.repo.add_commit(None, &[("d.dat", "bin\0ary\n")]);
+    let first = h.repo.add_commit(Some(&base), &[("d.dat", "one\n")]);
+    h.repo.set_branch("main", &base);
+    h.repo.set_branch("feat", &first);
+    let review = h.service.create(&h.root, feat(), None).await.unwrap();
+    let (id, _) = ids(&review);
+    let second = h.repo.add_commit(Some(&first), &[("d.dat", "one\ntwo\n")]);
+    h.repo.set_branch("feat", &second);
+    h.service.refresh(&id).await.unwrap();
+
+    let diff = between(&h, &id, "d.dat", 1).await;
+
+    assert_eq!(
+        texts(&diff),
+        (Some("one\n"), Some("one\ntwo\n")),
+        "both rounds' versions are text, whatever the base's was"
+    );
+    assert_eq!((diff.diff.added, diff.diff.removed), (1, 0));
+}
+
+#[tokio::test]
 async fn the_diff_options_are_the_files_diff_options() {
     let (h, id) = two_rounds().await;
 
@@ -289,6 +312,40 @@ async fn a_version_that_was_not_kept_says_so_instead_of_showing_another() {
         ),
         "{refused:?}"
     );
+}
+
+#[tokio::test]
+async fn a_version_past_the_usual_size_is_compared_when_the_person_asks_to_load_it_anyway() {
+    let h = Harness::new().await;
+    // One line, past the 2 MiB a read is limited to and the 1 MiB a review keeps.
+    let big = format!("{}\n", "x".repeat(2_500_000));
+    let bigger = format!("{big}more\n");
+    let c1 = h.repo.add_commit(None, &[("a.rs", "1\n")]);
+    let c2 = h.repo.add_commit(Some(&c1), &[("a.rs", bigger.as_str())]);
+    h.repo.set_branch("main", &c1);
+    h.repo.set_branch("feat", &c2);
+    h.repo.set_worktree(&[("a.rs", big.as_str())]);
+    let review = h.service.create(&h.root, on_disk(), None).await.unwrap();
+    let (id, _) = ids(&review);
+    h.service.set_comparison(&id, feat()).await.unwrap();
+
+    let usual = h
+        .service
+        .interdiff(&id, &path("a.rs"), 1, DiffOptions::default(), false)
+        .await;
+    let loaded = h
+        .service
+        .interdiff(&id, &path("a.rs"), 1, DiffOptions::default(), true)
+        .await
+        .unwrap();
+
+    assert!(matches!(usual, Err(AppError::InvalidState(_))), "{usual:?}");
+    assert_eq!(
+        loaded.base.as_ref().map(|side| side.size),
+        Some(2_500_001),
+        "round 1's version, read from the file, which still holds it"
+    );
+    assert_eq!((loaded.diff.added, loaded.diff.removed), (1, 0));
 }
 
 #[tokio::test]
