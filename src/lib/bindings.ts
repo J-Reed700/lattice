@@ -769,6 +769,65 @@ async gitReviewLoadRemoteImage(reviewId: string, url: string) : Promise<Result<s
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Puts comments into the review being built (`pending`), or keeps them here
+ * (`local`). Nothing is sent.
+ */
+async gitReviewSetPublishMode(commentIds: string[], mode: PublishModeDto) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_set_publish_mode", { commentIds, mode }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Posts one comment to the host now. `as_file` posts a comment that can't
+ * be placed at its lines as a comment on its file.
+ */
+async gitReviewCommentNow(commentId: string, asFile: boolean | null) : Promise<Result<CommentDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_comment_now", { commentId, asFile }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Sends the review being built: its pending comments, `body` as its
+ * summary and `verdict`. Comments named in `file_comment_ids` are posted as
+ * comments on their files.
+ */
+async gitReviewSubmitForgeReview(reviewId: string, body: string, verdict: ReviewVerdictDto, fileCommentIds: string[] | null) : Promise<Result<SubmitOutcomeDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_submit_forge_review", { reviewId, body, verdict, fileCommentIds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Resolves a thread on the host, or opens it again.
+ */
+async gitReviewSetForgeResolved(discussionId: string, resolved: boolean) : Promise<Result<DiscussionDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_set_forge_resolved", { discussionId, resolved }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Comments on the change request as a whole.
+ */
+async gitReviewPostTimelineComment(reviewId: string, body: string) : Promise<Result<TimelineItemDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_post_timeline_comment", { reviewId, body }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getLearningPlan(id: string) : Promise<Result<LearningPlanDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:learning|get_learning_plan", { id }) };
@@ -6777,7 +6836,15 @@ forgeAuthor: ForgeUserDto | null;
 /**
  * Where the comment is on the code host, when it is there.
  */
-forgeUrl: string | null }
+forgeUrl: string | null;
+/**
+ * How far the comment has got toward the code host.
+ */
+publishState: PublishStateDto;
+/**
+ * Why the host refused it, when it did (`publish_state` is `failed`).
+ */
+publishError: string | null }
 /**
  * What a comment is: few and fixed, so a handoff and the model's
  * instructions can sort by it.
@@ -8191,6 +8258,10 @@ export type ExportedLearningPackDto = { programId: string; title: string; path: 
 export type ExportedProvenanceEvalExamplesDto = { path: string; examples: number }
 export type ExtractAndResolveResponseDto = { links: ResolvedLinkDto[] }
 export type ExtractMentionsResultDto = { mentions: MentionWithContextDto[]; count: number }
+/**
+ * A comment the host did not take, and why.
+ */
+export type FailedCommentDto = { commentId: string; error: string }
 export type FailedLearningPackExportDto = { programId: string; title: string; error: string }
 /**
  * Favorite document with metadata
@@ -11627,6 +11698,28 @@ export type PublicProblemDto = { title: string; statement: string; signature: Pr
  */
 examples: CaseViewDto[]; starter: string }
 /**
+ * Where a comment the person wrote goes next: kept here, or into the review
+ * being built. Publishing is its own act (`git_review_comment_now`, or
+ * submitting the review).
+ */
+export type PublishModeDto = "local" | "pending"
+/**
+ * How far a comment has got toward the code host.
+ */
+export type PublishStateDto =
+/**
+ * In Lattice only.
+ */
+"local" |
+/**
+ * In the review being built: it goes with "Submit review".
+ */
+"pending" | "published" |
+/**
+ * The host refused it; the reason is on the comment.
+ */
+"failed"
+/**
  * What a source did for a sentence the machine took out.
  */
 export type PutBackOutcomeDto = "back" | "no_place" | "stays_out"
@@ -12330,6 +12423,11 @@ export type ReviewStudyCardRequestDto = { reviewId: string; cardId: string; expe
  * A selected option records a quiz answer; otherwise the rating records recall.
  */
 selectedOption: number | null; rating: StudyRating }
+/**
+ * The verdict a submitted review carries. Which of them a host takes is in
+ * its capabilities; the menu offers only those.
+ */
+export type ReviewVerdictDto = "comment" | "approve" | "requestChanges"
 export type ReviewerDto = { user: ForgeUserDto; verdict: ReviewerVerdictDto }
 /**
  * What one reviewer has said.
@@ -13243,6 +13341,43 @@ url?: string | null;
 citationId: number; support: SupportDto }
 export type SubmitLearningDiagnosticRequestDto = { operationId: string; programId: string; diagnosticId: string; expectedRevision: number; responses: LearningDiagnosticResponseDto[]; saveOnly?: boolean; expectedDiagnosticRevision?: number | null }
 export type SubmitLearningPracticeAttemptRequestDto = { operationId: string; programId: string; sessionId: string; expectedRevision: number }
+/**
+ * What submitting a review did.
+ */
+export type SubmitOutcomeDto = {
+/**
+ * Comments of the review now on the host, from this try or an earlier
+ * one.
+ */
+published: number;
+/**
+ * What didn't go. While any comment has failed the review itself is not
+ * sent; submitting again continues from the first one without an id.
+ */
+failed: FailedCommentDto[];
+/**
+ * Why the review's summary didn't go, when it didn't. The summary is not
+ * a comment, so it is never in `failed`; like a failed comment it keeps
+ * the review from being sent, and submitting again tries it again.
+ */
+summaryError: string | null;
+/**
+ * Replies that were to resolve their threads and did not. The replies
+ * are on the host; these are not failures to retry.
+ */
+resolveErrors: FailedCommentDto[];
+/**
+ * The review reached the host with its verdict.
+ */
+verdictApplied: boolean;
+/**
+ * Why the verdict didn't apply, when the rest of the review did.
+ */
+verdictError: string | null;
+/**
+ * The review on the host.
+ */
+webUrl: string | null }
 /**
  * What an edit does to a comment's suggestion. A suggestion can be empty
  * (delete the lines), so "no suggestion" and "leave it" need words of their
@@ -14586,6 +14721,7 @@ export type CommandArgs = {
 	git_review_bind_conversation: { conversationId: string; reviewId: string };
 	git_review_cancel_ai_pass: { jobId: string };
 	git_review_change_request: { reviewId: string };
+	git_review_comment_now: { commentId: string; asFile?: boolean | null };
 	git_review_compose_ai_pass: { reviewId: string; filter: FilterDto };
 	git_review_compose_handoff: { reviewId: string; scope: HandoffScopeDto };
 	git_review_create: { root: string; comparison: ComparisonSpecDto; title?: string | null };
@@ -14611,6 +14747,7 @@ export type CommandArgs = {
 	git_review_mark_sent: { commentIds: string[] };
 	git_review_open_change_request: void | { url?: string | null; changeRequest?: ChangeRequestRefDto | null; root?: string | null };
 	git_review_open_repository: { path: string };
+	git_review_post_timeline_comment: { reviewId: string; body: string };
 	git_review_presets: void | { root?: string | null };
 	git_review_refresh: { reviewId: string };
 	git_review_remove_forge_host: { host: string };
@@ -14621,10 +14758,13 @@ export type CommandArgs = {
 	git_review_save_preset: { id?: string | null; root?: string | null; name: string; filter: FilterDto };
 	git_review_set_comparison: { reviewId: string; comparison: ComparisonSpecDto };
 	git_review_set_discussion_state: { discussionId: string; state: DiscussionStateDto };
+	git_review_set_forge_resolved: { discussionId: string; resolved: boolean };
+	git_review_set_publish_mode: { commentIds: string[]; mode: PublishModeDto };
 	git_review_set_repository_settings: { settings: RepositorySettingsDto };
 	git_review_set_state: { reviewId: string; state: ReviewStateDto };
 	git_review_set_viewed: { reviewId: string; path: string; viewed: boolean };
 	git_review_start_ai_pass: { reviewId: string; filter: FilterDto; conversationId: string; verify?: boolean | null };
+	git_review_submit_forge_review: { reviewId: string; body: string; verdict: ReviewVerdictDto; fileCommentIds?: string[] | null };
 	git_review_sync_forge: { reviewId: string };
 	git_review_test_forge_host: { host: string };
 	git_review_timeline: { reviewId: string };
@@ -15118,6 +15258,7 @@ export type CommandResults = {
 	git_review_bind_conversation: null;
 	git_review_cancel_ai_pass: null;
 	git_review_change_request: ChangeRequestDto;
+	git_review_comment_now: CommentDto;
 	git_review_compose_ai_pass: string;
 	git_review_compose_handoff: HandoffDto;
 	git_review_create: GitReviewDto;
@@ -15143,6 +15284,7 @@ export type CommandResults = {
 	git_review_mark_sent: null;
 	git_review_open_change_request: GitReviewDto;
 	git_review_open_repository: GitRepositoryDto;
+	git_review_post_timeline_comment: TimelineItemDto;
 	git_review_presets: PresetDto[];
 	git_review_refresh: RefreshOutcomeDto;
 	git_review_remove_forge_host: null;
@@ -15153,10 +15295,13 @@ export type CommandResults = {
 	git_review_save_preset: PresetDto;
 	git_review_set_comparison: RefreshOutcomeDto;
 	git_review_set_discussion_state: DiscussionDto;
+	git_review_set_forge_resolved: DiscussionDto;
+	git_review_set_publish_mode: null;
 	git_review_set_repository_settings: RepositorySettingsDto;
 	git_review_set_state: null;
 	git_review_set_viewed: null;
 	git_review_start_ai_pass: AiPassDto;
+	git_review_submit_forge_review: SubmitOutcomeDto;
 	git_review_sync_forge: SyncOutcomeDto;
 	git_review_test_forge_host: ForgeUserDto;
 	git_review_timeline: TimelineDto;

@@ -8,6 +8,7 @@ import type * as Wire from '@/lib/bindings';
 import { CommentBody, KindChip } from './CommentBody';
 import { CommentComposer } from './CommentComposer';
 import { ForgeComment } from './forge/ForgeComment';
+import { PublishBadge } from './forge/PublishBadge';
 import { useDeleteComment, useEditComment } from '../api/discussions';
 import { authorLabel, canChangeComment, suggestionEdit } from '../model/discussions';
 import { whenAgo } from '../model/format';
@@ -24,7 +25,8 @@ export function CommentItem({ reviewId, comment }: CommentItemProps) {
   const [deleting, setDeleting] = useState(false);
   const edit = useEditComment();
   const remove = useDeleteComment();
-  const changeable = canChangeComment(comment);
+  // Posted or not, a comment that is on the code host is the host's: it can't be changed here.
+  const changeable = canChangeComment(comment) && comment.publishState !== 'published';
 
   // What someone wrote on the code host is read-only, and drawn with its author (design §12.11).
   if (comment.author === 'forge') return <ForgeComment comment={comment} />;
@@ -70,6 +72,7 @@ export function CommentItem({ reviewId, comment }: CommentItemProps) {
       ) : (
         <CommentBody body={comment.body} suggestion={comment.suggestion} />
       )}
+      <PublishBadge reviewId={reviewId} comment={comment} />
       {deleting && (
         <div role="alertdialog" aria-label="Delete this comment?" className="flex items-center gap-2 text-xs text-text-secondary">
           <span>Delete this comment?</span>

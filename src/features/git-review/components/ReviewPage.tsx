@@ -15,6 +15,7 @@ import { FileRail } from './FileRail';
 import { ForgeHostsDialog } from './forge/ForgeHostsDialog';
 import { ForgeReviewProvider } from './forge/ForgeReviewContext';
 import { OverviewColumn } from './forge/OverviewColumn';
+import { SubmitReviewHost } from './forge/SubmitReviewHost';
 import { ReferenceColumn } from './ReferenceColumn';
 import { ReviewChat } from './ReviewChat';
 import { ReviewStart } from './ReviewStart';
@@ -36,6 +37,7 @@ import { useReviewThreadHost } from '../hooks/useReviewThreadHost';
 import { describeNoChanges } from '../model/comparison';
 import { EMPTY_FILTER, type Filter } from '../model/filter';
 import { REVIEW_START_PATH } from '../model/paths';
+import { useForgePublishStore } from '../stores/forgePublishStore';
 import { useForgeViewStore } from '../stores/forgeViewStore';
 import { DEFAULT_CHAT_PX, MAX_CHAT_PX, MIN_CHAT_PX, useReviewViewStore } from '../stores/reviewViewStore';
 
@@ -191,8 +193,8 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   }, []);
   const handlers = useMemo<ReviewActionHandlers>(
     () => ({
-      // The key for a linked change request: a review of local changes has no Overview.
-      ...(linked ? { overview: toggleOverview } : {}),
+      // Keys for a linked change request: a review of local changes has neither an Overview nor a review to submit.
+      ...(linked ? { overview: toggleOverview, submitReview: () => useForgePublishStore.getState().setSubmitOpen(true) } : {}),
       cycleToolbar,
       toggleDiffMode,
       toggleWrap,
@@ -329,6 +331,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           )}
           {chatSide === 'right' && chatColumn}
         </div>
+        <SubmitReviewHost review={review.data} />
       </div>
     </ReviewChatActionsContext.Provider>
   );

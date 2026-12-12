@@ -1132,6 +1132,131 @@ fn a_draft_or_a_comment_from_the_host_takes_no_id_of_the_hosts() {
         .is_err());
 }
 
+#[test]
+fn a_comment_gets_to_published_or_failed_by_way_of_pending() {
+    let mut discussion = discussion();
+    let id = cid("c1");
+    discussion
+        .publish_via(&id, PublishState::Failed, Some("line gone"), 2_000)
+        .unwrap();
+    assert_eq!(find(&discussion, "c1").publish, PublishState::Failed);
+    assert_eq!(
+        find(&discussion, "c1").publish_error.as_deref(),
+        Some("line gone")
+    );
+    discussion
+        .publish_via(&id, PublishState::Published, None, 2_100)
+        .unwrap();
+    assert_eq!(find(&discussion, "c1").publish, PublishState::Published);
+    assert_eq!(find(&discussion, "c1").publish_error, None);
+    // Published is final, by whatever way.
+    assert!(discussion
+        .publish_via(&id, PublishState::Local, None, 2_200)
+        .is_err());
+    assert!(discussion
+        .publish_via(&id, PublishState::Failed, None, 2_200)
+        .is_err());
+    assert_eq!(find(&discussion, "c1").publish, PublishState::Published);
+    // Already there is no move.
+    discussion
+        .publish_via(&id, PublishState::Published, None, 2_300)
+        .unwrap();
+    assert_eq!(discussion.updated_at, 2_100);
+}
+
+#[test]
+fn a_failed_comment_can_be_kept_local_and_a_draft_cannot_go_anywhere() {
+    let mut discussion = discussion();
+    discussion
+        .publish_via(&cid("c1"), PublishState::Failed, None, 2_000)
+        .unwrap();
+    discussion
+        .publish_via(&cid("c1"), PublishState::Local, None, 2_100)
+        .unwrap();
+    assert_eq!(find(&discussion, "c1").publish, PublishState::Local);
+    assert_eq!(find(&discussion, "c1").publish_error, None);
+    discussion.add_comment(draft("c2", 2_200), 2_200).unwrap();
+    assert!(discussion
+        .publish_via(&cid("c2"), PublishState::Pending, None, 2_300)
+        .is_err());
+    assert_eq!(find(&discussion, "c2").publish, PublishState::Local);
+}
+
+#[test]
+fn a_comment_the_host_holds_a_copy_of_cannot_be_changed_here() {
+    let mut discussion = discussion();
+    let id = cid("c1");
+    discussion
+        .set_publish(&id, PublishState::Pending, None, 2_000)
+        .unwrap();
+    discussion
+        .edit_comment(&id, None, Some(body("before the id")), None, 2_050)
+        .unwrap();
+    discussion
+        .set_forge_comment_id(&id, "draft-note-5".to_owned(), 2_100)
+        .unwrap();
+    assert!(discussion
+        .edit_comment(&id, None, Some(body("after")), None, 2_200)
+        .is_err());
+    assert!(discussion.remove_comment(&id, 2_200).is_err());
+    assert_eq!(find(&discussion, "c1").body, body("before the id"));
+    // Nor taken out of the review: the host's copy would be published with it.
+    assert!(discussion
+        .publish_via(&id, PublishState::Local, None, 2_300)
+        .is_err());
+    assert_eq!(find(&discussion, "c1").publish, PublishState::Pending);
+}
+
+#[test]
+fn a_comment_that_fails_again_takes_the_new_reason() {
+    let mut discussion = discussion();
+    let id = cid("c1");
+    discussion
+        .publish_via(&id, PublishState::Failed, Some("line gone"), 2_000)
+        .unwrap();
+    discussion
+        .publish_via(&id, PublishState::Failed, Some("host is down"), 2_100)
+        .unwrap();
+    assert_eq!(find(&discussion, "c1").publish, PublishState::Failed);
+    assert_eq!(
+        find(&discussion, "c1").publish_error.as_deref(),
+        Some("host is down")
+    );
+    assert_eq!(discussion.validate(), Ok(()));
+}
+
+#[test]
+fn a_discussion_started_here_becomes_the_hosts_thread_once_the_host_has_its_first_comment() {
+    let mut discussion = discussion();
+    assert_eq!(discussion.origin, Origin::Local);
+    discussion
+        .adopt_thread(
+            "T9".to_owned(),
+            Some("https://host.example/t/9".to_owned()),
+            2_000,
+        )
+        .unwrap();
+    assert_eq!(discussion.origin, Origin::Forge);
+    assert_eq!(discussion.forge_thread_id.as_deref(), Some("T9"));
+    assert_eq!(
+        discussion.forge_url.as_deref(),
+        Some("https://host.example/t/9")
+    );
+    assert_eq!(discussion.updated_at, 2_000);
+    assert_eq!(discussion.validate(), Ok(()));
+    assert!(
+        discussion
+            .adopt_thread("T10".to_owned(), None, 3_000)
+            .is_err(),
+        "a thread is adopted once"
+    );
+    assert_eq!(discussion.forge_thread_id.as_deref(), Some("T9"));
+    let mut from_host = forge_discussion();
+    assert!(from_host
+        .adopt_thread("T1".to_owned(), None, 3_000)
+        .is_err());
+}
+
 // ---- sending, drafts and unsent ---------------------------------------------------------------------------------------------
 
 /// `c1` posted (sent), `c2` posted, `c3` draft, `c4` accepted assistant.

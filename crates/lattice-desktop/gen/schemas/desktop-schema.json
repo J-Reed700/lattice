@@ -4767,6 +4767,12 @@
           "markdownDescription": "Enables the git_review_change_request command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_comment_now command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-comment-now",
+          "markdownDescription": "Enables the git_review_comment_now command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_compose_ai_pass command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-compose-ai-pass",
@@ -4917,6 +4923,12 @@
           "markdownDescription": "Enables the git_review_open_repository command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_post_timeline_comment command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-post-timeline-comment",
+          "markdownDescription": "Enables the git_review_post_timeline_comment command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_presets command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-presets",
@@ -4977,6 +4989,18 @@
           "markdownDescription": "Enables the git_review_set_discussion_state command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_set_forge_resolved command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-set-forge-resolved",
+          "markdownDescription": "Enables the git_review_set_forge_resolved command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_set_publish_mode command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-set-publish-mode",
+          "markdownDescription": "Enables the git_review_set_publish_mode command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_set_repository_settings command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-set-repository-settings",
@@ -4999,6 +5023,12 @@
           "type": "string",
           "const": "git-review:allow-git-review-start-ai-pass",
           "markdownDescription": "Enables the git_review_start_ai_pass command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_submit_forge_review command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-submit-forge-review",
+          "markdownDescription": "Enables the git_review_submit_forge_review command without any pre-configured scope."
         },
         {
           "description": "Enables the git_review_sync_forge command without any pre-configured scope.",
@@ -5065,6 +5095,12 @@
           "type": "string",
           "const": "git-review:deny-git-review-change-request",
           "markdownDescription": "Denies the git_review_change_request command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_comment_now command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-comment-now",
+          "markdownDescription": "Denies the git_review_comment_now command without any pre-configured scope."
         },
         {
           "description": "Denies the git_review_compose_ai_pass command without any pre-configured scope.",
@@ -5217,6 +5253,12 @@
           "markdownDescription": "Denies the git_review_open_repository command without any pre-configured scope."
         },
         {
+          "description": "Denies the git_review_post_timeline_comment command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-post-timeline-comment",
+          "markdownDescription": "Denies the git_review_post_timeline_comment command without any pre-configured scope."
+        },
+        {
           "description": "Denies the git_review_presets command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:deny-git-review-presets",
@@ -5277,6 +5319,18 @@
           "markdownDescription": "Denies the git_review_set_discussion_state command without any pre-configured scope."
         },
         {
+          "description": "Denies the git_review_set_forge_resolved command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-set-forge-resolved",
+          "markdownDescription": "Denies the git_review_set_forge_resolved command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_set_publish_mode command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-set-publish-mode",
+          "markdownDescription": "Denies the git_review_set_publish_mode command without any pre-configured scope."
+        },
+        {
           "description": "Denies the git_review_set_repository_settings command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:deny-git-review-set-repository-settings",
@@ -5299,6 +5353,12 @@
           "type": "string",
           "const": "git-review:deny-git-review-start-ai-pass",
           "markdownDescription": "Denies the git_review_start_ai_pass command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_submit_forge_review command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-submit-forge-review",
+          "markdownDescription": "Denies the git_review_submit_forge_review command without any pre-configured scope."
         },
         {
           "description": "Denies the git_review_sync_forge command without any pre-configured scope.",

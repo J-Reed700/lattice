@@ -493,6 +493,7 @@ shortcuts list too:
 | ⌘⇧L | Move the chat to the other side |
 | ⌘↵ | Ask the chat about the lines you picked |
 | `o` | The Overview of a linked pull or merge request, and back to the columns |
+| ⌘⇧↵ | Submit your review to the host (a linked review) |
 
 ### Discussions
 
@@ -602,8 +603,9 @@ for more.
 
 A review can be linked to a GitHub pull request or a GitLab merge request.
 The page then also shows its description, its conversation and every code
-thread on the host. Nothing reaches a host until you add it and give it a
-token, and then only for reviews you link to one of its requests.
+thread on the host, and lets you reply, resolve, comment and submit a review
+back. Nothing reaches a host until you add it and give it a token, and then
+only for reviews you link to one of its requests.
 
 - **Connect a host.** In the comparison picker, the **Change request** tab has
   **Code hosts…** (and **Settings** lists the same hosts). github.com and
@@ -647,7 +649,8 @@ token, and then only for reviews you link to one of its requests.
 - **Threads from the host.** They sit in the columns at their lines beside your
   own discussions, with their authors, when they wrote, a link to each comment
   on the host, resolved and outdated states, and suggested changes. They are
-  read-only, and what you see is what the host said at the last sync.
+  read-only until you reply or resolve them (below), and what you see is what
+  the host said at the last sync.
 - **Syncing.** Lattice syncs when the page opens, every minute while it is
   visible and in front (less often after several syncs that found nothing),
   when you come back to it, and when you press **Sync now** or **Refresh**. The
@@ -655,9 +658,33 @@ token, and then only for reviews you link to one of its requests.
   the host asks it to slow down. When the request has new commits, the toolbar
   says "New commits · Refresh" and **Refresh** lights up: the round you're
   reading doesn't change until you press it.
+- **Writing back.** Comments you write in a linked review start in the review
+  you're building: a badge says **Posts with your review** and offers **Comment
+  now** (posts that one at once) and **Keep local**. A reply in a thread from the
+  host works the same way; a reply in a discussion of your own that isn't on the
+  host yet stays in Lattice. **Resolve** and **Reopen** on a
+  thread from the host change it there, where the host allows it. The box at the
+  end of the Overview comments on the request as a whole, and posts at once.
+  A comment's badge also says **Published** (with a link) or **Failed** (with the
+  host's reason and **Retry**).
+- **Submit review.** The toolbar's **Submit review (3)**, or **⌘⇧↵**, opens a
+  summary box, the verdicts the host allows (Comment, and Approve or Request
+  changes where it has them) and the list of comments that will go, each with
+  where it will land. The list never holds one of the chat's drafts until you've
+  accepted it, or anything you haven't seen. A comment whose lines are gone can't
+  be placed on the host: it is flagged, and **Post as file comment** sends it
+  as a comment on its file (where the host takes those) or **Leave out** takes it
+  out of the review. If the request has new commits, **Submit review** waits for you to
+  **Refresh**, since comments would land on the old lines. If part of the
+  review fails, the dialog says what posted and what didn't, lists each comment
+  that didn't go with the host's reason, and **Retry** sends those again with the
+  rest. A comment that keeps failing can be left out or sent as a comment on its
+  file. While a review is being sent, its comments and the review itself can't be
+  changed or deleted.
 - **What the chat sees.** The chat reads the request's description, its
   reviewers and checks and its conversation, and can list the host's threads,
-  but it has no way to post, resolve or approve anything.
+  but it has no way to post, resolve or approve anything. A comment it drafts
+  reaches the host only after you accept it and then submit it.
 
 ---
 

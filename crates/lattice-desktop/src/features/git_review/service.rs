@@ -394,6 +394,13 @@ impl GitReviewService {
         id: &ReviewId,
         with_conversations: bool,
     ) -> Result<()> {
+        // A review deleted while it is being sent would lose what the host
+        // answered; holding the turn also keeps a publication from starting.
+        let hub = self.forge_hub().ok();
+        let _turn = hub
+            .as_deref()
+            .map(|hub| hub.publishing().begin(id))
+            .transpose()?;
         if with_conversations {
             for conversation in repository::review_conversations(&self.database, id).await? {
                 threads.delete_thread(&conversation).await?;

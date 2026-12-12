@@ -14,6 +14,7 @@
 pub mod discussions;
 mod forge_hosts;
 mod forge_links;
+mod forge_publish;
 mod forge_records;
 mod forge_sync;
 mod kept_blobs;
@@ -25,9 +26,9 @@ mod rounds;
 mod settings;
 
 pub use discussions::{
-    comment_gone, discussion_gone, edit, find_discussion, insert_discussion, list_discussions,
-    mark_sent, review_discussions, AnchorUpdate, DiscussionCount, FileScope, Select,
-    StoredDiscussion,
+    comment_gone, discussion_gone, discussions_holding, edit, find_discussion, insert_discussion,
+    list_discussions, mark_sent, review_discussions, AnchorUpdate, DiscussionCount, FileScope,
+    Select, StoredDiscussion,
 };
 #[cfg(test)]
 pub use discussions::{insert_test_discussion, TestDiscussion};
@@ -38,7 +39,8 @@ pub use forge_links::{
     append_linked_snapshot, attach_root, comment_authors, create_linked_review, latest_source,
     link, review_of, save_state, touch_synced, LinkRecord, LinkState, SnapshotSource,
 };
-pub use forge_records::StoredValidators;
+pub use forge_publish::{finish_submission, save_pending_review};
+pub use forge_records::{PendingReview, StoredValidators};
 pub use forge_sync::{apply_sync, ThreadUpdate, ThreadWrites};
 pub use kept_blobs::kept_texts;
 pub use passes::queue_pass;

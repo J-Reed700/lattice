@@ -3,6 +3,7 @@ import { clearDraft } from '@/shared/drafts/drafts';
 
 import { CommentComposer } from './CommentComposer';
 import { useAddDiscussion } from '../api/discussions';
+import { useQueueNewComment } from '../hooks/useQueueNewComment';
 import { selectionToAnchor } from '../model/anchors';
 import { anchorLabel } from '../model/discussions';
 
@@ -33,6 +34,8 @@ export const newDiscussionDraftKey = (reviewId: string, { path, side, startLine,
  */
 export function NewDiscussion({ reviewId, snapshotId, target, oldPath = null, quoted, onPosted, onCancel }: NewDiscussionProps) {
   const add = useAddDiscussion();
+  // In a review linked to a change request, a new thread goes into the review being built (design §11.2).
+  const queue = useQueueNewComment(reviewId);
   const key = newDiscussionDraftKey(reviewId, target);
   return (
     <section
@@ -55,6 +58,7 @@ export function NewDiscussion({ reviewId, snapshotId, target, oldPath = null, qu
             {
               onSuccess: (discussion) => {
                 clearDraft(key);
+                void queue?.(discussion);
                 onPosted(discussion);
               },
             },

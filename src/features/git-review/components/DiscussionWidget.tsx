@@ -11,6 +11,7 @@ import { KindChip } from './CommentBody';
 import { CommentComposer } from './CommentComposer';
 import { CommentItem } from './CommentItem';
 import { DraftComment } from './DraftComment';
+import { ForgeThreadReply, ForgeThreadResolve } from './forge/ForgeThreadActions';
 import { useAddComment, useSetDiscussionState } from '../api/discussions';
 import {
   anchorLabel,
@@ -54,7 +55,7 @@ export function DiscussionWidget({ discussion, reviewId, folded, focused, onTogg
   const [replying, setReplying] = useState(() => readDraft(key) !== '');
   const setState = useSetDiscussionState();
   const reply = useAddComment();
-  // A thread imported from the code host belongs to it: it is read here, and answered and resolved there.
+  // A thread imported from the code host belongs to it: it is read there, answered there and resolved there.
   const imported = discussion.origin === 'forge';
   const outdated = isOutdated(discussion);
   const gone = isFileGone(discussion);
@@ -106,7 +107,9 @@ export function DiscussionWidget({ discussion, reviewId, folded, focused, onTogg
         ) : (
           <span className="flex-1" />
         )}
-        {!imported && (
+        {imported ? (
+          <ForgeThreadResolve discussion={discussion} reviewId={reviewId} />
+        ) : (
           <Button
             type="button"
             size="sm"
@@ -144,7 +147,9 @@ export function DiscussionWidget({ discussion, reviewId, folded, focused, onTogg
               ),
             )}
           </div>
-          {imported ? null : replying ? (
+          {imported ? (
+            <ForgeThreadReply discussion={discussion} reviewId={reviewId} />
+          ) : replying ? (
             <CommentComposer
               mode="reply"
               label="Reply"
@@ -156,6 +161,8 @@ export function DiscussionWidget({ discussion, reviewId, folded, focused, onTogg
                 reply.mutate(
                   { reviewId, discussionId: discussion.id, kind, body, suggestion },
                   {
+                    // A reply here stays in Lattice, in a linked review too: the host takes a reply into a thread
+                    // it has, and this discussion is not on it yet, so the review would be refused with the reply in it.
                     onSuccess: () => {
                       clearDraft(key);
                       setReplying(false);

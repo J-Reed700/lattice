@@ -11,6 +11,7 @@ import { ChangeRequestHeader } from './ChangeRequestHeader';
 import { ForgeDescription } from './ForgeDescription';
 import { useLinkedReview } from './ForgeReviewContext';
 import { ForgeTimeline } from './ForgeTimeline';
+import { TimelineComposer } from './TimelineComposer';
 import { useTimeline } from '../../api/forge';
 import { shortcutFor } from '../../model/keymap';
 import { OVERVIEW_PX, useForgeViewStore } from '../../stores/forgeViewStore';
@@ -103,6 +104,7 @@ export function OverviewColumn({ review, ref }: OverviewColumnProps) {
               )}
               {timeline.data && <ForgeTimeline items={timeline.data.items} truncated={timeline.data.truncated} labels={labels} webUrl={changeRequest.webUrl} />}
               {timeline.isPending && <p className="px-3 py-2 text-xs text-text-muted">Reading the conversation…</p>}
+              <TimelineComposer reviewId={review.id} />
             </Section>
           </>
         ) : problem ? (

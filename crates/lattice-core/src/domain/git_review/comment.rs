@@ -386,6 +386,14 @@ impl Comment {
                 "A comment already published to the code host can't be {action} here."
             )));
         }
+        // On its way: the host holds a copy (a draft in the review being built,
+        // or a comment posted before a failure), which a change here would not
+        // reach, and which a retry skips for having an id.
+        if self.forge_comment_id.is_some() {
+            return Err(GitReviewError::Refused(format!(
+                "A comment already sent to the code host can't be {action} here."
+            )));
+        }
         Ok(())
     }
 }
@@ -589,7 +597,9 @@ impl Discussion {
     /// [`PublishState::can_become`] for the moves. Only a posted comment by
     /// the user or an accepted one by the assistant can leave `Local`; a draft
     /// must be accepted first. A comment from the code host is published and
-    /// final. Every refusal is an `InvalidTransition`.
+    /// final. Every refusal is an `InvalidTransition`, except that a comment
+    /// the host already holds a copy of can't be taken back to `Local`
+    /// (`Refused`).
     ///
     /// `error` is why publishing failed and is kept only for `Failed` (a
     /// default text stands in when none is given); it is cleared when the
@@ -617,6 +627,17 @@ impl Discussion {
                 to: to.as_str(),
             });
         }
+        // Taking a comment out of the review being built is the person's
+        // undoing of "Add to review". Once the host holds a copy (a draft in
+        // the review, or a comment posted before a failure) that copy is
+        // out of reach from here, and a review that leaves it out would
+        // publish it all the same.
+        if to == PublishState::Local && comment.forge_comment_id.is_some() {
+            return Err(GitReviewError::Refused(
+                "That comment is already on the code host, so it can't be taken out of the review."
+                    .to_owned(),
+            ));
+        }
         comment.publish = to;
         comment.publish_error = (to == PublishState::Failed).then(|| {
             error
@@ -625,6 +646,50 @@ impl Discussion {
                 .unwrap_or("The code host didn't accept this comment.")
                 .to_owned()
         });
+        self.touch(now);
+        Ok(())
+    }
+
+    /// [`Self::set_publish`] to `to` by the way the rules allow: a comment
+    /// that is `Local` gets to `Published` or `Failed` through `Pending`
+    /// (it was on its way before it got there), and a `Failed` one gets to
+    /// `Local` or `Published` through `Pending` too. Already there is no
+    /// move, except that a comment that fails again takes the new reason: it
+    /// goes back to `Pending`, which is what a retry is, and fails once more.
+    /// Every other refusal is `set_publish`'s.
+    pub fn publish_via(
+        &mut self,
+        id: &CommentId,
+        to: PublishState,
+        error: Option<&str>,
+        now: i64,
+    ) -> DomainResult<()> {
+        let from = self.comment_ref(id)?.publish;
+        if from == to && to != PublishState::Failed {
+            return Ok(());
+        }
+        if !from.can_become(to) && from.can_become(PublishState::Pending) {
+            self.set_publish(id, PublishState::Pending, None, now)?;
+        }
+        self.set_publish(id, to, error, now)
+    }
+
+    /// Takes the code host's thread for a discussion started here whose first
+    /// comment the host has taken: from here on the thread is the host's, as
+    /// one imported from there is, and the host's replies can be read into
+    /// it. Refused for a discussion that is the host's already.
+    pub fn adopt_thread(
+        &mut self,
+        thread_id: String,
+        url: Option<String>,
+        now: i64,
+    ) -> DomainResult<()> {
+        if self.origin == Origin::Forge {
+            return Err(refused("This discussion is on the code host already."));
+        }
+        self.origin = Origin::Forge;
+        self.forge_thread_id = Some(thread_id);
+        self.forge_url = url;
         self.touch(now);
         Ok(())
     }
