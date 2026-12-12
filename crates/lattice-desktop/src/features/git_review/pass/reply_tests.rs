@@ -56,6 +56,12 @@ fn brackets_in_the_prose_around_the_list_do_not_hide_it() {
 
     assert_eq!(found.len(), 2);
     assert_eq!(found[1].clone().unwrap().first, 2);
+    let quoted = format!("`[]` would mean nothing to say, but there is:\n[{ONE}]");
+    assert_eq!(
+        only(&quoted).unwrap().first,
+        12,
+        "a quoted `[]` does not hide the list"
+    );
     let verdicts = verdicts(
         r#"Comment [1] is real, [2] is not: [{"n": 1, "keep": true}, {"n": 2, "keep": false}]"#,
         2,
