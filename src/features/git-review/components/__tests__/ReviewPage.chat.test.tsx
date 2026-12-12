@@ -242,7 +242,9 @@ describe('asking the chat', () => {
   it('through "Review with AI": the message is composed for the filter and sent in the review\'s thread', async () => {
     mocks.sendMessage.mockResolvedValue('answered');
     const gitReviewComposeAiPass = vi.fn().mockResolvedValue(ok('Read each of the 2 files…'));
-    const { user } = renderPage({ gitReviewComposeAiPass });
+    // Two files fit one turn, so nothing is started in the background.
+    const gitReviewStartAiPass = vi.fn().mockResolvedValue(ok({ mode: 'turn', files: 2, notCovered: 0, jobId: null, verify: false }));
+    const { user } = renderPage({ gitReviewComposeAiPass, gitReviewStartAiPass });
     await user.click(await screen.findByRole('button', { name: 'Review with AI' }));
     await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledWith('Read each of the 2 files…', 'c1'));
     expect(gitReviewComposeAiPass).toHaveBeenCalledWith('r1', expect.objectContaining({ hideGenerated: false }));

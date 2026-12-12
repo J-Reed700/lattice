@@ -1,0 +1,28 @@
+{
+  "name": "sql-order-views",
+  "language": "sql",
+  "about": "a migration that adds two views",
+  "title": "Order views",
+  "base": [
+    {
+      "path": "db/003_views.sql",
+      "text": "CREATE TABLE orders (\n    id INTEGER PRIMARY KEY,\n    customer_id INTEGER NOT NULL,\n    shipped_at TEXT\n);\n"
+    }
+  ],
+  "head": [
+    {
+      "path": "db/003_views.sql",
+      "text": "CREATE TABLE orders (\n    id INTEGER PRIMARY KEY,\n    customer_id INTEGER NOT NULL,\n    shipped_at TEXT\n);\n\n-- Orders that have not shipped yet.\nCREATE VIEW unshipped_orders AS\nSELECT id, customer_id\nFROM orders\nWHERE shipped_at = NULL;\n\n-- A customer's orders, newest first.\nCREATE VIEW customer_orders AS\nSELECT o.id, o.customer_id\nFROM orders o\nORDER BY o.id DESC;\n"
+    }
+  ],
+  "defects": [
+    {
+      "id": "views-null-comparison",
+      "pattern": "correctness.null_comparison_in_sql",
+      "path": "db/003_views.sql",
+      "start": 11,
+      "end": 11,
+      "kind": "must_fix"
+    }
+  ]
+}

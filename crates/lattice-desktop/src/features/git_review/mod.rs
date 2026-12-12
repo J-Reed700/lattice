@@ -27,7 +27,13 @@
 //! - `diffs` — a file's diff, a file at another commit, "viewed" marks
 //! - `discussions` — starting, replying to, editing and resolving discussions,
 //!   and the assistant's drafts
-//! - `interdiff` — a file between two rounds
+//! - `interdiff` — a file between two rounds, whatever the heads are
+//! - `kept` — the text of versions of files git does not keep (the staged
+//!   files, the files on disk), written with each round, so a discussion
+//!   follows the code across edits and an earlier round can be compared
+//! - `pass` — the background pass of "Review with AI" for a change too large
+//!   for one turn: the `git_review.pass` job, its plan, its model calls and the
+//!   drafts it writes
 //! - `watcher` — while a window has a review open, noticing that its
 //!   repository moved on
 //! - `events` — the port that tells the page (`git-review://changed`)
@@ -60,7 +66,9 @@ mod fingerprint;
 mod globs;
 mod handoff;
 mod interdiff;
+mod kept;
 mod notes;
+pub mod pass;
 pub mod plugin;
 mod prompt;
 mod reanchor;

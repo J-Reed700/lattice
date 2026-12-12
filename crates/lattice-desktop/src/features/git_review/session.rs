@@ -13,6 +13,7 @@
 use super::diff_cache::{DiffCache, DiffKey, FileDiff};
 use super::errors::{folder_missing, needs_code_host};
 use super::fingerprint::{is_kept, SnapshotFingerprint, Sources};
+use super::kept::KeptTexts;
 use lattice_core::application::ports::git_repository::{
     BlobSource, ChangeOptions, ChangeSet, CommitRange, FileChangeRecord, FileText,
     FingerprintOptions, GitOpenerPort, GitRepositoryPort, PathAttributes, ReadLimits,
@@ -169,6 +170,10 @@ pub struct ReviewSession {
     repository: Arc<dyn GitRepositoryPort>,
     diff: Arc<dyn TextDiffPort>,
     cache: Arc<DiffCache>,
+    /// Versions of files from the index or from disk that the review kept
+    /// (`kept`): read from here, as the round recorded them, where those
+    /// sources can no longer give them. Empty unless the caller asked.
+    kept: KeptTexts,
 }
 
 impl ReviewSession {
@@ -186,7 +191,20 @@ impl ReviewSession {
             repository: opener.open(path)?,
             diff,
             cache,
+            kept: KeptTexts::default(),
         })
+    }
+
+    /// This repository, read with `kept` as the versions the review kept of
+    /// files git does not hold. Cheap: it shares the handle, the differ and
+    /// the cache.
+    pub fn with_kept(&self, kept: KeptTexts) -> Self {
+        Self {
+            repository: Arc::clone(&self.repository),
+            diff: Arc::clone(&self.diff),
+            cache: Arc::clone(&self.cache),
+            kept,
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -644,6 +662,14 @@ impl ReviewSession {
         let Some(source) = blob_source(tree, file, side) else {
             return Ok(None);
         };
+        // The version the round recorded, kept: it is exactly that version
+        // whatever has happened to the files since.
+        if !is_kept(tree) {
+            let recorded = file.blob_on(side);
+            if let Some(version) = recorded.and_then(|recorded| self.kept.file_text(&recorded.id)) {
+                return Ok(Some(version));
+            }
+        }
         let text = self.repository.read(&source, limits)?;
         let moved_on = !is_kept(tree)
             && file
@@ -661,18 +687,32 @@ impl ReviewSession {
     /// A side's text when it can be had: `None` for a file that is absent,
     /// binary, too large or unreadable, which re-anchoring treats alike.
     pub fn side_text(&self, tree: &TreeSource, file: &FileChange, side: Side) -> Option<String> {
-        self.load(tree, file, side, &ReadLimits::DEFAULT)
+        self.side_text_within(tree, file, side, &ReadLimits::DEFAULT)
+    }
+
+    /// [`Self::side_text`] under `limits`, for a read the person asked to
+    /// make past the usual size.
+    pub fn side_text_within(
+        &self,
+        tree: &TreeSource,
+        file: &FileChange,
+        side: Side,
+        limits: &ReadLimits,
+    ) -> Option<String> {
+        self.load(tree, file, side, limits)
             .ok()
             .flatten()
             .and_then(|text| text.text)
     }
 
-    /// The text of a blob git keeps, when it can be had.
+    /// The text of a blob, when it can be had: git's, or else the review's
+    /// kept copy of a version git does not hold.
     pub fn blob_text(&self, blob: &BlobId) -> Option<String> {
         self.repository
             .read(&BlobSource::Blob(blob.clone()), &ReadLimits::DEFAULT)
             .ok()
             .and_then(|text| text.text)
+            .or_else(|| self.kept.text(blob).map(str::to_owned))
     }
 
     /// For each line of `old`, the line of `new` it became, if it survived

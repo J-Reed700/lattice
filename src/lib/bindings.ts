@@ -613,6 +613,33 @@ async gitReviewExportMarkdown(reviewId: string, scope: HandoffScopeDto) : Promis
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Asks for a review with AI of the files `filter` shows. A change that fits
+ * one turn starts nothing: the answer says so, and the page sends the message
+ * `git_review_compose_ai_pass` composes. A larger change is queued as a
+ * background pass, which writes drafts for `conversation_id` (a chat about
+ * this review) as it reads, and reports on `jobs://status`. `verify` (on when
+ * left out) has a second model call check each draft before it is written.
+ */
+async gitReviewStartAiPass(reviewId: string, filter: FilterDto, conversationId: string, verify: boolean | null) : Promise<Result<AiPassDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_start_ai_pass", { reviewId, filter, conversationId, verify }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Cancels a background review. The drafts it has written stay.
+ */
+async gitReviewCancelAiPass(jobId: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_cancel_ai_pass", { jobId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getLearningPlan(id: string) : Promise<Result<LearningPlanDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:learning|get_learning_plan", { id }) };
@@ -5088,6 +5115,45 @@ export type AddLearningQuizMissesToRecallRequestDto = { operationId: string; pro
 export type AddLearningTextSourceRequestDto = { operationId: string; sourceId: string; versionId: string; programId: string; title: string; publisher: string | null; text: string }
 export type AddLearningWebSourceRequestDto = { operationId: string; sourceId: string; versionId: string; programId: string; url: string; freshnessPolicy: LearningSourcePolicy }
 export type AdoptLearningSourceVersionRequestDto = { operationId: string; programId: string; sourceId: string; versionId: string; expectedRevision: number }
+/**
+ * The outcome of asking for a review with AI.
+ */
+export type AiPassDto = { mode: AiPassModeDto;
+/**
+ * Files the review covers: for a turn, the files the filter shows; for
+ * a pass, the files it reads (binary, generated and submodule files are
+ * not read, and a pass reads at most a fixed number).
+ */
+files: number;
+/**
+ * Files the filter shows that the pass does not read, and why is in its
+ * final message. Zero for a turn.
+ */
+notCovered: number;
+/**
+ * The pass's job, for `jobs://status` and for cancelling it. `None` for
+ * a turn.
+ */
+jobId: string | null;
+/**
+ * Whether a second model call checks each draft against its lines before
+ * it is written. `false` for a turn.
+ */
+verify: boolean }
+/**
+ * How a review with AI runs.
+ */
+export type AiPassModeDto =
+/**
+ * The change fits one turn. Nothing was started: the message to send in
+ * the review's chat is the one `git_review_compose_ai_pass` composes.
+ */
+"turn" |
+/**
+ * The change is too large for one turn. A background pass was started
+ * and reports on `jobs://status`.
+ */
+"job"
 /**
  * Where a discussion is attached: lines of one version of a file in a round.
  * What the page sends to start a discussion names only the place; the
@@ -14199,6 +14265,7 @@ export type CommandArgs = {
 	git_review_add_comment: { discussionId: string; kind: CommentKindDto; body: string; suggestion?: string | null };
 	git_review_add_discussion: { reviewId: string; anchor: AnchorDto; kind: CommentKindDto; body: string; suggestion?: string | null };
 	git_review_bind_conversation: { conversationId: string; reviewId: string };
+	git_review_cancel_ai_pass: { jobId: string };
 	git_review_compose_ai_pass: { reviewId: string; filter: FilterDto };
 	git_review_compose_handoff: { reviewId: string; scope: HandoffScopeDto };
 	git_review_create: { root: string; comparison: ComparisonSpecDto; title?: string | null };
@@ -14230,6 +14297,7 @@ export type CommandArgs = {
 	git_review_set_repository_settings: { settings: RepositorySettingsDto };
 	git_review_set_state: { reviewId: string; state: ReviewStateDto };
 	git_review_set_viewed: { reviewId: string; path: string; viewed: boolean };
+	git_review_start_ai_pass: { reviewId: string; filter: FilterDto; conversationId: string; verify?: boolean | null };
 	git_review_unwatch: { reviewId: string };
 	git_review_watch: { reviewId: string };
 	health_check: void;
@@ -14718,6 +14786,7 @@ export type CommandResults = {
 	git_review_add_comment: DiscussionDto;
 	git_review_add_discussion: DiscussionDto;
 	git_review_bind_conversation: null;
+	git_review_cancel_ai_pass: null;
 	git_review_compose_ai_pass: string;
 	git_review_compose_handoff: HandoffDto;
 	git_review_create: GitReviewDto;
@@ -14749,6 +14818,7 @@ export type CommandResults = {
 	git_review_set_repository_settings: RepositorySettingsDto;
 	git_review_set_state: null;
 	git_review_set_viewed: null;
+	git_review_start_ai_pass: AiPassDto;
 	git_review_unwatch: null;
 	git_review_watch: null;
 	health_check: HealthStatus;

@@ -2,11 +2,13 @@
 //! (design §6.5, §6.6, §7.2).
 //!
 //! A round whose sides are commits can be read again at any time. One whose
-//! sides are the staged files or the files on disk can only be read while it
-//! is the latest, because git keeps neither. Even then a version is shown only
-//! while it is the one the round recorded (the same id); an edit made since
-//! is refused until the review is refreshed, so the diff under the cursor
-//! never changes by itself. (Keeping the versions is later work.)
+//! sides are the staged files or the files on disk is not in git, so a version
+//! is shown only if it is the one the round recorded (the same id): the
+//! review's own copy of it (`kept`) when it kept one, so an edit made since, or
+//! a later round, does not change what is shown, else the file itself while it
+//! still holds exactly that version. A version that was not kept and has been
+//! edited is refused until the review is refreshed, so the diff under the
+//! cursor never changes by itself.
 
 use super::diff_cache::FileDiff;
 use super::errors::{file_not_in_round, review_not_found, snapshot_not_found, unreadable};
@@ -42,13 +44,10 @@ impl GitReviewService {
         let sources = SnapshotFingerprint::parse(&context.snapshot.fingerprint)
             .ok_or_else(|| unreadable("round", "its fingerprint"))?
             .sources();
-        if !sources.are_kept() && context.snapshot.sequence != context.latest_sequence {
-            return Err(AppError::InvalidState(
-                "This earlier round showed files from your working folder, and Lattice doesn't keep those versions. Refresh to see the files as they are now."
-                    .to_owned(),
-            ));
-        }
         let session = self.session_for(&context.review).await?;
+        let session = self
+            .session_reading(&session, review, &sources, &file)
+            .await?;
         let limits = if extended {
             ReadLimits::EXTENDED
         } else {

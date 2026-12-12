@@ -32,6 +32,8 @@ impl Container {
                 Arc::clone(&self.jobs),
             )),
             Arc::clone(&self.web_page_snapshots) as Arc<dyn ActivitySource>,
+            // Review passes, while one runs.
+            Arc::clone(&self.git_review) as Arc<dyn ActivitySource>,
             Arc::new(crate::features::llm::activity::ModelActivity::new(
                 Arc::clone(&self.llm_instances),
             )),
