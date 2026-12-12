@@ -74,10 +74,12 @@ pub fn verdicts(reply: &str, asked: usize) -> Result<Vec<Verdict>, Unreadable> {
 /// under one of `keys`, or one comment on its own, or the same sits inside it
 /// between prose and a fence.
 ///
-/// Prose around the list may hold brackets of its own (`[src/a.rs]`, `[1]`),
-/// so every opening bracket is tried, and the first complete JSON value from
-/// it is read whatever follows. A list found that way must be empty or hold a
-/// comment, so that `[1]` in a sentence is not mistaken for the answer.
+/// Prose around the list may hold brackets of its own (`[src/a.rs]`, `[1]`,
+/// a literal `[]`), so every opening bracket is tried, and the first complete
+/// JSON value from it is read whatever follows. A list found that way must be
+/// empty or hold a comment, so that `[1]` in a sentence is not mistaken for the
+/// answer. An empty one is the answer only when no list that holds a comment
+/// follows it: a `[]` quoted before the real list must not hide it.
 fn list_in(reply: &str, keys: &[&str]) -> Option<Vec<Value>> {
     let whole = reply.trim();
     if let Some(items) = serde_json::from_str::<Value>(whole)
@@ -86,17 +88,33 @@ fn list_in(reply: &str, keys: &[&str]) -> Option<Vec<Value>> {
     {
         return Some(items);
     }
-    whole
-        .char_indices()
-        .filter(|(_, c)| matches!(c, '[' | '{'))
-        .find_map(|(at, _)| {
-            let value = serde_json::Deserializer::from_str(whole.get(at..)?)
-                .into_iter::<Value>()
-                .next()?
-                .ok()?;
-            list_of(value, keys)
-                .filter(|items| items.is_empty() || items.iter().any(Value::is_object))
-        })
+    let mut empty_seen = false;
+    // Where the last empty list ended: what lies inside it is not a list of
+    // its own.
+    let mut resume = 0;
+    for (at, _) in whole.char_indices().filter(|(_, c)| matches!(c, '[' | '{')) {
+        if at < resume {
+            continue;
+        }
+        let Some(rest) = whole.get(at..) else {
+            continue;
+        };
+        let mut values = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+        let Some(Ok(value)) = values.next() else {
+            continue;
+        };
+        let Some(items) = list_of(value, keys) else {
+            continue;
+        };
+        if items.iter().any(Value::is_object) {
+            return Some(items);
+        }
+        if items.is_empty() {
+            empty_seen = true;
+            resume = at + values.byte_offset();
+        }
+    }
+    empty_seen.then(Vec::new)
 }
 
 /// The list `value` is, or holds under one of `keys`; or `value` alone, when

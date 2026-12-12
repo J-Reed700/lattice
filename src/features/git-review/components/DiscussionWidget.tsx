@@ -143,7 +143,7 @@ export function DiscussionWidget({ discussion, reviewId, folded, focused, onTogg
               comment.status === 'draft' ? (
                 <DraftComment key={comment.id} reviewId={reviewId} comment={comment} />
               ) : (
-                <CommentItem key={comment.id} reviewId={reviewId} comment={comment} />
+                <CommentItem key={comment.id} reviewId={reviewId} discussion={discussion} comment={comment} />
               ),
             )}
           </div>

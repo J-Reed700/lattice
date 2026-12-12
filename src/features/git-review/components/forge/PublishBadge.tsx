@@ -6,13 +6,15 @@ import { cn } from '@/lib/utils';
 import { useLinkedReview } from './ForgeReviewContext';
 import { HostLink } from './HostLink';
 import { useCommentNow, useSetPublishMode } from '../../api/forgePublish';
-import { describePublishState } from '../../model/publish';
+import { canBeOnFile, describePublishState } from '../../model/publish';
 
 const ACTION =
   'rounded-sm underline-offset-4 hover:text-text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
 
 export interface PublishBadgeProps {
   reviewId: string;
+  /** The discussion the comment is in: whether it can be posted on its file depends on where it stands in it. */
+  discussion: Wire.DiscussionDto;
   comment: Wire.CommentDto;
 }
 
@@ -23,7 +25,7 @@ export interface PublishBadgeProps {
  * comment you wrote in a linked review, and on none anywhere else, and on
  * none at all when the host can't be written to.
  */
-export function PublishBadge({ reviewId, comment }: PublishBadgeProps) {
+export function PublishBadge({ reviewId, discussion, comment }: PublishBadgeProps) {
   const linked = useLinkedReview();
   const setMode = useSetPublishMode();
   const now = useCommentNow();
@@ -79,13 +81,14 @@ export function PublishBadge({ reviewId, comment }: PublishBadgeProps) {
           <button type="button" className={ACTION} disabled={busy} onClick={post}>
             Retry
           </button>
-          {linked.capabilities?.fileComments && (
+          {linked.capabilities?.fileComments && canBeOnFile({ discussion, comment }) && (
             <button type="button" className={ACTION} disabled={busy} onClick={postOnFile}>
               Post as file comment
             </button>
           )}
-          <button type="button" className={ACTION} disabled={busy} onClick={() => gather('pending')}>
-            Add to review
+          {/* A comment that failed is in the next review already, and goes again with it: what is left to choose is to take it out. */}
+          <button type="button" className={ACTION} disabled={busy} onClick={() => gather('local')}>
+            Keep local
           </button>
         </>
       )}

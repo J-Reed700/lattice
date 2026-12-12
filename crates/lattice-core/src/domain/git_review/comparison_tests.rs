@@ -111,6 +111,23 @@ fn a_change_request_numbers_from_one() {
     assert_eq!(change_request(1).validate(), Ok(()));
 }
 
+// ---- check_replaceable --------------------------------------------------------------
+
+#[test]
+fn only_a_change_requests_review_keeps_its_comparison() {
+    for spec in every_mode() {
+        let result = spec.check_replaceable();
+        if matches!(spec, ComparisonSpec::ChangeRequest(_)) {
+            assert!(
+                matches!(result, Err(GitReviewError::Refused(_))),
+                "{spec:?}"
+            );
+        } else {
+            assert_eq!(result, Ok(()), "{spec:?}");
+        }
+    }
+}
+
 // ---- check_resolved ---------------------------------------------------------------------
 
 #[test]

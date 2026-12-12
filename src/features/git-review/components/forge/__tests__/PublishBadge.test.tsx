@@ -14,15 +14,16 @@ import {
   READ_ONLY_CAPABILITIES,
   renderLinked,
 } from './forgeFixtures';
-import { draftFixture } from '../../../__tests__/discussionFixtures';
+import { commentFixture, discussionFixture, draftFixture } from '../../../__tests__/discussionFixtures';
 import { failed, ok } from '../../../__tests__/fixtures';
 import { PublishBadge } from '../PublishBadge';
 
 
 type Rendered = Parameters<typeof renderLinked>[1];
 
-function badge(comment: Wire.CommentDto, rendered: Rendered = {}) {
-  const view = renderLinked(<PublishBadge reviewId="r1" comment={comment} />, rendered);
+/** `comment` is the first comment of a discussion of the reader's own, unless `discussion` says otherwise. */
+function badge(comment: Wire.CommentDto, rendered: Rendered = {}, discussion = discussionFixture({ comments: [comment] })) {
+  const view = renderLinked(<PublishBadge reviewId="r1" discussion={discussion} comment={comment} />, rendered);
   return { ...view, user: userEvent.setup() };
 }
 
@@ -61,12 +62,14 @@ describe('where a comment of yours stands', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('says why a comment failed, in the host’s words, and offers to try again or to leave it for the review', () => {
+  it('says why a comment failed, in the host’s words, and offers to try again or to keep it to Lattice', () => {
     badge(own('failed', { publishError: 'The lines are not in the diff' }));
     expect(screen.getByText('Failed')).toBeInTheDocument();
     expect(screen.getByText('The lines are not in the diff')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add to review' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Keep local' })).toBeInTheDocument();
+    // It goes with the next review as it is: there is nothing to add it to.
+    expect(screen.queryByRole('button', { name: 'Add to review' })).not.toBeInTheDocument();
   });
 });
 
@@ -103,6 +106,13 @@ describe('what it does', () => {
     expect(gitReviewCommentNow).toHaveBeenCalledWith('c1', true);
     unmount();
     badge(own('failed'), { linked: linkedFixture({ capabilities: capabilitiesFixture({ fileComments: false }) }) });
+    expect(screen.queryByRole('button', { name: 'Post as file comment' })).not.toBeInTheDocument();
+  });
+
+  it('offers no comment on a file for a reply, which is posted into its thread', () => {
+    const reply = own('failed', { id: 'c2' });
+    badge(reply, {}, discussionFixture({ comments: [commentFixture({ id: 'c1' }), reply] }));
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Post as file comment' })).not.toBeInTheDocument();
   });
 

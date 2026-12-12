@@ -104,18 +104,18 @@ impl ChangeReceiver {
 }
 
 fn push_change(tx: &mpsc::Sender<Change>, asked: &AtomicU64, change: Change) {
-    match change {
-        Change::Rescan => {
-            asked.fetch_add(1, Ordering::AcqRel);
-            // Only to wake the owner; a full queue means it is awake already.
-            let _ = tx.try_send(Change::Rescan);
-        }
-        paths => {
-            // A full queue drops the batch; the rescan it asks for covers it.
-            if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(paths) {
-                asked.fetch_add(1, Ordering::AcqRel);
-            }
-        }
+    let wants_rescan = match change {
+        Change::Rescan => true,
+        // A full queue drops the batch; the rescan it asks for covers it.
+        paths => matches!(tx.try_send(paths), Err(mpsc::error::TrySendError::Full(_))),
+    };
+    if wants_rescan {
+        asked.fetch_add(1, Ordering::AcqRel);
+        // Wakes an owner parked on an empty queue, which the count alone cannot:
+        // one that drained a full queue after the batch was refused would sleep
+        // through it. Once the count is up, a queue still full has batches to
+        // read, and the owner checks the count after each.
+        let _ = tx.try_send(Change::Rescan);
     }
 }
 
