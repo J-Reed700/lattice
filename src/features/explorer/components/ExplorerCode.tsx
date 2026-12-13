@@ -51,6 +51,8 @@ export interface ExplorerCodeProps {
   onCannotEdit?: (_reason: string) => void;
   /** Puts the cursor in the folder's chat. Absent where there is none. */
   onAskInChat?: () => void;
+  /** Wrap long lines to the viewer's width instead of scrolling horizontally. */
+  wrap?: boolean;
 }
 
 /**
@@ -64,7 +66,7 @@ export interface ExplorerCodeProps {
  * marks, the cards and the picked lines stay where they are; the lines they are
  * anchored to are those of what has been typed, so they follow the edits.
  */
-export function ExplorerCode({ root, path, text, language, editing = false, onCannotEdit, onAskInChat }: ExplorerCodeProps) {
+export function ExplorerCode({ root, path, text, language, editing = false, onCannotEdit, onAskInChat, wrap = false }: ExplorerCodeProps) {
   const selection = useExplorerStore((state) => state.selection);
   const highlight = useExplorerStore((state) => state.highlight);
   const setSelection = useExplorerStore((state) => state.setSelection);
@@ -179,6 +181,7 @@ export function ExplorerCode({ root, path, text, language, editing = false, onCa
       path={path}
       text={shownText}
       editing={edit.extension}
+      wrap={wrap}
       language={language}
       selection={selection}
       highlight={highlight?.path === path ? highlight.range : null}

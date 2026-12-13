@@ -229,4 +229,19 @@ describe('CodeViewer', () => {
 
     expect(screen.queryByRole('button', { name: 'Ask here' })).not.toBeInTheDocument();
   });
+
+  it('toggles line wrapping in place without rebuilding the editor', () => {
+    const { rerender } = showViewer({ selection: { startLine: 4, endLine: 4 } });
+    const mounted = editor();
+    expect(view().contentDOM).not.toHaveClass('cm-lineWrapping');
+
+    rerender({ selection: { startLine: 4, endLine: 4 }, wrap: true });
+    expect(editor()).toBe(mounted);
+    expect(view().contentDOM).toHaveClass('cm-lineWrapping');
+    expect(lineClass(4)).toContain('cm-explorer-selected');
+
+    rerender({ selection: { startLine: 4, endLine: 4 }, wrap: false });
+    expect(editor()).toBe(mounted);
+    expect(view().contentDOM).not.toHaveClass('cm-lineWrapping');
+  });
 });
