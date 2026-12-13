@@ -149,7 +149,7 @@ export function IndexingTab() {
     <>
       <PageHeader
         title="Indexing"
-        description="Choose what enters your library and how it stays up to date."
+        description="Choose which folders and documents enter your library and how they stay up to date."
       />
 
       <SettingsSection title="Behavior">
@@ -236,7 +236,7 @@ export function IndexingTab() {
                     void handleAddPattern();
                   }
                 }}
-                placeholder="*.tmp, node_modules, .git"
+                placeholder="*.tmp, Drafts/, node_modules"
               />
             </div>
             <Button
