@@ -11,7 +11,7 @@ use lattice_core::application::contracts::git_review::{
     GitReviewDto, SideDto,
 };
 use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult};
-use lattice_core::application::ports::git_repository::GitRepositoryPort;
+use lattice_core::application::ports::git_repository::GitHistoryPort;
 use lattice_core::application::ports::turn_source::TurnSourcePort;
 use lattice_core::application::services::tool_handles::{
     Discussion as DiscussionHandle, Resume, RevisionFileRef, SourceResult,

@@ -12,8 +12,9 @@
 
 /// How much of a file is looked at for a NUL byte to call it binary, as git
 /// does (`buffer_is_binary` looks at the first 8,000 bytes; 8 KiB is the
-/// design's number).
-pub const BINARY_SNIFF_BYTES: usize = 8 * 1024;
+/// design's number). Defined canonically on [`FileText::BINARY_SNIFF_BYTES`].
+pub const BINARY_SNIFF_BYTES: usize =
+    lattice_core::application::ports::git_repository::FileText::BINARY_SNIFF_BYTES;
 
 /// Largest block of changed lines that still gets inline (word-level) edits.
 /// A bigger block is shown as whole lines; that is a bound, not an error.

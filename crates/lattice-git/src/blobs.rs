@@ -25,15 +25,11 @@ use crate::repo::GixRepository;
 use crate::view;
 use crate::worktree::{hash_bytes, link_text, unhashed_id, Files, Present, Probe};
 use gix::ObjectId;
-use lattice_core::application::ports::git_repository::{
-    BlobSource, FileText, LineEnding, ReadLimits,
-};
-use lattice_core::domain::git_review::{line_count, BlobId, FileMode, RepoPath};
+use lattice_core::application::ports::git_repository::{BlobSource, FileText, ReadLimits};
+use lattice_core::domain::git_review::{BlobId, FileMode, RepoPath};
 use lattice_core::shared::error::{AppError, Result};
 use std::fs::File;
 use std::io::Read;
-
-const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
 
 pub(crate) fn read(
     repo: &GixRepository,
@@ -100,9 +96,9 @@ fn read_object(
     if id.is_empty_blob() {
         let version = blob_id(&id)?;
         return Ok(if marked_binary {
-            binary(0, version)
+            FileText::binary(version, 0)
         } else {
-            describe(Vec::new(), version)
+            FileText::decode_owned(Vec::new(), version)
         });
     }
     let header = handle.find_header(id).map_err(|err| {
@@ -118,12 +114,12 @@ fn read_object(
     let size = header.size();
     let version = blob_id(&id)?;
     if marked_binary {
-        return Ok(binary(size, version));
+        return Ok(FileText::binary(version, size));
     }
     if size > limits.max_bytes {
         // Not read: past the limit, and the object store can't hand over just
         // a prefix. A large binary file therefore shows as too large.
-        return Ok(too_large(size, version));
+        return Ok(FileText::too_large(version, size));
     }
     let object = handle
         .find_object(id)
@@ -131,7 +127,10 @@ fn read_object(
     let mut blob = object
         .try_into_blob()
         .map_err(|err| unrepresentable(&hex(&id), err))?;
-    Ok(describe(std::mem::take(&mut blob.data), version))
+    Ok(FileText::decode_owned(
+        std::mem::take(&mut blob.data),
+        version,
+    ))
 }
 
 fn read_worktree(
@@ -152,9 +151,12 @@ fn read_worktree(
             // A `-diff` attribute reads a link as it reads a file, and the
             // staged link was read that way (`read_object`).
             if marked_binary(handle, path) {
-                return Ok(binary(u64::try_from(text.len()).unwrap_or(u64::MAX), id));
+                return Ok(FileText::binary(
+                    id,
+                    u64::try_from(text.len()).unwrap_or(u64::MAX),
+                ));
             }
-            Ok(describe(text, id))
+            Ok(FileText::decode_owned(text, id))
         }
         Probe::Present(present) => read_file(
             handle,
@@ -182,7 +184,10 @@ fn read_file(
     // one past the hashing cap. A file that isn't read in full is hashed (or
     // named) by `id_of`; one that is read in full is hashed from what was read.
     if marked_binary {
-        return Ok(binary(size, blob_id(&files.id_of(handle, present)?)?));
+        return Ok(FileText::binary(
+            blob_id(&files.id_of(handle, present)?)?,
+            size,
+        ));
     }
     if size > limits.max_bytes {
         // Only the first 8 KiB is read, to tell a large binary file from a
@@ -193,10 +198,10 @@ fn read_file(
             .read_to_end(&mut head)
             .map_err(|err| read_failed("a file", err))?;
         let id = blob_id(&files.id_of(handle, present)?)?;
-        return Ok(if head.contains(&0) {
-            binary(size, id)
+        return Ok(if FileText::is_binary_bytes(&head) {
+            FileText::binary(id, size)
         } else {
-            too_large(size, id)
+            FileText::too_large(id, size)
         });
     }
     let mut bytes = Vec::new();
@@ -211,10 +216,13 @@ fn read_file(
         // Only one byte past the limit was read; the file's size now is what
         // the column says it is.
         let grown = file.metadata().map_or(read, |found| found.len().max(read));
-        return Ok(too_large(grown, blob_id(&files.id_of(handle, present)?)?));
+        return Ok(FileText::too_large(
+            blob_id(&files.id_of(handle, present)?)?,
+            grown,
+        ));
     }
     let id = worktree_id(handle, present, &bytes)?;
-    Ok(describe(bytes, id))
+    Ok(FileText::decode_owned(bytes, id))
 }
 
 /// The id of a worktree file whose bytes were read in full: their hash, as
@@ -227,82 +235,6 @@ fn worktree_id(handle: &gix::Repository, present: &Present, bytes: &[u8]) -> Res
         hash_bytes(handle, bytes)?
     };
     blob_id(&id)
-}
-
-fn binary(size: u64, id: BlobId) -> FileText {
-    FileText {
-        id,
-        text: None,
-        binary: true,
-        too_large: false,
-        lossy: false,
-        line_ending: LineEnding::default(),
-        line_count: 0,
-        size,
-    }
-}
-
-fn too_large(size: u64, id: BlobId) -> FileText {
-    FileText {
-        id,
-        text: None,
-        binary: false,
-        too_large: true,
-        lossy: false,
-        line_ending: LineEnding::default(),
-        line_count: 0,
-        size,
-    }
-}
-
-/// Bytes as a column shows them: binary if they hold a NUL near the start,
-/// else text with a UTF-8 byte-order mark stripped and anything that isn't
-/// UTF-8 replaced, which is reported as `lossy`.
-fn describe(mut bytes: Vec<u8>, id: BlobId) -> FileText {
-    let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let head = bytes.get(..BINARY_SNIFF_BYTES).unwrap_or(&bytes);
-    if head.contains(&0) {
-        return binary(size, id);
-    }
-    if bytes.starts_with(&UTF8_BOM) {
-        bytes.drain(..UTF8_BOM.len());
-    }
-    let (text, lossy) = match String::from_utf8(bytes) {
-        Ok(text) => (text, false),
-        Err(err) => (String::from_utf8_lossy(err.as_bytes()).into_owned(), true),
-    };
-    FileText {
-        id,
-        line_ending: line_ending(&text),
-        line_count: line_count(&text),
-        text: Some(text),
-        binary: false,
-        too_large: false,
-        lossy,
-        size,
-    }
-}
-
-/// `Lf` when no line ends in `\r\n` (including text with no line break at
-/// all), `CrLf` when every line break is `\r\n`, `Mixed` otherwise.
-fn line_ending(text: &str) -> LineEnding {
-    let (mut crlf, mut lf) = (0usize, 0usize);
-    let mut previous = 0u8;
-    for byte in text.bytes() {
-        if byte == b'\n' {
-            if previous == b'\r' {
-                crlf += 1;
-            } else {
-                lf += 1;
-            }
-        }
-        previous = byte;
-    }
-    match (crlf, lf) {
-        (0, _) => LineEnding::Lf,
-        (_, 0) => LineEnding::CrLf,
-        _ => LineEnding::Mixed,
-    }
 }
 
 #[cfg(test)]

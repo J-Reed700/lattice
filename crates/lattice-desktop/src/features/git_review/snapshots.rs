@@ -64,7 +64,7 @@ impl GitReviewService {
         let now = self.now();
         let review = ReviewRecord {
             id: fresh_id(ReviewId::parse)?,
-            root: Some(root),
+            root: Some(root.into_string()),
             title: title
                 .unwrap_or_else(|| default_title(&asked, captured.default_branch.as_deref())),
             comparison: asked,

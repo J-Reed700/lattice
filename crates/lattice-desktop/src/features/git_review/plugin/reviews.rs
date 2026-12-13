@@ -73,6 +73,7 @@ pub async fn git_review_create(
     let comparison = ComparisonSpec::try_from(comparison)?;
     Ok(container
         .git_review()
+        .snapshots()
         .create(&root, comparison, title)
         .await?)
 }
@@ -112,6 +113,7 @@ pub async fn git_review_set_comparison(
     let comparison = ComparisonSpec::try_from(comparison)?;
     Ok(container
         .git_review()
+        .snapshots()
         .set_comparison(&id, comparison)
         .await?)
 }
@@ -125,7 +127,7 @@ pub async fn git_review_refresh(
     container: State<'_, Container>,
 ) -> Result<RefreshOutcomeDto, ApiError> {
     let id = args::review_id(&review_id)?;
-    Ok(container.git_review().refresh(&id).await?)
+    Ok(container.git_review().snapshots().refresh(&id).await?)
 }
 
 #[tauri::command]

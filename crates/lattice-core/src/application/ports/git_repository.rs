@@ -9,8 +9,8 @@
 //! domain's; this port adds only what is about reaching a repository.
 
 use crate::domain::git_review::{
-    BlobId, BlobRef, ChangeStatus, CommitId, HeadState, LineSpan, ObjectFormat, RefName, RepoPath,
-    RevSpec, TreeId,
+    line_count, BlobId, BlobRef, ChangeStatus, CommitId, HeadState, LineSpan, ObjectFormat,
+    RefName, RepoPath, RevSpec, TreeId,
 };
 use crate::shared::error::Result;
 use std::path::Path;
@@ -23,7 +23,8 @@ pub trait GitOpenerPort: Send + Sync {
     fn open(&self, path: &Path) -> Result<Arc<dyn GitRepositoryPort>>;
 }
 
-pub trait GitRepositoryPort: Send + Sync + std::fmt::Debug {
+/// Static and head-level identity of an opened repository.
+pub trait GitRepoIdentity: Send + Sync + std::fmt::Debug {
     /// The canonical worktree root.
     fn root(&self) -> &Path;
     /// The canonical git directory (it holds `HEAD`, the index and the refs),
@@ -40,6 +41,13 @@ pub trait GitRepositoryPort: Send + Sync + std::fmt::Debug {
     /// the local branch of that name); without one, a local `main`, then
     /// `origin/main`, then `master` and `origin/master`; `None` if none exist.
     fn default_branch(&self) -> Result<Option<RefName>>;
+    /// The repository's remotes and their fetch URLs, for matching a forge
+    /// project (design §11.8).
+    fn remotes(&self) -> Result<Vec<Remote>>;
+}
+
+/// Commit graph, ref listing, revision resolution, and blame queries.
+pub trait GitHistoryPort: Send + Sync + std::fmt::Debug {
     fn refs(&self, filter: &RefFilter, limit: usize) -> Result<Vec<RefSummary>>;
     fn resolve(&self, spec: &RevSpec) -> Result<CommitId>;
     fn merge_base(&self, a: &CommitId, b: &CommitId) -> Result<Option<CommitId>>;
@@ -56,6 +64,14 @@ pub trait GitRepositoryPort: Send + Sync + std::fmt::Debug {
         limit: usize,
     ) -> Result<Vec<CommitSummary>>;
     fn commit(&self, id: &CommitId) -> Result<CommitDetail>;
+    /// Who last changed each of `lines` of `path` as of `at`. A span longer
+    /// than 2,000 lines is clipped to its first 2,000: the spans returned say
+    /// how far it got.
+    fn blame(&self, at: &CommitId, path: &RepoPath, lines: LineSpan) -> Result<Vec<BlameSpan>>;
+}
+
+/// Tree diffs, blob/file reads, index inspection, and `.gitattributes`.
+pub trait GitDiffPort: Send + Sync + std::fmt::Debug {
     /// The changed files between two tree sources (design §6.5).
     fn changes(
         &self,
@@ -85,6 +101,10 @@ pub trait GitRepositoryPort: Send + Sync + std::fmt::Debug {
     fn attributes_for(&self, paths: &[RepoPath]) -> Vec<Result<PathAttributes>> {
         paths.iter().map(|path| self.attributes(path)).collect()
     }
+}
+
+/// Worktree ignore checks and staleness fingerprinting.
+pub trait GitWorktreePort: Send + Sync + std::fmt::Debug {
     /// For each of `paths`, in order: whether the repository's ignore rules
     /// leave it out (`.gitignore` files at every level, `.git/info/exclude` and
     /// `core.excludesFile`, read as git reads them). A path inside an ignored
@@ -95,17 +115,22 @@ pub trait GitRepositoryPort: Send + Sync + std::fmt::Debug {
     /// is not judged and counts as not ignored. Cheap next to a status walk,
     /// and reads no file's contents.
     fn ignored(&self, paths: &[RepoPath]) -> Result<Vec<bool>>;
-    /// Who last changed each of `lines` of `path` as of `at`. A span longer
-    /// than 2,000 lines is clipped to its first 2,000: the spans returned say
-    /// how far it got.
-    fn blame(&self, at: &CommitId, path: &RepoPath, lines: LineSpan) -> Result<Vec<BlameSpan>>;
     /// Cheap: changes whenever anything a review could show has changed
     /// (design §6.7). Reads a file's contents only where its size and time
     /// can't say whether it changed.
     fn fingerprint(&self, options: &FingerprintOptions) -> Result<RepoFingerprint>;
-    /// The repository's remotes and their fetch URLs, for matching a forge
-    /// project (design §11.8).
-    fn remotes(&self) -> Result<Vec<Remote>>;
+}
+
+/// Full read-only git repository port combining identity, history, diff, and
+/// worktree capabilities.
+pub trait GitRepositoryPort:
+    GitRepoIdentity + GitHistoryPort + GitDiffPort + GitWorktreePort
+{
+}
+
+impl<T> GitRepositoryPort for T where
+    T: GitRepoIdentity + GitHistoryPort + GitDiffPort + GitWorktreePort
+{
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -297,6 +322,28 @@ impl LineEnding {
             Self::Mixed => "mixed",
         }
     }
+
+    /// `Lf` when no line ends in `\r\n` (including text with no line break at
+    /// all), `CrLf` when every line break is `\r\n`, `Mixed` otherwise.
+    pub fn detect(text: &str) -> Self {
+        let (mut crlf, mut lf) = (0usize, 0usize);
+        let mut previous = 0u8;
+        for byte in text.bytes() {
+            if byte == b'\n' {
+                if previous == b'\r' {
+                    crlf += 1;
+                } else {
+                    lf += 1;
+                }
+            }
+            previous = byte;
+        }
+        match (crlf, lf) {
+            (0, _) => Self::Lf,
+            (_, 0) => Self::CrLf,
+            _ => Self::Mixed,
+        }
+    }
 }
 
 /// One version of a file as text. `text` is the decoded bytes verbatim
@@ -321,6 +368,97 @@ pub struct FileText {
     pub line_count: u32,
     /// Bytes.
     pub size: u64,
+}
+
+impl FileText {
+    /// How much of a file is looked at for a NUL byte to call it binary, as git
+    /// does (`buffer_is_binary` looks at the first 8,000 bytes; 8 KiB is the
+    /// design's number).
+    pub const BINARY_SNIFF_BYTES: usize = 8 * 1024;
+
+    const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+
+    /// Whether the first [`Self::BINARY_SNIFF_BYTES`] bytes contain a NUL byte.
+    pub fn is_binary_bytes(bytes: &[u8]) -> bool {
+        let head = bytes.get(..Self::BINARY_SNIFF_BYTES).unwrap_or(bytes);
+        head.contains(&0)
+    }
+
+    /// A file that carries no text because it is binary.
+    pub fn binary(id: BlobId, size: u64) -> Self {
+        Self::undecoded(id, size, true, false)
+    }
+
+    /// A file that carries no text because it exceeds the read size limit.
+    pub fn too_large(id: BlobId, size: u64) -> Self {
+        Self::undecoded(id, size, false, true)
+    }
+
+    /// Decodes `bytes` under `limits`, with the `id` of what was read.
+    ///
+    /// `bytes` may be the start of a longer file, cut one byte past the limit;
+    /// `total_size` is the file's true size when the source reported it. Past
+    /// the limit (or when binary) there is no text, and `size` is the true
+    /// size if known, else at least how much was read.
+    pub fn decode(bytes: &[u8], total_size: Option<u64>, limits: &ReadLimits, id: BlobId) -> Self {
+        let read = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        let size = total_size.unwrap_or(read).max(read);
+        let binary = Self::is_binary_bytes(bytes);
+        let too_large = size > limits.max_bytes;
+        if too_large || binary {
+            return Self::undecoded(id, size, binary, too_large);
+        }
+        let body = bytes.strip_prefix(&Self::UTF8_BOM).unwrap_or(bytes);
+        let (text, lossy) = match std::str::from_utf8(body) {
+            Ok(text) => (text.to_owned(), false),
+            Err(_) => (String::from_utf8_lossy(body).into_owned(), true),
+        };
+        Self::from_decoded(id, text, lossy, size)
+    }
+
+    /// Decodes owned `bytes` whose size has already been checked against any
+    /// caller-side limit: avoids copying when the bytes are valid UTF-8 with
+    /// no BOM.
+    pub fn decode_owned(mut bytes: Vec<u8>, id: BlobId) -> Self {
+        let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if Self::is_binary_bytes(&bytes) {
+            return Self::binary(id, size);
+        }
+        if bytes.starts_with(&Self::UTF8_BOM) {
+            bytes.drain(..Self::UTF8_BOM.len());
+        }
+        let (text, lossy) = match String::from_utf8(bytes) {
+            Ok(text) => (text, false),
+            Err(err) => (String::from_utf8_lossy(err.as_bytes()).into_owned(), true),
+        };
+        Self::from_decoded(id, text, lossy, size)
+    }
+
+    fn undecoded(id: BlobId, size: u64, binary: bool, too_large: bool) -> Self {
+        Self {
+            id,
+            text: None,
+            binary,
+            too_large,
+            lossy: false,
+            line_ending: LineEnding::default(),
+            line_count: 0,
+            size,
+        }
+    }
+
+    fn from_decoded(id: BlobId, text: String, lossy: bool, size: u64) -> Self {
+        Self {
+            id,
+            line_ending: LineEnding::detect(&text),
+            line_count: line_count(&text),
+            text: Some(text),
+            binary: false,
+            too_large: false,
+            lossy,
+            size,
+        }
+    }
 }
 
 /// What `.gitattributes` says about a path.
@@ -385,3 +523,7 @@ pub struct Remote {
     /// an `https://` URL, no password in any other scheme's.
     pub fetch_url: String,
 }
+
+#[cfg(test)]
+#[path = "git_repository_tests.rs"]
+mod tests;

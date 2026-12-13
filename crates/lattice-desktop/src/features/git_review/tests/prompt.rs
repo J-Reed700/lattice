@@ -8,7 +8,7 @@ use super::turn::{
 use crate::features::git_review::discussions::Writer;
 use crate::features::git_review::turn::ReviewTurn;
 use lattice_core::application::contracts::git_review::{AnchorDto, GitReviewDto, SideDto};
-use lattice_core::application::ports::git_repository::GitRepositoryPort;
+use lattice_core::application::ports::git_repository::GitHistoryPort;
 use lattice_core::application::ports::turn_source::TurnSourcePort;
 use lattice_core::application::services::model_contract::shown::Kind;
 use lattice_core::application::services::tool_handles::{

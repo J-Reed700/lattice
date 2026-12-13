@@ -2,7 +2,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use lattice_core::application::ports::forge::{ForgePort, OutgoingTarget};
+use lattice_core::application::ports::forge::{ForgeReadPort, OutgoingTarget};
 use lattice_core::domain::git_review::forge_position::{LinePoint, PositionTarget};
 use lattice_core::domain::git_review::{ForgeHost, ForgeKind, RepoPath, Side};
 use serde_json::json;

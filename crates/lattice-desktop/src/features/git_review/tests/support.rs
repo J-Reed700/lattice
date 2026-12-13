@@ -8,9 +8,9 @@ use lattice_core::application::contracts::git_review::{
 };
 use lattice_core::application::ports::git_repository::{
     BlameSpan, BlobSource, ChangeOptions, ChangeSet, CommitDetail, CommitRange, CommitSummary,
-    FileChangeRecord, FileText, FingerprintOptions, GitOpenerPort, GitRepositoryPort, LineEnding,
-    PathAttributes, ReadLimits, RefFilter, RefKind, RefSummary, Remote, RepoFingerprint, Signature,
-    TreeSource,
+    FileChangeRecord, FileText, FingerprintOptions, GitDiffPort, GitHistoryPort, GitOpenerPort,
+    GitRepoIdentity, GitRepositoryPort, GitWorktreePort, LineEnding, PathAttributes, ReadLimits,
+    RefFilter, RefKind, RefSummary, Remote, RepoFingerprint, Signature, TreeSource,
 };
 use lattice_core::application::ports::text_diff::TextDiffPort;
 use lattice_core::domain::git_review::filter::Filter;
@@ -264,7 +264,7 @@ fn blob_ref(text: &str) -> BlobRef {
     }
 }
 
-impl GitRepositoryPort for FakeRepo {
+impl GitRepoIdentity for FakeRepo {
     fn root(&self) -> &Path {
         &self.root
     }
@@ -306,6 +306,21 @@ impl GitRepositoryPort for FakeRepo {
             .map(|name| RefName::branch(name).unwrap()))
     }
 
+    fn remotes(&self) -> Result<Vec<Remote>> {
+        Ok(self
+            .state
+            .lock()
+            .remotes
+            .iter()
+            .map(|(name, fetch_url)| Remote {
+                name: name.clone(),
+                fetch_url: fetch_url.clone(),
+            })
+            .collect())
+    }
+}
+
+impl GitHistoryPort for FakeRepo {
     fn refs(&self, filter: &RefFilter, limit: usize) -> Result<Vec<RefSummary>> {
         let state = self.state.lock();
         let against = filter
@@ -425,6 +440,12 @@ impl GitRepositoryPort for FakeRepo {
         })
     }
 
+    fn blame(&self, _at: &CommitId, _path: &RepoPath, _lines: LineSpan) -> Result<Vec<BlameSpan>> {
+        Ok(Vec::new())
+    }
+}
+
+impl GitDiffPort for FakeRepo {
     fn changes(
         &self,
         from: &TreeSource,
@@ -544,7 +565,9 @@ impl GitRepositoryPort for FakeRepo {
         self.attribute_batches.fetch_add(1, Ordering::SeqCst);
         paths.iter().map(|path| self.attributes(path)).collect()
     }
+}
 
+impl GitWorktreePort for FakeRepo {
     fn ignored(&self, paths: &[RepoPath]) -> Result<Vec<bool>> {
         self.ignore_checks.fetch_add(1, Ordering::SeqCst);
         let state = self.state.lock();
@@ -567,10 +590,6 @@ impl GitRepositoryPort for FakeRepo {
             .collect())
     }
 
-    fn blame(&self, _at: &CommitId, _path: &RepoPath, _lines: LineSpan) -> Result<Vec<BlameSpan>> {
-        Ok(Vec::new())
-    }
-
     fn fingerprint(&self, options: &FingerprintOptions) -> Result<RepoFingerprint> {
         while self.stalled.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(5));
@@ -586,19 +605,6 @@ impl GitRepositoryPort for FakeRepo {
             index: options.index.then(|| digest(&state.index)),
             worktree: options.worktree.map(|_| digest(&state.worktree)),
         })
-    }
-
-    fn remotes(&self) -> Result<Vec<Remote>> {
-        Ok(self
-            .state
-            .lock()
-            .remotes
-            .iter()
-            .map(|(name, fetch_url)| Remote {
-                name: name.clone(),
-                fetch_url: fetch_url.clone(),
-            })
-            .collect())
     }
 }
 

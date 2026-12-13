@@ -7,7 +7,7 @@
 //! with.
 
 use base64::Engine;
-use lattice_core::application::ports::forge::{ForgePort, RemoteImage};
+use lattice_core::application::ports::forge::{ForgeImagePort, RemoteImage};
 use lattice_core::domain::git_review::{ForgeHost, ForgeKind};
 use lru::LruCache;
 use parking_lot::Mutex;
@@ -43,7 +43,8 @@ impl Avatars {
     /// `forge`; `None` when it can't be had.
     pub async fn data_url(
         &self,
-        forge: &dyn ForgePort,
+        forge: &dyn ForgeImagePort,
+        kind: ForgeKind,
         host: &ForgeHost,
         url: &str,
     ) -> Option<String> {
@@ -51,7 +52,7 @@ impl Avatars {
         if let Some(hit) = self.kept.lock().get(&key) {
             return Some(hit.clone());
         }
-        let asked = sized(forge.kind(), url);
+        let asked = sized(kind, url);
         let image = match forge.fetch_image(&asked, AVATAR_LIMIT).await {
             Ok(image) => image,
             Err(error) => {

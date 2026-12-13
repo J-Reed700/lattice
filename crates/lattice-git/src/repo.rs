@@ -18,8 +18,8 @@ use crate::{
 use gix::sec::Permission;
 use lattice_core::application::ports::git_repository::{
     BlameSpan, BlobSource, ChangeOptions, ChangeSet, CommitDetail, CommitRange, CommitSummary,
-    FileText, FingerprintOptions, GitRepositoryPort, PathAttributes, ReadLimits, RefFilter,
-    RefSummary, Remote, RepoFingerprint, TreeSource,
+    FileText, FingerprintOptions, GitDiffPort, GitHistoryPort, GitRepoIdentity, GitWorktreePort,
+    PathAttributes, ReadLimits, RefFilter, RefSummary, Remote, RepoFingerprint, TreeSource,
 };
 use lattice_core::domain::git_review::{
     BlobRef, CommitId, FileMode, HeadState, LineSpan, ObjectFormat, RefName, RepoPath, RevSpec,
@@ -217,7 +217,7 @@ fn lock_down(repo: &mut gix::Repository) -> Result<()> {
     Ok(())
 }
 
-impl GitRepositoryPort for GixRepository {
+impl GitRepoIdentity for GixRepository {
     fn root(&self) -> &Path {
         &self.root
     }
@@ -242,6 +242,12 @@ impl GitRepositoryPort for GixRepository {
         refs::default_branch(self)
     }
 
+    fn remotes(&self) -> Result<Vec<Remote>> {
+        Ok(remotes::configured(&self.handle()))
+    }
+}
+
+impl GitHistoryPort for GixRepository {
     fn refs(&self, filter: &RefFilter, limit: usize) -> Result<Vec<RefSummary>> {
         refs::list(self, filter, limit)
     }
@@ -267,6 +273,12 @@ impl GitRepositoryPort for GixRepository {
         resolve::commit(self, id)
     }
 
+    fn blame(&self, at: &CommitId, path: &RepoPath, lines: LineSpan) -> Result<Vec<BlameSpan>> {
+        blame::blame(self, at, path, lines)
+    }
+}
+
+impl GitDiffPort for GixRepository {
     fn changes(
         &self,
         from: &TreeSource,
@@ -316,21 +328,15 @@ impl GitRepositoryPort for GixRepository {
     fn attributes_for(&self, paths: &[RepoPath]) -> Vec<Result<PathAttributes>> {
         attributes::of_all(self, paths)
     }
+}
 
+impl GitWorktreePort for GixRepository {
     fn ignored(&self, paths: &[RepoPath]) -> Result<Vec<bool>> {
         ignored::of(self, paths)
     }
 
-    fn blame(&self, at: &CommitId, path: &RepoPath, lines: LineSpan) -> Result<Vec<BlameSpan>> {
-        blame::blame(self, at, path, lines)
-    }
-
     fn fingerprint(&self, options: &FingerprintOptions) -> Result<RepoFingerprint> {
         fingerprint::of(self, options)
-    }
-
-    fn remotes(&self) -> Result<Vec<Remote>> {
-        Ok(remotes::configured(&self.handle()))
     }
 }
 

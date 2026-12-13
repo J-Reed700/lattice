@@ -14,8 +14,10 @@ use lattice_core::application::contracts::git_review::{
     ChangeRequestDto, ChangeRequestSummaryDto, DiscussionDto, ForgeUserDto, GitReviewDto,
     ReviewSourceDto, TimelineDto, TimelineItemDto,
 };
-use lattice_core::application::ports::forge::{token_service, ForgePort, ForgeUser, TimelineItem};
-use lattice_core::domain::git_review::forge::ForgeCapabilities;
+use lattice_core::application::ports::forge::{
+    token_service, ForgeImagePort, ForgePort, ForgeUser, TimelineItem,
+};
+use lattice_core::domain::git_review::forge::{ForgeCapabilities, ForgeKind};
 use lattice_core::domain::git_review::{ComparisonSpec, ForgeHost, ReviewId};
 use lattice_core::shared::Result;
 use std::collections::HashMap;
@@ -47,7 +49,9 @@ impl GitReviewService {
         if let Some(forge) = &forge {
             let mut people: Vec<&ForgeUser> = vec![&request.summary.author];
             people.extend(request.reviewers.iter().map(|reviewer| &reviewer.user));
-            let pictures = self.pictures(forge, &linked.cr.host, &people).await;
+            let pictures = self
+                .pictures(forge.as_ref(), forge.kind(), &linked.cr.host, &people)
+                .await;
             dto.author = user_dto(&request.summary.author, &pictures);
             for (shown, reviewer) in dto.reviewers.iter_mut().zip(&request.reviewers) {
                 shown.user = user_dto(&reviewer.user, &pictures);
@@ -62,7 +66,9 @@ impl GitReviewService {
         let forge = self.forge_for(&linked.cr.host).await?;
         let listing = forge.timeline(&linked.cr).await?;
         let people: Vec<&ForgeUser> = listing.items.iter().filter_map(person_of).collect();
-        let pictures = self.pictures(&forge, &linked.cr.host, &people).await;
+        let pictures = self
+            .pictures(forge.as_ref(), forge.kind(), &linked.cr.host, &people)
+            .await;
         let items = listing
             .items
             .iter()
@@ -142,7 +148,9 @@ impl GitReviewService {
             })
             .collect();
         let refs: Vec<&ForgeUser> = people.iter().collect();
-        let pictures = self.pictures(&forge, &host, &refs).await;
+        let pictures = self
+            .pictures(forge.as_ref(), forge.kind(), &host, &refs)
+            .await;
         for comment in discussions
             .iter_mut()
             .flat_map(|found| found.comments.iter_mut())
@@ -189,7 +197,8 @@ impl GitReviewService {
     /// URLs, fetched together; at most [`MOST_AVATARS`] distinct ones.
     pub(super) async fn pictures(
         &self,
-        forge: &Arc<dyn ForgePort>,
+        forge: &dyn ForgeImagePort,
+        kind: ForgeKind,
         host: &ForgeHost,
         people: &[&ForgeUser],
     ) -> HashMap<String, String> {
@@ -207,7 +216,7 @@ impl GitReviewService {
         }
         let fetched = futures::future::join_all(urls.iter().map(|url| async {
             hub.avatars()
-                .data_url(forge.as_ref(), host, url)
+                .data_url(forge, kind, host, url)
                 .await
                 .map(|data| ((*url).to_owned(), data))
         }))
