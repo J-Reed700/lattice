@@ -122,7 +122,7 @@ export function PreparingFor({ programId, goal, profile, loading, loadError, onR
           <h2 id={`${uid}-heading`} className="text-xxs font-semibold uppercase tracking-wider text-text-muted">
             Preparing for
           </h2>
-          <p className="mt-1 line-clamp-2 text-sm font-medium text-text-primary">{goal}</p>
+          <p className="mt-1 text-sm font-medium text-text-primary">{goal}</p>
           {details && <p className="mt-1 whitespace-pre-line text-xs text-text-secondary">{details}</p>}
           {interviewAt !== null && (
             <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-text-secondary">

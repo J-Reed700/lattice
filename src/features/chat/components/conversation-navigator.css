@@ -23,12 +23,6 @@
   box-shadow: var(--shadow-lg);
 }
 
-@container chat-panel (width < 28rem) {
-  .conversation-navigator {
-    display: none;
-  }
-}
-
 .conversation-navigator-heading,
 .conversation-navigator-actions {
   display: flex;
@@ -123,3 +117,24 @@
   color: hsl(var(--text-muted));
 }
 .conversation-checkpoint[aria-current] .conversation-checkpoint-number { color: hsl(var(--accent)); }
+
+@container chat-panel (width < 28rem) {
+  .conversation-navigator {
+    top: 8px;
+    right: 6px;
+    width: 30px;
+    padding: 1px;
+  }
+
+  .conversation-navigator[data-expanded] {
+    width: min(220px, calc(100% - 16px));
+    height: min(360px, calc(100% - 16px));
+    padding: 5px;
+  }
+
+  .conversation-navigator-control {
+    min-width: 26px;
+    height: 26px;
+    padding: 0 3px;
+  }
+}

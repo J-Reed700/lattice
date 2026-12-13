@@ -22,14 +22,12 @@ export const ToastContainer: React.FC = () => {
   const dismissAll = useToastStore(state => state.dismissAll);
   const dismissToast = useToastStore(state => state.dismissToast);
 
-  // Global keyboard shortcut: Esc to dismiss all toasts when no modal/popover owns Esc
+  // Global keyboard shortcut: Esc to dismiss all toasts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || toasts.length === 0) return;
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper]')) {
-        return;
+      if (e.key === 'Escape' && toasts.length > 0) {
+        dismissAll();
       }
-      dismissAll();
     };
 
     window.addEventListener('keydown', handleKeyDown);

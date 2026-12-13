@@ -134,16 +134,16 @@ export function CorpusRow({
             <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
           </RowAction>
         ) : null}
-        <button
-          type="button"
-          aria-label={`Actions for ${doc.fileName}`}
-          onClick={event => { event.stopPropagation(); onContextMenu(event); }}
-          onDoubleClick={event => event.stopPropagation()}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-muted transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <MoreHorizontal className="h-4 w-4" />
-        </button>
       </div>
+      <button
+        type="button"
+        aria-label={`Actions for ${doc.fileName}`}
+        onClick={event => { event.stopPropagation(); onContextMenu(event); }}
+        onDoubleClick={event => event.stopPropagation()}
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-muted opacity-60 transition-[opacity,background-color,color] duration-fast group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-surface-raised hover:text-text-primary hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <MoreHorizontal className="h-4 w-4" />
+      </button>
     </div>
   );
 }

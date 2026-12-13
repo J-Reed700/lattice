@@ -83,11 +83,13 @@ describe('ScopeBar', () => {
     const user = userEvent.setup();
     const onToggleTree = vi.fn();
     const { rerender } = render(inRouter(<ScopeBar root={{ root: ROOT, name: 'project' }} onClose={vi.fn()} onToggleTree={onToggleTree} />));
-    await user.click(screen.getByRole('button', { name: 'Hide folder tree' }));
+    const hideButton = screen.getByRole('button', { name: 'Hide folder tree' });
+    expect(hideButton).toHaveAttribute('aria-pressed', 'true');
+    await user.click(hideButton);
     expect(onToggleTree).toHaveBeenCalledOnce();
 
     rerender(inRouter(<ScopeBar root={{ root: ROOT, name: 'project' }} onClose={vi.fn()} treeHidden onToggleTree={onToggleTree} />));
-    expect(screen.getByRole('button', { name: 'Show folder tree' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Show folder tree' })).toHaveAttribute('aria-pressed', 'false');
   });
 });
 

@@ -459,7 +459,7 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
             </section>
           </main>
 
-          <div className={wideTutor || tab === 'tutor' || tab === 'canvas' ? 'hidden' : undefined}>
+          <div className={wideTutor ? 'hidden' : undefined}>
             <CourseProvenance
               program={program}
               outlineGeneration={outlineGeneration}

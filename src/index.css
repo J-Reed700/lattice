@@ -814,3 +814,13 @@
   .source-reader,
   .reader-pane { animation: none !important; transition: none !important; }
 }
+
+/* Theme switches snap synchronously so opposing foreground/background token
+   pairs (like --action / --action-fg) never pass through a low-contrast
+   mid-transition state. */
+[data-theme-switching],
+[data-theme-switching] *,
+[data-theme-switching] *::before,
+[data-theme-switching] *::after {
+  transition: none !important;
+}

@@ -173,7 +173,7 @@ export function PracticeArea({ program, currentLesson, currentModule, view }: Pr
 
   return (
     <div className="space-y-4">
-      {kind !== 'home' && kind !== 'coding' && (
+      {kind !== 'home' && (
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"

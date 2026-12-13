@@ -146,7 +146,7 @@ export function LessonCard({ lesson, moduleId, outlineEvidence, onOpenOutlineCit
           if (await onSelect() === false) return;
           setExpanded(nextExpanded);
         })} className="studio-lesson-toggle">
-          <span className="studio-lesson-row-title">{lesson.title}</span>
+          <span className="studio-lesson-row-title">{expanded ? 'Lesson' : lesson.title}</span>
           {isCurrent && <span className="studio-resume-tag">Resume here</span>}
           <ChevronDown size={13} className={`shrink-0 text-text-muted transition ${expanded ? 'rotate-180' : ''}`} />
         </button>

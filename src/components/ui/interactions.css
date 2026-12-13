@@ -21,7 +21,7 @@
 .ui-save-status[data-state='saved'] svg { color: hsl(var(--success-fg)); }
 
 .ui-navigation-tabs { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; gap: 0 16px; }
-.ui-navigation-tablist { display: flex; flex: 1; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 0 20px; min-width: 0; height: auto; padding: 0; border: 0; box-shadow: none; background: transparent; border-radius: 0; }
+.ui-navigation-tablist { display: flex; flex: 1; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 0 20px; min-width: 0; height: auto; padding: 0; box-shadow: none; background: transparent; border-radius: 0; }
 .ui-navigation-tab { position: relative; min-height: 40px; padding: 8px 0; font-size: 12px; font-weight: 500; color: hsl(var(--text-secondary)); background: transparent; box-shadow: none; border-radius: 0; transition: color var(--duration-fast); }
 .ui-navigation-tab:hover { color: hsl(var(--text-primary)); }
 .ui-navigation-tab[aria-selected='true'] { color: hsl(var(--text-primary)); font-weight: 600; }

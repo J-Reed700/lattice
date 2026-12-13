@@ -74,6 +74,7 @@ export function Composer({
     ? answering.label
     : null;
   const isAttaching = Boolean(composer.isImportingAttachments || attachments.isImporting);
+  const hasActiveStatus = voice.phase !== 'off' || isAttaching || isSending || isCompacting;
 
   return (
     <div className="relative bg-bg before:pointer-events-none before:absolute before:inset-x-0 before:-top-8 before:h-8 before:bg-linear-to-t before:from-[hsl(var(--bg))] before:to-transparent">
@@ -250,24 +251,24 @@ export function Composer({
             </div>
 
             <span
-              role={voice.phase === 'off' ? undefined : 'status'}
-              className={`${voice.phase !== 'off' ? 'inline-flex' : 'hidden @lg:inline-flex'} shrink-0 items-center gap-1 self-center pr-1 text-[11px] text-[hsl(var(--text-muted))]`}
+              role={hasActiveStatus ? 'status' : undefined}
+              className={`${hasActiveStatus ? 'inline-flex' : 'hidden @lg:inline-flex'} min-w-0 shrink items-center gap-1 self-center pr-1 text-[11px] text-[hsl(var(--text-muted))]`}
             >
               {voice.phase !== 'off'
-                ? VOICE_STATUS[voice.phase]
+                ? <span className="truncate">{VOICE_STATUS[voice.phase]}</span>
                 : isAttaching
                   ? (
                     <>
-                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                      Attaching files…
+                      <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+                      <span className="truncate">Attaching files…</span>
                     </>
                   )
                   : isSending
-                    ? 'Generating…'
+                    ? <span className="truncate">Generating…</span>
                     : isCompacting
-                      ? 'Compacting context…'
+                      ? <span className="truncate">Compacting context…</span>
                       : input.trim()
-                        ? '↵ send · ⇧↵ new line'
+                        ? <span className="truncate">↵ send · ⇧↵ new line</span>
                         : ''}
             </span>
 

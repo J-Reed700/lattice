@@ -53,7 +53,7 @@ export function ScopeBar({
           type="button"
           onClick={onToggleTree}
           aria-label={treeHidden ? 'Show folder tree' : 'Hide folder tree'}
-          aria-pressed={treeHidden}
+          aria-pressed={!treeHidden}
           title={`${treeHidden ? 'Show' : 'Hide'} folder tree (⌘\\)`}
           className="-ml-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-tertiary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.07)] hover:text-text-primary aria-pressed:bg-accent-muted aria-pressed:text-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >

@@ -222,7 +222,7 @@ const FileCard = memo(({ doc, isSelected, onClick, onDoubleClick, onContextMenu 
           aria-label={`Actions for ${doc.fileName}`}
           onClick={event => { event.stopPropagation(); onContextMenu?.(event, doc); }}
           onDoubleClick={event => event.stopPropagation()}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-text-muted opacity-0 transition-[opacity,background-color,color] duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:opacity-100 group-hover:opacity-100"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-text-muted opacity-60 transition-[opacity,background-color,color] duration-fast hover:bg-surface-raised hover:text-text-primary hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 group-focus-within:opacity-100"
         >
           <MoreHorizontal className="h-4 w-4" />
         </button>
