@@ -4,6 +4,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import {
+  DEFAULT_CHAT_EXPAND_STAGE,
+  cycleChatExpandStage,
+  isChatWidescreen,
+  type ChatExpandStage,
+} from '@/features/chat/model/chatExpand';
 import { useLearningOutlineEvidence } from '@/features/learning/api/evidenceQueries';
 import { learningQuizOverviewKey } from '@/features/learning/api/learningQueryKeys';
 import { CourseCoach } from '@/features/learning/curriculum/CourseCoach';
@@ -103,10 +109,12 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
   const nav = useWorkspaceNavigation(program, destination);
   const { tab, practiceView, savingBeforeMove, afterSaving, activateTab, selectTab, selectMoreTab, discardOpenViews } = nav;
   const [tutorChatId, setTutorChatId] = useState<string | null>(null);
-  const [tutorExpanded, setTutorExpanded] = useState(false);
-  const wideTutor = Boolean(activeProgram && tab === 'tutor' && tutorExpanded);
+  const [tutorExpandStage, setTutorExpandStage] = useState<ChatExpandStage>(DEFAULT_CHAT_EXPAND_STAGE);
+  const activeTutorStage: ChatExpandStage = activeProgram && tab === 'tutor' ? tutorExpandStage : DEFAULT_CHAT_EXPAND_STAGE;
+  const halfTutor = activeTutorStage === 'half';
+  const wideTutor = isChatWidescreen(activeTutorStage);
   useEffect(() => {
-    if (tab !== 'tutor') setTutorExpanded(false);
+    if (tab !== 'tutor') setTutorExpandStage(DEFAULT_CHAT_EXPAND_STAGE);
   }, [tab]);
   useEffect(() => {
     onReaderContextChange?.(`${tab}:${tab === 'tutor' ? (tutorChatId ?? '') : ''}`);
@@ -277,7 +285,14 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
         });
       }}
     >
-      <div className={cn('studio-workspace pb-12', wideTutor && 'studio-workspace--wide')}>
+      <div
+        data-tutor-expand-stage={activeProgram && tab === 'tutor' ? activeTutorStage : undefined}
+        className={cn(
+          'studio-workspace pb-12',
+          halfTutor && 'studio-workspace--half',
+          wideTutor && 'studio-workspace--wide',
+        )}
+      >
         <div className={wideTutor ? 'hidden' : undefined}>
           <WorkspaceHeader
           program={program}
@@ -434,8 +449,8 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
                   program={program}
                   lesson={currentLesson}
                   onActiveChatChange={setTutorChatId}
-                  expanded={wideTutor}
-                  onToggleExpand={() => setTutorExpanded((value) => !value)}
+                  expandStage={activeTutorStage}
+                  onCycleExpand={() => setTutorExpandStage(cycleChatExpandStage)}
                 />
               )}
               {activeProgram && tab === 'notebook' && <div className="mt-5"><NotebookPanel enabled program={program} lessonId={currentLesson?.id} {...memoryProps} drafts={notebookDrafts} /></div>}

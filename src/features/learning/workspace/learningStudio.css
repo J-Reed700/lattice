@@ -10,8 +10,10 @@
 
 .studio-page-scroll { padding: 20px clamp(18px, 3vw, 44px) 48px; }
 .studio-page-scroll--workspace { padding: 10px clamp(16px, 2.6vw, 40px) 48px; }
+.studio-page-scroll--workspace:has(.studio-workspace--half) { padding-inline: clamp(12px, 1.5vw, 24px); }
 .studio-page-scroll--workspace:has(.studio-workspace--wide) { padding: 0; overflow: hidden; }
 .studio-library, .studio-workspace { width: 100%; max-width: 1360px; margin-inline: auto; }
+.studio-workspace--half { max-width: none; }
 .studio-workspace--wide { max-width: none; height: 100%; padding-bottom: 0; display: flex; flex: 1; min-height: 0; flex-direction: column; }
 
 .learning-studio .studio-eyebrow {

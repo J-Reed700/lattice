@@ -7,7 +7,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { isMacOS } from '@/config/shortcuts';
-import { conversationUiStore, revealInReview, revealOnDiskInReview, reviewFocusFor } from '@/features/chat';
+import {
+  chatExpandActionLabel,
+  conversationUiStore,
+  isChatExpanded,
+  revealInReview,
+  revealOnDiskInReview,
+  reviewFocusFor,
+  type ChatExpandStage,
+} from '@/features/chat';
 import { usePaletteCommandsStore } from '@/features/palette/stores/paletteCommandsStore';
 import type * as Wire from '@/lib/bindings';
 import { conversationDraftKey, readDraft, setDraft } from '@/shared/drafts/drafts';
@@ -59,14 +67,20 @@ vi.mock('../../hooks/useReviewThread', () => ({
   },
 }));
 vi.mock('../ReviewChat', () => ({
-  ReviewChat: (props: { reviewId: string; focusRequest: number; threads: { activeId: string | null }; expanded?: boolean; onToggleExpand?: () => void }) => {
+  ReviewChat: (props: { reviewId: string; focusRequest: number; threads: { activeId: string | null }; expandStage?: ChatExpandStage; onCycleExpand?: () => void }) => {
     mocks.chatProps(props);
+    const stage = props.expandStage ?? 'compact';
     return (
       <div data-testid="chat" data-focus-request={props.focusRequest}>
         chat of {props.reviewId}
-        {props.onToggleExpand && (
-          <button type="button" onClick={props.onToggleExpand}>
-            {props.expanded ? 'Restore chat width' : 'Expand chat'}
+        {props.onCycleExpand && (
+          <button
+            type="button"
+            aria-pressed={isChatExpanded(stage) || undefined}
+            data-expand-stage={stage}
+            onClick={props.onCycleExpand}
+          >
+            {chatExpandActionLabel(stage)}
           </button>
         )}
       </div>
@@ -237,31 +251,69 @@ describe('the chat column', () => {
     expect(mocks.threadOptions).not.toHaveBeenCalledWith(expect.objectContaining({ autoCreate: true }));
   });
 
-  it('expands to wide screen, keeps the strip mounted, and restores on toggle or line reveal', async () => {
+  it('cycles chat through compact, half, wide, and back while preserving strip, drag-resize, and line reveal', async () => {
     const { user } = renderPage();
     const strip = await screen.findByTestId('strip');
     const chat = await screen.findByRole('region', { name: 'Chat about this review' });
     const stripPane = strip.parentElement?.parentElement;
 
-    await user.click(screen.getByRole('button', { name: 'Expand chat' }));
+    expect(chat).toHaveAttribute('data-expand-stage', 'compact');
+    expect(chat).not.toHaveAttribute('data-expanded');
+    expect(chat).toHaveStyle({ width: `${DEFAULT_CHAT_PX}px` });
+    expect(screen.getByRole('separator', { name: 'Resize chat' })).toBeInTheDocument();
+    expect(stripPane).not.toHaveClass('hidden');
+
+    // Click 1: compact -> half (50% split, strip and resize handle stay visible).
+    await user.click(screen.getByRole('button', { name: 'Expand chat halfway' }));
+    expect(chat).toHaveAttribute('data-expand-stage', 'half');
+    expect(chat).toHaveAttribute('data-expanded', 'true');
+    expect(chat).toHaveStyle({ width: '50%' });
+    expect(screen.getByRole('separator', { name: 'Resize chat' })).toBeInTheDocument();
+    expect(stripPane).not.toHaveClass('hidden');
+    expect(screen.getByRole('button', { name: 'Expand chat to widescreen' })).toHaveAttribute('aria-pressed', 'true');
+
+    // Revealing lines while halfway expanded scrolls directly without collapsing half split.
+    act(() => {
+      revealOnDiskInReview('src/a.rs', { first: 2, last: 3 });
+    });
+    expect(chat).toHaveAttribute('data-expand-stage', 'half');
+    expect(mocks.revealLines).toHaveBeenCalledWith('src/a.rs', 'head', 2, 2);
+
+    // Click 2: half -> wide (full widescreen, strip hidden but still mounted).
+    await user.click(screen.getByRole('button', { name: 'Expand chat to widescreen' }));
+    expect(chat).toHaveAttribute('data-expand-stage', 'wide');
     expect(chat).toHaveAttribute('data-expanded', 'true');
     expect(screen.queryByRole('separator', { name: 'Resize chat' })).not.toBeInTheDocument();
     expect(stripPane).toHaveClass('hidden');
     expect(strip).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collapse chat' })).toHaveAttribute('aria-pressed', 'true');
 
-    await user.click(screen.getByRole('button', { name: 'Restore chat width' }));
+    // Click 3: wide -> compact (restores normal docked width).
+    await user.click(screen.getByRole('button', { name: 'Collapse chat' }));
+    expect(chat).toHaveAttribute('data-expand-stage', 'compact');
     expect(chat).not.toHaveAttribute('data-expanded');
+    expect(chat).toHaveStyle({ width: `${DEFAULT_CHAT_PX}px` });
     expect(stripPane).not.toHaveClass('hidden');
+    expect(screen.getByRole('button', { name: 'Expand chat halfway' })).not.toHaveAttribute('aria-pressed');
 
-    // Revealing lines from wide-screen chat restores the split view and then scrolls to the lines.
-    await user.click(screen.getByRole('button', { name: 'Expand chat' }));
-    expect(chat).toHaveAttribute('data-expanded', 'true');
+    // Revealing lines from widescreen chat restores the split view and then scrolls to the lines.
+    await user.click(screen.getByRole('button', { name: 'Expand chat halfway' }));
+    await user.click(screen.getByRole('button', { name: 'Expand chat to widescreen' }));
+    expect(chat).toHaveAttribute('data-expand-stage', 'wide');
     act(() => {
       revealOnDiskInReview('src/a.rs', { first: 5, last: 7 });
     });
+    expect(chat).toHaveAttribute('data-expand-stage', 'compact');
     expect(chat).not.toHaveAttribute('data-expanded');
     expect(stripPane).not.toHaveClass('hidden');
-    expect(mocks.revealLines).toHaveBeenCalledWith('src/a.rs', 'head', 5, 3);
+    expect(mocks.revealLines).toHaveBeenLastCalledWith('src/a.rs', 'head', 5, 3);
+
+    // Dragging/resizing the split handle from half exits half back to compact custom width.
+    await user.click(screen.getByRole('button', { name: 'Expand chat halfway' }));
+    expect(chat).toHaveAttribute('data-expand-stage', 'half');
+    fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize chat' }), { key: 'ArrowLeft' });
+    expect(chat).toHaveAttribute('data-expand-stage', 'compact');
+    expect(view().chatWidth).toBe(DEFAULT_CHAT_PX + 24);
   });
 });
 

@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { learningPlanKey } from '@/features/learning/api/learningQueryKeys';
 import { ProgramWorkspace } from '@/features/learning/curriculum/ProgramWorkspace';
 import { review, unsupportedItem } from '@/features/learning/lessons/review/claimReviewTestData';
@@ -13,6 +14,8 @@ import { PROGRAM_KIND_ID } from '@/features/learning/practice/kinds';
 import { quizOverview } from '@/features/learning/quizzes/quizTestData';
 import type { LearningGenerationJob, LearningLessonDto, LearningModuleDto, LearningProgramDto } from '@/lib/bindings';
 import type { StudyDestination } from '@/lib/studyActivity';
+import { ConversationSnapshotProvider } from '@/shared/conversations/conversationsStore';
+import type { ConversationsState } from '@/shared/conversations/conversationsStore.types';
 
 vi.mock('@/features/learning/tangents/ProgramTangents', () => ({
   ProgramTangents: ({ children }: { children: ReactNode }) => children,
@@ -88,6 +91,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({ ...(await importOriginal<typeo
   courseIndexStatus: async () => ({ ok: true, data: { state: 'ready', mode: 'hybrid' } }),
   courseIndexOpen: async () => ({ ok: true, data: null }),
   courseIndexClose: async () => ({ ok: true, data: null }),
+  listConversationsExplorer: async () => ({ ok: true, data: { conversations: [] } }),
 } }));
 
 // A course whose title is its whole goal, as an outline generated from a long goal can be.
@@ -863,5 +867,77 @@ describe('The course progress line', () => {
       expect(await screen.findByRole('button', { name: 'Start this course' })).toBeVisible();
       expect(onLessonOpened).not.toHaveBeenCalled();
     });
+  });
+
+  it('cycles Studio tutor chat through compact, half, wide, and back, and resets on tab switch', async () => {
+    const user = userEvent.setup();
+    api.plan.mockResolvedValue({ ok: true, data: { programId: 'program-1', jobs: [] } });
+    api.review.mockResolvedValue({ ok: true, data: null });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const conversationsController = {
+      deleteConversation: vi.fn(),
+      renameConversation: vi.fn().mockResolvedValue(true),
+      selectConversation: vi.fn(),
+      regenerateResponse: vi.fn(),
+      inFlightGenerations: new Map(),
+      optimisticMessages: new Map(),
+    } as unknown as ConversationsState;
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider delayDuration={0}>
+          <ConversationSnapshotProvider value={conversationsController}>
+            <ProgramWorkspace
+              program={course()}
+              onBack={vi.fn()}
+              onOpenProgram={vi.fn()}
+              acceptance={{ onAccept: vi.fn(), pending: false }}
+              preparation={{ onPrepare: vi.fn(), pending: false }}
+              completion={{ onComplete: vi.fn(), pending: false }}
+            />
+          </ConversationSnapshotProvider>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    await user.click(screen.getByRole('tab', { name: 'Tutor' }));
+    const workspace = container.querySelector('.studio-workspace') as HTMLElement;
+    const headerWrapper = workspace.firstElementChild as HTMLElement;
+    const sidebar = await screen.findByRole('complementary', { name: 'Tutor chats' });
+
+    // Initial compact stage: workspace header and tutor sidebar are visible.
+    expect(workspace).toHaveAttribute('data-tutor-expand-stage', 'compact');
+    expect(workspace).not.toHaveClass('studio-workspace--half', 'studio-workspace--wide');
+    expect(headerWrapper).not.toHaveClass('hidden');
+    expect(sidebar).not.toHaveClass('hidden');
+
+    // Click 1: compact -> half (sidebar hides and workspace widens, header stays visible).
+    await user.click(screen.getByRole('button', { name: 'Expand chat halfway' }));
+    expect(workspace).toHaveAttribute('data-tutor-expand-stage', 'half');
+    expect(workspace).toHaveClass('studio-workspace--half');
+    expect(workspace).not.toHaveClass('studio-workspace--wide');
+    expect(headerWrapper).not.toHaveClass('hidden');
+    expect(sidebar).toHaveClass('hidden');
+
+    // Click 2: half -> wide (full widescreen hides workspace header too).
+    await user.click(screen.getByRole('button', { name: 'Expand chat to widescreen' }));
+    expect(workspace).toHaveAttribute('data-tutor-expand-stage', 'wide');
+    expect(workspace).toHaveClass('studio-workspace--wide');
+    expect(workspace).not.toHaveClass('studio-workspace--half');
+    expect(headerWrapper).toHaveClass('hidden');
+    expect(sidebar).toHaveClass('hidden');
+
+    // Click 3: wide -> compact (everything restores).
+    await user.click(screen.getByRole('button', { name: 'Collapse chat' }));
+    expect(workspace).toHaveAttribute('data-tutor-expand-stage', 'compact');
+    expect(workspace).not.toHaveClass('studio-workspace--half', 'studio-workspace--wide');
+    expect(headerWrapper).not.toHaveClass('hidden');
+    expect(sidebar).not.toHaveClass('hidden');
+
+    // Leaving the Tutor tab while expanded resets back to compact on return.
+    await user.click(screen.getByRole('button', { name: 'Expand chat halfway' }));
+    expect(workspace).toHaveAttribute('data-tutor-expand-stage', 'half');
+    await user.click(screen.getByRole('tab', { name: 'Lessons' }));
+    await user.click(screen.getByRole('tab', { name: 'Tutor' }));
+    expect(workspace).toHaveAttribute('data-tutor-expand-stage', 'compact');
   });
 });

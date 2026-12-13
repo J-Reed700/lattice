@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode, type Ref } from 'react';
 
-import { Check, ChevronDown, Maximize2, MessageSquarePlus, Minimize2, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, MessageSquarePlus, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 
 import { IconButton } from '@/components/ui/IconButton';
 import { InlineTitleEditor } from '@/components/ui/InlineTitleEditor';
@@ -8,9 +8,11 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 import type { Conversation } from '@/types/conversation';
 
+import { ChatExpandButton } from './ChatExpandButton';
 import { ChatPanel } from './ChatPanel';
 import { DeleteConversationDialog } from './DeleteConversationDialog';
 import { ScopedConversationProvider } from './tangents/TangentConversation';
+import { DEFAULT_CHAT_EXPAND_STAGE, type ChatExpandStage } from '../model/chatExpand';
 
 export interface BoundChatThreads {
   threads: Pick<Conversation, 'id' | 'title' | 'updatedAt'>[];
@@ -32,10 +34,10 @@ export interface BoundChatColumnProps {
   openingLabel: string;
   composerNotice?: ReactNode;
   composerChips?: ReactNode;
-  /** Whether the chat column is expanded to fill the workspace. */
-  expanded?: boolean;
-  /** Toggles between wide-screen chat and the split view beside code. */
-  onToggleExpand?: () => void;
+  /** Current width stage of the chat column (`compact`, `half`, or `wide`). */
+  expandStage?: ChatExpandStage;
+  /** Advances the chat width stage (`compact` -> `half` -> `wide` -> `compact`). */
+  onCycleExpand?: () => void;
   ref?: Ref<HTMLDivElement>;
 }
 
@@ -57,8 +59,8 @@ export function BoundChatColumn({
   openingLabel,
   composerNotice,
   composerChips,
-  expanded = false,
-  onToggleExpand,
+  expandStage = DEFAULT_CHAT_EXPAND_STAGE,
+  onCycleExpand,
   ref,
 }: BoundChatColumnProps) {
   const [open, setOpen] = useState(false);
@@ -163,10 +165,8 @@ export function BoundChatColumn({
         <IconButton label="New thread" onClick={() => void threads.create()} disabled={threads.preparing}>
           <MessageSquarePlus />
         </IconButton>
-        {onToggleExpand && (
-          <IconButton label={expanded ? 'Restore chat width' : 'Expand chat'} active={expanded} onClick={onToggleExpand}>
-            {expanded ? <Minimize2 /> : <Maximize2 />}
-          </IconButton>
+        {onCycleExpand && (
+          <ChatExpandButton stage={expandStage} onCycle={onCycleExpand} />
         )}
         <Popover open={actionsOpen} onOpenChange={setActionsOpen}>
           <PopoverTrigger asChild>

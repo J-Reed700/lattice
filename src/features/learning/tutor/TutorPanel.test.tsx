@@ -330,20 +330,37 @@ describe('TutorPanel', () => {
     expect(actions.renameConversation).toHaveBeenCalledWith('one', 'Clay wedging');
   });
 
-  it('expands the tutor chat to wide screen and restores the chat list sidebar', async () => {
+  it('cycles the tutor chat through compact, half, wide, and back to compact', async () => {
     const user = userEvent.setup();
     api.listConversationsExplorer.mockResolvedValue(listing(chat('one', 'Centering')));
     show();
 
     const sidebar = await screen.findByRole('complementary', { name: 'Tutor chats' });
+    const container = sidebar.parentElement as HTMLElement;
+    expect(container).toHaveAttribute('data-expand-stage', 'compact');
+    expect(container).not.toHaveAttribute('data-expanded');
     expect(sidebar).not.toHaveClass('hidden');
+    expect(screen.getByRole('button', { name: 'Expand chat halfway' })).not.toHaveAttribute('aria-pressed');
 
-    await user.click(screen.getByRole('button', { name: 'Expand chat' }));
+    // Click 1: compact -> half (hides sidebar, keeps framed card container).
+    await user.click(screen.getByRole('button', { name: 'Expand chat halfway' }));
+    expect(container).toHaveAttribute('data-expand-stage', 'half');
+    expect(container).toHaveAttribute('data-expanded', 'true');
     expect(sidebar).toHaveClass('hidden');
-    expect(screen.getByRole('button', { name: 'Restore chat width' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Expand chat to widescreen' })).toHaveAttribute('aria-pressed', 'true');
 
-    await user.click(screen.getByRole('button', { name: 'Restore chat width' }));
+    // Click 2: half -> wide (full widescreen layout).
+    await user.click(screen.getByRole('button', { name: 'Expand chat to widescreen' }));
+    expect(container).toHaveAttribute('data-expand-stage', 'wide');
+    expect(container).toHaveAttribute('data-expanded', 'true');
+    expect(sidebar).toHaveClass('hidden');
+    expect(screen.getByRole('button', { name: 'Collapse chat' })).toHaveAttribute('aria-pressed', 'true');
+
+    // Click 3: wide -> compact (restores sidebar and compact state).
+    await user.click(screen.getByRole('button', { name: 'Collapse chat' }));
+    expect(container).toHaveAttribute('data-expand-stage', 'compact');
+    expect(container).not.toHaveAttribute('data-expanded');
     expect(sidebar).not.toHaveClass('hidden');
-    expect(screen.getByRole('button', { name: 'Expand chat' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Expand chat halfway' })).not.toHaveAttribute('aria-pressed');
   });
 });

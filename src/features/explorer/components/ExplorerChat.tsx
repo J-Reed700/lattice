@@ -1,4 +1,4 @@
-import { BoundChatColumn } from '@/features/chat';
+import { BoundChatColumn, DEFAULT_CHAT_EXPAND_STAGE, type ChatExpandStage } from '@/features/chat';
 
 import { ExplorerIndexNotice } from './ExplorerIndexNotice';
 import { ExplorerSelectionChip } from './ExplorerSelectionChip';
@@ -8,12 +8,12 @@ import type { ExplorerThreads } from '../hooks/useExplorerThread';
 /** The right column: this folder's threads and the ordinary chat. */
 export function ExplorerChat({
   threads,
-  expanded = false,
-  onToggleExpand,
+  expandStage = DEFAULT_CHAT_EXPAND_STAGE,
+  onCycleExpand,
 }: {
   threads: ExplorerThreads;
-  expanded?: boolean;
-  onToggleExpand?: () => void;
+  expandStage?: ChatExpandStage;
+  onCycleExpand?: () => void;
 }) {
   return (
     <BoundChatColumn
@@ -22,8 +22,8 @@ export function ExplorerChat({
       openingLabel="Opening this folder’s thread…"
       composerNotice={<ExplorerIndexNotice />}
       composerChips={<ExplorerSelectionChip />}
-      expanded={expanded}
-      onToggleExpand={onToggleExpand}
+      expandStage={expandStage}
+      onCycleExpand={onCycleExpand}
     />
   );
 }

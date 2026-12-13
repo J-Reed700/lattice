@@ -6,6 +6,14 @@ import { useSearchParams } from 'react-router';
 
 import { SplitHandle } from '@/components/ui/SplitHandle';
 import { useApi } from '@/contexts/ApiContext';
+import {
+  DEFAULT_CHAT_EXPAND_STAGE,
+  cycleChatExpandStage,
+  halfChatWidthPx,
+  isChatExpanded,
+  isChatWidescreen,
+  type ChatExpandStage,
+} from '@/features/chat';
 import { useCodeTangentSurface } from '@/features/code-tangents';
 import {
   explorerFoldersQueryOptions,
@@ -26,6 +34,7 @@ import {
   READER_MIN_WIDTH,
   useReaderStore,
 } from '@/features/reading/stores/readerStore';
+import { cn } from '@/lib/utils';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import { toast } from '@/stores/toastStore';
 
@@ -107,7 +116,9 @@ export function ExplorerPage() {
   const [treeWidth, setTreeWidth] = useState(() => readWidth(TREE_WIDTH_KEY, TREE_DEFAULT));
   const [chatWidth, setChatWidth] = useState(() => readWidth(CHAT_WIDTH_KEY, CHAT_DEFAULT));
   const [treeHidden, setTreeHidden] = useState(() => readFlag(TREE_HIDDEN_KEY));
-  const [chatExpanded, setChatExpanded] = useState(false);
+  const [chatExpandStage, setChatExpandStage] = useState<ChatExpandStage>(DEFAULT_CHAT_EXPAND_STAGE);
+  const chatHalf = chatExpandStage === 'half';
+  const chatWide = isChatWidescreen(chatExpandStage);
   const [rowWidth, setRowWidth] = useState(0);
   const openPath = useExplorerStore((state) => state.openPath);
   const highlightNonce = useExplorerStore((state) => state.highlight?.nonce ?? 0);
@@ -151,7 +162,7 @@ export function ExplorerPage() {
   useEffect(() => writeWidth(TREE_WIDTH_KEY, treeWidth), [treeWidth]);
   useEffect(() => writeWidth(CHAT_WIDTH_KEY, chatWidth), [chatWidth]);
   useEffect(() => writeFlag(TREE_HIDDEN_KEY, treeHidden), [treeHidden]);
-  useEffect(() => setChatExpanded(false), [rootPath]);
+  useEffect(() => setChatExpandStage(DEFAULT_CHAT_EXPAND_STAGE), [rootPath]);
 
   // Clicking a file or line reference in wide-screen chat restores the split view so the file is visible.
   const prevReveal = useRef({ openPath, highlightNonce });
@@ -159,13 +170,13 @@ export function ExplorerPage() {
     const prev = prevReveal.current;
     if (prev.openPath !== openPath || prev.highlightNonce !== highlightNonce) {
       prevReveal.current = { openPath, highlightNonce };
-      setChatExpanded(false);
+      setChatExpandStage((stage) => (stage === 'wide' ? 'compact' : stage));
     }
   }, [openPath, highlightNonce]);
 
   // ⌘\ hides and shows the folder tree, as it does Chat's sidebar.
   useEffect(() => {
-    if (!rootPath || chatExpanded) return;
+    if (!rootPath || chatWide) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key === '\\') {
         event.preventDefault();
@@ -174,7 +185,7 @@ export function ExplorerPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [rootPath, chatExpanded]);
+  }, [rootPath, chatWide]);
 
   useEffect(() => {
     const element = rowRef.current;
@@ -310,9 +321,13 @@ export function ExplorerPage() {
   // A hidden tree takes no room, so the chat can have what it would have had.
   const room = Math.max(0, rowWidth - VIEWER_MIN);
   const treeFloor = treeHidden ? 0 : TREE_MIN;
-  const baseChat = rowWidth ? Math.min(chatWidth, Math.max(CHAT_MIN, room - treeFloor)) : chatWidth;
+  const chatMax = rowWidth ? Math.max(CHAT_MIN, room - treeFloor) : Math.max(CHAT_MIN, chatWidth);
+  const desiredChatWidth = chatHalf
+    ? halfChatWidthPx(rowWidth, CHAT_MIN, chatMax, CHAT_DEFAULT)
+    : chatWidth;
+  const baseChat = rowWidth ? Math.min(desiredChatWidth, chatMax) : desiredChatWidth;
   const tree = treeHidden ? 0 : rowWidth ? Math.min(treeWidth, Math.max(TREE_MIN, room - baseChat)) : treeWidth;
-  const readerAvailableWidth = chatExpanded ? rowWidth : Math.max(0, rowWidth - tree - VIEWER_MIN);
+  const readerAvailableWidth = chatWide ? rowWidth : Math.max(0, rowWidth - tree - VIEWER_MIN);
   const readerCanDock = readerOpen && readerAvailableWidth >= READER_MIN_CHAT_WIDTH + READER_MIN_WIDTH;
   const dockedReaderWidth = readerCanDock
     ? Math.min(
@@ -334,7 +349,15 @@ export function ExplorerPage() {
   // crush ExplorerFileView.
   const chat = rowWidth
     ? Math.min(baseChat, readerCanDock ? Math.max(dockedChatFloor, readerAvailableWidth - activeReaderWidth) : baseChat)
-    : chatWidth;
+    : desiredChatWidth;
+  const handleResizeChat = (width: number) => {
+    setChatExpandStage(DEFAULT_CHAT_EXPAND_STAGE);
+    setChatWidth(width);
+  };
+  const handleResetChat = () => {
+    setChatExpandStage(DEFAULT_CHAT_EXPAND_STAGE);
+    setChatWidth(CHAT_DEFAULT);
+  };
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 bg-bg">
@@ -343,8 +366,8 @@ export function ExplorerPage() {
         // its own thread bar at the same height beside it.
         <div ref={rowRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <ExplorerLeaveGuard root={root.root} />
-          {/* Hidden, not unmounted, when chat is expanded so open files, tree and unsaved edits survive. */}
-          <div className={chatExpanded ? 'hidden' : 'flex min-w-0 flex-1 flex-col'}>
+          {/* Hidden, not unmounted, when chat is widescreen so open files, tree and unsaved edits survive. */}
+          <div className={chatWide ? 'hidden' : 'flex min-w-0 flex-1 flex-col'}>
             <ScopeBar
               root={root}
               onClose={() => void closeFolder()}
@@ -385,28 +408,32 @@ export function ExplorerPage() {
               </main>
             </div>
           </div>
-          {!chatExpanded && (
+          {!chatWide && (
             <SplitHandle
               label="Resize chat"
               width={chat}
               min={CHAT_MIN}
               max={Math.max(CHAT_MIN, room - tree)}
               side={-1}
-              onResize={setChatWidth}
-              onReset={() => setChatWidth(CHAT_DEFAULT)}
+              onResize={handleResizeChat}
+              onReset={handleResetChat}
             />
           )}
           <section
             ref={chatRef}
             aria-label="Chat about this folder"
-            data-expanded={chatExpanded || undefined}
-            className={chatExpanded ? 'h-full min-w-0 flex-1' : 'h-full shrink-0 border-l border-border-subtle'}
-            style={chatExpanded ? undefined : { width: chat }}
+            data-expand-stage={chatExpandStage}
+            data-expanded={isChatExpanded(chatExpandStage) ? 'true' : undefined}
+            className={cn(
+              'h-full min-w-0',
+              chatWide ? 'flex-1' : 'shrink-0 border-l border-border-subtle',
+            )}
+            style={chatWide ? undefined : { width: chatHalf && rowWidth === 0 ? '50%' : chat }}
           >
             <ExplorerChat
               threads={threads}
-              expanded={chatExpanded}
-              onToggleExpand={() => setChatExpanded((value) => !value)}
+              expandStage={chatExpandStage}
+              onCycleExpand={() => setChatExpandStage(cycleChatExpandStage)}
             />
           </section>
           <ReaderPane

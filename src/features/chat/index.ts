@@ -35,6 +35,19 @@ export { conversationUiStore } from '@/features/chat/stores/conversationUiStore'
 // Shared bound-chat column & thread management (Explorer, Review) and Review's thread host bridge.
 export { BoundChatColumn } from '@/features/chat/components/BoundChatColumn';
 export type { BoundChatColumnProps, BoundChatThreads } from '@/features/chat/components/BoundChatColumn';
+export { ChatExpandButton } from '@/features/chat/components/ChatExpandButton';
+export type { ChatExpandButtonProps } from '@/features/chat/components/ChatExpandButton';
+export {
+  CHAT_EXPAND_ACTION_LABEL,
+  CHAT_EXPAND_STAGES,
+  DEFAULT_CHAT_EXPAND_STAGE,
+  chatExpandActionLabel,
+  cycleChatExpandStage,
+  halfChatWidthPx,
+  isChatExpanded,
+  isChatWidescreen,
+} from '@/features/chat/model/chatExpand';
+export type { ChatExpandStage } from '@/features/chat/model/chatExpand';
 export { useBoundThread } from '@/features/chat/hooks/useBoundThread';
 export type { BoundThreads, UseBoundThreadOptions } from '@/features/chat/hooks/useBoundThread';
 export { useRenameConversation } from '@/features/chat/hooks/useRenameConversation';

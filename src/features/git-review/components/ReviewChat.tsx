@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 
-import { BoundChatColumn } from '@/features/chat';
+import { BoundChatColumn, DEFAULT_CHAT_EXPAND_STAGE, type ChatExpandStage } from '@/features/chat';
 
 import { ReviewChatDrafts } from './ReviewChatDrafts';
 import { ReviewChatPass } from './ReviewChatPass';
@@ -14,8 +14,8 @@ export interface ReviewChatProps {
   threads: ReviewThreads;
   /** Counts up each time the composer should take the cursor. */
   focusRequest: number;
-  expanded?: boolean;
-  onToggleExpand?: () => void;
+  expandStage?: ChatExpandStage;
+  onCycleExpand?: () => void;
 }
 
 /**
@@ -25,7 +25,13 @@ export interface ReviewChatProps {
  * appear in the columns, and a line above the composer says that they wait. A
  * background review in progress has a line there too.
  */
-export function ReviewChat({ reviewId, threads, focusRequest, expanded = false, onToggleExpand }: ReviewChatProps) {
+export function ReviewChat({
+  reviewId,
+  threads,
+  focusRequest,
+  expandStage = DEFAULT_CHAT_EXPAND_STAGE,
+  onCycleExpand,
+}: ReviewChatProps) {
   const host = useRef<HTMLDivElement>(null);
   useComposerFocus(host, focusRequest);
 
@@ -44,8 +50,8 @@ export function ReviewChat({ reviewId, threads, focusRequest, expanded = false, 
         ) : undefined
       }
       composerChips={<ReviewSelectionChip />}
-      expanded={expanded}
-      onToggleExpand={onToggleExpand}
+      expandStage={expandStage}
+      onCycleExpand={onCycleExpand}
     />
   );
 }

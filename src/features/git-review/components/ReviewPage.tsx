@@ -4,7 +4,15 @@ import { useSearchParams } from 'react-router';
 
 import { SectionLoading } from '@/components/LoadingState';
 import { SplitHandle } from '@/components/ui/SplitHandle';
-import { conversationUiStore } from '@/features/chat';
+import {
+  DEFAULT_CHAT_EXPAND_STAGE,
+  conversationUiStore,
+  cycleChatExpandStage,
+  halfChatWidthPx,
+  isChatExpanded,
+  isChatWidescreen,
+  type ChatExpandStage,
+} from '@/features/chat';
 import { useCodeTangentSurface } from '@/features/code-tangents';
 import { useExplorerIndexCommands } from '@/features/explorer';
 import { registerEditorFlush } from '@/features/file-edit';
@@ -130,13 +138,15 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const setChatWidth = useReviewViewStore((state) => state.setChatWidth);
   const toggleChat = useReviewViewStore((state) => state.toggleChat);
   const swapChatSide = useReviewViewStore((state) => state.swapChatSide);
-  const [chatExpanded, setChatExpanded] = useState(false);
-  const wideChat = chatOpen && chatExpanded;
+  const [chatExpandStage, setChatExpandStage] = useState<ChatExpandStage>(DEFAULT_CHAT_EXPAND_STAGE);
+  const activeChatStage: ChatExpandStage = chatOpen ? chatExpandStage : DEFAULT_CHAT_EXPAND_STAGE;
+  const halfChat = activeChatStage === 'half';
+  const wideChat = isChatWidescreen(activeChatStage);
   const wideChatRef = useRef(wideChat);
   wideChatRef.current = wideChat;
-  const toggleChatExpanded = useCallback(() => setChatExpanded((value) => !value), []);
+  const cycleChatExpand = useCallback(() => setChatExpandStage((stage) => cycleChatExpandStage(stage)), []);
   useEffect(() => {
-    if (!chatOpen) setChatExpanded(false);
+    if (!chatOpen) setChatExpandStage(DEFAULT_CHAT_EXPAND_STAGE);
   }, [chatOpen]);
   const { mutate: refreshReview, mutateAsync: readRoundAgain, isPending: refreshing } = refresh;
   const editSaved = useEditViewStore((state) => state.saved.length > 0);
@@ -192,7 +202,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     scrollToPath: (path: string) => {
       if (wideChatRef.current) {
         waitingScroll.current = path;
-        setChatExpanded(false);
+        setChatExpandStage(DEFAULT_CHAT_EXPAND_STAGE);
         if (!stripRef.current) zoomTo('strip', path);
         return;
       }
@@ -202,7 +212,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     revealLines: (path: string, side: 'base' | 'head', startLine: number, lineCount: number) => {
       if (wideChatRef.current) {
         waitingReveal.current = [path, side, startLine, lineCount];
-        setChatExpanded(false);
+        setChatExpandStage(DEFAULT_CHAT_EXPAND_STAGE);
         if (!stripRef.current) zoomTo('strip', path);
         return;
       }
@@ -233,7 +243,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const [columnKeep] = useState(createColumnKeep);
   const referenceCount = useRef(0);
   const openReference = useCallback((request: Omit<ReferenceRequest, 'nonce'>) => {
-    setChatExpanded(false);
+    setChatExpandStage(DEFAULT_CHAT_EXPAND_STAGE);
     referenceCount.current += 1;
     setReference({ ...request, nonce: referenceCount.current });
   }, []);
@@ -309,7 +319,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   // Edit mode (design §12.13): the toggle, the keys and the palette turn it on and off, and it reads the round again on the way.
   const edit = useEditMode({ review: review.data, refresh: refreshAndWait, recheck });
   useEffect(() => {
-    if (edit.editing) setChatExpanded(false);
+    if (edit.editing) setChatExpandStage(DEFAULT_CHAT_EXPAND_STAGE);
   }, [edit.editing]);
 
   const stale = review.data?.staleness.stale === true;
@@ -326,7 +336,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     strip: stripRef,
   });
   const toggleOverview = useCallback(() => {
-    setChatExpanded(false);
+    setChatExpandStage(DEFAULT_CHAT_EXPAND_STAGE);
     if (overviewRef.current?.contains(document.activeElement)) {
       bodyEl?.focus();
       return;
@@ -399,7 +409,17 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     [setFocusedPath],
   );
   const closeReference = useCallback(() => setReference(null), []);
-  const resetChatWidth = useCallback(() => setChatWidth(DEFAULT_CHAT_PX), [setChatWidth]);
+  const resizeChatWidth = useCallback(
+    (px: number) => {
+      setChatExpandStage(DEFAULT_CHAT_EXPAND_STAGE);
+      setChatWidth(px);
+    },
+    [setChatWidth],
+  );
+  const resetChatWidth = useCallback(() => {
+    setChatExpandStage(DEFAULT_CHAT_EXPAND_STAGE);
+    setChatWidth(DEFAULT_CHAT_PX);
+  }, [setChatWidth]);
   const { reviewWithAi: runReviewWithAi } = chatActions;
   const reviewWithAi = useCallback(() => void runReviewWithAi(), [runReviewWithAi]);
   const setZoomLevel = useCallback((level: ZoomLevel) => zoomTo(level), [zoomTo]);
@@ -463,7 +483,11 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
 
   // The chat yields to the columns in a narrow window, and is dragged no wider than the row leaves them.
   const chatMax = rowWidth ? Math.max(MIN_CHAT_PX, Math.min(MAX_CHAT_PX, rowWidth - STRIP_MIN_PX)) : MAX_CHAT_PX;
-  const chatPx = Math.min(chatWidth, chatMax);
+  const halfChatMax = rowWidth ? Math.max(MIN_CHAT_PX, rowWidth - STRIP_MIN_PX) : MAX_CHAT_PX;
+  const chatPx = halfChat
+    ? halfChatWidthPx(rowWidth, MIN_CHAT_PX, halfChatMax, DEFAULT_CHAT_PX)
+    : Math.min(chatWidth, chatMax);
+  const splitMax = Math.max(chatMax, chatPx);
   const chatColumn = chatOpen && (
     <>
       {!wideChat && chatSide === 'right' && (
@@ -471,28 +495,29 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           label="Resize chat"
           width={chatPx}
           min={MIN_CHAT_PX}
-          max={chatMax}
+          max={splitMax}
           side={-1}
-          onResize={setChatWidth}
+          onResize={resizeChatWidth}
           onReset={resetChatWidth}
         />
       )}
       <section
         aria-label="Chat about this review"
-        data-expanded={wideChat || undefined}
+        data-expand-stage={activeChatStage}
+        data-expanded={isChatExpanded(activeChatStage) ? 'true' : undefined}
         className={cn(
-          'h-full border-border-subtle',
-          wideChat ? 'min-w-0 flex-1' : 'shrink-0',
+          'h-full min-w-0 border-border-subtle',
+          wideChat ? 'flex-1' : 'shrink-0',
           !wideChat && (chatSide === 'right' ? 'border-l' : 'border-r'),
         )}
-        style={wideChat ? undefined : { width: chatPx }}
+        style={wideChat ? undefined : { width: halfChat && rowWidth === 0 ? '50%' : chatPx }}
       >
         <ReviewChat
           reviewId={reviewId}
           threads={threads}
           focusRequest={focusRequest}
-          expanded={wideChat}
-          onToggleExpand={toggleChatExpanded}
+          expandStage={activeChatStage}
+          onCycleExpand={cycleChatExpand}
         />
       </section>
       {!wideChat && chatSide === 'left' && (
@@ -500,9 +525,9 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           label="Resize chat"
           width={chatPx}
           min={MIN_CHAT_PX}
-          max={chatMax}
+          max={splitMax}
           side={1}
-          onResize={setChatWidth}
+          onResize={resizeChatWidth}
           onReset={resetChatWidth}
         />
       )}
@@ -539,7 +564,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           note={edit.editing && editSaved ? 'Your saved edits join the review when you leave Edit or refresh.' : undefined}
         />
         {/* A row: the chat on its side, the columns, and a read-only column a chat reference opened. */}
-        <div ref={setRow} className="flex min-h-0 flex-1">
+        <div ref={setRow} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           {chatSide === 'left' && chatColumn}
           {/* Hidden, not unmounted, when chat is expanded so editors, drafts and scroll survive. */}
           <div className={wideChat ? 'hidden' : 'flex min-h-0 min-w-0 flex-1'}>

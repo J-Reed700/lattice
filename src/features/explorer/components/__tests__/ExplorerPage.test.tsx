@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 
+import { chatExpandActionLabel, isChatExpanded, type ChatExpandStage } from '@/features/chat';
 import { registerUnsavedWork, useExplorerStore } from '@/features/explorer/stores/explorerStore';
 import { FileEditDialogs, useFileBuffer } from '@/features/file-edit';
 import { useReaderStore } from '@/features/reading/stores/readerStore';
@@ -39,12 +40,17 @@ vi.mock('@/shared/conversations/conversationsStore', () => ({
 }));
 vi.mock('../../hooks/useExplorerThread', () => ({ useExplorerThread: () => ({ threads: [] }) }));
 vi.mock('../ExplorerChat', () => ({
-  ExplorerChat: ({ expanded, onToggleExpand }: { expanded?: boolean; onToggleExpand?: () => void }) => (
+  ExplorerChat: ({ expandStage = 'compact', onCycleExpand }: { expandStage?: ChatExpandStage; onCycleExpand?: () => void }) => (
     <div>
       chat column
-      {onToggleExpand && (
-        <button type="button" onClick={onToggleExpand}>
-          {expanded ? 'Restore chat width' : 'Expand chat'}
+      {onCycleExpand && (
+        <button
+          type="button"
+          aria-pressed={isChatExpanded(expandStage) || undefined}
+          data-expand-stage={expandStage}
+          onClick={onCycleExpand}
+        >
+          {chatExpandActionLabel(expandStage)}
         </button>
       )}
     </div>
@@ -497,32 +503,88 @@ describe('ExplorerPage with a folder open', () => {
     vi.unstubAllGlobals();
   });
 
-  it('expands chat to wide screen, preserves mounted file view, and restores on toggle or file reveal', () => {
+  it('cycles chat through compact, half, wide, and back while preserving file view and drag-resize', () => {
     renderPage();
     const chat = screen.getByRole('region', { name: 'Chat about this folder' });
     const filePane = screen.getByRole('main', { name: 'File' }).parentElement?.parentElement;
+    expect(chat).toHaveAttribute('data-expand-stage', 'compact');
     expect(chat).not.toHaveAttribute('data-expanded');
+    expect(chat).toHaveStyle({ width: '440px' });
     expect(screen.getByRole('separator', { name: 'Resize chat' })).toBeInTheDocument();
     expect(filePane).not.toHaveClass('hidden');
 
-    click('Expand chat');
+    // Click 1: compact -> half (50% split, file view and resize handle remain visible).
+    click('Expand chat halfway');
+    expect(chat).toHaveAttribute('data-expand-stage', 'half');
+    expect(chat).toHaveAttribute('data-expanded', 'true');
+    expect(chat).toHaveStyle({ width: '50%' });
+    expect(screen.getByRole('separator', { name: 'Resize chat' })).toBeInTheDocument();
+    expect(filePane).not.toHaveClass('hidden');
+    expect(screen.getByRole('button', { name: 'Expand chat to widescreen' })).toHaveAttribute('aria-pressed', 'true');
+
+    // Revealing a file while halfway expanded keeps the split view at half width.
+    act(() => {
+      useExplorerStore.getState().reveal('src/lib.rs', { startLine: 2, endLine: 4 });
+    });
+    expect(chat).toHaveAttribute('data-expand-stage', 'half');
+
+    // Click 2: half -> wide (full widescreen, file pane hidden but still mounted).
+    click('Expand chat to widescreen');
+    expect(chat).toHaveAttribute('data-expand-stage', 'wide');
     expect(chat).toHaveAttribute('data-expanded', 'true');
     expect(screen.queryByRole('separator', { name: 'Resize chat' })).not.toBeInTheDocument();
     expect(filePane).toHaveClass('hidden');
-    // File view stays mounted so open editors and scroll survive.
     expect(screen.getByText('file view of /notes/history')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collapse chat' })).toHaveAttribute('aria-pressed', 'true');
 
-    click('Restore chat width');
+    // Click 3: wide -> compact (restores normal docked width).
+    click('Collapse chat');
+    expect(chat).toHaveAttribute('data-expand-stage', 'compact');
     expect(chat).not.toHaveAttribute('data-expanded');
+    expect(chat).toHaveStyle({ width: '440px' });
     expect(filePane).not.toHaveClass('hidden');
+    expect(screen.getByRole('button', { name: 'Expand chat halfway' })).not.toHaveAttribute('aria-pressed');
 
-    // Clicking a file/line reference from wide-screen chat restores the split view automatically.
-    click('Expand chat');
-    expect(chat).toHaveAttribute('data-expanded', 'true');
+    // Clicking a file/line reference from widescreen chat restores the split view automatically.
+    click('Expand chat halfway');
+    click('Expand chat to widescreen');
+    expect(chat).toHaveAttribute('data-expand-stage', 'wide');
     act(() => {
       useExplorerStore.getState().reveal('src/main.rs', { startLine: 10, endLine: 12 });
     });
+    expect(chat).toHaveAttribute('data-expand-stage', 'compact');
     expect(chat).not.toHaveAttribute('data-expanded');
     expect(filePane).not.toHaveClass('hidden');
+  });
+
+  it('sizes half stage to 50% of measured row width and exits half on split-handle resize', () => {
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    let resizeCallback: (() => void) | undefined;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: () => void) {
+        resizeCallback = cb;
+      }
+      observe = observe;
+      disconnect = disconnect;
+    });
+
+    renderPage();
+    const chat = screen.getByRole('region', { name: 'Chat about this folder' });
+    const row = chat.parentElement as HTMLElement;
+    Object.defineProperty(row, 'clientWidth', { configurable: true, value: 1440 });
+    act(() => {
+      resizeCallback?.();
+    });
+
+    click('Expand chat halfway');
+    expect(chat).toHaveAttribute('data-expand-stage', 'half');
+    expect(chat).toHaveStyle({ width: '720px' });
+
+    // Resizing the split handle from half exits half back to compact with the adjusted width.
+    fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize chat' }), { key: 'ArrowLeft' });
+    expect(chat).toHaveAttribute('data-expand-stage', 'compact');
+    expect(chat).toHaveStyle({ width: '744px' });
+    vi.unstubAllGlobals();
   });
 });
