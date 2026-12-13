@@ -14,12 +14,12 @@ struct ModelFileRow {
     model_id: String,
     file_name: String,
     file_path: String,
-    relative_path: String,
+    relative_path: Option<String>,
     size_bytes: i64,
-    downloaded_bytes: i64,
+    downloaded_bytes: Option<i64>,
     status: String,
     checksum_sha256: Option<String>,
-    download_url: String,
+    download_url: Option<String>,
     downloaded_at: Option<String>,
     created_at: String,
     updated_at: String,
@@ -91,7 +91,8 @@ pub async fn find_by_id(conn: &mut SqliteConnection, file_id: &str) -> Result<Op
     let record = sqlx::query_as::<_, ModelFileRow>(
         r#"
         SELECT id, model_id, file_name, file_path, relative_path, size_bytes, downloaded_bytes,
-               status, checksum_sha256, download_url, downloaded_at, created_at, updated_at
+               status, COALESCE(checksum_sha256, checksum) AS checksum_sha256, download_url,
+               downloaded_at, created_at, updated_at
         FROM model_files
         WHERE id = ?
         "#,
@@ -117,7 +118,8 @@ pub async fn find_by_model_id(
     let records = sqlx::query_as::<_, ModelFileRow>(
         r#"
         SELECT id, model_id, file_name, file_path, relative_path, size_bytes, downloaded_bytes,
-               status, checksum_sha256, download_url, downloaded_at, created_at, updated_at
+               status, COALESCE(checksum_sha256, checksum) AS checksum_sha256, download_url,
+               downloaded_at, created_at, updated_at
         FROM model_files
         WHERE model_id = ?
         ORDER BY created_at ASC
@@ -311,11 +313,11 @@ fn parse_model_file_from_row(row: ModelFileRow) -> Result<ModelFile> {
         model_id: row.model_id,
         file_name: row.file_name,
         file_path: row.file_path,
-        relative_path: row.relative_path,
+        relative_path: row.relative_path.unwrap_or_default(),
         size_bytes: row.size_bytes,
-        downloaded_bytes: row.downloaded_bytes,
+        downloaded_bytes: row.downloaded_bytes.unwrap_or(0),
         checksum_sha256: row.checksum_sha256,
-        download_url: row.download_url,
+        download_url: row.download_url.unwrap_or_default(),
         status: status_enum,
         created_at: created_at_dt,
         updated_at: updated_at_dt,

@@ -22,7 +22,6 @@ use lattice_core::application::contracts::search::{
     EnhancedSearchResponse, RecencySearchOptions, SearchOptions, SearchRequestDto,
     SearchResponseDto, SearchResultDto,
 };
-use lattice_core::shared::error::AppError;
 use lattice_core::shared::ipc::ApiError;
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -154,8 +153,10 @@ pub async fn find_similar(
     container: State<'_, Container>,
     chunk_id: String,
     limit: Option<usize>,
-) -> Result<Vec<SearchResultDto>, AppError> {
-    find_similar_impl(&container, chunk_id, limit).await
+) -> Result<Vec<SearchResultDto>, ApiError> {
+    find_similar_impl(&container, chunk_id, limit)
+        .await
+        .map_err(ApiError::from)
 }
 
 /// Time-aware search with recency boosting
@@ -197,8 +198,10 @@ pub async fn find_similar(
 pub async fn search_with_recency(
     container: State<'_, Container>,
     options: RecencySearchOptions,
-) -> Result<Vec<SearchResultDto>, AppError> {
-    search_with_recency_impl(&container, options).await
+) -> Result<Vec<SearchResultDto>, ApiError> {
+    search_with_recency_impl(&container, options)
+        .await
+        .map_err(ApiError::from)
 }
 
 /// One neighbour of a document, collapsed from its chunk hits.
@@ -223,13 +226,14 @@ pub async fn find_similar_documents(
     container: State<'_, Container>,
     document_id: String,
     limit: Option<usize>,
-) -> Result<Vec<SimilarDocumentDto>, AppError> {
+) -> Result<Vec<SimilarDocumentDto>, ApiError> {
     let limit = limit.unwrap_or(6).max(1);
 
     let chunks = container
         .chunk_repository()
         .find_by_document(&document_id)
-        .await?;
+        .await
+        .map_err(ApiError::from)?;
 
     // The longest chunk, ties broken by lowest index. A PDF's first chunk is
     // often a title page, so longest beats first.
@@ -244,7 +248,9 @@ pub async fn find_similar_documents(
     let rep_chunk_id = representative.id().to_string();
 
     // Over-fetch: many hits collapse onto the same document.
-    let hits = find_similar_impl(container.inner(), rep_chunk_id, Some(limit * 6)).await?;
+    let hits = find_similar_impl(container.inner(), rep_chunk_id, Some(limit * 6))
+        .await
+        .map_err(ApiError::from)?;
 
     let mut best: std::collections::HashMap<String, (f32, String, Option<String>)> =
         std::collections::HashMap::new();
@@ -303,30 +309,41 @@ pub async fn batch_search(
     queries: Vec<String>,
     limit: Option<usize>,
     search_mode: Option<String>,
-) -> Result<Vec<Vec<SearchResultDto>>, AppError> {
+) -> Result<Vec<Vec<SearchResultDto>>, ApiError> {
     for query in &queries {
         container
             .security_context()
             .input_validator()
-            .validate_search_query(query)?;
+            .validate_search_query(query)
+            .map_err(ApiError::from)?;
     }
 
     let limit = limit.unwrap_or(10);
     let mode = match search_mode.as_deref() {
-        Some("vector") => LibraryMode::Vector,
+        Some("vector") | Some("semantic") => LibraryMode::Vector,
         Some("keyword") => LibraryMode::Keyword,
         Some("hybrid") => LibraryMode::Hybrid,
         _ => LibraryMode::Hybrid,
     };
 
-    container.get_or_load_embedding().await?;
+    if mode != LibraryMode::Keyword {
+        container
+            .get_or_load_embedding()
+            .await
+            .map_err(ApiError::from)?;
+    }
 
     let search = container.hybrid_search_use_case();
     let enrichment_service = container.search_enrichment_service();
     let mut all_enriched_results = Vec::new();
     for query in &queries {
-        let response = search.execute(mode.request(query, limit)).await?;
-        let enriched = enrich_hybrid_results(response.results, enrichment_service.clone()).await?;
+        let response = search
+            .execute(mode.request(query, limit))
+            .await
+            .map_err(ApiError::from)?;
+        let enriched = enrich_hybrid_results(response.results, enrichment_service.clone())
+            .await
+            .map_err(ApiError::from)?;
         all_enriched_results.push(enriched);
     }
 

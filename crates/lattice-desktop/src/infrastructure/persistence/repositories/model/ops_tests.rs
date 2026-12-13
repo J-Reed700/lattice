@@ -319,3 +319,75 @@ async fn rows_the_domain_cannot_read_are_skipped_in_lists_and_refused_by_lookup(
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].file_name, "a.gguf");
 }
+
+#[tokio::test]
+async fn architecture_description_nullable_columns_checksum_and_utility_guard() {
+    let db = connection().await;
+    let mut conn = db.begin_write().await.unwrap();
+
+    let mut m = model("gemma-3", "Gemma 3");
+    m.architecture = "gemma3".to_string();
+    m.description = Some("Compact instruction model".to_string());
+    ops::upsert_model(&mut conn, &m).await.unwrap();
+
+    let found = ops::find_by_model_id(&mut conn, "gemma-3")
+        .await
+        .unwrap()
+        .expect("stored model");
+    assert_eq!(found.architecture, "gemma3");
+    assert_eq!(
+        found.description.as_deref(),
+        Some("Compact instruction model")
+    );
+
+    // NULL base_path must decode cleanly.
+    sqlx::query("UPDATE models SET base_path = NULL WHERE model_id = 'gemma-3'")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let null_path = ops::find_by_model_id(&mut conn, "gemma-3")
+        .await
+        .unwrap()
+        .expect("model with null base_path");
+    assert_eq!(null_path.base_path, "");
+
+    // Utility-active model must not be deleted by delete_if_not_active.
+    sqlx::query("UPDATE models SET is_active_for_utility = 1 WHERE model_id = 'gemma-3'")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    ops::delete_if_not_active(&mut conn, "gemma-3")
+        .await
+        .unwrap();
+    assert!(ops::find_by_model_id(&mut conn, "gemma-3")
+        .await
+        .unwrap()
+        .is_some());
+
+    // upsert_model_file writes checksum_sha256 and NULL nullable columns decode cleanly.
+    let mut mf = file("gemma-3", "model.gguf", 5);
+    mf.checksum_sha256 = Some("cd".repeat(32));
+    ops::upsert_model_file(&mut conn, &mf).await.unwrap();
+    sqlx::query(
+        "UPDATE model_files SET relative_path = NULL, downloaded_bytes = NULL, download_url = NULL WHERE id = ?",
+    )
+    .bind(&mf.id)
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let files = ops::get_model_files(&mut conn, "gemma-3").await.unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].relative_path, "");
+    assert_eq!(files[0].downloaded_bytes, 0);
+    assert_eq!(files[0].download_url, "");
+    assert_eq!(files[0].checksum_sha256.as_deref(), Some("cd".repeat(32).as_str()));
+
+    // Legacy checksum column still readable via COALESCE(checksum_sha256, checksum).
+    sqlx::query("UPDATE model_files SET checksum_sha256 = NULL, checksum = 'legacy-hash' WHERE id = ?")
+        .bind(&mf.id)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let legacy_files = ops::get_model_files(&mut conn, "gemma-3").await.unwrap();
+    assert_eq!(legacy_files[0].checksum_sha256.as_deref(), Some("legacy-hash"));
+}

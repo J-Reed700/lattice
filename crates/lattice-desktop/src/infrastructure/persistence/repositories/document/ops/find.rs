@@ -29,7 +29,7 @@ pub async fn find_by_id(conn: &mut SqliteConnection, id: &str) -> Result<Option<
             category,
             quality_score,
             access_count,
-            last_accessed_at,
+            CAST(last_accessed_at AS TEXT) AS last_accessed_at,
             word_count, source_context
         FROM documents
         WHERE id = ?
@@ -75,7 +75,7 @@ pub async fn find_by_path(
             category,
             quality_score,
             access_count,
-            last_accessed_at,
+            CAST(last_accessed_at AS TEXT) AS last_accessed_at,
             word_count, source_context
         FROM documents
         WHERE file_path = ?
@@ -119,7 +119,7 @@ pub async fn find_by_path_pattern(
             category,
             quality_score,
             access_count,
-            last_accessed_at,
+            CAST(last_accessed_at AS TEXT) AS last_accessed_at,
             word_count, source_context
         FROM documents
         WHERE file_path LIKE ?
@@ -156,7 +156,7 @@ pub async fn find_by_checksum(
             category,
             quality_score,
             access_count,
-            last_accessed_at,
+            CAST(last_accessed_at AS TEXT) AS last_accessed_at,
             word_count, source_context
         FROM documents
         WHERE checksum = ?
@@ -194,7 +194,7 @@ pub async fn list_metadata(conn: &mut SqliteConnection) -> Result<Vec<DocumentEn
             category,
             quality_score,
             access_count,
-            last_accessed_at,
+            CAST(last_accessed_at AS TEXT) AS last_accessed_at,
             word_count, source_context
         FROM documents
         ORDER BY indexed_at DESC
@@ -229,7 +229,7 @@ pub async fn find_all_paginated(
             category,
             quality_score,
             access_count,
-            last_accessed_at,
+            CAST(last_accessed_at AS TEXT) AS last_accessed_at,
             word_count, source_context
         FROM documents
         -- See DocumentRepository::find_all_paginated: a chat's attachments are
@@ -256,7 +256,7 @@ pub async fn find_aggregate_by_checksum_tx(
         r#"
         SELECT id, file_path, file_name, file_type, mime_type, size_bytes, modified_at,
                indexed_at, checksum, status, error_message, language, category, quality_score,
-               access_count, last_accessed_at, word_count, source_context
+               access_count, CAST(last_accessed_at AS TEXT) AS last_accessed_at, word_count, source_context
         FROM documents
         WHERE checksum = ?
         LIMIT 1
@@ -297,7 +297,7 @@ pub async fn find_metadata_by_ids(
     const IDS_PER_STATEMENT: usize = rows_per_statement(1, 0);
     let mut documents = Vec::with_capacity(ids.len());
     for batch in ids.chunks(IDS_PER_STATEMENT) {
-        let mut query = sqlx::QueryBuilder::new("SELECT id, file_path, file_name, file_type, mime_type, size_bytes, modified_at, indexed_at, checksum, status, error_message, language, category, quality_score, access_count, last_accessed_at, word_count, source_context FROM documents WHERE id IN (");
+        let mut query = sqlx::QueryBuilder::new("SELECT id, file_path, file_name, file_type, mime_type, size_bytes, modified_at, indexed_at, checksum, status, error_message, language, category, quality_score, access_count, CAST(last_accessed_at AS TEXT) AS last_accessed_at, word_count, source_context FROM documents WHERE id IN (");
         let mut values = query.separated(", ");
         for id in batch {
             values.push_bind(id);

@@ -1,7 +1,7 @@
 //! Maps between database models and domain entities for conversations, their
 //! messages and document references.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use lattice_core::domain::conversation::{
     ChatModelChoice, CompactionRecord, Conversation, ConversationMessage, DocumentReference,
     MessageRole,
@@ -117,6 +117,18 @@ impl ConversationRowMapper {
     }
 }
 
+fn parse_db_timestamp(value: &str, field: &str) -> Result<DateTime<Utc>> {
+    if let Ok(dt) = DateTime::parse_from_rfc3339(value) {
+        return Ok(dt.with_timezone(&Utc));
+    }
+    if let Ok(naive) = NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S") {
+        return Ok(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc));
+    }
+    Err(AppError::InvalidData(format!(
+        "Invalid {field} timestamp: {value}"
+    )))
+}
+
 /// Mapper for ConversationMessage entity and database model.
 pub struct ConversationMessageMapper;
 
@@ -129,9 +141,7 @@ impl ConversationMessageMapper {
     /// - `AppError::InvalidData` if conversation ID is invalid
     /// - `AppError::InvalidInput` if message role is invalid
     pub fn to_entity(model: &ConversationMessageModel) -> Result<ConversationMessage> {
-        let created_at = DateTime::parse_from_rfc3339(&model.created_at)
-            .map_err(|e| AppError::InvalidData(format!("Invalid created_at timestamp: {}", e)))?
-            .with_timezone(&Utc);
+        let created_at = parse_db_timestamp(&model.created_at, "created_at")?;
 
         let conversation_id = ConversationId::from_str(&model.conversation_id)?;
         let role = MessageRole::from_str(&model.role)?;
@@ -378,6 +388,24 @@ mod tests {
             let parsed = MessageRole::from_str(&role_str).unwrap();
             assert_eq!(parsed, role);
         }
+    }
+
+    #[test]
+    fn test_message_mapper_accepts_sqlite_current_timestamp() {
+        let conversation_id = ConversationId::new();
+        let model = ConversationMessageModel {
+            id: "msg-sqlite-ts".to_string(),
+            conversation_id: conversation_id.to_string(),
+            role: MessageRole::User.to_string(),
+            content: "Memory note".to_string(),
+            tokens: 4,
+            created_at: "2026-01-02 03:04:05".to_string(),
+            metadata: Some(r#"{"memoryNote":true}"#.to_string()),
+            status: "completed".to_string(),
+        };
+
+        let converted = ConversationMessageMapper::to_entity(&model).unwrap();
+        assert_eq!(converted.created_at.to_rfc3339(), "2026-01-02T03:04:05+00:00");
     }
 
     #[test]

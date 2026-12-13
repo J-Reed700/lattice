@@ -271,8 +271,8 @@ impl ConversationRepository {
                 lattice_core::application::ports::llm_port::estimate_tokens(text),
             )
             .unwrap_or(i64::MAX);
-            sqlx::query("INSERT INTO conversation_messages(id,conversation_id,role,content,tokens,status,sequence,content_digest,metadata) VALUES (?,?,'user',?,?,'completed',?,?, '{\"memoryNote\":true}')")
-                .bind(&message).bind(&r.conversation_id).bind(text).bind(tokens).bind(sequence).bind(&digest).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO conversation_messages(id,conversation_id,role,content,tokens,status,sequence,content_digest,created_at,metadata) VALUES (?,?,'user',?,?,'completed',?,?,?, '{\"memoryNote\":true}')")
+                .bind(&message).bind(&r.conversation_id).bind(text).bind(tokens).bind(sequence).bind(&digest).bind(&now).execute(&mut *tx).await?;
             sqlx::query("UPDATE conversations SET message_count=message_count+1,total_tokens=total_tokens+?,updated_at=? WHERE id=?").bind(tokens).bind(&now).bind(&r.conversation_id).execute(&mut *tx).await?;
             let kind: String = if let Some(target) = &target {
                 sqlx::query_scalar("SELECT kind FROM conversation_memory_items WHERE id=?")

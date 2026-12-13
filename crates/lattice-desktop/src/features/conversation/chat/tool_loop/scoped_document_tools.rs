@@ -8,6 +8,70 @@ use lattice_core::application::contracts::tools::{
 };
 use lattice_core::shared::error::{AppError, Result};
 
+/// Normalize LLM-supplied `date_from`/`date_to` strings on `semantic_search`
+/// arguments to UTC RFC3339 (matching `FunctionExecutor::normalize_tool_arguments`),
+/// so bare dates (`"2026-01-01"`), naive datetimes, and empty strings deserialize
+/// cleanly into `Option<DateTime<Utc>>`.
+fn normalize_semantic_search_arguments(arguments: &serde_json::Value) -> serde_json::Value {
+    let mut normalized = arguments.clone();
+    let Some(object) = normalized.as_object_mut() else {
+        return normalized;
+    };
+    normalize_datetime_field(object, "date_from", false);
+    normalize_datetime_field(object, "date_to", true);
+    normalized
+}
+
+fn normalize_datetime_field(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    end_of_day: bool,
+) {
+    let Some(raw_value) = object
+        .get(key)
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .map(str::to_owned)
+    else {
+        return;
+    };
+
+    if raw_value.is_empty() {
+        object.remove(key);
+        return;
+    }
+
+    if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(&raw_value) {
+        object.insert(
+            key.to_string(),
+            serde_json::Value::String(parsed.with_timezone(&chrono::Utc).to_rfc3339()),
+        );
+        return;
+    }
+
+    if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(&raw_value, "%Y-%m-%d %H:%M:%S")
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(&raw_value, "%Y-%m-%dT%H:%M:%S"))
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(&raw_value, "%Y-%m-%d %H:%M:%S%.f"))
+    {
+        let dt = chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(naive, chrono::Utc);
+        object.insert(key.to_string(), serde_json::Value::String(dt.to_rfc3339()));
+        return;
+    }
+
+    if let Ok(date_only) = chrono::NaiveDate::parse_from_str(&raw_value, "%Y-%m-%d") {
+        let naive = if end_of_day {
+            date_only.and_hms_opt(23, 59, 59)
+        } else {
+            date_only.and_hms_opt(0, 0, 0)
+        };
+        if let Some(naive) = naive {
+            let dt =
+                chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(naive, chrono::Utc);
+            object.insert(key.to_string(), serde_json::Value::String(dt.to_rfc3339()));
+        }
+    }
+}
+
 /// Tools that can reach the user's own documents, so they may only run through
 /// this module's scope check; web and wiki lookups go straight to the
 /// executor. A tool missing from this list would read documents with no space
@@ -68,7 +132,8 @@ pub(super) async fn execute(
         ensure_allowed_document(id, &allowed)?;
         return container.tools().execute(call).await;
     }
-    let input: SemanticSearchInput = serde_json::from_value(call.arguments.clone())?;
+    let normalized_args = normalize_semantic_search_arguments(&call.arguments);
+    let input: SemanticSearchInput = serde_json::from_value(normalized_args)?;
     container.tools().record_call(&call.name);
     // A page of at most 50; `offset` reaches the pages after it.
     let limit = input.offset.saturating_add(input.limit.clamp(1, 50));
@@ -385,6 +450,31 @@ mod tests {
 
         assert!(ids_in(&confined).is_empty());
         assert_eq!(confined.data.as_ref().unwrap()["total"], 0);
+    }
+
+    #[test]
+    fn bare_dates_and_empty_date_filters_normalize_for_semantic_search() {
+        let normalized = normalize_semantic_search_arguments(&serde_json::json!({
+            "query": "architecture",
+            "date_from": "2026-01-01",
+            "date_to": ""
+        }));
+        let parsed: SemanticSearchInput = serde_json::from_value(normalized).unwrap();
+        assert_eq!(
+            parsed.date_from.unwrap().to_rfc3339(),
+            "2026-01-01T00:00:00+00:00"
+        );
+        assert!(parsed.date_to.is_none());
+
+        let normalized_end = normalize_semantic_search_arguments(&serde_json::json!({
+            "query": "architecture",
+            "date_to": "2026-01-31"
+        }));
+        let parsed_end: SemanticSearchInput = serde_json::from_value(normalized_end).unwrap();
+        assert_eq!(
+            parsed_end.date_to.unwrap().to_rfc3339(),
+            "2026-01-31T23:59:59+00:00"
+        );
     }
 
     /// A result shaped differently — an error, or a future schema change — must

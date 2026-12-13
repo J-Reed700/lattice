@@ -43,12 +43,28 @@ pub(crate) fn emit_write_error(
     );
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultWatcherErrorEvent {
+    pub error: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultRescanBlockedEvent {
+    pub reason: String,
+    pub candidates: usize,
+    pub total_rows: usize,
+}
+
 pub(crate) fn emit_watcher_error(app_handle: &AppHandleCell, error: &str) {
-    emit(
-        app_handle,
-        "vault:watcher-error",
-        serde_json::json!({ "error": error }),
-    );
+    let payload = VaultWatcherErrorEvent {
+        error: error.to_string(),
+    };
+    match serde_json::to_value(payload) {
+        Ok(value) => emit(app_handle, "vault:watcher-error", value),
+        Err(err) => tracing::warn!(%err, "failed to serialize vault:watcher-error event"),
+    }
 }
 
 /// Tell the frontend a rescan declined to delete, so the user finds out from
@@ -59,15 +75,15 @@ pub(crate) fn emit_rescan_blocked(
     candidates: usize,
     total_rows: usize,
 ) {
-    emit(
-        app_handle,
-        "vault:rescan-blocked",
-        serde_json::json!({
-            "reason": reason,
-            "candidates": candidates,
-            "totalRows": total_rows,
-        }),
-    );
+    let payload = VaultRescanBlockedEvent {
+        reason: reason.to_string(),
+        candidates,
+        total_rows,
+    };
+    match serde_json::to_value(payload) {
+        Ok(value) => emit(app_handle, "vault:rescan-blocked", value),
+        Err(err) => tracing::warn!(%err, "failed to serialize vault:rescan-blocked event"),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

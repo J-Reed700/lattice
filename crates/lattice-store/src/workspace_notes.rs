@@ -186,7 +186,20 @@ impl DailyNotesRepository {
     /// journal exists. A page no journal owns could not be opened from anywhere.
     pub async fn capture_journal_id(&self) -> Result<Option<String>> {
         let mut read = self.db.begin_read().await?;
-        let id = sqlx::query_scalar::<_, String>(
+        let id = Self::capture_journal_id_on(&mut read).await?;
+        read.commit().await?;
+        Ok(id)
+    }
+
+    /// Same as [`Self::capture_journal_id`], reusing an active write transaction.
+    pub async fn capture_journal_id_in(tx: &mut WriteTx) -> Result<Option<String>> {
+        Self::capture_journal_id_on(&mut **tx).await
+    }
+
+    async fn capture_journal_id_on(
+        conn: &mut sqlx::SqliteConnection,
+    ) -> Result<Option<String>> {
+        sqlx::query_scalar::<_, String>(
             "SELECT j.id FROM journals j \
              LEFT JOIN daily_notes_workspace n ON n.journal_id = j.id \
              WHERE j.is_archived = 0 \
@@ -194,13 +207,11 @@ impl DailyNotesRepository {
              ORDER BY MAX(n.updated_at) DESC, j.sort_order, j.created_at, j.id \
              LIMIT 1",
         )
-        .fetch_optional(&mut *read)
+        .fetch_optional(conn)
         .await
         .map_err(|error| {
             AppError::Database(format!("Failed to choose a capture journal: {error}"))
-        })?;
-        read.commit().await?;
-        Ok(id)
+        })
     }
 
     pub async fn most_recent(&self) -> Result<Option<WorkspaceNoteRecord>> {
@@ -456,10 +467,11 @@ impl DailyNotesRepository {
 
     pub async fn upsert_from_vault(&self, note: VaultNoteUpsert<'_>) -> Result<()> {
         let mut tx = self.db.begin_write().await?;
+        let journal_id = Self::capture_journal_id_in(&mut tx).await?;
         sqlx::query(
             r#"
-            INSERT INTO daily_notes_workspace (id, title, content, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO daily_notes_workspace (id, title, content, created_at, updated_at, journal_id)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title,
                 content = excluded.content,
@@ -471,6 +483,7 @@ impl DailyNotesRepository {
         .bind(note.content)
         .bind(note.created_at)
         .bind(note.updated_at)
+        .bind(journal_id)
         .execute(&mut *tx)
         .await
         .map_err(|error| {

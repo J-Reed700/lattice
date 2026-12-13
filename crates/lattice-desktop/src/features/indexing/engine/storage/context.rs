@@ -189,19 +189,21 @@ async fn insert_chunks_and_embeddings(
             lattice_core::shared::persistence::embedding_encoding::vector_key(&chunk_id);
         let dimension = embedding.len() as i32;
 
-        sqlx::query!(
+        let created_at = Utc::now().to_rfc3339();
+        sqlx::query(
             r#"
             INSERT INTO text_embeddings (
-                id, chunk_id, embedding, model_name, dimension
+                id, chunk_id, embedding, model_name, dimension, created_at
             )
-            VALUES (?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?)
             "#,
-            embedding_id,
-            chunk_id,
-            embedding_bytes,
-            DEFAULT_EMBEDDING_MODEL_NAME,
-            dimension,
         )
+        .bind(&embedding_id)
+        .bind(&chunk_id)
+        .bind(&embedding_bytes)
+        .bind(DEFAULT_EMBEDDING_MODEL_NAME)
+        .bind(dimension)
+        .bind(&created_at)
         .execute(&mut **tx)
         .await?;
     }

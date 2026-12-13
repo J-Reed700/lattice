@@ -20,6 +20,7 @@ beforeEach(() => {
     return events.unlisten;
   });
   vi.spyOn(toast, 'error');
+  vi.spyOn(toast, 'warning');
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -27,18 +28,47 @@ describe('useVaultWriteErrorListener', () => {
   it('keeps a mirror failure on screen until dismissed, saying the note itself was saved', async () => {
     const { unmount } = renderHook(() => useVaultWriteErrorListener());
     await waitFor(() => expect(events.handlers.has('vault:write-error')).toBe(true));
+    await waitFor(() => expect(events.handlers.has('vault:watcher-error')).toBe(true));
+    await waitFor(() => expect(events.handlers.has('vault:rescan-blocked')).toBe(true));
     act(() => events.handlers.get('vault:write-error')!({ payload: { target: '/vault/bread.md', error: 'disk full' } }));
     expect(toast.error).toHaveBeenCalledWith('Note saved, but vault mirror failed', { message: 'disk full\n\nFile: /vault/bread.md', duration: 0 });
     unmount();
-    expect(events.unlisten).toHaveBeenCalledTimes(1);
+    expect(events.unlisten).toHaveBeenCalledTimes(3);
+  });
+
+  it('surfaces vault:watcher-error and vault:rescan-blocked events as persistent toasts', async () => {
+    renderHook(() => useVaultWriteErrorListener());
+    await waitFor(() => expect(events.handlers.has('vault:watcher-error')).toBe(true));
+    await waitFor(() => expect(events.handlers.has('vault:rescan-blocked')).toBe(true));
+
+    act(() => events.handlers.get('vault:watcher-error')!({ payload: { error: 'watch limit reached' } }));
+    expect(toast.error).toHaveBeenCalledWith('Vault folder watcher error', {
+      message: 'watch limit reached',
+      duration: 0,
+    });
+
+    act(() =>
+      events.handlers.get('vault:rescan-blocked')!({
+        payload: { reason: 'Too many notes missing from disk', candidates: 8, totalRows: 10 },
+      }),
+    );
+    expect(toast.warning).toHaveBeenCalledWith('Vault rescan paused deletions', {
+      message: 'Too many notes missing from disk (8 of 10 notes would be removed).',
+      duration: 0,
+    });
   });
 
   it('ignores a malformed payload', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     renderHook(() => useVaultWriteErrorListener());
     await waitFor(() => expect(events.handlers.has('vault:write-error')).toBe(true));
+    await waitFor(() => expect(events.handlers.has('vault:watcher-error')).toBe(true));
+    await waitFor(() => expect(events.handlers.has('vault:rescan-blocked')).toBe(true));
     act(() => events.handlers.get('vault:write-error')!({ payload: { target: 3 } }));
+    act(() => events.handlers.get('vault:watcher-error')!({ payload: { error: 42 } }));
+    act(() => events.handlers.get('vault:rescan-blocked')!({ payload: { reason: 'missing fields' } }));
     expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.warning).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalledWith('[useVaultWriteErrorListener] payload validation failed:', expect.anything());
   });
 

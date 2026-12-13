@@ -17,6 +17,7 @@ use crate::features::indexing::dto::{
 };
 use crate::features::indexing::engine::IndexingState;
 use crate::features::indexing::use_cases::index_file::IndexFileUseCase;
+use lattice_core::application::ports::SettingsRepositoryPort;
 use lattice_core::shared::error::{AppError, Result};
 
 /// Index directory use case.
@@ -30,6 +31,7 @@ use lattice_core::shared::error::{AppError, Result};
 pub struct IndexDirectoryUseCase {
     index_file_use_case: Arc<IndexFileUseCase>,
     indexing_state: Arc<IndexingState>,
+    settings_repo: Option<Arc<dyn SettingsRepositoryPort>>,
 }
 
 impl IndexDirectoryUseCase {
@@ -41,7 +43,19 @@ impl IndexDirectoryUseCase {
         Self {
             index_file_use_case,
             indexing_state,
+            settings_repo: None,
         }
+    }
+
+    /// Attach a settings repository so `settings.indexing.exclude_patterns`
+    /// are honored during directory discovery.
+    #[must_use]
+    pub fn with_settings_repository(
+        mut self,
+        settings_repo: Arc<dyn SettingsRepositoryPort>,
+    ) -> Self {
+        self.settings_repo = Some(settings_repo);
+        self
     }
 
     /// Execute directory indexing.
@@ -59,6 +73,25 @@ impl IndexDirectoryUseCase {
         &self,
         request: IndexDirectoryRequestDto,
     ) -> Result<IndexDirectoryResponseDto> {
+        let exclude_patterns = match &self.settings_repo {
+            Some(repo) => repo
+                .get_all()
+                .await
+                .map(|settings| settings.indexing.exclude_patterns)
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        self.execute_with_exclude_patterns(request, exclude_patterns)
+            .await
+    }
+
+    /// Execute directory indexing applying explicit `exclude_patterns`
+    /// (typically from `settings.indexing.exclude_patterns`).
+    pub async fn execute_with_exclude_patterns(
+        &self,
+        request: IndexDirectoryRequestDto,
+        exclude_patterns: Vec<String>,
+    ) -> Result<IndexDirectoryResponseDto> {
         let directory_path = PathBuf::from(&request.path);
 
         // 0. Initialize state
@@ -70,7 +103,12 @@ impl IndexDirectoryUseCase {
         let recursive = request.recursive;
         let include_extensions = request.include_extensions.clone();
         let files = tokio::task::spawn_blocking(move || {
-            discover_files(&directory_path, recursive, include_extensions.as_ref())
+            discover_files(
+                &directory_path,
+                recursive,
+                include_extensions.as_ref(),
+                &exclude_patterns,
+            )
         })
         .await
         .map_err(|error| AppError::Other(format!("Directory scan task failed: {error}")))??;
@@ -168,6 +206,65 @@ fn is_skipped_name(name: &str) -> bool {
     name.starts_with('.') || SKIPPED_FOLDERS.contains(&name)
 }
 
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star_idx, mut match_idx) = (None, 0usize);
+
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_idx = Some(pi);
+            match_idx = ti;
+            pi += 1;
+        } else if let Some(star) = star_idx {
+            pi = star + 1;
+            match_idx += 1;
+            ti = match_idx;
+        } else {
+            return false;
+        }
+    }
+
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn matches_exclude_patterns(root: &Path, entry_path: &Path, exclude_patterns: &[String]) -> bool {
+    if exclude_patterns.is_empty() {
+        return false;
+    }
+    let file_name = entry_path.file_name().and_then(|n| n.to_str());
+    let rel_path = entry_path
+        .strip_prefix(root)
+        .ok()
+        .map(|p| p.to_string_lossy().replace('\\', "/"));
+
+    for raw in exclude_patterns {
+        let pattern = raw.trim().trim_end_matches('/');
+        if pattern.is_empty() {
+            continue;
+        }
+        if pattern.contains('/') {
+            if let Some(rel) = rel_path.as_deref() {
+                if wildcard_match(pattern, rel) {
+                    return true;
+                }
+            }
+        } else if let Some(name) = file_name {
+            if wildcard_match(pattern, name) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Discover the files to index under `path`.
 ///
 /// Symlinks are not followed, so a link back to a parent folder cannot loop
@@ -177,6 +274,7 @@ fn discover_files(
     path: &Path,
     recursive: bool,
     include_extensions: Option<&Vec<String>>,
+    exclude_patterns: &[String],
 ) -> Result<Vec<PathBuf>> {
     // repository-barrier-allow: indexing walks the user-provided directory resource.
     if !path.is_dir() {
@@ -191,7 +289,9 @@ fn discover_files(
         .max_depth(if recursive { usize::MAX } else { 1 })
         .into_iter()
         .filter_entry(|entry| {
-            entry.depth() == 0 || !entry.file_name().to_str().is_some_and(is_skipped_name)
+            entry.depth() == 0
+                || (!entry.file_name().to_str().is_some_and(is_skipped_name)
+                    && !matches_exclude_patterns(path, entry.path(), exclude_patterns))
         });
 
     let mut files = Vec::new();
@@ -253,7 +353,7 @@ mod tests {
         std::fs::write(locked.join("hidden.txt"), "b").unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
 
-        let result = discover_files(root, true, None);
+        let result = discover_files(root, true, None, &[]);
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         assert_eq!(
@@ -272,7 +372,7 @@ mod tests {
             return;
         }
 
-        let files = discover_files(root, true, None).unwrap();
+        let files = discover_files(root, true, None, &[]).unwrap();
 
         assert_eq!(
             names(&files, root),
@@ -302,11 +402,31 @@ mod tests {
         }
         std::fs::write(root.join(".DS_Store"), "x").unwrap();
 
-        let files = discover_files(root, true, None).unwrap();
+        let files = discover_files(root, true, None, &[]).unwrap();
 
         assert_eq!(
             names(&files, root),
             vec![PathBuf::from("docs").join("file.md")]
         );
+    }
+
+    #[test]
+    fn exclude_patterns_skip_matching_files_and_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("build")).unwrap();
+        std::fs::write(root.join("build").join("artifact.txt"), "x").unwrap();
+        std::fs::write(root.join("scratch.tmp"), "x").unwrap();
+        std::fs::write(root.join("debug.log"), "x").unwrap();
+        std::fs::write(root.join("notes.md"), "keep").unwrap();
+
+        let patterns = vec![
+            "*.tmp".to_string(),
+            "*.log".to_string(),
+            "build".to_string(),
+        ];
+        let files = discover_files(root, true, None, &patterns).unwrap();
+
+        assert_eq!(names(&files, root), vec![PathBuf::from("notes.md")]);
     }
 }
