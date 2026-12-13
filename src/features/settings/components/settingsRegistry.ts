@@ -1,8 +1,8 @@
 /**
  * Settings domain architecture, `?tab=` deep-link mapping, and instant search index.
  *
- * Groups all 16 Settings tabs into 6 sidebar domains while keeping every tab,
- * setting, and `?tab=<tabId>` deep link directly addressable and searchable.
+ * Groups all 15 Settings tabs into 6 balanced sidebar domains while keeping every
+ * historical `?tab=<tabId>` and `settings:navigate-tab` payload addressable.
  */
 
 import type { ComponentType } from 'react';
@@ -10,7 +10,6 @@ import type { ComponentType } from 'react';
 import {
   Boxes,
   FolderOpen,
-  GitCompareArrows,
   GraduationCap,
   Palette,
   Search,
@@ -21,7 +20,7 @@ import {
 import { ForgeHostsTab } from '@/features/git-review/components/forge/ForgeHostsTab';
 
 import { AIModelsTab } from './AIModelsTab';
-import { ChatTab, ModelsTab, PromptsTab, ToolsTab, TuningTab } from './AITab';
+import { ChatTab, ModelsTab, ToolsTab, TuningTab } from './AITab';
 import { DisplayTab } from './DisplayTab';
 import { IndexingTab } from './IndexingTab';
 import { LogsTab } from './LogsTab';
@@ -30,26 +29,23 @@ import { ReadAloudTab } from './ReadAloudTab';
 import { SearchTab } from './SearchTab';
 import { SourcesTab } from './SourcesTab';
 import { SourceTrustSettings } from './SourceTrustSettings';
-import { SpacesTab } from './SpacesTab';
 import { VaultTab } from './VaultTab';
 
 export type SettingsTab =
-  | 'search'
-  | 'indexing'
-  | 'vault'
-  | 'spaces'
-  | 'chat'
-  | 'models'
+  | 'display'
   | 'downloaded-models'
-  | 'prompts'
+  | 'models'
+  | 'chat'
   | 'tuning'
   | 'tools'
-  | 'source-trust'
-  | 'sources'
-  | 'display'
   | 'read-aloud'
-  | 'privacy'
+  | 'search'
+  | 'indexing'
+  | 'sources'
+  | 'vault'
+  | 'source-trust'
   | 'code-hosts'
+  | 'privacy'
   | 'logs';
 
 export type SettingsDomainId =
@@ -57,8 +53,7 @@ export type SettingsDomainId =
   | 'models-ai'
   | 'search-indexing'
   | 'storage-sync'
-  | 'learning-studio'
-  | 'review'
+  | 'studio-review'
   | 'system-diagnostics';
 
 export interface SettingsSubTab {
@@ -92,66 +87,60 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
   {
     id: 'general',
     label: 'General',
-    description: 'Appearance, spaces, and application updates.',
+    description: 'Appearance, sidebar indicator, and application updates.',
     icon: Palette,
     tabs: [
       {
         id: 'display',
-        label: 'Display',
+        label: 'General',
         description: 'Theme, Iris indicator, version, and updates.',
         component: DisplayTab,
-      },
-      {
-        id: 'spaces',
-        label: 'Spaces',
-        description: 'Create and open conversation spaces.',
-        component: SpacesTab,
       },
     ],
   },
   {
     id: 'models-ai',
     label: 'Models & AI',
-    description: 'Catalog, local roles, providers, prompts, tools, and voice.',
+    description: 'Model roles, catalog downloads, server/cloud connections, tuning, tools, and voice.',
     icon: Boxes,
     tabs: [
       {
-        id: 'models',
-        label: 'Models',
-        description: 'Browse catalog, model storage, and Hugging Face.',
-        component: ModelsTab,
-        wide: true,
-      },
-      {
         id: 'downloaded-models',
-        label: 'Downloaded',
-        description: 'Assign Chat, Utility, Embedding, Learning, and Verifier roles.',
+        label: 'Models & Roles',
+        description: 'Assign Chat, Utility, Embedding, Learning, and Verifier roles across local and connected models.',
         component: AIModelsTab,
         wide: true,
       },
       {
+        id: 'models',
+        label: 'Catalog',
+        description: 'Browse and download local models, manage model folders, and store a Hugging Face token.',
+        component: ModelsTab,
+        wide: true,
+      },
+      {
         id: 'chat',
-        label: 'Chat',
-        description: 'Provider selection, Ollama, llama.cpp, cloud keys, and memory.',
+        label: 'Connections',
+        description: 'Default chat source, self-hosted model servers, and cloud API keys.',
         component: ChatTab,
       },
       {
-        id: 'prompts',
-        label: 'Prompts',
-        description: 'System prompt, RAG templates, and response verification.',
-        component: PromptsTab,
+        id: 'tuning',
+        label: 'Tuning',
+        description: 'Conversation memory, response verification, sampling, thinking, prompts, and routing.',
+        component: TuningTab,
       },
       {
         id: 'tools',
         label: 'Tools',
-        description: 'Built-in tools, presets, and custom HTTP endpoints.',
+        description: 'Custom JSON HTTP endpoints and starter templates for conversations.',
         component: ToolsTab,
         wide: true,
       },
       {
         id: 'read-aloud',
-        label: 'Read aloud',
-        description: 'On-device speech synthesis voices, pace, and listening model.',
+        label: 'Voice',
+        description: 'On-device speech synthesis voices, reading pace, and Whisper microphone dictation.',
         component: ReadAloudTab,
       },
     ],
@@ -159,13 +148,13 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
   {
     id: 'search-indexing',
     label: 'Search & Indexing',
-    description: 'Retrieval ranking, watched folders, and web source finders.',
+    description: 'Local library retrieval ranking, watched folders, and web search sources.',
     icon: Search,
     tabs: [
       {
         id: 'search',
-        label: 'Search',
-        description: 'Reranker, hybrid weights, vector compression, and retrieval tuning.',
+        label: 'Retrieval',
+        description: 'Reranker, hybrid weights, vector compression, and local retrieval tuning.',
         component: SearchTab,
       },
       {
@@ -176,52 +165,38 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
       },
       {
         id: 'sources',
-        label: 'Sources',
-        description: 'Web search engines, SearXNG, polite pools, and archive fallback.',
+        label: 'Web Sources',
+        description: 'Web page reading, search engines, SearXNG, polite pools, and archive fallback.',
         component: SourcesTab,
       },
     ],
   },
   {
     id: 'storage-sync',
-    label: 'Storage & Sync',
-    description: 'Vault markdown mirror, encrypted backups, export, and privacy.',
+    label: 'Storage & Backups',
+    description: 'Vault markdown mirror, local snapshots, encrypted off-device backups, and exports.',
     icon: FolderOpen,
     tabs: [
       {
         id: 'vault',
         label: 'Vault',
-        description: 'Vault folder, disk mirroring, local backups, and off-device encryption.',
+        description: 'Vault folder, disk mirroring, local backups, off-device encryption, and conversation export.',
         component: VaultTab,
-      },
-      {
-        id: 'privacy',
-        label: 'Privacy',
-        description: 'Anonymous usage telemetry and crash reporting.',
-        component: PrivacyTab,
       },
     ],
   },
   {
-    id: 'learning-studio',
-    label: 'Learning Studio',
-    description: 'Source provenance trust rules, calibration bars, and checker reliability.',
+    id: 'studio-review',
+    label: 'Studio & Review',
+    description: 'Learning Studio source provenance trust and code review host integrations.',
     icon: GraduationCap,
     tabs: [
       {
         id: 'source-trust',
         label: 'Source trust',
-        description: 'Site trust overrides, claim bars, policy parameters, and eval export.',
+        description: 'Site trust overrides, claim bars, checker reliability, and calibration policy.',
         component: SourceTrustSettings,
       },
-    ],
-  },
-  {
-    id: 'review',
-    label: 'Review',
-    description: 'The code hosts Review reads pull requests and merge requests from, and their tokens.',
-    icon: GitCompareArrows,
-    tabs: [
       {
         id: 'code-hosts',
         label: 'Code hosts',
@@ -232,15 +207,15 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
   },
   {
     id: 'system-diagnostics',
-    label: 'System & Diagnostics',
-    description: 'Model runtime tuning, thinking, router, and local diagnostic logs.',
+    label: 'System',
+    description: 'Privacy controls and local diagnostic logs.',
     icon: SlidersHorizontal,
     tabs: [
       {
-        id: 'tuning',
-        label: 'Tuning',
-        description: 'Temperature, Top P/K, penalties, thinking, router, and tool output.',
-        component: TuningTab,
+        id: 'privacy',
+        label: 'Privacy',
+        description: 'Anonymous usage telemetry and crash reporting.',
+        component: PrivacyTab,
       },
       {
         id: 'logs',
@@ -268,17 +243,38 @@ const TAB_DOMAIN_BY_ID = new Map<SettingsTab, SettingsDomain>(
   SETTINGS_DOMAINS.flatMap((domain) => domain.tabs.map((tab) => [tab.id, domain] as const)),
 );
 
+/**
+ * Maps merged/retired tab IDs and friendly aliases onto canonical `SettingsTab` IDs
+ * so historical `?tab=` deep links and `settings:navigate-tab` dispatches never break.
+ */
+const TAB_ALIASES: Readonly<Record<string, SettingsTab>> = {
+  spaces: 'display',
+  prompts: 'tuning',
+  'models-roles': 'downloaded-models',
+  catalog: 'models',
+  connections: 'chat',
+  behavior: 'tuning',
+  voice: 'read-aloud',
+  retrieval: 'search',
+  'web-sources': 'sources',
+  'learning-studio': 'source-trust',
+  review: 'code-hosts',
+  system: 'privacy',
+};
+
 export const DEFAULT_SETTINGS_TAB: SettingsTab = 'display';
 
 /**
  * Resolve any `?tab=<id>` query parameter or `settings:navigate-tab` payload.
- * Supports all 16 tab IDs as well as the 6 domain IDs.
+ * Supports canonical tab IDs, domain IDs, and legacy/friendly aliases.
  */
 export function resolveSettingsTab(raw: string | null | undefined): SettingsTab | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   const exact = TAB_BY_ID.get(trimmed);
   if (exact) return exact.id;
+  const aliased = TAB_ALIASES[trimmed];
+  if (aliased) return aliased;
   const domain = DOMAIN_BY_ID.get(trimmed);
   if (domain) return domain.tabs[0].id;
   return null;
@@ -293,10 +289,10 @@ export function getDomainForTab(tabId: SettingsTab): SettingsDomain {
 }
 
 /**
- * Searchable catalog of individual settings across all 16 tabs.
+ * Searchable catalog of individual settings across all tabs.
  */
 export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
-  // General — Display
+  // General
   {
     id: 'display.theme',
     tabId: 'display',
@@ -323,18 +319,36 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     keywords: ['about', 'version', 'build', 'update', 'check for updates', 'release'],
   },
 
-  // General — Spaces
+  // Models & AI — Models & Roles
   {
-    id: 'spaces.manage',
-    tabId: 'spaces',
-    section: 'Spaces',
-    label: 'Create & open spaces',
-    description: 'Group related conversations into dedicated workspaces.',
-    keywords: ['space', 'workspace', 'folder', 'group', 'create space', 'conversations'],
-    elementId: 'settings-new-space-name',
+    id: 'downloaded.roles',
+    tabId: 'downloaded-models',
+    section: 'Models & Roles',
+    label: 'Models & task roles',
+    description: 'Assign Chat, Utility, Embedding, Learning, and Verifier models across local and connected servers.',
+    keywords: [
+      'downloaded',
+      'models & roles',
+      'roles',
+      'chat model',
+      'utility model',
+      'embedding',
+      'learning model',
+      'verifier',
+      'vision',
+    ],
+  },
+  {
+    id: 'downloaded.contextWindow',
+    tabId: 'downloaded-models',
+    section: 'On this computer',
+    label: 'Default context window',
+    description: 'Fit each local model to machine memory or set an explicit token window.',
+    keywords: ['context window', 'memory', 'vram', 'tokens', 'rope', 'fit'],
+    elementId: 'local-context-window',
   },
 
-  // Models & AI — Models
+  // Models & AI — Catalog
   {
     id: 'models.catalog',
     tabId: 'models',
@@ -361,66 +375,38 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     elementId: 'hf-token',
   },
 
-  // Models & AI — Downloaded
-  {
-    id: 'downloaded.roles',
-    tabId: 'downloaded-models',
-    section: 'On this computer',
-    label: 'Downloaded models & roles',
-    description: 'Assign Chat, Utility, Embedding, Learning, and Verifier models.',
-    keywords: ['downloaded', 'roles', 'chat model', 'utility model', 'embedding', 'learning model', 'verifier', 'vision'],
-  },
-  {
-    id: 'downloaded.contextWindow',
-    tabId: 'downloaded-models',
-    section: 'On this computer',
-    label: 'Default context window',
-    description: 'Fit each local model to machine memory or set an explicit token window.',
-    keywords: ['context window', 'memory', 'vram', 'tokens', 'rope', 'fit'],
-    elementId: 'local-context-window',
-  },
-
-  // Models & AI — Chat
+  // Models & AI — Connections
   {
     id: 'chat.provider',
     tabId: 'chat',
-    section: 'Provider',
-    label: 'Chat provider',
-    description: 'Choose Auto, Local only, Ollama, llama.cpp, OpenAI, Anthropic, or Google.',
-    keywords: ['provider', 'openai', 'anthropic', 'google', 'gemini', 'claude', 'gpt', 'local', 'cloud'],
+    section: 'Default chat source',
+    label: 'Default chat source & cloud API keys',
+    description: 'Choose Auto, local only, self-hosted server, OpenAI, Anthropic, or Google.',
+    keywords: ['provider', 'connections', 'openai', 'anthropic', 'google', 'gemini', 'claude', 'gpt', 'local', 'cloud'],
     elementId: 'chatProvider',
   },
   {
-    id: 'chat.ollama',
+    id: 'chat.selfHostedServer',
     tabId: 'chat',
-    section: 'Ollama server',
-    label: 'Ollama server connection',
-    description: 'Configure Ollama URL, model, utility model, and authentication headers.',
-    keywords: ['ollama', 'server', 'url', 'auth', 'basic auth', 'header'],
-    elementId: 'ollamaUrl',
+    section: 'Self-hosted server',
+    label: 'Self-hosted server (OpenAI-compatible & Ollama)',
+    description: 'Connect llama.cpp, Ollama, vLLM, or LM Studio with URL, model discovery, and authentication.',
+    keywords: ['ollama', 'llamacpp', 'llama.cpp', 'vllm', 'lm studio', 'openai compatible', 'server', 'url', 'auth', 'basic auth', 'header'],
+    elementId: 'serverUrl',
   },
-  {
-    id: 'chat.llamacpp',
-    tabId: 'chat',
-    section: 'llama.cpp server',
-    label: 'llama.cpp server connection',
-    description: 'Connect to an external llama.cpp server URL and auth header.',
-    keywords: ['llamacpp', 'llama.cpp', 'server', 'url', 'endpoint'],
-    elementId: 'llamaCppUrl',
-  },
+
+  // Models & AI — Tuning
   {
     id: 'chat.memory',
-    tabId: 'chat',
+    tabId: 'tuning',
     section: 'Memory',
     label: 'Remember requirements in a conversation',
     description: 'Record constraints, decisions, and goals with source quotations.',
     keywords: ['memory', 'conversation memory', 'requirements', 'facts', 'recall'],
   },
-
-  // Models & AI — Prompts
   {
     id: 'prompts.verification',
-    tabId: 'prompts',
+    tabId: 'tuning',
     section: 'Verification',
     label: 'Verify responses & judge sampling',
     description: 'Mark verified claims in answers and tune verification temperature/top-p/top-k.',
@@ -428,32 +414,68 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     elementId: 'verification-temperature',
   },
   {
+    id: 'tuning.runtime',
+    tabId: 'tuning',
+    section: 'Model runtime',
+    label: 'Temperature, Top P, Top K & penalties',
+    description: 'Tune generation sampling, max tokens, stall timeout, and streaming.',
+    keywords: ['temperature', 'top p', 'top k', 'repeat penalty', 'presence penalty', 'max tokens', 'timeout', 'stream', 'sampling', 'runtime'],
+    elementId: 'tuning-temperature',
+  },
+  {
+    id: 'tuning.thinking',
+    tabId: 'tuning',
+    section: 'Thinking',
+    label: 'Thinking & speculative decoding',
+    description: 'Control reasoning before answers, thinking sampling profile, and experimental MTP drafting.',
+    keywords: ['thinking', 'reasoning', 'speculative', 'mtp', 'draft tokens', 'decoding'],
+    elementId: 'thinking-override',
+  },
+  {
     id: 'prompts.templates',
-    tabId: 'prompts',
-    section: 'Templates',
+    tabId: 'tuning',
+    section: 'Prompt templates',
     label: 'System prompt & RAG templates',
     description: 'Customize system prompt, greeting, with-documents, and without-documents templates.',
     keywords: ['prompt', 'system prompt', 'template', 'greeting', 'rag', 'instructions'],
     elementId: 'prompt-systemPrompt',
+  },
+  {
+    id: 'tuning.router',
+    tabId: 'tuning',
+    section: 'Router',
+    label: 'Follow-up router',
+    description: 'Configure follow-up routing model, timeout, ambiguity threshold, and prompts.',
+    keywords: ['router', 'follow-up', 'ambiguity', 'clarify', 'last document'],
+    elementId: 'router-model',
+  },
+  {
+    id: 'tuning.toolOutput',
+    tabId: 'tuning',
+    section: 'Tool output',
+    label: 'Tool output excerpts & templates',
+    description: 'Adjust excerpt character length, highlight terms, and tool result templates.',
+    keywords: ['tool output', 'excerpt', 'highlight', 'template'],
+    elementId: 'tool-excerpt-chars',
   },
 
   // Models & AI — Tools
   {
     id: 'tools.presets',
     tabId: 'tools',
-    section: 'Presets',
-    label: 'Tool presets & custom endpoints',
-    description: 'Add OpenAlex, Crossref, SearXNG, PubMed, or custom JSON HTTP tools.',
-    keywords: ['tools', 'presets', 'custom tools', 'endpoint', 'api', 'openalex', 'crossref', 'web_search'],
+    section: 'Starter templates',
+    label: 'Custom JSON HTTP tools & templates',
+    description: 'Add custom JSON HTTP endpoints or start from Open Library, Hacker News, npm, or crates.io templates.',
+    keywords: ['tools', 'presets', 'custom tools', 'endpoint', 'api', 'openlibrary', 'algolia'],
     elementId: 'tool-preset',
   },
 
-  // Models & AI — Read aloud
+  // Models & AI — Voice
   {
     id: 'readAloud.voice',
     tabId: 'read-aloud',
-    section: 'Voice',
-    label: 'Voice model & voice picker',
+    section: 'Speaking voice',
+    label: 'Voice model & speaking voice picker',
     description: 'Download Kokoro speech models and select British or American English voices.',
     keywords: ['voice', 'read aloud', 'tts', 'speech', 'kokoro', 'audio', 'speak', 'preview'],
   },
@@ -469,13 +491,13 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     id: 'readAloud.listening',
     tabId: 'read-aloud',
-    section: 'Voice conversations',
+    section: 'Microphone & dictation',
     label: 'Listening model (Whisper)',
     description: 'Download the on-device Whisper transcription model for microphone input.',
-    keywords: ['whisper', 'mic', 'microphone', 'transcription', 'stt', 'voice conversation', 'listen'],
+    keywords: ['whisper', 'mic', 'microphone', 'dictation', 'transcription', 'stt', 'voice conversation', 'listen'],
   },
 
-  // Search & Indexing — Search
+  // Search & Indexing — Retrieval
   {
     id: 'search.reranker',
     tabId: 'search',
@@ -485,13 +507,13 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     keywords: ['reranker', 'rerank', 'cross-encoder', 'qwen3-reranker', 'ranking'],
   },
   {
-    id: 'search.webAndRetry',
+    id: 'search.correctiveRetry',
     tabId: 'search',
     section: 'Retrieval',
-    label: 'Read web pages & corrective retry',
-    description: 'Fetch full web pages for web results and retry insufficient retrieval passes.',
-    keywords: ['web pages', 'corrective retry', 'sufficiency', 'retrieval'],
-    elementId: 'search-read-web-pages',
+    label: 'Corrective retry',
+    description: 'Retry retrieval passes when initial passages are insufficient.',
+    keywords: ['corrective retry', 'sufficiency', 'retrieval'],
+    elementId: 'search-corrective-retry',
   },
   {
     id: 'search.vectorStorage',
@@ -557,14 +579,23 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     elementId: 'excludePattern',
   },
 
-  // Search & Indexing — Sources
+  // Search & Indexing — Web Sources
+  {
+    id: 'sources.readWebPages',
+    tabId: 'sources',
+    section: 'Web page reading',
+    label: 'Read web pages',
+    description: 'Fetch full web pages for web search results instead of using search snippets only.',
+    keywords: ['web pages', 'read web pages', 'snippets', 'web search'],
+    elementId: 'search-read-web-pages',
+  },
   {
     id: 'sources.engines',
     tabId: 'sources',
     section: 'Paid search engines',
     label: 'Search engines & API keys',
     description: 'Configure web finders, rate-limit API keys, and disclosures.',
-    keywords: ['sources', 'search engines', 'brave', 'tavily', 'exa', 'api key', 'finders'],
+    keywords: ['sources', 'web sources', 'search engines', 'brave', 'tavily', 'exa', 'api key', 'finders'],
   },
   {
     id: 'sources.searxng',
@@ -576,7 +607,7 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     elementId: 'searxngUrl',
   },
 
-  // Storage & Sync — Vault
+  // Storage & Backups — Vault
   {
     id: 'vault.folder',
     tabId: 'vault',
@@ -602,7 +633,27 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     keywords: ['off-device', 'encrypted', 'icloud', 'dropbox', 'nas', 'recovery code', 'passphrase', 'archive'],
   },
 
-  // Storage & Sync — Privacy
+  // Studio & Review — Source trust
+  {
+    id: 'sourceTrust.overrides',
+    tabId: 'source-trust',
+    section: 'Source trust',
+    label: 'Site trust overrides & calibration bars',
+    description: 'Review site overrides, evidence bars in force, checker reliability, and policy parameters.',
+    keywords: ['source trust', 'learning studio', 'provenance', 'overrides', 'checker', 'reliability', 'eval', 'citations'],
+  },
+
+  // Studio & Review — Code hosts
+  {
+    id: 'review.codeHosts',
+    tabId: 'code-hosts',
+    section: 'Code hosts',
+    label: 'Code hosts & review tokens',
+    description: 'Configure GitHub and GitLab hosts, keychain tokens, and review publish permissions.',
+    keywords: ['code hosts', 'forge', 'github', 'gitlab', 'pull request', 'merge request', 'token', 'review'],
+  },
+
+  // System — Privacy
   {
     id: 'privacy.telemetry',
     tabId: 'privacy',
@@ -612,55 +663,7 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     keywords: ['privacy', 'telemetry', 'analytics', 'crash reports', 'usage', 'data'],
   },
 
-  // Learning Studio — Source trust
-  {
-    id: 'sourceTrust.overrides',
-    tabId: 'source-trust',
-    section: 'Source trust',
-    label: 'Site trust overrides & calibration bars',
-    description: 'Review site overrides, evidence bars in force, policy parameters, and checker reliability.',
-    keywords: ['source trust', 'learning studio', 'provenance', 'overrides', 'checker', 'reliability', 'eval', 'citations'],
-  },
-
-  // System & Diagnostics — Tuning
-  {
-    id: 'tuning.runtime',
-    tabId: 'tuning',
-    section: 'Model runtime',
-    label: 'Temperature, Top P, Top K & penalties',
-    description: 'Tune generation sampling, max tokens, stall timeout, and streaming.',
-    keywords: ['temperature', 'top p', 'top k', 'repeat penalty', 'presence penalty', 'max tokens', 'timeout', 'stream', 'sampling', 'runtime'],
-    elementId: 'tuning-temperature',
-  },
-  {
-    id: 'tuning.thinking',
-    tabId: 'tuning',
-    section: 'Thinking',
-    label: 'Thinking & speculative decoding',
-    description: 'Control reasoning before answers, thinking sampling profile, and experimental MTP drafting.',
-    keywords: ['thinking', 'reasoning', 'speculative', 'mtp', 'draft tokens', 'decoding'],
-    elementId: 'thinking-override',
-  },
-  {
-    id: 'tuning.router',
-    tabId: 'tuning',
-    section: 'Router',
-    label: 'Follow-up router',
-    description: 'Configure follow-up routing model, timeout, ambiguity threshold, and prompts.',
-    keywords: ['router', 'follow-up', 'ambiguity', 'clarify', 'last document'],
-    elementId: 'router-model',
-  },
-  {
-    id: 'tuning.toolOutput',
-    tabId: 'tuning',
-    section: 'Tool output',
-    label: 'Tool output excerpts & templates',
-    description: 'Adjust excerpt character length, highlight terms, and tool result templates.',
-    keywords: ['tool output', 'excerpt', 'highlight', 'template'],
-    elementId: 'tool-excerpt-chars',
-  },
-
-  // System & Diagnostics — Logs
+  // System — Logs
   {
     id: 'logs.diagnostics',
     tabId: 'logs',

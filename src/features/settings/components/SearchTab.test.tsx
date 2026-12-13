@@ -47,9 +47,8 @@ describe('SearchTab', () => {
   it('loads and renders backend search settings', async () => {
     renderSearchTab();
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Search' })).toBeInTheDocument();
-    expect(await screen.findByText('Retrieval')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('10')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Retrieval' })).toBeInTheDocument();
+    expect(await screen.findByDisplayValue('10')).toBeInTheDocument();
   });
 
   it('offers no switch for reranking, which is always on', async () => {
@@ -59,11 +58,11 @@ describe('SearchTab', () => {
     expect(screen.queryByLabelText(/Rerank/i)).not.toBeInTheDocument();
   });
 
-  it('persists the read web pages switch inside the retrieval tuning', async () => {
+  it('persists the corrective retry switch inside retrieval tuning', async () => {
     const user = userEvent.setup();
     renderSearchTab();
 
-    const toggle = (await screen.findByLabelText(/Read web pages/i)) as HTMLInputElement;
+    const toggle = (await screen.findByLabelText(/Corrective retry/i)) as HTMLInputElement;
     expect(toggle).toBeChecked();
 
     await user.click(toggle);
@@ -73,7 +72,7 @@ describe('SearchTab', () => {
         expect.objectContaining({
           category: 'search',
           updates: expect.objectContaining({
-            retrievalTuning: expect.objectContaining({ readWebPages: false }),
+            retrievalTuning: expect.objectContaining({ sufficiencyRetryEnabled: false }),
           }),
         })
       );

@@ -193,7 +193,7 @@ export function ModelPickerPopover({
             )}
             {options.length === 0 ? (
               <p className="px-2 py-1.5 text-sm text-[hsl(var(--text-muted))]">
-                No models available. Add a provider API key in Settings → Chat, or install a local model.
+                No models available. Connect a server or cloud API key in Settings → Connections, or download a local model.
               </p>
             ) : (
               groups.map((group) => {

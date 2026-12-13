@@ -147,8 +147,8 @@ export function ReadAloudTab() {
   return (
     <>
       <PageHeader
-        title="Read aloud"
-        description="Listen to chat answers and lessons, spoken on this computer."
+        title="Voice"
+        description="On-device speech synthesis for reading aloud and Whisper transcription for voice input."
       />
 
       <SettingsSection title="Voice model">
@@ -168,8 +168,8 @@ export function ReadAloudTab() {
               statusFetched={isFetchedAfterMount}
               refreshStatus={refetch}
               bytes={speech.downloadBytes}
-              removeConsequence="Read aloud stops until you download it again. The extra voices need it too."
-              hint={`${formatBytes(speech.downloadBytes)} once, then it works offline. ${speech.license} licence.`}
+              removeConsequence="Read aloud stops working until you download this voice model again. The expanded voice pack also depends on it."
+              hint={`${formatBytes(speech.downloadBytes)} download, runs offline. ${speech.license} license.`}
             />
             <DownloadRow
               modelId={speech.voicePack.modelId}
@@ -178,8 +178,8 @@ export function ReadAloudTab() {
               statusFetched={isFetchedAfterMount}
               refreshStatus={refetch}
               bytes={speech.voicePack.downloadBytes}
-              removeConsequence="The American voices and the British men go. The four British women stay."
-              hint={`The American voices and the British men. ${formatBytes(speech.voicePack.downloadBytes)} more. ${speech.modelName} is not fetched again.`}
+              removeConsequence="Removes American English and British male voices; the default British female voices remain."
+              hint={`Adds American English and British male voices (${formatBytes(speech.voicePack.downloadBytes)} additional download; ${speech.modelName} is reused).`}
             />
           </>
         ) : (
@@ -190,8 +190,8 @@ export function ReadAloudTab() {
       </SettingsSection>
 
       <SettingsSection
-        title="Voice"
-        description="Grades are hexgrad's estimate of each voice's training data, from A down to F."
+        title="Speaking voice"
+        description="Quality grades (A–F) reflect the amount and clarity of each voice's training audio."
       >
         <div role="radiogroup" aria-label="Voice">
           {speech &&

@@ -90,7 +90,7 @@ export function ThinkingSection({ llmSettings, saveLlmUpdates }: Props) {
       <SettingsSection title="Thinking">
         <SettingsRow
           label="Think before answering"
-          hint="Lets the model reason before an answer that uses no tools. Rounds that can call tools never think: Qwen 3.5 9B writes its tool calls inside its thinking, where they are lost. Thinking answers are slower and use the sampling below."
+          hint="Allow reasoning models to think before writing final answers. Tool-calling rounds skip thinking so structured tool calls are emitted reliably. Thinking answers use the sampling profile below."
         >
           <Switch
             className={SWITCH_CLASS}
@@ -102,7 +102,7 @@ export function ThinkingSection({ llmSettings, saveLlmUpdates }: Props) {
 
         <SettingsRow
           label="Thinking for every request"
-          hint="Auto follows the rule above, except for models that break without thinking (Laguna), which always think. On and Off apply to every request, tool rounds included."
+          hint="Auto enables thinking on direct answer turns and respects models whose reasoning cannot be disabled. Always on and Always off override every request, including tool rounds."
         >
           <Tabs
             id="thinking-override"

@@ -75,7 +75,7 @@ export function ListeningModelSection() {
   };
 
   return (
-    <SettingsSection title="Voice conversations">
+    <SettingsSection title="Microphone & dictation">
       {isError ? (
         <p role="alert" className="py-3 text-sm text-danger-fg">
           Couldn&apos;t check the listening model.{' '}
@@ -88,7 +88,7 @@ export function ListeningModelSection() {
           label={status?.modelName ?? offered?.modelName ?? 'Whisper'}
           hint={
             offered
-              ? `Hears you when you press the mic in a chat. ${formatBytes(offered.downloadBytes)} once, then it works offline. ${offered.license} licence.`
+              ? `Transcribes microphone input in chat locally on this device (${formatBytes(offered.downloadBytes)} download, ${offered.license} license).`
               : undefined
           }
         >

@@ -57,8 +57,6 @@ describe('SearchTab fields', () => {
 
   it('saves switches straight away', () => {
     render(<SearchTab />);
-    fireEvent.click(screen.getByLabelText('Read web pages'));
-    expect(last()[0]).toEqual({ category: 'search', updates: { retrievalTuning: { readWebPages: false, sufficiencyRetryEnabled: false } } });
     fireEvent.click(screen.getByLabelText('Corrective retry'));
     expect(last()[0]).toEqual({ category: 'search', updates: { retrievalTuning: { readWebPages: true, sufficiencyRetryEnabled: true } } });
     fireEvent.click(screen.getByLabelText('Document summaries'));

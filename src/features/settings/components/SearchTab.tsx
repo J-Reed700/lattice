@@ -71,8 +71,8 @@ export function SearchTab() {
     return (
       <>
         <PageHeader
-          title="Search"
-          description="Shape how Lattice finds and ranks information in your library."
+          title="Retrieval"
+          description="Shape how Lattice searches and ranks passages in your local library."
         />
         <p className="text-sm text-text-muted">Loading…</p>
       </>
@@ -83,11 +83,11 @@ export function SearchTab() {
     return (
       <>
         <PageHeader
-          title="Search"
-          description="Shape how Lattice finds and ranks information in your library."
+          title="Retrieval"
+          description="Shape how Lattice searches and ranks passages in your local library."
         />
         <div className="flex items-center gap-3">
-          <p className="text-sm text-text-muted">Couldn&apos;t read search settings.</p>
+          <p className="text-sm text-text-muted">Couldn&apos;t read retrieval settings.</p>
           <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>
             Retry
           </Button>
@@ -117,32 +117,12 @@ export function SearchTab() {
   return (
     <>
       <PageHeader
-        title="Search"
-        description="Shape how Lattice finds and ranks information in your library."
+        title="Retrieval"
+        description="Shape how Lattice searches and ranks passages in your local library."
       />
 
       <SettingsSection title="Retrieval">
         <RerankerRow />
-
-        <SettingsRow
-          label="Read web pages"
-          hint="Open web search results and read the pages; off, answers use the search snippets only"
-          htmlFor="search-read-web-pages"
-        >
-          <Switch
-            id="search-read-web-pages"
-            checked={searchSettings.retrievalTuning.readWebPages}
-            onCheckedChange={(checked) =>
-              saveSearchUpdates({
-                retrievalTuning: {
-                  ...searchSettings.retrievalTuning,
-                  readWebPages: checked,
-                },
-              })
-            }
-            className={SWITCH_CLASS}
-          />
-        </SettingsRow>
 
         <SettingsRow label="Corrective retry" htmlFor="search-corrective-retry">
           <Switch

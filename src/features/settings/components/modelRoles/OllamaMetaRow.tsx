@@ -155,17 +155,13 @@ export function OllamaMetaRow() {
             >
               <SlidersHorizontal />
             </IconButton>
-            {/* Outside the lg-only meta line: on a narrow window the missing-tag
-                state would otherwise be both invisible and unfixable. */}
-            {!chatTag || !utilityTag ? (
-              <button
-                type="button"
-                onClick={goToChatSettings}
-                className="shrink-0 text-xs text-text-secondary transition-colors duration-fast hover:text-text-primary"
-              >
-                Set tags
-              </button>
-            ) : null}
+            <button
+              type="button"
+              onClick={goToChatSettings}
+              className="shrink-0 text-xs text-text-secondary transition-colors duration-fast hover:text-text-primary"
+            >
+              Edit connection
+            </button>
           </div>
         </div>
       </div>
@@ -199,7 +195,7 @@ export function OllamaMetaRow() {
                 role={role}
                 active={false}
                 disabled
-                title={`Set the ${role.id === 'utility' ? 'utility' : 'chat'} tag in Chat settings first`}
+                title={`Set the ${role.id === 'utility' ? 'utility' : 'chat'} tag in Connections first`}
                 onToggle={() => undefined}
               />
             );

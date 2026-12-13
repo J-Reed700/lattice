@@ -33,6 +33,14 @@ const toolOutput = {
 };
 
 const settings = () => ({
+  boundedConversationMemory: true,
+  verification: { enabled: true, temperature: 0, topP: 1, topK: 1 },
+  prompts: {
+    systemPrompt: 'System guidance',
+    greetingPromptTemplate: '',
+    ragPromptTemplate: '{context}',
+    noContextPromptTemplate: 'No context',
+  },
   temperature: 0.7,
   topP: 0.8,
   topK: 20,
@@ -66,8 +74,11 @@ describe('TuningTab', () => {
     expect(screen.getByText('Loading…')).toBeInTheDocument();
   });
 
-  it('starts every field from the saved settings', () => {
+  it('starts every field from the saved settings, including memory, verification, and prompts', () => {
     render(<TuningTab />);
+    expect(screen.getByRole('switch', { name: 'Remember requirements in a conversation' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Verify responses' })).toBeChecked();
+    expect(screen.getByLabelText('System prompt')).toHaveValue('System guidance');
     expect(screen.getAllByLabelText('Temperature').map((input) => (input as HTMLInputElement).value)).toEqual(['0.7', '0.1']);
     expect(field('Router model')).toHaveValue('qwen-0.5b');
     expect(field('Excerpt characters')).toHaveValue('600');

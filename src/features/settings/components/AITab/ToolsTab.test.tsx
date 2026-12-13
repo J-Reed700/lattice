@@ -50,15 +50,20 @@ describe('ToolsTab', () => {
     h.llm.llmSettings = null;
     render(<ToolsTab />);
     expect(screen.getByText('Loading…')).toBeInTheDocument();
-    expect(screen.queryByText('Built in')).not.toBeInTheDocument();
+    expect(screen.queryByText('Starter templates')).not.toBeInTheDocument();
   });
 
-  it('lists the built-in tools as always on', () => {
-    render(<ToolsTab />);
-    for (const name of ['web_search', 'fetch_url_content', 'wiki_search', 'wiki_summary']) {
-      expect(screen.getByText(name)).toBeInTheDocument();
+  it('links to Web Sources instead of rendering dummy always-on rows', () => {
+    const listener = vi.fn();
+    window.addEventListener('settings:navigate-tab', listener);
+    try {
+      render(<ToolsTab />);
+      expect(screen.queryByText('Always on')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Web Sources' }));
+      expect((listener.mock.calls[0][0] as CustomEvent).detail).toEqual({ tab: 'sources' });
+    } finally {
+      window.removeEventListener('settings:navigate-tab', listener);
     }
-    expect(screen.getAllByText('Always on')).toHaveLength(4);
   });
 
   it('shows no custom tools as an empty state', () => {
@@ -70,30 +75,30 @@ describe('ToolsTab', () => {
     expect(screen.queryByLabelText('Test query')).not.toBeInTheDocument();
   });
 
-  describe('presets', () => {
-    it('describes the chosen preset', async () => {
+  describe('starter templates', () => {
+    it('describes the chosen template', async () => {
       render(<ToolsTab />);
-      expect(screen.getByText('https://your-searxng-domain.example/search?format=json')).toBeInTheDocument();
-      expect(screen.getByText('none')).toBeInTheDocument();
-      await chooseRadixOption(screen.getByLabelText('Preset'), 'OpenAlex (works)');
-      expect(screen.getByText('https://api.openalex.org/works')).toBeInTheDocument();
-      expect(screen.getByText('per-page')).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: 'Open docs' })).toHaveAttribute('href', 'https://docs.openalex.org/');
+      expect(screen.getByText('https://openlibrary.org/search.json')).toBeInTheDocument();
+      expect(screen.getByText('limit')).toBeInTheDocument();
+      await chooseRadixOption(screen.getByLabelText('Preset'), 'Hacker News (Algolia)');
+      expect(screen.getByText('https://hn.algolia.com/api/v1/search')).toBeInTheDocument();
+      expect(screen.getByText('hitsPerPage')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Open docs' })).toHaveAttribute('href', 'https://hn.algolia.com/api');
     });
 
-    it('adds a preset as a tool once', async () => {
+    it('adds a starter template as a tool once', async () => {
       render(<ToolsTab />);
-      await chooseRadixOption(screen.getByLabelText('Preset'), 'OpenAlex (works)');
+      await chooseRadixOption(screen.getByLabelText('Preset'), 'Hacker News (Algolia)');
       fireEvent.click(screen.getByRole('button', { name: 'Add as tool' }));
-      expect(screen.getByText('openalex_search')).toBeInTheDocument();
+      expect(screen.getByText('hn_search')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Add as tool' }));
-      expect(h.toast.info).toHaveBeenCalledWith('"openalex_search" is already in your tools');
-      expect(screen.getAllByText('openalex_search')).toHaveLength(1);
+      expect(h.toast.info).toHaveBeenCalledWith('"hn_search" is already in your tools');
+      expect(screen.getAllByText('hn_search')).toHaveLength(1);
     });
 
-    it('keeps the selected preset valid across Radix Select options', () => {
+    it('keeps the selected template valid across Radix Select options', () => {
       render(<ToolsTab />);
-      expect(screen.getByLabelText('Preset')).toHaveTextContent('SearXNG (self-hosted)');
+      expect(screen.getByLabelText('Preset')).toHaveTextContent('Open Library');
       expect(screen.getAllByRole('button', { name: /^Remove / })).toHaveLength(1);
     });
   });
