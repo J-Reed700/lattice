@@ -7,6 +7,7 @@ import { ACTION_HEADING_CLASS, ACTION_ROW_CLASS, ACTION_SURFACE_CLASS } from '@/
 import { useQuickCapture } from '@/features/journal/hooks/useQuickCapture';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
+import { conversationDraftKey, readDraft } from '@/shared/drafts/drafts';
 import { toast } from '@/stores/toastStore';
 import type { ClaimVerdict, SourceWithMetadata } from '@/types/conversation';
 import {
@@ -70,6 +71,8 @@ export function ClaimActionsPopover({
   const conversationTitle = useConversationsStore(
     (state) => state.conversations.find((item) => item.id === conversationId)?.title ?? null,
   );
+  const activeConversationId = useConversationsStore((state) => state.activeConversationId);
+  const setComposerDraft = useConversationsStore((state) => state.setComposerDraft);
 
   // The first verb takes focus, so the panel is usable the moment it opens and
   // Escape has somewhere to return from.
@@ -147,13 +150,19 @@ export function ClaimActionsPopover({
   }, [citationMap, conversationTitle, navigate, onClose, quickCapture, verdict]);
 
   const handleAskWhy = useCallback(() => {
-    // The quote in router state is the composer prefill contract the reading
-    // surfaces already use; ChatView turns it into a quoted draft and leaves
-    // the cursor below.
-    const quote = askWhyPrefill(verdict);
+    // Write directly into the active (possibly scoped) conversation's composer
+    // draft so tangents, Explorer, Review, and Tutor stay in place instead of
+    // navigating away to /chat, while still formatting the quote and focusing.
+    const quoted = `${askWhyPrefill(verdict)
+      .split('\n')
+      .map((line) => `> ${line}`)
+      .join('\n')}\n\n`;
+    const targetConversationId = conversationId ?? activeConversationId;
+    const existing = targetConversationId ? readDraft(conversationDraftKey(targetConversationId)) : '';
+    const nextDraft = existing.trim() ? `${existing.trimEnd()}\n\n${quoted}` : quoted;
     onClose();
-    navigate('/chat', { state: { quote } });
-  }, [navigate, onClose, verdict]);
+    setComposerDraft(nextDraft);
+  }, [activeConversationId, conversationId, onClose, setComposerDraft, verdict]);
 
   const citedDocuments = vaultDocumentIds(
     verdict.citationIds.flatMap((id) => {

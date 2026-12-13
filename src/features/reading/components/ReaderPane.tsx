@@ -51,6 +51,7 @@ export function ReaderPane({ rowWidth, availableWidth, resetKey, onFocusChange }
   const setIndex = useReaderStore((state) => state.setIndex);
   const close = useReaderStore((state) => state.close);
   const rememberResolvedLocation = useReaderStore((state) => state.rememberResolvedLocation);
+  const registerPane = useReaderStore((state) => state.registerPane);
   const showCitations = useCitationDisplayStore((state) => state.visible);
 
   const [isFocused, setIsFocused] = useState(false);
@@ -71,6 +72,7 @@ export function ReaderPane({ rowWidth, availableWidth, resetKey, onFocusChange }
   // Leaving the surface closes it too: the pane is the only thing that draws it, and
   // a session that outlives its pane comes back unannounced.
   useEffect(() => close, [close]);
+  useEffect(() => registerPane(), [registerPane]);
 
   // The reader owns its response to reading mode; the shared toggle must not
   // know about one surface's state. This also handles changes from another surface.

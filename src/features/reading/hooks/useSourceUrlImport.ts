@@ -1,8 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
 
+import { useQueryClient } from '@tanstack/react-query';
+
 import { useApi } from '@/contexts/ApiContext';
+import { fromDocumentMetadata, fromFilePath } from '@/features/reading/model/sourceAdapter';
+import { useReaderStore } from '@/features/reading/stores/readerStore';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import { toast } from '@/stores/toastStore';
+
+// Query key prefixes invalidated after importing a web URL into the library
+// (reading stays decoupled from other feature folders per eslint import zones).
+const IMPORT_INVALIDATION_KEYS = [
+  ['library-documents'],
+  ['dashboard'],
+  ['corpus', 'shape'],
+  ['spaces', 'documents'],
+  ['search'],
+] as const;
 
 /**
  * Importing a web source's URL into the library from the reader: the space it
@@ -10,6 +24,7 @@ import { toast } from '@/stores/toastStore';
  */
 export function useSourceUrlImport(importableUrl: string | null, activeConversationId: string | null) {
   const api = useApi();
+  const queryClient = useQueryClient();
   const conversations = useConversationsStore((state) => state.conversations);
   const spaces = useConversationsStore((state) => state.spaces);
   const selectedSpaceId = useConversationsStore((state) => state.selectedSpaceId);
@@ -67,6 +82,9 @@ export function useSourceUrlImport(importableUrl: string | null, activeConversat
       }
 
       const imported = result.data;
+      void Promise.all(
+        IMPORT_INVALIDATION_KEYS.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      );
       toast.success('Source imported', {
         message: `${imported.title} (${imported.wordCount.toLocaleString()} words)${scopedSpaceName ? ` · ${scopedSpaceName}` : ''}`,
         action: {
@@ -77,6 +95,37 @@ export function useSourceUrlImport(importableUrl: string | null, activeConversat
               if (!openResult.ok) {
                 toast.error("Saved, but couldn't open", {
                   message: openResult.error,
+                });
+                return;
+              }
+              if (openResult.data?.action !== 'render_internal') {
+                return;
+              }
+              if (useReaderStore.getState().mountedPanes > 0) {
+                const docResult = await api.getDocument(imported.documentId);
+                const source = docResult.ok
+                  ? fromDocumentMetadata(docResult.data).source
+                  : {
+                      ...fromFilePath(
+                        openResult.data.contentPath,
+                        openResult.data.title ?? imported.title,
+                      ).source,
+                      documentId: imported.documentId,
+                      vaultDocumentId: imported.documentId,
+                    };
+                useReaderStore.getState().open(
+                  `imported:${imported.documentId}`,
+                  [source],
+                  0,
+                  null,
+                  { citing: false, conversationId: conversationId ?? null },
+                );
+                return;
+              }
+              const externalOpen = await api.openFile(openResult.data.contentPath);
+              if (!externalOpen.ok) {
+                toast.error("Saved, but couldn't open", {
+                  message: externalOpen.error,
                 });
               }
             })();

@@ -1,7 +1,7 @@
 import { type FC, useState, useEffect } from 'react';
 
 import { Files, History, Link, List, type LucideIcon } from 'lucide-react';
-import { useInRouterContext, useLocation } from 'react-router';
+import { useInRouterContext, useSearchParams } from 'react-router';
 
 import { PageHeader, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
 import { useApi } from '@/contexts/ApiContext';
@@ -38,6 +38,19 @@ const TABS: ReadonlyArray<{ id: TabId; label: string; icon: LucideIcon }> = [
   { id: 'history', label: 'History', icon: History },
 ];
 
+function isValidTab(value: string | null): value is TabId {
+  return value !== null && TABS.some((tab) => tab.id === value);
+}
+
+function readSavedTab(): TabId | null {
+  try {
+    const saved = localStorage.getItem('ingestHub.lastTab');
+    return isValidTab(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The corpus shape, or null on any failure — the sentence is optional, the toast is not. */
 const loadCorpusShapeSafe = async (api: ApiClient): Promise<CorpusShapeDto | null> => {
   try {
@@ -47,18 +60,17 @@ const loadCorpusShapeSafe = async (api: ApiClient): Promise<CorpusShapeDto | nul
   }
 };
 
-const readTabFromSearch = (search: string): TabId | null => {
-  const requested = new URLSearchParams(search).get('tab');
-  return TABS.some((tab) => tab.id === requested) ? (requested as TabId) : null;
-};
-
-/** Keeps the active tab synced when navigating to `/ingest?tab=...` while already mounted. */
+/** Takes the tab from `/ingest?tab=...`, then clears it so the same link works again. */
 const RouterTabSync: FC<{ onSelect: (tab: TabId) => void }> = ({ onSelect }) => {
-  const { search } = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   useEffect(() => {
-    const requested = readTabFromSearch(search);
-    if (requested) onSelect(requested);
-  }, [search, onSelect]);
+    const requested = searchParams.get('tab');
+    if (requested === null) return;
+    if (isValidTab(requested)) onSelect(requested);
+    const next = new URLSearchParams(searchParams);
+    next.delete('tab');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, onSelect]);
   return null;
 };
 
@@ -76,14 +88,17 @@ export const IngestHub: FC<IngestHubProps> = ({
   const { toast } = useToast();
   const inRouter = useInRouterContext();
   const [activeTab, setActiveTab] = useState<TabId>(() => {
-    const requested = readTabFromSearch(window.location.search);
-    if (requested) return requested;
-    const saved = localStorage.getItem('ingestHub.lastTab');
-    return (saved as TabId) || defaultTab;
+    const requested = new URLSearchParams(window.location.search).get('tab');
+    if (isValidTab(requested)) return requested;
+    return readSavedTab() ?? defaultTab;
   });
 
   useEffect(() => {
-    localStorage.setItem('ingestHub.lastTab', activeTab);
+    try {
+      localStorage.setItem('ingestHub.lastTab', activeTab);
+    } catch {
+      // Preference only.
+    }
   }, [activeTab]);
 
   const handleImportComplete = (type: TabId, success: boolean, count: number, message?: string) => {
@@ -135,7 +150,6 @@ export const IngestHub: FC<IngestHubProps> = ({
           <div className="mt-6">
             <TabsContent value="single-url" className="mt-0 outline-hidden">
               <UrlImport
-                onImport={() => {}}
                 onImportComplete={(success: boolean, url: string) =>
                   handleImportComplete('single-url', success, 1, url)
                 }
@@ -144,7 +158,6 @@ export const IngestHub: FC<IngestHubProps> = ({
 
             <TabsContent value="bulk-url" className="mt-0 outline-hidden">
               <BatchUrlImport
-                onImport={() => {}}
                 onImportComplete={(results: { successful: number; failed: number }) =>
                   handleImportComplete(
                     'bulk-url',

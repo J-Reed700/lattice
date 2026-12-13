@@ -4,10 +4,12 @@ import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ClaimActionsPopover } from '@/features/chat/components/actions/ClaimActionsPopover';
+import { clearDraft, conversationDraftKey, setDraft } from '@/shared/drafts/drafts';
 import type { ClaimVerdict, SourceWithMetadata } from '@/types/conversation';
 
 
 const navigate = vi.hoisted(() => vi.fn());
+const setComposerDraft = vi.hoisted(() => vi.fn());
 const quickCapture = vi.hoisted(() =>
   vi.fn().mockResolvedValue({ ok: true, data: { noteId: 'note-1', noteTitle: 'Week of Sep 14' } }),
 );
@@ -25,7 +27,11 @@ vi.mock('@/lib/api', () => ({
 
 vi.mock('@/shared/conversations/conversationsStore', () => ({
   useConversationsStore: (selector: (_state: unknown) => unknown) =>
-    selector({ conversations: [{ id: 'conv-1', title: 'Canopy cooling' }] }),
+    selector({
+      activeConversationId: 'conv-1',
+      conversations: [{ id: 'conv-1', title: 'Canopy cooling' }],
+      setComposerDraft,
+    }),
 }));
 
 const source = (documentId: string, fileName: string, extra: Partial<SourceWithMetadata> = {}) =>
@@ -75,8 +81,10 @@ function renderPopover(verdict: ClaimVerdict = backed, onClose = vi.fn()) {
 describe('ClaimActionsPopover', () => {
   beforeEach(() => {
     navigate.mockClear();
+    setComposerDraft.mockClear();
     quickCapture.mockClear();
     writeText.mockClear();
+    clearDraft(conversationDraftKey('conv-1'));
     Object.assign(navigator, { clipboard: { writeText } });
   });
 
@@ -107,16 +115,27 @@ describe('ClaimActionsPopover', () => {
     expect(written).toContain('Evidence: “the pooled estimate was a 1.2 °C reduction”');
   });
 
-  it('asks an ungrounded sentence for its source, through the composer prefill', async () => {
+  it('asks an ungrounded sentence for its source directly in the scoped composer without navigating away', async () => {
     renderPopover({ ...backed, verdict: 'unsupported', evidenceQuote: null, citationIds: [] });
     await userEvent.click(screen.getByText('Ask why'));
 
-    expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate.mock.calls[0]![0]).toBe('/chat');
-    // Read back exactly as ChatView reads it, from the router state.
-    const quote = (navigate.mock.calls[0]![1] as { state: { quote: string } }).state.quote;
-    expect(quote).toContain('The pooled estimate was 1.2 °C per 10 points of canopy.');
-    expect(quote).toContain('Where in my documents does this come from?');
+    expect(navigate).not.toHaveBeenCalled();
+    expect(setComposerDraft).toHaveBeenCalledTimes(1);
+    const draft = setComposerDraft.mock.calls[0]![0] as string;
+    expect(draft).toContain('> The pooled estimate was 1.2 °C per 10 points of canopy.');
+    expect(draft).toContain('> Where in my documents does this come from?');
+    expect(draft.endsWith('\n\n')).toBe(true);
+  });
+
+  it('preserves an existing draft when appending an Ask why quote', async () => {
+    setDraft(conversationDraftKey('conv-1'), 'Earlier follow-up');
+    renderPopover();
+    await userEvent.click(screen.getByText('Ask why'));
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(setComposerDraft).toHaveBeenCalledTimes(1);
+    const draft = setComposerDraft.mock.calls[0]![0] as string;
+    expect(draft.startsWith('Earlier follow-up\n\n> The pooled estimate was 1.2 °C per 10 points of canopy.')).toBe(true);
   });
 
   it('offers Compare only when the sentence rests on more than one document', async () => {

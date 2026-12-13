@@ -38,6 +38,12 @@ export interface AnchoredOccurrence {
  */
 export interface SourceWithMetadata {
   documentId: string;
+  /**
+   * Explicit positive vault document ID when this source corresponds to a real
+   * indexed document in the library, or `null` when `documentId` is synthetic
+   * (e.g. `web:...`, `course:...`, raw file paths, or passage IDs).
+   */
+  vaultDocumentId?: string | null;
   chunkId: string;
   fileName: string;
   filePath: string;
@@ -123,6 +129,7 @@ const AnchoredOccurrenceSchema = z.object({
  */
 export const SourceWithMetadataSchema = z.object({
   documentId: z.string().min(1),
+  vaultDocumentId: z.string().nullable().optional(),
   chunkId: z.string().min(1),
   fileName: z.string().min(1),
   filePath: z.string().min(1),

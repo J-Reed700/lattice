@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '@/contexts/ApiContext';
 import type * as Wire from '@/lib/bindings';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
+import { folderFileKey } from '@/shared/files/folderFileKeys';
 import { unwrapApiResult, type ApiError } from '@/types/api/result';
 
 import { discussionsChanged, invalidate } from './invalidation';
@@ -23,11 +24,10 @@ type Failure = ApiError;
 
 const LOCAL = { retry: false } as const;
 
-/** The reads the chat column adds to the review's cache: a file at a commit, and a file as the folder holds it. */
+/** The reads the chat column adds to the review's cache: a file at a commit. */
 export const reviewChatKeys = {
   fileAt: (reviewId: string, path: string, commit: string) =>
     [...gitReviewKeys.all, 'file-at', reviewId, path, commit] as const,
-  diskFile: (root: string, path: string) => [...gitReviewKeys.all, 'disk-file', root, path] as const,
 };
 
 // Writes ---------------------------------------------------------------------
@@ -139,7 +139,7 @@ export function useReferenceText(source: ReferenceSource | null, { reviewId, roo
     ...LOCAL,
   });
   const onDisk = useQuery<Wire.ExplorerFileDto, Failure>({
-    queryKey: reviewChatKeys.diskFile(root ?? '', disk?.path ?? ''),
+    queryKey: folderFileKey(root ?? '', disk?.path ?? null),
     queryFn: async () => unwrapApiResult(await api.explorerReadFile(root ?? '', disk?.path ?? '')),
     enabled: disk !== null && root !== null,
     ...LOCAL,

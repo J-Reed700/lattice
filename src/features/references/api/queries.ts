@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
+import { dashboardKeys } from '@/features/dashboard/api/queryKeys';
 import { VaultAPI, type ApiClient } from '@/lib/api';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import type { ConversationMessageBookmarkDto } from '@/types';
@@ -55,7 +56,10 @@ export async function saveBookmark(
   const bookmark = unwrapApiResult(
     await api.bookmarkConversationMessage(request),
   );
-  await client.invalidateQueries({ queryKey: conversationKeys.allBookmarks });
+  await Promise.all([
+    client.invalidateQueries({ queryKey: conversationKeys.allBookmarks }),
+    client.invalidateQueries({ queryKey: dashboardKeys.all }),
+  ]);
   return bookmark;
 }
 
@@ -65,7 +69,10 @@ export async function removeBookmark(
   api: ApiClient = VaultAPI,
 ) {
   unwrapApiResult(await api.unbookmarkConversationMessage(request));
-  await client.invalidateQueries({ queryKey: conversationKeys.allBookmarks });
+  await Promise.all([
+    client.invalidateQueries({ queryKey: conversationKeys.allBookmarks }),
+    client.invalidateQueries({ queryKey: dashboardKeys.all }),
+  ]);
 }
 
 export function useBookmarkMutations() {

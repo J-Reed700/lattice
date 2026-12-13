@@ -84,6 +84,16 @@ describe('useOpenAtFile', () => {
     expect(searchOf()).toBe('?review=r1');
   });
 
+  it('distinguishes filter-hidden changes and offers Clear filter when hiddenCount > 0', () => {
+    const onClearFilter = vi.fn();
+    open('&path=docs%2Fother.md&line=2', { hiddenCount: 3, onClearFilter });
+    const [toast] = useToastStore.getState().toasts;
+    expect(toast?.title).toBe('docs/other.md is not in the filtered changes');
+    expect(toast?.message).toBe('3 changed files are hidden by the active filter.');
+    toast?.action?.onClick();
+    expect(onClearFilter).toHaveBeenCalledTimes(1);
+  });
+
   it('does nothing without a path, and waits until the files are on screen', () => {
     open('&line=4');
     expect(strip.revealLines).not.toHaveBeenCalled();

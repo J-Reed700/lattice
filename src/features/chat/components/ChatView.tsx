@@ -43,6 +43,32 @@ function writeSidebarCollapsed(value: boolean): void {
   }
 }
 
+function formatQuotedDraft(quote: string): string {
+  const quoted = quote
+    .split('\n')
+    .map((line) => `> ${line}`)
+    .join('\n');
+  return `${quoted}\n\n`;
+}
+
+interface PendingConversationRequest {
+  requestId: number;
+  awaitingCreate: boolean;
+  skipConversationId: string | null;
+  targetConversationId: string | null;
+}
+
+function isRequestReady(request: PendingConversationRequest, activeConversationId: string | null): boolean {
+  if (request.awaitingCreate || !activeConversationId) return false;
+  if (request.targetConversationId !== null) {
+    return activeConversationId === request.targetConversationId;
+  }
+  if (request.skipConversationId !== null && request.skipConversationId === activeConversationId) {
+    return false;
+  }
+  return true;
+}
+
 export function ChatView() {
   const api = useApi();
   const queryClient = useQueryClient();
@@ -66,6 +92,7 @@ export function ChatView() {
   const location = useLocation();
   const selectingConversationRef = useRef<string | null>(null);
   const creatingRef = useRef(false);
+  const pendingRequestIdRef = useRef(0);
   const rowRef = useRef<HTMLDivElement>(null);
   /**
    * How much room the chat and the docked reader have between them: the row
@@ -77,10 +104,13 @@ export function ChatView() {
     [sidebarCollapsed],
   );
   /** A `?documentId=` request waiting for the conversation it belongs to. */
-  const [pendingDocumentLink, setPendingDocumentLink] = useState<{
+  const [pendingDocumentLink, setPendingDocumentLink] = useState<(PendingConversationRequest & {
     documentId: string;
-    skipConversationId: string | null;
-  } | null>(null);
+  }) | null>(null);
+  /** A `location.state.quote` waiting for a `?new=1` conversation to land. */
+  const [pendingQuote, setPendingQuote] = useState<(PendingConversationRequest & {
+    draft: string;
+  }) | null>(null);
 
   const loadData = useEffectEvent(async () => {
     await Promise.all([loadSpaces(), fetchDownloadedModels()]);
@@ -107,13 +137,15 @@ export function ChatView() {
     else conversationUiStore.setState({ activeConversationId: null });
   }, [activeIsBound, conversations, selectConversation]);
 
-  const handleNewConversation = useCallback(async () => {
-    if (creatingRef.current) return;
+  const handleNewConversation = useCallback(async (): Promise<{ ok: boolean; conversationId?: string }> => {
+    if (creatingRef.current) return { ok: false };
     creatingRef.current = true;
     try {
-      await createConversation(createDefaultConversationTitle());
+      const conversationId = await createConversation(createDefaultConversationTitle());
+      return { ok: true, conversationId: typeof conversationId === 'string' && conversationId ? conversationId : undefined };
     } catch {
       // Errors surface through the conversations store.
+      return { ok: false };
     } finally {
       creatingRef.current = false;
     }
@@ -139,67 +171,95 @@ export function ChatView() {
     void loadConversations({ spaceId: targetSpaceId });
   }, [loadConversations, searchParams, setSearchParams, setSelectedSpace]);
 
-  useEffect(() => {
-    if (searchParams.get('new') !== '1') return;
-    const next = new URLSearchParams(searchParams);
-    next.delete('new');
-    setSearchParams(next, { replace: true });
-    void handleNewConversation();
-  }, [handleNewConversation, searchParams, setSearchParams]);
-
-  // `?documentId=` and the `quote` in router state — the contract for "Ask about this" from the
-  // Library and reading surfaces both open conversations here.
+  // `?new=1`, `?documentId=` and the `quote` in router state — the contract for
+  // "Ask about this" from the Library and reading surfaces both open
+  // conversations here.
   // Reading the params and acting on them are two steps on purpose. `?new=1`
   // starts a conversation asynchronously, so at the moment the params are read
   // `activeConversationId` is still the *previous* conversation (or null).
-  // Linking there would attach the document to the wrong thread, or drop it
-  // silently — the params are consumed either way. So the request is parked
-  // until a conversation that is not the one we started from is open.
+  // Writing the quote or linking immediately would clobber the previous thread's
+  // draft, drop the quote, or attach the document to the wrong thread — so both
+  // requests are parked until the new conversation resolves and becomes active,
+  // and cleared if creation fails so they never hijack a later click.
   useEffect(() => {
+    const startedNewConversation = searchParams.get('new') === '1';
     const requestedDocumentId = searchParams.get('documentId');
     const state: unknown = location.state;
     const requestedQuote =
       state && typeof state === 'object' && 'quote' in state && typeof state.quote === 'string' && state.quote
         ? state.quote
         : null;
-    if (!requestedDocumentId && !requestedQuote) return;
+    if (!startedNewConversation && !requestedDocumentId && !requestedQuote) return;
 
-    const startedNewConversation = searchParams.get('new') === '1';
     const next = new URLSearchParams(searchParams);
-    next.delete('documentId');
-    // `new` too: this effect runs after the `?new=1` one in the same commit and
-    // its write lands last, so leaving `new` in would put it back in the URL
-    // and start a second conversation on the next render.
     next.delete('new');
-    setSearchParams(next, { replace: true, state: null });
+    next.delete('documentId');
+    setSearchParams(next, requestedQuote ? { replace: true, state: null } : { replace: true });
 
-    if (requestedQuote) {
-      if (requestedQuote.trim()) {
-        const quoted = requestedQuote
-          .split('\n')
-          .map((line) => `> ${line}`)
-          .join('\n');
-        setComposerDraft(`${quoted}\n\n`);
+    const formattedQuote = requestedQuote?.trim() ? formatQuotedDraft(requestedQuote) : null;
+    const requestId = ++pendingRequestIdRef.current;
+
+    if (!startedNewConversation) {
+      if (formattedQuote) {
+        setComposerDraft(formattedQuote);
       }
-    }
-
-    if (!requestedDocumentId) return;
-    setPendingDocumentLink({
-      documentId: requestedDocumentId,
-      // Non-null only when a fresh conversation is on its way.
-      skipConversationId: startedNewConversation ? activeConversationId ?? null : null,
-    });
-  }, [activeConversationId, location.state, searchParams, setComposerDraft, setSearchParams]);
-
-  useEffect(() => {
-    if (!pendingDocumentLink || !activeConversationId) return;
-    if (
-      pendingDocumentLink.skipConversationId !== null &&
-      pendingDocumentLink.skipConversationId === activeConversationId
-    ) {
-      // The new conversation has not landed yet; wait for it.
+      if (requestedDocumentId) {
+        setPendingDocumentLink({
+          documentId: requestedDocumentId,
+          requestId,
+          awaitingCreate: false,
+          skipConversationId: null,
+          targetConversationId: null,
+        });
+      }
       return;
     }
+
+    const skipConversationId = activeConversationId ?? null;
+    if (formattedQuote) {
+      setPendingQuote({
+        draft: formattedQuote,
+        requestId,
+        awaitingCreate: true,
+        skipConversationId,
+        targetConversationId: null,
+      });
+    }
+    if (requestedDocumentId) {
+      setPendingDocumentLink({
+        documentId: requestedDocumentId,
+        requestId,
+        awaitingCreate: true,
+        skipConversationId,
+        targetConversationId: null,
+      });
+    }
+
+    void handleNewConversation().then((outcome) => {
+      if (!outcome.ok) {
+        setPendingQuote((current) => (current?.requestId === requestId ? null : current));
+        setPendingDocumentLink((current) => (current?.requestId === requestId ? null : current));
+        return;
+      }
+      const targetConversationId = outcome.conversationId ?? null;
+      setPendingQuote((current) =>
+        current?.requestId === requestId ? { ...current, awaitingCreate: false, targetConversationId } : current,
+      );
+      setPendingDocumentLink((current) =>
+        current?.requestId === requestId ? { ...current, awaitingCreate: false, targetConversationId } : current,
+      );
+    });
+  }, [activeConversationId, handleNewConversation, location.state, searchParams, setComposerDraft, setSearchParams]);
+
+  useEffect(() => {
+    if (!pendingQuote || !isRequestReady(pendingQuote, activeConversationId)) return;
+    const { draft } = pendingQuote;
+    setPendingQuote(null);
+    setComposerDraft(draft);
+  }, [activeConversationId, pendingQuote, setComposerDraft]);
+
+  useEffect(() => {
+    if (!pendingDocumentLink || !activeConversationId || !isRequestReady(pendingDocumentLink, activeConversationId)) return;
 
     const { documentId } = pendingDocumentLink;
     // Cleared first: this effect re-runs on `conversations`, and the work

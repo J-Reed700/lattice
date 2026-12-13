@@ -7,9 +7,10 @@ import { useApi } from '@/contexts/ApiContext';
 import { LEARNING_COURSE_INDEX_ROOT } from '@/features/learning/api/learningQueryKeys';
 import { DOWNLOADS_QUERY_KEY } from '@/features/model/hooks/useDownloads';
 import { LOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useLoadedModels';
-import { SETTINGS_QUERY_KEY } from '@/features/settings/hooks/useSettingsQuery';
+import { SPEECH_STATUS_QUERY_KEY } from '@/features/speech/hooks/useSpeech';
+import { TRANSCRIPTION_STATUS_QUERY_KEY } from '@/features/transcription/hooks/useTranscriptionStatus';
 import { VaultAPI, type ApiClient } from '@/lib/api';
-import { ACTIVE_MODELS_QUERY_KEY } from '@/lib/queryClient';
+import { ACTIVE_MODELS_QUERY_KEY, SETTINGS_QUERY_KEY } from '@/lib/queryClient';
 import { toast } from '@/stores/toastStore';
 import type { ApiResult } from '@/types';
 import type { DownloadedModel } from '@/types/downloadedModels';
@@ -216,7 +217,11 @@ export const useDownloadedModelsListener = () => {
             const { modelName } = event.payload;
             try {
               const updated = await fetchDownloadedModels();
-              await queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
+              await Promise.all([
+                queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY }),
+                queryClient.invalidateQueries({ queryKey: SPEECH_STATUS_QUERY_KEY }),
+                queryClient.invalidateQueries({ queryKey: TRANSCRIPTION_STATUS_QUERY_KEY }),
+              ]);
               toast.success(`${modelName} ready`);
               const completed = updated.find((model) => model.model_name === modelName);
               // Warm-up answers with an ApiResult and never rejects, so the

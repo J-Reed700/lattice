@@ -30,6 +30,9 @@ const DOCUMENT_VIEW_KEYS = [
   CORPUS_SHAPE_QUERY_KEY,
   dashboardKeys.all,
   ['chat-empty-state-stats'],
+  ['search'],
+  ['neighborhood'],
+  ['spaces', 'documents'],
   LEARNING_SPACE_DOCUMENTS_ROOT,
   // Space memberships and the documents a conversation links.
   conversationKeys.all,
@@ -107,6 +110,7 @@ export function useLibraryDocumentActions() {
       client.invalidateQueries({ queryKey: INDEXING_STATUS_QUERY_KEY }),
       client.invalidateQueries({ queryKey: INDEXING_ACTIVITIES_QUERY_KEY }),
       client.invalidateQueries({ queryKey: LIBRARY_DOCUMENTS_QUERY_KEY }),
+      client.invalidateQueries({ queryKey: ['search'] }),
     ]),
   });
   const removeFromIndex = useMutation({
@@ -121,6 +125,7 @@ export function useLibraryDocumentActions() {
       unwrapApiResult(await api.setDocumentSpaceMembership(documentId, spaceId, assigned)),
     onSuccess: (_result, { documentId }) => Promise.all([
       client.invalidateQueries({ queryKey: conversationKeys.memberships(documentId) }),
+      client.invalidateQueries({ queryKey: ['spaces', 'documents'] }),
       client.invalidateQueries({ queryKey: LEARNING_SPACE_DOCUMENTS_ROOT }),
     ]),
   });
@@ -129,6 +134,7 @@ export function useLibraryDocumentActions() {
       unwrapApiResult(await api.setDocumentsSpaceMembership(documentIds, spaceId, true)),
     onSuccess: (_result, { documentIds }) => Promise.all([
       ...documentIds.map((documentId) => client.invalidateQueries({ queryKey: conversationKeys.memberships(documentId) })),
+      client.invalidateQueries({ queryKey: ['spaces', 'documents'] }),
       client.invalidateQueries({ queryKey: LEARNING_SPACE_DOCUMENTS_ROOT }),
     ]),
   });

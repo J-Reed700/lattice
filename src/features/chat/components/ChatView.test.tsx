@@ -214,6 +214,58 @@ describe('ChatView', () => {
     expect(draft).toBe(`> ${'a'.repeat(2500)}\n\n`);
   });
 
+  it('parks location.state.quote on ?new=1 until the new conversation lands instead of clobbering the previous one', async () => {
+    const creating = deferred<string>();
+    h.store = makeStore({
+      activeConversationId: 'old',
+      createConversation: vi.fn().mockReturnValueOnce(creating.promise),
+    });
+    const view = renderView({ pathname: '/chat', search: '?new=1', state: { quote: 'First line\nSecond line' } });
+    expect(h.store.createConversation).toHaveBeenCalledTimes(1);
+    expect(h.store.setComposerDraft).not.toHaveBeenCalled();
+
+    // Switching to another thread while create is still in flight must not receive the quote.
+    h.store = { ...h.store, activeConversationId: 'other' };
+    view.rerender(<ChatView />);
+    expect(h.store.setComposerDraft).not.toHaveBeenCalled();
+
+    await act(async () => {
+      creating.resolve('fresh');
+      await creating.promise;
+    });
+    // Still on 'other' until 'fresh' becomes active: bound strictly to 'fresh'.
+    expect(h.store.setComposerDraft).not.toHaveBeenCalled();
+
+    h.store = { ...h.store, activeConversationId: 'fresh' };
+    view.rerender(<ChatView />);
+    await waitFor(() =>
+      expect(h.store.setComposerDraft).toHaveBeenCalledWith('> First line\n> Second line\n\n'),
+    );
+  });
+
+  it('clears parked quote and documentId when ?new=1 creation fails so later clicks are never hijacked', async () => {
+    const creating = deferred<string>();
+    h.store = makeStore({
+      activeConversationId: 'old',
+      createConversation: vi.fn().mockReturnValueOnce(creating.promise),
+    });
+    h.linkDocumentToSpace.mockResolvedValue({ ok: true, data: null });
+    const view = renderView({ pathname: '/chat', search: '?new=1&documentId=d1', state: { quote: 'Captured text' } });
+    expect(h.store.setComposerDraft).not.toHaveBeenCalled();
+    expect(h.linkDocumentToSpace).not.toHaveBeenCalled();
+
+    await act(async () => {
+      creating.reject(new Error('db busy'));
+      await creating.promise.catch(() => {});
+    });
+
+    h.store = { ...h.store, activeConversationId: 'clicked-later', conversations: [{ id: 'clicked-later', spaceId: null }] };
+    view.rerender(<ChatView />);
+    await act(async () => {});
+    expect(h.store.setComposerDraft).not.toHaveBeenCalled();
+    expect(h.linkDocumentToSpace).not.toHaveBeenCalled();
+  });
+
   describe('?documentId=', () => {
     it('links the document to the open conversation’s space and says it is scoped', async () => {
       h.store = makeStore({ activeConversationId: 'c1', conversations: [{ id: 'c1', spaceId: 's-bio' }] });

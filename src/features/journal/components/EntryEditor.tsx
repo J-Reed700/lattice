@@ -4,6 +4,7 @@ import { PanelRight, PanelRightClose } from 'lucide-react';
 
 import { TiptapEditor, type SelectionAction } from '@/components/TiptapEditor';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui';
+import { useApi } from '@/contexts/ApiContext';
 import { EntryActionRail } from '@/features/journal/components/EntryActionRail';
 import { EntryFromConversation } from '@/features/journal/components/EntryFromConversation';
 import { EntryHeader } from '@/features/journal/components/EntryHeader';
@@ -17,7 +18,9 @@ import { journalCitationMap, toJournalCitationSource } from '@/features/journal/
 import { CitationHoverCard, type CitationHover } from '@/features/reading/components/CitationHoverCard';
 import { FilePreviewModal } from '@/features/reading/components/FilePreviewModal';
 import { SourceCitations } from '@/features/reading/components/SourceCitations';
+import { fromDocumentMetadata } from '@/features/reading/model/sourceAdapter';
 import { useReaderStore } from '@/features/reading/stores/readerStore';
+import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { cn } from '@/lib/utils';
 import { locatorFromSource } from '@/shared/sources/passageLocator';
@@ -130,6 +133,8 @@ export function EntryEditor({
   onNotify,
   openContextRequest = 0,
 }: EntryEditorProps) {
+  const api = useApi();
+  const navigate = useAppNavigate();
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const [tiptapEditor, setTiptapEditor] = useState<Editor | null>(null);
   const isCompactLayout = useMediaQuery('(max-width: 1023px)');
@@ -187,6 +192,44 @@ export function EntryEditor({
   const handleCitationLeave = useCallback(() => {
     setHover(null);
   }, []);
+  const handleWikilinkClick = useCallback((rawTitle: string) => {
+    const target = rawTitle.split('|')[0]?.split('#')[0]?.trim() ?? '';
+    if (!target) return;
+    const needle = target.toLowerCase();
+
+    void (async () => {
+      const notesResult = await api.listWorkspaceNotes();
+      if (notesResult.ok) {
+        const matchedNote = notesResult.data.notes.find(
+          (note) => note.title.trim().toLowerCase() === needle,
+        );
+        if (matchedNote) {
+          const params = new URLSearchParams({ noteId: matchedNote.id });
+          if (matchedNote.journalId) {
+            params.set('journalSpaceId', matchedNote.journalId);
+          }
+          navigate(`/journals?${params.toString()}`);
+          return;
+        }
+      }
+
+      const docsResult = await api.listAllDocuments();
+      if (docsResult.ok) {
+        const matchedDoc = docsResult.data.find((doc) => {
+          const name = doc.fileName.trim().toLowerCase();
+          const stem = name.replace(/\.[^.]+$/, '');
+          return name === needle || stem === needle;
+        });
+        if (matchedDoc && activeNote) {
+          const { source } = fromDocumentMetadata(matchedDoc);
+          openReader(`journal:${activeNote.id}`, [source], 0, null, { citing: false });
+          return;
+        }
+      }
+
+      onNotify('info', `No note or document named “${target}” was found.`);
+    })();
+  }, [activeNote, api, navigate, onNotify, openReader]);
   const openJournalSource = useCallback((clickedSource: SourceWithMetadata, _occurrence?: number | null, chunkId?: string) => {
     if (!activeNote) return;
     const source = noteSources.find((candidate) => candidate.citationId === clickedSource.citationId) ?? clickedSource;
@@ -355,6 +398,7 @@ export function EntryEditor({
                     onCitationClick={openJournalCitation}
                     onCitationHover={handleCitationHover}
                     onCitationLeave={handleCitationLeave}
+                    onWikilinkClick={handleWikilinkClick}
                   />
                 </div>
                 <CitationHoverCard hover={hover} source={hover ? citationMap.get(hover.number) ?? null : null} />

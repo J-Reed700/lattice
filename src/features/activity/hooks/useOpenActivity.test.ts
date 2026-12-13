@@ -77,8 +77,8 @@ describe('useOpenActivity', () => {
 
     expect(mocks.navigate).toHaveBeenNthCalledWith(1, '/studio?course=c1');
     expect(mocks.navigate).toHaveBeenNthCalledWith(2, '/studio?course=c1&lesson=l1');
-    expect(mocks.setRoot).toHaveBeenCalledWith({ root: '/tmp/docs', name: 'Docs' });
-    expect(mocks.navigate).toHaveBeenNthCalledWith(3, '/explorer');
+    expect(mocks.setRoot).not.toHaveBeenCalled();
+    expect(mocks.navigate).toHaveBeenNthCalledWith(3, '/explorer?root=%2Ftmp%2Fdocs');
     expect(mocks.navigate).toHaveBeenNthCalledWith(4, '/chat?conversationId=conv-1');
     expect(onOpened).toHaveBeenCalledTimes(4);
   });

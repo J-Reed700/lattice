@@ -23,11 +23,29 @@ import type { DocumentMetadata, SearchResult } from '@/types';
 import type { PassageLocator, SourceWithMetadata } from '@/types/conversation';
 import type { CorpusEntryDto, CorpusSearchHitDto, CorpusSourceDto } from '@/types/corpus';
 import { mimeTypeForPath } from '@/utils/mimeTypes';
-import { getSourceExternalUrl, isHttpUrl } from '@/utils/sourcePreview';
+import { getSourceExternalUrl, isCourseSource, isHttpUrl, isWebSource } from '@/utils/sourcePreview';
 
 export interface ResolvedReaderTarget {
   source: SourceWithMetadata;
   locator: PassageLocator | null;
+}
+
+/**
+ * Returns the real vault document ID for a source, or `null` if the source has
+ * only a synthetic identifier (`web:...`, `course:...`, raw file path, or
+ * learning passage ID).
+ */
+export function resolveVaultDocumentId(source: SourceWithMetadata): string | null {
+  if (source.vaultDocumentId !== undefined) {
+    const trimmed = source.vaultDocumentId?.trim();
+    return trimmed || null;
+  }
+  if (isWebSource(source) || isCourseSource(source)) return null;
+  const trimmed = source.documentId?.trim();
+  if (!trimmed || trimmed.startsWith('web:') || trimmed.startsWith('course:') || trimmed.startsWith('source:')) {
+    return null;
+  }
+  return trimmed;
 }
 
 function resolveMimeType(fileType?: string | null, filePath?: string | null, category?: string | null): string {
@@ -68,6 +86,7 @@ export function fromFilePath(filePath: string, title?: string): ResolvedReaderTa
   return {
     source: {
       documentId: web ? `web:${trimmed}` : trimmed,
+      vaultDocumentId: null,
       chunkId: web ? `web:${trimmed}` : `${trimmed}#0`,
       fileName,
       filePath: trimmed,
@@ -88,6 +107,7 @@ export function fromDocumentMetadata(doc: DocumentMetadata): ResolvedReaderTarge
   return {
     source: {
       documentId: doc.id,
+      vaultDocumentId: doc.id,
       chunkId: `${doc.id}#0`,
       fileName: doc.fileName || fileNameFromPathOrUrl(doc.filePath),
       filePath: doc.filePath,
@@ -196,6 +216,7 @@ export function fromSearchResult(result: SearchResult): ResolvedReaderTarget {
 
   const source: SourceWithMetadata = {
     documentId: documentId || 'search-result',
+    vaultDocumentId: result.documentId?.trim() || null,
     chunkId,
     fileName: result.title?.trim() || (typeof meta.filename === 'string' ? meta.filename : '') || fileNameFromPathOrUrl(effectivePath),
     filePath: effectivePath || documentId,
@@ -235,6 +256,7 @@ export function fromRecentDocument(doc: RecentDocument): ResolvedReaderTarget {
   return {
     source: {
       documentId: id,
+      vaultDocumentId: id || null,
       chunkId: `${id}#0`,
       fileName: doc.documentName || fileNameFromPathOrUrl(filePath),
       filePath,
@@ -264,6 +286,7 @@ export function fromStudySource(
 
   const source: SourceWithMetadata = {
     documentId,
+    vaultDocumentId: studySource.documentId?.trim() || null,
     chunkId,
     fileName: studySource.fileName?.trim() || fileNameFromPathOrUrl(effectivePath, 'Saved source'),
     filePath: effectivePath || documentId,
@@ -309,6 +332,7 @@ export function fromConversationLinkedDocument(
   return {
     source: {
       documentId: doc.documentId,
+      vaultDocumentId: doc.documentId,
       chunkId: `${doc.documentId}#0`,
       fileName: doc.fileName || fileNameFromPathOrUrl(doc.filePath),
       filePath: doc.filePath,
@@ -369,6 +393,7 @@ export function fromConversationWebSource(
   return {
     source: {
       documentId: `web:${url}`,
+      vaultDocumentId: null,
       chunkId: `web:${url}`,
       fileName: title,
       filePath: url,
@@ -436,12 +461,14 @@ export function fromJournalSource(
   }
 
   const excerpt = item.excerpt?.trim() || '';
-  const documentId = item.documentId?.trim() || (web ? `web:${pathFromUri}` : pathFromUri || item.fileName);
+  const rawDocumentId = item.documentId?.trim() || '';
+  const documentId = rawDocumentId || (web ? `web:${pathFromUri}` : pathFromUri || item.fileName);
   const chunkId = `${documentId}#${item.citationIndex ?? 0}`;
 
   return {
     source: {
       documentId,
+      vaultDocumentId: rawDocumentId && !rawDocumentId.startsWith('web:') && !rawDocumentId.startsWith('course:') ? rawDocumentId : null,
       chunkId,
       fileName: item.fileName?.trim() || fileNameFromPathOrUrl(pathFromUri),
       filePath: pathFromUri,
@@ -474,11 +501,13 @@ export function fromLearningSource(
   const fullText = detail?.fullText?.trim() || version?.excerpt?.trim() || '';
   const acquiredIso = version?.acquiredAt ? new Date(version.acquiredAt).toISOString() : new Date(item.updatedAt).toISOString();
   const filePath = resolvedUrl ?? item.origin;
-  const documentId = item.kind === 'document' && item.origin ? item.origin : web && resolvedUrl ? `web:${resolvedUrl}` : item.id;
+  const vaultDocumentId = item.kind === 'document' && item.origin ? item.origin : null;
+  const documentId = vaultDocumentId ?? (web && resolvedUrl ? `web:${resolvedUrl}` : item.id);
 
   return {
     source: {
       documentId,
+      vaultDocumentId,
       chunkId: version?.id ?? `${documentId}#0`,
       fileName: title,
       filePath,
@@ -530,6 +559,7 @@ export function fromLearningEvidencePassage(
   return {
     source: {
       documentId,
+      vaultDocumentId: null,
       chunkId,
       fileName:
         passage.title?.trim() ||
@@ -604,6 +634,7 @@ export function fromLearningSourceVersion(
       // `course:` plus the version id, as the backend's course citations are:
       // the saved text, with no file actions and no fetch of the live page.
       documentId: `course:${version.id}`,
+      vaultDocumentId: null,
       chunkId,
       fileName: title,
       filePath: '',

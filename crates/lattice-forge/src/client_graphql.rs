@@ -22,7 +22,7 @@ impl ApiClient {
     }
 
     /// [`Self::graphql_query`] also returning raw response byte length so
-    /// multi-page GraphQL walks can enforce [`PAGES_BODY_LIMIT`].
+    /// multi-page GraphQL walks can enforce [`super::PAGES_BODY_LIMIT`].
     pub(crate) async fn graphql_query_counted<T: DeserializeOwned>(
         &self,
         query: &str,

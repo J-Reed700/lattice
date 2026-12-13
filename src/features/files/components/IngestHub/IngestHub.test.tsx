@@ -1,8 +1,14 @@
+import type { ReactElement } from 'react';
+
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { describe, it, expect, vi } from 'vitest';
 
 import { IngestHub } from './IngestHub';
+
+const renderHub = (ui: ReactElement, initialEntry = '/ingest') =>
+  render(<MemoryRouter initialEntries={[initialEntry]}>{ui}</MemoryRouter>);
 
 vi.mock('@/hooks/useToast', () => ({
   useToast: () => ({
@@ -41,13 +47,13 @@ vi.mock('@/features/files/components/Ingest/BatchFileImport', () => ({
 
 describe('IngestHub', () => {
   it('renders the component with default tab', () => {
-    render(<IngestHub />);
+    renderHub(<IngestHub />);
 
     expect(screen.getByRole('heading', { name: 'Import' })).toBeInTheDocument();
   });
 
   it('renders all four tabs', () => {
-    render(<IngestHub />);
+    renderHub(<IngestHub />);
 
     expect(screen.getByRole('tab', { name: 'One link' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Multiple links' })).toBeInTheDocument();
@@ -56,14 +62,14 @@ describe('IngestHub', () => {
   });
 
   it('shows Single URL tab content by default', () => {
-    render(<IngestHub />);
+    renderHub(<IngestHub />);
 
     expect(screen.getByTestId('url-import')).toBeInTheDocument();
   });
 
   it('switches to Bulk URLs tab when clicked', async () => {
     const user = userEvent.setup();
-    render(<IngestHub />);
+    renderHub(<IngestHub />);
 
     await user.click(screen.getByRole('tab', { name: 'Multiple links' }));
 
@@ -72,7 +78,7 @@ describe('IngestHub', () => {
 
   it('switches to Files tab when clicked', async () => {
     const user = userEvent.setup();
-    render(<IngestHub />);
+    renderHub(<IngestHub />);
 
     await user.click(screen.getByRole('tab', { name: 'Files' }));
 
@@ -81,14 +87,14 @@ describe('IngestHub', () => {
 
   it('calls onImportComplete when import succeeds', () => {
     const onImportComplete = vi.fn();
-    render(<IngestHub onImportComplete={onImportComplete} defaultTab="single-url" />);
+    renderHub(<IngestHub onImportComplete={onImportComplete} defaultTab="single-url" />);
 
     expect(onImportComplete).not.toHaveBeenCalled();
   });
 
   it('defaults to single-url tab when no localStorage value exists', () => {
     localStorage.removeItem('ingestHub.lastTab');
-    render(<IngestHub />);
+    renderHub(<IngestHub />);
 
     const singleUrlTab = screen.getByRole('tab', { name: 'One link' });
     expect(singleUrlTab).toHaveAttribute('data-state', 'active');
@@ -96,7 +102,7 @@ describe('IngestHub', () => {
 
   it('uses provided defaultTab prop', () => {
     localStorage.removeItem('ingestHub.lastTab');
-    render(<IngestHub defaultTab="files" />);
+    renderHub(<IngestHub defaultTab="files" />);
 
     const filesTab = screen.getByRole('tab', { name: 'Files' });
     expect(filesTab).toHaveAttribute('data-state', 'active');
@@ -105,7 +111,7 @@ describe('IngestHub', () => {
   it('handles batch file import completion', async () => {
     const user = userEvent.setup();
     const onImportComplete = vi.fn();
-    render(<IngestHub onImportComplete={onImportComplete} />);
+    renderHub(<IngestHub onImportComplete={onImportComplete} />);
 
     await user.click(screen.getByRole('tab', { name: 'Files' }));
     await user.click(screen.getByRole('button', { name: 'Import Files' }));

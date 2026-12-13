@@ -1,10 +1,9 @@
 import { useCallback } from 'react';
 
-
-import { useExplorerStore } from '@/features/explorer/stores/explorerStore';
 import { useDownloadState } from '@/features/model/hooks/useDownloadState';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type { ActivityEntryDto } from '@/lib/bindings';
+import { surfaceHref } from '@/shared/surfaces';
 
 /** Whether an item has somewhere to open: its course, lesson, folder or chat, or the downloads drawer. */
 export function canOpenActivity(item: Pick<ActivityEntryDto, 'kind' | 'target'>): boolean {
@@ -27,8 +26,7 @@ export function useOpenActivity(onOpened: () => void) {
       } else if (target.type === 'lesson') {
         navigate(`/studio?${new URLSearchParams({ course: target.course, lesson: target.lesson }).toString()}`);
       } else if (target.type === 'folder') {
-        useExplorerStore.getState().setRoot({ root: target.root, name: target.name });
-        navigate('/explorer');
+        navigate(surfaceHref('explorer', { root: target.root }));
       } else if (target.type === 'studio_builder') {
         navigate('/studio?builder=1');
       } else {
