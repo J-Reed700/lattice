@@ -9,8 +9,8 @@ import type { ComponentType } from 'react';
 
 import {
   Boxes,
+  FileCheck2,
   FolderOpen,
-  GitCompareArrows,
   GraduationCap,
   Palette,
   Search,
@@ -219,13 +219,13 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
   {
     id: 'review',
     label: 'Review',
-    description: 'The code hosts Review reads pull requests and merge requests from, and their tokens.',
-    icon: GitCompareArrows,
+    description: 'Review connections, including optional GitHub and GitLab hosts for pull and merge requests.',
+    icon: FileCheck2,
     tabs: [
       {
         id: 'code-hosts',
         label: 'Code hosts',
-        description: 'Hosts, tokens kept in the keychain, and whether Lattice may write back.',
+        description: 'Optional GitHub and GitLab hosts, keychain tokens, and write-back permissions for pull and merge requests.',
         component: ForgeHostsTab,
       },
     ],
@@ -552,8 +552,8 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     tabId: 'indexing',
     section: 'Excluded patterns',
     label: 'Excluded patterns',
-    description: 'Skip matching glob patterns such as node_modules, .git, or temp files.',
-    keywords: ['exclude', 'ignore', 'glob', 'patterns', 'node_modules'],
+    description: 'Skip matching file or folder patterns such as drafts, temp files, or node_modules.',
+    keywords: ['exclude', 'ignore', 'glob', 'patterns', 'drafts', 'temp', 'node_modules'],
     elementId: 'excludePattern',
   },
 
@@ -620,6 +620,16 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     label: 'Site trust overrides & calibration bars',
     description: 'Review site overrides, evidence bars in force, policy parameters, and checker reliability.',
     keywords: ['source trust', 'learning studio', 'provenance', 'overrides', 'checker', 'reliability', 'eval', 'citations'],
+  },
+
+  // Review — Code hosts
+  {
+    id: 'review.codeHosts',
+    tabId: 'code-hosts',
+    section: 'Code hosts',
+    label: 'Code hosts (optional)',
+    description: 'Optional GitHub and GitLab connections, keychain tokens, and write-back permissions for pull and merge requests.',
+    keywords: ['code hosts', 'forge', 'github', 'gitlab', 'pull request', 'merge request', 'pr', 'mr', 'token', 'keychain', 'review'],
   },
 
   // System & Diagnostics — Tuning

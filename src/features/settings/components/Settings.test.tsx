@@ -246,6 +246,12 @@ describe('Settings', () => {
       expect(screen.getByText(/No settings match/)).toBeInTheDocument();
       expect(searchSettings('xyznonexistent')).toEqual([]);
     });
+
+    it('finds optional code hosts settings by forge and review keywords', () => {
+      expect(searchSettings('github').some((match) => match.tab.id === 'code-hosts')).toBe(true);
+      expect(searchSettings('code hosts')[0]?.tab.id).toBe('code-hosts');
+      expect(searchSettings('drafts').some((match) => match.tab.id === 'indexing')).toBe(true);
+    });
   });
 
   describe('Export functionality', () => {

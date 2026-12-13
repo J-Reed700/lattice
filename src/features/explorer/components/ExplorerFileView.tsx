@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 
 import { ChevronLeft, ChevronRight, FileQuestion, WrapText, X } from 'lucide-react';
 
@@ -6,12 +6,20 @@ import { useExplorerFileQuery, useExplorerLocateQuery } from '@/features/explore
 import { useExplorerStore } from '@/features/explorer/stores/explorerStore';
 import { EditToggle, whyNotEditable } from '@/features/file-edit';
 import { resolveLanguage } from '@/lib/code/languages';
+import { cn } from '@/lib/utils';
 import { toast } from '@/stores/toastStore';
 import { formatBytes } from '@/utils/formatters';
 
 import { ExplorerCode } from './ExplorerCode';
 import { useExplorerEditMode } from '../hooks/useExplorerEditMode';
 import { describeLines } from '../model/describeLines';
+import { binaryPreviewKind, joinExplorerPath, textPreviewKind } from '../model/previewKind';
+
+const ExplorerDocumentPreview = lazy(() =>
+  import('./ExplorerDocumentPreview').then((module) => ({
+    default: module.ExplorerDocumentPreview,
+  })),
+);
 
 /**
  * The open path named no file. Answers often cite a file by its name alone
@@ -87,6 +95,7 @@ const NAV_BUTTON =
 export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInChat?: () => void }) {
   const openPath = useExplorerStore((state) => state.openPath);
   const selection = useExplorerStore((state) => state.selection);
+  const highlight = useExplorerStore((state) => state.highlight);
   const setSelection = useExplorerStore((state) => state.setSelection);
   const wrap = useExplorerStore((state) => state.wrap);
   const toggleWrap = useExplorerStore((state) => state.toggleWrap);
@@ -94,6 +103,7 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
   const canGoForward = useExplorerStore((state) => state.forward.length > 0);
   const goBack = useExplorerStore((state) => state.goBack);
   const goForward = useExplorerStore((state) => state.goForward);
+  const [previewFor, setPreviewFor] = useState<string | null>(null);
 
   // ⌘[ and ⌘] step through the files opened, as in a browser or an editor. Pressed in a dialog that is open, they
   // are not a request to leave the file.
@@ -135,17 +145,31 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
     useExplorerStore.getState().setEditing(false);
   }, []);
 
+  const highlightNonce = openPath && highlight?.path === openPath ? highlight.nonce : null;
+  useEffect(() => {
+    if (highlightNonce !== null) setPreviewFor(null);
+  }, [highlightNonce]);
+
+  useEffect(() => {
+    if (editing) setPreviewFor(null);
+  }, [editing]);
+
   if (!openPath) {
     return (
       <div className="flex h-full items-center justify-center px-6 text-center">
-        <p className="max-w-xs text-sm text-text-muted">Open a file from the tree. Click line numbers to pick lines for the chat or a tangent; references in answers light up here.</p>
+        <p className="max-w-xs text-sm text-text-muted">Open a file from the tree to read, preview, or edit it. Click line numbers to pick lines for chat or a tangent; references in answers light up here.</p>
       </div>
     );
   }
 
+  const fileKey = `${root}\n${openPath}`;
   const text = data && !data.binary && !data.tooLarge ? data.text : null;
+  const textPreview = text !== null ? textPreviewKind(openPath) : null;
+  const showingTextPreview = Boolean(textPreview && !editing && previewFor === fileKey);
+  const richPreview = data && text === null ? binaryPreviewKind(openPath) : null;
   const languageLabel = data ? resolveLanguage(openPath, data.language)?.label ?? data.language : null;
   const segments = openPath.split('/');
+  const fileName = segments[segments.length - 1] ?? openPath;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -165,7 +189,7 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
               <span aria-hidden="true" className="hidden shrink-0 text-text-muted @sm:inline">/</span>
             </>
           )}
-          <span className="min-w-0 truncate font-medium text-text-primary">{segments[segments.length - 1]}</span>
+          <span className="min-w-0 truncate font-medium text-text-primary">{fileName}</span>
         </p>
         {selection && (
           <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-sm bg-[hsl(var(--text-primary)/0.06)] pl-1.5 pr-0.5 text-[11px] tabular-nums text-text-secondary">
@@ -185,17 +209,58 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
             {data.lineCount.toLocaleString()} {data.lineCount === 1 ? 'line' : 'lines'}{languageLabel ? ` · ${languageLabel}` : ''}
           </span>
         )}
+        {data && richPreview && (
+          <span className="hidden shrink-0 text-[11px] tabular-nums text-text-muted @sm:inline">
+            {formatBytes(data.sizeBytes)}
+          </span>
+        )}
         <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            aria-label="Wrap lines"
-            aria-pressed={wrap}
-            title={`Wrap lines (${WRAP_SHORTCUT})`}
-            onClick={toggleWrap}
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-tertiary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.07)] hover:text-text-primary aria-pressed:bg-accent-muted aria-pressed:text-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <WrapText className="h-[15px] w-[15px]" strokeWidth={1.75} aria-hidden="true" />
-          </button>
+          {text !== null && textPreview && !editing && (
+            <div
+              role="group"
+              aria-label="View mode"
+              className="inline-flex h-7 shrink-0 items-center rounded-md border border-border-subtle bg-surface-sunken/70 p-0.5 text-[11.5px]"
+            >
+              <button
+                type="button"
+                aria-pressed={!showingTextPreview}
+                onClick={() => setPreviewFor(null)}
+                className={cn(
+                  'inline-flex h-6 items-center rounded-[5px] px-2 font-medium transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                  !showingTextPreview
+                    ? 'bg-surface text-text-primary shadow-xs'
+                    : 'text-text-tertiary hover:text-text-primary',
+                )}
+              >
+                Source
+              </button>
+              <button
+                type="button"
+                aria-pressed={showingTextPreview}
+                onClick={() => setPreviewFor(fileKey)}
+                className={cn(
+                  'inline-flex h-6 items-center rounded-[5px] px-2 font-medium transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                  showingTextPreview
+                    ? 'bg-surface text-text-primary shadow-xs'
+                    : 'text-text-tertiary hover:text-text-primary',
+                )}
+              >
+                Preview
+              </button>
+            </div>
+          )}
+          {!showingTextPreview && !richPreview && (
+            <button
+              type="button"
+              aria-label="Wrap lines"
+              aria-pressed={wrap}
+              title={`Wrap lines (${WRAP_SHORTCUT})`}
+              onClick={toggleWrap}
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-tertiary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.07)] hover:text-text-primary aria-pressed:bg-accent-muted aria-pressed:text-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <WrapText className="h-[15px] w-[15px]" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          )}
           <EditToggle editing={editing} onToggle={toggle} disabledReason={notEditable} dirty={dirty} />
         </div>
       </div>
@@ -204,9 +269,13 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
           <p className="px-4 py-3 text-xs text-text-muted">Opening…</p>
         ) : file.isError ? (
           <MissingFile root={root} path={openPath} message={file.error.message} />
+        ) : text !== null && showingTextPreview && textPreview ? (
+          <Suspense fallback={<p className="px-4 py-3 text-xs text-text-muted">Loading preview…</p>}>
+            <ExplorerDocumentPreview key={fileKey} kind={textPreview} fileName={fileName} text={text} />
+          </Suspense>
         ) : text !== null ? (
           <ExplorerCode
-            key={`${root}\n${openPath}`}
+            key={fileKey}
             root={root}
             path={openPath}
             text={text}
@@ -216,6 +285,16 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
             onCannotEdit={cannotEdit}
             onAskInChat={onAskInChat}
           />
+        ) : data && richPreview ? (
+          <Suspense fallback={<p className="px-4 py-3 text-xs text-text-muted">Loading preview…</p>}>
+            <ExplorerDocumentPreview
+              key={fileKey}
+              kind={richPreview}
+              filePath={joinExplorerPath(root, openPath)}
+              fileName={fileName}
+              sizeBytes={data.sizeBytes}
+            />
+          </Suspense>
         ) : data ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
             <FileQuestion className="h-5 w-5 text-text-muted" strokeWidth={1.5} aria-hidden="true" />
