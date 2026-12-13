@@ -350,6 +350,52 @@ describe('moving between columns', () => {
     fireEvent.pointerDown(screen.getByTestId('diff:docs/c.md'));
     expect(focused()).toBe('docs/c.md');
   });
+
+  it('jumps directly for rail picks and long keyboard jumps, suspending scroll-snap until settled', () => {
+    vi.useFakeTimers();
+    const files = Array.from({ length: 12 }, (_, index) => fileFixture(`f${index}.rs`));
+    const { ref, handle } = show(files);
+    const scroller = region();
+    const scrollTo = vi.fn((options?: ScrollToOptions) => {
+      if (typeof options?.left === 'number') scroller.scrollLeft = options.left;
+    });
+    scroller.scrollTo = scrollTo as unknown as typeof scroller.scrollTo;
+
+    act(() => ref.current!.scrollToPath('f10.rs'));
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: expect.any(Number), behavior: 'auto' });
+    expect(scroller).toHaveAttribute('data-jumping', 'true');
+    expect(focused()).toBe('f10.rs');
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(scroller).not.toHaveAttribute('data-jumping');
+
+    scrollTo.mockClear();
+    handle('firstColumn');
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, behavior: 'auto' });
+    expect(focused()).toBe('f0.rs');
+  });
+
+  it('does not leave programmatic scroll stuck when jumping to a last column already clamped at maxScrollLeft', () => {
+    vi.useFakeTimers();
+    const { ref } = show(THREE());
+    const scroller = region();
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 900 });
+    Object.defineProperty(scroller, 'scrollWidth', { configurable: true, value: 2300 });
+    // Already clamped at maxScrollLeft (2300 - 900 = 1400), while docs/c.md starts at 1520.
+    scroller.scrollLeft = 1400;
+
+    act(() => ref.current!.scrollToPath('docs/c.md'));
+    expect(focused()).toBe('docs/c.md');
+
+    // A subsequent reader scroll (without firing wheel first) still updates focusedPath.
+    scroller.scrollLeft = 0;
+    fireEvent.scroll(scroller);
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(focused()).toBe('src/a.rs');
+  });
 });
 
 describe('viewed', () => {
