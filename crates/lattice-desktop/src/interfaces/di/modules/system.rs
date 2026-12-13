@@ -45,6 +45,7 @@ use lattice_core::application::ports::{
 pub struct SystemModule {
     settings: crate::features::settings::di::SettingsDi,
     backup: crate::features::backup::di::BackupDi,
+    sync: crate::features::sync::di::SyncDi,
     updates: crate::features::updates::di::UpdatesDi,
     metrics: crate::features::metrics::di::MetricsDi,
     health: crate::features::health::di::HealthDi,
@@ -80,12 +81,15 @@ impl SystemModule {
             Arc::clone(core.background()),
         );
 
+        let sync = crate::features::sync::di::build(database.clone(), core.credentials().clone());
+
         let initialization =
             crate::features::initialization::di::build(database.clone(), initialization_db_path);
 
         Ok(Self {
             settings,
             backup,
+            sync,
             updates: crate::features::updates::di::build(),
             metrics: crate::features::metrics::di::build(),
             health: crate::features::health::di::build(database.clone(), embedding),
@@ -180,6 +184,11 @@ impl SystemModule {
         &self,
     ) -> &Arc<crate::features::backup::archive::service::ArchiveService> {
         &self.backup.archive_service
+    }
+
+    /// End-to-end encrypted multi-device sync service.
+    pub fn sync_service(&self) -> &Arc<crate::features::sync::service::SyncService> {
+        &self.sync.sync_service
     }
 
     // Updates use case getters

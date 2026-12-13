@@ -44,6 +44,7 @@ pub mod settings;
 pub mod speech;
 pub mod stats;
 pub mod summaries;
+pub mod sync;
 pub mod tags;
 pub mod transcription;
 pub mod updates;

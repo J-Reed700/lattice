@@ -5257,6 +5257,62 @@ async synthesizeSpeech(text: string, voice: string, speed: number) : Promise<Res
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+async syncGetStatus(request: SyncGetStatusRequestDto | null) : Promise<Result<SyncStatusDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:sync|sync_get_status", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async syncConfigure(request: SyncConfigureRequestDto) : Promise<Result<SyncStatusDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:sync|sync_configure", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async syncRegisterDevice() : Promise<Result<SyncStatusDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:sync|sync_register_device") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async syncNow() : Promise<Result<SyncRunResultDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:sync|sync_now") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async syncListConflicts(request: SyncListConflictsRequestDto | null) : Promise<Result<SyncConflictDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:sync|sync_list_conflicts", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async syncResolveConflict(request: SyncResolveConflictRequestDto) : Promise<Result<SyncConflictDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:sync|sync_resolve_conflict", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async syncDisconnect() : Promise<Result<SyncStatusDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:sync|sync_disconnect") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -13600,6 +13656,12 @@ export type SuiteVerdict =
  * How a marker uses its source, and the words it rests on.
  */
 export type SupportDto = { relation: Relation; anchors: QuoteDto[] }
+export type SyncConfigureRequestDto = { serverUrl: string; deviceName: string; bearerToken?: string | null; passphrase?: string | null }
+export type SyncConflictDto = { id: number; path: string; serverVersion: number | null; incomingBaseVersion: number | null; status: SyncConflictStatusDto; localTitle: string | null; localContent: string | null; remoteTitle: string | null; remoteContent: string | null; createdAt: string; resolvedAt: string | null }
+export type SyncConflictResolutionDto = "resolved_local" | "resolved_remote" | "resolved_merge"
+export type SyncConflictStatusDto = "pending" | "resolved_local" | "resolved_remote" | "resolved_merge"
+export type SyncGetStatusRequestDto = { queryRemote?: boolean }
+export type SyncListConflictsRequestDto = { includeResolved?: boolean }
 /**
  * What a sync of a linked review found.
  */
@@ -13613,6 +13675,8 @@ changed: boolean; newThreads: number; updatedThreads: number; removedThreads: nu
  * read them.
  */
 headMoved: boolean }
+export type SyncResolveConflictRequestDto = { conflictId: number; resolution: SyncConflictResolutionDto; mergedTitle?: string | null; mergedContent?: string | null }
+export type SyncRunResultDto = { pushedCount: number; pulledCount: number; conflictsDetected: number; lastAckedSeq: number; serverHighWatermarkSeq: number; syncedAt: string }
 /**
  * Sync settings.
  */
@@ -13637,6 +13701,7 @@ autoSync: boolean;
  * Sync on application startup
  */
 syncOnStartup: boolean }
+export type SyncStatusDto = { configured: boolean; registered: boolean; serverUrl: string | null; deviceId: string | null; deviceName: string | null; hasBearerToken: boolean; hasPassphrase: boolean; registeredAt: string | null; lastSyncedAt: string | null; lastAckedSeq: number; serverHighWatermarkSeq: number; pendingOutboxCount: number; pendingConflictsCount: number; syncedDocumentsCount: number; lastError: string | null; remoteReachable: boolean | null }
 /**
  * Where a synthesis job is, as its activity: actual work boundaries, rather
  * than an estimated completion percent.
@@ -15171,6 +15236,13 @@ export type CommandArgs = {
 	submit_learning_assessment_form: { request: MutateLearningAssessmentFormRequestDto };
 	submit_learning_diagnostic: { request: SubmitLearningDiagnosticRequestDto };
 	submit_learning_practice_attempt: { request: SubmitLearningPracticeAttemptRequestDto };
+	sync_configure: { request: SyncConfigureRequestDto };
+	sync_disconnect: void;
+	sync_get_status: void | { request?: SyncGetStatusRequestDto | null };
+	sync_list_conflicts: void | { request?: SyncListConflictsRequestDto | null };
+	sync_now: void;
+	sync_register_device: void;
+	sync_resolve_conflict: { request: SyncResolveConflictRequestDto };
 	synthesize_journal_entries: { request: StartJournalSynthesisRequestDto };
 	synthesize_speech: { text: string; voice: string; speed: number };
 	test_custom_tool: { request: TestCustomToolRequest };
@@ -15714,6 +15786,13 @@ export type CommandResults = {
 	submit_learning_assessment_form: LearningAssessmentFormDto;
 	submit_learning_diagnostic: LearningDiagnosticAttemptDto;
 	submit_learning_practice_attempt: LearningPracticeWorkspaceDto;
+	sync_configure: SyncStatusDto;
+	sync_disconnect: SyncStatusDto;
+	sync_get_status: SyncStatusDto;
+	sync_list_conflicts: SyncConflictDto[];
+	sync_now: SyncRunResultDto;
+	sync_register_device: SyncStatusDto;
+	sync_resolve_conflict: SyncConflictDto;
 	synthesize_journal_entries: JournalSynthesisDto;
 	synthesize_speech: SpeechClipDto;
 	test_custom_tool: TestCustomToolResponse;

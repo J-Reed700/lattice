@@ -804,6 +804,18 @@ fn main() {
             .plugin(
                 "corpus-shape",
                 tauri_build::InlinedPlugin::new().commands(&["cluster_vault_run", "list_clusters"]),
+            )
+            .plugin(
+                "sync",
+                tauri_build::InlinedPlugin::new().commands(&[
+                    "sync_get_status",
+                    "sync_configure",
+                    "sync_register_device",
+                    "sync_now",
+                    "sync_list_conflicts",
+                    "sync_resolve_conflict",
+                    "sync_disconnect",
+                ]),
             ),
     ) {
         eprintln!("failed to run tauri-build: {}", error);

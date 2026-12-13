@@ -16,13 +16,17 @@ pub enum CredentialKey {
     HuggingFaceToken,
     OllamaAuthHeader,
     LlamaCppAuthHeader,
+    SyncBearerToken,
+    SyncPassphrase,
 }
 
 impl CredentialKey {
-    pub const ALL: [CredentialKey; 3] = [
+    pub const ALL: [CredentialKey; 5] = [
         CredentialKey::HuggingFaceToken,
         CredentialKey::OllamaAuthHeader,
         CredentialKey::LlamaCppAuthHeader,
+        CredentialKey::SyncBearerToken,
+        CredentialKey::SyncPassphrase,
     ];
 
     /// Where the auth header value of `server` is kept.
@@ -38,6 +42,8 @@ impl CredentialKey {
             CredentialKey::HuggingFaceToken => "huggingface_token",
             CredentialKey::OllamaAuthHeader => "ollama_auth_header_value",
             CredentialKey::LlamaCppAuthHeader => "llama_cpp_auth_header_value",
+            CredentialKey::SyncBearerToken => "sync_bearer_token",
+            CredentialKey::SyncPassphrase => "sync_e2ee_passphrase",
         }
     }
 }

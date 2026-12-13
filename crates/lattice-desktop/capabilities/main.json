@@ -578,6 +578,13 @@
     "learning:allow-critique-lesson-response",
     "compare:allow-compare-documents",
     "corpus-shape:allow-cluster-vault-run",
-    "corpus-shape:allow-list-clusters"
+    "corpus-shape:allow-list-clusters",
+    "sync:allow-sync-get-status",
+    "sync:allow-sync-configure",
+    "sync:allow-sync-register-device",
+    "sync:allow-sync-now",
+    "sync:allow-sync-list-conflicts",
+    "sync:allow-sync-resolve-conflict",
+    "sync:allow-sync-disconnect"
   ]
 }

@@ -672,6 +672,14 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             lattice::features::transcription::plugin::get_transcription_status,
             lattice::features::speech::plugin::get_speech_status,
             lattice::features::speech::plugin::synthesize_speech,
+            // Sync plugin (7 commands)
+            lattice::features::sync::plugin::sync_get_status,
+            lattice::features::sync::plugin::sync_configure,
+            lattice::features::sync::plugin::sync_register_device,
+            lattice::features::sync::plugin::sync_now,
+            lattice::features::sync::plugin::sync_list_conflicts,
+            lattice::features::sync::plugin::sync_resolve_conflict,
+            lattice::features::sync::plugin::sync_disconnect,
         ])
         .constant("FILE_TYPES", lattice_core::domain::value_objects::FileFormat::all().to_vec())
         .constant("MAX_LEARNER_RESPONSE_CHARS", lattice_learning::critique::MAX_LEARNER_RESPONSE_CHARS)

@@ -8709,6 +8709,90 @@
           "markdownDescription": "Denies the synthesize_speech command without any pre-configured scope."
         },
         {
+          "description": "Enables the sync_configure command without any pre-configured scope.",
+          "type": "string",
+          "const": "sync:allow-sync-configure",
+          "markdownDescription": "Enables the sync_configure command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the sync_disconnect command without any pre-configured scope.",
+          "type": "string",
+          "const": "sync:allow-sync-disconnect",
+          "markdownDescription": "Enables the sync_disconnect command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the sync_get_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "sync:allow-sync-get-status",
+          "markdownDescription": "Enables the sync_get_status command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the sync_list_conflicts command without any pre-configured scope.",
+          "type": "string",
+          "const": "sync:allow-sync-list-conflicts",
+          "markdownDescription": "Enables the sync_list_conflicts command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the sync_now command without any pre-configured scope.",
+          "type": "string",
+          "const": "sync:allow-sync-now",
+          "markdownDescription": "Enables the sync_now command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the sync_register_device command without any pre-configured scope.",
+          "type": "string",
+          "const": "sync:allow-sync-register-device",
+          "markdownDescription": "Enables the sync_register_device command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the sync_resolve_conflict command without any pre-configured scope.",
+          "type": "string",
+          "const": "sync:allow-sync-resolve-conflict",
+          "markdownDescription": "Enables the sync_resolve_conflict command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the sync_configure command without any pre-configured scope.",
+          "type": "string",
+          "const": "sync:deny-sync-configure",
+          "markdownDescription": "Denies the sync_configure command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the sync_disconnect command without any pre-configured scope.",
+          "type": "string",
+          "const": "sync:deny-sync-disconnect",
+          "markdownDescription": "Denies the sync_disconnect command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the sync_get_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "sync:deny-sync-get-status",
+          "markdownDescription": "Denies the sync_get_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the sync_list_conflicts command without any pre-configured scope.",
+          "type": "string",
+          "const": "sync:deny-sync-list-conflicts",
+          "markdownDescription": "Denies the sync_list_conflicts command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the sync_now command without any pre-configured scope.",
+          "type": "string",
+          "const": "sync:deny-sync-now",
+          "markdownDescription": "Denies the sync_now command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the sync_register_device command without any pre-configured scope.",
+          "type": "string",
+          "const": "sync:deny-sync-register-device",
+          "markdownDescription": "Denies the sync_register_device command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the sync_resolve_conflict command without any pre-configured scope.",
+          "type": "string",
+          "const": "sync:deny-sync-resolve-conflict",
+          "markdownDescription": "Denies the sync_resolve_conflict command without any pre-configured scope."
+        },
+        {
           "description": "Enables the apply_tags command without any pre-configured scope.",
           "type": "string",
           "const": "tags:allow-apply-tags",

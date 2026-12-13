@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 
 import { ForgeHostsTab } from '@/features/git-review/components/forge/ForgeHostsTab';
+import { SyncSettingsTab } from '@/features/sync/components/SyncSettingsTab';
 
 import { AIModelsTab } from './AIModelsTab';
 import { ChatTab, ModelsTab, PromptsTab, ToolsTab, TuningTab } from './AITab';
@@ -37,6 +38,7 @@ export type SettingsTab =
   | 'search'
   | 'indexing'
   | 'vault'
+  | 'sync'
   | 'spaces'
   | 'chat'
   | 'models'
@@ -193,6 +195,12 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
         label: 'Vault',
         description: 'Vault folder, disk mirroring, local backups, and off-device encryption.',
         component: VaultTab,
+      },
+      {
+        id: 'sync',
+        label: 'Sync',
+        description: 'End-to-end encrypted multi-device sync, server credentials, and conflicts.',
+        component: SyncSettingsTab,
       },
       {
         id: 'privacy',
@@ -668,6 +676,17 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     label: 'Diagnostic logs',
     description: 'Inspect live app and backend logs, filter by severity, export, or clear.',
     keywords: ['logs', 'diagnostics', 'errors', 'warnings', 'debug', 'backend log', 'export logs'],
+  },
+
+  // Storage & Sync — Sync
+  {
+    id: 'sync.multiDevice',
+    tabId: 'sync',
+    section: 'Multi-Device Sync',
+    label: 'End-to-end encrypted sync',
+    description: 'Configure your lattice-sync server URL, bearer token, E2EE passphrase, and device sync.',
+    keywords: ['sync', 'e2ee', 'multi-device', 'encryption', 'passphrase', 'server', 'conflicts'],
+    elementId: 'sync-configuration-form',
   },
 ];
 
