@@ -3,7 +3,8 @@
 
 use super::change::HeadKind;
 use super::comparison::{
-    check_resolved, default_title, effective, ComparisonSpec, RangeHead, ResolvedHead,
+    check_resolved, default_title, effective, ComparisonSpec, DocumentSource, RangeHead,
+    ResolvedHead, ReviewSourceKind,
 };
 use super::error::GitReviewError;
 use super::forge::{ChangeRequestRef, ForgeHost, ProjectPath};
@@ -61,6 +62,28 @@ fn every_mode() -> Vec<ComparisonSpec> {
             three_dot: true,
         },
         change_request(12),
+        ComparisonSpec::Document {
+            head: DocumentSource::File {
+                path: "/docs/Draft.docx".to_owned(),
+            },
+        },
+        ComparisonSpec::DocumentComparison {
+            base: DocumentSource::Library {
+                document_id: "doc-1".to_owned(),
+                title: "Draft v1".to_owned(),
+            },
+            head: DocumentSource::Library {
+                document_id: "doc-2".to_owned(),
+                title: "Draft v2".to_owned(),
+            },
+        },
+        ComparisonSpec::FolderBaseline {
+            root: "/docs/Manuscript".to_owned(),
+        },
+        ComparisonSpec::FolderComparison {
+            base_root: "/docs/Proposal v1".to_owned(),
+            head_root: "/docs/Proposal v2".to_owned(),
+        },
     ]
 }
 
@@ -533,4 +556,220 @@ fn every_comparison_has_a_title() {
     for spec in every_mode() {
         assert!(!default_title(&spec, Some("main")).is_empty(), "{spec:?}");
     }
+}
+
+// ---- non-git document and folder sources ---------------------------------------------
+
+#[test]
+fn non_git_sources_report_worktree_head_and_source_predicates() {
+    let doc = ComparisonSpec::Document {
+        head: DocumentSource::File {
+            path: "/tmp/Draft.docx".to_owned(),
+        },
+    };
+    assert_eq!(doc.mode(), "document");
+    assert_eq!(doc.head_kind(), HeadKind::Worktree);
+    assert!(!doc.includes_untracked());
+    assert!(!doc.is_git());
+    assert!(doc.is_single_document());
+    assert_eq!(doc.source_kind(), ReviewSourceKind::Document);
+
+    let doc_cmp = ComparisonSpec::DocumentComparison {
+        base: DocumentSource::File {
+            path: "/tmp/v1.md".to_owned(),
+        },
+        head: DocumentSource::File {
+            path: "/tmp/v2.md".to_owned(),
+        },
+    };
+    assert_eq!(doc_cmp.mode(), "document_comparison");
+    assert_eq!(doc_cmp.head_kind(), HeadKind::Worktree);
+    assert!(!doc_cmp.is_git());
+    assert!(!doc_cmp.is_single_document());
+    assert_eq!(doc_cmp.source_kind(), ReviewSourceKind::DocumentComparison);
+
+    let folder_base = ComparisonSpec::FolderBaseline {
+        root: "/tmp/Manuscript".to_owned(),
+    };
+    assert_eq!(folder_base.mode(), "folder_baseline");
+    assert_eq!(folder_base.head_kind(), HeadKind::Worktree);
+    assert!(!folder_base.is_git());
+    assert!(!folder_base.is_single_document());
+    assert_eq!(folder_base.source_kind(), ReviewSourceKind::FolderBaseline);
+
+    let folder_cmp = ComparisonSpec::FolderComparison {
+        base_root: "/tmp/Proposal v1".to_owned(),
+        head_root: "/tmp/Proposal v2".to_owned(),
+    };
+    assert_eq!(folder_cmp.mode(), "folder_comparison");
+    assert_eq!(folder_cmp.head_kind(), HeadKind::Worktree);
+    assert!(!folder_cmp.is_git());
+    assert!(!folder_cmp.is_single_document());
+    assert_eq!(folder_cmp.source_kind(), ReviewSourceKind::FolderComparison);
+
+    assert!(ComparisonSpec::Staged.is_git());
+    assert_eq!(ComparisonSpec::Staged.source_kind(), ReviewSourceKind::Git);
+    assert!(change_request(5).is_git());
+    assert_eq!(
+        change_request(5).source_kind(),
+        ReviewSourceKind::ChangeRequest
+    );
+}
+
+#[test]
+fn non_git_validation_rejects_empty_and_identical_sides() {
+    for invalid in [
+        ComparisonSpec::Document {
+            head: DocumentSource::File {
+                path: "   ".to_owned(),
+            },
+        },
+        ComparisonSpec::Document {
+            head: DocumentSource::File {
+                path: "/tmp/a\0b.md".to_owned(),
+            },
+        },
+        ComparisonSpec::Document {
+            head: DocumentSource::Library {
+                document_id: "  ".to_owned(),
+                title: "Draft".to_owned(),
+            },
+        },
+        ComparisonSpec::DocumentComparison {
+            base: DocumentSource::File {
+                path: "/tmp/a.md".to_owned(),
+            },
+            head: DocumentSource::File {
+                path: "/tmp/a.md".to_owned(),
+            },
+        },
+        ComparisonSpec::DocumentComparison {
+            base: DocumentSource::Library {
+                document_id: "doc-1".to_owned(),
+                title: "Old title".to_owned(),
+            },
+            head: DocumentSource::Library {
+                document_id: "doc-1".to_owned(),
+                title: "New title".to_owned(),
+            },
+        },
+        ComparisonSpec::FolderBaseline {
+            root: "".to_owned(),
+        },
+        ComparisonSpec::FolderComparison {
+            base_root: "/tmp/proposal/".to_owned(),
+            head_root: "/tmp/proposal".to_owned(),
+        },
+    ] {
+        assert!(
+            matches!(invalid.validate(), Err(GitReviewError::InvalidComparison(_))),
+            "{invalid:?} must be rejected"
+        );
+    }
+}
+
+#[test]
+fn check_replaceable_with_blocks_crossing_git_and_non_git_boundaries() {
+    let git_spec = ComparisonSpec::Uncommitted { untracked: true };
+    let git_branch = branch("feat/x", None);
+    let doc = ComparisonSpec::Document {
+        head: DocumentSource::File {
+            path: "/tmp/Draft.docx".to_owned(),
+        },
+    };
+    let doc_cmp = ComparisonSpec::DocumentComparison {
+        base: DocumentSource::File {
+            path: "/tmp/v1.docx".to_owned(),
+        },
+        head: DocumentSource::File {
+            path: "/tmp/v2.docx".to_owned(),
+        },
+    };
+
+    assert_eq!(git_spec.check_replaceable_with(&git_branch), Ok(()));
+    assert_eq!(doc.check_replaceable_with(&doc_cmp), Ok(()));
+    assert!(matches!(
+        git_spec.check_replaceable_with(&doc),
+        Err(GitReviewError::Refused(_))
+    ));
+    assert!(matches!(
+        doc.check_replaceable_with(&git_spec),
+        Err(GitReviewError::Refused(_))
+    ));
+    assert!(matches!(
+        git_spec.check_replaceable_with(&change_request(4)),
+        Err(GitReviewError::Refused(_))
+    ));
+}
+
+#[test]
+fn non_git_default_titles_are_human_friendly() {
+    assert_eq!(
+        default_title(
+            &ComparisonSpec::Document {
+                head: DocumentSource::File {
+                    path: "/Users/me/Docs/Draft.docx".to_owned(),
+                },
+            },
+            None
+        ),
+        "Draft.docx"
+    );
+    assert_eq!(
+        default_title(
+            &ComparisonSpec::DocumentComparison {
+                base: DocumentSource::Library {
+                    document_id: "d1".to_owned(),
+                    title: "Draft v1".to_owned(),
+                },
+                head: DocumentSource::Library {
+                    document_id: "d2".to_owned(),
+                    title: "Draft v2".to_owned(),
+                },
+            },
+            None
+        ),
+        "Draft v1 → Draft v2"
+    );
+    assert_eq!(
+        default_title(
+            &ComparisonSpec::FolderBaseline {
+                root: "/Users/me/Manuscript/".to_owned(),
+            },
+            None
+        ),
+        "Manuscript/"
+    );
+    assert_eq!(
+        default_title(
+            &ComparisonSpec::FolderComparison {
+                base_root: "/Users/me/Proposal v1".to_owned(),
+                head_root: "/Users/me/Proposal v2".to_owned(),
+            },
+            None
+        ),
+        "Proposal v1 → Proposal v2"
+    );
+}
+
+#[test]
+fn review_source_kind_round_trips_through_str() {
+    for kind in [
+        ReviewSourceKind::Git,
+        ReviewSourceKind::ChangeRequest,
+        ReviewSourceKind::Document,
+        ReviewSourceKind::DocumentComparison,
+        ReviewSourceKind::FolderBaseline,
+        ReviewSourceKind::FolderComparison,
+    ] {
+        assert_eq!(ReviewSourceKind::parse(kind.as_str()), Ok(kind));
+        assert_eq!(kind.to_string(), kind.as_str());
+    }
+    assert!(matches!(
+        ReviewSourceKind::parse("unknown"),
+        Err(GitReviewError::UnknownValue {
+            kind: "review source kind",
+            ..
+        })
+    ));
 }

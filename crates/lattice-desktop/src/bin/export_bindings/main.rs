@@ -684,6 +684,10 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         .typ::<lattice::features::web::snapshots::WebPageSnapshotLinkEvent>()
         // The payload of `git-review://changed`: an event, so no command returns it.
         .typ::<lattice_core::application::contracts::git_review::ReviewChangedDto>()
+        // Review lens DTOs for lens configuration and saved-lens management.
+        .typ::<lattice_core::application::contracts::git_review::ReviewLensDto>()
+        .typ::<lattice_core::application::contracts::git_review::SavedReviewLensDto>()
+        .typ::<lattice_core::application::contracts::git_review::SaveReviewLensInputDto>()
         // Persisted in `metadata.turn` rather than returned by a command, so it
         // reaches no signature on its own and has to be named here.
         .typ::<lattice::features::conversation::chat::TurnRecordDto>()
