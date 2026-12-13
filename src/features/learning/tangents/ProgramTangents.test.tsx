@@ -22,6 +22,7 @@ const mockSelectConversation = vi.fn().mockResolvedValue(undefined);
 const mockSendMessage = vi.fn().mockResolvedValue('answered');
 const mockCancelGeneration = vi.fn().mockResolvedValue(undefined);
 const mockDeleteConversation = vi.fn().mockResolvedValue(true);
+const mockRenameConversation = vi.fn().mockResolvedValue(true);
 const mockSetSelectedSpace = vi.fn();
 
 vi.mock('react-router', async () => {
@@ -36,9 +37,7 @@ vi.mock('@/shared/conversations/conversationsStore', async () => {
   const actual = await vi.importActual<typeof import('@/shared/conversations/conversationsStore')>(
     '@/shared/conversations/conversationsStore',
   );
-  return {
-    ...actual,
-    useConversationsStore: (selector?: (_state: unknown) => unknown) => {
+    const useMockConversationsStore = (selector?: (_state: unknown) => unknown) => {
       const state = {
         spaces: [],
         selectedSpaceId: null,
@@ -58,12 +57,17 @@ vi.mock('@/shared/conversations/conversationsStore', async () => {
         sendMessage: mockSendMessage,
         cancelGeneration: mockCancelGeneration,
         deleteConversation: mockDeleteConversation,
+        renameConversation: mockRenameConversation,
         setSelectedSpace: mockSetSelectedSpace,
         regenerateResponse: vi.fn(),
       };
       return selector ? selector(state) : state;
-    },
-  };
+    };
+    return {
+      ...actual,
+      useConversationsStore: useMockConversationsStore,
+      useOptionalConversationsStore: useMockConversationsStore,
+    };
 });
 
 vi.mock('@/features/learning/api/client', () => ({
@@ -463,5 +467,12 @@ describe('ProgramTangents and Study Guide Tangents integration', () => {
       tab: 'study',
       tangentId: 'tangent-conv-2',
     });
+
+    // Rename tangent directly from the overview card
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Leader Election' }));
+    const input = screen.getByRole('textbox', { name: 'Rename tangent: Leader Election' });
+    fireEvent.change(input, { target: { value: 'Raft timers' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(mockRenameConversation).toHaveBeenCalledWith('tangent-conv-1', 'Raft timers'));
   });
 });

@@ -10,6 +10,8 @@
 
 import React, { Component, type ErrorInfo, type ReactNode } from 'react';
 
+import { requestWindowReload } from '@/shared/runtime/reloadGuard';
+
 import { diagnostics } from '../../utils/diagnostics';
 import { sanitizeErrorMessage } from '../../utils/redact';
 
@@ -201,7 +203,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             </button>
             {exhausted && (
               <button
-                onClick={() => window.location.reload()}
+                onClick={() => void requestWindowReload()}
                 className="ml-2 px-3 py-1 text-sm font-medium text-[hsl(var(--danger-fg))] hover:opacity-90 rounded transition-opacity duration-fast"
               >
                 Reload

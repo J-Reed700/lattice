@@ -7,9 +7,10 @@ import { forgeLabels, type ForgeLabels } from '../../model/forgeLabels';
 
 /**
  * What the components of a linked review know about its code host (design
- * §11.1): the words of its forge, what the host lets a review do, and where
- * syncing stands. Components read this and the DTOs; none asks which forge it
- * is on.
+ * §11.1): the words of its forge and what the host lets a review do. Fast-
+ * changing sync state lives in `ForgeSyncContext` so sync ticks do not
+ * re-render components that only read review metadata or capabilities.
+ * Components read this and the DTOs; none asks which forge it is on.
  */
 export interface LinkedReview {
   reviewId: string;
@@ -23,14 +24,21 @@ export interface LinkedReview {
   problem: string | null;
   /** What the host allows; `null` until the change request has loaded, when nothing is offered. */
   capabilities: Wire.ForgeCapabilitiesDto | null;
-  sync: ForgeSync;
 }
 
 export const ForgeReviewContext = createContext<LinkedReview | null>(null);
 
+/** Fast-changing host sync state, split from `ForgeReviewContext` so sync ticks do not re-render metadata consumers. */
+export const ForgeSyncContext = createContext<ForgeSync | null>(null);
+
 /** The linked review the component is in, or `null` in a review of local changes. */
 export function useLinkedReview(): LinkedReview | null {
   return useContext(ForgeReviewContext);
+}
+
+/** Where syncing with the code host stands, or `null` outside a linked review. */
+export function useForgeSyncState(): ForgeSync | null {
+  return useContext(ForgeSyncContext);
 }
 
 /** The words of the host the component's review is linked to; the neutral set outside a linked review. */
@@ -69,10 +77,14 @@ export function ForgeReviewProvider({ review, children }: { review: Wire.GitRevi
             changeRequest: loaded,
             problem,
             capabilities: loaded?.capabilities ?? null,
-            sync,
           },
-    [kind, loaded, problem, reviewId, source, summary, sync],
+    [kind, loaded, problem, reviewId, source, summary],
   );
+  const syncValue = linked ? sync : null;
 
-  return <ForgeReviewContext.Provider value={value}>{children}</ForgeReviewContext.Provider>;
+  return (
+    <ForgeReviewContext.Provider value={value}>
+      <ForgeSyncContext.Provider value={syncValue}>{children}</ForgeSyncContext.Provider>
+    </ForgeReviewContext.Provider>
+  );
 }

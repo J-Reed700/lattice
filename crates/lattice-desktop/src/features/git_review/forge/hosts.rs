@@ -170,7 +170,9 @@ impl GitReviewService {
         match forge.whoami().await {
             Ok(user) => {
                 repository::record_verified(&self.database, &host, Some(&user.login), now).await?;
-                let pictures = self.pictures(&forge, &host, &[&user]).await;
+                let pictures = self
+                    .pictures(forge.as_ref(), forge.kind(), &host, &[&user])
+                    .await;
                 Ok(user_dto(&user, &pictures))
             }
             Err(refused) => {

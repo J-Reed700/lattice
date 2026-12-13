@@ -18,7 +18,7 @@ use crate::features::git_review::service::{
 };
 use crate::features::git_review::session::{BuiltSnapshot, Resolved, ReviewSession};
 use lattice_core::application::contracts::git_review::{GitReviewDto, StalenessDto};
-use lattice_core::application::ports::forge::{CrRevisions, Fetched, ForgePort, Validators};
+use lattice_core::application::ports::forge::{CrRevisions, Fetched, ForgeReadPort, Validators};
 use lattice_core::application::ports::git_repository::{FileChangeRecord, TreeSource};
 use lattice_core::domain::git_review::comparison::default_title;
 use lattice_core::domain::git_review::filter::{GlobMatcher, NoGlobs};
@@ -91,7 +91,13 @@ impl GitReviewService {
         };
         let globs = self.generated_globs(local.as_ref()).await?;
         let round = self
-            .read_round(local.as_ref(), &forge, &cr, &request.revisions, globs)
+            .read_round(
+                local.as_ref(),
+                forge.as_ref(),
+                &cr,
+                &request.revisions,
+                globs,
+            )
             .await?;
 
         let now = self.now();
@@ -108,7 +114,7 @@ impl GitReviewService {
             root: local
                 .as_ref()
                 .and_then(|session| session.root())
-                .map(root_key),
+                .map(|root| root_key(root).into_string()),
             title: if title.is_empty() {
                 default_title(&comparison, None)
             } else {
@@ -157,7 +163,7 @@ impl GitReviewService {
     pub(super) async fn read_round(
         &self,
         local: Option<&Arc<ReviewSession>>,
-        forge: &Arc<dyn ForgePort>,
+        forge: &dyn ForgeReadPort,
         cr: &ChangeRequestRef,
         revisions: &CrRevisions,
         globs: Box<dyn GlobMatcher + Send + Sync>,
@@ -256,7 +262,8 @@ impl GitReviewService {
         let Some(root) = session.root().map(root_key) else {
             return;
         };
-        if let Err(error) = repository::attach_root(&self.database, review, &root, self.now()).await
+        if let Err(error) =
+            repository::attach_root(&self.database, review, root.as_str(), self.now()).await
         {
             tracing::debug!(%error, "Could not give a review the folder of its clone");
         }

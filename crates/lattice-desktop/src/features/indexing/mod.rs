@@ -9,7 +9,6 @@
 //!
 //! - `crate::features::indexing::dto`
 //! - `crate::features::indexing::mapper::IndexingMapper`
-//! - `crate::features::indexing::outcome` — IndexingOutcome value object
 //! - `crate::features::indexing::use_cases` — index/reindex/delete use cases
 //! - `crate::features::indexing::library_gc` — LibraryGc, the one owner of
 //!   blob deletion in `~/.lattice/files`
@@ -35,7 +34,6 @@ pub mod library_gc;
 pub mod library_owner;
 pub mod mapper;
 pub mod note_index_sink;
-pub mod outcome;
 pub mod trait_def;
 pub mod use_cases;
 

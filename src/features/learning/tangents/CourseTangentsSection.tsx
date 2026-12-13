@@ -1,7 +1,10 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
-import { BookOpen, ExternalLink, GitBranch } from 'lucide-react';
+import { BookOpen, ExternalLink, GitBranch, Pencil } from 'lucide-react';
 
+import { IconButton } from '@/components/ui/IconButton';
+import { InlineTitleEditor } from '@/components/ui/InlineTitleEditor';
+import { useRenameConversation } from '@/features/chat';
 import { useAllTangents } from '@/features/learning/tangents/useLearningTangents';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type { LearningTangentDto } from '@/lib/bindings';
@@ -16,6 +19,8 @@ export function CourseTangentsSection({ onOpenDestination }: CourseTangentsSecti
   const navigate = useAppNavigate();
   const setSelectedSpace = useOptionalConversationsStore((state) => state.setSelectedSpace);
   const selectConversation = useOptionalConversationsStore((state) => state.selectConversation);
+  const renameConversation = useRenameConversation();
+  const [renamingId, setRenamingId] = useState<string | null>(null);
   const tangentsQuery = useAllTangents();
   const tangents = useMemo(() => tangentsQuery.data ?? [], [tangentsQuery.data]);
 
@@ -110,15 +115,43 @@ export function CourseTangentsSection({ onOpenDestination }: CourseTangentsSecti
                 return (
                   <div
                     key={t.conversationId}
-                    className="flex flex-col justify-between rounded-xl border border-border-subtle bg-bg p-4 text-left transition hover:border-border-default"
+                    className="group flex flex-col justify-between rounded-xl border border-border-subtle bg-bg p-4 text-left transition hover:border-border-default"
                   >
                     <div>
-                      <div className="truncate text-[10px] font-medium text-text-muted">
-                        {breadcrumb}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="truncate text-[10px] font-medium text-text-muted">
+                          {breadcrumb}
+                        </div>
+                        {renamingId !== t.conversationId && (
+                          <IconButton
+                            label={`Rename ${t.title}`}
+                            onClick={() => setRenamingId(t.conversationId)}
+                            className="h-6 w-6 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                          >
+                            <Pencil />
+                          </IconButton>
+                        )}
                       </div>
-                      <h4 className="mt-1 line-clamp-1 font-sans text-sm font-semibold tracking-[-0.015em] text-text-primary">
-                        {t.title}
-                      </h4>
+                      {renamingId === t.conversationId ? (
+                        <div className="mt-1">
+                          <InlineTitleEditor
+                            key={t.conversationId}
+                            value={t.title}
+                            ariaLabel={`Rename tangent: ${t.title}`}
+                            emptyMessage="Tangent title cannot be empty."
+                            saveLabel="Save tangent title"
+                            onSave={(nextTitle) => renameConversation(t.conversationId, nextTitle)}
+                            onCancel={() => setRenamingId(null)}
+                          />
+                        </div>
+                      ) : (
+                        <h4
+                          onDoubleClick={() => setRenamingId(t.conversationId)}
+                          className="mt-1 line-clamp-1 font-sans text-sm font-semibold tracking-[-0.015em] text-text-primary"
+                        >
+                          {t.title}
+                        </h4>
+                      )}
                       <p className="mt-1.5 line-clamp-2 font-serif text-xs leading-relaxed text-text-muted">
                         {t.selectedText}
                       </p>

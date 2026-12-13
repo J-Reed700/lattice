@@ -22,9 +22,7 @@ use crate::features::conversation::chat::dto::SourceDto;
 use crate::features::conversation::chat::fetch_memory::{self, Delivery, FetchMemory, Recall};
 use crate::features::conversation::chat::focus::FocusScope;
 use crate::features::conversation::chat::history_tools::{self, HistoryToolMemo};
-use crate::features::conversation::chat::ports::{
-    ChatRecords, ChatRuntime, FetchUrlContentOutput, TurnSource,
-};
+use crate::features::conversation::chat::ports::{ChatRecords, ChatRuntime, TurnSource};
 use crate::features::conversation::chat::retrieval::source_names::name_sources;
 use crate::features::conversation::chat::retrieval::{
     citation_ids_by_chunk, deduplicate_sources, document_page_room, fetched_page_text_room,
@@ -37,6 +35,7 @@ use crate::features::conversation::chat::{
 use crate::features::conversation::ConversationServiceTrait;
 use futures::{FutureExt, StreamExt};
 use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult};
+use lattice_core::application::contracts::web::FetchUrlContentOutput;
 use lattice_core::application::ports::llm_port::CompletionInput;
 use lattice_core::application::ports::ToolDefinition;
 use lattice_core::application::services::model_contract::kept::TurnNames;

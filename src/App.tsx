@@ -15,6 +15,7 @@ import { useAppInitialization } from './hooks/useAppInitialization';
 import { useApplyTheme } from './hooks/useApplyTheme';
 import { useNativeShutdown } from './hooks/useNativeShutdown';
 import { router } from './routes';
+import { requestWindowReload } from './shared/runtime/reloadGuard';
 
 function App() {
   const initialization = useAppInitialization();
@@ -53,7 +54,7 @@ function App() {
           <p className="mt-2 text-sm text-text-secondary">{startupError}</p>
           <button
             type="button"
-            onClick={() => window.location.reload()}
+            onClick={() => void requestWindowReload()}
             className="mt-5 inline-flex h-8 items-center rounded-md border border-border-default bg-surface px-3 text-sm font-medium text-text-primary transition-colors duration-fast hover:bg-surface-raised"
           >
             Try again

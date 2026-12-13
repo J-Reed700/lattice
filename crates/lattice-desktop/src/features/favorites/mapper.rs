@@ -2,7 +2,7 @@
 //!
 //! Converts between favorite domain models and DTOs.
 
-use crate::features::favorites::dto::FavoriteDto;
+use lattice_core::application::contracts::favorites::FavoriteRecord as FavoriteDto;
 
 pub struct FavoriteMapper;
 

@@ -35,6 +35,13 @@ impl SidecarBinary {
     }
 
     /// The installed file, beside the app executable.
+    ///
+    /// In debug builds (`tauri dev` / `cargo run`), if `tauri-build` did not
+    /// copy the sidecar next to the executable (for example after fetching
+    /// binaries while `tauri dev` was already watching or with a cached
+    /// `build.rs`), fall back to the pinned binary in
+    /// `crates/lattice-desktop/binaries/` so developers never hit a broken
+    /// install when the sidecar is already present on disk.
     pub fn installed_path(self) -> std::io::Result<PathBuf> {
         let exe = tauri::utils::platform::current_exe()?;
         let dir = exe.parent().ok_or_else(|| {
@@ -43,7 +50,23 @@ impl SidecarBinary {
                 "the Lattice executable has no parent directory",
             )
         })?;
-        Ok(dir.join(self.file_name()))
+        let beside = dir.join(self.file_name());
+        #[cfg(all(debug_assertions, not(test)))]
+        {
+            let staged = option_env!("TAURI_ENV_TARGET_TRIPLE").map(|triple| {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("binaries")
+                    .join(format!(
+                        "{}-{}{}",
+                        self.label(),
+                        triple,
+                        std::env::consts::EXE_SUFFIX
+                    ))
+            });
+            Ok(resolve_installed_path(beside, staged))
+        }
+        #[cfg(not(all(debug_assertions, not(test))))]
+        Ok(beside)
     }
 
     pub(super) fn bundled() -> &'static [SidecarBinary] {
@@ -61,6 +84,19 @@ impl SidecarBinary {
             .filter_map(|binary| binary.installed_path().ok())
             .collect()
     }
+}
+
+#[cfg(any(debug_assertions, test))]
+pub(super) fn resolve_installed_path(beside: PathBuf, staged: Option<PathBuf>) -> PathBuf {
+    if !beside.is_file() {
+        if let Some(staged) = staged.filter(|path| {
+            path.metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+        }) {
+            return staged;
+        }
+    }
+    beside
 }
 
 /// Configuration for spawning a llama-server sidecar.

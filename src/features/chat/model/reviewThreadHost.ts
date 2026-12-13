@@ -8,6 +8,8 @@ import type { GitReviewFocusDto, LinesDto, RevisionTargetDto } from '@/lib/bindi
  * registered a turn carries no focus and a line reference opens nothing.
  */
 export interface ReviewThreadHost {
+  /** The repository folder this open review belongs to. */
+  root?: string | null;
   /** The column in focus, the lines picked and the columns on screen while the page shows `reviewId`, else null. */
   focusFor: (reviewId: string) => GitReviewFocusDto | null;
   /** Show a version of a file the review read, at `range` when the reference names lines. */
@@ -18,8 +20,25 @@ export interface ReviewThreadHost {
 
 let host: ReviewThreadHost | null = null;
 
+function normalizeRoot(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, '');
+  return trimmed || path;
+}
+
 export function setReviewThreadHost(next: ReviewThreadHost | null): void {
   host = next;
+}
+
+/**
+ * True when the mounted review page owns `root`. A code tangent opened from a
+ * review reads the repository folder without binding `reviewId` (so it does
+ * not attach review-drafting tools), yet clicking its file references while
+ * that review is open should reveal them in the review rather than in the
+ * unmounted Explorer.
+ */
+export function isReviewHostingRoot(root: string | null): boolean {
+  if (!root || !host?.root) return false;
+  return normalizeRoot(host.root) === normalizeRoot(root);
 }
 
 export function reviewFocusFor(reviewId: string): GitReviewFocusDto | null {

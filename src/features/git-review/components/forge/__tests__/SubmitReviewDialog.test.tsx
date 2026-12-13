@@ -385,7 +385,7 @@ describe('submitting', () => {
 describe('when the change request has new commits', () => {
   it('stops before sending, and offers a refresh, since the comments would land on the old lines', async () => {
     const gitReviewSubmitForgeReview = vi.fn();
-    open({ linked: linkedFixture({ sync: syncFixture({ headMoved: true }) }), api: { gitReviewSubmitForgeReview } });
+    open({ sync: syncFixture({ headMoved: true }), api: { gitReviewSubmitForgeReview } });
     await screen.findByText('3 comments will be published');
     expect(screen.getByRole('alert')).toHaveTextContent('New commits since this round');
     expect(screen.getByRole('button', { name: 'Submit review' })).toBeDisabled();
@@ -395,7 +395,7 @@ describe('when the change request has new commits', () => {
   it('refreshes the review, then asks the host again', async () => {
     const syncNow = vi.fn().mockResolvedValue(undefined);
     const gitReviewRefresh = vi.fn().mockResolvedValue(ok({ review: reviewFixture({ id: 'r1' }), moved: 1, outdated: 0, fileGone: 0 }));
-    const { user } = open({ linked: linkedFixture({ sync: syncFixture({ headMoved: true, syncNow }) }), api: { gitReviewRefresh } });
+    const { user } = open({ sync: syncFixture({ headMoved: true, syncNow }), api: { gitReviewRefresh } });
     await screen.findByText('3 comments will be published');
     await user.click(screen.getByRole('button', { name: 'Refresh' }));
     expect(gitReviewRefresh).toHaveBeenCalledWith('r1');

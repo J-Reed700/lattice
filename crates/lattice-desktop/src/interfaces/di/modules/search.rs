@@ -141,7 +141,7 @@ impl SearchModule {
 /// behaviour exactly, so falling back costs nothing but a log line.
 async fn read_search_settings(
     data_dir: &std::path::Path,
-) -> crate::features::settings::dto::SearchSettingsDto {
+) -> lattice_core::application::contracts::settings::SearchSettingsDto {
     use crate::features::settings::repository::SettingsRepository;
     use lattice_core::application::ports::SettingsRepositoryPort;
 
@@ -170,11 +170,13 @@ async fn read_search_settings(
 /// preference must never leave the app unable to open its index.
 async fn resolve_vector_compression(
     database: &Database,
-    settings: &crate::features::settings::dto::SearchSettingsDto,
+    settings: &lattice_core::application::contracts::settings::SearchSettingsDto,
     active_embedding_dimension: Option<usize>,
 ) -> crate::infrastructure::vector_index::VectorIndexCompression {
-    use crate::features::settings::dto::{VectorIndexCompressionModeDto, VectorQuantizationDto};
     use crate::infrastructure::vector_index::{VectorIndexCompression, VectorQuantization};
+    use lattice_core::application::contracts::settings::{
+        VectorIndexCompressionModeDto, VectorQuantizationDto,
+    };
 
     let requested = settings.vector_index_compression;
     if requested.mode == VectorIndexCompressionModeDto::None {

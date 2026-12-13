@@ -193,6 +193,24 @@ describe('a review thread\'s references', () => {
     }
   });
 
+  it('opens code-tangent file references in the review when the open review hosts that repository', () => {
+    explorerRoot = '/project';
+    reviewId = null;
+    const folder = vi.fn();
+    const review = { ...host(), root: '/project' };
+    setFolderThreadHost({ focusFor: () => null, reveal: folder, openFile: vi.fn() });
+    setReviewThreadHost(review);
+    try {
+      renderAnswer();
+      fireEvent.click(screen.getByText('src/example.ts:12-14'));
+      expect(review.revealOnDisk).toHaveBeenCalledWith('src/example.ts', { first: 12, last: 14 });
+      expect(folder).not.toHaveBeenCalled();
+    } finally {
+      setFolderThreadHost(null);
+      setReviewThreadHost(null);
+    }
+  });
+
   it('are opened as files in a folder thread, which has no versions', () => {
     explorerRoot = '/project';
     chipRevision = { at: 'atCommit', commit: 'd4e5f6a', path: 'src/example.ts' };

@@ -8,6 +8,7 @@ use lattice_core::application::contracts::images::{
     ChatImageDto, FindImageInput, FindImageOutput, FoundImage,
 };
 use lattice_core::application::contracts::settings::LLMSettingsDto;
+use lattice_core::application::contracts::settings::SettingsDto;
 use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult, ToolDefinition};
 use lattice_core::application::contracts::turn_focus::TurnFocus;
 use lattice_core::application::ports::llm_port::{

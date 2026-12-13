@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GitReviewFocusDto, RevisionTargetDto } from '@/lib/bindings';
 
-import { reviewFocusFor, revealInReview, revealOnDiskInReview, setReviewThreadHost } from '../reviewThreadHost';
+import { isReviewHostingRoot, reviewFocusFor, revealInReview, revealOnDiskInReview, setReviewThreadHost } from '../reviewThreadHost';
 
 const focus: GitReviewFocusDto = {
   reviewId: 'r1',
@@ -47,5 +47,19 @@ describe('the review thread host', () => {
     expect(reviewFocusFor('r1')).toBeNull();
     revealInReview(target, null);
     expect(reveal).not.toHaveBeenCalled();
+  });
+
+  it('recognizes when the open review hosts a repository folder (ignoring trailing slashes)', () => {
+    expect(isReviewHostingRoot('/work/repo')).toBe(false);
+    setReviewThreadHost({ root: '/work/repo/', focusFor: () => null, reveal: vi.fn(), revealOnDisk: vi.fn() });
+    expect(isReviewHostingRoot('/work/repo')).toBe(true);
+    expect(isReviewHostingRoot('/work/repo/')).toBe(true);
+    expect(isReviewHostingRoot('/work/other')).toBe(false);
+    expect(isReviewHostingRoot(null)).toBe(false);
+
+    setReviewThreadHost({ root: null, focusFor: () => null, reveal: vi.fn(), revealOnDisk: vi.fn() });
+    expect(isReviewHostingRoot('/work/repo')).toBe(false);
+    setReviewThreadHost({ root: '/work/repo', focusFor: () => null, reveal: vi.fn(), revealOnDisk: vi.fn() });
+    expect(isReviewHostingRoot('/work/repo')).toBe(true);
   });
 });

@@ -1,8 +1,8 @@
 //! A folder added or removed in Settings must become readable or unreadable at once.
 use super::Container;
 use crate::features::file::commands::read_file_bytes_impl;
-use crate::features::settings::dto::SettingsCategory;
 use crate::infrastructure::persistence::database::{initialize_database, DatabaseConnection};
+use lattice_core::application::contracts::settings::SettingsCategory;
 use std::collections::HashMap;
 use std::sync::Arc;
 

@@ -89,7 +89,7 @@ impl GitReviewService {
         };
         let globs = self.generated_globs(local.as_ref()).await?;
         let round = self
-            .read_round(local.as_ref(), &forge, &cr, &revisions, globs)
+            .read_round(local.as_ref(), forge.as_ref(), &cr, &revisions, globs)
             .await?;
         let session = self.change_request_session(&review, &cr).await?;
         let stored = repository::review_discussions(&self.database, &id).await?;

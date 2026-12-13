@@ -1,6 +1,6 @@
 //! Tests for the settings repository.
 use super::*;
-use crate::features::settings::dto::VectorIndexCompressionModeDto;
+use lattice_core::application::contracts::settings::VectorIndexCompressionModeDto;
 use std::sync::Arc;
 use tempfile::TempDir;
 

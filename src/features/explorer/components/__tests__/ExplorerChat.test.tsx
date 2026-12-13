@@ -29,7 +29,10 @@ vi.mock('@/features/chat/components/ChatPanel', () => ({
 vi.mock('../ExplorerIndexNotice', () => ({ ExplorerIndexNotice: () => <p>Folder index notice</p> }));
 vi.mock('../ExplorerSelectionChip', () => ({ ExplorerSelectionChip: () => <span>Selected lines chip</span> }));
 
-function threads(remove = vi.fn().mockResolvedValue(true)): ExplorerThreads {
+function threads(
+  remove = vi.fn().mockResolvedValue(true),
+  rename = vi.fn().mockResolvedValue(true),
+): ExplorerThreads {
   return {
     threads: [{ id: 'thread-1', title: 'Project questions', updatedAt: '2026-10-08T12:00:00Z' }],
     activeId: 'thread-1',
@@ -37,6 +40,7 @@ function threads(remove = vi.fn().mockResolvedValue(true)): ExplorerThreads {
     error: null,
     select: vi.fn(),
     create: vi.fn(),
+    rename,
     remove,
     retry: vi.fn(),
   };
@@ -47,6 +51,35 @@ function show(value: ExplorerThreads) {
 }
 
 describe('ExplorerChat conversation actions', () => {
+  it('renames the active conversation from the actions menu', async () => {
+    const user = userEvent.setup();
+    const rename = vi.fn().mockResolvedValue(true);
+    show(threads(vi.fn().mockResolvedValue(true), rename));
+
+    await user.click(screen.getByRole('button', { name: 'Conversation actions' }));
+    await user.click(screen.getByRole('button', { name: 'Rename' }));
+    const input = screen.getByRole('textbox', { name: 'Rename conversation: Project questions' });
+    await user.clear(input);
+    await user.type(input, 'Auth architecture{Enter}');
+
+    expect(rename).toHaveBeenCalledWith('thread-1', 'Auth architecture');
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  });
+
+  it('renames a thread directly from the thread switcher', async () => {
+    const user = userEvent.setup();
+    const rename = vi.fn().mockResolvedValue(true);
+    show(threads(vi.fn().mockResolvedValue(true), rename));
+
+    await user.click(screen.getByRole('button', { name: /Project questions/ }));
+    await user.click(screen.getByRole('button', { name: 'Rename thread' }));
+    const input = screen.getByRole('textbox', { name: 'Rename conversation: Project questions' });
+    await user.clear(input);
+    await user.type(input, 'API notes{Enter}');
+
+    expect(rename).toHaveBeenCalledWith('thread-1', 'API notes');
+  });
+
   it('deletes the active conversation after confirmation', async () => {
     const user = userEvent.setup();
     const remove = vi.fn().mockResolvedValue(true);

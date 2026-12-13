@@ -24,6 +24,7 @@ pub async fn git_review_files(
     let filter = Filter::try_from(filter)?;
     Ok(container
         .git_review()
+        .diffs()
         .files(&review, &snapshot, &filter)
         .await?)
 }
@@ -46,6 +47,7 @@ pub async fn git_review_file_diff(
     let path = args::repo_path(&path)?;
     Ok(container
         .git_review()
+        .diffs()
         .file_diff(
             &review,
             &snapshot,
@@ -71,6 +73,7 @@ pub async fn git_review_file_at(
     let commit = args::rev_spec(&commit)?;
     Ok(container
         .git_review()
+        .diffs()
         .file_at(&review, path, commit)
         .await?)
 }
@@ -89,6 +92,7 @@ pub async fn git_review_set_viewed(
     let path = args::repo_path(&path)?;
     Ok(container
         .git_review()
+        .diffs()
         .set_viewed(&review, &path, viewed)
         .await?)
 }

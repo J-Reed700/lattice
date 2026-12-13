@@ -13,9 +13,14 @@ import { ConversationTangents } from './ConversationTangents';
 import { TangentSelectionContext } from './TangentSelection';
 
 const h = vi.hoisted(() => ({
-  api: { listConversationTangents: vi.fn(), createConversationTangent: vi.fn(), promoteConversationTangent: vi.fn() },
+  api: {
+    listConversationTangents: vi.fn(),
+    createConversationTangent: vi.fn(),
+    promoteConversationTangent: vi.fn(),
+    renameConversation: vi.fn(),
+  },
   panelProps: null as null | Record<string, any>,
-  toast: { error: vi.fn(), success: vi.fn() },
+  toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
 }));
 
 vi.mock('@/lib/api', () => ({ VaultAPI: h.api, default: h.api }));
@@ -45,10 +50,10 @@ function AskInTangent() {
 }
 
 let queryClient: QueryClient;
-const renderTangents = () => render(
+const renderTangents = (conversationTitle?: string) => render(
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
-      <ConversationTangents conversationId="p1" chat={Chat}>
+      <ConversationTangents conversationId="p1" conversationTitle={conversationTitle} chat={Chat}>
         <AskInTangent />
       </ConversationTangents>
     </TooltipProvider>
@@ -64,6 +69,7 @@ describe('ConversationTangents', () => {
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     h.panelProps = null;
     h.api.listConversationTangents.mockResolvedValue({ ok: true, data: [tangent('t1', 'Silk Road'), tangent('t2', 'Amber Road')] });
+    h.api.renameConversation.mockResolvedValue({ ok: true, data: null });
     conversationUiStore.setState({ requestedTangent: null } as never);
   });
 
@@ -103,10 +109,42 @@ describe('ConversationTangents', () => {
     renderTangents();
     fireEvent.click(toggle());
     fireEvent.click(await screen.findByRole('button', { name: /Amber Road/ }));
-    expect(screen.getByRole('heading', { name: 'Tangent' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Amber Road' })).toBeInTheDocument();
     expect(h.panelProps).toMatchObject({ chat: Chat });
     fireEvent.click(screen.getByRole('button', { name: 'All tangents' }));
     expect(screen.getByRole('heading', { name: 'Tangents' })).toBeInTheDocument();
+  });
+
+  it('renames the open conversation from the top bar, an open tangent from its header, and a tangent from the list', async () => {
+    renderTangents('Trade routes');
+    fireEvent.click(screen.getByRole('button', { name: 'Rename conversation' }));
+    const convInput = screen.getByRole('textbox', { name: 'Rename conversation: Trade routes' });
+    fireEvent.change(convInput, { target: { value: 'Ancient trade' } });
+    fireEvent.keyDown(convInput, { key: 'Enter' });
+    await waitFor(() => expect(h.api.renameConversation).toHaveBeenCalledWith('p1', 'Ancient trade'));
+
+    fireEvent.click(toggle());
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Rename tangent' }))[0]);
+    const listInput = screen.getByRole('textbox', { name: 'Rename tangent: Silk Road' });
+    fireEvent.change(listInput, { target: { value: 'Caravan routes' } });
+    fireEvent.keyDown(listInput, { key: 'Enter' });
+    await waitFor(() => expect(h.api.renameConversation).toHaveBeenCalledWith('t1', 'Caravan routes'));
+    expect(await screen.findByRole('button', { name: /Caravan routes/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Amber Road/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rename tangent' }));
+    const headerInput = screen.getByRole('textbox', { name: 'Rename tangent: Amber Road' });
+    // Escape cancels rename without closing the dock.
+    fireEvent.keyDown(headerInput, { key: 'Escape' });
+    expect(screen.getByRole('complementary', { name: 'Tangents' })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rename tangent' }));
+    const headerInput2 = screen.getByRole('textbox', { name: 'Rename tangent: Amber Road' });
+    fireEvent.change(headerInput2, { target: { value: 'Baltic amber' } });
+    fireEvent.keyDown(headerInput2, { key: 'Enter' });
+    await waitFor(() => expect(h.api.renameConversation).toHaveBeenCalledWith('t2', 'Baltic amber'));
+    expect(await screen.findByRole('heading', { name: 'Baltic amber' })).toBeInTheDocument();
   });
 
   it('closes the panel after a promotion, and on Escape or the close button', async () => {

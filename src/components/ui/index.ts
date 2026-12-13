@@ -53,6 +53,8 @@ export type { TooltipProps, TooltipProviderProps } from './tooltip';
 export { PageHeader, SectionHeading } from './PageHeader';
 export { SettingsSection, SettingsRow, settingsFieldClass, settingsTextareaClass } from './SettingsSection';
 export { IconButton } from './IconButton';
+export { InlineTitleEditor } from './InlineTitleEditor';
+export type { InlineTitleEditorProps } from './InlineTitleEditor';
 export { SidebarHeader, SidebarSearch, SidebarTabs } from './SidebarHeader';
 export { SearchableSelect } from './SearchableSelect';
 export type { SearchableOption } from './SearchableSelect';

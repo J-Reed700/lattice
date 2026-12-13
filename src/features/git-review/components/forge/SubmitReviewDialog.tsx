@@ -9,7 +9,7 @@ import type * as Wire from '@/lib/bindings';
 import { clearDraft, useDraft } from '@/shared/drafts/drafts';
 import { ErrorCode } from '@/types/api/errorCodes';
 
-import { useLinkedReview } from './ForgeReviewContext';
+import { useForgeSyncState, useLinkedReview } from './ForgeReviewContext';
 import { HostLink } from './HostLink';
 import { useDiscussions } from '../../api/discussions';
 import { useSetPublishMode, useSubmitForgeReview } from '../../api/forgePublish';
@@ -113,6 +113,7 @@ function PendingList({ entries, asFile, canPostAsFile, busy, onLeaveOut, onToggl
  */
 export function SubmitReviewDialog({ review, onClose }: SubmitReviewDialogProps) {
   const linked = useLinkedReview();
+  const sync = useForgeSyncState();
   const discussions = useDiscussions(review.id);
   const submit = useSubmitForgeReview();
   const setMode = useSetPublishMode();
@@ -128,14 +129,14 @@ export function SubmitReviewDialog({ review, onClose }: SubmitReviewDialogProps)
   if (!linked?.capabilities) return null;
   // Read as a property, not destructured: only a property read keeps what the guard above learned of it.
   const capabilities = linked.capabilities;
-  const { labels, summary: change, sync } = linked;
+  const { labels, summary: change } = linked;
   const verdicts = allowedVerdicts(capabilities);
   const outcome = submit.data;
   const entries = sent ?? waiting;
   // Only the change request moving on is a reason to refresh; other refusals (another review in the way, a
   // conflict on the host) are told as they are and leave Submit as it was.
   const headMoved = submit.error?.code === ErrorCode.CONCURRENT_MODIFICATION;
-  const moved = sync.headMoved || headMoved;
+  const moved = sync?.headMoved === true || headMoved;
   const nothing = waiting.length === 0 && summary.trim() === '' && verdict === 'comment';
   const finished = outcome !== undefined && !isIncomplete(outcome);
   const retrying = outcome !== undefined || waiting.some(hasFailed);
@@ -159,7 +160,7 @@ export function SubmitReviewDialog({ review, onClose }: SubmitReviewDialogProps)
     if (!submit.isPending) onClose();
   };
 
-  const refreshNow = () => refresh.mutate({ reviewId: review.id }, { onSuccess: () => void sync.syncNow() });
+  const refreshNow = () => refresh.mutate({ reviewId: review.id }, { onSuccess: () => void sync?.syncNow() });
 
   const toggleAsFile = (entry: PendingEntry) =>
     setAsFile((chosen) =>

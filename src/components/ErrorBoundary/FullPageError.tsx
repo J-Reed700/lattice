@@ -8,6 +8,8 @@
 
 import React, { useState } from 'react';
 
+import { requestWindowReload } from '@/shared/runtime/reloadGuard';
+
 import { getUserFriendlyMessage, redact, sanitizeErrorMessage } from '../../utils/redact';
 
 export interface FullPageErrorProps {
@@ -63,7 +65,7 @@ export function FullPageError({ error, errorInfo, resetError }: FullPageErrorPro
           <button type="button" onClick={resetError} className={secondaryButton}>
             Try again
           </button>
-          <button type="button" onClick={() => window.location.reload()} className={secondaryButton}>
+          <button type="button" onClick={() => void requestWindowReload()} className={secondaryButton}>
             Reload
           </button>
           <button type="button" onClick={handleCopyError} className={ghostButton}>

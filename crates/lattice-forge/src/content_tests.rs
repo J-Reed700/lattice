@@ -34,7 +34,7 @@ fn git_hashes_a_blob_as_git_does() {
 
 #[test]
 fn text_is_kept_verbatim_with_its_line_endings() {
-    let text = decode(b"one\ntwo\n", None, &LIMITS, id());
+    let text = FileText::decode(b"one\ntwo\n", None, &LIMITS, id());
     assert_eq!(text.text.as_deref(), Some("one\ntwo\n"));
     assert_eq!((text.line_count, text.size), (2, 8));
     assert_eq!(text.line_ending, LineEnding::Lf);
@@ -44,26 +44,26 @@ fn text_is_kept_verbatim_with_its_line_endings() {
 #[test]
 fn line_endings_are_lf_crlf_or_mixed() {
     assert_eq!(
-        decode(b"no break", None, &LIMITS, id()).line_ending,
+        FileText::decode(b"no break", None, &LIMITS, id()).line_ending,
         LineEnding::Lf
     );
     assert_eq!(
-        decode(b"a\r\nb\r\n", None, &LIMITS, id()).line_ending,
+        FileText::decode(b"a\r\nb\r\n", None, &LIMITS, id()).line_ending,
         LineEnding::CrLf
     );
     assert_eq!(
-        decode(b"a\r\nb\n", None, &LIMITS, id()).line_ending,
+        FileText::decode(b"a\r\nb\n", None, &LIMITS, id()).line_ending,
         LineEnding::Mixed
     );
     // The text keeps its carriage returns; lines are counted without them.
-    let crlf = decode(b"a\r\nb\r\n", None, &LIMITS, id());
+    let crlf = FileText::decode(b"a\r\nb\r\n", None, &LIMITS, id());
     assert_eq!(crlf.text.as_deref(), Some("a\r\nb\r\n"));
     assert_eq!(crlf.line_count, 2);
 }
 
 #[test]
 fn a_byte_order_mark_is_stripped_but_counted_in_the_size() {
-    let text = decode(b"\xEF\xBB\xBFhi\n", None, &LIMITS, id());
+    let text = FileText::decode(b"\xEF\xBB\xBFhi\n", None, &LIMITS, id());
     assert_eq!(text.text.as_deref(), Some("hi\n"));
     assert_eq!(text.size, 6);
     assert!(!text.lossy);
@@ -71,35 +71,35 @@ fn a_byte_order_mark_is_stripped_but_counted_in_the_size() {
 
 #[test]
 fn text_that_is_not_utf8_is_decoded_lossily_and_flagged() {
-    let text = decode(b"caf\xE9\n", None, &LIMITS, id());
+    let text = FileText::decode(b"caf\xE9\n", None, &LIMITS, id());
     assert!(text.lossy);
     assert_eq!(text.text.as_deref(), Some("caf\u{FFFD}\n"));
 }
 
 #[test]
 fn a_nul_in_the_first_8_kib_is_binary_and_has_no_text() {
-    let text = decode(b"PNG\0data", None, &LIMITS, id());
+    let text = FileText::decode(b"PNG\0data", None, &LIMITS, id());
     assert!(text.binary);
     assert_eq!(text.text, None);
     assert_eq!(text.size, 8);
     // A NUL past the sniffed range is not looked for.
-    let mut late = vec![b'a'; BINARY_SNIFF_BYTES];
+    let mut late = vec![b'a'; FileText::BINARY_SNIFF_BYTES];
     late.push(0);
     let roomy = ReadLimits { max_bytes: 1 << 20 };
-    assert!(!decode(&late, None, &roomy, id()).binary);
+    assert!(!FileText::decode(&late, None, &roomy, id()).binary);
 }
 
 #[test]
 fn past_the_limit_there_is_no_text_and_the_true_size_is_kept_when_known() {
     let big = vec![b'a'; 65];
-    let cut = decode(&big, None, &LIMITS, id());
+    let cut = FileText::decode(&big, None, &LIMITS, id());
     assert!(cut.too_large && cut.text.is_none());
     assert_eq!(cut.size, 65, "at least what was read");
-    let known = decode(&big, Some(9_000), &LIMITS, id());
+    let known = FileText::decode(&big, Some(9_000), &LIMITS, id());
     assert!(known.too_large);
     assert_eq!(known.size, 9_000);
     // A file exactly at the limit still reads.
-    let exact = decode(&[b'a'; 64], None, &LIMITS, id());
+    let exact = FileText::decode(&[b'a'; 64], None, &LIMITS, id());
     assert!(!exact.too_large && exact.text.is_some());
 }
 
@@ -107,13 +107,13 @@ fn past_the_limit_there_is_no_text_and_the_true_size_is_kept_when_known() {
 fn a_large_binary_file_is_both() {
     let mut big = vec![b'a'; 65];
     big[3] = 0;
-    let text = decode(&big, None, &LIMITS, id());
+    let text = FileText::decode(&big, None, &LIMITS, id());
     assert!(text.binary && text.too_large);
 }
 
 #[test]
 fn an_empty_file_is_empty_text() {
-    let text = decode(b"", None, &LIMITS, id());
+    let text = FileText::decode(b"", None, &LIMITS, id());
     assert_eq!(text.text.as_deref(), Some(""));
     assert_eq!((text.line_count, text.size), (0, 0));
 }
@@ -122,7 +122,10 @@ fn an_empty_file_is_empty_text() {
 fn what_was_read_carries_its_id_whatever_became_of_its_text() {
     let named = BlobId::parse(&"9".repeat(40)).unwrap();
     for bytes in [&b"text\n"[..], &b"PNG\0"[..], &[b'x'; 100][..]] {
-        assert_eq!(decode(bytes, None, &LIMITS, named.clone()).id, named);
+        assert_eq!(
+            FileText::decode(bytes, None, &LIMITS, named.clone()).id,
+            named
+        );
     }
 }
 

@@ -25,7 +25,7 @@ use super::service::{blocking, GitReviewService};
 use super::session::ReviewSession;
 use lattice_core::application::contracts::git_review::{FileDiffDto, FileSideDto, TextDiffDto};
 use lattice_core::application::ports::git_repository::{
-    ChangeOptions, FileChangeRecord, GitRepositoryPort, ReadLimits, RenameOptions, TreeSource,
+    ChangeOptions, FileChangeRecord, GitDiffPort, ReadLimits, RenameOptions, TreeSource,
 };
 use lattice_core::domain::git_review::{
     BlobId, BlobRef, ChangeKind, ChangeStatus, CommitId, DiffOptions, FileChange, HeadKind,
@@ -242,7 +242,7 @@ fn earlier_in_commit(
 /// has no earlier name to look for. Copies are not looked for, since a copy
 /// leaves its source where it was.
 fn renamed_since(
-    git: &dyn GitRepositoryPort,
+    git: &dyn GitDiffPort,
     before: &CommitId,
     after: &TreeSource,
     path: &RepoPath,

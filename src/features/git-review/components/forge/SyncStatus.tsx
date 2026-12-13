@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { RefreshCw, TriangleAlert } from 'lucide-react';
 
-import { useLinkedReview } from './ForgeReviewContext';
+import { useForgeSyncState, useLinkedReview } from './ForgeReviewContext';
 import { describeSync } from '../../model/forge';
 import { whenAgo } from '../../model/format';
 
@@ -25,14 +25,15 @@ export interface SyncStatusProps {
  */
 export function SyncStatus({ onRefresh, refreshing = false }: SyncStatusProps) {
   const linked = useLinkedReview();
+  const sync = useForgeSyncState();
   const [, setNow] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => setNow((tick) => tick + 1), TICK_MS);
     return () => clearInterval(timer);
   }, []);
-  if (!linked) return null;
+  if (!linked || !sync) return null;
 
-  const { status, headMoved } = linked.sync;
+  const { status, headMoved } = sync;
   const reading = linked.source === 'forge' ? `Reading from ${linked.labels.host}` : null;
   const found = status.state === 'synced' ? describeSync(status.outcome) : null;
 

@@ -14,11 +14,11 @@
 //! - **Import/Export**: Support for settings backup and transfer
 //! - **Thread Safety**: Read-modify-write operations are serialized by a mutex
 
-use crate::features::settings::dto::{
+use async_trait::async_trait;
+use lattice_core::application::contracts::settings::{
     LLMProvider, SettingsCategory, SettingsDto, DEFAULT_LLM_STALL_TIMEOUT_SECONDS,
     MIN_LLM_STALL_TIMEOUT_SECONDS,
 };
-use async_trait::async_trait;
 use lattice_core::application::ports::credentials_port::CredentialsPort;
 use lattice_core::application::ports::llm_port::RemoteServer;
 use lattice_core::application::ports::settings_port::SettingsImportOutcome;
@@ -236,7 +236,7 @@ impl SettingsRepository {
     /// value does not stop unrelated settings from saving.
     async fn require_header_values(
         &self,
-        llm: &crate::features::settings::dto::LLMSettingsDto,
+        llm: &lattice_core::application::contracts::settings::LLMSettingsDto,
         updates: &HashMap<String, serde_json::Value>,
     ) -> Result<()> {
         let Some(credentials) = &self.credentials else {

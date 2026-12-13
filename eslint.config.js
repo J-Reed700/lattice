@@ -24,7 +24,7 @@ const VIEW_BACKEND_IMPORTS = [
   '@/lib/api', '**/lib/api',
   '@/lib/bindings', '**/lib/bindings',
   '@/shared/ipc/**', '**/shared/ipc/**',
-  '**/api/client', '**/files/api/documents', '**/learning/api/lessonReview',
+  '**/api/client', '**/api/*Client', '**/files/api/documents', '**/learning/api/lessonReview',
   // Reading and saving a file for the editor take the backend client: a view uses the hooks over them.
   '**/api/saveFile', '**/api/readForEdit',
 ];
@@ -95,7 +95,7 @@ function ratchet(name, files, breaksRule) {
 const valueImportSources = (text) =>
   [...text.matchAll(/^\s*(?:import|export)\s+(?!type\s)[^;]*?\bfrom\s+['"]([^'"]+)['"]/gm)].map((match) => match[1]);
 const isBackendSource = (source) =>
-  /(^|\/)(lib\/api|lib\/bindings|api\/client|files\/api\/documents)$/.test(source) || /(^|\/)shared\/ipc(\/|$)/.test(source);
+  /(^|\/)(lib\/api|lib\/bindings|api\/client|api\/[^/]*Client|files\/api\/documents)$/.test(source) || /(^|\/)shared\/ipc(\/|$)/.test(source);
 
 // View files that imported VaultAPI, a feature client or the transport when
 // the rule arrived. Do not add to this list: move the file's backend calls
@@ -330,6 +330,12 @@ export default [
             from: './src/features/chat',
             except: ['./index.ts'],
             message: 'Code tangents reach Chat through its public surface only (src/features/chat/index.ts).',
+          },
+          {
+            target: './src/features/git-review',
+            from: './src/features/chat',
+            except: ['./index.ts'],
+            message: 'Review reaches Chat through its public surface only (src/features/chat/index.ts).',
           },
           {
             target: './src/features/file-edit',

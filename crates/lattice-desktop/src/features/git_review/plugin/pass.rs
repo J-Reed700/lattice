@@ -27,7 +27,8 @@ pub async fn git_review_start_ai_pass(
     let filter = Filter::try_from(filter)?;
     Ok(container
         .git_review()
-        .start_ai_pass(&review, &filter, &conversation_id, verify.unwrap_or(true))
+        .pass()
+        .start(&review, &filter, &conversation_id, verify.unwrap_or(true))
         .await?)
 }
 
@@ -38,5 +39,5 @@ pub async fn git_review_cancel_ai_pass(
     job_id: String,
     container: State<'_, Container>,
 ) -> Result<(), ApiError> {
-    Ok(container.git_review().cancel_ai_pass(&job_id).await?)
+    Ok(container.git_review().pass().cancel(&job_id).await?)
 }

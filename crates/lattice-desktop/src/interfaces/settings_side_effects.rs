@@ -65,10 +65,10 @@ impl SettingsSideEffectsPort for ContainerSettingsSideEffects {
 
     async fn on_settings_updated(
         &self,
-        category: Option<crate::features::settings::dto::SettingsCategory>,
+        category: Option<lattice_core::application::contracts::settings::SettingsCategory>,
         hints: lattice_core::application::ports::settings_side_effects_port::SettingsTransitionHints,
     ) {
-        use crate::features::settings::dto::SettingsCategory;
+        use lattice_core::application::contracts::settings::SettingsCategory;
 
         // Submit through the writer queue so backfill shares the FIFO
         // with per-note writes and can't race fresh edits.
@@ -153,7 +153,7 @@ impl SettingsSideEffectsPort for ContainerSettingsSideEffects {
                         });
                     let custom_tool_map: std::collections::HashMap<
                         String,
-                        crate::features::settings::dto::CustomToolSettingsDto,
+                        lattice_core::application::contracts::settings::CustomToolSettingsDto,
                     > = settings
                         .llm
                         .custom_tools

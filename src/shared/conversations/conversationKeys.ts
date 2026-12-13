@@ -9,6 +9,7 @@ export interface ConversationListParams {
 export const conversationKeys = {
   all: ['conversations'] as const,
   lists: ['conversations', 'list'] as const,
+  allTangents: ['conversations', 'tangents'] as const,
   tangents: (parentId: string) => ['conversations', 'tangents', parentId] as const,
   /**
    * The tangents on code, a file's at a time. Whatever deletes a conversation
@@ -22,6 +23,8 @@ export const conversationKeys = {
    * Under `codeTangents`, so whatever refreshes a file's list refreshes these.
    */
   codeTangentSummariesOf: (root: string) => ['conversations', 'code-tangents', 'summaries', root] as const,
+  /** Every list of course tangents; under `conversations` so renaming updates them too. */
+  learningTangents: ['conversations', 'learning-tangents'] as const,
   list: (params: ConversationListParams) => ['conversations', 'list', params] as const,
   detail: (id: string) => ['conversations', 'detail', id] as const,
   messages: (id: string) => ['conversations', 'messages', id] as const,

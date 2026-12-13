@@ -6,6 +6,8 @@
 
 import React, { useState } from 'react';
 
+import { requestWindowReload } from '@/shared/runtime/reloadGuard';
+
 import { getUserFriendlyMessage } from '../../utils/redact';
 
 export interface SectionErrorProps {
@@ -41,7 +43,7 @@ export function SectionError({ error, errorInfo, resetError, sectionName = 'this
           {exhausted ? (
             <button
               type="button"
-              onClick={() => window.location.reload()}
+              onClick={() => void requestWindowReload()}
               className="inline-flex h-8 items-center rounded-md border border-border-default bg-surface px-3 text-sm font-medium text-text-primary transition-colors duration-fast hover:bg-surface-raised"
             >
               Reload

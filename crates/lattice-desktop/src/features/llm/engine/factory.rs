@@ -7,7 +7,6 @@ use std::time::Duration;
 use tracing::{error, info, warn};
 
 use crate::features::llm::engine::gguf_metadata::GgufModelInfo;
-use crate::features::llm::engine::models::ModelFormat;
 #[cfg(test)]
 use crate::features::llm::engine::models::{ModelFamily, Quantization};
 use crate::features::llm::engine::sidecar_manager::{
@@ -25,6 +24,7 @@ use lattice_core::application::contracts::settings::{
 };
 use lattice_core::application::ports::llm_port::RemoteHeader;
 use lattice_core::application::ports::LLMPort;
+use lattice_core::domain::models::selection::ModelFormat;
 use lattice_core::shared::error::AppError;
 
 /// Configuration for LLM client creation.

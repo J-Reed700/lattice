@@ -176,9 +176,13 @@ describe('useConversationActions', () => {
       expect(h.api.renameConversation).not.toHaveBeenCalled();
     });
 
-    it('renames in the lists and the detail', async () => {
+    it('renames in the lists, detail, and all tangent caches', async () => {
       queryClient.setQueryData(conversationKeys.detail('c1'), { id: 'c1', title: 'Old' });
       queryClient.setQueryData(listKey, [{ id: 'c1', title: 'Old' }, { id: 'c2', title: 'Other' }]);
+      queryClient.setQueryData(conversationKeys.tangents('p1'), [{ conversationId: 'c1', title: 'Old' }, { conversationId: 'c2', title: 'Other' }]);
+      queryClient.setQueryData(conversationKeys.codeTangentsOf('/repo', 'src/a.ts'), [{ id: 'c1', title: 'Old' }, { id: 'c2', title: 'Other' }]);
+      queryClient.setQueryData(conversationKeys.codeTangentSummariesOf('/repo'), [{ path: 'src/a.ts', revision: null, tangents: 2 }]);
+      queryClient.setQueryData([...conversationKeys.learningTangents, 'course', 'prog-1'], [{ conversationId: 'c1', title: 'Old' }]);
       h.api.renameConversation.mockResolvedValueOnce(ok(null));
       const actions = setup();
       let renamed!: boolean;
@@ -187,6 +191,10 @@ describe('useConversationActions', () => {
       expect(h.api.renameConversation).toHaveBeenCalledWith('c1', 'Punic Wars');
       expect(queryClient.getQueryData(conversationKeys.detail('c1'))).toMatchObject({ title: 'Punic Wars' });
       expect((queryClient.getQueryData(listKey) as Array<{ title: string }>).map((item) => item.title)).toEqual(['Punic Wars', 'Other']);
+      expect((queryClient.getQueryData(conversationKeys.tangents('p1')) as Array<{ title: string }>).map((item) => item.title)).toEqual(['Punic Wars', 'Other']);
+      expect((queryClient.getQueryData(conversationKeys.codeTangentsOf('/repo', 'src/a.ts')) as Array<{ title: string }>).map((item) => item.title)).toEqual(['Punic Wars', 'Other']);
+      expect(queryClient.getQueryData(conversationKeys.codeTangentSummariesOf('/repo'))).toEqual([{ path: 'src/a.ts', revision: null, tangents: 2 }]);
+      expect((queryClient.getQueryData([...conversationKeys.learningTangents, 'course', 'prog-1']) as Array<{ title: string }>).map((item) => item.title)).toEqual(['Punic Wars']);
     });
 
     it('leaves an uncached detail alone, and reports a refusal', async () => {

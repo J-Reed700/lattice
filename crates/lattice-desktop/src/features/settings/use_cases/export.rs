@@ -1,6 +1,8 @@
 //! Export Settings Use Case
 
-use crate::features::settings::dto::{ExportSettingsRequestDto, ExportSettingsResponseDto};
+use lattice_core::application::contracts::settings::{
+    ExportSettingsRequestDto, ExportSettingsResponseDto,
+};
 use lattice_core::application::ports::SettingsRepositoryPort;
 use lattice_core::shared::error::Result;
 use std::path::PathBuf;

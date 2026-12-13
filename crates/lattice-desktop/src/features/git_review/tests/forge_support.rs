@@ -12,10 +12,10 @@ use lattice_core::application::contracts::git_review::ForgeHostDto;
 use lattice_core::application::ports::credentials_port::CredentialsPort;
 use lattice_core::application::ports::forge::{
     ChangeRequest, ChangeRequestQuery, ChangeRequestSummary, CrRevisions, FailedComment, Fetched,
-    ForgeComment, ForgeHostSettings, ForgeLocation, ForgePort, ForgeProject, ForgeRegistryFactory,
-    ForgeRegistryPort, ForgeThread, ForgeThreadId, ForgeUser, Listing, OutgoingComment,
-    OutgoingReview, OutgoingTarget, PostedComment, PublishProgress, RemoteImage, ReviewerStatus,
-    SubmittedReview, TimelineItem, Validators,
+    ForgeComment, ForgeHostSettings, ForgeImagePort, ForgeLocation, ForgePort, ForgeProject,
+    ForgeReadPort, ForgeRegistryFactory, ForgeRegistryPort, ForgeThread, ForgeThreadId, ForgeUser,
+    ForgeWritePort, Listing, OutgoingComment, OutgoingReview, OutgoingTarget, PostedComment,
+    PublishProgress, RemoteImage, ReviewerStatus, SubmittedReview, TimelineItem, Validators,
 };
 use lattice_core::application::ports::git_repository::{
     ChangeSet, CommitSummary, FileChangeRecord, FileText, LineEnding, ReadLimits,
@@ -409,7 +409,7 @@ fn status_error(status: u16, message: &str) -> AppError {
 }
 
 #[async_trait]
-impl ForgePort for FakeForge {
+impl ForgeReadPort for FakeForge {
     fn kind(&self) -> ForgeKind {
         ForgeKind::GitHub
     }
@@ -552,7 +552,10 @@ impl ForgePort for FakeForge {
         Self::note(&mut state, "timeline");
         Ok(Listing::complete(state.timeline.clone()))
     }
+}
 
+#[async_trait]
+impl ForgeWritePort for FakeForge {
     async fn comment_now(
         &self,
         _cr: &ChangeRequestRef,
@@ -703,7 +706,10 @@ impl ForgePort for FakeForge {
         state.threads_etag += 1;
         Ok(())
     }
+}
 
+#[async_trait]
+impl ForgeImagePort for FakeForge {
     async fn fetch_image(&self, url: &str, _limit: u64) -> Result<RemoteImage> {
         Self::note(&mut self.state.lock(), "fetch_image");
         if url.contains("avatars.example") || url.contains("img.example") {

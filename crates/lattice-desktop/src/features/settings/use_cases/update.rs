@@ -1,5 +1,7 @@
-use crate::features::settings::dto::{SettingsCategory, SettingsDto, UpdateSettingsRequestDto};
 use crate::infrastructure::security::InputValidator;
+use lattice_core::application::contracts::settings::{
+    SettingsCategory, SettingsDto, UpdateSettingsRequestDto,
+};
 use lattice_core::application::ports::{
     NoopSettingsSideEffects, SettingsRepositoryPort, SettingsSideEffectsPort,
 };

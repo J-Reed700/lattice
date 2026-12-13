@@ -10,17 +10,24 @@ import type { ReviewAction } from '../model/keymap';
 
 /** A scroll that has been quiet this long has landed. */
 const SETTLE_MS = 140;
+/** Beyond this distance, jump directly rather than animating across virtualised columns. */
+const MAX_SMOOTH_PX = 1600;
 
 /** How far the strip's scroll port is inset on the left, so a column lands clear of the file rail. */
 function paddingStart(strip: HTMLElement): number {
   return Number.parseFloat(getComputedStyle(strip).scrollPaddingInlineStart) || 0;
 }
 
-/** A key glides to its column; a layout that moved under the reader puts the column back at once. */
+/** A short step glides; a direct jump or reduced-motion setting lands in one step. */
 function scrollStripTo(strip: HTMLElement, left: number, smooth: boolean): void {
   const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (typeof strip.scrollTo === 'function') strip.scrollTo({ left, behavior: smooth && !reduced ? 'smooth' : 'auto' });
-  else strip.scrollLeft = left;
+  if (smooth && !reduced && typeof strip.scrollTo === 'function') {
+    strip.scrollTo({ left, behavior: 'smooth' });
+  } else if (typeof strip.scrollTo === 'function') {
+    strip.scrollTo({ left, behavior: 'auto' });
+  } else {
+    strip.scrollLeft = left;
+  }
 }
 
 const sameList = (a: readonly unknown[], b: readonly unknown[]): boolean =>
@@ -100,14 +107,35 @@ export function useColumnNavigation({ scrollerRef, files, offsets, total, diffOf
     if (file) setAnnouncement(describeColumn(file, index, files.length));
   };
 
-  /** Scrolls column `index` to the strip's start, unless it is there. */
-  const moveTo = (index: number, smooth: boolean) => {
+  /**
+   * Scrolls column `index` to the strip's start, unless it is there.
+   * When `keepPending` is true (a layout-change adjustment), an early return
+   * leaves `ours` and the settle timer intact so the browser's async scroll
+   * clamp event is still recognized as ours rather than as the reader scrolling.
+   */
+  const moveTo = (index: number, smooth: boolean, keepPending = false) => {
     const strip = scrollerRef.current;
     if (!strip) return;
-    const left = Math.max(0, (offsets[index] ?? 0) - paddingStart(strip));
-    if (Math.abs(strip.scrollLeft - left) < 1) return;
+    const rawLeft = Math.max(0, (offsets[index] ?? 0) - paddingStart(strip));
+    const maxLeft = strip.scrollWidth > strip.clientWidth ? strip.scrollWidth - strip.clientWidth : Number.POSITIVE_INFINITY;
+    const targetLeft = Math.min(rawLeft, maxLeft);
+    if (Math.abs(strip.scrollLeft - targetLeft) < 1) {
+      delete strip.dataset.jumping;
+      if (!keepPending) {
+        clearTimeout(timer.current);
+        ours.current = false;
+        landing.current = false;
+        setScrolling(false);
+      }
+      return;
+    }
+    const maxSmooth = Math.max(strip.clientWidth * 1.5, MAX_SMOOTH_PX);
+    const shouldSmooth = smooth && Math.abs(targetLeft - strip.scrollLeft) <= maxSmooth;
     ours.current = true;
-    scrollStripTo(strip, left, smooth);
+    strip.dataset.jumping = 'true';
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => latest.current.settle(), SETTLE_MS);
+    scrollStripTo(strip, rawLeft, shouldSmooth);
   };
 
   const goTo = (index: number, smooth = true) => {
@@ -122,12 +150,13 @@ export function useColumnNavigation({ scrollerRef, files, offsets, total, diffOf
   const settle = () => {
     clearTimeout(timer.current);
     setScrolling(false);
+    const strip = scrollerRef.current;
+    if (strip) delete strip.dataset.jumping;
     if (ours.current) {
       ours.current = false;
       landing.current = false;
       return;
     }
-    const strip = scrollerRef.current;
     if (!strip) return;
     const index = indexAtOffset(offsets, strip.scrollLeft + paddingStart(strip));
     const file = files[index];
@@ -157,7 +186,7 @@ export function useColumnNavigation({ scrollerRef, files, offsets, total, diffOf
     // then nothing would call this one ours and done: the reader's next scroll would be read as ours.
     clearTimeout(timer.current);
     timer.current = setTimeout(() => latest.current.settle(), SETTLE_MS);
-    if (index >= 0 && (landing.current || moved)) latest.current.moveTo(index, false);
+    if (index >= 0 && (landing.current || moved)) latest.current.moveTo(index, false, true);
   }, [files, offsets, total]);
 
   // Something is always current while there are columns, and the strip is at it.
@@ -189,7 +218,9 @@ export function useColumnNavigation({ scrollerRef, files, offsets, total, diffOf
   const onUserScroll = useCallback(() => {
     ours.current = false;
     landing.current = false;
-  }, []);
+    const strip = scrollerRef.current;
+    if (strip) delete strip.dataset.jumping;
+  }, [scrollerRef]);
 
   const navigate = (action: ReviewAction): boolean => {
     const count = files.length;
@@ -226,7 +257,8 @@ export function useColumnNavigation({ scrollerRef, files, offsets, total, diffOf
     }
   };
 
-  const goToPath = (path: string, smooth = true) => goTo(files.findIndex((file) => file.path === path), smooth);
+  // Clicking a file in the rail or following a link jumps directly so a large worktree never glides across virtualised slots.
+  const goToPath = (path: string, smooth = false) => goTo(files.findIndex((file) => file.path === path), smooth);
 
   return { announcement, scrolling, goTo, goToPath, currentIndex, navigate, onScroll, onUserScroll };
 }
