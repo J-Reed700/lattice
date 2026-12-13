@@ -27,6 +27,8 @@ interface RevealingStrip {
 
 export interface UseReviewThreadHostOptions {
   reviewId: string;
+  /** The repository folder this review belongs to; `null` for forge-only reviews or before loading. */
+  root?: string | null;
   /** The round on screen; `null` until the review has loaded, when there is nothing to point at yet. */
   snapshotId: string | null;
   headKind: Wire.HeadKindDto | null;
@@ -50,6 +52,7 @@ export interface UseReviewThreadHostOptions {
  */
 export function useReviewThreadHost({
   reviewId,
+  root = null,
   snapshotId,
   headKind,
   filter,
@@ -57,6 +60,7 @@ export function useReviewThreadHost({
   strip,
   onReference,
 }: UseReviewThreadHostOptions): void {
+  const currentRoot = useEffectEvent(() => root);
   const focusFor = useEffectEvent((id: string): Wire.GitReviewFocusDto | null => {
     if (id !== reviewId || snapshotId === null) return null;
     const { focusedPath, selection, visiblePaths } = useReviewViewStore.getState();
@@ -95,6 +99,7 @@ export function useReviewThreadHost({
 
   useEffect(() => {
     setReviewThreadHost({
+      root: () => currentRoot(),
       focusFor: (id) => focusFor(id),
       reveal: (target, range) => reveal(target, range),
       revealOnDisk: (path, range) => revealOnDisk(path, range),

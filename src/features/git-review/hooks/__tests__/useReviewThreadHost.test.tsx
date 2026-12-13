@@ -1,7 +1,7 @@
 import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-import { reviewFocusFor, revealInReview, revealOnDiskInReview, setReviewThreadHost } from '@/features/chat';
+import { isReviewHostingRoot, reviewFocusFor, revealInReview, revealOnDiskInReview, setReviewThreadHost } from '@/features/chat';
 
 import { EMPTY_FILTER } from '../../model/filter';
 import { useReviewViewStore } from '../../stores/reviewViewStore';
@@ -41,11 +41,14 @@ beforeEach(() => {
 
 describe('being the review Chat reads', () => {
   it('registers while the page is open, and goes when it closes', () => {
-    const { unmount } = setup();
+    const { unmount } = setup({ root: '/work/repo' });
     view().setFocusedPath('src/a.rs');
     expect(reviewFocusFor('r1')).not.toBeNull();
+    expect(isReviewHostingRoot('/work/repo')).toBe(true);
+    expect(isReviewHostingRoot('/work/other')).toBe(false);
     unmount();
     expect(reviewFocusFor('r1')).toBeNull();
+    expect(isReviewHostingRoot('/work/repo')).toBe(false);
     // A reference clicked once the page is gone opens nothing, and does not throw.
     expect(() => revealInReview({ at: 'atCommit', commit: 'abc', path: 'src/a.rs' }, null)).not.toThrow();
     expect(() => revealOnDiskInReview('src/a.rs', null)).not.toThrow();

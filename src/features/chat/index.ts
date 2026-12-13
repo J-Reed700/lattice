@@ -39,6 +39,7 @@ export { useBoundThread } from '@/features/chat/hooks/useBoundThread';
 export type { BoundThreads, UseBoundThreadOptions } from '@/features/chat/hooks/useBoundThread';
 export { useRenameConversation } from '@/features/chat/hooks/useRenameConversation';
 export {
+  isReviewHostingRoot,
   revealInReview,
   revealOnDiskInReview,
   reviewFocusFor,

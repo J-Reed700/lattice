@@ -239,6 +239,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   }, []);
   useReviewThreadHost({
     reviewId,
+    root,
     snapshotId,
     headKind: review.data?.snapshot.headKind ?? null,
     filter: filter ?? null,
