@@ -217,6 +217,10 @@ pub struct Container {
     /// The readable-folder policy; same `Arc` as the one in
     /// `ContainerSettingsSideEffects`.
     pub(crate) allowed_roots: Arc<super::allowed_roots::AllowedRoots>,
+
+    /// Shared cell letting `ContainerSettingsSideEffects` observe the Tauri
+    /// `AppHandle` attached post-construction via `with_app_handle`.
+    side_effects_app_handle: Arc<parking_lot::RwLock<Option<tauri::AppHandle>>>,
 }
 
 impl Container {
@@ -279,7 +283,7 @@ impl Container {
             dyn crate::features::embedding::llama_cpp::EmbeddingServerStarter,
         > = Arc::new(crate::features::embedding::activity::WatchedStarter::new(
             Arc::new(super::modules::embedding::SidecarEmbeddingStarter::new(
-                app_handle,
+                app_handle.clone(),
                 llm_instances.clone(),
                 llm_runtime.clone(),
                 current_embedding,
@@ -470,6 +474,7 @@ impl Container {
             Arc::clone(core.file_access_config()),
         ));
 
+        let side_effects_app_handle = Arc::new(parking_lot::RwLock::new(app_handle.clone()));
         let settings_side_effects: Arc<dyn SettingsSideEffectsPort> =
             Arc::new(ContainerSettingsSideEffects {
                 allowed_roots: Arc::clone(&allowed_roots),
@@ -481,6 +486,13 @@ impl Container {
                 vault_watcher: vault_watcher.clone(),
                 web_service: Arc::clone(&web_service),
                 credentials: Arc::clone(core.credentials()),
+                runtime_index: search.runtime_index(),
+                embedding_runtime: Arc::clone(&embedding_runtime),
+                query_cache: Arc::clone(&query_cache),
+                summary_tier: Arc::clone(&summary_tier),
+                data_dir: core.data_dir().to_path_buf(),
+                background: Arc::clone(core.background()),
+                app_handle: Arc::clone(&side_effects_app_handle),
             });
 
         let jobs = lattice_core::shared::runtime::jobs::JobRuntime::new(core.database().clone());
@@ -554,6 +566,7 @@ impl Container {
             index_turns: None,
             app_handle: None,
             allowed_roots,
+            side_effects_app_handle,
         })
     }
 
@@ -593,6 +606,7 @@ impl Container {
         self.vault_watcher.set_app_handle(handle.clone());
         self.allowed_roots.set_app_handle(handle.clone());
         self.web_snapshot_events.attach(handle.clone());
+        *self.side_effects_app_handle.write() = Some(handle.clone());
         // A page that refuses the HTTP client is read in a hidden window of
         // the app's own browser engine, which exists only from here on.
         let browser = Arc::new(

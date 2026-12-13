@@ -117,7 +117,8 @@ pub async fn detect_gpu_with_sidecar(
     app: &tauri::AppHandle,
     devices: &super::backend_devices::BackendDevices,
 ) -> Option<GPUInfo> {
-    if let Some(gpu) = gpu_from_devices(devices.detect(app).await) {
+    let listed = devices.detect(app).await;
+    if let Some(gpu) = gpu_from_devices(&listed) {
         return Some(gpu);
     }
     detect_apple_silicon().await.or_else(detect_gpu_sysinfo)

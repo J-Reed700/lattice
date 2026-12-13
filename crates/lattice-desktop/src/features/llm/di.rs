@@ -285,6 +285,29 @@ impl Container {
         self.llm_instances.invalidate(&cause);
     }
 
+    /// Clear the remembered default chat model pointer after an active chat
+    /// model change so read-only consumers never observe a stale default.
+    pub(crate) fn clear_default_chat_model_pointer(&self) {
+        self.llm_instances.clear_default();
+    }
+
+    /// Reset runtime AI caches (LLM pool, unloadable artifact memory,
+    /// sidecar preflight verdicts, and device probe cache) for live
+    /// Reconnect & Reload recovery with zero restart.
+    pub(crate) fn reset_local_ai_runtime_caches(&self) {
+        self.llm_instances.invalidate_all();
+        self.llm_runtime.unloadable.clear();
+        self.llm_runtime.devices.invalidate();
+        if let Some(app) = self.app_handle() {
+            use tauri::Manager;
+            if let Some(registry) =
+                app.try_state::<crate::features::llm::engine::sidecar_manager::SidecarRegistry>()
+            {
+                registry.clear_preflight_cache();
+            }
+        }
+    }
+
     /// Every model loaded now, with who holds it.
     pub(crate) fn loaded_models(&self) -> Vec<LoadedInstance> {
         self.llm_instances.snapshot()

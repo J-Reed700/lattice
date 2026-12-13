@@ -20,6 +20,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::get_version,
             commands::initialize_database,
             commands::get_backend_logs,
+            commands::get_local_ai_diagnostics,
+            commands::reconnect_local_ai,
         ])
         .build()
 }

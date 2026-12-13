@@ -51,6 +51,15 @@ impl EmbeddingRuntime {
         *failed = None;
     }
 
+    /// Atomically hot-swap the active embedding port and clear any cached
+    /// failure state so dynamic consumers immediately use the new model with
+    /// zero unavailable window and zero double-start.
+    pub(crate) fn install(&self, model: Arc<dyn EmbeddingPort>) {
+        let mut failed = self.failed.lock();
+        self.cache.replace((), model);
+        *failed = None;
+    }
+
     fn invalidate_generation(&self, generation: u64) {
         let mut failed = self.failed.lock();
         if self.cache.generation() == generation {
@@ -408,5 +417,28 @@ mod tests {
         .await
         .unwrap()
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn install_hot_swaps_dynamic_consumers_and_clears_prior_failure() {
+        use crate::features::embedding::service::DynamicEmbedding;
+
+        let runtime = Arc::new(EmbeddingRuntime::new());
+        let port = DynamicEmbedding::new(runtime.clone());
+
+        // Seed a prior load failure.
+        runtime
+            .get_or_load(|| async { Ok(failed()) })
+            .await
+            .unwrap();
+        assert!(port.load_failure().is_some());
+
+        // Hot-install a ready model: zero unavailable gap, clears failure immediately.
+        let replacement = ready();
+        runtime.install(replacement.clone());
+        assert!(port.load_failure().is_none());
+        assert!(port.is_ready().await.unwrap());
+        assert!(Arc::ptr_eq(&runtime.current_model().unwrap(), &replacement));
+        assert_eq!(port.embed_single("hello").await.unwrap(), vec![1.0]);
     }
 }

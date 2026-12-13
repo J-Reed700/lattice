@@ -282,7 +282,7 @@ export function ResetSettingsDialog({
       variant="warning"
       title="Reset all settings?"
       message="This will restore all settings to their default values. Your documents will not be affected."
-      details="You may need to restart the application for all changes to take effect."
+      details="Settings take effect immediately with no restart required."
       confirmLabel="Reset"
       onConfirm={onConfirm}
       onCancel={onCancel}

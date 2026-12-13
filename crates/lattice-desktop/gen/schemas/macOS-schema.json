@@ -5445,6 +5445,12 @@
           "markdownDescription": "Enables the get_backend_logs command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_local_ai_diagnostics command without any pre-configured scope.",
+          "type": "string",
+          "const": "health:allow-get-local-ai-diagnostics",
+          "markdownDescription": "Enables the get_local_ai_diagnostics command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_system_stats command without any pre-configured scope.",
           "type": "string",
           "const": "health:allow-get-system-stats",
@@ -5469,10 +5475,22 @@
           "markdownDescription": "Enables the initialize_database command without any pre-configured scope."
         },
         {
+          "description": "Enables the reconnect_local_ai command without any pre-configured scope.",
+          "type": "string",
+          "const": "health:allow-reconnect-local-ai",
+          "markdownDescription": "Enables the reconnect_local_ai command without any pre-configured scope."
+        },
+        {
           "description": "Denies the get_backend_logs command without any pre-configured scope.",
           "type": "string",
           "const": "health:deny-get-backend-logs",
           "markdownDescription": "Denies the get_backend_logs command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_local_ai_diagnostics command without any pre-configured scope.",
+          "type": "string",
+          "const": "health:deny-get-local-ai-diagnostics",
+          "markdownDescription": "Denies the get_local_ai_diagnostics command without any pre-configured scope."
         },
         {
           "description": "Denies the get_system_stats command without any pre-configured scope.",
@@ -5497,6 +5515,12 @@
           "type": "string",
           "const": "health:deny-initialize-database",
           "markdownDescription": "Denies the initialize_database command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the reconnect_local_ai command without any pre-configured scope.",
+          "type": "string",
+          "const": "health:deny-reconnect-local-ai",
+          "markdownDescription": "Denies the reconnect_local_ai command without any pre-configured scope."
         },
         {
           "description": "Enables the delete_huggingface_token command without any pre-configured scope.",

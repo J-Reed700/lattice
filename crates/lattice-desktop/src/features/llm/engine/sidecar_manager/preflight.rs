@@ -85,6 +85,158 @@ impl PreflightCache {
             .lock()
             .retain(|(cached, _, _)| *cached != binary);
     }
+
+    /// Clear every cached preflight verdict so diagnostics recovery can
+    /// re-probe bundled binaries immediately without restarting Lattice.
+    pub(super) fn clear(&self) {
+        self.entries.lock().clear();
+    }
+}
+
+/// Public snapshot of a sidecar binary inspection for diagnostics / Doctor.
+#[derive(Debug, Clone)]
+pub struct SidecarProbeStatus {
+    pub binary_name: String,
+    pub resolved_path: PathBuf,
+    pub exists: bool,
+    pub executable: bool,
+    pub version: Option<String>,
+    pub usable: bool,
+    pub summary: String,
+    pub actionable_fix: Option<String>,
+}
+
+/// Inspect `binary` on disk and, when `app` is available, run or read its
+/// `--version` preflight. Never claims a model is missing when the binary
+/// itself is absent or unexecutable.
+pub async fn probe_sidecar_binary(
+    app: Option<&AppHandle>,
+    binary: SidecarBinary,
+    force_fresh: bool,
+) -> SidecarProbeStatus {
+    let resolved_path = resolved_sidecar_path(binary);
+    let exists = resolved_path.is_file();
+    let executable = is_executable_file(&resolved_path);
+    let binary_name = binary.label().to_string();
+
+    if !exists {
+        let fix = if cfg!(debug_assertions) {
+            format!(
+                "Bundled {} was not found at {}. Run `crates/lattice-desktop/scripts/fetch-llama-binaries.sh` or rebuild the desktop app, then click Reconnect & Reload.",
+                binary_name,
+                resolved_path.display()
+            )
+        } else {
+            format!(
+                "Bundled {} was not found at {}. Reinstall Lattice to restore the local inference engine.",
+                binary_name,
+                resolved_path.display()
+            )
+        };
+        return SidecarProbeStatus {
+            binary_name,
+            resolved_path,
+            exists: false,
+            executable: false,
+            version: None,
+            usable: false,
+            summary: "Bundled llama-server sidecar binary is missing".to_string(),
+            actionable_fix: Some(fix),
+        };
+    }
+
+    if !executable {
+        return SidecarProbeStatus {
+            binary_name,
+            resolved_path: resolved_path.clone(),
+            exists: true,
+            executable: false,
+            version: None,
+            usable: false,
+            summary: format!(
+                "Found llama-server at {}, but it is not marked executable",
+                resolved_path.display()
+            ),
+            actionable_fix: Some(format!(
+                "Restore execute permissions (`chmod +x \"{}\"`), or reinstall Lattice, then click Reconnect & Reload.",
+                resolved_path.display()
+            )),
+        };
+    }
+
+    let Some(app) = app else {
+        return SidecarProbeStatus {
+            binary_name,
+            resolved_path,
+            exists: true,
+            executable: true,
+            version: None,
+            usable: true,
+            summary: "Bundled llama-server binary is present and executable".to_string(),
+            actionable_fix: None,
+        };
+    };
+
+    if force_fresh {
+        if let Some(registry) = app.try_state::<SidecarRegistry>() {
+            registry.preflight.forget(binary);
+        }
+    }
+
+    match registered_preflight(app, binary).await {
+        PreflightOutcome::Runs { version } => SidecarProbeStatus {
+            binary_name,
+            resolved_path,
+            exists: true,
+            executable: true,
+            version: Some(version.clone()),
+            usable: true,
+            summary: format!("Ready ({version})"),
+            actionable_fix: None,
+        },
+        PreflightOutcome::Unusable {
+            message, reason, ..
+        } => SidecarProbeStatus {
+            binary_name,
+            resolved_path,
+            exists: true,
+            executable: true,
+            version: None,
+            usable: false,
+            summary: message,
+            actionable_fix: Some(reason.advice().to_string()),
+        },
+        PreflightOutcome::Inconclusive { detail } => SidecarProbeStatus {
+            binary_name,
+            resolved_path,
+            exists: true,
+            executable: true,
+            version: None,
+            usable: true,
+            summary: format!("Present and executable; version probe inconclusive ({detail})"),
+            actionable_fix: Some(
+                "Click Reconnect & Reload to retry the sidecar probe.".to_string(),
+            ),
+        },
+    }
+}
+
+fn is_executable_file(path: &std::path::Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
 /// The preflight for `binary`, cached in the app's [`SidecarRegistry`]. A

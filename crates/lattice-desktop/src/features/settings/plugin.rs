@@ -203,11 +203,13 @@ pub(crate) async fn probe_ollama_connection(
     let base_url = validate_and_normalize_ollama_url(ollama_url).map_err(ApiError::from)?;
     let client = build_http_client(header.as_ref()).map_err(ApiError::from)?;
 
-    let models = fetch_models_from_tags(&client, &base_url).await.map_err(|_| {
-        ApiError::from(AppError::Network(
-            "Could not list Ollama models from /api/tags. Check the URL and authentication. For a llama.cpp server, select the llama.cpp provider.".into(),
-        ))
-    })?;
+    let models = fetch_models_from_tags(&client, &base_url)
+        .await
+        .map_err(|err| {
+            ApiError::from(AppError::Network(format!(
+                "Could not list Ollama models from /api/tags ({err}). Check that Ollama is running, verify the URL and authentication, or select the llama.cpp provider for a llama.cpp server."
+            )))
+        })?;
     Ok(TestOllamaConnectionResponse {
         endpoint: "/api/tags".into(),
         models,

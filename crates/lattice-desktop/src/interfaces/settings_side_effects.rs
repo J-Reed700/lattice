@@ -3,20 +3,27 @@
 //! backfill and pre-flight, and re-registering the source finders. It reaches into several features, so it is
 //! composed here rather than inside settings.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::features::embedding::runtime::EmbeddingRuntime;
 use crate::features::function_calling::FunctionExecutorTrait;
 use crate::features::llm::instances::LlmInstances;
+use crate::features::search::engine::vector_search::runtime_index::RuntimeVectorIndex;
+use crate::features::search::query_cache::QueryCache;
+use crate::features::summaries::di::SummaryTier;
 use crate::features::vault::watcher::VaultWatcherHandle;
 use crate::features::vault::writeback::VaultWriterHandle;
 use crate::features::web::services::web::WebService;
 use crate::interfaces::di::allowed_roots::AllowedRoots;
 use lattice_core::application::ports::llm_port::InvalidationCause;
 use lattice_core::application::ports::{
-    CredentialsPort, SettingsRepositoryPort, SettingsSideEffectsPort,
+    CredentialsPort, LoadedEmbeddingModelPort, SettingsRepositoryPort, SettingsSideEffectsPort,
 };
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::Database;
+use lattice_core::shared::runtime::background::BackgroundTasks;
+use parking_lot::RwLock;
 
 /// Container-bound implementation of `SettingsSideEffectsPort`, so a
 /// settings update, reset or import through any code path (Tauri command,
@@ -55,6 +62,27 @@ pub(crate) struct ContainerSettingsSideEffects {
 
     /// The readable folders. Same `Arc` as `Container::allowed_roots`.
     pub(crate) allowed_roots: Arc<AllowedRoots>,
+
+    /// Live vector index for hot-rebinding compression settings with zero restart.
+    pub(crate) runtime_index: Arc<RuntimeVectorIndex>,
+
+    /// Live embedding runtime for reading the currently loaded embedding model.
+    pub(crate) embedding_runtime: Arc<EmbeddingRuntime>,
+
+    /// Live search query cache to evict when vector storage changes.
+    pub(crate) query_cache: Arc<QueryCache>,
+
+    /// Document summary tier for live toggle of `summary_index_enabled`.
+    pub(crate) summary_tier: Arc<SummaryTier>,
+
+    /// App data directory for summary index paths.
+    pub(crate) data_dir: PathBuf,
+
+    /// Shared background task group for summary and persistence workers.
+    pub(crate) background: Arc<BackgroundTasks>,
+
+    /// Optional Tauri AppHandle attached post-boot via `Container::with_app_handle`.
+    pub(crate) app_handle: Arc<RwLock<Option<tauri::AppHandle>>>,
 }
 
 #[async_trait::async_trait]
@@ -124,6 +152,84 @@ impl SettingsSideEffectsPort for ContainerSettingsSideEffects {
                 self.credentials.as_ref(),
             )
             .await;
+        }
+
+        // Search settings (document summaries toggle and vector storage
+        // compression) take effect immediately without restarting Lattice.
+        if matches!(category, Some(SettingsCategory::Search) | None) {
+            match self.settings_repository.get_all().await {
+                Ok(settings) => {
+                    let app = self.app_handle.read().clone();
+                    if let Err(error) = crate::features::summaries::di::sync_summary_tier_state(
+                        &self.summary_tier,
+                        self.runtime_index.identity(),
+                        lattice_core::application::ports::VectorSearchPort::dimension(
+                            self.runtime_index.as_ref(),
+                        ),
+                        &self.database,
+                        &self.data_dir,
+                        &self.background,
+                        app,
+                        settings.search.summary_index_enabled,
+                    )
+                    .await
+                    {
+                        tracing::warn!(
+                            %error,
+                            "Failed to synchronize summary tier after search settings update"
+                        );
+                    }
+
+                    let loaded_embedding = self.embedding_runtime.current_model();
+                    let active_dim = loaded_embedding
+                        .as_ref()
+                        .filter(|m| m.load_failure().is_none())
+                        .map(|m| m.dimension())
+                        .or_else(|| {
+                            self.runtime_index.is_bound().then(|| {
+                                lattice_core::application::ports::VectorSearchPort::dimension(
+                                    self.runtime_index.as_ref(),
+                                )
+                            })
+                        });
+                    let next_compression =
+                        crate::interfaces::di::modules::search::resolve_vector_compression(
+                            &self.database,
+                            &settings.search,
+                            active_dim,
+                        )
+                        .await;
+                    if next_compression != self.runtime_index.compression() {
+                        if let Some(model) = loaded_embedding.filter(|m| m.load_failure().is_none())
+                        {
+                            if let Err(error) = self
+                                .runtime_index
+                                .bind_with_compression(model.as_ref(), Some(next_compression))
+                                .await
+                            {
+                                tracing::warn!(
+                                    %error,
+                                    "Failed to hot-rebind vector index compression after settings update"
+                                );
+                            } else {
+                                self.query_cache.clear();
+                                tracing::info!(
+                                    "Vector index compression hot-rebound without restart"
+                                );
+                            }
+                        } else {
+                            self.runtime_index.set_compression(next_compression);
+                            self.query_cache.clear();
+                        }
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        "Could not re-read search settings after update"
+                    );
+                }
+            }
         }
 
         // Only LLM settings (or a global / no-category mutation, which could

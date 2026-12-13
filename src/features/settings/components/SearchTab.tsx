@@ -216,7 +216,7 @@ export function SearchTab() {
 
         <SettingsRow
           label="Document summaries"
-          hint="Summarize each document and section with the utility model so whole-document questions start from the right place. Requires a utility model and takes effect after restart."
+          hint="Summarize each document and section with the utility model so whole-document questions start from the right place. Requires a utility model and takes effect immediately."
           htmlFor="search-summary-index"
         >
           <Switch

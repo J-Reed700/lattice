@@ -78,6 +78,19 @@ impl<K: PartialEq, V: Clone + CachedModel> ModelCache<K, V> {
         state.entry = None;
     }
 
+    /// Atomically advance the generation and install a ready value, so an
+    /// active model switch hands callers the new model immediately without an
+    /// unavailable gap or a second cold start, while preventing any in-flight
+    /// load from an earlier generation from overwriting it.
+    pub(crate) fn replace(&self, key: K, value: V) {
+        {
+            let mut state = self.state.write().unwrap_or_else(|p| p.into_inner());
+            state.generation = state.generation.wrapping_add(1);
+            state.entry = Some((key, value));
+        }
+        moved(&self.changed);
+    }
+
     pub(crate) fn get(&self, key: &K, generation: u64) -> Option<V> {
         let state = self.state.read().unwrap_or_else(|p| p.into_inner());
         if state.generation != generation {
@@ -330,5 +343,25 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(result, Ok(Some(42)));
+    }
+
+    #[tokio::test]
+    async fn replace_atomically_swaps_value_and_blocks_stale_in_flight_load() {
+        let cache = ModelCache::new();
+        let rx = cache.changes();
+        let old_gen = cache.generation();
+
+        // An in-flight load from old_gen runs while replace() hot-swaps a new value.
+        let _ = cache
+            .get_or_load("a", old_gen, || async {
+                cache.replace("a", 99);
+                Ok::<_, ()>(Some(1))
+            })
+            .await
+            .unwrap();
+
+        assert!(rx.has_changed().unwrap());
+        assert_ne!(cache.generation(), old_gen);
+        assert_eq!(cache.get(&"a", cache.generation()), Some(99));
     }
 }

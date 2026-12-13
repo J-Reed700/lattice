@@ -67,27 +67,78 @@ impl SummaryTier {
 /// Resolves the utility model and embedder through the container in Tauri
 /// state, which is where their caches and load-once semantics live.
 struct StateRuntime {
-    app: tauri::AppHandle,
+    app: Option<tauri::AppHandle>,
 }
 
 #[async_trait]
 impl SummaryRuntimePort for StateRuntime {
     async fn utility_llm(&self) -> Option<Arc<dyn LLMPort>> {
-        let container = tauri::Manager::try_state::<Container>(&self.app)?;
+        let app = self.app.as_ref()?;
+        let container = tauri::Manager::try_state::<Container>(app)?;
         container.get_or_load_utility_llm().await.ok().flatten()
     }
 
     async fn embedder(&self) -> Option<Arc<dyn EmbeddingPort>> {
-        let container = tauri::Manager::try_state::<Container>(&self.app)?;
+        let app = self.app.as_ref()?;
+        let container = tauri::Manager::try_state::<Container>(app)?;
         container.get_or_load_embedding().await.ok()
     }
 }
 
+/// Synchronize the document/section summary tier at startup or live at runtime
+/// (when toggling `summary_index_enabled` in Settings or switching the active
+/// embedding model) — zero restart required.
+pub(crate) async fn sync_summary_tier_state(
+    tier: &SummaryTier,
+    identity: Option<String>,
+    dimension: usize,
+    database: &lattice_core::shared::persistence::Database,
+    data_dir: &Path,
+    background: &Arc<lattice_core::shared::runtime::background::BackgroundTasks>,
+    app: Option<tauri::AppHandle>,
+    enabled: bool,
+) -> Result<()> {
+    if !enabled {
+        tier.trigger().clear_post_index_hook();
+        tracing::info!("Summary tier disabled live");
+        return Ok(());
+    }
+    let Some(identity) = identity else {
+        tier.trigger().clear_post_index_hook();
+        tracing::info!("Summary tier idle: no active embedding model to key its index by");
+        return Ok(());
+    };
+    let repository: Arc<dyn SummaryRepositoryPort> =
+        Arc::new(SqliteSummaryRepository::new(database.clone()));
+    // Rows under a superseded identity point into a vector index that no longer
+    // exists. Dropping them is the same "rebuild rather than mix vector spaces"
+    // rule the chunk index follows.
+    let pruned = repository.prune_other_identities(&identity).await?;
+    if pruned > 0 {
+        tracing::info!(pruned, "Dropped summaries from a previous embedding model");
+    }
+    let index = tier.shared_index(summary_index_path(data_dir, &identity), dimension)?;
+    tier.trigger().register_post_index_hook(
+        Arc::new(GenerateDocumentSummariesUseCase::new(
+            true,
+            identity.clone(),
+            Arc::new(SqliteSummarySource::new(database.clone())),
+            repository,
+            index,
+            Arc::new(StateRuntime { app }),
+        )),
+        database.clone(),
+        background,
+    );
+    tracing::info!(%identity, "Summary tier enabled live");
+    Ok(())
+}
+
 /// Wire the document/section summary tier.
 ///
-/// Call once, after the container has been placed in Tauri state. With
-/// `enabled: false` (the default) it clears any previously installed hook and
-/// returns; nothing is read, opened, or generated.
+/// Call at startup or whenever `summary_index_enabled` or the active embedding
+/// model changes. With `enabled: false` (the default) it clears any previously
+/// installed hook and returns; nothing is read, opened, or generated.
 pub async fn register(app: tauri::AppHandle, enabled: bool) -> Result<()> {
     let Some(container) = tauri::Manager::try_state::<Container>(&app) else {
         if !enabled {
@@ -97,42 +148,17 @@ pub async fn register(app: tauri::AppHandle, enabled: bool) -> Result<()> {
             "Summary tier registered before the container reached Tauri state".into(),
         ));
     };
-    let tier = container.summary_tier();
-    if !enabled {
-        tier.trigger().clear_post_index_hook();
-        return Ok(());
-    }
-    let Some(identity) = container.search.embedding_identity() else {
-        tracing::info!("Summary tier idle: no active embedding model to key its index by");
-        return Ok(());
-    };
-    let repository: Arc<dyn SummaryRepositoryPort> =
-        Arc::new(SqliteSummaryRepository::new(container.database().clone()));
-    // Rows under a superseded identity point into a vector index that no longer
-    // exists. Dropping them is the same "rebuild rather than mix vector spaces"
-    // rule the chunk index follows.
-    let pruned = repository.prune_other_identities(&identity).await?;
-    if pruned > 0 {
-        tracing::info!(pruned, "Dropped summaries from a previous embedding model");
-    }
-    let index = tier.shared_index(
-        summary_index_path(container.core.data_dir(), &identity),
+    sync_summary_tier_state(
+        container.summary_tier(),
+        container.search.embedding_identity(),
         container.search.vector_search().dimension(),
-    )?;
-    tier.trigger().register_post_index_hook(
-        Arc::new(GenerateDocumentSummariesUseCase::new(
-            true,
-            identity.clone(),
-            Arc::new(SqliteSummarySource::new(container.database().clone())),
-            repository,
-            index,
-            Arc::new(StateRuntime { app: app.clone() }),
-        )),
-        container.database().clone(),
+        container.database(),
+        container.core.data_dir(),
         container.core.background(),
-    );
-    tracing::info!(%identity, "Summary tier enabled");
-    Ok(())
+        Some(app.clone()),
+        enabled,
+    )
+    .await
 }
 
 /// Summaries' registrar surface on `Container`.
@@ -141,6 +167,22 @@ impl Container {
     /// the indexers that report to it and the turns that search it.
     pub fn summary_tier(&self) -> &Arc<SummaryTier> {
         &self.summary_tier
+    }
+
+    /// Synchronize the summary tier's live post-index hook with `enabled` and
+    /// the currently bound embedding identity without restarting Lattice.
+    pub async fn sync_summary_tier(&self, enabled: bool) -> Result<()> {
+        sync_summary_tier_state(
+            self.summary_tier(),
+            self.search.embedding_identity(),
+            self.search.vector_search().dimension(),
+            self.database(),
+            self.core.data_dir(),
+            self.core.background(),
+            self.app_handle.clone(),
+            enabled,
+        )
+        .await
     }
 
     /// The summary retrieval tier, or `None` when it has nothing to offer.

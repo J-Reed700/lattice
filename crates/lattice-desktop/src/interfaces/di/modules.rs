@@ -29,7 +29,7 @@ mod library;
 mod pooling_servers;
 pub(crate) mod reranking;
 pub(crate) mod review;
-mod search;
+pub(crate) mod search;
 pub mod standalone;
 mod system;
 

@@ -86,3 +86,24 @@ pub async fn get_backend_logs(limit: Option<u32>) -> Result<Vec<BackendLogEntry>
         })?
         .map_err(ApiError::from)
 }
+
+/// Inspect hardware capabilities, bundled `llama-server` sidecar status, active
+/// chat/embedding server connectivity, and vector index readiness.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_local_ai_diagnostics(
+    container: State<'_, Container>,
+) -> Result<LocalAiDiagnostics, ApiError> {
+    Ok(container.collect_local_ai_diagnostics(false).await)
+}
+
+/// Self-healing zero-restart recovery: clears cached runtime/preflight/device
+/// state, reloads active embedding and chat models, hot-rebinds the vector
+/// index, and returns a fresh Local AI Diagnostics report.
+#[tauri::command]
+#[specta::specta]
+pub async fn reconnect_local_ai(
+    container: State<'_, Container>,
+) -> Result<LocalAiDiagnostics, ApiError> {
+    Ok(container.reconnect_local_ai().await)
+}

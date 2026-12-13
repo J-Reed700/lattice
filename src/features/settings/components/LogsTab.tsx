@@ -17,6 +17,7 @@ import { describeFailure } from '@/lib/errorHandling';
 import { cn } from '@/lib/utils';
 import { diagnostics } from '@/utils/diagnostics';
 
+import { LocalAiDiagnosticsPanel } from './LocalAiDiagnosticsPanel';
 import {
   exportLogEntries,
   fromBackend,
@@ -143,6 +144,8 @@ export function LogsTab() {
           </>
         }
       />
+
+      <LocalAiDiagnosticsPanel />
 
       <div className="mb-6 grid grid-cols-3 gap-3">
         {(['error', 'warn', 'info'] as const).map((severity) => {

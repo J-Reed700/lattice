@@ -4,8 +4,8 @@
   "version": "1.0.0",
   "identifier": "tech.lattice.app",
   "build": {
-    "beforeDevCommand": "vite",
-    "beforeBuildCommand": "node scripts/verify-learning-python.mjs && vite build",
+    "beforeDevCommand": "node scripts/ensure-llama-sidecar.mjs --sync-dev && vite",
+    "beforeBuildCommand": "node scripts/ensure-llama-sidecar.mjs && node scripts/verify-learning-python.mjs && vite build",
     "devUrl": "http://localhost:5173",
     "frontendDist": "../../dist"
   },

@@ -232,13 +232,22 @@ impl LlamaCppLlm {
             .filter(|m| !m.trim().is_empty())
             .map(str::to_owned)
             .collect();
+        if models.is_empty() {
+            return Err(AppError::InvalidConfig(
+                "The llama.cpp server is reachable, but reported no loaded models.".into(),
+            ));
+        }
         let model = if connection.model.trim().is_empty() {
             models.first()
         } else {
             models.iter().find(|model| *model == &connection.model)
         }
         .ok_or_else(|| {
-            AppError::InvalidConfig("The llama.cpp server did not list the selected model".into())
+            AppError::InvalidConfig(format!(
+                "The llama.cpp server is reachable, but '{}' is not among its loaded models ({}).",
+                connection.model,
+                models.join(", ")
+            ))
         })?;
         // A model list alone does not prove that the generation route works.
         const PROBE_MAX_TOKENS: u32 = 2048;
@@ -475,6 +484,10 @@ fn network_error(error: reqwest::Error) -> AppError {
     // Do not include headers, bodies, or submitted conversation text in diagnostics.
     if error.is_timeout() {
         AppError::Network("llama.cpp request timed out".into())
+    } else if error.is_connect() {
+        AppError::Network(
+            "llama.cpp server is unreachable (connection refused or host unavailable); check that the server is running and verify the URL.".into(),
+        )
     } else {
         AppError::Network("llama.cpp request failed; check the server connection".into())
     }

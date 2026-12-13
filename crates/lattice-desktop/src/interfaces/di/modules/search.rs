@@ -168,9 +168,20 @@ async fn read_search_settings(
 /// index — so the request is logged and dropped rather than honoured. Same for
 /// a `dims` the model cannot satisfy: the setting is a preference, and a
 /// preference must never leave the app unable to open its index.
-async fn resolve_vector_compression(
+pub(crate) async fn resolve_vector_compression(
     database: &Database,
     settings: &lattice_core::application::contracts::settings::SearchSettingsDto,
+    active_embedding_dimension: Option<usize>,
+) -> crate::infrastructure::vector_index::VectorIndexCompression {
+    let model_id = active_embedding_model_id(database).await;
+    resolve_vector_compression_for_model(settings, model_id.as_deref(), active_embedding_dimension)
+}
+
+/// Pure variant of [`resolve_vector_compression`] when the target model id is
+/// already known (e.g. during embedding model hot-swap before the DB flag flips).
+pub(crate) fn resolve_vector_compression_for_model(
+    settings: &lattice_core::application::contracts::settings::SearchSettingsDto,
+    model_id: Option<&str>,
     active_embedding_dimension: Option<usize>,
 ) -> crate::infrastructure::vector_index::VectorIndexCompression {
     use crate::infrastructure::vector_index::{VectorIndexCompression, VectorQuantization};
@@ -183,14 +194,14 @@ async fn resolve_vector_compression(
         return VectorIndexCompression::None;
     }
 
-    let Some(model_id) = active_embedding_model_id(database).await else {
+    let Some(model_id) = model_id else {
         tracing::info!(
             "Vector compression is set to truncated but no embedding model is active; \
              storing full-precision vectors until one is"
         );
         return VectorIndexCompression::None;
     };
-    if !lattice_core::domain::models::curated::embedding_model_supports_matryoshka(&model_id) {
+    if !lattice_core::domain::models::curated::embedding_model_supports_matryoshka(model_id) {
         tracing::warn!(
             model_id = %model_id,
             "Ignoring truncated vector compression: this embedding model does not advertise \

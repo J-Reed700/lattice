@@ -102,7 +102,7 @@ pub use config::{
     MemoryHint, MemoryRoom, MemorySource, PoolingDevice, PoolingServing, PoolingTask,
     SidecarBinary, SidecarConfig, SpeculativeDecoding,
 };
-pub use preflight::spawn_binary_preflight;
+pub use preflight::{probe_sidecar_binary, spawn_binary_preflight, SidecarProbeStatus};
 pub use process::SidecarHandle;
 pub(super) use process::SpawnedChild;
 pub(crate) use readiness::{build_server_args, new_api_token};

@@ -1353,3 +1353,42 @@ async fn unload_local_model_drops_idle_instance_and_refuses_busy_instance() {
     // Unloading again is a no-op returning false.
     assert!(!instances.unload_local_model(&local.name).unwrap());
 }
+
+#[tokio::test]
+async fn invalidate_all_evicts_cached_instances_and_clears_default_pointer() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = local_model(&dir, "local-one", 4 * GIB);
+    let instances = LlmInstances::new();
+    let budget =
+        FakeBudget::until_unloaded(Arc::new(AtomicBool::new(false)), |_| Admission::Fits {
+            needed: Footprint {
+                weights: 3 * GIB,
+                cache: GIB,
+                state: 0,
+                checkpoints: 0,
+                compute: 0,
+                window: 8_704,
+            },
+            spare: 8 * GIB,
+        });
+
+    let unloaded = Arc::new(AtomicBool::new(false));
+    let acquired = acquire_local(&instances, &budget, &local, None, &unloaded)
+        .await
+        .unwrap();
+    let key = ModelKey {
+        model: ModelRef::Local {
+            model_id: local.name.clone(),
+        },
+        launch: Some(LocalServerOptions::default()),
+        tuning: Tuning::Standard,
+    };
+    instances.remember_default(&key);
+    drop(acquired);
+
+    assert!(instances.current_model().is_some());
+    let evicted = instances.invalidate_all();
+    assert_eq!(evicted.len(), 1);
+    assert!(instances.current_model().is_none());
+    assert!(instances.snapshot().is_empty());
+}

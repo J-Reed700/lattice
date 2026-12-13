@@ -248,6 +248,8 @@
     "health:allow-get-version",
     "health:allow-initialize-database",
     "health:allow-get-backend-logs",
+    "health:allow-get-local-ai-diagnostics",
+    "health:allow-reconnect-local-ai",
     "cache:allow-clear-cache",
     "cache:allow-get-cache-stats",
     "cache:allow-get-cache-metrics",

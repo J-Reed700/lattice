@@ -32,6 +32,7 @@ pub fn generation_name(identity: Option<&str>, compression: &VectorIndexCompress
 
 struct BoundIndex {
     identity: String,
+    compression: VectorIndexCompression,
     index: Arc<USearchVectorIndex>,
     persistence: Option<Arc<IndexPersistence>>,
     persistence_task: Option<tokio::task::JoinHandle<()>>,
@@ -42,7 +43,7 @@ pub struct RuntimeVectorIndex {
     bound: RwLock<Option<BoundIndex>>,
     rebind_lock: tokio::sync::Mutex<()>,
     path: PathBuf,
-    compression: VectorIndexCompression,
+    compression: RwLock<VectorIndexCompression>,
     /// The database each bind prepares and restores its generation from.
     database: Database,
     /// Where the persistence worker runs, so shutdown and rebind flush and stop it.
@@ -61,6 +62,7 @@ impl RuntimeVectorIndex {
     ) -> Self {
         let bound = identity.map(|identity| BoundIndex {
             identity,
+            compression: compression.clone(),
             index: Arc::clone(&initial),
             persistence,
             persistence_task: None,
@@ -70,7 +72,7 @@ impl RuntimeVectorIndex {
             bound: RwLock::new(bound),
             rebind_lock: tokio::sync::Mutex::new(()),
             path,
-            compression,
+            compression: RwLock::new(compression),
             database,
             background,
         }
@@ -81,6 +83,26 @@ impl RuntimeVectorIndex {
             .read()
             .as_ref()
             .map(|bound| bound.identity.clone())
+    }
+
+    /// Whether the index is currently bound to an active embedding model.
+    pub fn is_bound(&self) -> bool {
+        self.bound.read().is_some()
+    }
+
+    /// The vector compression layout currently in force.
+    pub fn compression(&self) -> VectorIndexCompression {
+        self.bound
+            .read()
+            .as_ref()
+            .map(|bound| bound.compression.clone())
+            .unwrap_or_else(|| self.compression.read().clone())
+    }
+
+    /// Update the configured compression preference (used when no model is
+    /// bound yet, or alongside a hot-rebind).
+    pub fn set_compression(&self, compression: VectorIndexCompression) {
+        *self.compression.write() = compression;
     }
 
     /// Writes the index and its manifest. `None` until a model is bound.
@@ -105,13 +127,35 @@ impl RuntimeVectorIndex {
     /// handle; switching embedding models at runtime hot-rebinds to the new
     /// model's generation and flushes/stops the previous persistence worker.
     pub async fn bind_first(&self, model: &dyn EmbeddingPort) -> Result<()> {
+        self.bind_with_compression(model, None).await
+    }
+
+    /// Hot-bind `model` with an optional updated `compression` layout. Rebuilds
+    /// or opens the matching USearch generation on disk, swaps it into place
+    /// atomically, and flushes/stops the superseded persistence worker — zero
+    /// restart required.
+    pub async fn bind_with_compression(
+        &self,
+        model: &dyn EmbeddingPort,
+        compression_override: Option<VectorIndexCompression>,
+    ) -> Result<()> {
         let _rebind = self.rebind_lock.lock().await;
         let identity = model.model_identity();
         let dimension = model.dimension();
+        let target_compression = match compression_override {
+            Some(c) => {
+                *self.compression.write() = c.clone();
+                c
+            }
+            None => self.compression.read().clone(),
+        };
         {
             let guard = self.bound.read();
             if let Some(current) = guard.as_ref() {
-                if current.identity == identity && current.index.dimension() == dimension {
+                if current.identity == identity
+                    && current.index.dimension() == dimension
+                    && current.compression == target_compression
+                {
                     return Ok(());
                 }
             }
@@ -122,11 +166,11 @@ impl RuntimeVectorIndex {
         // Opened exactly as startup opens a bound index — same file name, same
         // compression, coalesced saves and streaming page-by-page restore — so
         // the next launch finds this index trustworthy instead of rebuilding it.
-        let generation = generation_name(Some(&identity), &self.compression);
+        let generation = generation_name(Some(&identity), &target_compression);
         let path = self
             .path
             .with_file_name(format!("usearch-{generation}.usearch"));
-        let compression = self.compression.clone();
+        let compression = target_compression.clone();
         let open_path = path.clone();
         let index = tokio::task::spawn_blocking(move || {
             let _layout = crate::infrastructure::vector_index::ensure_index_layout_match(
@@ -179,12 +223,27 @@ impl RuntimeVectorIndex {
             let mut guard = self.bound.write();
             guard.replace(BoundIndex {
                 identity,
+                compression: target_compression,
                 index,
                 persistence: Some(persistence),
                 persistence_task,
             })
         };
 
+        Self::retire_bound(previous).await;
+        Ok(())
+    }
+
+    /// Detach the currently bound vector index (e.g. when the user clears the
+    /// active embedding model), flushing and stopping its persistence worker so
+    /// no stale generation remains active in memory.
+    pub async fn unbind(&self) {
+        let _rebind = self.rebind_lock.lock().await;
+        let previous = self.bound.write().take();
+        Self::retire_bound(previous).await;
+    }
+
+    async fn retire_bound(previous: Option<BoundIndex>) {
         if let Some(previous) = previous {
             if let Some(old_persistence) = previous.persistence {
                 old_persistence.stop();
@@ -201,7 +260,6 @@ impl RuntimeVectorIndex {
                 let _ = task.await;
             }
         }
-        Ok(())
     }
 }
 
@@ -549,5 +607,88 @@ mod tests {
             .unwrap());
         assert!(path.exists());
         assert!(manifest_path_for(&path).exists());
+    }
+
+    #[tokio::test]
+    async fn switching_compression_hot_rebinds_without_restart() {
+        use crate::infrastructure::vector_index::VectorQuantization;
+        use lattice_core::shared::hash::sha256_hex;
+        use lattice_core::shared::persistence::embedding_encoding;
+
+        let pool = database().await;
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = Arc::new(RuntimeVectorIndex::new(
+            Arc::new(USearchVectorIndex::new(384, None).unwrap()),
+            None,
+            dir.path().join("usearch-unconfigured.usearch"),
+            VectorIndexCompression::None,
+            None,
+            Database::new(pool.clone()),
+            Arc::default(),
+        ));
+
+        sqlx::query(
+            "INSERT INTO text_chunks (id, content, document_id) VALUES ('c1', 'Austin', 'doc1')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO embedding_generation_vectors (model_identity, chunk_id, content_hash, embedding, dimension) VALUES ('sha256:qwen', 'c1', ?, ?, 4)",
+        )
+        .bind(sha256_hex("Austin"))
+        .bind(embedding_encoding::encode_embedding(&[1., 0., 0., 0.]))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let model = Model("sha256:qwen", 4);
+        runtime.bind_first(&model).await.unwrap();
+        assert_eq!(runtime.compression(), VectorIndexCompression::None);
+        assert_eq!(runtime.count(), 1);
+
+        let compressed = VectorIndexCompression::truncated(2, VectorQuantization::I8);
+        runtime
+            .bind_with_compression(&model, Some(compressed.clone()))
+            .await
+            .unwrap();
+        assert_eq!(runtime.compression(), compressed);
+        assert_eq!(runtime.current().compression(), &compressed);
+        assert_eq!(runtime.count(), 1);
+    }
+
+    #[tokio::test]
+    async fn unbind_flushes_and_clears_active_identity() {
+        let pool = database().await;
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = RuntimeVectorIndex::new(
+            Arc::new(USearchVectorIndex::new(384, None).unwrap()),
+            None,
+            dir.path().join("usearch-unconfigured.usearch"),
+            VectorIndexCompression::None,
+            None,
+            Database::new(pool),
+            Arc::default(),
+        );
+        runtime.bind_first(&Model("sha256:first", 2)).await.unwrap();
+        assert!(runtime.is_bound());
+        runtime
+            .add_embedding_with_content(
+                "v1".into(),
+                vec![1., 0.],
+                "Seattle".into(),
+                "c1".into(),
+                "doc1".into(),
+            )
+            .unwrap();
+
+        runtime.unbind().await;
+        assert!(!runtime.is_bound());
+        assert_eq!(runtime.identity(), None);
+
+        let reopened =
+            USearchVectorIndex::open_or_create(2, dir.path().join("usearch-sha256-first.usearch"))
+                .unwrap();
+        assert_eq!(reopened.count(), 1);
     }
 }

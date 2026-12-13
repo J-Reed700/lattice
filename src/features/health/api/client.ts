@@ -49,4 +49,20 @@ export const healthApi = {
    */
   getBackendLogs: async (limit?: number): Promise<ApiResult<Wire.BackendLogEntry[]>> =>
     apiCall('get_backend_logs', { limit: limit ?? null }),
+
+  /**
+   * Structured Local AI Diagnostics ("Doctor") report covering hardware profile,
+   * quantization tier, llama-server sidecar status, active chat & embedding
+   * server connectivity, and vector index compatibility.
+   */
+  getLocalAiDiagnostics: async (): Promise<ApiResult<Wire.LocalAiDiagnostics>> =>
+    apiCall('get_local_ai_diagnostics'),
+
+  /**
+   * Zero-restart self-healing recovery: clears stale sidecar/device/model caches,
+   * reloads active embedding and chat models, hot-rebinds the vector index, and
+   * returns a fresh diagnostics report.
+   */
+  reconnectLocalAi: async (): Promise<ApiResult<Wire.LocalAiDiagnostics>> =>
+    apiCall('reconnect_local_ai'),
 };

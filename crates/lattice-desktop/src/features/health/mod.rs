@@ -19,6 +19,7 @@
 mod backend_logs;
 pub mod commands;
 pub mod di;
+pub(crate) mod doctor;
 pub mod dto;
 pub mod plugin;
 pub mod use_cases;

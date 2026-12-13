@@ -34,9 +34,9 @@ impl SidecarMachineProfileProbe {
 
     async fn listed_devices(&self) -> Vec<BackendDevice> {
         match &self.app {
-            Some(app) => self.devices.detect(app).await.to_vec(),
+            Some(app) => self.devices.detect(app).await,
             None => {
-                let cached = self.devices.cached().map(<[BackendDevice]>::to_vec);
+                let cached = self.devices.cached();
                 if cached.is_none() {
                     tracing::warn!("machine profile asked before the device probe ran");
                 }

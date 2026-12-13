@@ -21,9 +21,10 @@ pub async fn set_active_chat_model_impl(
 
     match use_case.execute(&validated_model_id).await {
         Ok(()) => {
-            // Nothing is unloaded: the next request for the default resolves
-            // to the new row, and a model no longer named is evicted only when
-            // its memory is wanted.
+            // Clear the remembered default pointer so read-only consumers see
+            // the switch right away; running servers stay resident until
+            // evicted for memory.
+            container.clear_default_chat_model_pointer();
             info!(model_id = %validated_model_id, "Active chat model set");
             Ok(())
         }
@@ -45,6 +46,7 @@ pub async fn clear_active_chat_model_impl(container: &Container) -> Result<(), A
 
     match use_case.execute().await {
         Ok(()) => {
+            container.clear_default_chat_model_pointer();
             info!("Active chat model cleared");
             Ok(())
         }
@@ -68,7 +70,12 @@ pub async fn clear_active_embedding_model_impl(container: &Container) -> Result<
         Ok(()) => {
             info!("Active embedding model cleared");
             container.invalidate_embedding_cache();
-            info!("Embedding cache invalidated - deactivated embedding model evicted");
+            container.search.runtime_index().unbind().await;
+            container.query_cache().clear();
+            if let Err(error) = container.sync_summary_tier(false).await {
+                tracing::warn!(%error, "Could not clear summary tier after deactivating embedding model");
+            }
+            info!("Embedding cache invalidated, vector index unbound, and query cache cleared");
             Ok(())
         }
         Err(e) => {
@@ -234,7 +241,23 @@ pub async fn set_active_embedding_model_impl(
     let model = container
         .open_embedding_for_activation(&candidate, load_identity)
         .await?;
-    crate::infrastructure::ml::embedding_generation::prepare(container.database(), model.as_ref())
+    let settings = container.get_settings_use_case().execute().await.ok();
+    let search_settings = settings
+        .as_ref()
+        .map(|s| s.search.clone())
+        .unwrap_or_default();
+    let compression = crate::interfaces::di::modules::search::resolve_vector_compression_for_model(
+        &search_settings,
+        Some(&validated_model_id),
+        Some(model.dimension()),
+    );
+    // Prepare the generation and hot-rebind the live USearch index before
+    // flipping the DB active flag so any failure leaves the previous model and
+    // index intact.
+    container
+        .search
+        .runtime_index()
+        .bind_with_compression(model.as_ref(), Some(compression))
         .await?;
 
     match use_case
@@ -244,8 +267,18 @@ pub async fn set_active_embedding_model_impl(
         Ok(()) => {
             info!(model_id = %validated_model_id, "Active embedding model set");
 
-            container.invalidate_embedding_cache();
-            info!("Embedding cache invalidated - new model will be loaded on next access");
+            // Install the already-running embedding service directly into the
+            // runtime so search and indexing use it immediately with zero
+            // unavailable gap, zero double-start, and zero restart.
+            container.install_embedding(model);
+            container.query_cache().clear();
+            if let Err(error) = container
+                .sync_summary_tier(search_settings.summary_index_enabled)
+                .await
+            {
+                tracing::warn!(%error, "Could not sync summary tier after embedding model hot-swap");
+            }
+            info!("Embedding model hot-swapped live; vector index and query cache refreshed");
             Ok(())
         }
         Err(e) => Err(embedding_activation_failed(&validated_model_id, e)),

@@ -44,12 +44,14 @@ describe('SearchTab', () => {
     });
   });
 
-  it('loads and renders backend search settings', async () => {
+  it('loads and renders backend search settings without restart prompts', async () => {
     renderSearchTab();
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Search' })).toBeInTheDocument();
     expect(await screen.findByText('Retrieval')).toBeInTheDocument();
     expect(screen.getByDisplayValue('10')).toBeInTheDocument();
+    expect(screen.getByText(/takes effect immediately/i)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/takes effect after restart/i);
   });
 
   it('offers no switch for reranking, which is always on', async () => {

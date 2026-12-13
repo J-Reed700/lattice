@@ -54,6 +54,7 @@
 pub mod commands;
 pub mod di;
 pub mod dto;
+pub mod local_ai_doctor;
 pub mod settings_side_effects;
 
 pub use commands::*;

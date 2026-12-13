@@ -117,6 +117,16 @@ impl UnloadableArtifacts {
         };
         known.insert(path.to_path_buf(), (stamp, error));
     }
+
+    /// Drop every remembered artifact failure so a live reconnect/reload can
+    /// re-test files after a sidecar or driver recovery without restarting.
+    pub(crate) fn clear(&self) {
+        let mut known = match self.known.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        known.clear();
+    }
 }
 
 pub(crate) struct ModelLoader {

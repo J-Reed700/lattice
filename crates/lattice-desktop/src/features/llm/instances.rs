@@ -476,6 +476,16 @@ impl LlmInstances {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(key.clone());
     }
 
+    /// Clear the remembered Settings default chat model pointer so consumers
+    /// reading the active default never observe a superseded model after a
+    /// chat model or provider switch.
+    pub(crate) fn clear_default(&self) {
+        *self
+            .last_default
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+
     /// Remember that learning work was refused for a window too small.
     pub(crate) fn record_learning_shortfall(&self, shortfall: LearningShortfall) {
         *self
@@ -514,10 +524,46 @@ impl LlmInstances {
         let matched = self
             .pool
             .invalidate(|key| invalidation::matches(key, cause));
+        let default_target_changed = matches!(
+            cause,
+            InvalidationCause::SettingsChanged {
+                previous: Some(prev),
+                current: Some(curr),
+            } if prev.provider != curr.provider
+                || prev.model != curr.model
+                || prev.llama_cpp.model != curr.llama_cpp.model
+                || prev.llama_cpp.url != curr.llama_cpp.url
+                || prev.ollama_url != curr.ollama_url
+        );
+        if default_target_changed
+            || matched.iter().any(|key| {
+                self.last_default
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .as_ref()
+                    == Some(key)
+            })
+        {
+            self.clear_default();
+        }
         tracing::info!(
             matched = ?matched.iter().map(|key| key.model.to_string()).collect::<Vec<_>>(),
             cause = invalidation::describe(cause),
             "model.invalidated"
+        );
+        matched
+    }
+
+    /// Invalidate every loaded model in the pool (for live reconnect & reload
+    /// recovery without restarting Lattice). In-flight requests keep their
+    /// pinned handle until completion; the next request reconnects fresh.
+    pub(crate) fn invalidate_all(&self) -> Vec<ModelKey> {
+        let matched = self.pool.invalidate(|_| true);
+        self.clear_default();
+        self.moved();
+        tracing::info!(
+            matched = ?matched.iter().map(|key| key.model.to_string()).collect::<Vec<_>>(),
+            "model.invalidated_all"
         );
         matched
     }

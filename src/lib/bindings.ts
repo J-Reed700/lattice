@@ -3574,6 +3574,31 @@ async getBackendLogs(limit: number | null) : Promise<Result<BackendLogEntry[], A
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Inspect hardware capabilities, bundled `llama-server` sidecar status, active
+ * chat/embedding server connectivity, and vector index readiness.
+ */
+async getLocalAiDiagnostics() : Promise<Result<LocalAiDiagnostics, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:health|get_local_ai_diagnostics") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Self-healing zero-restart recovery: clears cached runtime/preflight/device
+ * state, reloads active embedding and chat models, hot-rebinds the vector
+ * index, and returns a fresh Local AI Diagnostics report.
+ */
+async reconnectLocalAi() : Promise<Result<LocalAiDiagnostics, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:health|reconnect_local_ai") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getAllTagsWithCounts() : Promise<Result<TagWithCountDto[], ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:tags|get_all_tags_with_counts") };
@@ -7648,6 +7673,7 @@ export type DeleteWorkspaceNoteRequestDto = { noteId: string }
  * verdict is judged against one.
  */
 export type DeviceKindDto = "dedicated" | "unified" | "processor"
+export type DiagnosticSeverity = "ok" | "warning" | "error" | "unconfigured"
 /**
  * What a diff does with one line.
  */
@@ -7975,6 +8001,7 @@ export type EmbeddingCompatibilityDto =
  * We couldn't tell from tags. Treated as not-yet-supported.
  */
 { kind: "unknown" }
+export type EmbeddingRuntimeDiagnostics = { status: DiagnosticSeverity; modelName: string | null; modelId: string | null; loaded: boolean; modelDimension: number | null; summary: string; actionableFix: string | null }
 /**
  * Enhanced search response with caching metadata.
  *
@@ -9093,6 +9120,7 @@ export type HandoffScopeDto =
  * These comments, by id.
  */
 { comments: string[] }
+export type HardwareDiagnostics = { platform: string; cpuArchitecture: string; cpuModel: string | null; cpuCores: number; appleSilicon: boolean; totalRamGb: number; availableRamGb: number; accelerationBackend: string; gpuName: string | null; gpuVramGb: number | null; unifiedMemory: boolean; recommendedQuantizationTier: string; recommendedQuantizationDetail: string }
 /**
  * What a snapshot's head side is.
  */
@@ -11166,6 +11194,12 @@ pinned_by: string[]; loaded_at: string; last_used_at: string; gpu_bytes: number 
  * Why it runs degraded (on CPU), when it does.
  */
 degraded: string | null }
+export type LoadedRuntimeModel = { name: string; provider: string; contextTokens: number; inFlight: number; degraded: string | null }
+export type LocalAiDiagnostics = {
+/**
+ * `"healthy"`, `"degraded"`, or `"action_required"`.
+ */
+overallStatus: string; checkedAt: string; hardware: HardwareDiagnostics; sidecar: SidecarDiagnostics; chatModel: ModelRuntimeDiagnostics; embeddingModel: EmbeddingRuntimeDiagnostics; vectorIndex: VectorIndexDiagnostics; loadedRuntimeModels: LoadedRuntimeModel[] }
 /**
  * Per-model launch configuration for a bundled local GGUF model.
  */
@@ -11483,6 +11517,7 @@ export type ModelRef =
  * A cloud provider's model; the key comes from the keyring.
  */
 { kind: "cloud"; provider: CloudProvider; model: string }
+export type ModelRuntimeDiagnostics = { status: DiagnosticSeverity; provider: string; modelName: string | null; modelId: string | null; endpoint: string | null; reachable: boolean; loaded: boolean; availableModels: string[]; summary: string; actionableFix: string | null }
 /**
  * Model search result DTO for frontend.
  */
@@ -12994,6 +13029,7 @@ export type SideDto =
  * The new version.
  */
 "head"
+export type SidecarDiagnostics = { status: DiagnosticSeverity; binaryName: string; resolvedPath: string; exists: boolean; executable: boolean; version: string | null; summary: string; actionableFix: string | null }
 export type SignatureParam = { name: string;
 /**
  * The Python annotation: `list[int]`.
@@ -14303,6 +14339,7 @@ export type VectorIndexCompressionSettingsDto = { mode: VectorIndexCompressionMo
  * active model's real dimension where the index is opened.
  */
 dims: number; quantization: VectorQuantizationDto }
+export type VectorIndexDiagnostics = { status: DiagnosticSeverity; boundIdentity: string | null; indexDimension: number; modelDimension: number | null; dimensionCompatible: boolean; indexedVectors: number; totalChunks: number; compression: string; summary: string; actionableFix: string | null }
 /**
  * Scalar type the index stores each vector component as.
  */
@@ -14837,6 +14874,7 @@ export type CommandArgs = {
 	get_learning_source_trust: { request: GetLearningSourceTrustRequestDto };
 	get_learning_source_version: { request: GetLearningSourceVersionRequestDto };
 	get_learning_source_workspace: { id: string };
+	get_local_ai_diagnostics: void;
 	get_mentions_by_type: { mentionType: string };
 	get_mentions_for_document: { documentId: string };
 	get_model_catalog_stats: void;
@@ -15018,6 +15056,7 @@ export type CommandArgs = {
 	read_web_page: { url: string };
 	reassess_learning_source_trust: { request: ReassessLearningSourceTrustRequestDto };
 	recommend_chat_models: void;
+	reconnect_local_ai: void;
 	refresh_learning_source: { request: RefreshLearningSourceRequestDto };
 	refresh_model_catalog: void;
 	regenerate_response: { conversationId: string; toolPreferences?: ToolPreferences | null; requestId?: string | null; model?: ModelRef | null };
@@ -15378,6 +15417,7 @@ export type CommandResults = {
 	get_learning_source_trust: LearningSourceTrustViewDto;
 	get_learning_source_version: LearningSourceVersionDto;
 	get_learning_source_workspace: LearningSourceWorkspaceDto;
+	get_local_ai_diagnostics: LocalAiDiagnostics;
 	get_mentions_by_type: MentionDto[];
 	get_mentions_for_document: GetMentionsForDocumentResultDto;
 	get_model_catalog_stats: ModelCatalogStats;
@@ -15559,6 +15599,7 @@ export type CommandResults = {
 	read_web_page: WebPageDto;
 	reassess_learning_source_trust: LearningSourceTrustViewDto;
 	recommend_chat_models: RecommendationDto[];
+	reconnect_local_ai: LocalAiDiagnostics;
 	refresh_learning_source: LearningSourceWorkspaceDto;
 	refresh_model_catalog: null;
 	regenerate_response: ChatResponse;

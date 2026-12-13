@@ -211,6 +211,12 @@ impl SidecarRegistry {
             .filter(|e| e.child.lock().is_some())
             .count()
     }
+
+    /// Clear cached `--version` preflight verdicts so live recovery re-checks
+    /// every bundled sidecar binary without restarting Lattice.
+    pub fn clear_preflight_cache(&self) {
+        self.preflight.clear();
+    }
 }
 
 /// A running server as GPU arithmetic sees it: started for `config`, it may

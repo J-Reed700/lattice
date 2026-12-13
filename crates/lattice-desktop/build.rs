@@ -318,6 +318,8 @@ fn main() {
                     "get_version",
                     "initialize_database",
                     "get_backend_logs",
+                    "get_local_ai_diagnostics",
+                    "reconnect_local_ai",
                 ]),
             )
             .plugin(

@@ -6,8 +6,8 @@
 use std::time::Duration;
 
 use lattice_core::application::ports::{AcceleratorProbe, ComputeType, GpuInfo};
+use parking_lot::RwLock;
 use tauri::AppHandle;
-use tokio::sync::OnceCell;
 
 use super::gpu::{is_integrated_gpu, map_vendor_from_name, GPUVendor};
 
@@ -166,16 +166,17 @@ fn parse_mib(field: &str) -> Option<u64> {
     }
 }
 
-/// What the sidecar reported it can run on, probed once per app: enumeration
-/// costs a backend init, and the set of installed GPUs does not change while
-/// the app runs.
+/// What the sidecar reported it can run on, cached after the first probe and
+/// refreshable on demand (e.g. from Local AI Diagnostics recovery without
+/// restarting Lattice).
 ///
 /// The container owns one. The model loads and the startup preflight probe
 /// through it; the system-info adapter, which has no `AppHandle`, reads what
 /// they found.
 #[derive(Debug, Default)]
 pub struct BackendDevices {
-    probed: OnceCell<Vec<BackendDevice>>,
+    probed: RwLock<Option<Vec<BackendDevice>>>,
+    probe_gate: tokio::sync::Mutex<()>,
 }
 
 impl BackendDevices {
@@ -185,20 +186,39 @@ impl BackendDevices {
 
     /// Ask the sidecar what it can run on, caching the answer.
     ///
-    /// An empty slice means the probe ran and found nothing, or could not run
+    /// An empty Vec means the probe ran and found nothing, or could not run
     /// at all; both leave the caller on its fallback path rather than asserting
     /// a machine has no GPU.
-    pub async fn detect(&self, app: &AppHandle) -> &[BackendDevice] {
-        self.probed
-            .get_or_init(|| async { probe(app).await.unwrap_or_default() })
-            .await
-            .as_slice()
+    pub async fn detect(&self, app: &AppHandle) -> Vec<BackendDevice> {
+        if let Some(cached) = self.cached() {
+            return cached;
+        }
+        let _gate = self.probe_gate.lock().await;
+        if let Some(cached) = self.cached() {
+            return cached;
+        }
+        let devices = probe(app).await.unwrap_or_default();
+        *self.probed.write() = Some(devices.clone());
+        devices
+    }
+
+    /// Clear any cached device list and re-probe `--list-devices` live.
+    pub async fn refresh(&self, app: &AppHandle) -> Vec<BackendDevice> {
+        let _gate = self.probe_gate.lock().await;
+        let devices = probe(app).await.unwrap_or_default();
+        *self.probed.write() = Some(devices.clone());
+        devices
+    }
+
+    /// Clear the cached answer without re-probing immediately.
+    pub fn invalidate(&self) {
+        *self.probed.write() = None;
     }
 
     /// The cached answer for callers with no `AppHandle`. `None` means nothing
     /// has probed yet, which is different from "no devices".
-    pub fn cached(&self) -> Option<&[BackendDevice]> {
-        self.probed.get().map(Vec::as_slice)
+    pub fn cached(&self) -> Option<Vec<BackendDevice>> {
+        self.probed.read().clone()
     }
 }
 
@@ -206,7 +226,8 @@ impl BackendDevices {
 /// sidecar listed, or `None` before anything has probed.
 impl AcceleratorProbe for BackendDevices {
     fn probed_gpu(&self) -> Option<GpuInfo> {
-        let device = offload_device(self.cached()?)?;
+        let devices = self.cached()?;
+        let device = offload_device(&devices)?;
 
         Some(GpuInfo {
             name: device.name.clone(),

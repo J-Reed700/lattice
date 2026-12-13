@@ -30,17 +30,25 @@ impl Container {
         self.embedding_runtime.invalidate();
     }
 
+    /// Atomically install a ready embedding model into the runtime cache so
+    /// dynamic consumers switch immediately without a second cold start or
+    /// unavailable window.
+    pub fn install_embedding(&self, model: Arc<dyn EmbeddingPort>) {
+        self.embedding_runtime.install(model);
+    }
+
     /// Start a server for `model` under `identity`, so activation can
-    /// prepare the vector store against it before the model becomes active.
+    /// prepare and hot-bind the vector store against it before installing it
+    /// live into the embedding runtime.
     pub(crate) async fn open_embedding_for_activation(
         &self,
         model: &DownloadedModel,
         identity: ArtifactIdentity,
-    ) -> Result<Box<dyn EmbeddingPort>> {
+    ) -> Result<Arc<dyn EmbeddingPort>> {
         let service =
             LlamaEmbeddingService::start(Arc::clone(&self.embedding_starter), model, identity)
                 .await?;
-        Ok(Box::new(service))
+        Ok(Arc::new(service))
     }
 
     /// The shared embedding runtime and the loader it falls back to, as one
