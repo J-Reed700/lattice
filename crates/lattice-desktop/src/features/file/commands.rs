@@ -7,7 +7,7 @@ use crate::interfaces::di::Container;
 use lattice_core::shared::error::AppError;
 use tauri::State;
 
-pub use lattice_core::application::contracts::file_library::{IndexedFolder, IndexingActivity};
+use lattice_core::application::contracts::file_library::{IndexedFolder, IndexingActivity};
 
 /// Core implementation - Opens a file in the system's default application or returns internal rendering info
 ///

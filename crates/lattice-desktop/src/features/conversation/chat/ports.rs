@@ -6,10 +6,10 @@ pub(crate) use super::TurnSource;
 use crate::features::conversation::workspace_dto::ConversationWebSourceSnapshotDto;
 use async_trait::async_trait;
 use lattice_core::application::contracts::search::{CorpusDocument, CorpusPassage};
-pub(crate) use lattice_core::application::contracts::settings::SettingsDto;
+use lattice_core::application::contracts::settings::SettingsDto;
 use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult, ToolDefinition};
 use lattice_core::application::contracts::turn_focus::TurnFocus;
-pub(crate) use lattice_core::application::contracts::web::FetchUrlContentOutput;
+use lattice_core::application::contracts::web::FetchUrlContentOutput;
 use lattice_core::application::ports::conversation_memory::{
     ConversationMemoryPort, ConversationMemoryReadPort,
 };

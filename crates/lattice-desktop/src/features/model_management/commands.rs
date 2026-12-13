@@ -16,13 +16,13 @@
 //! - `get_model_catalog_stats` - Get cache statistics
 
 use crate::features::model_management::cache_adapter::ModelCatalogStats;
-use crate::features::model_management::domain::ModelMetadata;
 use crate::interfaces::di::Container;
 use crate::interfaces::dto::{
     FitVerdictDto, ModelFileRefDto, ModelRecommendationDto, ModelSearchResultDto, RecommendationDto,
 };
 use lattice_core::domain::models::curated::{curated_models_matching, listed_curated_models};
 use lattice_core::domain::models::selection::EmbeddingCompatibility;
+use lattice_core::domain::models::selection::ModelMetadata;
 use lattice_core::domain::{
     ModelCatalogService, ModelCategory, ModelSource, SearchFilters, SystemCapabilities,
 };

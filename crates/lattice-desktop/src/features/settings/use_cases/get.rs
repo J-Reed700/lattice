@@ -1,7 +1,7 @@
 //! Get Settings Use Case
 
-use crate::features::settings::dto::{SettingsCategory, SettingsDto};
 use async_trait::async_trait;
+use lattice_core::application::contracts::settings::{SettingsCategory, SettingsDto};
 use lattice_core::application::ports::{SettingsReaderPort, SettingsRepositoryPort};
 use lattice_core::shared::error::Result;
 use std::sync::Arc;

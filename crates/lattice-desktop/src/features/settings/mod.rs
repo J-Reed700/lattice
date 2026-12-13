@@ -6,7 +6,6 @@
 //!
 //! ## Public surface
 //!
-//! - `crate::features::settings::dto` — settings DTOs (directory-shaped)
 //! - `crate::features::settings::mapper` — SettingsMapper
 //! - `crate::features::settings::use_cases` — settings use cases
 //! - `crate::features::settings::repository::SettingsRepository`
@@ -21,7 +20,6 @@
 //! feature — it's huggingface's concern.
 
 pub mod di;
-pub mod dto;
 pub mod mapper;
 pub mod plugin;
 pub mod privacy_gate;

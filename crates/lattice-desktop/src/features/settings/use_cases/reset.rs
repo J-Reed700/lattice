@@ -1,6 +1,8 @@
 //! Reset Settings Use Case
 
-use crate::features::settings::dto::{ResetSettingsRequestDto, SettingsCategory, SettingsDto};
+use lattice_core::application::contracts::settings::{
+    ResetSettingsRequestDto, SettingsCategory, SettingsDto,
+};
 use lattice_core::application::ports::{
     NoopSettingsSideEffects, SettingsRepositoryPort, SettingsSideEffectsPort,
 };

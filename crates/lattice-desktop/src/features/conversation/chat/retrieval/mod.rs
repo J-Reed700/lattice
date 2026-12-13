@@ -1,6 +1,7 @@
-use crate::features::conversation::chat::ports::{ChatRuntime, SettingsDto};
+use crate::features::conversation::chat::ports::ChatRuntime;
 use crate::features::conversation::chat::router::RouterAction;
 use lattice_core::application::contracts::search::{SearchResponseDto, SearchResultDto};
+use lattice_core::application::contracts::settings::SettingsDto;
 use lattice_core::application::contracts::settings::{
     RetrievalTuningSettingsDto, RouterSettingsDto, ToolOutputSettingsDto,
 };

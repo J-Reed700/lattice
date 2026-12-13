@@ -74,15 +74,6 @@
 #                                                         interfaces/di; held at zero, so never
 #                                                         listed here
 
-feature-reexport features/conversation/chat/ports.rs lattice_core 2
-feature-reexport features/favorites/dto.rs lattice_core 1
-feature-reexport features/file/commands.rs lattice_core 2
-feature-reexport features/indexing/outcome.rs lattice_core 1
-feature-reexport features/llm/engine/models.rs lattice_core 1
-feature-reexport features/model_management/domain.rs lattice_core 1
-feature-reexport features/recent/dto.rs lattice_core 1
-feature-reexport features/settings/dto/mod.rs lattice_core 1
-
 old-model-call application/services/claim_verification.rs answer 1
 old-model-call application/services/completion_input.rs legacy 2
 old-model-call application/services/source_trust.rs answer 1

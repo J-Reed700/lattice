@@ -2,7 +2,7 @@
 //!
 //! Converts between recent document domain models and DTOs.
 
-use crate::features::recent::dto::RecentDocumentDto;
+use lattice_core::application::contracts::recent_documents::RecentDocumentRecord as RecentDocumentDto;
 
 pub struct RecentDocumentMapper;
 

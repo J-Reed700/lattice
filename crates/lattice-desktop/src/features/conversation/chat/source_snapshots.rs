@@ -6,11 +6,10 @@
 //! wins — and later reads of the same URL in the same conversation are served
 //! from the archive instead of the network.
 
-use crate::features::conversation::chat::ports::{
-    ChatRecords, ChatRuntime, ChatStorage, FetchUrlContentOutput,
-};
+use crate::features::conversation::chat::ports::{ChatRecords, ChatRuntime, ChatStorage};
 use crate::features::conversation::chat::reply_text::ReplyText;
 use lattice_core::application::contracts::sources::{SourceDto, WebSnapshotDto};
+use lattice_core::application::contracts::web::FetchUrlContentOutput;
 use std::collections::HashMap;
 use tracing::warn;
 
