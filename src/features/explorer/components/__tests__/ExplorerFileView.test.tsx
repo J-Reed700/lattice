@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -42,7 +42,8 @@ function showView() {
 describe('a cited path that is not a file', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useExplorerStore.setState({ expanded: new Set(), openPath: null, back: [], forward: [], selection: null, highlight: null, aliases: {} });
+    localStorage.clear();
+    useExplorerStore.setState({ expanded: new Set(), openPath: null, back: [], forward: [], selection: null, highlight: null, aliases: {}, wrap: true });
     mocks.read.mockImplementation(async (_root: string, path: string) => {
       const text = FILES[path];
       return text === undefined
@@ -138,5 +139,35 @@ describe('a cited path that is not a file', () => {
     expect(alert).toHaveTextContent('search limit');
     expect(alert).not.toHaveTextContent('No file');
     expect(useExplorerStore.getState().openPath).toBe('crash/mod.rs');
+  });
+
+  it('wraps lines in the file view by default and toggles wrapping from the header or Alt+Z', async () => {
+    const user = userEvent.setup();
+    useExplorerStore.getState().openFile('contracts/effect_api.hpp');
+    showView();
+
+    const editorContent = await screen.findByRole('textbox', { name: 'Contents of contracts/effect_api.hpp' });
+    expect(editorContent).toHaveTextContent('struct Effect {};');
+    const wrapButton = screen.getByRole('button', { name: 'Wrap lines' });
+    const content = () => document.querySelector('.cm-content')!;
+
+    expect(wrapButton).toHaveAttribute('aria-pressed', 'true');
+    expect(content()).toHaveClass('cm-lineWrapping');
+
+    await user.click(wrapButton);
+    expect(wrapButton).toHaveAttribute('aria-pressed', 'false');
+    expect(content()).not.toHaveClass('cm-lineWrapping');
+    expect(localStorage.getItem('explorer.wrap')).toBe('false');
+
+    // Alt+Z in an external field (like the chat composer) is ignored; Alt+Z in the file view toggles wrap back on.
+    const composer = document.body.appendChild(document.createElement('textarea'));
+    fireEvent.keyDown(composer, { key: 'z', code: 'KeyZ', altKey: true });
+    expect(content()).not.toHaveClass('cm-lineWrapping');
+    composer.remove();
+
+    fireEvent.keyDown(content(), { key: 'Ω', code: 'KeyZ', altKey: true });
+    expect(wrapButton).toHaveAttribute('aria-pressed', 'true');
+    expect(content()).toHaveClass('cm-lineWrapping');
+    expect(localStorage.getItem('explorer.wrap')).toBe('true');
   });
 });

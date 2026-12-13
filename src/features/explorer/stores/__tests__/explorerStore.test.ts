@@ -6,7 +6,7 @@ import { currentExplorerFocus, useExplorerStore as store } from '../explorerStor
 
 beforeEach(() => {
   localStorage.clear();
-  store.setState({ root: null, expanded: new Set(), openPath: null, back: [], forward: [], selection: null, highlight: null, aliases: {} });
+  store.setState({ root: null, expanded: new Set(), openPath: null, back: [], forward: [], selection: null, highlight: null, aliases: {}, wrap: true });
 });
 afterEach(() => { vi.restoreAllMocks(); localStorage.clear(); });
 
@@ -127,6 +127,21 @@ describe('Explorer session invariants', () => {
     expect(initial.size).toBe(0);
     expect([...opened]).toEqual(['src']);
     expect(store.getState().expanded.size).toBe(0);
+  });
+
+  it('keeps the line-wrap preference across folders and persists it', () => {
+    expect(store.getState().wrap).toBe(true);
+    store.getState().toggleWrap();
+    expect(store.getState().wrap).toBe(false);
+    expect(localStorage.getItem('explorer.wrap')).toBe('false');
+
+    store.getState().setRoot(root);
+    store.getState().setRoot({ root: '/work/other', name: 'other' });
+    expect(store.getState().wrap).toBe(false);
+
+    store.getState().toggleWrap();
+    expect(store.getState().wrap).toBe(true);
+    expect(localStorage.getItem('explorer.wrap')).toBe('true');
   });
 
   it('keeps the open folder usable when storage writes fail', () => {
