@@ -271,6 +271,7 @@ impl LearningRepository {
             interval_days: 0,
             review_count: 0,
             lapses: 0,
+            suspended: false,
         };
         StudyRepository::insert_learning_card_in_transaction(&mut tx, &card).await?;
         let origin: String = row.get("origin");

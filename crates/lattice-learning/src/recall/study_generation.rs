@@ -101,6 +101,7 @@ impl ChoiceCard<'_> {
             interval_days: 0,
             review_count: 0,
             lapses: 0,
+            suspended: false,
         }
     }
 }

@@ -2115,6 +2115,54 @@ async createInterviewStudyDeck(request: CreateInterviewStudyDeckRequestDto) : Pr
     else return { status: "error", error: e  as any };
 }
 },
+async createStudyDeck(request: CreateStudyDeckRequestDto) : Promise<Result<StudyDeckDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:learning|create_study_deck", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async addStudyCard(request: AddStudyCardRequestDto) : Promise<Result<StudyCardDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:learning|add_study_card", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteStudyCard(id: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:learning|delete_study_card", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setStudyCardFormat(request: SetStudyCardFormatRequestDto) : Promise<Result<StudyCardDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:learning|set_study_card_format", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setStudyCardSuspended(request: SetStudyCardSuspendedRequestDto) : Promise<Result<StudyCardDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:learning|set_study_card_suspended", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async resetStudyCardProgress(id: string) : Promise<Result<StudyCardDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:learning|reset_study_card_progress", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async createLearningTangent(request: CreateLearningTangentRequestDto) : Promise<Result<LearningTangentDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:learning|create_learning_tangent", { request }) };
@@ -5355,6 +5403,10 @@ export type AddLearningDocumentSourceRequestDto = { operationId: string; sourceI
 export type AddLearningQuizMissesToRecallRequestDto = { operationId: string; programId: string; formId: string; itemIds: string[] }
 export type AddLearningTextSourceRequestDto = { operationId: string; sourceId: string; versionId: string; programId: string; title: string; publisher: string | null; text: string }
 export type AddLearningWebSourceRequestDto = { operationId: string; sourceId: string; versionId: string; programId: string; url: string; freshnessPolicy: LearningSourcePolicy }
+/**
+ * Add a learner-authored card directly to an existing study deck.
+ */
+export type AddStudyCardRequestDto = { deckId: string; format: StudyCardFormat; question: string; answer: string; options?: string[]; correctIndex?: number; explanation?: string; topic?: string }
 export type AdoptLearningSourceVersionRequestDto = { operationId: string; programId: string; sourceId: string; versionId: string; expectedRevision: number }
 /**
  * The outcome of asking for a review with AI.
@@ -7533,6 +7585,10 @@ export type CreateLearningCanvasSnapshotRequestDto = { operationId: string; snap
 export type CreateLearningSourceSelectorRequestDto = { operationId: string; selectorId: string; programId: string; sourceId: string; sourceVersionId: string; startByte: number; endByte: number }
 export type CreateLearningTangentRequestDto = { programId: string; moduleId: string; lessonId: string; sectionIndex?: number | null; sectionTitle?: string | null; selectedText: string }
 export type CreatePassageReferenceRequestDto = { documentId: string; chunkId: string | null; filePath: string; fileName: string; locator: string | null; text: string; title: string | null; note: string | null }
+/**
+ * Create a blank, learner-authored study deck without generating cards from documents.
+ */
+export type CreateStudyDeckRequestDto = { title: string; focus?: string; studyGoal?: string }
 export type CreateTangentRequestDto = { conversationId: string; messageId: string; selectedText: string }
 /**
  * A tutor chat to make: the course it teaches from, the lesson it is opened
@@ -10585,7 +10641,7 @@ activeFormId: string | null; activeFormStartedAt: number | null; activeFormUpdat
 export type LearningQuizVerdict = "not_taken" | "pending" | "passed" | "not_passed"
 export type LearningQuoteMatch = { status: LearningQuoteMatchStatus; startByte: number | null; endByte: number | null; candidateCount: number }
 export type LearningQuoteMatchStatus = "exact" | "context_disambiguated" | "ambiguous" | "not_found"
-export type LearningRecallCardDto = { id: string; format: LearningRecallCardFormat; content: LearningRecallContentDto; sourceVersionIds: string[]; contentRevision: number; scheduler: LearningRecallSchedulerStateDto; versions: LearningRecallCardVersionDto[]; createdAt: number; updatedAt: number }
+export type LearningRecallCardDto = { id: string; format: LearningRecallCardFormat; content: LearningRecallContentDto; sourceVersionIds: string[]; contentRevision: number; scheduler: LearningRecallSchedulerStateDto; versions: LearningRecallCardVersionDto[]; suspended?: boolean; createdAt: number; updatedAt: number }
 export type LearningRecallCardFormat = "multiple_choice" | "question_answer" | "cloze" | "reverse" | "code_prediction" | "reconstruction"
 export type LearningRecallCardVersionDto = { revision: number; format: LearningRecallCardFormat; content: LearningRecallContentDto; sourceVersionIds: string[]; changeReason: string; createdAt: number }
 export type LearningRecallContentDto = { prompt: string; answer: string; explanation: string;
@@ -12925,6 +12981,15 @@ export type SetJournalEntryPinnedRequestDto = { journalSpaceId: string; conversa
 export type SetPracticeClockRequestDto = { programId: string; sessionId: string; open: boolean }
 export type SetPracticeSettingRequestDto = { operationId: string; programId: string; sessionId: string; setting: Setting; expectedRevision: number }
 /**
+ * Convert an existing study card between question-answer and multiple-choice formats
+ * while preserving its review schedule and citations.
+ */
+export type SetStudyCardFormatRequestDto = { cardId: string; format: StudyCardFormat; answer: string; options?: string[]; correctIndex?: number }
+/**
+ * Pause or resume a single study card without deleting it or losing its schedule.
+ */
+export type SetStudyCardSuspendedRequestDto = { cardId: string; suspended: boolean }
+/**
  * Set or clear the moment a deck must be remembered by.
  */
 export type SetStudyDeckTargetRequestDto = { deckId: string; targetAt: number | null }
@@ -13465,7 +13530,7 @@ export type StudyCardDto = { id: string; format?: StudyCardFormat; deckId: strin
  * Every passage cited by the answer. `source` remains the primary passage
  * for compatibility with decks created before multi-citation cards.
  */
-citations?: StudySourceDto[]; topic: string; dueAt: number; intervalDays: number; reviewCount: number; lapses: number }
+citations?: StudySourceDto[]; topic: string; dueAt: number; intervalDays: number; reviewCount: number; lapses: number; suspended?: boolean }
 export type StudyCardFormat = "multiple_choice" | "question_answer"
 export type StudyDeckDto = { id: string; title: string; focus: string; studyGoal?: string; modelName: string; createdAt: number;
 /**
@@ -13473,7 +13538,7 @@ export type StudyDeckDto = { id: string; title: string; focus: string; studyGoal
  * before then are spaced to land before it.
  */
 targetAt?: number | null; cards: StudyCardDto[] }
-export type StudyDeckSummaryDto = { id: string; title: string; focus: string; studyGoal?: string; createdAt: number; cardCount: number; dueCount: number; quizAttempts: number; quizCorrect: number; targetAt?: number | null }
+export type StudyDeckSummaryDto = { id: string; title: string; focus: string; studyGoal?: string; createdAt: number; cardCount: number; dueCount: number; suspendedCount?: number; quizAttempts: number; quizCorrect: number; targetAt?: number | null }
 export type StudyRating = "again" | "hard" | "good" | "easy"
 export type StudySourceDto = { chunkId: string; documentId: string; fileName: string; filePath: string; excerpt: string;
 /**
@@ -14635,6 +14700,7 @@ export type CommandArgs = {
 	add_learning_quiz_misses_to_recall: { request: AddLearningQuizMissesToRecallRequestDto };
 	add_learning_text_source: { request: AddLearningTextSourceRequestDto; checkWaiting: boolean; onProgress: TAURI_CHANNEL<ClaimAttachProgressDto> };
 	add_learning_web_source: { request: AddLearningWebSourceRequestDto; checkWaiting: boolean; onProgress: TAURI_CHANNEL<ClaimAttachProgressDto> };
+	add_study_card: { request: AddStudyCardRequestDto };
 	add_watch_folder: { path: string };
 	adopt_learning_source_version: { request: AdoptLearningSourceVersionRequestDto };
 	apply_content_edit: { request: ContentEditRequest };
@@ -14706,6 +14772,7 @@ export type CommandArgs = {
 	create_learning_tangent: { request: CreateLearningTangentRequestDto };
 	create_mention: { name: string; mentionType: string; metadata?: string | null };
 	create_passage_reference: { request: CreatePassageReferenceRequestDto };
+	create_study_deck: { request: CreateStudyDeckRequestDto };
 	create_tutor_chat: { request: CreateTutorChatRequestDto };
 	create_workspace_note: { request: CreateWorkspaceNoteRequestDto };
 	critique_lesson_response: { request: CritiqueLessonResponseRequestDto };
@@ -14723,6 +14790,7 @@ export type CommandArgs = {
 	delete_mention: { mentionId: string };
 	delete_model: { modelId: string; deleteFile: boolean };
 	delete_passage_reference: { id: string };
+	delete_study_card: { id: string };
 	delete_study_deck: { id: string };
 	delete_workspace_note: { request: DeleteWorkspaceNoteRequestDto };
 	detect_system_capabilities: void;
@@ -15052,6 +15120,7 @@ export type CommandArgs = {
 	rescan_vault: void;
 	reset_learning_lesson_preparation: { request: ResetLearningLessonPreparationRequestDto };
 	reset_settings: void;
+	reset_study_card_progress: { id: string };
 	resolve_learning_claim: { request: ResolveLearningClaimRequestDto };
 	resolve_learning_claims: { request: ResolveLearningClaimsRequestDto };
 	resolve_wikilink: { target: string; sourcePath: string; availableDocuments: DocumentRefDto[] };
@@ -15113,6 +15182,8 @@ export type CommandArgs = {
 	set_practice_clock: { request: SetPracticeClockRequestDto };
 	set_practice_setting: { request: SetPracticeSettingRequestDto };
 	set_source_trust_override: { request: LearningTrustOverrideInputDto };
+	set_study_card_format: { request: SetStudyCardFormatRequestDto };
+	set_study_card_suspended: { request: SetStudyCardSuspendedRequestDto };
 	set_study_deck_target: { request: SetStudyDeckTargetRequestDto };
 	settle_learning_teaching_findings: { request: SettleLearningTeachingFindingsRequestDto };
 	show_in_folder: { path: string };
@@ -15176,6 +15247,7 @@ export type CommandResults = {
 	add_learning_quiz_misses_to_recall: LearningQuizMissesToRecallDto;
 	add_learning_text_source: LearningSourceWorkspaceDto;
 	add_learning_web_source: LearningSourceWorkspaceDto;
+	add_study_card: StudyCardDto;
 	add_watch_folder: null;
 	adopt_learning_source_version: LearningSourceWorkspaceDto;
 	apply_content_edit: ContentEditOutcome;
@@ -15247,6 +15319,7 @@ export type CommandResults = {
 	create_learning_tangent: LearningTangentDto;
 	create_mention: MentionDto;
 	create_passage_reference: PassageReferenceDto;
+	create_study_deck: StudyDeckDto;
 	create_tutor_chat: ConversationDto;
 	create_workspace_note: WorkspaceNoteDto;
 	critique_lesson_response: LessonResponseCritiqueDto;
@@ -15264,6 +15337,7 @@ export type CommandResults = {
 	delete_mention: null;
 	delete_model: null;
 	delete_passage_reference: null;
+	delete_study_card: null;
 	delete_study_deck: null;
 	delete_workspace_note: null;
 	detect_system_capabilities: SystemCapabilitiesResponse;
@@ -15593,6 +15667,7 @@ export type CommandResults = {
 	rescan_vault: RescanSummary;
 	reset_learning_lesson_preparation: ResetLearningLessonPreparationResultDto;
 	reset_settings: SettingsDto;
+	reset_study_card_progress: StudyCardDto;
 	resolve_learning_claim: ResolveLearningClaimResultDto;
 	resolve_learning_claims: ResolveLearningClaimResultDto;
 	resolve_wikilink: ResolveLinkResponse;
@@ -15654,6 +15729,8 @@ export type CommandResults = {
 	set_practice_clock: ClockDto;
 	set_practice_setting: PracticeSessionDto;
 	set_source_trust_override: LearningTrustChangeResultDto;
+	set_study_card_format: StudyCardDto;
+	set_study_card_suspended: StudyCardDto;
 	set_study_deck_target: StudyDeckDto;
 	settle_learning_teaching_findings: null;
 	show_in_folder: null;

@@ -356,6 +356,7 @@ async fn a_card_without_a_profile_is_edited_in_study_cards_alone() -> Result<()>
                 interval_days: 0,
                 review_count: 0,
                 lapses: 0,
+                suspended: false,
             }],
         })
         .await?;
@@ -667,5 +668,124 @@ async fn converting_a_card_ends_its_undo_chain() -> Result<()> {
         matches!(refused, Err(AppError::InvalidState(ref msg)) if msg == "This was replaced after that change, so the change can't be undone."),
         "{refused:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn deck_metadata_and_card_topic_edit_and_revert_through_content_edits() -> Result<()> {
+    use crate::edits::keys::deck_ref;
+
+    let pool = tests::pool().await?;
+    let db = Database::new(pool.clone());
+    let repo = StudyRepository::new(db.clone());
+
+    let deck_id = id();
+    let card_id = id();
+    repo.save(&StudyDeckDto {
+        id: deck_id.clone(),
+        title: "Original deck".into(),
+        focus: "Chapter 1".into(),
+        study_goal: "Understand basics".into(),
+        model_name: "manual".into(),
+        created_at: 100,
+        target_at: None,
+        cards: vec![StudyCardDto {
+            id: card_id.clone(),
+            format: StudyCardFormat::QuestionAnswer,
+            deck_id: deck_id.clone(),
+            question: "What is ownership?".into(),
+            answer: "Each value has one owner.".into(),
+            options: vec![],
+            correct_index: 0,
+            explanation: String::new(),
+            source: StudySourceDto {
+                chunk_id: "c1".into(),
+                document_id: String::new(),
+                file_name: "Personal card".into(),
+                file_path: String::new(),
+                excerpt: "Learner-authored flashcard.".into(),
+                url: None,
+                citation_id: 1,
+                support: Default::default(),
+            },
+            citations: vec![],
+            topic: "Memory".into(),
+            due_at: 100,
+            interval_days: 0,
+            review_count: 0,
+            lapses: 0,
+            suspended: false,
+        }],
+    })
+    .await?;
+
+    let edits = content_edits(&db)?;
+
+    // Edit deck metadata via study.deck ContentKind.
+    let opened_deck = edits.open(&deck_ref(&deck_id)).await?;
+    let applied_deck = edits
+        .apply(&ContentEditRequest {
+            edit_id: id(),
+            content: deck_ref(&deck_id),
+            expected_revision: opened_deck.revision,
+            ops: vec![
+                EditOp::Replace {
+                    path: "/title".into(),
+                    value: json!("Renamed deck"),
+                },
+                EditOp::Replace {
+                    path: "/focus".into(),
+                    value: json!("Chapter 2"),
+                },
+                EditOp::Replace {
+                    path: "/studyGoal".into(),
+                    value: json!("Master ownership"),
+                },
+            ],
+            source: EditSource::Learner,
+            target: None,
+        })
+        .await?;
+    let updated_deck = repo.get(&deck_id).await?;
+    assert_eq!(updated_deck.title, "Renamed deck");
+    assert_eq!(updated_deck.focus, "Chapter 2");
+    assert_eq!(updated_deck.study_goal, "Master ownership");
+
+    // Revert deck edit restores original metadata.
+    let reopened_deck = edits.open(&deck_ref(&deck_id)).await?;
+    edits
+        .revert(&RevertContentEditRequest {
+            revert_id: id(),
+            edit_id: applied_deck.edit_id,
+            expected_revision: reopened_deck.revision,
+            and_later: false,
+        })
+        .await?;
+    let reverted_deck = repo.get(&deck_id).await?;
+    assert_eq!(reverted_deck.title, "Original deck");
+    assert_eq!(reverted_deck.focus, "Chapter 1");
+
+    // Edit card topic via study.card ContentKind.
+    let opened_card = edits.open(&card_ref(&card_id)).await?;
+    edits
+        .apply(&edit_request(
+            &card_id,
+            opened_card.revision,
+            vec![EditOp::Replace {
+                path: "/topic".into(),
+                value: json!("Ownership & Lifetimes"),
+            }],
+        ))
+        .await?;
+    assert_eq!(repo.get(&deck_id).await?.cards[0].topic, "Ownership & Lifetimes");
+
+    // Deleting the card triggers cleanup of its content_edits rows.
+    repo.delete_card(&card_id).await?;
+    let remaining_edits: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM content_edits WHERE kind='study.card' AND content_key=?")
+            .bind(&card_id)
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(remaining_edits, 0);
     Ok(())
 }

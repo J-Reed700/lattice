@@ -11,7 +11,17 @@ import {
   studyDeckKey,
 } from '@/features/learning/api/learningQueryKeys';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
-import type { CreateInterviewStudyDeckRequestDto, GenerateConversationStudyDeckRequestDto, GenerateStudyDeckRequestDto, ReviewStudyCardRequestDto, SetStudyDeckTargetRequestDto } from '@/lib/bindings';
+import type {
+  AddStudyCardRequestDto,
+  CreateInterviewStudyDeckRequestDto,
+  CreateStudyDeckRequestDto,
+  GenerateConversationStudyDeckRequestDto,
+  GenerateStudyDeckRequestDto,
+  ReviewStudyCardRequestDto,
+  SetStudyCardFormatRequestDto,
+  SetStudyCardSuspendedRequestDto,
+  SetStudyDeckTargetRequestDto,
+} from '@/lib/bindings';
 import { toast } from '@/stores/toastStore';
 import type { ApiResult } from '@/types';
 
@@ -112,5 +122,56 @@ export function useCreateInterviewDeck() {
       client.setQueryData(studyDeckKey(deck.id), deck);
       void invalidateRecallChanged(client);
     },
+  });
+}
+export function useCreateFlashcardDeck() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (request: CreateStudyDeckRequestDto) => data(api.createStudyDeck(request)),
+    onSuccess: (deck) => {
+      client.setQueryData(studyDeckKey(deck.id), deck);
+      void invalidateRecallChanged(client);
+    },
+  });
+}
+export function useAddFlashcard() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (request: AddStudyCardRequestDto) => data(api.addStudyCard(request)),
+    onSuccess: () => invalidateRecallChanged(client),
+  });
+}
+export function useDeleteFlashcard() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => data(api.deleteStudyCard(id)),
+    onSuccess: () => invalidateRecallChanged(client),
+  });
+}
+export function useSetFlashcardFormat() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (request: SetStudyCardFormatRequestDto) => data(api.setStudyCardFormat(request)),
+    onSuccess: () => invalidateRecallChanged(client),
+  });
+}
+export function useSetFlashcardSuspended() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (request: SetStudyCardSuspendedRequestDto) => data(api.setStudyCardSuspended(request)),
+    onSuccess: () => invalidateRecallChanged(client),
+  });
+}
+export function useResetFlashcardProgress() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => data(api.resetStudyCardProgress(id)),
+    onSuccess: () => invalidateRecallChanged(client),
   });
 }

@@ -20,10 +20,10 @@ const RATINGS: { rating: StudyRating; label: string }[] = [
 
 function newId() { return globalThis.crypto.randomUUID(); }
 
-/** The cards due now, longest overdue first: the warm-up's queue. */
+/** The active cards due now, longest overdue first: the warm-up's queue. */
 export function warmUpQueue(cards: LearningRecallCardDto[], now = Date.now()): string[] {
   return cards
-    .filter((card) => card.scheduler.dueAt <= now)
+    .filter((card) => !card.suspended && card.scheduler.dueAt <= now)
     .sort((a, b) => a.scheduler.dueAt - b.scheduler.dueAt)
     .slice(0, WARM_UP_CARDS)
     .map((card) => card.id);
@@ -82,7 +82,7 @@ export function LessonWarmUp({ programId }: { programId: string }) {
   }, [queue, recall.data]);
 
   if (dismissed || !queue?.total) return null;
-  const due = recall.data?.cards.filter((card) => card.scheduler.dueAt <= Date.now()).length ?? 0;
+  const due = recall.data?.cards.filter((card) => !card.suspended && card.scheduler.dueAt <= Date.now()).length ?? 0;
   // The card as last saved, so a card that comes back sends its new review count.
   const card = recall.data?.cards.find((candidate) => candidate.id === queue.pending[0]);
   const finished = queue.pending.length === 0 || !card;

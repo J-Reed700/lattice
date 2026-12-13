@@ -232,6 +232,7 @@ async fn malformed_or_foreign_card_saves_are_rejected_without_writing() -> Resul
             interval_days: 0,
             review_count: 0,
             lapses: 0,
+            suspended: false,
         };
         let card_id = card.id.clone();
         StudyRepository::new(db.clone())

@@ -41,6 +41,19 @@ pub(crate) struct CardSchedule {
 }
 
 impl CardSchedule {
+    /// A brand-new, unreviewed schedule due at `now`.
+    pub(crate) const fn reset(now: i64) -> Self {
+        Self {
+            stability: None,
+            difficulty: None,
+            last_reviewed_at: None,
+            due_at: now,
+            interval_days: 0,
+            review_count: 0,
+            lapses: 0,
+        }
+    }
+
     fn memory(&self) -> Option<MemoryState> {
         Some(MemoryState {
             stability: self.stability? as f32,

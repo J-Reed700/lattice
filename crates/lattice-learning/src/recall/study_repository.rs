@@ -1,8 +1,11 @@
 //! Canonical storage for decks, cards and review history.
 use super::{
+    recall_content::validate_content,
+    recall_repository::card_text,
     schedule::{answered, CardSchedule, FINAL_WINDOW_MS},
     study_dto::*,
 };
+use crate::portability_dto::{LearningRecallCardFormat, LearningRecallContentDto};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::{Database, WriteTx};
 use serde::Deserialize;
@@ -215,6 +218,7 @@ fn card(row: &SqliteRow) -> Result<StudyCardDto> {
         interval_days: row.get("interval_days"),
         review_count: row.get("review_count"),
         lapses: row.get("lapses"),
+        suspended: row.get::<i64, _>("suspended") != 0,
     })
 }
 
@@ -292,11 +296,16 @@ pub(crate) async fn record_review(
         }
         return Ok(ReviewOutcome::Replayed);
     }
-    let row = sqlx::query("SELECT c.stability,c.difficulty,c.last_reviewed_at,c.due_at,c.interval_days,c.review_count,c.lapses,t.target_at FROM study_cards c LEFT JOIN study_deck_targets t ON t.deck_id=c.deck_id WHERE c.id=?")
+    let row = sqlx::query("SELECT c.stability,c.difficulty,c.last_reviewed_at,c.due_at,c.interval_days,c.review_count,c.lapses,c.suspended,t.target_at FROM study_cards c LEFT JOIN study_deck_targets t ON t.deck_id=c.deck_id WHERE c.id=?")
         .bind(review.card_id)
         .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(|| AppError::NotFound("Study card no longer exists".into()))?;
+    if row.get::<i64, _>("suspended") != 0 {
+        return Err(AppError::InvalidState(
+            "Resume this card before reviewing it.".into(),
+        ));
+    }
     let current = schedule(&row);
     if current.review_count != review.expected_reviews {
         return Ok(ReviewOutcome::Stale);
@@ -597,7 +606,7 @@ impl StudyRepository {
 
     pub async fn list(&self, now: i64) -> Result<Vec<StudyDeckSummaryDto>> {
         let mut read = self.db.begin_read().await?;
-        let rows = sqlx::query("SELECT d.*, (SELECT count(*) FROM study_cards c WHERE c.deck_id=d.id) card_count, (SELECT count(*) FROM study_cards c WHERE c.deck_id=d.id AND c.due_at<=?) due_count, (SELECT count(*) FROM study_reviews r JOIN study_cards c ON r.card_id=c.id WHERE c.deck_id=d.id AND r.mode='quiz') quiz_attempts, (SELECT count(*) FROM study_reviews r JOIN study_cards c ON r.card_id=c.id WHERE c.deck_id=d.id AND r.mode='quiz' AND r.correct=1) quiz_correct, (SELECT t.target_at FROM study_deck_targets t WHERE t.deck_id=d.id) target_at FROM study_decks d ORDER BY d.created_at DESC, d.id")
+        let rows = sqlx::query("SELECT d.*, (SELECT count(*) FROM study_cards c WHERE c.deck_id=d.id) card_count, (SELECT count(*) FROM study_cards c WHERE c.deck_id=d.id AND c.suspended=0 AND c.due_at<=?) due_count, (SELECT count(*) FROM study_cards c WHERE c.deck_id=d.id AND c.suspended=1) suspended_count, (SELECT count(*) FROM study_reviews r JOIN study_cards c ON r.card_id=c.id WHERE c.deck_id=d.id AND r.mode='quiz') quiz_attempts, (SELECT count(*) FROM study_reviews r JOIN study_cards c ON r.card_id=c.id WHERE c.deck_id=d.id AND r.mode='quiz' AND r.correct=1) quiz_correct, (SELECT t.target_at FROM study_deck_targets t WHERE t.deck_id=d.id) target_at FROM study_decks d ORDER BY d.created_at DESC, d.id")
             .bind(now).fetch_all(&mut *read).await?;
         read.commit().await?;
         Ok(rows
@@ -610,6 +619,7 @@ impl StudyRepository {
                 created_at: r.get("created_at"),
                 card_count: r.get("card_count"),
                 due_count: r.get("due_count"),
+                suspended_count: r.get("suspended_count"),
                 quiz_attempts: r.get("quiz_attempts"),
                 quiz_correct: r.get("quiz_correct"),
                 target_at: r.get("target_at"),
@@ -701,4 +711,209 @@ impl StudyRepository {
         tx.commit().await?;
         Ok(())
     }
+
+    /// Add one card to an existing deck.
+    pub async fn add_card(&self, card_dto: &StudyCardDto) -> Result<StudyCardDto> {
+        let mut tx = self.db.begin_write().await?;
+        let deck_exists = sqlx::query("SELECT 1 FROM study_decks WHERE id=?")
+            .bind(&card_dto.deck_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if deck_exists.is_none() {
+            return Err(AppError::NotFound("Study deck no longer exists".into()));
+        }
+        insert_card(&mut tx, &card_dto.deck_id, card_dto).await?;
+        let row = sqlx::query("SELECT * FROM study_cards WHERE id=?")
+            .bind(&card_dto.id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let saved = card(&row)?;
+        tx.commit().await?;
+        Ok(saved)
+    }
+
+    /// Delete one card from its deck. Cascading foreign keys and triggers remove
+    /// its reviews, recall profile/versions, duplicate suggestions, and content edits.
+    pub async fn delete_card(&self, card_id: &str) -> Result<()> {
+        let mut tx = self.db.begin_write().await?;
+        let result = sqlx::query("DELETE FROM study_cards WHERE id=?")
+            .bind(card_id)
+            .execute(&mut *tx)
+            .await?;
+        if result.rows_affected() == 0 {
+            return Err(AppError::NotFound("Study card no longer exists".into()));
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Switch an existing card between question-answer and multiple-choice formats
+    /// through the single-writer card text path, preserving schedule and citations.
+    pub async fn set_card_format(
+        &self,
+        card_id: &str,
+        format: StudyCardFormat,
+        answer: &str,
+        options: &[String],
+        correct_index: usize,
+        now: i64,
+    ) -> Result<StudyCardDto> {
+        let mut tx = self.db.begin_write().await?;
+        let current = card_text::card_row(&mut tx.reading(), card_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Study card no longer exists".into()))?;
+        let recall_format = match format {
+            StudyCardFormat::MultipleChoice => LearningRecallCardFormat::MultipleChoice,
+            StudyCardFormat::QuestionAnswer => LearningRecallCardFormat::QuestionAnswer,
+        };
+        let recall_content = LearningRecallContentDto {
+            prompt: current.question.clone(),
+            answer: answer.to_owned(),
+            explanation: current.explanation.clone(),
+            options: options.to_vec(),
+            correct_option_index: (format == StudyCardFormat::MultipleChoice)
+                .then_some(correct_index),
+            language: None,
+            cloze_deletions: Vec::new(),
+        };
+        validate_content(recall_format, &recall_content)?;
+        let profile_format = current.profile.as_ref().map(|_| recall_format);
+        card_text::write_card_format(&mut tx, card_id, format, profile_format).await?;
+        let profile_update = current
+            .profile
+            .as_ref()
+            .map(|_| (&recall_content, card_text::FORMAT_CHANGED));
+        card_text::write_card_text(
+            &mut tx,
+            card_id,
+            &card_text::CardText {
+                question: &current.question,
+                answer,
+                options,
+                correct_index,
+                explanation: &current.explanation,
+                topic: None,
+                profile: profile_update,
+            },
+            now,
+        )
+        .await?;
+        let row = sqlx::query("SELECT * FROM study_cards WHERE id=?")
+            .bind(card_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let saved = card(&row)?;
+        tx.commit().await?;
+        Ok(saved)
+    }
+
+    /// Pause or resume a card without changing its FSRS schedule.
+    pub async fn set_card_suspended(&self, card_id: &str, suspended: bool) -> Result<StudyCardDto> {
+        let mut tx = self.db.begin_write().await?;
+        let result = sqlx::query("UPDATE study_cards SET suspended=? WHERE id=?")
+            .bind(i64::from(suspended))
+            .bind(card_id)
+            .execute(&mut *tx)
+            .await?;
+        if result.rows_affected() == 0 {
+            return Err(AppError::NotFound("Study card no longer exists".into()));
+        }
+        let row = sqlx::query("SELECT * FROM study_cards WHERE id=?")
+            .bind(card_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let saved = card(&row)?;
+        tx.commit().await?;
+        Ok(saved)
+    }
+
+    /// Clear a card's review history and reset its FSRS schedule to due at `now`.
+    pub async fn reset_card_progress(&self, card_id: &str, now: i64) -> Result<StudyCardDto> {
+        let mut tx = self.db.begin_write().await?;
+        let exists = sqlx::query("SELECT 1 FROM study_cards WHERE id=?")
+            .bind(card_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if exists.is_none() {
+            return Err(AppError::NotFound("Study card no longer exists".into()));
+        }
+        let reset = CardSchedule::reset(now);
+        sqlx::query("DELETE FROM study_reviews WHERE card_id=?")
+            .bind(card_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE study_cards \
+             SET stability=?, difficulty=?, last_reviewed_at=?, due_at=?, interval_days=?, review_count=?, lapses=? \
+             WHERE id=?",
+        )
+        .bind(reset.stability)
+        .bind(reset.difficulty)
+        .bind(reset.last_reviewed_at)
+        .bind(reset.due_at)
+        .bind(reset.interval_days)
+        .bind(reset.review_count)
+        .bind(reset.lapses)
+        .bind(card_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE learning_recall_card_profiles SET updated_at=? WHERE card_id=?")
+            .bind(now)
+            .bind(card_id)
+            .execute(&mut *tx)
+            .await?;
+        let row = sqlx::query("SELECT * FROM study_cards WHERE id=?")
+            .bind(card_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let saved = card(&row)?;
+        tx.commit().await?;
+        Ok(saved)
+    }
+}
+
+/// Editable metadata fields of a `study_decks` row, loaded for `study.deck` edits.
+pub(crate) struct DeckMetadata {
+    pub title: String,
+    pub focus: String,
+    pub study_goal: String,
+}
+
+pub(crate) async fn deck_metadata(
+    conn: &mut SqliteConnection,
+    deck_id: &str,
+) -> Result<Option<DeckMetadata>> {
+    let Some(row) = sqlx::query("SELECT title, focus, study_goal FROM study_decks WHERE id=?")
+        .bind(deck_id)
+        .fetch_optional(conn)
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(DeckMetadata {
+        title: row.get("title"),
+        focus: row.get("focus"),
+        study_goal: row.get("study_goal"),
+    }))
+}
+
+/// The one function that updates a deck's editable metadata (`title`, `focus`, `study_goal`).
+pub(crate) async fn write_deck_metadata(
+    tx: &mut WriteTx,
+    deck_id: &str,
+    title: &str,
+    focus: &str,
+    study_goal: &str,
+) -> Result<()> {
+    let result = sqlx::query("UPDATE study_decks SET title=?, focus=?, study_goal=? WHERE id=?")
+        .bind(title)
+        .bind(focus)
+        .bind(study_goal)
+        .bind(deck_id)
+        .execute(&mut **tx)
+        .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound("Study deck no longer exists".into()));
+    }
+    Ok(())
 }

@@ -129,7 +129,7 @@ pub(super) fn assistant_replies<'a>(
 pub(super) async fn due_count(database: &Database, program_id: &str, at: i64) -> Result<i64> {
     let mut read = database.begin_read().await?;
     let due = sqlx::query_scalar(
-        "SELECT count(*) FROM study_cards c JOIN learning_memory m ON m.deck_id=c.deck_id WHERE m.program_id=? AND c.due_at<=?",
+        "SELECT count(*) FROM study_cards c JOIN learning_memory m ON m.deck_id=c.deck_id WHERE m.program_id=? AND c.suspended=0 AND c.due_at<=?",
     )
     .bind(program_id)
     .bind(at)
@@ -147,7 +147,7 @@ pub(super) async fn due_cards(
 ) -> Result<Vec<DueCard>> {
     let mut read = database.begin_read().await?;
     let rows = sqlx::query(
-        "SELECT c.id,c.question,c.options_json,COALESCE(l.module_id,c.topic) group_key FROM study_cards c JOIN learning_memory m ON m.deck_id=c.deck_id LEFT JOIN learning_card_origins o ON o.card_id=c.id AND o.program_id=m.program_id LEFT JOIN learning_lessons l ON l.id=o.lesson_id WHERE m.program_id=? AND c.due_at<=? ORDER BY c.due_at,c.id",
+        "SELECT c.id,c.question,c.options_json,COALESCE(l.module_id,c.topic) group_key FROM study_cards c JOIN learning_memory m ON m.deck_id=c.deck_id LEFT JOIN learning_card_origins o ON o.card_id=c.id AND o.program_id=m.program_id LEFT JOIN learning_lessons l ON l.id=o.lesson_id WHERE m.program_id=? AND c.suspended=0 AND c.due_at<=? ORDER BY c.due_at,c.id",
     )
     .bind(program_id)
     .bind(at)
