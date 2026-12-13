@@ -807,41 +807,6 @@ fn main() {
         eprintln!("failed to run tauri-build: {}", error);
         std::process::exit(1);
     }
-
-    watch_installed_sidecars();
-}
-
-/// Ensure Cargo re-runs `build.rs` (and therefore `tauri-build`'s sidecar copy)
-/// if an installed sidecar beside the executable is missing or removed.
-fn watch_installed_sidecars() {
-    let Some(out_dir) = env::var_os("OUT_DIR").map(PathBuf::from) else {
-        return;
-    };
-    let Some(target_dir) = out_dir
-        .parent()
-        .and_then(|p| p.parent())
-        .and_then(|p| p.parent())
-    else {
-        return;
-    };
-    let suffix = if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        ".exe"
-    } else {
-        ""
-    };
-    let watch = |name: &str| {
-        let dest = target_dir.join(name);
-        if dest.exists() || env::var_os(TAURI_CLI_ENV).is_some() {
-            println!("cargo::rerun-if-changed={}", dest.display());
-        }
-    };
-    watch(&format!("llama-server{suffix}"));
-    if matches!(
-        env::var("CARGO_CFG_TARGET_OS").as_deref(),
-        Ok("windows" | "linux")
-    ) {
-        watch(&format!("llama-server-cpu{suffix}"));
-    }
 }
 
 /// The tauri CLI exports this to the cargo it drives, for `dev` as well as

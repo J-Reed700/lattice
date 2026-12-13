@@ -107,19 +107,26 @@ export function useColumnNavigation({ scrollerRef, files, offsets, total, diffOf
     if (file) setAnnouncement(describeColumn(file, index, files.length));
   };
 
-  /** Scrolls column `index` to the strip's start, unless it is there. */
-  const moveTo = (index: number, smooth: boolean) => {
+  /**
+   * Scrolls column `index` to the strip's start, unless it is there.
+   * When `keepPending` is true (a layout-change adjustment), an early return
+   * leaves `ours` and the settle timer intact so the browser's async scroll
+   * clamp event is still recognized as ours rather than as the reader scrolling.
+   */
+  const moveTo = (index: number, smooth: boolean, keepPending = false) => {
     const strip = scrollerRef.current;
     if (!strip) return;
     const rawLeft = Math.max(0, (offsets[index] ?? 0) - paddingStart(strip));
     const maxLeft = strip.scrollWidth > strip.clientWidth ? strip.scrollWidth - strip.clientWidth : Number.POSITIVE_INFINITY;
     const targetLeft = Math.min(rawLeft, maxLeft);
     if (Math.abs(strip.scrollLeft - targetLeft) < 1) {
-      clearTimeout(timer.current);
-      ours.current = false;
-      landing.current = false;
       delete strip.dataset.jumping;
-      setScrolling(false);
+      if (!keepPending) {
+        clearTimeout(timer.current);
+        ours.current = false;
+        landing.current = false;
+        setScrolling(false);
+      }
       return;
     }
     const maxSmooth = Math.max(strip.clientWidth * 1.5, MAX_SMOOTH_PX);
@@ -179,7 +186,7 @@ export function useColumnNavigation({ scrollerRef, files, offsets, total, diffOf
     // then nothing would call this one ours and done: the reader's next scroll would be read as ours.
     clearTimeout(timer.current);
     timer.current = setTimeout(() => latest.current.settle(), SETTLE_MS);
-    if (index >= 0 && (landing.current || moved)) latest.current.moveTo(index, false);
+    if (index >= 0 && (landing.current || moved)) latest.current.moveTo(index, false, true);
   }, [files, offsets, total]);
 
   // Something is always current while there are columns, and the strip is at it.

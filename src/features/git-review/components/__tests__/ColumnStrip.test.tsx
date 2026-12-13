@@ -615,6 +615,35 @@ describe('the current column when the layout changes', () => {
     expect(focused()).toBe('src/b.rs');
   });
 
+  it('keeps focus on the last column when narrowing an earlier column clamps scrollLeft before moveTo runs', () => {
+    vi.useFakeTimers();
+    const { handle } = show(THREE());
+    const scroller = region();
+    let scrollWidth = 2280;
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 1200 });
+    Object.defineProperty(scroller, 'scrollWidth', { configurable: true, get: () => scrollWidth });
+
+    // Focus the last column (offset 1520, clamped to maxLeft = 1080).
+    handle('lastColumn');
+    expect(focused()).toBe('docs/c.md');
+    scroller.scrollLeft = 1080;
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+
+    // Narrow the first column from 760 to 500: total width drops to 2020 and the browser clamps scrollLeft to 820
+    // before moveTo reads scrollWidth, then delivers the clamp's scroll event asynchronously.
+    scrollWidth = 2020;
+    scroller.scrollLeft = 820;
+    act(() => useReviewViewStore.getState().setColumnWidth('r1', 'src/a.rs', 500));
+    fireEvent.scroll(scroller);
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+
+    expect(focused()).toBe('docs/c.md');
+  });
+
   it('stays at the strip’s start when the order or the list of files changes', () => {
     const files = [
       fileFixture('a.rs', { added: 1, removed: 0 }),
