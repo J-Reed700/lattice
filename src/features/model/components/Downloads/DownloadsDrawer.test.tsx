@@ -85,7 +85,7 @@ describe('DownloadsDrawer', () => {
     const user = userEvent.setup();
     useDownloadStore.setState({ isDrawerOpen: true });
     renderDownloads([]);
-    expect(screen.getByText('No downloads')).toBeInTheDocument();
+    expect(await screen.findByText('No downloads')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Clear completed' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Close downloads' }));
     expect(useDownloadStore.getState().isDrawerOpen).toBe(false);
@@ -95,7 +95,7 @@ describe('DownloadsDrawer', () => {
     const user = userEvent.setup();
     useDownloadStore.setState({ isDrawerOpen: true, listenerError: 'Download events stopped' });
     renderDownloads([]);
-    expect(screen.getByText('Download events stopped')).toBeInTheDocument();
+    expect(await screen.findByText('Download events stopped')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Dismiss download error' }));
     expect(screen.queryByText('Download events stopped')).not.toBeInTheDocument();
   });
@@ -110,7 +110,7 @@ describe('DownloadsDrawer', () => {
       ['k-cancelled', row('cancelled', 'Cancelled', { bytes_downloaded: 0 })],
       ['k-done', row('done', 'Completed')],
     ]);
-    const drawer = screen.getByRole('dialog', { name: 'Downloads' });
+    const drawer = await screen.findByRole('dialog', { name: 'Downloads' });
     expect(within(drawer).getByText('Fern atlas')).toBeInTheDocument();
     expect(within(drawer).getByText('1m 30s left')).toBeInTheDocument();
     expect(within(drawer).getByText('Connection reset')).toBeInTheDocument();
@@ -139,7 +139,7 @@ describe('DownloadsDrawer', () => {
     actions.pauseDownload.mockReturnValue(pending.promise);
     useDownloadStore.setState({ isDrawerOpen: true });
     renderDownloads([['k-run', row('run', 'Downloading')]]);
-    await user.click(screen.getByRole('button', { name: 'Pause run.gguf' }));
+    await user.click(await screen.findByRole('button', { name: 'Pause run.gguf' }));
     expect(screen.getByRole('button', { name: 'Cancel run.gguf' })).toBeDisabled();
     await act(async () => { pending.reject(new Error('backend busy')); });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel run.gguf' })).toBeEnabled());
@@ -150,7 +150,7 @@ describe('DownloadsDrawer', () => {
     const user = userEvent.setup();
     useDownloadStore.setState({ isDrawerOpen: true });
     renderDownloads([['k-done', row('done', 'Completed')]]);
-    await user.click(screen.getByRole('button', { name: 'Clear completed' }));
+    await user.click(await screen.findByRole('button', { name: 'Clear completed' }));
     expect(actions.clearCompletedDownloads).toHaveBeenCalled();
     actions.clearCompletedDownloads.mockRejectedValue(new Error('locked'));
     await user.click(screen.getByRole('button', { name: 'Clear completed' }));
@@ -164,7 +164,7 @@ describe('DownloadsDrawer', () => {
       ['bird/config.json', row('row-1', 'Completed', { model_id: 'bird', model_name: 'Bird calls', destination: '/models/bird/config.json', bytes_downloaded: 1024 })],
       ['bird/weights', row('row-2', 'Downloading', { model_id: 'bird', model_name: 'Bird calls', destination: '/models/bird/1_Pooling/weights.bin', bytes_per_second: 4096 })],
     ]);
-    const group = screen.getByRole('button', { name: /Bird calls/ });
+    const group = await screen.findByRole('button', { name: /Bird calls/ });
     expect(group).toHaveAttribute('aria-expanded', 'false');
     expect(group).toHaveTextContent('1/2 files');
     expect(screen.getByRole('progressbar', { name: 'Bird calls download progress' })).toBeInTheDocument();
@@ -175,7 +175,7 @@ describe('DownloadsDrawer', () => {
     expect(screen.getByRole('button', { name: 'Remove config.json from list' })).toBeInTheDocument();
   });
 
-  it('shows a failed group’s message and no progress for a finished group', () => {
+  it('shows a failed group’s message and no progress for a finished group', async () => {
     useDownloadStore.setState({ isDrawerOpen: true });
     renderDownloads([
       ['m/a', row('a', 'Failed', { model_id: 'm', model_name: 'Moss', error_message: 'Disk full' })],
@@ -183,7 +183,7 @@ describe('DownloadsDrawer', () => {
       ['n/a', row('na', 'Completed', { model_id: 'n', model_name: 'Lichen' })],
       ['n/b', row('nb', 'Completed', { model_id: 'n', model_name: 'Lichen' })],
     ]);
-    expect(screen.getByText('Disk full')).toBeInTheDocument();
+    expect(await screen.findByText('Disk full')).toBeInTheDocument();
     expect(screen.queryByRole('progressbar', { name: 'Lichen download progress' })).not.toBeInTheDocument();
   });
 });

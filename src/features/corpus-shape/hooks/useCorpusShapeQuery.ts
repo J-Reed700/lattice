@@ -4,7 +4,9 @@ import { useApi } from '@/contexts/ApiContext';
 import VaultAPI, { type ApiClient } from '@/lib/api';
 import type { CorpusShapeDto } from '@/types';
 
-export const CORPUS_SHAPE_QUERY_KEY = ['corpus', 'shape'] as const;
+import { CORPUS_SHAPE_QUERY_KEY } from './corpusShapeQueryKey';
+
+export { CORPUS_SHAPE_QUERY_KEY };
 
 /** Vault-wide type mix and recent growth, read now. */
 export async function fetchCorpusShape(api: ApiClient = VaultAPI): Promise<CorpusShapeDto> {

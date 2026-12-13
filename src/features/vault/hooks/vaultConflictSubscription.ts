@@ -1,6 +1,6 @@
 import type { ApiClient } from '@/contexts/ApiContext';
 import { toast, useToastStore } from '@/stores/toastStore';
-import { TauriEventNames, EventSchemas, listenValidated } from '@/types/events';
+import { TauriEventNames, EventSchemas, formatValidationError, listenValidated } from '@/types/events';
 
 import type { UnlistenFn } from '@tauri-apps/api/event';
 
@@ -118,7 +118,7 @@ export function startVaultConflictSubscription(api: ApiClient): () => void {
         (err) => {
           console.error(
             '[useVaultConflictListener] payload validation failed:',
-            err.format(),
+            formatValidationError(err),
           );
         },
       );

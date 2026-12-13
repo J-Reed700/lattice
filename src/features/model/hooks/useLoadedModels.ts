@@ -5,12 +5,9 @@ import { VaultAPI, type ApiClient } from '@/lib/api';
 import type { LoadedModelDto, ModelRef } from '@/lib/bindings';
 import { sameModelRef } from '@/utils/chatModelSelection';
 
-/**
- * The models loaded right now. Invalidated when a turn pins its model, which
- * is when a model may just have loaded, or loaded on the CPU, and when a role
- * finishes warming up (useModelWarmupListener).
- */
-export const LOADED_MODELS_QUERY_KEY = ['loaded-models'] as const;
+import { LOADED_MODELS_QUERY_KEY } from './loadedModelsQueryKey';
+
+export { LOADED_MODELS_QUERY_KEY };
 
 /**
  * How often the list is read again while a model in it runs on the CPU. An

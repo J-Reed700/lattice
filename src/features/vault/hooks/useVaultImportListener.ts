@@ -8,7 +8,7 @@ import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { WORKSPACE_NOTES_QUERY_KEY } from '@/lib/queryClient';
-import { TauriEventNames, EventSchemas, listenValidated } from '@/types/events';
+import { TauriEventNames, EventSchemas, formatValidationError, listenValidated } from '@/types/events';
 
 import { useVaultImportStore } from '../stores/vaultImportStore';
 
@@ -34,7 +34,7 @@ export function useVaultImportListener(): void {
           (err) => {
             console.error(
               '[useVaultImportListener] payload validation failed:',
-              err.format(),
+              formatValidationError(err),
             );
           },
         );

@@ -110,8 +110,10 @@ describe('useVaultFocusRescan', () => {
     expect(mocks.unlisten).toHaveBeenCalledTimes(1);
 
     let attach!: (unlisten: () => void) => void;
+    mocks.onFocusChanged.mockClear();
     mocks.onFocusChanged.mockReturnValue(new Promise((resolve) => { attach = resolve; }));
     const late = renderHook(() => useVaultFocusRescan(), { wrapper });
+    await waitFor(() => expect(mocks.onFocusChanged).toHaveBeenCalledTimes(1));
     late.unmount();
     const lateUnlisten = vi.fn();
     await act(async () => { attach(lateUnlisten); });

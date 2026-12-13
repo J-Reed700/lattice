@@ -104,45 +104,82 @@ export default defineConfig({
     manifest: true,
     outDir: 'dist',
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        // Vite 8 uses Rolldown, whose `manualChunks` accepts a function.
-        // Keep heavyweight libraries isolated and every emitted JS chunk
-        // below the 500 kB warning threshold.
-        manualChunks(id) {
-          const marker = '/node_modules/';
-          const markerIndex = id.lastIndexOf(marker);
-          if (markerIndex === -1) return undefined;
-
-          const modulePath = id.slice(markerIndex + marker.length);
-          const parts = modulePath.split('/');
-          const packageName = modulePath.startsWith('@')
-            ? `${parts[0]}/${parts[1]}`
-            : parts[0];
-
-          if (['react', 'react-dom', 'zustand'].includes(packageName)) return 'react-vendor';
-          if (packageName === '@tanstack/react-query') return 'query-vendor';
-          if (packageName === 'react-router') return 'router-vendor';
-          if (packageName === 'framer-motion') return 'animation-vendor';
-          // PDF.js is loaded only from the PDF viewer's lazy module. Keeping
-          // it unassigned avoids creating a shared manual chunk that can pull
-          // the viewer into unrelated initial-route dependencies.
-          if (packageName === '@tiptap/pm' || packageName.startsWith('prosemirror-')) return 'tiptap-pm';
-          if (packageName.startsWith('@tiptap/extension-') || packageName === 'tiptap-markdown') {
-            return 'tiptap-extensions';
-          }
-          if (packageName === '@tiptap/react') return 'tiptap-react';
-          if (packageName.startsWith('@tiptap/')) return 'tiptap-core';
-          if (packageName === 'lowlight' || packageName === 'highlight.js') return 'syntax-languages';
-          if (packageName === 'mammoth') return 'docx-renderer';
-          if (packageName === 'dompurify') return 'sanitizer';
-          // lucide-react, date-fns and cmdk stay unassigned: grouped, every icon
-          // and helper any lazy page uses was loaded at startup. Unassigned,
-          // each lands beside the pages that import it.
-          if (packageName.startsWith('@radix-ui/')) return 'radix-ui';
-          if (packageName.startsWith('@tauri-apps/')) return 'tauri';
-          if (packageName === '@tanstack/react-virtual') return 'virtualization';
-          return undefined;
+        // Vite 8 uses Rolldown. Native `codeSplitting.groups` with explicit
+        // priorities keeps `react-vendor` acyclic (preventing other vendor
+        // chunks from capturing `react`) and keeps heavyweight lazy libraries
+        // isolated from the initial route.
+        //
+        // lucide-react, date-fns, cmdk, framer-motion, @radix-ui/*, pdfjs-dist,
+        // and @tauri-apps/* intentionally stay unassigned so each lands beside
+        // the lazy route or feature that imports it instead of loading at boot.
+        codeSplitting: {
+          groups: [
+            {
+              name: 'react-vendor',
+              test: /[\\/]node_modules[\\/](react|react-dom|scheduler|zustand|use-sync-external-store)[\\/]/,
+              priority: 40,
+            },
+            {
+              name: 'router-vendor',
+              test: /[\\/]node_modules[\\/]react-router[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'query-vendor',
+              test: /[\\/]node_modules[\\/]@tanstack[\\/]react-query[\\/]/,
+              priority: 30,
+            },
+            // Keep @floating-ui/* isolated so @tiptap/extension-bubble-menu
+            // cannot pull it into tiptap-extensions and drag TipTap onto the
+            // initial route via Radix Tooltip/Popover.
+            {
+              name: 'floating-ui',
+              test: /[\\/]node_modules[\\/]@floating-ui[\\/]/,
+              priority: 25,
+            },
+            {
+              name: 'tiptap-pm',
+              test: /[\\/]node_modules[\\/](@tiptap[\\/]pm|prosemirror-)/,
+              priority: 20,
+            },
+            {
+              name: 'tiptap-extensions',
+              test: /[\\/]node_modules[\\/](@tiptap[\\/]extension-|tiptap-markdown[\\/])/,
+              priority: 20,
+            },
+            {
+              name: 'tiptap-react',
+              test: /[\\/]node_modules[\\/]@tiptap[\\/]react[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'tiptap-core',
+              test: /[\\/]node_modules[\\/]@tiptap[\\/]/,
+              priority: 15,
+            },
+            {
+              name: 'syntax-languages',
+              test: /[\\/]node_modules[\\/](lowlight|highlight\.js)[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'docx-renderer',
+              test: /[\\/]node_modules[\\/]mammoth[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'sanitizer',
+              test: /[\\/]node_modules[\\/]dompurify[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'virtualization',
+              test: /[\\/]node_modules[\\/]@tanstack[\\/]react-virtual[\\/]/,
+              priority: 20,
+            },
+          ],
         },
       },
     },

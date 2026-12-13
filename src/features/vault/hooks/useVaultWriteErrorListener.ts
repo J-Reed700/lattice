@@ -8,7 +8,7 @@ import { useEffect } from 'react';
 
 
 import { toast } from '@/stores/toastStore';
-import { TauriEventNames, EventSchemas, listenValidated } from '@/types/events';
+import { TauriEventNames, EventSchemas, formatValidationError, listenValidated } from '@/types/events';
 
 import type { UnlistenFn } from '@tauri-apps/api/event';
 
@@ -34,7 +34,7 @@ export function useVaultWriteErrorListener(): void {
           (err) => {
             console.error(
               '[useVaultWriteErrorListener] payload validation failed:',
-              err.format(),
+              formatValidationError(err),
             );
           },
         );

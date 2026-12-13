@@ -12,163 +12,171 @@
  */
 
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { z } from 'zod';
+
+import {
+  EventValidationError,
+  v,
+  type EventValidator,
+  type InferEvent,
+} from './eventValidator';
+
+export { EventValidationError };
 
 
 /**
- * Zod schemas for runtime validation of event payloads
+ * Runtime validation schemas for Tauri IPC event payloads.
  * Use these to validate events at the IPC boundary to catch
- * backend/frontend schema mismatches
+ * backend/frontend schema mismatches.
  */
 export namespace EventSchemas {
   export namespace Downloads {
-    export const FileSnapshot = z.object({
-      id: z.string(),
-      filename: z.string(),
-      bytesDownloaded: z.number(),
-      totalBytes: z.number(),
-      status: z.enum(['pending', 'downloading', 'paused', 'completed', 'error', 'cancelled']),
-      errorMessage: z.string().nullable().optional(),
+    export const FileSnapshot = v.object({
+      id: v.string(),
+      filename: v.string(),
+      bytesDownloaded: v.number(),
+      totalBytes: v.number(),
+      status: v.enum(['pending', 'downloading', 'paused', 'completed', 'error', 'cancelled']),
+      errorMessage: v.optional(v.nullable(v.string())),
     });
 
-    export const Single = z.object({
-      kind: z.literal('single'),
-      id: z.string(),
-      filename: z.string(),
-      bytesDownloaded: z.number(),
-      totalBytes: z.number().nullable(),
-      bytesPerSecond: z.number(),
-      percentage: z.number().nullable(),
-      etaSeconds: z.number().nullable(),
-      status: z.enum(['pending', 'downloading', 'paused', 'completed', 'error', 'cancelled']),
+    export const Single = v.object({
+      kind: v.literal('single'),
+      id: v.string(),
+      filename: v.string(),
+      bytesDownloaded: v.number(),
+      totalBytes: v.nullable(v.number()),
+      bytesPerSecond: v.number(),
+      percentage: v.nullable(v.number()),
+      etaSeconds: v.nullable(v.number()),
+      status: v.enum(['pending', 'downloading', 'paused', 'completed', 'error', 'cancelled']),
       // Absent from older payloads.
-      destination: z.string().optional(),
-      modelId: z.string().nullable().optional(),
-      modelName: z.string().nullable().optional(),
-      errorMessage: z.string().nullable().optional(),
+      destination: v.optional(v.string()),
+      modelId: v.optional(v.nullable(v.string())),
+      modelName: v.optional(v.nullable(v.string())),
+      errorMessage: v.optional(v.nullable(v.string())),
     });
 
-    export const Batch = z.object({
-      kind: z.literal('batch'),
-      id: z.string(),
-      groupName: z.string(),
-      files: z.array(FileSnapshot),
-      totalFiles: z.number(),
-      completedFiles: z.number(),
-      aggregateBytesDownloaded: z.number(),
-      aggregateTotalBytes: z.number(),
-      aggregateBytesPerSecond: z.number(),
-      aggregatePercentage: z.number(),
-      aggregateEtaSeconds: z.number().nullable(),
-      status: z.enum(['pending', 'downloading', 'paused', 'completed', 'error', 'cancelled']),
+    export const Batch = v.object({
+      kind: v.literal('batch'),
+      id: v.string(),
+      groupName: v.string(),
+      files: v.array(FileSnapshot),
+      totalFiles: v.number(),
+      completedFiles: v.number(),
+      aggregateBytesDownloaded: v.number(),
+      aggregateTotalBytes: v.number(),
+      aggregateBytesPerSecond: v.number(),
+      aggregatePercentage: v.number(),
+      aggregateEtaSeconds: v.nullable(v.number()),
+      status: v.enum(['pending', 'downloading', 'paused', 'completed', 'error', 'cancelled']),
     });
 
-    export const StateSnapshot = z.discriminatedUnion('kind', [Single, Batch]);
+    export const StateSnapshot = v.discriminatedUnion('kind', [Single, Batch]);
 
-    export const Completed = z.object({
-      modelId: z.string(),
-      modelName: z.string(),
-      totalSize: z.number(),
-      fileCount: z.number(),
-      timestamp: z.string(),
+    export const Completed = v.object({
+      modelId: v.string(),
+      modelName: v.string(),
+      totalSize: v.number(),
+      fileCount: v.number(),
+      timestamp: v.string(),
     });
 
-    export const Failed = z.object({
-      id: z.string(),
-      error: z.string(),
+    export const Failed = v.object({
+      id: v.string(),
+      error: v.string(),
     });
 
-    export type FileSnapshot = z.infer<typeof FileSnapshot>;
-    export type Single = z.infer<typeof Single>;
-    export type Batch = z.infer<typeof Batch>;
-    export type StateSnapshot = z.infer<typeof StateSnapshot>;
-    export type Completed = z.infer<typeof Completed>;
-    export type Failed = z.infer<typeof Failed>;
+    export type FileSnapshot = InferEvent<typeof FileSnapshot>;
+    export type Single = InferEvent<typeof Single>;
+    export type Batch = InferEvent<typeof Batch>;
+    export type StateSnapshot = InferEvent<typeof StateSnapshot>;
+    export type Completed = InferEvent<typeof Completed>;
+    export type Failed = InferEvent<typeof Failed>;
   }
 
   export namespace Models {
     /// Phases: `started → ready | skipped | failed`.
-    export const WarmupStatus = z.object({
-      role: z.enum(['chat', 'utility', 'embedding', 'learning']),
-      phase: z.enum(['started', 'ready', 'skipped', 'failed']),
-      error: z.string().nullable().optional(),
-      degraded: z.string().nullable().optional(),
-      revision: z.number(),
+    export const WarmupStatus = v.object({
+      role: v.enum(['chat', 'utility', 'embedding', 'learning']),
+      phase: v.enum(['started', 'ready', 'skipped', 'failed']),
+      error: v.optional(v.nullable(v.string())),
+      degraded: v.optional(v.nullable(v.string())),
+      revision: v.number(),
     });
-    export type WarmupStatus = z.infer<typeof WarmupStatus>;
+    export type WarmupStatus = InferEvent<typeof WarmupStatus>;
   }
 
   export namespace Vault {
     /// SQL save succeeded but markdown mirror failed.
-    export const WriteError = z.object({
-      noteId: z.string().nullable().optional(),
-      target: z.string(),
-      error: z.string(),
+    export const WriteError = v.object({
+      noteId: v.optional(v.nullable(v.string())),
+      target: v.string(),
+      error: v.string(),
     });
 
     /// External `.md` edit imported into SQLite by the watcher.
-    export const NoteImported = z.object({
-      noteId: z.string(),
+    export const NoteImported = v.object({
+      noteId: v.string(),
     });
 
     /// A note changed in Lattice and outside it at once; both versions were kept.
-    export const NoteConflict = z.discriminatedUnion('kind', [
-      z.object({
-        kind: z.literal('keptCopy'),
-        id: z.string(),
-        noteId: z.string(),
-        noteTitle: z.string(),
-        copyId: z.string(),
-        copyTitle: z.string(),
+    export const NoteConflict = v.discriminatedUnion('kind', [
+      v.object({
+        kind: v.literal('keptCopy'),
+        id: v.string(),
+        noteId: v.string(),
+        noteTitle: v.string(),
+        copyId: v.string(),
+        copyTitle: v.string(),
       }),
-      z.object({
-        kind: z.literal('setAside'),
-        id: z.string(),
-        noteId: z.string(),
-        noteTitle: z.string(),
-        setAsidePath: z.string(),
+      v.object({
+        kind: v.literal('setAside'),
+        id: v.string(),
+        noteId: v.string(),
+        noteTitle: v.string(),
+        setAsidePath: v.string(),
       }),
     ]);
-    export type NoteConflict = z.infer<typeof NoteConflict>;
+    export type NoteConflict = InferEvent<typeof NoteConflict>;
   }
 
   export namespace WebPageSnapshot {
     /// One frozen copy of a cited page, as `WebPageSnapshotDto` in the bindings.
-    export const Snapshot = z.object({
-      id: z.string(),
-      conversationId: z.string(),
-      requestedUrl: z.string(),
-      finalUrl: z.string().nullable(),
-      normalizedUrl: z.string(),
-      title: z.string().nullable(),
-      status: z.enum(['pending', 'ready', 'failed']),
-      method: z.string().nullable(),
-      capturedAt: z.string().nullable(),
-      byteSize: z.number().nullable(),
-      sha256: z.string().nullable(),
-      resourceCount: z.number(),
-      missingResourceCount: z.number(),
-      partial: z.boolean(),
-      partialReasons: z.array(z.string()),
-      errorCode: z.string().nullable(),
-      errorMessage: z.string().nullable(),
-      faviconDataUrl: z.string().nullable(),
-      progressMessage: z.string().nullable(),
-      verified: z.boolean().nullable(),
-      readerText: z.string().nullable().optional(),
+    export const Snapshot = v.object({
+      id: v.string(),
+      conversationId: v.string(),
+      requestedUrl: v.string(),
+      finalUrl: v.nullable(v.string()),
+      normalizedUrl: v.string(),
+      title: v.nullable(v.string()),
+      status: v.enum(['pending', 'ready', 'failed']),
+      method: v.nullable(v.string()),
+      capturedAt: v.nullable(v.string()),
+      byteSize: v.nullable(v.number()),
+      sha256: v.nullable(v.string()),
+      resourceCount: v.number(),
+      missingResourceCount: v.number(),
+      partial: v.boolean(),
+      partialReasons: v.array(v.string()),
+      errorCode: v.nullable(v.string()),
+      errorMessage: v.nullable(v.string()),
+      faviconDataUrl: v.nullable(v.string()),
+      progressMessage: v.nullable(v.string()),
+      verified: v.nullable(v.boolean()),
+      readerText: v.optional(v.nullable(v.string())),
     });
 
     /// Every status flip and progress step of a capture, debounced by the backend.
-    export const Changed = z.object({
-      conversationId: z.string(),
-      url: z.string(),
+    export const Changed = v.object({
+      conversationId: v.string(),
+      url: v.string(),
       snapshot: Snapshot,
     });
 
     /// A link clicked inside a frozen page. The page itself never navigates.
-    export const Link = z.object({
-      snapshotId: z.string(),
-      url: z.string(),
+    export const Link = v.object({
+      snapshotId: v.string(),
+      url: v.string(),
     });
   }
 }
@@ -271,9 +279,9 @@ export namespace TauriEvents {
   }
 
   export namespace WebPageSnapshot {
-    export type Snapshot = z.infer<typeof EventSchemas.WebPageSnapshot.Snapshot>;
-    export type Changed = z.infer<typeof EventSchemas.WebPageSnapshot.Changed>;
-    export type Link = z.infer<typeof EventSchemas.WebPageSnapshot.Link>;
+    export type Snapshot = InferEvent<typeof EventSchemas.WebPageSnapshot.Snapshot>;
+    export type Changed = InferEvent<typeof EventSchemas.WebPageSnapshot.Changed>;
+    export type Link = InferEvent<typeof EventSchemas.WebPageSnapshot.Link>;
   }
 }
 
@@ -363,11 +371,15 @@ export const ChatStreamStatus = {
  * );
  * ```
  */
+export function formatValidationError(error: EventValidationError): string {
+  return error.format();
+}
+
 export async function listenValidated<T>(
   eventName: string,
-  schema: z.ZodType<T>,
+  schema: EventValidator<T>,
   handler: (event: { payload: T }) => void,
-  onValidationError?: (error: z.ZodError) => void
+  onValidationError?: (error: EventValidationError) => void
 ): Promise<UnlistenFn> {
   return listen<unknown>(eventName, (event) => {
     const result = schema.safeParse(event.payload);
@@ -380,7 +392,7 @@ export async function listenValidated<T>(
       } else {
         console.error(
           `[IPC Event Validation Error] Event '${eventName}' failed validation:`,
-          result.error.format()
+          formatValidationError(result.error)
         );
       }
     }

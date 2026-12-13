@@ -1,7 +1,6 @@
 import { useCallback, useEffect } from 'react';
 
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { z } from 'zod';
 
 import { useApi } from '@/contexts/ApiContext';
 import VaultAPI, { type ApiClient } from '@/lib/api';
@@ -9,7 +8,14 @@ import { describeFailure } from '@/lib/errorHandling';
 import { ErrorCode } from '@/types/api/errorCodes';
 import type { ApiFailure } from '@/types/api/result';
 import type { DownloadStatus, DownloadState } from '@/types/downloads';
-import { TauriEventNames, EventSchemas, TauriEvents, listenValidated } from '@/types/events';
+import {
+  TauriEventNames,
+  EventSchemas,
+  TauriEvents,
+  formatValidationError,
+  listenValidated,
+  type EventValidationError,
+} from '@/types/events';
 
 import { useDownloadStore } from '../stores/downloadStore';
 
@@ -262,9 +268,9 @@ export function useDownloadsListener(): void {
               (current) => applyDownloadSnapshot(current, event.payload)
             );
           },
-          (error: z.ZodError) => {
+          (error: EventValidationError) => {
             if (!mounted) return;
-            console.error('[useDownloadsListener] Validation error:', error.format());
+            console.error('[useDownloadsListener] Validation error:', formatValidationError(error));
             setListenerError('Invalid download event received from backend');
           }
         );
@@ -289,8 +295,8 @@ export function useDownloadsListener(): void {
               return next;
             });
           },
-          (error: z.ZodError) =>
-            console.error('[useDownloadsListener] Failed event validation error:', error.format())
+          (error: EventValidationError) =>
+            console.error('[useDownloadsListener] Failed event validation error:', formatValidationError(error))
         );
         if (mounted) {
           unlistenProgress = progressListener;

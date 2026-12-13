@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 
 import { Pause, Play, RefreshCw, Square } from 'lucide-react';
 
@@ -12,7 +12,10 @@ import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsSt
 import { cn } from '@/lib/utils';
 
 import { formatIndexingAriaLabel, shouldShowIndexingRail, shouldSpin } from './formatIndexingStatus';
-import { IndexingStatusPopover } from './IndexingStatusPopover';
+
+const IndexingStatusPopover = lazy(async () => ({
+  default: (await import('./IndexingStatusPopover')).IndexingStatusPopover,
+}));
 
 /**
  * The rail's indexing affordance. Renders nothing on an idle vault with no
@@ -93,7 +96,11 @@ export function IndexingStatusRail() {
         </button>
       </PopoverTrigger>
       <PopoverContent side="right" align="end" sideOffset={10} className="w-[320px] p-0">
-        <IndexingStatusPopover snapshot={data} open={open} onClose={() => setOpen(false)} />
+        {open ? (
+          <Suspense fallback={null}>
+            <IndexingStatusPopover snapshot={data} open={open} onClose={() => setOpen(false)} />
+          </Suspense>
+        ) : null}
       </PopoverContent>
     </Popover>
   );

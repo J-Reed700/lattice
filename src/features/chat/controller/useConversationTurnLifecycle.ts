@@ -5,7 +5,7 @@ import { listen } from '@tauri-apps/api/event';
 import { useApi } from '@/contexts/ApiContext';
 import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { migrateStagedFiles } from '@/features/chat/stores/stagedFilesStore';
-import { LOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useLoadedModels';
+import { LOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/loadedModelsQueryKey';
 import type { ChatResponse, ChatStreamEventDto } from '@/lib/bindings';
 import { isBoundChat } from '@/shared/conversations/boundChats';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';

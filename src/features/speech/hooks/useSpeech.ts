@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
@@ -11,6 +11,8 @@ import { toast } from '@/stores/toastStore';
 import { speechPlayer, type SpeechPieces, type SpeechStatus } from '../model/speechPlayer';
 import { speechChunks } from '../model/speechText';
 import { useSpeechPrefsStore } from '../stores/speechPrefsStore';
+
+export { useStopSpeechOnChange } from './useStopSpeechOnChange';
 
 export const SPEECH_STATUS_QUERY_KEY = ['speech', 'status'] as const;
 export const READ_ALOUD_SETTINGS = '/settings?tab=read-aloud';
@@ -41,14 +43,6 @@ export function useSpeechPlayback() {
 /** Stops read-aloud, or only `sourceId` when given. */
 export function stopSpeaking(sourceId?: string) {
   speechPlayer.stop(sourceId);
-}
-
-/**
- * Stops read-aloud when `key` changes or the caller unmounts: the page,
- * conversation or course being read has left the screen.
- */
-export function useStopSpeechOnChange(key: unknown) {
-  useEffect(() => () => speechPlayer.stop(), [key]);
 }
 
 /** The chosen voice, or the default once its files are gone. */

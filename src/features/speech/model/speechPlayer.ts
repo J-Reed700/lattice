@@ -9,6 +9,8 @@
  * may still be arriving: a reply being written is spoken as its sentences come.
  */
 
+import { registerSpeechStopper } from './speechStopRegistry';
+
 export interface SpeechClip {
   sampleRate: number;
   /** Mono 16-bit little-endian PCM, base64. */
@@ -204,3 +206,5 @@ export class SpeechPlayer {
 
 /** The app's one player. */
 export const speechPlayer = new SpeechPlayer(() => new AudioContext());
+
+registerSpeechStopper((sourceId) => speechPlayer.stop(sourceId));

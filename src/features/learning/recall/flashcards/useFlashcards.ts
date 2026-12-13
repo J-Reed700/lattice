@@ -5,7 +5,6 @@ import { fetchLibraryDocuments, LIBRARY_DOCUMENTS_QUERY_KEY } from '@/features/f
 import { invalidateRecallChanged } from '@/features/learning/api/learningInvalidation';
 import {
   STUDY_CONVERSATION_GENERATION_KEY,
-  STUDY_DECKS_KEY,
   STUDY_DOCUMENT_GENERATION_KEY,
   STUDY_GENERATION_ROOT,
   studyDeckKey,
@@ -14,6 +13,8 @@ import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type { CreateInterviewStudyDeckRequestDto, GenerateConversationStudyDeckRequestDto, GenerateStudyDeckRequestDto, ReviewStudyCardRequestDto, SetStudyDeckTargetRequestDto } from '@/lib/bindings';
 import { toast } from '@/stores/toastStore';
 import type { ApiResult } from '@/types';
+
+export { useFlashcardDecks } from './useFlashcardDecks';
 
 type FlashcardGeneration = {
   id: number;
@@ -24,10 +25,6 @@ async function data<T>(result: Promise<ApiResult<T>>): Promise<T> {
   const response = await result;
   if (!response.ok) throw new Error(typeof response.details?.details === 'string' ? response.details.details : response.error);
   return response.data;
-}
-export function useFlashcardDecks() {
-  const api = useApi();
-  return useQuery({ queryKey: STUDY_DECKS_KEY, queryFn: () => data(api.listStudyDecks()), refetchInterval: 60_000 });
 }
 export function useFlashcardDeck(id: string | null) {
   const api = useApi();

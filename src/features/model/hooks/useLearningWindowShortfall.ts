@@ -5,13 +5,9 @@ import { VaultAPI, type ApiClient } from '@/lib/api';
 import type { LearningWindowShortfallDto, ModelRef } from '@/lib/bindings';
 import { sameModelRef } from '@/utils/chatModelSelection';
 
-/**
- * The last learning work refused because the Learning model's window was too
- * small. Read whenever Settings → Downloaded mounts, which is where a refused
- * lesson sends the user, and again when the Learning model finishes warming
- * up (useModelWarmupListener).
- */
-export const LEARNING_WINDOW_SHORTFALL_QUERY_KEY = ['learning-window-shortfall'] as const;
+import { LEARNING_WINDOW_SHORTFALL_QUERY_KEY } from './learningWindowShortfallQueryKey';
+
+export { LEARNING_WINDOW_SHORTFALL_QUERY_KEY };
 
 /**
  * How often a shortfall is read again while one is recorded. It ends when

@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 
 import { useIndexingStatusQuery } from '@/features/files/hooks/useIndexingStatusQuery';
-import { useFlashcardDecks } from '@/features/learning/recall/flashcards/useFlashcards';
+import { useFlashcardDecks } from '@/features/learning/recall/flashcards/useFlashcardDecks';
 import { useDownloadState } from '@/features/model/hooks/useDownloadState';
 import type { ActivitySnapshotDto } from '@/lib/bindings';
 

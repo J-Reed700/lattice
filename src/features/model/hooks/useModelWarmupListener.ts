@@ -11,10 +11,10 @@ import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
-import { TauriEventNames, EventSchemas, listenValidated } from '@/types/events';
+import { TauriEventNames, EventSchemas, formatValidationError, listenValidated } from '@/types/events';
 
-import { LEARNING_WINDOW_SHORTFALL_QUERY_KEY } from './useLearningWindowShortfall';
-import { LOADED_MODELS_QUERY_KEY } from './useLoadedModels';
+import { LEARNING_WINDOW_SHORTFALL_QUERY_KEY } from './learningWindowShortfallQueryKey';
+import { LOADED_MODELS_QUERY_KEY } from './loadedModelsQueryKey';
 import { useModelWarmupStore } from '../stores/modelWarmupStore';
 
 import type { UnlistenFn } from '@tauri-apps/api/event';
@@ -42,7 +42,7 @@ export function useModelWarmupListener(): void {
           EventSchemas.Models.WarmupStatus,
           (event) => apply(event.payload),
           (err) => {
-            console.error('[useModelWarmupListener] payload validation failed:', err.format());
+            console.error('[useModelWarmupListener] payload validation failed:', formatValidationError(err));
           },
         );
 

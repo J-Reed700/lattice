@@ -11,7 +11,7 @@ import { useJournalSyntheses } from '../features/journal/synthesis/api';
 import { useSynthesisPanel } from '../features/journal/synthesis/synthesisPanel';
 import { CommandPalette } from '../features/palette/components/CommandPalette';
 import { useRegisterPaletteCommands } from '../features/palette/hooks/useRegisterPaletteCommands';
-import { useStopSpeechOnChange } from '../features/speech/hooks/useSpeech';
+import { useStopSpeechOnChange } from '../features/speech/hooks/useStopSpeechOnChange';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useEditMode } from '../shared/edits/editMode';
 import { EditModeBar } from '../shared/edits/EditModeBar';

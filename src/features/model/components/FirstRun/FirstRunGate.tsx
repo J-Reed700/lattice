@@ -7,7 +7,7 @@
  * no, so a returning user never pays for it.
  */
 
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 
 import { useQuery } from '@tanstack/react-query';
 
@@ -15,7 +15,9 @@ import { useApi } from '@/contexts/ApiContext';
 import { useFirstRunDismissal } from '@/features/model/hooks/useFirstRunDismissal';
 import { firstRunStatusQueryOptions } from '@/features/model/hooks/useFirstRunSetup';
 
-import { ModelSetupModal } from './ModelSetupModal';
+const ModelSetupModal = lazy(async () => ({
+  default: (await import('./ModelSetupModal')).ModelSetupModal,
+}));
 
 export function FirstRunGate() {
   const api = useApi();
@@ -30,14 +32,22 @@ export function FirstRunGate() {
   }, [statusError]);
   const [closed, setClosed] = useState(false);
   const open = !closed && statusQuery.data?.needs_setup === true;
+  const [hasOpened, setHasOpened] = useState(open);
+  useEffect(() => {
+    if (open) setHasOpened(true);
+  }, [open]);
   const setOpen = (next: boolean) => setClosed(!next);
 
+  if (!open && !hasOpened) return null;
+
   return (
-    <ModelSetupModal
-      open={open}
-      onOpenChange={setOpen}
-      onComplete={() => setClosed(true)}
-      onDismiss={dismiss}
-    />
+    <Suspense fallback={null}>
+      <ModelSetupModal
+        open={open}
+        onOpenChange={setOpen}
+        onComplete={() => setClosed(true)}
+        onDismiss={dismiss}
+      />
+    </Suspense>
   );
 }

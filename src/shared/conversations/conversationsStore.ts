@@ -13,8 +13,18 @@ export type { ConversationFilterMode } from './conversationsStore.types';
  * root (`ConversationsProvider`); Journal, Spaces and the others read it here
  * without importing Chat.
  */
-type ConversationsSnapshot = StoreApi<ConversationsState>;
+export type ConversationsSnapshot = StoreApi<ConversationsState>;
 const ConversationsContext = createContext<ConversationsSnapshot | null>(null);
+
+export function ConversationsStoreContextProvider({
+  store,
+  children,
+}: {
+  store: ConversationsSnapshot;
+  children?: ReactNode;
+}) {
+  return createElement(ConversationsContext.Provider, { value: store }, children);
+}
 
 const ThreadStartContext = createContext<string | undefined>(undefined);
 

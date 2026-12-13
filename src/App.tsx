@@ -1,10 +1,12 @@
+import { useEffect } from 'react';
+
 import { RouterProvider } from 'react-router/dom';
 
 import { ToastContainer } from './components/Toast';
 import { TooltipProvider } from './components/ui/tooltip';
 import { useCourseTurnEndListener } from './features/learning/api/useCourseTurnEndListener';
 import { FirstRunGate } from './features/model/components/FirstRun';
-import { useDownloadedModelsListener } from './features/model/hooks/useDownloadedModels';
+import { useDownloadedModelsListener } from './features/model/hooks/useDownloadedModelsListener';
 import { useDownloadsListener } from './features/model/hooks/useDownloads';
 import { useModelWarmupListener } from './features/model/hooks/useModelWarmupListener';
 import { useVaultConflictListener } from './features/vault/hooks/useVaultConflictListener';
@@ -14,7 +16,7 @@ import { useVaultWriteErrorListener } from './features/vault/hooks/useVaultWrite
 import { useAppInitialization } from './hooks/useAppInitialization';
 import { useApplyTheme } from './hooks/useApplyTheme';
 import { useNativeShutdown } from './hooks/useNativeShutdown';
-import { router } from './routes';
+import { preloadAppShell, router } from './routes';
 import { requestWindowReload } from './shared/runtime/reloadGuard';
 
 function App() {
@@ -22,6 +24,10 @@ function App() {
   const shutdown = useNativeShutdown();
 
   useApplyTheme();
+
+  useEffect(() => {
+    preloadAppShell();
+  }, []);
 
   // Single-mount IPC listeners. Each must be mounted exactly once or every
   // event is applied twice. See each hook's docs.

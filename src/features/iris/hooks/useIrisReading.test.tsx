@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/features/files/hooks/useIndexingStatusQuery', () => ({
   useIndexingStatusQuery: () => ({ data: mocks.indexing }),
 }));
-vi.mock('@/features/learning/recall/flashcards/useFlashcards', () => ({
+vi.mock('@/features/learning/recall/flashcards/useFlashcardDecks', () => ({
   useFlashcardDecks: () => ({ data: mocks.decks }),
 }));
 vi.mock('@/features/model/hooks/useDownloadState', () => ({

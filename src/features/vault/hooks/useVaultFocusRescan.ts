@@ -7,7 +7,6 @@
 import { useEffect } from 'react';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 
 import { useApi } from '@/contexts/ApiContext';
 import { WORKSPACE_NOTES_QUERY_KEY } from '@/lib/queryClient';
@@ -59,6 +58,8 @@ export function useVaultFocusRescan(): void {
 
     void (async () => {
       try {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        if (!mounted) return;
         const window = getCurrentWindow();
         const handle = await window.onFocusChanged(({ payload: focused }) => {
           if (!mounted || !focused) return;

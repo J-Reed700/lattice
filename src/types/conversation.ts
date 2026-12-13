@@ -4,7 +4,7 @@
  * Type definitions for conversational LLM interactions
  */
 
-import { z } from 'zod';
+import * as z from 'zod/mini';
 
 import type { SearchResult } from './searchResult';
 import type {
@@ -102,15 +102,21 @@ const RELATION_VALUES = [
   'contradicts',
 ] as const;
 
+const nonEmptyString = () => z.string().check(z.minLength(1));
+const nonNegInt = () => z.number().check(z.int(), z.minimum(0));
+const posInt = () => z.number().check(z.int(), z.positive());
+const nonNegNumber = () => z.number().check(z.minimum(0));
+const unitInterval = () => z.number().check(z.minimum(0), z.maximum(1));
+
 const AnchoredOccurrenceSchema = z.object({
-  occurrence: z.number().int().min(0),
+  occurrence: nonNegInt(),
   relation: z.enum(RELATION_VALUES),
   anchors: z.array(z.object({
     exact: z.string(),
-    span: z.object({
-      start: z.number().int().min(0),
-      end: z.number().int().min(0),
-    }).nullable().optional(),
+    span: z.optional(z.nullable(z.object({
+      start: nonNegInt(),
+      end: nonNegInt(),
+    }))),
   })),
 });
 
@@ -119,46 +125,46 @@ const AnchoredOccurrenceSchema = z.object({
  * JSON-deserialized metadata so a malformed entry cannot corrupt state.
  */
 export const SourceWithMetadataSchema = z.object({
-  documentId: z.string().min(1),
-  chunkId: z.string().min(1),
-  fileName: z.string().min(1),
-  filePath: z.string().min(1),
-  mimeType: z.string().min(1),
-  category: z.string().min(1),
+  documentId: nonEmptyString(),
+  chunkId: nonEmptyString(),
+  fileName: nonEmptyString(),
+  filePath: nonEmptyString(),
+  mimeType: nonEmptyString(),
+  category: nonEmptyString(),
   // No length caps: this is our own backend's output and React escapes text
   // at any length. A cap here never protected anything — it silently dropped
   // any source that exceeded it, leaving its `[n]` chip dead in the answer.
   content: z.string(),
-  excerpt: z.string().optional(),
-  webSnapshot: z.object({
+  excerpt: z.optional(z.string()),
+  webSnapshot: z.optional(z.object({
     url: z.string(),
-    title: z.string().nullable(),
+    title: z.nullable(z.string()),
     text: z.string(),
-    fetchedAt: z.string().nullable(),
+    fetchedAt: z.nullable(z.string()),
     truncated: z.boolean(),
-  }).optional(),
-  highlights: z.array(z.string()).optional(),
-  section: z.string().optional(),
-  chunkIndex: z.number().min(0).optional(),
-  pageNumber: z.number().int().min(1).optional(),
-  fromOcr: z.boolean().optional(),
-  chunkExcerpts: z.array(z.object({
-    chunkId: z.string().min(1),
-    excerpt: z.string().min(1),
-    section: z.string().optional(),
-    chunkIndex: z.number().min(0).optional(),
-    pageNumber: z.number().int().min(1).optional(),
-    score: z.number().finite().min(0),
-    highlights: z.array(z.string()).optional(),
-  })).optional(),
-  score: z.number().finite().min(0),
-  fileSizeBytes: z.number().min(0),
+  })),
+  highlights: z.optional(z.array(z.string())),
+  section: z.optional(z.string()),
+  chunkIndex: z.optional(nonNegNumber()),
+  pageNumber: z.optional(posInt()),
+  fromOcr: z.optional(z.boolean()),
+  chunkExcerpts: z.optional(z.array(z.object({
+    chunkId: nonEmptyString(),
+    excerpt: nonEmptyString(),
+    section: z.optional(z.string()),
+    chunkIndex: z.optional(nonNegNumber()),
+    pageNumber: z.optional(posInt()),
+    score: nonNegNumber(),
+    highlights: z.optional(z.array(z.string())),
+  }))),
+  score: nonNegNumber(),
+  fileSizeBytes: nonNegNumber(),
   modifiedAt: z.string(), // ISO 8601
-  citationId: z.number().int().min(1).optional(),
-  conversationId: z.string().optional(),
-  anchoredBy: z.array(AnchoredOccurrenceSchema).optional(),
-  anchorBase: z.number().int().min(0).optional(),
-}).strip(); // Ignore additive fields from newer persisted metadata versions
+  citationId: z.optional(posInt()),
+  conversationId: z.optional(z.string()),
+  anchoredBy: z.optional(z.array(AnchoredOccurrenceSchema)),
+  anchorBase: z.optional(nonNegInt()),
+}); // `z.object()` strips unknown keys by default
 
 /**
  * Validate an array of sources.
@@ -172,23 +178,23 @@ export const SourcesArraySchema = z.array(SourceWithMetadataSchema);
  * scheme under `fileName`, never from the web.
  */
 export const ChatImageSchema = z.object({
-  id: z.string().regex(/^[0-9a-f]{32}$/),
-  ref: z.string().regex(/^(?:img|att)-\d+$/),
-  fileName: z.string().regex(/^[0-9a-f]{32}\.(?:jpg|png|gif|webp)$/),
-  mime: z.string().min(1),
-  width: z.number().int().positive(),
-  height: z.number().int().positive(),
-  byteSize: z.number().int().min(0),
+  id: z.string().check(z.regex(/^[0-9a-f]{32}$/)),
+  ref: z.string().check(z.regex(/^(?:img|att)-\d+$/)),
+  fileName: z.string().check(z.regex(/^[0-9a-f]{32}\.(?:jpg|png|gif|webp)$/)),
+  mime: nonEmptyString(),
+  width: posInt(),
+  height: posInt(),
+  byteSize: nonNegInt(),
   caption: z.string(),
   // Becomes a link's href: a scheme other than http(s) would run on click.
   // An attached picture has no source page.
-  sourceUrl: z.string().regex(/^https?:\/\//i).nullable(),
-  sourceTitle: z.string().nullable(),
+  sourceUrl: z.nullable(z.string().check(z.regex(/^https?:\/\//i))),
+  sourceTitle: z.nullable(z.string()),
   origin: z.enum(['wikimedia_commons', 'page', 'attachment']),
-  license: z.string().nullable(),
-  attribution: z.string().nullable(),
+  license: z.nullable(z.string()),
+  attribution: z.nullable(z.string()),
   /** The file name the reader attached; absent for a found picture. */
-  originalName: z.string().nullable().optional(),
+  originalName: z.optional(z.nullable(z.string())),
 });
 
 export type ChatImage = z.infer<typeof ChatImageSchema>;
@@ -208,48 +214,48 @@ export type ChatImage = z.infer<typeof ChatImageSchema>;
  */
 export const ClaimVerdictSchema = z.object({
   sentence: z.string(),
-  citationIds: z.array(z.number().int().min(1)),
+  citationIds: z.array(posInt()),
   verdict: z.enum(['supported', 'contradicted', 'unsupported', 'unverified']),
-  evidenceQuote: z.string().nullable().optional(),
+  evidenceQuote: z.optional(z.nullable(z.string())),
   /** The judge's short factual comparison, especially useful for negatives. */
-  reason: z.string().nullable().optional(),
+  reason: z.optional(z.nullable(z.string())),
   method: z.enum(['lexical', 'judge', 'quote']),
   /** The judge's probability for `verdict`, when its provider reports one. */
-  confidence: z.number().min(0).max(1).nullable().optional(),
-  unverifiedReason: z.enum(['judge_failed', 'no_text', 'low_confidence']).nullable().optional(),
-}).strip();
+  confidence: z.optional(z.nullable(unitInterval())),
+  unverifiedReason: z.optional(z.nullable(z.enum(['judge_failed', 'no_text', 'low_confidence']))),
+});
 
 export type ClaimVerdict = z.infer<typeof ClaimVerdictSchema>;
 
 export const MessageVerificationSummarySchema = z.object({
   enabled: z.boolean(),
   /** The answer is persisted; its check is still running in the background. */
-  pending: z.boolean().optional(),
+  pending: z.optional(z.boolean()),
   /** The app closed, or the wait ran out, before the background check reported. */
-  interrupted: z.boolean().optional(),
-  claimsEvaluated: z.number().min(0).optional(),
-  supportedClaims: z.number().min(0).optional(),
-  supportedClaimNotes: z.array(z.string()).optional(),
-  unsupportedClaims: z.array(z.string()).optional(),
-  groundedRatio: z.number().min(0).max(1).optional(),
+  interrupted: z.optional(z.boolean()),
+  claimsEvaluated: z.optional(nonNegNumber()),
+  supportedClaims: z.optional(nonNegNumber()),
+  supportedClaimNotes: z.optional(z.array(z.string())),
+  unsupportedClaims: z.optional(z.array(z.string())),
+  groundedRatio: z.optional(unitInterval()),
   // Added alongside the LLM claim judge. Absent on messages verified before it
   // existed, so every consumer must tolerate `undefined` rather than read a
   // missing count as zero.
   /** Claims a passage actively refutes. Also present in `unsupportedClaims`. */
-  contradictedClaims: z.array(z.string()).optional(),
-  verdictCounts: z.object({
-    supported: z.number().min(0),
-    contradicted: z.number().min(0),
-    unsupported: z.number().min(0),
+  contradictedClaims: z.optional(z.array(z.string())),
+  verdictCounts: z.optional(z.object({
+    supported: nonNegNumber(),
+    contradicted: nonNegNumber(),
+    unsupported: nonNegNumber(),
     /** Claims nothing checked. Not counted in `unsupported`. */
-    unverified: z.number().min(0),
-  }).strip().optional(),
-  claimVerdicts: z.array(ClaimVerdictSchema).optional(),
+    unverified: nonNegNumber(),
+  })),
+  claimVerdicts: z.optional(z.array(ClaimVerdictSchema)),
   /** Whether any claim in this turn was judged by a model rather than by overlap. */
-  judgeUsed: z.boolean().optional(),
-  groundingMode: z.enum(['hybrid', 'strict']).optional(),
-  citedOnly: z.boolean().optional(),
-}).strip();
+  judgeUsed: z.optional(z.boolean()),
+  groundingMode: z.optional(z.enum(['hybrid', 'strict'])),
+  citedOnly: z.optional(z.boolean()),
+});
 
 export type MessageVerificationSummary = z.infer<typeof MessageVerificationSummarySchema>;
 
@@ -460,18 +466,18 @@ export interface RetrievalTrace {
 }
 
 export const RetrievalTraceSchema = z.object({
-  searchedDocuments: z.number().int().min(0),
-  passages: z.number().int().min(0),
-  files: z.number().int().min(0),
-  webPages: z.number().int().min(0).optional(),
+  searchedDocuments: nonNegInt(),
+  passages: nonNegInt(),
+  files: nonNegInt(),
+  webPages: z.optional(nonNegInt()),
   scope: z.enum(['vault', 'linked']),
-  unavailableReason: z.string().optional(),
-  kbSufficient: z.boolean().optional(),
-  kbCorrectiveRetries: z.number().int().min(0).optional(),
-  kbPlannerSkipped: z.boolean().optional(),
-  sufficiencyReasons: z.array(z.string()).optional(),
-  focusedDocuments: z.number().int().min(0).optional(),
-}).strip();
+  unavailableReason: z.optional(z.string()),
+  kbSufficient: z.optional(z.boolean()),
+  kbCorrectiveRetries: z.optional(nonNegInt()),
+  kbPlannerSkipped: z.optional(z.boolean()),
+  sufficiencyReasons: z.optional(z.array(z.string())),
+  focusedDocuments: z.optional(nonNegInt()),
+});
 
 /**
  * What a turn did, step by step.
@@ -503,49 +509,49 @@ export const TurnStepKindSchema = z.enum([
 export type TurnStepKind = z.infer<typeof TurnStepKindSchema>;
 
 export const TurnStepLinkSchema = z.object({
-  url: z.string().min(1),
-  title: z.string().nullable().optional(),
-}).strip();
+  url: nonEmptyString(),
+  title: z.optional(z.nullable(z.string())),
+});
 
 export type TurnStepLink = z.infer<typeof TurnStepLinkSchema>;
 
 export const TurnStepSchema = z.object({
   /** Stable within the turn; a finish event carries the id of its start. */
-  id: z.string().min(1),
+  id: nonEmptyString(),
   kind: TurnStepKindSchema,
   /** A human sentence, as the activity labels were: "Searching your documents". */
   label: z.string(),
   /** The query, the host, a tool's argument summary. */
-  detail: z.string().nullable().optional(),
+  detail: z.optional(z.nullable(z.string())),
   state: z.enum(['running', 'done', 'failed']),
   /** Offset from the start of the turn, not a wall clock. */
-  startedAtMs: z.number().int().min(0),
+  startedAtMs: nonNegInt(),
   /** Absent while the step is still running. Absent is not zero. */
-  durationMs: z.number().int().min(0).nullable().optional(),
+  durationMs: z.optional(z.nullable(nonNegInt())),
   /** What it produced: "8 passages from 3 files", "not enough support: …". */
-  result: z.string().nullable().optional(),
+  result: z.optional(z.nullable(z.string())),
   /** Full reasoning trace emitted for the step, when present. */
-  reasoning: z.string().nullable().optional(),
+  reasoning: z.optional(z.nullable(z.string())),
   /**
    * For a search, the pages it found; for a page read, the page. A read knows
    * its address from the start and a search only at the end, so either event
    * may carry it. Absent on every step that went nowhere on the web.
    */
-  links: z.array(TurnStepLinkSchema).optional(),
-}).strip();
+  links: z.optional(z.array(TurnStepLinkSchema)),
+});
 
 export type TurnStep = z.infer<typeof TurnStepSchema>;
 
 /** A model a chat or a role names; mirrors the generated `ModelRef`. */
 export const ModelRefSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('local'), model_id: z.string() }).strip(),
-  z.object({ kind: z.literal('ollama'), model: z.string() }).strip(),
-  z.object({ kind: z.literal('llama_cpp'), model: z.string() }).strip(),
+  z.object({ kind: z.literal('local'), model_id: z.string() }),
+  z.object({ kind: z.literal('ollama'), model: z.string() }),
+  z.object({ kind: z.literal('llama_cpp'), model: z.string() }),
   z.object({
     kind: z.literal('cloud'),
     provider: z.enum(['openai', 'anthropic', 'google']),
     model: z.string(),
-  }).strip(),
+  }),
 ]);
 
 /**
@@ -556,17 +562,16 @@ export const ModelRefSchema = z.discriminatedUnion('kind', [
 export const TurnModelSchema = z.object({
   id: z.string(),
   name: z.string(),
-  model: ModelRefSchema.nullable().optional(),
-  origin: z
-    .enum(['default', 'chat_override', 'request_override', 'learning_role', 'verifier_role'])
-    .nullable()
-    .optional(),
-  provider: z.string().nullable().optional(),
-  contextTokens: z.number().int().min(0).nullable().optional(),
-  degraded: z.string().nullable().optional(),
+  model: z.optional(z.nullable(ModelRefSchema)),
+  origin: z.optional(z.nullable(
+    z.enum(['default', 'chat_override', 'request_override', 'learning_role', 'verifier_role'])
+  )),
+  provider: z.optional(z.nullable(z.string())),
+  contextTokens: z.optional(z.nullable(nonNegInt())),
+  degraded: z.optional(z.nullable(z.string())),
   /** Whether the model was shown the turn's pictures; absent on older records. */
-  seesImages: z.boolean().optional(),
-}).strip();
+  seesImages: z.optional(z.boolean()),
+});
 
 export type TurnModel = z.infer<typeof TurnModelSchema>;
 
@@ -576,33 +581,33 @@ export type AssertTurnModelOriginMatchesBindings = AssertExtends<NonNullable<Tur
 
 export const TurnRecordSchema = z.object({
   /** The model that answered **this** turn, which the conversation's may not be. */
-  model: TurnModelSchema.nullable(),
+  model: z.nullable(TurnModelSchema),
   steps: z.array(TurnStepSchema),
   timing: z.object({
     /** Time to the persisted answer, not to the last token. */
-    totalMs: z.number().int().min(0),
-    routerMs: z.number().int().min(0),
-    retrievalMs: z.number().int().min(0),
-    generationMs: z.number().int().min(0),
-    verificationMs: z.number().int().min(0),
+    totalMs: nonNegInt(),
+    routerMs: nonNegInt(),
+    retrievalMs: nonNegInt(),
+    generationMs: nonNegInt(),
+    verificationMs: nonNegInt(),
     /** Time inside tool calls — part of `generationMs`, not beside it. */
-    toolMs: z.number().int().min(0),
-  }).strip(),
+    toolMs: nonNegInt(),
+  }),
   tokens: z.object({
-    completion: z.number().int().min(0).nullable(),
-    contextUsed: z.number().int().min(0).nullable(),
-  }).strip(),
+    completion: z.nullable(nonNegInt()),
+    contextUsed: z.nullable(nonNegInt()),
+  }),
   /**
    * What the router decided and how sure it was. `null` on every turn where no
    * router ran — a forced web search, a closed-book turn, a chat with nothing
    * to route.
    */
-  router: z.object({
+  router: z.nullable(z.object({
     action: z.string(),
-    confidence: z.number().min(0).max(1),
-    rationale: z.string().nullable(),
-  }).strip().nullable(),
-}).strip();
+    confidence: unitInterval(),
+    rationale: z.nullable(z.string()),
+  })),
+});
 
 export type TurnRecord = z.infer<typeof TurnRecordSchema>;
 

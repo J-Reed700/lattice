@@ -11,7 +11,7 @@ const startup = vi.hoisted(() => ({
 vi.mock('./hooks/useAppInitialization', () => ({ useAppInitialization: () => startup.initialization }));
 vi.mock('./hooks/useNativeShutdown', () => ({ useNativeShutdown: () => startup.shutdown }));
 vi.mock('./hooks/useApplyTheme', () => ({ useApplyTheme: () => {} }));
-vi.mock('./features/model/hooks/useDownloadedModels', () => ({ useDownloadedModelsListener: () => {} }));
+vi.mock('./features/model/hooks/useDownloadedModelsListener', () => ({ useDownloadedModelsListener: () => {} }));
 vi.mock('./features/learning/api/useCourseTurnEndListener', () => ({ useCourseTurnEndListener: () => {} }));
 vi.mock('./features/model/hooks/useDownloads', () => ({ useDownloadsListener: () => {} }));
 vi.mock('./features/model/hooks/useModelWarmupListener', () => ({ useModelWarmupListener: () => {} }));
@@ -19,7 +19,7 @@ vi.mock('./features/vault/hooks/useVaultFocusRescan', () => ({ useVaultFocusResc
 vi.mock('./features/vault/hooks/useVaultImportListener', () => ({ useVaultImportListener: () => {} }));
 vi.mock('./features/vault/hooks/useVaultWriteErrorListener', () => ({ useVaultWriteErrorListener: () => {} }));
 vi.mock('./features/model/components/FirstRun', () => ({ FirstRunGate: () => null }));
-vi.mock('./routes', () => ({ router: {} }));
+vi.mock('./routes', () => ({ router: {}, preloadAppShell: () => {} }));
 vi.mock('react-router/dom', () => ({ RouterProvider: () => <p>App content</p> }));
 
 beforeEach(() => {

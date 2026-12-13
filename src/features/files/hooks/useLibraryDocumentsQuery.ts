@@ -13,7 +13,9 @@ import {
 import VaultAPI, { type ApiClient } from '@/lib/api';
 import type { CustomCollection, DocumentMetadata } from '@/types/fileBrowser';
 
-export const LIBRARY_DOCUMENTS_QUERY_KEY = ['library-documents'] as const;
+import { LIBRARY_DOCUMENTS_QUERY_KEY } from './libraryDocumentsQueryKey';
+
+export { LIBRARY_DOCUMENTS_QUERY_KEY };
 const EMPTY_CUSTOM_COLLECTIONS: CustomCollection[] = [];
 
 /** Every document in the library. */

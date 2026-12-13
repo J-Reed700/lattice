@@ -1,21 +1,35 @@
-import { lazy, Suspense, type ComponentType, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 
-import { motion, useReducedMotion } from 'framer-motion';
 import { createBrowserRouter, Navigate } from 'react-router';
 
 import {
+  DailySectionErrorBoundary,
   ExplorerSectionErrorBoundary,
   FilesSectionErrorBoundary,
   QASectionErrorBoundary,
   ReviewSectionErrorBoundary,
   SearchSectionErrorBoundary,
+  SectionErrorBoundary,
   SettingsSectionErrorBoundary,
   StudioSectionErrorBoundary,
 } from './components/ErrorBoundary';
-import { Layout } from './components/Layout';
 import { RootLayout } from './components/RootLayout';
 
-// Lazy-load every surface so the boot bundle stays small.
+const loadLayout = () => import('./components/Layout');
+
+/**
+ * Starts loading the app shell chunk immediately so it finishes in parallel
+ * with the backend startup handshake (`useAppInitialization` / `useNativeShutdown`).
+ */
+export function preloadAppShell(): void {
+  void loadLayout().catch(() => {
+    // React.lazy retries or surfaces any load error through the error boundary.
+  });
+}
+
+// Lazy-load the persistent chrome and every route surface so the boot bundle
+// reaches first paint and starts the native startup handshake immediately.
+const Layout = lazy(async () => ({ default: (await loadLayout()).Layout }));
 const Dashboard = lazy(() => import('./features/dashboard').then((m) => ({ default: m.Dashboard })));
 const SearchInterface = lazy(() => import('./features/search/components/SearchInterface').then((m) => ({ default: m.SearchInterface })));
 const FileTree = lazy(() => import('./features/files/components/FileTree').then((m) => ({ default: m.FileTree })));
@@ -29,41 +43,51 @@ const ReviewPage = lazy(() => import('./features/git-review').then((m) => ({ def
 const ComparePage = lazy(() => import('./features/compare').then((m) => ({ default: m.ComparePage })));
 const Settings = lazy(() => import('./features/settings').then((m) => ({ default: m.Settings })));
 
-/** Route transition: a short fade with a few pixels of travel. Nothing bounces. */
-const PAGE_VARIANTS = {
-  initial: { opacity: 0, y: 6 },
-  animate: { opacity: 1, y: 0 },
-  exit: { opacity: 0, y: -4 },
-};
-const PAGE_TRANSITION = { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const };
+const LOADING_REVEAL_DELAY_MS = 120;
 
-const PageLoading = () => (
-  <div className="flex h-full items-center justify-center">
-    <p className="text-sm text-text-muted">Loading…</p>
+const AppShellFallback = () => (
+  <div className="flex h-screen items-center justify-center bg-bg">
+    <span className="font-serif text-lg font-semibold text-text-tertiary">Lattice</span>
   </div>
 );
 
+function PageLoading() {
+  // Delay showing the label so fast local chunk loads never flash "Loading…".
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setVisible(true), LOADING_REVEAL_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (!visible) {
+    return <div className="h-full" aria-busy="true" />;
+  }
+
+  return (
+    <div className="flex h-full items-center justify-center" role="status" aria-live="polite">
+      <p className="text-sm text-text-muted">Loading…</p>
+    </div>
+  );
+}
+
 interface PageProps {
   id: string;
+  label: string;
   boundary?: ComponentType<{ children: ReactNode }>;
   children: ReactNode;
 }
 
-function Page({ id, boundary: Boundary, children }: PageProps) {
-  const reduceMotion = useReducedMotion();
+function Page({ id, label, boundary: Boundary, children }: PageProps) {
   const content = <Suspense fallback={<PageLoading />}>{children}</Suspense>;
   return (
-    <motion.div
-      key={id}
-      variants={PAGE_VARIANTS}
-      initial={reduceMotion ? false : "initial"}
-      animate="animate"
-      exit="exit"
-      transition={reduceMotion ? { duration: 0 } : PAGE_TRANSITION}
-      className="h-full min-h-0"
-    >
-      {Boundary ? <Boundary>{content}</Boundary> : content}
-    </motion.div>
+    <div key={id} className="page-enter h-full min-h-0">
+      {Boundary ? (
+        <Boundary>{content}</Boundary>
+      ) : (
+        <SectionErrorBoundary sectionName={label}>{content}</SectionErrorBoundary>
+      )}
+    </div>
   );
 }
 
@@ -74,34 +98,49 @@ export const router = createBrowserRouter([
     children: [
       {
         path: '/',
-        element: <Layout />,
+        element: (
+          <SectionErrorBoundary sectionName="Workspace">
+            <Suspense fallback={<AppShellFallback />}>
+              <Layout />
+            </Suspense>
+          </SectionErrorBoundary>
+        ),
         children: [
           // The journal is the landing surface; Home stays reachable at /home.
           { index: true, element: <Navigate to="/journals" replace /> },
-          { path: 'home', element: <Page id="home"><Dashboard /></Page> },
+          { path: 'home', element: <Page id="home" label="Home"><Dashboard /></Page> },
           {
             path: 'search',
-            element: <Page id="search" boundary={SearchSectionErrorBoundary}><SearchInterface /></Page>,
+            element: <Page id="search" label="Search" boundary={SearchSectionErrorBoundary}><SearchInterface /></Page>,
           },
           {
             path: 'files',
-            element: <Page id="files" boundary={FilesSectionErrorBoundary}><FileTree /></Page>,
+            element: <Page id="files" label="Library" boundary={FilesSectionErrorBoundary}><FileTree /></Page>,
           },
-          { path: 'chat', element: <Page id="chat" boundary={QASectionErrorBoundary}><ChatView /></Page> },
-          { path: 'ingest', element: <Page id="ingest"><IngestHub /></Page> },
-          { path: 'journals', element: <Page id="journals"><JournalWorkspace /></Page> },
+          { path: 'chat', element: <Page id="chat" label="Chat" boundary={QASectionErrorBoundary}><ChatView /></Page> },
+          { path: 'ingest', element: <Page id="ingest" label="Import"><IngestHub /></Page> },
+          {
+            path: 'journals',
+            element: <Page id="journals" label="Journal" boundary={DailySectionErrorBoundary}><JournalWorkspace /></Page>,
+          },
           { path: 'daily', element: <Navigate to="/journals" replace /> },
-          { path: 'references', element: <Page id="references"><ReferenceInbox /></Page> },
+          { path: 'references', element: <Page id="references" label="References"><ReferenceInbox /></Page> },
           {
             path: 'explorer',
-            element: <Page id="explorer" boundary={ExplorerSectionErrorBoundary}><ExplorerPage /></Page>,
+            element: <Page id="explorer" label="Explorer" boundary={ExplorerSectionErrorBoundary}><ExplorerPage /></Page>,
           },
-          { path: 'studio', element: <Page id="studio" boundary={StudioSectionErrorBoundary}><LearningStudioPage /></Page> },
-          { path: 'review', element: <Page id="review" boundary={ReviewSectionErrorBoundary}><ReviewPage /></Page> },
-          { path: 'compare', element: <Page id="compare"><ComparePage /></Page> },
+          {
+            path: 'studio',
+            element: <Page id="studio" label="Studio" boundary={StudioSectionErrorBoundary}><LearningStudioPage /></Page>,
+          },
+          {
+            path: 'review',
+            element: <Page id="review" label="Review" boundary={ReviewSectionErrorBoundary}><ReviewPage /></Page>,
+          },
+          { path: 'compare', element: <Page id="compare" label="Compare"><ComparePage /></Page> },
           {
             path: 'settings',
-            element: <Page id="settings" boundary={SettingsSectionErrorBoundary}><Settings /></Page>,
+            element: <Page id="settings" label="Settings" boundary={SettingsSectionErrorBoundary}><Settings /></Page>,
           },
         ],
       },

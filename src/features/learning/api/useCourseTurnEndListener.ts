@@ -3,7 +3,6 @@ import { useEffect } from 'react';
 import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 
 import { listenForTurnEnds } from '@/features/chat/hooks/useTurnEnds';
-import { invalidateCourseTurnEffects, invalidateLearningTangents } from '@/features/learning/api/learningInvalidation';
 import { LEARNING_TANGENTS_ROOT, TUTOR_CHATS_ROOT } from '@/features/learning/api/learningQueryKeys';
 import type { LearningTangentDto } from '@/lib/bindings';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
@@ -37,6 +36,9 @@ function tutorCourseOf(client: QueryClient, conversationId: string): string | nu
 async function refreshAfterTurn(client: QueryClient, conversationId: string): Promise<void> {
   const tangent = tangentOf(client, conversationId);
   if (tangent) {
+    const { invalidateCourseTurnEffects, invalidateLearningTangents } = await import(
+      '@/features/learning/api/learningInvalidation'
+    );
     await Promise.all([
       invalidateCourseTurnEffects(client, tangent.programId),
       invalidateLearningTangents(client, tangent.programId),
@@ -44,7 +46,10 @@ async function refreshAfterTurn(client: QueryClient, conversationId: string): Pr
     return;
   }
   const programId = tutorCourseOf(client, conversationId);
-  if (programId) await invalidateCourseTurnEffects(client, programId);
+  if (programId) {
+    const { invalidateCourseTurnEffects } = await import('@/features/learning/api/learningInvalidation');
+    await invalidateCourseTurnEffects(client, programId);
+  }
 }
 
 /**
