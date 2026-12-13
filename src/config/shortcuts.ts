@@ -64,6 +64,8 @@ export function matchesShortcut(event: KeyboardEvent, shortcut: string): boolean
 
   const keyMatches = eventKey === key ||
     event.code.toLowerCase() === key.toLowerCase() ||
+    ((key === '\\' || key === 'backslash') &&
+      (eventKey === '\\' || eventKey === '|' || event.code.toLowerCase() === 'backslash')) ||
     (key === 'escape' && eventKey === 'escape') ||
     (key === 'enter' && eventKey === 'enter');
 

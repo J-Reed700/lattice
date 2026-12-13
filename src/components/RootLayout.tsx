@@ -12,6 +12,8 @@ import { useSynthesisPanel } from '../features/journal/synthesis/synthesisPanel'
 import { CommandPalette } from '../features/palette/components/CommandPalette';
 import { useRegisterPaletteCommands } from '../features/palette/hooks/useRegisterPaletteCommands';
 import { useStopSpeechOnChange } from '../features/speech/hooks/useStopSpeechOnChange';
+import { useWorkspaceCommands } from '../features/workspace/hooks/useWorkspaceCommands';
+import { useSplitPaneStore } from '../features/workspace/stores/splitPaneStore';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useEditMode } from '../shared/edits/editMode';
 import { EditModeBar } from '../shared/edits/EditModeBar';
@@ -50,6 +52,8 @@ export function RootLayout() {
   const navigate = useAppNavigate();
   const location = useLocation();
   const toggleEditMode = useEditMode((state) => state.toggle);
+  const toggleSplitPane = useSplitPaneStore((state) => state.toggleSplit);
+  useWorkspaceCommands();
   const editorOpen = useEditorStore((state) => state.current !== null);
   const [editorMounted, setEditorMounted] = useState(editorOpen);
   useEffect(() => {
@@ -169,9 +173,17 @@ export function RootLayout() {
       { id: 'navigation.studio', keys: 'Mod+7', description: 'Studio', category: 'navigation' as const, handler: () => navigate('/studio'), global: true },
       { id: 'navigation.review', keys: 'Mod+8', description: 'Review', category: 'navigation' as const, handler: () => navigate('/review'), global: true },
       { id: 'global.editMode', keys: 'Mod+Shift+E', description: 'Edit mode', category: 'global' as const, handler: toggleEditMode, global: true },
+      {
+        id: 'workspace.toggleSplit',
+        keys: 'Mod+Shift+\\',
+        description: 'Toggle split pane',
+        category: 'global' as const,
+        handler: () => toggleSplitPane(location.pathname),
+        global: true,
+      },
       { id: 'navigation.import', keys: 'Mod+I', description: 'Import', category: 'navigation' as const, handler: () => navigate('/ingest'), global: true },
     ],
-    [location.pathname, navigate, openCapture, toggleEditMode],
+    [location.pathname, navigate, openCapture, toggleEditMode, toggleSplitPane],
   );
 
   useKeyboardShortcuts(globalShortcuts, { enabled: !isDatabaseRestoredRestartRequired });

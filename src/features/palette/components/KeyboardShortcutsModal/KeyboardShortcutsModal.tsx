@@ -27,6 +27,7 @@ export function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShortcutsMod
         { keys: [cmd, 'K'], description: 'Command palette' },
         { keys: [cmd, 'N'], description: 'New conversation or entry' },
         { keys: [cmd, shift, 'N'], description: 'Quick capture' },
+        { keys: [cmd, shift, '\\'], description: 'Toggle split pane' },
         { keys: [cmd, ','], description: 'Settings' },
         { keys: ['Esc'], description: 'Close' },
       ],

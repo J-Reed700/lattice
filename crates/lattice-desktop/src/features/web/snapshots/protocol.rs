@@ -12,8 +12,27 @@ use super::store::{is_valid_id, Verified};
 use super::WebPageSnapshotService;
 
 pub const SCHEME: &str = "lattice-snapshot";
-/// The only webview allowed to load snapshots (T13).
+/// Primary app webview allowed to load snapshots (T13).
 pub const ALLOWED_WEBVIEW: &str = "main";
+/// Prefix for secondary workspace windows allowed to load snapshots.
+pub const WORKSPACE_WEBVIEW_PREFIX: &str = "workspace-";
+
+/// Whether `webview_label` belongs to a trusted Lattice app window (either
+/// `"main"` or a secondary `"workspace-*"` window), excluding untrusted reader
+/// webviews such as `"page-reader-*"`.
+pub fn is_allowed_webview(webview_label: &str) -> bool {
+    if webview_label == ALLOWED_WEBVIEW {
+        return true;
+    }
+    webview_label
+        .strip_prefix(WORKSPACE_WEBVIEW_PREFIX)
+        .is_some_and(|suffix| {
+            !suffix.is_empty()
+                && suffix
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        })
+}
 const MAX_LINK_LEN: usize = 2048;
 
 pub const CSP: &str = "default-src 'none'; img-src data:; media-src data:; font-src data:; \
@@ -155,7 +174,7 @@ pub async fn respond(
     path: &str,
     query: Option<&str>,
 ) -> Response<Vec<u8>> {
-    if webview_label != ALLOWED_WEBVIEW {
+    if !is_allowed_webview(webview_label) {
         return not_found();
     }
     match route(method, path, query) {
@@ -224,4 +243,21 @@ pub async fn handle<R: Runtime>(
         request.uri().query(),
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_allowed_webview;
+
+    #[test]
+    fn allows_main_and_valid_workspace_windows_only() {
+        assert!(is_allowed_webview("main"));
+        assert!(is_allowed_webview("workspace-references-1"));
+        assert!(is_allowed_webview("workspace-chat_xyz"));
+
+        assert!(!is_allowed_webview("page-reader-1"));
+        assert!(!is_allowed_webview("workspace-"));
+        assert!(!is_allowed_webview("workspace-../escape"));
+        assert!(!is_allowed_webview("other"));
+    }
 }

@@ -1,15 +1,17 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   Bookmark,
-  Command,
-  LibraryBig,
   BookOpenCheck,
+  Columns2,
+  Command,
+  ExternalLink,
   FolderTree,
   GitCompareArrows,
   Home,
   Layers3,
+  LibraryBig,
   MessageCircle,
   NotebookPen,
   PanelLeftClose,
@@ -20,19 +22,30 @@ import {
 } from 'lucide-react';
 import { Outlet, useLocation } from 'react-router';
 
+import { isMacOS } from '@/config/shortcuts';
 import { IndexingStatusRail } from '@/features/files/components/IndexingStatus/IndexingStatusRail';
 import { Iris } from '@/features/iris/components/Iris';
 import { DownloadsDrawer } from '@/features/model/components/Downloads/DownloadsDrawer';
 import { DrawerTrigger } from '@/features/model/components/Downloads/DrawerTrigger';
 import { HeaderDownloadsIndicator } from '@/features/model/components/Downloads/HeaderDownloadsIndicator';
 import { OPEN_PALETTE_EVENT } from '@/features/palette/hooks/useCommandPalette';
+import type { NavItemContextMenuState } from '@/features/workspace/components/NavItemContextMenu';
+import { SplitWorkspaceShell } from '@/features/workspace/components/SplitWorkspaceShell';
+import { isWorkspaceSurfaceId, type WorkspaceSurfaceId } from '@/features/workspace/model/surfaces';
+import { useSplitPaneStore } from '@/features/workspace/stores/splitPaneStore';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { cn } from '@/lib/utils';
+import { toast } from '@/stores/toastStore';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
-
 
 import { RailSpacesSection } from './RailSpacesSection';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
+
+const NavItemContextMenu = lazy(() =>
+  import('@/features/workspace/components/NavItemContextMenu').then((m) => ({
+    default: m.NavItemContextMenu,
+  })),
+);
 
 /**
  * Layout — labeled navigation on wide windows, compact rail on smaller ones,
@@ -109,11 +122,12 @@ interface NavButtonProps {
   item: NavItem;
   isActive: boolean;
   onClick: () => void;
+  onContextMenu?: (event: MouseEvent<HTMLButtonElement>) => void;
   /** Kept to the icon rail on a wide window too. */
   compact: boolean;
 }
 
-function NavButton({ item, isActive, onClick, compact }: NavButtonProps) {
+function NavButton({ item, isActive, onClick, onContextMenu, compact }: NavButtonProps) {
   const reduceMotion = useReducedMotion();
   return (
     <Tooltip delayDuration={500}>
@@ -121,6 +135,7 @@ function NavButton({ item, isActive, onClick, compact }: NavButtonProps) {
         <button
           type="button"
           onClick={onClick}
+          onContextMenu={onContextMenu}
           aria-label={item.label}
           aria-current={isActive ? 'page' : undefined}
           className={cn(
@@ -167,6 +182,39 @@ export function Layout() {
   /** Classes for the labeled rail, dropped while it is collapsed. */
   const wide = (classes: string) => (compact ? null : classes);
 
+  const splitOpen = useSplitPaneStore((state) => state.secondarySurface !== null);
+  const openSplit = useSplitPaneStore((state) => state.openSplit);
+  const toggleSplit = useSplitPaneStore((state) => state.toggleSplit);
+  const [contextMenu, setContextMenu] = useState<NavItemContextMenuState | null>(null);
+  const splitShortcutLabel = isMacOS() ? '⌘⇧\\' : 'Ctrl+Shift+\\';
+
+  const handleOpenSurfaceWindow = useCallback((surface: WorkspaceSurfaceId) => {
+    void import('@/features/workspace/services/windowLauncher')
+      .then(({ openInNewWindow }) => openInNewWindow(surface))
+      .then((result) => {
+        if (!result.ok) {
+          toast.error("Couldn't open a new window", { message: result.error });
+        }
+      });
+  }, []);
+
+  const handleOpenCurrentWindow = useCallback(() => {
+    const route = `${location.pathname}${location.search}`;
+    void import('@/features/workspace/services/windowLauncher')
+      .then(({ openInNewWindow }) => openInNewWindow({ path: route }))
+      .then((result) => {
+        if (!result.ok) {
+          toast.error("Couldn't open a new window", { message: result.error });
+        }
+      });
+  }, [location.pathname, location.search]);
+
+  const handleNavContextMenu = useCallback((view: View) => (event: MouseEvent<HTMLButtonElement>) => {
+    if (!isWorkspaceSurfaceId(view)) return;
+    event.preventDefault();
+    setContextMenu({ surface: view, x: event.clientX, y: event.clientY });
+  }, []);
+
   return (
     <div className="flex h-screen min-h-0 bg-chrome">
       {/* The rail is window chrome: dim, quiet, and draggable where it is empty. */}
@@ -186,7 +234,7 @@ export function Layout() {
           onClick={() => window.dispatchEvent(new Event(OPEN_PALETTE_EVENT))}
           aria-label="Search and commands"
           className={cn(
-            'pressable mb-3 flex h-8 w-full items-center justify-center gap-2 rounded-lg border border-border-subtle bg-surface px-2.5 text-text-tertiary shadow-control transition-[background-color,border-color,color,box-shadow,scale] duration-fast hover:border-border-default hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+            'pressable mb-2 flex h-8 w-full items-center justify-center gap-2 rounded-lg border border-border-subtle bg-surface px-2.5 text-text-tertiary shadow-control transition-[background-color,border-color,color,box-shadow,scale] duration-fast hover:border-border-default hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
             wide('xl:justify-start'),
           )}
         >
@@ -196,11 +244,64 @@ export function Layout() {
           <kbd className={cn('kbd ml-auto hidden', wide('xl:inline-flex'))}>⌘K</kbd>
         </button>
 
+        {/* Workspace quick actions: toggle split pane or pop current view into a new window. */}
+        <div className={cn('mb-2.5 flex flex-col gap-1', wide('xl:flex-row'))}>
+          <Tooltip delayDuration={500}>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={() => toggleSplit(location.pathname)}
+                aria-label={splitOpen ? 'Close split pane' : 'Split pane'}
+                aria-pressed={splitOpen}
+                className={cn(
+                  'flex h-7 flex-1 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                  splitOpen
+                    ? 'border-accent/40 bg-accent-muted text-accent'
+                    : 'border-border-subtle bg-surface/70 text-text-tertiary hover:border-border-default hover:text-text-primary',
+                )}
+              >
+                <Columns2 className="h-3.5 w-3.5 shrink-0" strokeWidth={STROKE} aria-hidden="true" />
+                <span className={cn('hidden truncate', wide('xl:inline'))}>Split</span>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="right" sideOffset={10}>
+              <span className="flex items-center gap-2">
+                <span>{splitOpen ? 'Close split pane' : 'Split pane'}</span>
+                <kbd className="kbd">{splitShortcutLabel}</kbd>
+              </span>
+            </TooltipContent>
+          </Tooltip>
+
+          <Tooltip delayDuration={500}>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={handleOpenCurrentWindow}
+                aria-label="Open current view in new window"
+                className="flex h-7 flex-1 items-center justify-center gap-1.5 rounded-lg border border-border-subtle bg-surface/70 px-2 text-xs text-text-tertiary transition-colors duration-fast hover:border-border-default hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" strokeWidth={STROKE} aria-hidden="true" />
+                <span className={cn('hidden truncate', wide('xl:inline'))}>Window</span>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="right" sideOffset={10}>
+              Open current view in new window
+            </TooltipContent>
+          </Tooltip>
+        </div>
+
         <nav aria-label="Main navigation" className="flex min-h-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
             <div className="flex w-full flex-col gap-px">
               {PRIMARY_NAV.map((item) => (
-                <NavButton key={item.view} item={item} isActive={activeView === item.view} onClick={handleAsyncEvent(() => go(item.view))} compact={compact} />
+                <NavButton
+                  key={item.view}
+                  item={item}
+                  isActive={activeView === item.view}
+                  onClick={handleAsyncEvent(() => go(item.view))}
+                  onContextMenu={handleNavContextMenu(item.view)}
+                  compact={compact}
+                />
               ))}
             </div>
 
@@ -250,12 +351,23 @@ export function Layout() {
         </nav>
       </aside>
 
-      {/* The page: one lit sheet set into the chrome. */}
-      <div className="relative my-2 mr-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-bg shadow-sheet">
+      {/* The page: one lit sheet (or side-by-side split panes) set into the chrome. */}
+      <SplitWorkspaceShell>
         <AnimatePresence mode="wait" initial={false}>
           <Outlet key={location.pathname} />
         </AnimatePresence>
-      </div>
+      </SplitWorkspaceShell>
+
+      {contextMenu && (
+        <Suspense fallback={null}>
+          <NavItemContextMenu
+            menu={contextMenu}
+            onClose={() => setContextMenu(null)}
+            onOpenInSplit={openSplit}
+            onOpenInNewWindow={handleOpenSurfaceWindow}
+          />
+        </Suspense>
+      )}
 
       {/* Downloads UI. The single IPC listener lives in App.tsx; these only read the store. */}
       <DrawerTrigger />

@@ -1,10 +1,20 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { DEFAULT_SPLIT_RATIO, useSplitPaneStore } from '@/features/workspace';
+
 import { TooltipProvider } from '../../ui/tooltip';
 import { Layout } from '../Layout';
+
+const workspaceMocks = vi.hoisted(() => ({
+  openInNewWindow: vi.fn().mockResolvedValue({ ok: true, mode: 'web', route: '/home' }),
+}));
+
+vi.mock('@/features/workspace/services/windowLauncher', () => ({
+  openInNewWindow: (...args: unknown[]) => workspaceMocks.openInNewWindow(...args),
+}));
 
 vi.mock('@/features/model/components/Downloads/DownloadsDrawer', () => ({ DownloadsDrawer: () => null }));
 vi.mock('@/features/model/components/Downloads/DrawerTrigger', () => ({ DrawerTrigger: () => null }));
@@ -39,6 +49,8 @@ describe('Layout', () => {
     user = userEvent.setup();
     vi.clearAllMocks();
     localStorage.clear();
+    workspaceMocks.openInNewWindow.mockResolvedValue({ ok: true, mode: 'web', route: '/home' });
+    useSplitPaneStore.setState({ secondarySurface: null, splitRatio: DEFAULT_SPLIT_RATIO });
   });
 
   it('collapses the labeled rail on a wide window and remembers it', async () => {
@@ -115,5 +127,35 @@ describe('Layout', () => {
     expect(activePill?.className).toContain('bg-surface');
     expect(activePill?.className).toContain('shadow-sm');
     expect(activePill?.className).toContain('ring-1');
+  });
+
+  it('toggles split pane and opens current view in a new window from rail actions', async () => {
+    renderLayout('/journals');
+
+    await user.click(screen.getByRole('button', { name: 'Split pane' }));
+    expect(useSplitPaneStore.getState().secondarySurface).toBe('chat');
+
+    await user.click(screen.getByRole('button', { name: 'Open current view in new window' }));
+    await waitFor(() => {
+      expect(workspaceMocks.openInNewWindow).toHaveBeenCalledWith({ path: '/journals' });
+    });
+  });
+
+  it('opens a context menu on nav rail items for split pane and new window actions', async () => {
+    renderLayout('/home');
+
+    fireEvent.contextMenu(screen.getByLabelText('Explorer'), { clientX: 120, clientY: 180 });
+    expect(await screen.findByRole('menu', { name: 'Explorer workspace actions' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('menuitem', { name: 'Open Explorer in New Window' }));
+    await waitFor(() => {
+      expect(workspaceMocks.openInNewWindow).toHaveBeenCalledWith('explorer');
+    });
+    expect(screen.queryByRole('menu', { name: 'Explorer workspace actions' })).not.toBeInTheDocument();
+
+    fireEvent.contextMenu(screen.getByLabelText('Review'), { clientX: 120, clientY: 220 });
+    await screen.findByRole('menu', { name: 'Review workspace actions' });
+    await user.click(screen.getByRole('menuitem', { name: 'Open Review in Split Pane' }));
+    expect(useSplitPaneStore.getState().secondarySurface).toBe('review');
   });
 });
