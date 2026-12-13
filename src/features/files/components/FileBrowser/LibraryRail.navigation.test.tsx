@@ -81,7 +81,11 @@ describe('LibraryRail navigation', () => {
       const onDeleteCollection = vi.fn();
       const breads = collection('k1', 'Breads');
       renderRail({ collections: [breads], onRenameCollection, onDeleteCollection });
-      fireEvent.click(screen.getByRole('button', { name: 'Actions for Breads' }));
+      expect(screen.queryByRole('heading', { name: 'Library' })).not.toBeInTheDocument();
+      const actionsButton = screen.getByRole('button', { name: 'Actions for Breads' });
+      expect(actionsButton.className).toContain('opacity-60');
+      expect(actionsButton.className).not.toContain('opacity-0');
+      fireEvent.click(actionsButton);
       fireEvent.click(screen.getByRole('button', { name: 'Rename collection' }));
       expect(onRenameCollection).toHaveBeenCalledWith(breads);
       fireEvent.click(screen.getByRole('button', { name: 'Actions for Breads' }));

@@ -6,7 +6,7 @@ const RADIUS = (SIZE - STROKE) / 2;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
 const ringColour: Partial<Record<Tone, string>> = {
-  passed: 'stroke-emerald-600 dark:stroke-emerald-400',
+  passed: 'stroke-success',
   notPassed: 'stroke-accent',
   pending: 'stroke-accent/45',
   neutral: 'stroke-accent',
@@ -22,7 +22,7 @@ export function ScoreRing({ score, passMark, tone, label }: { score: number; pas
   const centre = SIZE / 2;
   return <div aria-hidden="true" className="relative grid shrink-0 place-items-center" style={{ width: SIZE, height: SIZE }}>
     <svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`} className="-rotate-90">
-      <circle cx={centre} cy={centre} r={RADIUS} fill="none" strokeWidth={STROKE} className="stroke-black/8 dark:stroke-white/10" />
+      <circle cx={centre} cy={centre} r={RADIUS} fill="none" strokeWidth={STROKE} className="stroke-border-subtle" />
       <circle cx={centre} cy={centre} r={RADIUS} fill="none" strokeWidth={STROKE} strokeLinecap="round"
         strokeDasharray={`${clamped * CIRCUMFERENCE} ${CIRCUMFERENCE}`} strokeDashoffset={0}
         className={`${ringColour[tone] ?? 'stroke-accent'} transition-[stroke-dasharray] duration-700 ease-out motion-reduce:transition-none`} />

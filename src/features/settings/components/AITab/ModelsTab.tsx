@@ -111,11 +111,31 @@ export function ModelsTab() {
       <PageHeader
         title="Models"
         description="Find and download models for the way you work."
-        className="mb-4"
         actions={
-          <Button type="button" variant="outline" onClick={() => window.dispatchEvent(new CustomEvent('settings:navigate-tab', { detail: { tab: 'downloaded-models' } }))}>
-            <ArrowDownToLine className="mr-2 h-4 w-4" aria-hidden="true" /> Downloaded models
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setIsModelCatalogExpanded((previous) => !previous)}
+              aria-expanded={isModelCatalogExpanded}
+            >
+              {isModelCatalogExpanded ? 'Hide catalog' : 'Browse catalog'}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent('settings:navigate-tab', {
+                    detail: { tab: 'downloaded-models' },
+                  }),
+                )
+              }
+            >
+              <ArrowDownToLine className="h-3.5 w-3.5" aria-hidden="true" />
+              Downloaded models
+            </Button>
+          </>
         }
       />
 
@@ -123,16 +143,6 @@ export function ModelsTab() {
         <SettingsSection
           title="Catalog"
           className="model-catalog-section"
-          actions={
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setIsModelCatalogExpanded((previous) => !previous)}
-              aria-expanded={isModelCatalogExpanded}
-            >
-              {isModelCatalogExpanded ? 'Hide catalog' : 'Browse catalog'}
-            </Button>
-          }
         >
           {isModelCatalogExpanded ? (
             <div>

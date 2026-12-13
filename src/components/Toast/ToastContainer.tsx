@@ -42,7 +42,7 @@ export const ToastContainer: React.FC = () => {
       padding: '16px',
       display: 'flex',
       flexDirection: 'column',
-      gap: '12px',
+      gap: '0px',
       maxHeight: '100vh',
       overflowY: 'auto',
     };

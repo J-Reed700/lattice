@@ -21,7 +21,7 @@ export function DownloadProgressBar({ percentage, state, label }: DownloadProgre
 
   return (
     <div
-      className="h-1 w-full overflow-hidden rounded-full bg-[hsl(var(--surface-raised))]"
+      className="h-1 w-full overflow-hidden rounded-full bg-surface-sunken"
       role="progressbar"
       aria-label={label}
       aria-valuemin={indeterminate ? undefined : 0}

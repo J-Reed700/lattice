@@ -137,10 +137,10 @@ export function ConfirmDialog({
 
   const confirmButtonClass =
     variant === 'danger'
-      ? 'bg-danger text-accent-fg hover:opacity-90'
+      ? 'bg-danger text-accent-fg shadow-action hover:opacity-90'
       : variant === 'warning'
-        ? 'bg-warning text-accent-fg hover:opacity-90'
-        : 'bg-accent text-accent-fg hover:bg-accent-hover';
+        ? 'bg-warning text-accent-fg shadow-action hover:opacity-90'
+        : 'bg-action text-action-fg shadow-action hover:bg-action-hover';
 
   return (
     <Dialog
@@ -149,19 +149,19 @@ export function ConfirmDialog({
     >
       <DialogContent
         hideClose
-        className="block w-full max-w-sm rounded-lg border border-border-subtle bg-surface-raised p-5 shadow-md"
+        className="block w-full max-w-sm rounded-2xl border border-border-default bg-surface-overlay p-5 shadow-lg"
         // Focus the cancel button by default (safer).
         onOpenAutoFocus={(event) => { event.preventDefault(); cancelButtonRef.current?.focus(); }}
         // Escape is handled with the other keyboard shortcuts above.
         onEscapeKeyDown={(event) => event.preventDefault()}
       >
         <DialogTitle asChild>
-          <h2 className="font-serif text-base font-semibold text-text-primary">{title}</h2>
+          <h2 className="font-sans text-base font-semibold tracking-[-0.015em] text-text-primary">{title}</h2>
         </DialogTitle>
         <DialogDescription asChild>
           <p className="mt-2 text-sm text-text-secondary">{message}</p>
         </DialogDescription>
-        {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
+        {error && <p role="alert" className="mt-2 text-sm text-danger-fg">{error}</p>}
         {details && <p className="mt-1 text-xs text-text-muted">{details}</p>}
 
         {requireConfirmation && (

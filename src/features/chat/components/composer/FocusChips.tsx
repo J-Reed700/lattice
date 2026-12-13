@@ -26,7 +26,7 @@ export function FocusChips({ documents, onRemove, onClear }: FocusChipsProps) {
   if (documents.length === 0) return null;
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3" aria-label="Documents this chat is asking">
+    <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-2.5" aria-label="Documents this chat is asking">
       <span className="text-xs font-medium text-[hsl(var(--text-secondary))]">Only</span>
       {documents.map((document) => (
         <span

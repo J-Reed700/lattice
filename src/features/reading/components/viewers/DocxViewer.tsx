@@ -65,19 +65,19 @@ export function DocxViewer({ filePath, title }: DocxViewerProps) {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center h-full">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
+      <div className="flex h-full items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-text-muted" />
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-full p-8">
-        <div className="text-center space-y-2">
-          <AlertCircle className="w-12 h-12 text-[hsl(var(--danger))] mx-auto" />
-          <p className="text-[hsl(var(--danger))] font-medium">Failed to load DOCX</p>
-          <p className="text-sm text-[hsl(var(--text-secondary))]">{error}</p>
+      <div className="flex h-full items-center justify-center p-8">
+        <div className="space-y-2 text-center">
+          <AlertCircle className="mx-auto h-10 w-10 text-danger-fg" />
+          <p className="font-medium text-danger-fg">Failed to load DOCX</p>
+          <p className="text-sm text-text-secondary">{error}</p>
         </div>
       </div>
     );

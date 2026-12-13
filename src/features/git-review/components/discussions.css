@@ -15,6 +15,14 @@
   padding: 6px 10px 8px;
   font-family: var(--font-sans);
   white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.review-discussion {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 /* The other pane's stand-in for a block, as tall as it, so the lines after it stay level. */

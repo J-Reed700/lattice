@@ -181,7 +181,7 @@ export function RetentionFrameworksModal({
                       <CardTitle className="text-base font-semibold leading-snug text-text-primary">
                         {framework.title}
                       </CardTitle>
-                      <Badge variant="secondary" className="shrink-0 text-[10px] bg-surface-raised text-text-secondary border-border-subtle">
+                      <Badge variant="secondary" className="shrink-0 border-border-subtle bg-surface-raised text-xxs text-text-secondary">
                         {STRENGTH_LABEL[framework.strength]}
                       </Badge>
                     </div>
@@ -243,25 +243,25 @@ export function RetentionFrameworksModal({
                 </div>
               </div>
 
-              <div className="space-y-2 pt-1">
+              <div className="divide-y divide-border-subtle pt-1">
                 {CHECKLIST_ITEMS.map((item) => {
                   const isChecked = Boolean(checklist[item.id]);
                   return (
                     <label
                       key={item.id}
-                      className="flex items-start gap-3 p-2.5 rounded-md border border-border-subtle bg-surface-raised hover:bg-surface-overlay cursor-pointer transition-colors"
+                      className="flex cursor-pointer items-start gap-3 py-2.5 transition-colors hover:text-text-primary"
                     >
                       <input
                         type="checkbox"
                         checked={isChecked}
                         onChange={() => toggleItem(item.id)}
-                        className="mt-0.5 size-4 rounded border-border-default text-accent focus:ring-accent cursor-pointer"
+                        className="mt-0.5 size-4 cursor-pointer rounded border-border-default text-accent focus:ring-accent"
                       />
                       <div className="flex-1 space-y-0.5">
                         <p className={cn('text-xs font-medium leading-relaxed', isChecked ? 'line-through text-text-muted' : 'text-text-primary')}>
                           {item.label}
                         </p>
-                        <p className="text-[11px] text-text-muted">
+                        <p className="text-xxs text-text-muted">
                           {item.summary} <Citations citations={item.citations} />
                         </p>
                       </div>

@@ -39,6 +39,7 @@ import { useForkLineage } from '@/features/chat/hooks/useForkLineage';
 import { useJournalsQuery } from '@/features/chat/hooks/workspaceQueries';
 import { useGenerateConversationFlashcardDeck } from '@/features/learning/recall/flashcards/useFlashcards';
 import { normalizeHexColor } from '@/features/spaces/model/spaces';
+import { cn } from '@/lib/utils';
 import { isBoundChat } from '@/shared/conversations/boundChats';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import { toast } from '@/stores/toastStore';
@@ -56,7 +57,7 @@ interface ConversationListProps {
   /** The two ways out of a conversation. Mounted once, by the sidebar. */
   exportActions: ConversationExportActions;
 }
-const MENU_ITEM_CLASS = 'flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-text-primary transition-colors duration-fast hover:bg-surface-sunken focus-visible:bg-surface-sunken focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50';
+const MENU_ITEM_CLASS = 'flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-ui text-text-primary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.06)] focus-visible:bg-[hsl(var(--text-primary)/0.06)] focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50';
 
 const scrollElementOf = (element: HTMLElement | null) =>
   (element?.closest('.overflow-y-auto') as HTMLElement | null) ?? null;
@@ -326,6 +327,7 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
                     role="button"
                     tabIndex={0}
                     onKeyDown={handleAsyncEvent(async (e) => {
+                      if (e.target !== e.currentTarget) return;
                       if (e.key === 'Enter' || e.key === ' ') {
                         if (isSelectionMode) {
                           e.preventDefault();
@@ -341,7 +343,7 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
                     })}
                     aria-label={`Select conversation: ${conversation.title}`}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`group relative mx-2 my-0.5 w-[calc(100%-16px)] cursor-pointer rounded-lg px-2.5 py-2 text-left transition-[background-color,box-shadow,color] duration-fast ${
+                    className={`group relative mx-2 my-0.5 w-[calc(100%-16px)] cursor-pointer rounded-lg px-2 py-2 text-left transition-[background-color,box-shadow,color] duration-fast ${
                       isActive
                         ? 'bg-surface font-medium text-text-primary shadow-sm ring-1 ring-border-subtle dark:bg-surface-overlay'
                         : 'row-hover'
@@ -384,8 +386,9 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
                         />
                       ) : (
                         <h3
-                          className={`min-w-0 flex-1 truncate text-ui text-text-primary ${isActive ? 'font-medium' : 'font-normal'
-                            }`}
+                          className={`min-w-0 flex-1 truncate text-ui text-text-primary ${
+                            isActive ? 'font-medium' : 'font-normal'
+                          } ${!isSelectionMode ? 'group-hover:pr-7 group-focus-within:pr-7' : ''}`}
                           onDoubleClick={(e) => {
                             e.stopPropagation();
                             beginRenameConversation(conversation.id, conversation.title);
@@ -539,7 +542,7 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
                               <button
                                 type="button"
                                 disabled={isDeleting}
-                                className={`${MENU_ITEM_CLASS} text-danger-fg hover:bg-danger-muted focus-visible:bg-danger-muted`}
+                                className={cn(MENU_ITEM_CLASS, 'text-danger-fg hover:bg-danger-muted focus-visible:bg-danger-muted')}
                                 onClick={(e) => { setOpenActionsId(null); void handleDelete(conversation.id, e); }}
                               >
                                 {isDeleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}Delete conversation

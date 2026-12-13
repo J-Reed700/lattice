@@ -35,6 +35,7 @@ import { useSettingsQuery } from '@/features/settings/hooks/useSettingsQuery';
 import { useOpenSpaces } from '@/features/spaces/components/SpacePickerPopover';
 import { GENERAL_SPACE_ID } from '@/features/spaces/model/spaces';
 import type { ChatModelChoice } from '@/lib/bindings';
+import { isBoundChat } from '@/shared/conversations/boundChats';
 import { useConversationsStore, useThreadStartsAfter } from '@/shared/conversations/conversationsStore';
 import type { ConversationsState } from '@/shared/conversations/conversationsStore.types';
 import { toast } from '@/stores/toastStore';
@@ -346,16 +347,16 @@ export function ChatPanel({
   const errorBanner = shouldShowErrorBanner && error ? (
     <div
       role="alert"
-      className="mx-6 mt-3 flex shrink-0 items-center justify-between gap-3 rounded-sm border border-[hsl(var(--danger-muted))] bg-[hsl(var(--danger-muted))] px-3 py-2"
+      className="mx-3.5 mt-3 flex shrink-0 items-center justify-between gap-3 rounded-lg border border-danger-muted bg-danger-muted px-3 py-2 @md:mx-6"
     >
       <div className="flex min-w-0 items-center gap-2">
-        <AlertCircle className="h-4 w-4 shrink-0 text-[hsl(var(--danger-fg))]" />
-        <p className="text-xs text-[hsl(var(--danger-fg))] break-words">{error}</p>
+        <AlertCircle className="h-4 w-4 shrink-0 text-danger-fg" />
+        <p className="break-words text-xs text-danger-fg">{error}</p>
       </div>
       <button
         type="button"
         onClick={() => clearError?.()}
-        className="shrink-0 text-[hsl(var(--danger-fg))] opacity-70 transition-opacity hover:opacity-100"
+        className="shrink-0 text-danger-fg opacity-70 transition-opacity hover:opacity-100"
         aria-label="Dismiss error"
         title="Dismiss"
       >
@@ -375,6 +376,16 @@ export function ChatPanel({
       </div>
     );
   }
+
+  const boundEmptyNote =
+    !starters && !startersNote && activeConversation && isBoundChat(activeConversation)
+      ? activeConversation.reviewId
+        ? 'Ask about these changes, or select lines to focus.'
+        : activeConversation.explorerRoot
+          ? 'Ask about this folder, or select lines in a file.'
+          : 'Ask a question to start.'
+      : undefined;
+  const effectiveStartersNote = startersNote ?? boundEmptyNote;
 
   const panel = (
     <div
@@ -407,7 +418,7 @@ export function ChatPanel({
       <div className="relative flex min-h-0 flex-1">
       <div
         ref={scrollContainerRef}
-        className={`min-h-0 min-w-0 flex-1 overflow-y-auto ${messages.length >= 2 ? 'pr-12' : ''}`}
+        className={`min-h-0 min-w-0 flex-1 overflow-y-auto ${messages.length >= 2 ? '@md:pr-12' : ''}`}
         onScroll={(event) => {
           const container = event.currentTarget;
           const distanceFromBottom =
@@ -417,9 +428,11 @@ export function ChatPanel({
       >
         <div className="chat-column mx-auto w-full">
           {messages.length === 0 ? (
-            <div className="flex min-h-[50vh] flex-col items-center justify-center px-6">
+            <div className="flex min-h-[50vh] flex-col items-center justify-center px-3.5 @md:px-6">
               <div className="w-full max-w-[520px]">
-                {starters || startersNote ? <StarterList starters={starters ?? []} note={startersNote} onPick={composer.fill} /> : (
+                {starters || effectiveStartersNote ? (
+                  <StarterList starters={starters ?? []} note={effectiveStartersNote} onPick={composer.fill} />
+                ) : (
                   <>
                     <ChatStarters
                       spaceId={startersSpaceId}
@@ -466,7 +479,7 @@ export function ChatPanel({
                     />
                     {showCompactionDivider && compactionRecord && (
                       <div
-                        className="chat-beside-margin flex items-center gap-3 px-6 py-2"
+                        className="chat-beside-margin flex items-center gap-3 px-3.5 py-2 @md:px-6"
                         role="separator"
                         aria-label="Context compacted"
                       >
@@ -494,7 +507,7 @@ export function ChatPanel({
           )}
 
           {/* Sticky sources-in-this-conversation footer, above the composer */}
-          <div className="chat-beside-margin px-6">
+          <div className="chat-beside-margin px-3.5 @md:px-6">
             <ConversationLinkedDocumentsPanel
               conversationId={activeConversationId}
               scopedSpaceName={isScopedToLinkedFiles ? conversationSpaceName : null}

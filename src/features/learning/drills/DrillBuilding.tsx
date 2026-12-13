@@ -19,13 +19,13 @@ export function DrillBuilding({ building, onStop }: { building: Building | null;
   }
   const share = building.total > 0 ? Math.min(100, Math.round((building.current / building.total) * 100)) : null;
   return (
-    <section aria-labelledby="drill-building-title" className="rounded-2xl border border-border bg-surface p-6">
+    <section aria-labelledby="drill-building-title" className="rounded-xl border border-border-subtle bg-surface p-5">
       <div role="status" aria-live="polite">
-        <div className="flex items-center gap-3">
-          <LoaderCircle size={18} className="shrink-0 animate-spin text-accent motion-reduce:animate-none" aria-hidden="true" />
-          <h2 id="drill-building-title" className="font-serif text-xl text-text-primary">Writing a drill for you, usually a minute or two</h2>
+        <div className="flex items-center gap-2.5">
+          <LoaderCircle size={16} className="shrink-0 animate-spin text-accent motion-reduce:animate-none" aria-hidden="true" />
+          <h2 id="drill-building-title" className="font-sans text-base font-semibold tracking-tight text-text-primary">Writing a drill for you, usually a minute or two</h2>
         </div>
-        {building.message && <p className="mt-3 text-sm text-text-secondary">{building.message}</p>}
+        {building.message && <p className="mt-2.5 text-sm text-text-secondary">{building.message}</p>}
         {building.error && (
           <>
             <p className="mt-2 text-sm text-warning-fg">The last try failed, so it is trying again.</p>
@@ -40,13 +40,13 @@ export function DrillBuilding({ building, onStop }: { building: Building | null;
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={share}
-          className="mt-4 h-1.5 overflow-hidden rounded-full bg-surface-raised"
+          className="mt-4 h-1.5 overflow-hidden rounded-full bg-surface-sunken"
         >
           <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${share}%` }} />
         </div>
       )}
-      <p className="mt-4 text-xs leading-5 text-text-muted">After the first, the app keeps the next drill of this kind ready for the course, so later starts are usually instant.</p>
-      <Button type="button" variant="ghost" className="-ml-3 mt-4" onClick={onStop}>Stop waiting</Button>
+      <p className="mt-3.5 text-xs leading-5 text-text-muted">After the first, the app keeps the next drill of this kind ready for the course, so later starts are usually instant.</p>
+      <Button type="button" variant="outline" size="sm" className="mt-3.5" onClick={onStop}>Stop waiting</Button>
     </section>
   );
 }

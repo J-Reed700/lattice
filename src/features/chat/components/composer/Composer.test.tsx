@@ -252,4 +252,32 @@ describe('Composer', () => {
     expect(cancelImport).toHaveBeenCalledTimes(1);
     expect(h.props.ChatDropStaging.onCancelImport).toBe(cancelImport);
   });
+
+  it('keeps active composer statuses visible at narrow chat widths while hiding only the passive shortcut hint', () => {
+    const sending = renderComposer({ isSending: true });
+    const sendingStatus = screen.getByRole('status');
+    expect(sendingStatus).toHaveTextContent('Generating…');
+    expect(sendingStatus.className).toContain('inline-flex');
+    expect(sendingStatus.className).not.toContain('hidden');
+    sending.unmount();
+
+    const compacting = renderComposer({ isCompacting: true });
+    const compactingStatus = screen.getByRole('status');
+    expect(compactingStatus).toHaveTextContent('Compacting context…');
+    expect(compactingStatus.className).not.toContain('hidden');
+    compacting.unmount();
+
+    const attaching = renderComposer({
+      composer: { isImportingAttachments: true },
+      attachments: { ...attachments(), isImporting: true },
+    });
+    const attachingStatus = screen.getByRole('status');
+    expect(attachingStatus).toHaveTextContent('Attaching files…');
+    expect(attachingStatus.className).not.toContain('hidden');
+    attaching.unmount();
+
+    renderComposer({ composer: { input: 'Draft question' } });
+    const hint = screen.getByText('↵ send · ⇧↵ new line').parentElement!;
+    expect(hint.className).toContain('hidden @lg:inline-flex');
+  });
 });

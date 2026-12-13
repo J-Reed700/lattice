@@ -1,6 +1,4 @@
-import { useEffect, useEffectEvent, useId, useMemo, useState } from 'react';
-
-import { ChevronDown } from 'lucide-react';
+import { useEffect, useEffectEvent, useId, useMemo, useState, type ReactNode } from 'react';
 
 import type { ChoiceOption } from './practiceChoices';
 
@@ -86,46 +84,73 @@ export function StartSentence({ programId, cardId, legend, slots, parts, describ
   };
 
   const sentence = typeof parts === 'function' ? parts(values) : parts;
+  const hasMenus = slots.some((slot) => slot.options.length > 1);
+
+  const renderSlot = (slotId: string): ReactNode => {
+    const slot = slots.find((entry) => entry.id === slotId);
+    if (!slot) return null;
+    const current = slot.options.find((option) => option.value === values[slot.id]) ?? slot.options[0];
+    if (slot.options.length === 1) {
+      return (
+        <strong className="font-semibold text-accent">
+          {current?.label}
+        </strong>
+      );
+    }
+    const descriptionId = `${uid}-${slot.id}`;
+    return (
+      <span className="inline-flex items-center align-baseline">
+        <select
+          aria-label={slot.label}
+          aria-describedby={descriptionId}
+          value={values[slot.id]}
+          onChange={(event) => pick(slot.id, event.target.value)}
+          className="h-7 cursor-pointer appearance-none rounded-md border border-border-default bg-accent-muted/75 py-0.5 pl-2 text-xs font-semibold text-accent transition-colors hover:border-border-strong focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {slot.options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        <span id={descriptionId} className="sr-only">
+          {current?.description ?? slot.hint ?? slot.label}
+        </span>
+      </span>
+    );
+  };
+
+  const nodes: ReactNode[] = [];
+  for (let index = 0; index < sentence.length; index += 1) {
+    const part = sentence[index]!;
+    if (typeof part === 'string') {
+      if (part) nodes.push(<span key={`t${index}`}>{part}</span>);
+      continue;
+    }
+    const slotNode = renderSlot(part.slot);
+    if (!slotNode) continue;
+    const next = sentence[index + 1];
+    if (typeof next === 'string' && /^[,.;:!?]/.test(next)) {
+      const punct = next[0]!;
+      const rest = next.slice(1);
+      nodes.push(
+        <span key={part.slot} className="whitespace-nowrap">
+          {slotNode}
+          {punct}
+        </span>,
+      );
+      if (rest) nodes.push(<span key={`t${index + 1}-rest`}>{rest}</span>);
+      index += 1;
+    } else {
+      nodes.push(<span key={part.slot}>{slotNode}</span>);
+    }
+  }
 
   return (
     <fieldset aria-describedby={describedBy} className="m-0 min-w-0 border-0 p-0">
       <legend className="sr-only">{legend}</legend>
-      <p className="m-0 text-sm leading-8 text-text-primary">
-        {sentence.map((part, index) => {
-          if (typeof part === 'string') return <span key={`t${index}`}>{part}</span>;
-          const slot = slots.find((entry) => entry.id === part.slot);
-          if (!slot) return null;
-          const current = slot.options.find((option) => option.value === values[slot.id]) ?? slot.options[0];
-          if (slot.options.length === 1) {
-            return (
-              <strong key={slot.id} className="font-semibold text-accent">
-                {current?.label}
-              </strong>
-            );
-          }
-          const descriptionId = `${uid}-${slot.id}`;
-          return (
-            <span key={slot.id} className="relative mx-0.5 inline-flex items-center">
-              <select
-                aria-label={slot.label}
-                aria-describedby={descriptionId}
-                value={values[slot.id]}
-                onChange={(event) => pick(slot.id, event.target.value)}
-                className="min-h-8 cursor-pointer appearance-none rounded-md border border-border-default bg-accent-muted py-0.5 pl-2 pr-6 text-sm font-semibold text-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {slot.options.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-1.5 h-3.5 w-3.5 text-accent" />
-              <span id={descriptionId} className="sr-only">
-                {current?.description ?? slot.hint ?? slot.label}
-              </span>
-            </span>
-          );
-        })}
+      <p className={`m-0 text-sm text-text-primary ${hasMenus ? 'leading-7' : 'leading-relaxed'}`}>
+        {nodes}
       </p>
     </fieldset>
   );

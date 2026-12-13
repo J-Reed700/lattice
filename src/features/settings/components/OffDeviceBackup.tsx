@@ -83,11 +83,12 @@ export function OffDeviceBackup({
                 {archive.destination ?? 'No folder chosen yet.'}
               </span>
               {archive.destinationProvider ? (
-                <Badge variant="outline">{archive.destinationProvider}</Badge>
+                <Badge variant="outline" className="shrink-0">{archive.destinationProvider}</Badge>
               ) : null}
               <Button
                 type="button"
                 variant="outline"
+                className="shrink-0"
                 onClick={onChangeDestination}
                 disabled={isChangingDestination}
               >
@@ -180,30 +181,39 @@ export function OffDeviceBackup({
             </div>
           ) : null}
 
-          <div className="flex flex-wrap items-center gap-2 py-3">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={onBackUpNow}
-              disabled={isArchiving || isIndexing || !archive.destination}
-              title={isIndexing ? 'Wait for indexing to finish before backing up.' : undefined}
-            >
-              {isArchiving ? 'Backing up…' : 'Back up now'}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={onRestore}
-              disabled={isRestoring}
-            >
-              {isRestoring ? 'Restoring…' : 'Restore from file'}
-            </Button>
-            <Button type="button" variant="ghost" onClick={onRotateRecoveryCode}>
-              Generate new recovery code
-            </Button>
-            <Button type="button" variant="ghost" onClick={onTurnOff}>
-              Turn off
-            </Button>
+          <div className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onBackUpNow}
+                disabled={isArchiving || isIndexing || !archive.destination}
+                title={isIndexing ? 'Wait for indexing to finish before backing up.' : undefined}
+              >
+                {isArchiving ? 'Backing up…' : 'Back up now'}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onRestore}
+                disabled={isRestoring}
+              >
+                {isRestoring ? 'Restoring…' : 'Restore from file'}
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button type="button" variant="ghost" onClick={onRotateRecoveryCode}>
+                Generate new recovery code
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={onTurnOff}
+                className="text-danger-fg hover:bg-danger-muted hover:text-danger-fg"
+              >
+                Turn off
+              </Button>
+            </div>
           </div>
         </>
       )}

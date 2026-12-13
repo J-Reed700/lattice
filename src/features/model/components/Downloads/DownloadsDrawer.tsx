@@ -60,14 +60,14 @@ function AggregatedGroup({ group, actions, storeKeyFor }: AggregatedGroupProps) 
   );
 
   return (
-    <div className="rounded-lg border border-[hsl(var(--border-subtle))] bg-[hsl(var(--surface))] p-3">
+    <div className="rounded-lg border border-border-subtle bg-surface p-3">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
-        className="flex w-full items-start gap-2 text-left"
+        className="flex w-full items-start gap-2 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <span className="mt-0.5 shrink-0 text-[hsl(var(--text-muted))]">
+        <span className="mt-0.5 shrink-0 text-text-muted">
           {expanded ? (
             <ChevronDown className="h-4 w-4" strokeWidth={1.75} />
           ) : (
@@ -75,10 +75,10 @@ function AggregatedGroup({ group, actions, storeKeyFor }: AggregatedGroupProps) 
           )}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm text-[hsl(var(--text-primary))]">
+          <span className="block truncate text-sm font-medium text-text-primary">
             {group.model_name}
           </span>
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-[hsl(var(--text-muted))]">
+          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-text-muted">
             <span className={STATE_TEXT_CLASS[group.state]}>{STATE_LABELS[group.state]}</span>
             <span aria-hidden="true">·</span>
             <span>
@@ -107,13 +107,13 @@ function AggregatedGroup({ group, actions, storeKeyFor }: AggregatedGroupProps) 
       )}
 
       {group.error_message && (
-        <p className="mt-1.5 wrap-break-word text-xs text-[hsl(var(--danger,0_70%_50%))]">
+        <p className="mt-1.5 wrap-break-word text-xs text-danger-fg">
           {group.error_message}
         </p>
       )}
 
       {expanded && (
-        <div className="mt-2 divide-y divide-[hsl(var(--border-subtle))] border-t border-[hsl(var(--border-subtle))]">
+        <div className="mt-2 divide-y divide-border-subtle border-t border-border-subtle">
           {group.downloads.map((file) => (
             <DownloadRow
               key={storeKeyFor(file)}
@@ -188,22 +188,22 @@ export function DownloadsDrawer() {
             hideClose
             asChild
             aria-describedby={undefined}
-            overlayClassName="overlay-fade fixed inset-0 z-40 bg-[hsl(var(--overlay))]"
+            overlayClassName="overlay-fade fixed inset-0 z-40 bg-overlay"
             onOpenAutoFocus={(event) => { event.preventDefault(); panelRef.current?.focus(); }}
           >
             <motion.div
               ref={panelRef}
               tabIndex={-1}
-              className="fixed right-0 top-0 z-50 flex h-full w-full max-w-sm flex-col border-l border-[hsl(var(--border-subtle))] bg-[hsl(var(--bg))] shadow-md outline-hidden"
+              className="fixed right-0 top-0 z-50 flex h-full w-full max-w-sm flex-col border-l border-border-subtle bg-bg shadow-lg outline-hidden"
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'tween', duration: 0.2, ease: 'easeOut' }}
             >
-              <header className="flex items-center gap-2 border-b border-[hsl(var(--border-subtle))] px-4 py-3">
-                <Download className="h-4 w-4 text-[hsl(var(--text-muted))]" strokeWidth={1.75} />
+              <header className="flex h-11 items-center gap-2 border-b border-border-subtle px-4">
+                <Download className="h-4 w-4 text-text-muted" strokeWidth={1.75} />
                 <DialogTitle asChild>
-                  <h2 className="flex-1 font-serif text-sm font-semibold text-[hsl(var(--text-primary))]">
+                  <h2 className="flex-1 font-sans text-sm font-semibold tracking-[-0.01em] text-text-primary">
                     Downloads
                   </h2>
                 </DialogTitle>
@@ -211,7 +211,7 @@ export function DownloadsDrawer() {
                   <button
                     type="button"
                     onClick={() => void handleClearCompleted()}
-                    className="rounded-md px-2 py-1 text-xs text-[hsl(var(--text-muted))] transition-colors duration-fast hover:bg-[hsl(var(--surface-raised))] hover:text-[hsl(var(--text-primary))]"
+                    className="rounded-md px-2 py-1 text-xs text-text-muted transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     Clear completed
                   </button>
@@ -220,24 +220,24 @@ export function DownloadsDrawer() {
                   type="button"
                   onClick={closeDrawer}
                   aria-label="Close downloads"
-                  className="flex h-8 w-8 items-center justify-center rounded-md text-[hsl(var(--text-muted))] transition-colors duration-fast hover:bg-[hsl(var(--surface-raised))] hover:text-[hsl(var(--text-primary))]"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-text-muted transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <X className="h-4 w-4" strokeWidth={1.75} />
                 </button>
               </header>
 
               {listenerError && (
-                <div className="flex items-start gap-2 border-b border-[hsl(var(--border-subtle))] bg-[hsl(var(--surface))] px-4 py-2">
+                <div className="flex items-start gap-2 border-b border-border-subtle bg-surface px-4 py-2">
                   <AlertTriangle
-                    className="mt-0.5 h-4 w-4 shrink-0 text-[hsl(var(--danger,0_70%_50%))]"
+                    className="mt-0.5 h-4 w-4 shrink-0 text-danger-fg"
                     strokeWidth={1.75}
                   />
-                  <p className="flex-1 text-xs text-[hsl(var(--text-muted))]">{listenerError}</p>
+                  <p className="flex-1 text-xs text-text-secondary">{listenerError}</p>
                   <button
                     type="button"
                     onClick={() => setListenerError(null)}
                     aria-label="Dismiss download error"
-                    className="text-[hsl(var(--text-muted))] hover:text-[hsl(var(--text-primary))]"
+                    className="rounded-sm text-text-muted transition-colors duration-fast hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <X className="h-3.5 w-3.5" strokeWidth={1.75} />
                   </button>
@@ -248,11 +248,11 @@ export function DownloadsDrawer() {
                 {isEmpty ? (
                   <div className="flex h-full flex-col items-center justify-center px-6 text-center">
                     <Download
-                      className="h-6 w-6 text-[hsl(var(--text-muted))]"
+                      className="h-6 w-6 text-text-muted"
                       strokeWidth={1.5}
                     />
-                    <p className="mt-3 text-sm text-[hsl(var(--text-primary))]">No downloads</p>
-                    <p className="mt-1 text-xs text-[hsl(var(--text-muted))]">
+                    <p className="mt-3 text-sm font-medium text-text-primary">No downloads</p>
+                    <p className="mt-1 text-xs text-text-muted">
                       Models you download will appear here.
                     </p>
                   </div>

@@ -29,6 +29,7 @@ import { useJournalsQuery } from '@/features/chat/hooks/workspaceQueries';
 import { useSpaceEditor } from '@/features/spaces/hooks/useSpaceEditor';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { useDebounce } from '@/hooks/useDebounce';
+import { isBoundChat } from '@/shared/conversations/boundChats';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import { createDefaultConversationTitle } from '@/utils/conversationTitles';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
@@ -150,6 +151,10 @@ export function ConversationSidebar({ onCollapse }: ConversationSidebarProps = {
     { id: 'snippets', label: 'Referenced', icon: Bookmark },
   ];
 
+  const visibleConversations = useMemo(
+    () => conversations.filter((conversation) => !isBoundChat(conversation)),
+    [conversations],
+  );
   const activeOverflowOption = overflowFilterOptions.find((option) => option.id === filterMode) ?? null;
   const hasActivePrimaryFilter = primaryFilterOptions.some((option) => option.id === filterMode);
 
@@ -194,7 +199,7 @@ export function ConversationSidebar({ onCollapse }: ConversationSidebarProps = {
       />
 
       {/* Scope — one line, opens the Spaces panel */}
-      <div className="flex shrink-0 items-center gap-1 px-3 pb-1">
+      <div className="flex shrink-0 items-center gap-1 px-2 pb-1">
         <button
           type="button"
           onClick={() => setIsSpacesOpen(true)}
@@ -265,7 +270,7 @@ export function ConversationSidebar({ onCollapse }: ConversationSidebarProps = {
                 className={`inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
                   activeOverflowOption
                     ? 'border-accent/35 bg-accent-muted text-accent shadow-xs'
-                    : 'border-border-subtle/70 bg-surface/60 text-text-tertiary hover:bg-surface hover:text-text-primary'
+                    : 'border-border-subtle bg-surface/60 text-text-tertiary hover:bg-surface hover:text-text-primary'
                 }`}
               >
                 {activeOverflowOption ? (
@@ -293,7 +298,7 @@ export function ConversationSidebar({ onCollapse }: ConversationSidebarProps = {
                         setIsFilterOverflowOpen(false);
                         void handleFilterSelect(option.id);
                       }}
-                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-ui transition-colors duration-fast hover:bg-surface-sunken ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-ui transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.06)] ${
                         isActive ? 'font-medium text-text-primary' : 'text-text-secondary'
                       }`}
                     >
@@ -432,10 +437,10 @@ export function ConversationSidebar({ onCollapse }: ConversationSidebarProps = {
       </div>
 
       <div className="flex h-8 shrink-0 items-center justify-end border-t border-border-subtle px-4">
-        <span className="text-xs text-text-muted">
-          {conversations.length} {isJournalScope
-            ? (conversations.length === 1 ? 'entry' : 'entries')
-            : (conversations.length === 1 ? 'conversation' : 'conversations')}
+        <span className="text-xs tabular-nums text-text-muted">
+          {visibleConversations.length} {isJournalScope
+            ? (visibleConversations.length === 1 ? 'entry' : 'entries')
+            : (visibleConversations.length === 1 ? 'conversation' : 'conversations')}
         </span>
       </div>
 

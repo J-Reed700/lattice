@@ -99,7 +99,7 @@ export function ContinueLearningSection({
         <button
           type="button"
           onClick={() => onNavigate('/studio?new=1')}
-          className="pressable group flex w-full items-center gap-3.5 rounded-xl border border-border-subtle bg-surface px-4 py-3.5 text-left shadow-sm transition-[transform,border-color,box-shadow,scale] duration-base hover:-translate-y-px hover:border-border-default hover:shadow-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          className="pressable group flex w-full items-center gap-3.5 rounded-xl border border-border-subtle bg-surface px-4 py-3.5 text-left shadow-sm transition-[border-color,background-color,scale] duration-fast hover:border-border-default hover:bg-surface-raised/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-muted text-accent ring-1 ring-inset ring-accent/12">
             <BookOpenCheck className="h-[17px] w-[17px]" strokeWidth={1.65} />
@@ -129,7 +129,7 @@ export function ContinueLearningSection({
               <button
                 type="button"
                 onClick={() => onNavigate(buildCourseResumePath(primary))}
-                className="pressable group block w-full rounded-xl border border-border-subtle bg-surface p-5 text-left shadow-sm transition-[transform,border-color,box-shadow,scale] duration-base hover:-translate-y-px hover:border-border-default hover:shadow-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                className="pressable group block w-full rounded-xl border border-border-subtle bg-surface p-5 text-left shadow-sm transition-[border-color,background-color,scale] duration-fast hover:border-border-default hover:bg-surface-raised/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0 flex-1">
@@ -222,7 +222,7 @@ export function ContinueLearningSection({
                     key={summary.id}
                     type="button"
                     onClick={() => onNavigate(buildCourseResumePath(course))}
-                    className="pressable group flex flex-col justify-between rounded-xl border border-border-subtle bg-surface p-4 text-left shadow-sm transition-[transform,border-color,box-shadow,scale] duration-base hover:-translate-y-px hover:border-border-default hover:shadow-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                    className="pressable group flex flex-col justify-between rounded-xl border border-border-subtle bg-surface p-4 text-left shadow-sm transition-[border-color,background-color,scale] duration-fast hover:border-border-default hover:bg-surface-raised/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">

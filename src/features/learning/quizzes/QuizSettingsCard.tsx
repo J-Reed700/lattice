@@ -35,7 +35,7 @@ export function QuizSettingsCard({ programId, settings, onClose }: { programId: 
     try { await update.mutateAsync({ operationId: operations.take(key), programId, settings: next }); operations.done(key); onClose(); } catch { /* shown below */ }
   };
   return <section aria-labelledby="quiz-settings-heading" className="rounded-xl border border-border-subtle bg-surface p-5 shadow-sm">
-    <h3 id="quiz-settings-heading" className="font-serif text-xl text-text-primary">Quiz settings for this course</h3>
+    <h3 id="quiz-settings-heading" className="font-sans text-lg font-semibold tracking-tight text-text-primary">Quiz settings for this course</h3>
     <p className="mt-1 text-sm text-text-secondary">Pass marks change the verdict words only. Nothing is ever locked.</p>
     <div className="mt-4 grid gap-3 sm:grid-cols-3">
       {fields.map(({ key, label }) => (

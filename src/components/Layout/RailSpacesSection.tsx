@@ -472,7 +472,7 @@ export function RailSpacesSection({ compact, isOnChat }: RailSpacesSectionProps)
                           'group relative flex h-8 w-full items-center justify-center gap-2.5 rounded-lg px-2.5 transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                           wide('xl:justify-start'),
                           isActivePill
-                            ? 'bg-surface text-text-primary shadow-sm ring-1 ring-border-subtle dark:bg-surface-overlay'
+                            ? 'bg-[hsl(var(--text-primary)/0.07)] text-text-primary'
                             : isSelected
                               ? 'text-text-primary'
                               : 'text-text-tertiary hover:text-text-primary',

@@ -99,7 +99,7 @@ export function SourceTrustSettings() {
     <>
       <PageHeader
         title="Source trust"
-        meta="How Learning Studio weighs who published what a lesson cites."
+        description="How Learning Studio weighs who published what a lesson cites."
       />
 
       <SettingsSection

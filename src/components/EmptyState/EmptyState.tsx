@@ -28,7 +28,7 @@ export const EmptyState = ({ icon, title, description, action, className }: Empt
         {icon}
       </div>
     ) : null}
-    <p className="font-serif text-[19px] font-medium tracking-[-0.015em] text-text-primary">{title}</p>
+    <p className="font-sans text-base font-semibold tracking-[-0.015em] text-text-primary">{title}</p>
     {description ? <p className="mt-1.5 max-w-sm text-ui leading-relaxed text-text-muted">{description}</p> : null}
     {action ? (
       <button

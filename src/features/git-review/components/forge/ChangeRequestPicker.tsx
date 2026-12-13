@@ -44,7 +44,7 @@ export function ChangeRequestPicker({ project, disabled = false, onPick }: Chang
     <div className="flex flex-col gap-2">
       <NavigationTabs<Slice>
         label={`Which ${labels.nounPlural} to list`}
-        appearance="segmented"
+        appearance="underline"
         value={slice}
         options={SLICES}
         onValueChange={setSlice}

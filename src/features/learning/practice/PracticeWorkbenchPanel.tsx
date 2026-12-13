@@ -98,11 +98,11 @@ export function PracticeWorkbenchPanel({
 
   const sessionList = workspace.data?.sessions ?? [];
   if (workspace.isLoading) {
-    return <div role="status" className="rounded-2xl border border-border-default bg-surface p-8 text-xs text-text-muted">Opening your practice workbench…</div>;
+    return <div role="status" className="rounded-xl border border-border-subtle bg-surface p-8 text-xs text-text-muted">Opening your practice workbench…</div>;
   }
   if (workspace.isError) {
     return (
-      <div className="rounded-2xl border border-border-default bg-surface p-6">
+      <div className="rounded-xl border border-border-subtle bg-surface p-6">
         <StatusLine state={{ kind: 'error', message: workspace.error.message, retry: () => void workspace.refetch() }} />
       </div>
     );
@@ -132,16 +132,16 @@ export function PracticeWorkbenchPanel({
 
   return (
     <section className="min-w-0 space-y-5" aria-label="Grounded Practice Workbench">
-      <header className="rounded-2xl border border-border-default bg-surface p-5 sm:p-7">
+      <header className="rounded-xl border border-border-subtle bg-surface p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[.16em] text-accent">
+            <div className="flex items-center gap-2 text-xxs font-semibold uppercase tracking-[.16em] text-accent">
               <Sparkles size={14} aria-hidden="true" /> Grounded Practice Workbench
             </div>
-            <h3 className="mt-2 font-serif text-2xl leading-tight text-text-primary">
+            <h3 className="mt-1.5 font-sans text-xl font-semibold leading-tight tracking-tight text-text-primary">
               Make your thinking visible
             </h3>
-            <p className="mt-2 max-w-2xl text-xs leading-6 text-text-secondary">
+            <p className="mt-1.5 max-w-2xl text-xs leading-6 text-text-secondary">
               Work on the lesson assignment, get specific feedback, and revise your response. Tutor assistance is recorded with the attempt; feedback is provisional evidence, not a mastery score.
             </p>
           </div>
@@ -156,7 +156,7 @@ export function PracticeWorkbenchPanel({
                     if (ok) setSessionId(event.target.value || null);
                   });
                 }}
-                className="mt-1 block w-full max-w-full rounded-lg border border-border-default bg-surface px-3 py-2 text-xs text-text-primary"
+                className="mt-1 block h-8 w-full max-w-full rounded-lg border border-border-default bg-surface px-2.5 text-xs text-text-primary"
               >
                 <option value="">Choose an attempt</option>
                 {sessionList
@@ -172,11 +172,11 @@ export function PracticeWorkbenchPanel({
         </div>
 
         {!lesson ? (
-          <p className="mt-5 rounded-xl bg-surface-sunken p-4 text-xs text-text-muted">
+          <p className="mt-4 rounded-lg bg-surface-sunken p-3.5 text-xs text-text-muted">
             Choose a lesson to begin a grounded attempt.
           </p>
         ) : lesson.preparation !== 'ready' ? (
-          <div className="mt-5 rounded-xl border border-warning-muted bg-surface-sunken p-4">
+          <div className="mt-4 rounded-lg border border-warning/25 bg-warning-muted/35 p-3.5">
             <p className="text-xs font-medium text-text-primary">Prepare this lesson first</p>
             <p className="mt-1 text-xs leading-5 text-text-secondary">
               The workbench uses the lesson’s prepared prompt and frozen source versions. Preparing a lesson does not create an attempt.
@@ -191,12 +191,12 @@ export function PracticeWorkbenchPanel({
             busy={busy}
           />
         ) : sessionQuery.isLoading ? (
-          <p role="status" className="mt-5 text-xs text-text-muted">Loading the selected attempt…</p>
+          <p role="status" className="mt-4 text-xs text-text-muted">Loading the selected attempt…</p>
         ) : session ? (
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border-default pt-4">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-3.5">
             <div>
               <span className="text-xs font-semibold text-text-primary">{lesson.title}</span>
-              <span className="ml-2 rounded-full bg-surface-sunken px-2 py-1 text-xs uppercase tracking-wider text-text-muted">
+              <span className="ml-2 rounded-md bg-surface-sunken px-2 py-0.5 text-xxs uppercase tracking-wider text-text-muted">
                 {summary?.status === 'submitted' ? 'Submitted' : 'In progress'}
               </span>
             </div>
@@ -206,7 +206,7 @@ export function PracticeWorkbenchPanel({
                   type="button"
                   disabled={busy}
                   onClick={() => void startSession()}
-                  className="rounded-full border border-accent px-4 py-2 text-xs font-semibold text-accent hover:bg-accent-muted disabled:opacity-50"
+                  className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised disabled:opacity-50"
                 >
                   Revise in a new attempt
                 </button>
@@ -220,11 +220,11 @@ export function PracticeWorkbenchPanel({
       {lesson?.preparation === 'ready' &&
         sessionId &&
         (sessionQuery.isLoading ? (
-          <div role="status" className="rounded-2xl border border-border-default bg-surface p-7 text-xs text-text-muted">
+          <div role="status" className="rounded-xl border border-border-subtle bg-surface p-7 text-xs text-text-muted">
             Loading saved attempt…
           </div>
         ) : sessionQuery.isError ? (
-          <div className="rounded-2xl border border-border-default bg-surface p-5">
+          <div className="rounded-xl border border-border-subtle bg-surface p-5">
             <StatusLine
               state={{ kind: 'error', message: `Could not load attempt: ${sessionQuery.error.message}`, retry: () => void sessionQuery.refetch() }}
             />
@@ -232,24 +232,24 @@ export function PracticeWorkbenchPanel({
         ) : session ? (
           <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1fr)_330px]">
             <div className="min-w-0 space-y-5">
-              <section className="rounded-2xl border border-border-default bg-surface p-5 sm:p-7">
+              <section className="rounded-xl border border-border-subtle bg-surface p-5 sm:p-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="text-xs font-semibold uppercase tracking-[.15em] text-accent">Task prompt</div>
-                    <h4 className="mt-1 font-serif text-xl text-text-primary">Respond to the problem</h4>
+                    <div className="text-xxs font-semibold uppercase tracking-[.15em] text-accent">Task prompt</div>
+                    <h4 className="mt-1 font-sans text-lg font-semibold tracking-tight text-text-primary">Respond to the problem</h4>
                   </div>
-                  <span className="rounded-full bg-surface-sunken px-3 py-1.5 text-xs font-medium uppercase tracking-wider text-text-muted">
+                  <span className="rounded-md bg-surface-sunken px-2.5 py-1 text-xxs font-medium uppercase tracking-wider text-text-muted">
                     {helpWord(mode)} · help used is recorded
                   </span>
                 </div>
-                <div className="mt-4 rounded-xl bg-surface-sunken p-4 text-sm leading-7 text-text-secondary">
+                <div className="mt-4 rounded-lg bg-surface-sunken p-4 text-sm leading-7 text-text-secondary">
                   <TiptapViewer content={session.taskPrompt} />
                 </div>
                 <div className="mt-3 rounded-lg border-l-2 border-accent pl-3">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-text-muted">Lesson objective</span>
-                  <p className="mt-1 text-xs leading-5 text-text-secondary">{session.lessonObjective}</p>
+                  <span className="text-xxs font-semibold uppercase tracking-wider text-text-muted">Lesson objective</span>
+                  <p className="mt-0.5 text-xs leading-5 text-text-secondary">{session.lessonObjective}</p>
                 </div>
-                <div className="mt-5 flex flex-wrap gap-2" role="group" aria-label="Help">
+                <div className="mt-4 inline-flex flex-wrap gap-0.5 rounded-lg border border-border-subtle bg-surface-sunken p-0.5" role="group" aria-label="Help">
                   {HELP_MODES.map((item) => (
                     <button
                       key={item.id}
@@ -257,10 +257,10 @@ export function PracticeWorkbenchPanel({
                       aria-pressed={mode === item.id}
                       disabled={!active || busy}
                       onClick={() => void switchMode(item.id, saveNow)}
-                      className={`rounded-full border px-3 py-2 text-xs font-semibold transition disabled:cursor-default disabled:opacity-70 ${
+                      className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium transition-colors disabled:cursor-default disabled:opacity-70 ${
                         mode === item.id
-                          ? 'border-accent bg-accent text-accent-fg'
-                          : 'border-border-default text-text-secondary hover:border-accent'
+                          ? 'bg-surface text-text-primary shadow-control'
+                          : 'text-text-secondary hover:text-text-primary'
                       }`}
                     >
                       {item.help}
@@ -310,10 +310,10 @@ export function PracticeWorkbenchPanel({
               />
 
               {session.revealedSolution && (
-                <section className="rounded-2xl border border-border-default bg-surface p-5">
+                <section className="rounded-xl border border-border-subtle bg-surface p-5">
                   <div className="flex items-center gap-2 text-accent">
                     <Unlock size={15} aria-hidden="true" />
-                    <h4 className="font-serif text-xl text-text-primary">Worked solution revealed</h4>
+                    <h4 className="font-sans text-lg font-semibold tracking-tight text-text-primary">Worked solution revealed</h4>
                   </div>
                   <div className="mt-3 text-sm leading-7 text-text-secondary">
                     <TiptapViewer content={session.revealedSolution} />
@@ -339,7 +339,7 @@ export function PracticeWorkbenchPanel({
               />
             </div>
 
-            <aside className="min-w-0 space-y-5">
+            <aside className="min-w-0 space-y-4">
               <FrozenSourceRail
                 programId={programId}
                 versionIds={session.summary.sourceVersionIds}
@@ -349,12 +349,12 @@ export function PracticeWorkbenchPanel({
               <RubricPanel rubric={session.rubric} result={session.result} />
               <AssistanceLedger events={session.assistance} />
               {solutionAllowed && !session.revealedSolution && (
-                <section className="rounded-2xl border border-border-default bg-surface p-5">
+                <section className="rounded-xl border border-border-subtle bg-surface p-4">
                   <div className="flex items-center gap-2 text-accent">
                     <CircleHelp size={15} aria-hidden="true" />
-                    <h4 className="font-serif text-lg text-text-primary">Worked solution</h4>
+                    <h4 className="font-sans text-base font-semibold tracking-tight text-text-primary">Worked solution</h4>
                   </div>
-                  <p className="mt-2 text-xs leading-5 text-text-secondary">
+                  <p className="mt-1.5 text-xs leading-5 text-text-secondary">
                     Revealing it records substantial assistance and adds it to your ledger. You can keep writing first.
                   </p>
                   <button
@@ -362,7 +362,7 @@ export function PracticeWorkbenchPanel({
                     type="button"
                     disabled={busy}
                     onClick={() => setSolutionConfirm(true)}
-                    className="mt-3 rounded-full border border-accent px-4 py-2 text-xs font-semibold text-accent hover:bg-accent-muted disabled:opacity-50"
+                    className="mt-3 inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised disabled:opacity-50"
                   >
                     Review reveal choice
                   </button>

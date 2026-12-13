@@ -242,4 +242,19 @@ describe('Lesson card review state', () => {
     expect(screen.getByText(/Specify how ambient pressure is reduced safely/)).toBeVisible();
     expect(screen.queryByRole('button', { name: /Go deeper/i })).toBeNull();
   });
+
+  it('renders the lesson title once when expanded so the header row does not duplicate the heading', () => {
+    api.plan.mockResolvedValue({ ok: true, data: { jobs: [] } });
+    api.review.mockResolvedValue(noReview);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><MemoryRouter>
+      <LessonCard lesson={{ ...lesson, preparation: 'ready', blocks: [] }} moduleId="module-1" program={program} isCurrent selected={false} pending={false}
+        onPrepare={vi.fn()} onComplete={vi.fn()} onSelect={vi.fn()} onPractice={vi.fn()} />
+    </MemoryRouter></QueryClientProvider>);
+
+    const article = screen.getByRole('article');
+    expect(within(article).getAllByText('Phase changes')).toHaveLength(1);
+    expect(within(article).getByRole('heading', { name: 'Phase changes' })).toBeVisible();
+    expect(within(article).getByRole('button', { name: 'Phase changes' })).toHaveAttribute('aria-expanded', 'true');
+  });
 });

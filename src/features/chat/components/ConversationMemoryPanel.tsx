@@ -328,7 +328,7 @@ export function ConversationMemoryPanel({
         <header className="flex items-start gap-3 border-b border-[hsl(var(--border-subtle))] px-5 py-4">
           <div className="min-w-0 flex-1">
             <DialogTitle asChild>
-              <h2 className="font-serif text-[17px] font-medium tracking-[-0.01em] text-text-primary">
+              <h2 className="font-sans text-base font-semibold tracking-[-0.015em] text-text-primary">
                 Conversation memory
               </h2>
             </DialogTitle>

@@ -26,7 +26,7 @@ export function ReferenceOriginPicker({ value, onChange }: ReferenceOriginPicker
   return (
     <Select value={value} onValueChange={(next) => onChange(next as OriginFilter)}>
       <SelectTrigger
-        className="h-7 rounded-sm border-0 px-1 py-0.5 text-sm transition-colors duration-fast hover:bg-surface-raised"
+        className="h-8 rounded-lg border border-border-subtle bg-surface px-2.5 text-ui shadow-none transition-colors duration-fast hover:border-border-default hover:bg-surface-raised"
         aria-label="Filter by origin"
       >
         <SelectValue />

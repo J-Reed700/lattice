@@ -39,14 +39,14 @@ export function ProgramRecallTab({
   const saveRecallDraft = useSaveLearningCardDraft();
 
   return (
-    <div className="mt-5 space-y-4">
-      <div role="group" aria-label="Recall view" className="flex flex-wrap gap-1 rounded-lg border border-border bg-bg p-1 text-xs">
+    <div className="mt-4 space-y-4">
+      <div role="group" aria-label="Recall view" className="inline-flex w-fit flex-wrap items-center gap-0.5 rounded-lg border border-border-subtle bg-surface-sunken p-1 text-xs">
         <button
           type="button"
           aria-pressed={recallView === 'lesson'}
           onClick={() => onRecallViewChange('lesson')}
-          className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-            recallView === 'lesson' ? 'bg-surface text-text-primary shadow-xs font-medium' : 'text-text-secondary hover:text-text-primary'
+          className={`inline-flex h-7 items-center rounded-md px-3 text-xs font-medium transition-colors ${
+            recallView === 'lesson' ? 'bg-surface text-text-primary shadow-2xs' : 'text-text-secondary hover:text-text-primary'
           }`}
         >
           In-Studio review
@@ -55,8 +55,8 @@ export function ProgramRecallTab({
           type="button"
           aria-pressed={recallView === 'brain-dump'}
           onClick={() => onRecallViewChange('brain-dump')}
-          className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-            recallView === 'brain-dump' ? 'bg-surface text-text-primary shadow-xs font-medium' : 'text-text-secondary hover:text-text-primary'
+          className={`inline-flex h-7 items-center rounded-md px-3 text-xs font-medium transition-colors ${
+            recallView === 'brain-dump' ? 'bg-surface text-text-primary shadow-2xs' : 'text-text-secondary hover:text-text-primary'
           }`}
         >
           Free recall (Brain dump)
@@ -65,8 +65,8 @@ export function ProgramRecallTab({
           type="button"
           aria-pressed={recallView === 'evolution'}
           onClick={() => onRecallViewChange('evolution')}
-          className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-            recallView === 'evolution' ? 'bg-surface text-text-primary shadow-xs font-medium' : 'text-text-secondary hover:text-text-primary'
+          className={`inline-flex h-7 items-center rounded-md px-3 text-xs font-medium transition-colors ${
+            recallView === 'evolution' ? 'bg-surface text-text-primary shadow-2xs' : 'text-text-secondary hover:text-text-primary'
           }`}
         >
           Versioned cards & schedules

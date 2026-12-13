@@ -49,14 +49,14 @@ export function TrustReasons({
         <p className="text-text-muted">{LEVEL_MEANING[trust.level]}</p>
       </div>
       <section aria-label="Why this level">
-        <h4 className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">Why</h4>
+        <h4 className="text-xxs font-semibold uppercase tracking-wider text-text-muted">Why</h4>
         <ol className="mt-1 list-decimal space-y-1 pl-4">
           {trust.reasons.map((reason, index) => <li key={`${reason.code}-${index}`}>{reason.text}</li>)}
         </ol>
       </section>
       {entry?.standing && (
         <section aria-label="Publisher standing">
-          <h4 className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">Publisher standing: {STANDING_WORD[entry.standing]}</h4>
+          <h4 className="text-xxs font-semibold uppercase tracking-wider text-text-muted">Publisher standing: {STANDING_WORD[entry.standing]}</h4>
           {entry.standingReasons.length > 0 && <ul className="mt-1 list-disc space-y-1 pl-4">
             {entry.standingReasons.map((reason, index) => <li key={`${reason.code}-${index}`}>{reason.text}</li>)}
           </ul>}

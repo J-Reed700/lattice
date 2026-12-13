@@ -107,7 +107,7 @@ export function LessonWarmUp({ programId }: { programId: string }) {
   };
 
   return (
-    <section aria-labelledby="warm-up-heading" className="mb-6 rounded-lg border border-border bg-surface p-5">
+    <section aria-labelledby="warm-up-heading" className="mb-6 rounded-xl border border-border-subtle bg-surface p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Brain size={16} className="text-accent" aria-hidden="true" />
@@ -130,8 +130,8 @@ export function LessonWarmUp({ programId }: { programId: string }) {
             <fieldset className="mt-3 space-y-2">
               <legend className="sr-only">Choose an answer</legend>
               {card.content.options.map((option, index) => (
-                <label key={`${card.id}:${index}`} className={`flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-sm ${choice === index ? 'border-accent bg-accent/5' : 'border-border'}`}>
-                  <input type="radio" name={`warm-up-${card.id}`} checked={choice === index} onChange={() => setChoice(index)} className="mt-1 accent-accent" />
+                <label key={`${card.id}:${index}`} className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 text-sm transition-colors ${choice === index ? 'border-accent bg-accent-muted/25 ring-1 ring-accent/20' : 'border-border-subtle hover:border-border-default'}`}>
+                  <input type="radio" name={`warm-up-${card.id}`} checked={choice === index} onChange={() => setChoice(index)} className="mt-0.5 h-4 w-4 shrink-0 appearance-none rounded-full border border-border-strong bg-surface transition-colors checked:border-[5px] checked:border-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring" />
                   <span>{option}</span>
                 </label>
               ))}
@@ -142,7 +142,7 @@ export function LessonWarmUp({ programId }: { programId: string }) {
               Reveal the answer
             </Button>
           ) : (
-            <div className="mt-4 border-t border-border pt-4" aria-live="polite">
+            <div className="mt-4 border-t border-border-subtle pt-4" aria-live="polite">
               {card.format === 'multiple_choice' && card.content.correctOptionIndex != null && (
                 <p className="mb-2 text-sm text-text-secondary">{choice === card.content.correctOptionIndex ? 'Your choice is right.' : `The answer is: ${card.content.options[card.content.correctOptionIndex]}`}</p>
               )}

@@ -70,7 +70,7 @@ export function EmbeddedPracticeView({
   const submitReason = !text.trim() ? 'Write your working first.' : busy && busyState !== 'submitting' ? 'Another action is in progress.' : null;
 
   return (
-    <section aria-label="Guided attempt" className="mt-5 space-y-4 border-t border-border-default pt-5">
+    <section aria-label="Guided attempt" className="mt-5 space-y-4 border-t border-border-subtle pt-5">
       {!sessionId ? (
         <div>
           <p className="text-sm leading-6 text-text-secondary">
@@ -80,7 +80,7 @@ export function EmbeddedPracticeView({
             type="button"
             disabled={busy}
             onClick={() => void startSession()}
-            className="mt-3 min-h-11 rounded-full bg-accent px-5 text-sm font-semibold text-accent-fg disabled:opacity-50"
+            className="mt-3 inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover disabled:opacity-50"
           >
             {busyState === 'starting' ? 'Starting…' : 'Start guided attempt'}
           </button>
@@ -120,7 +120,7 @@ export function EmbeddedPracticeView({
                     saveNow,
                   )
                 }
-                className="min-h-11 rounded-full border border-accent px-4 text-sm font-medium text-accent hover:bg-accent-muted disabled:opacity-50"
+                className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised disabled:opacity-50"
               >
                 Check my reasoning
               </button>
@@ -129,7 +129,7 @@ export function EmbeddedPracticeView({
                   type="button"
                   disabled={busy}
                   onClick={() => void sendTutor('hint', nextHint.prompt, nextHint.id, saveNow)}
-                  className="min-h-11 rounded-full border border-border-default px-4 text-sm font-medium text-text-primary hover:border-accent hover:text-accent disabled:opacity-50"
+                  className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised disabled:opacity-50"
                 >
                   {hintUsed.length ? 'Next hint' : 'Give me a hint'}
                 </button>
@@ -138,7 +138,7 @@ export function EmbeddedPracticeView({
                 type="button"
                 disabled={busy || !text.trim()}
                 onClick={() => void doSubmit(text, saveNow)}
-                className="min-h-11 rounded-full bg-accent px-4 text-sm font-semibold text-accent-fg disabled:opacity-50"
+                className="inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover disabled:opacity-50"
               >
                 Submit guided response
               </button>
@@ -193,7 +193,7 @@ export function EmbeddedPracticeView({
                 type="button"
                 disabled={busy}
                 onClick={() => void startSession()}
-                className="min-h-11 rounded-full border border-accent px-4 text-sm font-medium text-accent hover:bg-accent-muted"
+                className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised disabled:opacity-50"
               >
                 Revise this response
               </button>
@@ -201,7 +201,7 @@ export function EmbeddedPracticeView({
                 <button
                   type="button"
                   onClick={onContinue}
-                  className="min-h-11 rounded-full bg-accent px-4 text-sm font-semibold text-accent-fg"
+                  className="inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover"
                 >
                   Continue to independent assignment
                 </button>

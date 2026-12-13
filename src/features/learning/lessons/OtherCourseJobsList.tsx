@@ -31,7 +31,7 @@ export function OtherCourseJobsList({
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="truncate text-xs font-medium text-text-primary">{item.label}</span>
-                <span className="rounded-full border border-border-subtle bg-bg px-2 py-0.5 text-[10px] font-medium capitalize text-text-secondary">
+                <span className="rounded-full border border-border-subtle bg-bg px-2 py-0.5 text-xxs font-medium capitalize text-text-secondary">
                   {item.job.status === 'running' ? 'Running' : 'Queued'}
                 </span>
               </div>

@@ -18,7 +18,7 @@
 
 /* A header too narrow for the words keeps the icons; screen readers still read
    the words, and the tooltip shows them. */
-@container (width < 36rem) {
+@container (width < 30rem) {
   .surface-switch .ui-navigation-label {
     position: absolute;
     width: 1px;

@@ -134,7 +134,7 @@ export function LogsTab() {
             </Button>
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               disabled={!appEntries.length}
               onClick={() => setClearRequested(true)}
             >
@@ -144,9 +144,12 @@ export function LogsTab() {
         }
       />
 
-      <div className="mb-6 grid grid-cols-3 gap-3">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
         {(['error', 'warn', 'info'] as const).map((severity) => {
           const isSelected = level === severity;
+          const count = scoped
+            .filter((entry) => entry.level === severity)
+            .reduce((sum, entry) => sum + entry.count, 0);
           return (
             <button
               type="button"
@@ -154,19 +157,22 @@ export function LogsTab() {
               aria-pressed={isSelected}
               onClick={() => setLevel(isSelected ? 'all' : severity)}
               className={cn(
-                'rounded-xl border p-4 text-left transition-[border-color,background-color] duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                'inline-flex h-8 items-center gap-2 rounded-lg border px-3 text-ui transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                 isSelected
-                  ? 'border-accent bg-accent-muted'
-                  : 'border-border-subtle bg-surface hover:border-border-strong hover:bg-surface-raised',
+                  ? 'border-accent/35 bg-accent-muted font-medium text-accent'
+                  : 'border-border-subtle bg-surface text-text-secondary hover:border-border-default hover:text-text-primary',
               )}
             >
-              <span className="block text-2xl font-medium tabular-nums text-text-primary">
-                {scoped
-                  .filter((entry) => entry.level === severity)
-                  .reduce((sum, entry) => sum + entry.count, 0)}
-              </span>
-              <span className="text-xs text-text-muted">
+              <span>
                 {severity === 'error' ? 'Errors' : severity === 'warn' ? 'Warnings' : 'Information'}
+              </span>
+              <span
+                className={cn(
+                  'text-xs tabular-nums',
+                  isSelected ? 'text-accent' : 'text-text-muted',
+                )}
+              >
+                {count}
               </span>
             </button>
           );

@@ -29,7 +29,7 @@ import { Editable } from '@/shared/edits/Editable';
 import type { SourceWithMetadata } from '@/types/conversation';
 
 const LISTEN_CLASS =
-  'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-text-muted opacity-75 transition-all duration-fast hover:bg-surface-raised hover:text-text-primary hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
+  'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xxs text-text-muted opacity-75 transition-all duration-fast hover:bg-surface-raised hover:text-text-primary hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
 
 export const blockLabels: Record<LearningBlockKind, string> = {
   explanation: 'The idea', worked_example: 'Worked example', contrast: 'Don’t confuse it with', check: 'Your turn',

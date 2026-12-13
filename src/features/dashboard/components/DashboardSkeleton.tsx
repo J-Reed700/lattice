@@ -20,10 +20,10 @@ const ListCardSkeleton = ({ rows }: { rows: number }) => (
 
 export const DashboardSkeleton = () => (
   <main className="relative h-full overflow-y-auto bg-bg">
-    <div className="mx-auto w-full max-w-[1080px] px-8 pb-16 pt-9 lg:px-12">
+    <div className="mx-auto w-full max-w-[1080px] px-8 pt-8 pb-16">
       <header className="mb-6">
-        <Skeleton width="9rem" height="0.8rem" />
-        <Skeleton width="13rem" height="2rem" className="mt-2" />
+        <Skeleton width="13rem" height="2rem" />
+        <Skeleton width="9rem" height="0.8rem" className="mt-2" />
       </header>
 
       <Skeleton width="100%" height="2.75rem" className="mb-3.5 rounded-xl" />

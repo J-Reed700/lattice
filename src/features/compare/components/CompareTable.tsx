@@ -20,17 +20,17 @@ export function CompareTable({ table, onOpenCitation }: CompareTableProps) {
   const [hoverState, setHoverState] = useState<{ hover: CitationHover; source: SourceWithMetadata } | null>(null);
 
   return (
-    <div className="overflow-x-auto rounded-xl border border-border-subtle bg-surface shadow-sm">
+    <div className="overflow-x-auto border-t border-b border-border-subtle">
       <table className="w-full border-collapse text-sm">
         <thead>
-          <tr className="bg-surface-sunken/55">
-            <th className="border-b border-border-subtle px-4 py-2.5 text-left font-sans text-xs font-semibold tracking-[-0.01em] text-text-secondary">
+          <tr>
+            <th className="border-b border-border-default px-4 py-2.5 text-left font-sans text-xs font-semibold tracking-[-0.01em] text-text-secondary">
               Document
             </th>
             {table.columns.map((column) => (
               <th
                 key={column}
-                className="border-b border-border-subtle px-4 py-2.5 text-left font-sans text-xs font-semibold tracking-[-0.01em] text-text-secondary"
+                className="border-b border-border-default px-4 py-2.5 text-left font-sans text-xs font-semibold tracking-[-0.01em] text-text-secondary"
               >
                 {column}
               </th>

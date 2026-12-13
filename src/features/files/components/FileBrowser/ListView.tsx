@@ -141,7 +141,7 @@ export const ListView = memo(({
   return (
     <div
       ref={parentRef}
-      className="min-h-0 max-h-full overflow-y-auto rounded-xl border border-border-subtle bg-surface shadow-sm"
+      className="min-h-0 max-h-full overflow-y-auto rounded-xl border border-border-subtle bg-surface"
     >
       <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: 'relative' }}>
         {rowVirtualizer.getVirtualItems().map((virtualRow) => {

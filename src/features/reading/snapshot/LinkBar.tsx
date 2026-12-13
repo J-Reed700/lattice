@@ -127,7 +127,7 @@ export function LinkBar({ conversationId, snapshotId, onOpenFrozenCopy }: LinkBa
             onOpenFrozenCopy(match);
             setLink(null);
           }}
-          className={`${barButton} bg-[hsl(var(--accent))] text-[hsl(var(--accent-fg))] hover:bg-[hsl(var(--accent-hover))]`}
+          className={`${barButton} bg-action text-action-fg hover:bg-action-hover`}
         >
           Open frozen copy
         </button>

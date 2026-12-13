@@ -46,7 +46,7 @@ export function SaveAsReviewCard({
   };
 
   return (
-    <section className="space-y-3 rounded-2xl border border-border-default bg-surface p-4">
+    <section className="space-y-3 rounded-xl border border-border-subtle bg-surface p-4">
       <p className="text-sm font-medium text-text-primary">{front}</p>
       <label className="block space-y-1">
         <span className="text-xs font-medium text-text-secondary">Answer on the card</span>
@@ -62,9 +62,9 @@ export function SaveAsReviewCard({
           type="button"
           onClick={submit}
           disabled={!target || blank || save.isPending || save.isSuccess}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg focus:outline-hidden focus:ring-2 focus:ring-ring disabled:opacity-60"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-action px-3 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover focus:outline-hidden focus:ring-2 focus:ring-ring disabled:opacity-50"
         >
-          <Layers size={14} aria-hidden="true" />
+          <Layers size={13} aria-hidden="true" />
           Make a recall card
         </button>
         {save.isSuccess && (

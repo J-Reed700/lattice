@@ -74,6 +74,7 @@ export function Composer({
     ? answering.label
     : null;
   const isAttaching = Boolean(composer.isImportingAttachments || attachments.isImporting);
+  const hasActiveStatus = voice.phase !== 'off' || isAttaching || isSending || isCompacting;
 
   return (
     <div className="relative bg-bg before:pointer-events-none before:absolute before:inset-x-0 before:-top-8 before:h-8 before:bg-linear-to-t before:from-[hsl(var(--bg))] before:to-transparent">
@@ -92,7 +93,7 @@ export function Composer({
       <ChatModelNotice {...modelNotice} />
       {notice}
 
-      <form onSubmit={handleAsyncEvent(composer.handleSubmit)} className="chat-column chat-beside-margin mx-auto w-full px-6 pb-5 pt-1">
+      <form onSubmit={handleAsyncEvent(composer.handleSubmit)} className="chat-column chat-beside-margin mx-auto w-full px-3 pb-3 pt-1 @md:px-6 @md:pb-5">
         {/* One object: the page you write on, with its tools along the bottom edge. */}
         <div className="rounded-2xl border border-border-default bg-surface shadow-md transition-shadow duration-base focus-within:border-accent/45 focus-within:ring-2 focus-within:ring-ring/20">
           {chips}
@@ -250,24 +251,24 @@ export function Composer({
             </div>
 
             <span
-              role={voice.phase === 'off' ? undefined : 'status'}
-              className="hidden shrink-0 items-center gap-1 self-center pr-1 text-[11px] text-[hsl(var(--text-muted))] sm:inline-flex"
+              role={hasActiveStatus ? 'status' : undefined}
+              className={`${hasActiveStatus ? 'inline-flex' : 'hidden @lg:inline-flex'} min-w-0 shrink items-center gap-1 self-center pr-1 text-[11px] text-[hsl(var(--text-muted))]`}
             >
               {voice.phase !== 'off'
-                ? VOICE_STATUS[voice.phase]
+                ? <span className="truncate">{VOICE_STATUS[voice.phase]}</span>
                 : isAttaching
                   ? (
                     <>
-                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                      Attaching files…
+                      <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+                      <span className="truncate">Attaching files…</span>
                     </>
                   )
                   : isSending
-                    ? 'Generating…'
+                    ? <span className="truncate">Generating…</span>
                     : isCompacting
-                      ? 'Compacting context…'
+                      ? <span className="truncate">Compacting context…</span>
                       : input.trim()
-                        ? '↵ send · ⇧↵ new line'
+                        ? <span className="truncate">↵ send · ⇧↵ new line</span>
                         : ''}
             </span>
 

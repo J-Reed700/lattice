@@ -49,7 +49,12 @@ export function PresetMenu({ root, filter, onApply, onOpen }: PresetMenuProps) {
   return (
     <Popover open={menuOpen} onOpenChange={setMenuOpen}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="outline" size="sm">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="border-border-subtle bg-transparent text-text-secondary shadow-none hover:border-border-default hover:bg-surface-raised hover:text-text-primary"
+        >
           Presets
           <ChevronDown aria-hidden="true" />
         </Button>

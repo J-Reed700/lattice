@@ -25,16 +25,16 @@ export function EditToggle({ editing, onToggle, disabledReason = null, dirty = f
         aria-description={disabledReason ?? undefined}
         disabled={disabled}
         onClick={onToggle}
-        className={`inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-[11.5px] font-medium transition-colors duration-fast disabled:pointer-events-none disabled:opacity-40 ${
+        className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 ${
           editing
-            ? 'bg-[hsl(var(--accent)/0.14)] text-text-primary'
-            : 'text-text-tertiary hover:bg-[hsl(var(--text-primary)/0.08)] hover:text-text-primary'
+            ? 'border-accent/35 bg-accent-muted text-accent'
+            : 'border-transparent text-text-secondary hover:bg-[hsl(var(--text-primary)/0.07)] hover:text-text-primary'
         }`}
       >
-        <Pencil className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+        <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
         Edit
         {dirty && (
-          <span role="img" aria-label="Unsaved changes" className="h-1.5 w-1.5 rounded-full bg-[hsl(var(--accent))]" />
+          <span role="img" aria-label="Unsaved changes" className="h-1.5 w-1.5 rounded-full bg-accent" />
         )}
       </button>
     </span>

@@ -78,11 +78,11 @@ function FolderStatusChip({ folder }: { folder: ExplorerFolder }) {
         aria-hidden="true"
         className={cn(
           'h-1.5 w-1.5 shrink-0 rounded-full',
-          chip.tone === 'done' && 'bg-[hsl(var(--success))]',
-          chip.tone === 'paused' && 'bg-[hsl(var(--warning))]',
+          chip.tone === 'done' && 'bg-success',
+          chip.tone === 'paused' && 'bg-warning',
           chip.tone === 'live' && 'animate-pulse bg-accent',
-          chip.tone === 'quiet' && 'ring-1 ring-inset ring-[hsl(var(--text-muted))]',
-          chip.tone === 'alarm' && 'bg-[hsl(var(--danger))]'
+          chip.tone === 'quiet' && 'ring-1 ring-inset ring-text-muted',
+          chip.tone === 'alarm' && 'bg-danger'
         )}
       />
       {chip.text}
@@ -186,10 +186,10 @@ function FolderCard({
   return (
     <li
       className={cn(
-        'group relative flex flex-col rounded-xl border transition-[transform,border-color,background-color,box-shadow] duration-base',
+        'group relative flex flex-col rounded-xl border transition-[border-color,background-color] duration-fast',
         missing
           ? 'border-border-subtle bg-surface/50'
-          : 'border-border-subtle bg-surface shadow-sm hover:-translate-y-px hover:border-border-default hover:shadow-md'
+          : 'border-border-subtle bg-surface hover:border-border-default hover:bg-surface-raised/50'
       )}
     >
       {renaming ? (

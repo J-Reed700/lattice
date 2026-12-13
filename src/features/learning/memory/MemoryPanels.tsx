@@ -35,7 +35,7 @@ function safeHref(value?: string | null) {
 function SourceProvenance({ sourceIds, program }: { sourceIds: string[]; program: LearningProgramDto }) {
   if (!sourceIds.length) return <p className="mt-3 text-xs text-text-muted">No external source attached</p>;
   const sources = sourceIds.map((id) => program.sources.find((source) => source.id === id)).filter((source) => source !== undefined);
-  return <div className="mt-3 min-w-0 space-y-2 wrap-anywhere">{sources.map((source) => { const href = safeHref(source.url); return <details key={source.id} className="min-w-0 rounded-lg border border-border bg-bg"><summary aria-label={`Toggle source excerpt for ${source.title}`} className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs text-text-secondary"><FileText size={13} className="shrink-0 text-accent" /><span className="min-w-0 flex-1 truncate">{source.title}</span><span className="hidden shrink-0 text-text-muted sm:inline">Source excerpt</span></summary><div className="min-w-0 border-t border-border px-3 py-2.5"><p className="whitespace-pre-wrap text-xs leading-5 text-text-secondary">{source.excerpt}</p><p className="mt-2 text-[10px] text-text-muted">Acquired {new Date(source.acquiredAt).toLocaleString()}{href && <> · <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">Open reference <ExternalLink size={10} /></a></>}</p></div></details>; })}{!sources.length && <p className="text-xs text-text-muted">The source snapshot for this draft is not available.</p>}</div>;
+  return <div className="mt-3 min-w-0 space-y-2 wrap-anywhere">{sources.map((source) => { const href = safeHref(source.url); return <details key={source.id} className="min-w-0 rounded-lg border border-border-subtle bg-bg"><summary aria-label={`Toggle source excerpt for ${source.title}`} className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs text-text-secondary"><FileText size={13} className="shrink-0 text-accent" /><span className="min-w-0 flex-1 truncate">{source.title}</span><span className="hidden shrink-0 text-text-muted sm:inline">Source excerpt</span></summary><div className="min-w-0 border-t border-border-subtle px-3 py-2.5"><p className="whitespace-pre-wrap text-xs leading-5 text-text-secondary">{source.excerpt}</p><p className="mt-2 text-xxs text-text-muted">Acquired {new Date(source.acquiredAt).toLocaleString()}{href && <> · <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">Open reference <ExternalLink size={10} /></a></>}</p></div></details>; })}{!sources.length && <p className="text-xs text-text-muted">The source snapshot for this draft is not available.</p>}</div>;
 }
 
 /** How long the learner pauses before an edit saves. */
@@ -174,51 +174,49 @@ export function NotebookPanel({ enabled, program, lessonId, memory, memoryLoadin
     if (flushed) navigate(journalHref);
   };
   return <section className="overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-sm">
-    <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border-subtle px-6 py-5"><div><div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[.16em] text-accent"><BookOpen size={14} /> Lesson notebook</div><h3 className="mt-1 font-sans text-lg font-semibold tracking-[-0.02em] text-text-primary">A place to make the idea your own</h3></div><button type="button" disabled={titleMissing} onClick={() => void openJournal()} className="inline-flex h-8 items-center gap-2 rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-secondary shadow-control hover:border-border-strong hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50">Open full Journal <ExternalLink size={13} /></button></header>
-    <div className="px-6 py-6 sm:px-8">
+    <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border-subtle px-6 py-4"><div><div className="flex items-center gap-2 text-xxs font-semibold uppercase tracking-[.16em] text-accent"><BookOpen size={14} /> Lesson notebook</div><h3 className="mt-0.5 font-sans text-lg font-semibold tracking-tight text-text-primary">A place to make the idea your own</h3></div><button type="button" disabled={titleMissing} onClick={() => void openJournal()} className="inline-flex h-8 items-center gap-2 rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-secondary shadow-control transition-colors hover:border-border-strong hover:bg-surface-raised hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50">Open full Journal <ExternalLink size={13} /></button></header>
+    <div className="px-6 py-5 sm:px-8">
       <label htmlFor={`note-title-${lessonId}`} className="sr-only">Notebook page title</label>
-      <input id={`note-title-${lessonId}`} value={title} onChange={(event) => write({ title: event.target.value, content })} className="w-full border-b border-border bg-transparent pb-3 font-serif text-2xl text-text-primary outline-hidden focus:border-accent" />
-      <div className="mb-2 mt-6 flex flex-wrap items-center justify-between gap-2">
-        <label className="block text-xs font-semibold uppercase tracking-[.12em] text-text-muted">Your notes</label>
-        <div role="group" aria-label="Notebook input mode" className="flex flex-wrap gap-1 rounded-lg border border-border bg-bg p-1 text-xs">
+      <input id={`note-title-${lessonId}`} value={title} onChange={(event) => write({ title: event.target.value, content })} className="w-full border-b border-border-subtle bg-transparent pb-2.5 font-serif text-2xl text-text-primary outline-hidden transition-colors focus:border-accent" />
+      <div className="mt-5" hidden={noteMode === 'handwritten'}>
+        <label className="mb-2 block text-xxs font-semibold uppercase tracking-[.12em] text-text-muted">Your notes</label>
+        <div className="min-h-[260px] rounded-lg border border-border-subtle bg-bg/40 px-4 py-3 transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-ring/20">
+          <TiptapEditor value={content} onChange={(markdown) => write({ title, content: markdown })} ariaLabel="Your notes" placeholder="What stands out? What do you want to remember, question, or explain in your own words?" className="min-h-[240px] text-sm leading-7 text-text-primary" />
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
+        <span className="text-xxs font-semibold uppercase tracking-[.12em] text-text-muted">Input mode</span>
+        <div role="group" aria-label="Notebook input mode" className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border-subtle bg-surface-sunken p-0.5 text-xs">
           <button
             type="button"
-            tabIndex={-1}
             aria-pressed={noteMode === 'typed'}
             onClick={() => setNoteMode('typed')}
-            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-              noteMode === 'typed' ? 'bg-surface text-text-primary shadow-xs font-medium' : 'text-text-secondary hover:text-text-primary'
+            className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium transition-colors ${
+              noteMode === 'typed' ? 'bg-surface text-text-primary shadow-2xs' : 'text-text-secondary hover:text-text-primary'
             }`}
           >
             Typed notes
           </button>
           <button
             type="button"
-            tabIndex={-1}
             aria-pressed={noteMode === 'split'}
             onClick={() => setNoteMode('split')}
-            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-              noteMode === 'split' ? 'bg-surface text-text-primary shadow-xs font-medium' : 'text-text-secondary hover:text-text-primary'
+            className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium transition-colors ${
+              noteMode === 'split' ? 'bg-surface text-text-primary shadow-2xs' : 'text-text-secondary hover:text-text-primary'
             }`}
           >
             Split: Type + Sketch
           </button>
           <button
             type="button"
-            tabIndex={-1}
             aria-pressed={noteMode === 'handwritten'}
             onClick={() => setNoteMode('handwritten')}
-            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-              noteMode === 'handwritten' ? 'bg-surface text-text-primary shadow-xs font-medium' : 'text-text-secondary hover:text-text-primary'
+            className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium transition-colors ${
+              noteMode === 'handwritten' ? 'bg-surface text-text-primary shadow-2xs' : 'text-text-secondary hover:text-text-primary'
             }`}
           >
             Handwritten sketch
           </button>
-        </div>
-      </div>
-      <div hidden={noteMode === 'handwritten'}>
-        <div className="min-h-[280px] rounded-xl border border-border bg-bg/70 px-4 py-3 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/10">
-          <TiptapEditor value={content} onChange={(markdown) => write({ title, content: markdown })} ariaLabel="Your notes" placeholder="What stands out? What do you want to remember, question, or explain in your own words?" className="min-h-[250px] text-sm leading-7 text-text-primary" />
         </div>
       </div>
       <HandwrittenSynthesisTools
@@ -229,7 +227,7 @@ export function NotebookPanel({ enabled, program, lessonId, memory, memoryLoadin
         onSketchpadOpenChange={(open) => setNoteMode((current) => (open ? (current === 'handwritten' ? 'handwritten' : 'split') : 'typed'))}
         onInsertSynthesis={(snippet) => write({ title, content: content ? `${content}\n\n${snippet}` : snippet })}
       />
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3"><div className="text-xs">{conflict ? conflictActions : titleMissing ? <span role="alert" className="text-warning-fg">Add a page title before saving or opening Journal.</span> : <SaveStatus state={save.isPending ? 'saving' : save.isError ? 'error' : unsaved ? 'unsaved' : 'saved'} error={save.error?.message} savedLabel="Saved to Journal" unsavedLabel="Unsaved changes · saves after you pause" /> }</div>{save.isError && Boolean(unsaved) && !titleMissing && !conflict && <button type="button" onClick={saveCurrent} className="inline-flex items-center gap-2 rounded-lg border border-border-default bg-surface px-3 py-1.5 text-xs shadow-control"><RotateCcw size={13} /> Retry save</button>}<p className="ml-auto text-[10px] text-text-muted">Lesson-linked canonical Journal page</p></div>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-3"><div className="text-xs">{conflict ? conflictActions : titleMissing ? <span role="alert" className="text-warning-fg">Add a page title before saving or opening Journal.</span> : <SaveStatus state={save.isPending ? 'saving' : save.isError ? 'error' : unsaved ? 'unsaved' : 'saved'} error={save.error?.message} savedLabel="Saved to Journal" unsavedLabel="Unsaved changes · saves after you pause" /> }</div>{save.isError && Boolean(unsaved) && !titleMissing && !conflict && <button type="button" onClick={saveCurrent} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-secondary shadow-control hover:border-border-strong hover:bg-surface-raised hover:text-text-primary"><RotateCcw size={13} /> Retry save</button>}<p className="ml-auto text-xxs text-text-muted">Lesson-linked canonical Journal page</p></div>
     </div>
   </section>;
 }
@@ -263,10 +261,10 @@ function DraftEditor({ draftId, lessonId, program, initial, origin = 'manual', p
 
 function AcceptedCardEditor({ card, origin }: { card: StudyCardDto; origin: LearningCardOriginDto }) {
   return <Editable content={{ kind: 'study.card', key: card.id }} label={`card: ${card.question.split('\n')[0]}`}>
-    <article className="rounded-xl border border-border-subtle bg-bg p-4">
+    <article className="rounded-xl border border-border-subtle bg-surface-sunken/40 p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-success-fg">Accepted · {origin.origin} source</div>
+          <div className="text-xxs font-semibold uppercase tracking-wider text-success-fg">Accepted · {origin.origin} source</div>
           <div role="heading" aria-level={4} className="mt-1 font-medium leading-6 text-text-primary"><CardText text={card.question} /></div>
           <p className="mt-2 text-xs text-text-muted">Answer and supporting excerpts are available after revealing this card during review.</p>
         </div>
@@ -437,9 +435,9 @@ export function RecallPanel({ program, lessonId, memory, memoryLoading, memoryEr
   if (!lessonId) return <div className="rounded-xl border border-dashed border-border-default bg-surface p-8 shadow-sm"><h3 className="font-sans text-lg font-semibold tracking-[-0.02em] text-text-primary">Choose a lesson to make recall cards</h3><p className="mt-2 text-sm text-text-secondary">Select a lesson to create a grounded card draft or review its accepted cards.</p></div>;
 
   return <div className="space-y-5">
-    <section className="rounded-xl border border-border-subtle bg-surface p-3 shadow-sm sm:p-6"><header className="flex flex-wrap items-start justify-between gap-4"><div><div className="text-[10px] font-semibold uppercase tracking-[.16em] text-accent">Recall studio · FSRS 6</div><h3 className="mt-1 font-sans text-xl font-semibold tracking-[-0.025em] text-text-primary">Keep the ideas close</h3><p className="mt-2 max-w-2xl text-sm leading-6 text-text-secondary">Draft cards from a ready lesson, edit each one, and accept only what you want to remember.</p></div><div className="min-w-44 rounded-xl border border-border-subtle bg-surface-sunken/70 p-3"><div className="flex items-baseline justify-between"><span className="text-xs text-text-muted">Due now</span><strong className="font-sans text-2xl font-semibold tabular-nums tracking-[-0.025em] text-text-primary">{dueCards.length}</strong></div><div className="mt-1 text-[10px] text-text-muted">{memory?.studyDeck?.cards.length ?? 0} accepted cards total</div></div></header>
-      <div className="mt-4 rounded-xl border border-border-subtle bg-surface-sunken p-4 text-xs leading-5 text-text-secondary"><span className="font-semibold text-text-primary">Schedule: FSRS 6.</span> Cards are spaced with FSRS 6 and its default parameters. A review interval does not promise or measure a retention rate.</div>
-      <div className="mt-5 flex flex-wrap items-center gap-2.5 border-t border-border-subtle pt-5">
+    <section className="rounded-xl border border-border-subtle bg-surface p-4 shadow-sm sm:p-6"><header className="flex flex-wrap items-start justify-between gap-4"><div><div className="text-xxs font-semibold uppercase tracking-[.16em] text-accent">Recall studio · FSRS 6</div><h3 className="mt-1 font-sans text-xl font-semibold tracking-tight text-text-primary">Keep the ideas close</h3><p className="mt-1.5 max-w-2xl text-sm leading-6 text-text-secondary">Draft cards from a ready lesson, edit each one, and accept only what you want to remember.</p></div><div className="text-right"><div className="flex items-baseline justify-end gap-2"><span className="text-xs text-text-muted">Due now</span><strong className="font-sans text-2xl font-semibold tabular-nums tracking-tight text-text-primary">{dueCards.length}</strong></div><div className="mt-0.5 text-xxs text-text-muted">{memory?.studyDeck?.cards.length ?? 0} accepted cards total</div></div></header>
+      <p className="mt-3 border-t border-border-subtle pt-3 text-xs leading-5 text-text-muted"><span className="font-medium text-text-secondary">Schedule: FSRS 6.</span> Cards are spaced with FSRS 6 and its default parameters. A review interval does not promise or measure a retention rate.</p>
+      <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-border-subtle pt-4">
         <label className="text-xs font-medium text-text-secondary" htmlFor="draft-card-count">Generate grounded drafts</label>
         <Select value={String(count)} onValueChange={(value) => setCount(Number(value))}>
           <SelectTrigger id="draft-card-count" aria-label="Generate grounded drafts" className="w-28">
@@ -456,31 +454,31 @@ export function RecallPanel({ program, lessonId, memory, memoryLoading, memoryEr
       </div>
       {program.summary.status === 'draft' && <p className="mt-3 text-xs text-text-muted">Accept the program before generating cards.</p>}
       {program.summary.status === 'active' && selectedLesson?.preparation !== 'ready' && <p className="mt-3 text-xs text-text-muted">Prepare this lesson before generating grounded card drafts.</p>}
-      {generationError && <div role="alert" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-danger-muted/50 p-3 text-sm text-danger-fg"><span>Draft generation failed: {generationError}</span><div className="flex items-center gap-3"><button type="button" onClick={runGeneration} className="inline-flex items-center gap-1 text-xs underline"><RotateCcw size={12} /> Retry</button><button type="button" onClick={() => clearGenerationError(program.summary.id, lessonId)} className="text-xs underline">Dismiss</button></div></div>}
+      {generationError && <div role="alert" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger-muted p-3 text-sm text-danger-fg"><span>Draft generation failed: {generationError}</span><div className="flex items-center gap-3"><button type="button" onClick={runGeneration} className="inline-flex items-center gap-1 text-xs font-medium underline"><RotateCcw size={12} /> Retry</button><button type="button" onClick={() => clearGenerationError(program.summary.id, lessonId)} className="text-xs font-medium underline">Dismiss</button></div></div>}
       {manualOpen && <div className="mt-4"><DraftEditor draftId={null} lessonId={lessonId} program={program} origin="manual" pending={saveDraft.isPending} error={draftSaveTarget === 'manual' ? saveDraft.error?.message : undefined} onSave={(value) => saveDraftValue(null, value)} onCancel={() => setManualOpen(false)} /></div>}
       {draftActionError && <p role="alert" className="mt-3 text-xs text-danger-fg">{draftActionError}</p>}
-      <div className="mt-6"><h4 className="font-serif text-lg text-text-primary">Draft cards <span className="text-sm text-text-muted">{memory?.drafts?.filter((draft) => draft.lessonId === lessonId).length ?? 0}</span></h4>
+      <div className="mt-5"><h4 className="font-sans text-base font-semibold tracking-tight text-text-primary">Draft cards <span className="ml-1 text-xs font-normal text-text-muted">{memory?.drafts?.filter((draft) => draft.lessonId === lessonId).length ?? 0}</span></h4>
         {(memory?.drafts?.filter((draft) => draft.lessonId === lessonId) ?? []).length ? <div className="mt-3 space-y-3">{memory?.drafts?.filter((draft) => draft.lessonId === lessonId).map((draft) => <article key={draft.id} aria-label={`Draft card: ${draft.question}`} className="space-y-2"><DraftEditor draftId={draft.id} lessonId={lessonId} program={program} initial={draft} origin={draft.origin} pending={draftPending} error={draftSaveTarget === draft.id ? saveDraft.error?.message : undefined} onSave={(value) => saveDraftValue(draft.id, value)} /><div className="flex justify-end gap-2"><Button type="button" disabled={draftPending || program.summary.status !== 'active' || selectedLesson?.preparation !== 'ready'} onClick={() => acceptCard(draft.id)}><Check size={13} />Accept card</Button><Button type="button" variant="outline" disabled={draftPending} onClick={() => discardCard(draft.id)}><Trash2 size={13} />Discard</Button></div></article>)}</div> : !manualOpen && !generatingDrafts ? <p className="mt-2 rounded-xl border border-dashed border-border-default p-5 text-sm text-text-muted">No drafts for this lesson yet. Generate source-grounded suggestions or write one yourself.</p> : null}
       </div>
     </section>
 
-    <section className="rounded-xl border border-border-subtle bg-surface p-3 shadow-sm sm:p-6">
+    <section className="rounded-xl border border-border-subtle bg-surface p-4 shadow-sm sm:p-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="text-[10px] font-semibold uppercase tracking-[.16em] text-accent">In-Studio review</div>
-          <h3 className="mt-1 font-sans text-xl font-semibold tracking-[-0.025em] text-text-primary">Due cards</h3>
+          <div className="text-xxs font-semibold uppercase tracking-[.16em] text-accent">In-Studio review</div>
+          <h3 className="mt-1 font-sans text-xl font-semibold tracking-tight text-text-primary">Due cards</h3>
           <p className="mt-1 text-xs text-text-secondary">Answer from memory first, then check and rate it. A card you miss comes back later in this review until you recall it.</p>
           {memory?.studyDeck && <FullSessionLink deckId={memory.studyDeck.id} />}
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <div role="group" aria-label="Review scope" className="flex flex-wrap gap-1 rounded-lg border border-border bg-bg p-1 text-xs">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div role="group" aria-label="Review scope" className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border-subtle bg-surface-sunken p-0.5 text-xs">
             <button
               type="button"
               aria-pressed={reviewScope === 'interleaved'}
               onClick={() => setReviewScope('interleaved')}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium transition-colors ${
                 reviewScope === 'interleaved'
-                  ? 'bg-surface text-text-primary shadow-xs font-medium'
+                  ? 'bg-surface text-text-primary shadow-2xs'
                   : 'text-text-secondary hover:text-text-primary'
               }`}
             >
@@ -490,40 +488,40 @@ export function RecallPanel({ program, lessonId, memory, memoryLoading, memoryEr
               type="button"
               aria-pressed={reviewScope === 'lesson'}
               onClick={() => setReviewScope('lesson')}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium transition-colors ${
                 reviewScope === 'lesson'
-                  ? 'bg-surface text-text-primary shadow-xs font-medium'
+                  ? 'bg-surface text-text-primary shadow-2xs'
                   : 'text-text-secondary hover:text-text-primary'
               }`}
             >
               This lesson only
             </button>
           </div>
-          <span className="rounded-full bg-bg px-3 py-1.5 text-xs text-text-muted">{dueCards.length} due · {memory?.studyDeck?.cards.length ?? 0} total</span>
+          <span className="rounded-full bg-surface-sunken px-3 py-1 text-xs text-text-muted">{dueCards.length} due · {memory?.studyDeck?.cards.length ?? 0} total</span>
         </div>
       </div>
-      {reviewedCard && <p role="status" className="mt-4 rounded-xl bg-emerald-500/10 px-4 py-3 text-sm text-emerald-800">{reviewedCard.intervalDays >= 1 ? `Review saved. Next interval: ${reviewedCard.intervalDays} days.` : `Review saved. Next review ${fromNow(reviewedCard.dueAt, Date.now())}.`}</p>}
-      {reviewError && <p role="alert" className="mt-4 rounded-xl bg-rose-500/10 px-4 py-3 text-sm text-rose-700">{reviewError}</p>}
-      {currentCard ? <article aria-label="Current review card" className="mt-5 min-w-0 rounded-xl border border-border bg-bg p-3 wrap-anywhere sm:p-7">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+      {reviewedCard && <p role="status" className="mt-4 rounded-xl bg-success-muted px-4 py-3 text-sm text-success-fg">{reviewedCard.intervalDays >= 1 ? `Review saved. Next interval: ${reviewedCard.intervalDays} days.` : `Review saved. Next review ${fromNow(reviewedCard.dueAt, Date.now())}.`}</p>}
+      {reviewError && <p role="alert" className="mt-4 rounded-xl border border-danger/30 bg-danger-muted px-4 py-3 text-sm text-danger-fg">{reviewError}</p>}
+      {currentCard ? <article aria-label="Current review card" className="mt-5 min-w-0 rounded-xl border border-border-subtle bg-surface-sunken/35 p-4 wrap-anywhere sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="text-[10px] font-semibold uppercase tracking-[.15em] text-text-muted">Recall prompt</div>
+            <div className="text-xxs font-semibold uppercase tracking-[.15em] text-text-muted">Recall prompt</div>
             {currentCardLesson && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-0.5 text-[11px] font-medium text-text-secondary">
+              <span className="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-surface px-2.5 py-0.5 text-xxs font-medium text-text-secondary">
                 <span className="text-text-muted">Lesson:</span>
                 <span>{currentCardLesson.title}</span>
               </span>
             )}
           </div>
           {dueLessonsCount > 1 && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent/10 px-2.5 py-0.5 text-[11px] font-semibold text-accent">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-muted px-2.5 py-0.5 text-xxs font-semibold text-accent">
               <Shuffle size={11} />
               Interleaved across {dueLessonsCount} lessons
             </span>
           )}
         </div>
-        {relearnItem && !revealed && <p className="mt-3 text-xs text-text-muted">Back again: you missed this earlier in this review. Answer it from memory once more.</p>}<CardText className="mt-3 font-serif text-xl leading-7 text-text-primary" text={currentCard.question} />{!revealed ? <div className="mt-5"><Textarea label="Your answer · commit to one before you look" value={attempt} onChange={(event) => setAttempt(event.target.value)} rows={3} placeholder="Type what you remember…" /><Button type="button" disabled={review.isPending} onClick={() => setRevealed(true)} className="mt-3">{attempt.trim() ? 'Check my answer' : "I don't know yet: show me"}</Button></div> : <div className="mt-5 border-t border-border-subtle pt-5">{attempt.trim() && <div className="mb-4 rounded-lg bg-surface p-3"><div className="text-xs font-semibold uppercase tracking-[.12em] text-text-muted">Your answer</div><p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-text-secondary">{attempt.trim()}</p></div>}<div className="text-xs font-semibold uppercase tracking-[.12em] text-accent">Answer</div><CardText className="mt-2 text-base font-medium leading-6 text-text-primary" text={currentCard.answer} />{currentCard.explanation && <CardText className="mt-2 text-sm leading-6 text-text-secondary" text={currentCard.explanation} />}<SourceProvenance sourceIds={memory?.acceptedCards?.find((origin) => origin.cardId === currentCard.id)?.sourceIds ?? []} program={program} /><div className="mt-5"><div className="mb-2 text-xs text-text-muted">How did recall feel?</div><div className="flex flex-wrap gap-2">{(['again', 'hard', 'good', 'easy'] as const).map((rating) => <Button key={rating} type="button" variant="outline" size="sm" disabled={review.isPending} onClick={() => rateCard(rating)} className="capitalize">{review.isPending ? 'Saving…' : rating}</Button>)}</div></div></div>}</article> : <div className="mt-5 rounded-xl border border-dashed border-border p-7 text-center"><h4 className="font-serif text-xl text-text-primary">{memory?.studyDeck?.cards.length ? 'You are caught up' : 'No accepted cards yet'}</h4><p className="mt-2 text-sm leading-6 text-text-secondary">{memory?.studyDeck?.cards.length ? 'There are no due cards in this program right now.' : 'Accepted cards will appear here when their scheduled review is due.'}</p></div>}
-      {memory?.acceptedCards?.length ? <div className="mt-7 border-t border-border pt-6"><h4 className="font-serif text-lg text-text-primary">Accepted cards for this lesson</h4><div className="mt-3 space-y-3">{origins.map((origin) => { const card = memory.studyDeck?.cards.find((item) => item.id === origin.cardId); return card ? <AcceptedCardEditor key={card.id} card={card} origin={origin} /> : null; })}</div>{origins.length === 0 && <p className="mt-2 text-xs text-text-muted">No accepted cards yet for this lesson.</p>}</div> : null}
+        {relearnItem && !revealed && <p className="mt-3 text-xs text-text-muted">Back again: you missed this earlier in this review. Answer it from memory once more.</p>}<CardText className="mt-3 font-serif text-xl leading-7 text-text-primary" text={currentCard.question} />{!revealed ? <div className="mt-5"><Textarea label="Your answer · commit to one before you look" value={attempt} onChange={(event) => setAttempt(event.target.value)} rows={3} placeholder="Type what you remember…" /><Button type="button" disabled={review.isPending} onClick={() => setRevealed(true)} className="mt-3">{attempt.trim() ? 'Check my answer' : "I don't know yet: show me"}</Button></div> : <div className="mt-5 border-t border-border-subtle pt-5">{attempt.trim() && <div className="mb-4 rounded-lg bg-surface p-3"><div className="text-xs font-semibold uppercase tracking-[.12em] text-text-muted">Your answer</div><p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-text-secondary">{attempt.trim()}</p></div>}<div className="text-xs font-semibold uppercase tracking-[.12em] text-accent">Answer</div><CardText className="mt-2 text-base font-medium leading-6 text-text-primary" text={currentCard.answer} />{currentCard.explanation && <CardText className="mt-2 text-sm leading-6 text-text-secondary" text={currentCard.explanation} />}<SourceProvenance sourceIds={memory?.acceptedCards?.find((origin) => origin.cardId === currentCard.id)?.sourceIds ?? []} program={program} /><div className="mt-5"><div className="mb-2 text-xs text-text-muted">How did recall feel?</div><div className="flex flex-wrap gap-2">{(['again', 'hard', 'good', 'easy'] as const).map((rating) => <Button key={rating} type="button" variant="outline" size="sm" disabled={review.isPending} onClick={() => rateCard(rating)} className="capitalize">{review.isPending ? 'Saving…' : rating}</Button>)}</div></div></div>}</article> : <div className="mt-5 rounded-xl border border-dashed border-border-default p-6 text-center"><h4 className="font-sans text-lg font-semibold tracking-tight text-text-primary">{memory?.studyDeck?.cards.length ? 'You are caught up' : 'No accepted cards yet'}</h4><p className="mt-1.5 text-sm leading-6 text-text-secondary">{memory?.studyDeck?.cards.length ? 'There are no due cards in this program right now.' : 'Accepted cards will appear here when their scheduled review is due.'}</p></div>}
+      {memory?.acceptedCards?.length ? <div className="mt-6 border-t border-border-subtle pt-5"><h4 className="font-sans text-base font-semibold tracking-tight text-text-primary">Accepted cards for this lesson</h4><div className="mt-3 space-y-2.5">{origins.map((origin) => { const card = memory.studyDeck?.cards.find((item) => item.id === origin.cardId); return card ? <AcceptedCardEditor key={card.id} card={card} origin={origin} /> : null; })}</div>{origins.length === 0 && <p className="mt-2 text-xs text-text-muted">No accepted cards yet for this lesson.</p>}</div> : null}
     </section>
   </div>;
 }

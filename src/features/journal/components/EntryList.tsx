@@ -220,9 +220,8 @@ export function EntryList({
         <div className="mt-2 flex items-center gap-1">
           <Button
             type="button"
-            size="sm"
             onClick={onNewPage}
-            className="h-8 min-w-0 flex-1 gap-1.5 rounded-lg"
+            className="min-w-0 flex-1 gap-1.5"
           >
             <PenLine className="h-3.5 w-3.5" strokeWidth={1.75} />
             New page
@@ -234,7 +233,7 @@ export function EntryList({
               onOpenContext?.();
             }}
           />
-          <IconButton label="Hide sidebar" shortcut="⌘\" onClick={onToggleCollapse}>
+          <IconButton label="Hide sidebar" shortcut="⌘\" size="md" onClick={onToggleCollapse}>
             <PanelLeft />
           </IconButton>
         </div>

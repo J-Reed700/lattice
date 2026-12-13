@@ -372,14 +372,22 @@ export function ChatTab() {
             />
           </SettingsRow>
 
-          <SettingsRow
-            label="Connection"
-            hint={
-              ollamaModelsEndpoint
-                ? `${ollamaAvailableModels.length} model(s) from ${ollamaModelsEndpoint}`
-                : undefined
-            }
-          >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle py-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setShowOllamaAuth(!showOllamaAuth)}
+                aria-expanded={showOllamaAuth}
+              >
+                {showOllamaAuth ? 'Hide auth' : 'Auth'}
+              </Button>
+              {ollamaModelsEndpoint ? (
+                <span className="text-xs text-text-muted">
+                  {`${ollamaAvailableModels.length} model(s) from ${ollamaModelsEndpoint}`}
+                </span>
+              ) : null}
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
@@ -403,16 +411,8 @@ export function ChatTab() {
               >
                 {isSavingOllamaConnection ? 'Saving…' : 'Save connection'}
               </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => setShowOllamaAuth(!showOllamaAuth)}
-                aria-expanded={showOllamaAuth}
-              >
-                {showOllamaAuth ? 'Hide auth' : 'Auth'}
-              </Button>
             </div>
-          </SettingsRow>
+          </div>
 
           {showOllamaAuth ? (
             <>

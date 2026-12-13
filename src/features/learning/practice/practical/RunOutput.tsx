@@ -37,11 +37,11 @@ export function RunOutput({
   return (
     <section
       aria-label="Run output"
-      className="space-y-4 rounded-2xl border border-border-default bg-surface p-4 sm:p-5"
+      className="space-y-4 rounded-xl border border-border-subtle bg-surface p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <span className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${statusStyle(output.status)}`}>
+          <span className={`rounded-md px-2 py-0.5 text-xs font-semibold capitalize ${statusStyle(output.status)}`}>
             {output.status === 'interrupted' ? 'Interrupted · partial output' : output.status.replace('_', ' ')}
           </span>
           <span className="text-xs text-text-muted">
@@ -53,7 +53,7 @@ export function RunOutput({
             type="button"
             disabled={cancelling}
             onClick={onCancel}
-            className="rounded-full border border-border-default px-3 py-1.5 text-xs text-text-secondary hover:bg-surface-raised"
+            className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-secondary shadow-control hover:bg-surface-raised hover:text-text-primary"
           >
             {cancelling ? 'Cancelling…' : 'Cancel run'}
           </button>

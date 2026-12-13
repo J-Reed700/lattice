@@ -27,7 +27,7 @@
   min-height: 0;
   border-left: 1px solid hsl(var(--border-subtle));
   background: hsl(var(--bg));
-  box-shadow: -8px 0 24px hsl(var(--text-primary) / 0.08);
+  box-shadow: var(--shadow-lg);
 }
 .tangent-sidebar[data-expanded] { width: 100%; }
 

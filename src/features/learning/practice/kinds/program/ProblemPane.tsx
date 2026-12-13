@@ -16,8 +16,8 @@ export function ProblemPane({ problem, workedSolution }: ProblemPaneProps) {
   const params = signature.params.map((param) => `${param.name}: ${param.annotation}`).join(', ');
 
   return (
-    <section aria-labelledby="coding-problem-heading" className="rounded-xl border border-border-default bg-surface p-4">
-      <h2 id="coding-problem-heading" className="m-0 mb-3 font-serif text-xl font-semibold text-text-primary">
+    <section aria-labelledby="coding-problem-heading" className="rounded-xl border border-border-subtle bg-surface p-4">
+      <h2 id="coding-problem-heading" className="m-0 mb-3 font-sans text-lg font-semibold tracking-tight text-text-primary">
         {problem.title}
       </h2>
       <p className="m-0 mb-4 whitespace-pre-wrap text-sm leading-relaxed text-text-primary">{problem.statement}</p>

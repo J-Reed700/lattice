@@ -91,27 +91,27 @@ export function SpacedRepetitionCurve({ cards }: SpacedRepetitionCurveProps) {
   return (
     <section
       aria-label="How your reviews are spaced"
-      className="rounded-2xl border border-border-default bg-surface p-4 shadow-xs"
+      className="rounded-xl border border-border-subtle bg-surface-sunken/35 p-4"
     >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div>
-          <div className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[.14em] text-accent">
+          <div className="inline-flex items-center gap-1.5 text-xxs font-semibold uppercase tracking-[.14em] text-accent">
             <TrendingUp size={13} />
             <span>Spaced practice · FSRS</span>
           </div>
-          <h3 className="mt-0.5 font-serif text-lg font-medium text-text-primary">
+          <h3 className="mt-0.5 font-sans text-base font-semibold tracking-tight text-text-primary">
             How your reviews are spaced
           </h3>
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-surface-sunken px-2.5 py-0.5 text-xs font-medium text-text-secondary">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-surface px-2.5 py-0.5 text-xs font-medium text-text-secondary">
             <Layers size={12} className="text-accent" />
             <span>{cards.length} scheduled cards</span>
           </span>
           {cards.length > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-success-muted bg-success-muted/30 px-2.5 py-0.5 text-xs font-medium text-success-fg">
+            <span className="inline-flex items-center gap-1 rounded-full bg-success-muted px-2.5 py-0.5 text-xs font-medium text-success-fg">
               <Sparkles size={12} />
               <span>{matureCardsCount} on gaps of two weeks or more</span>
             </span>
@@ -124,14 +124,14 @@ export function SpacedRepetitionCurve({ cards }: SpacedRepetitionCurveProps) {
       </p>
 
       {/* Illustration (left) + the learner's cards by gap (right) */}
-      <div className="mt-3.5 grid gap-3.5 items-start lg:grid-cols-[1.2fr_1fr]">
+      <div className="mt-3.5 grid items-start gap-4 border-t border-border-subtle pt-3.5 lg:grid-cols-[1.2fr_1fr]">
         {/* SVG Forgetting Curve & Spaced Repetition Chart */}
-        <div className="rounded-xl border border-border-default bg-surface-sunken/40 p-3">
+        <div className="rounded-lg bg-surface p-3">
           <div className="flex flex-wrap items-center justify-between gap-1.5 pb-2">
             <span className="text-xs font-medium text-text-primary">
               Retention vs. Time (Days)
             </span>
-            <div className="flex flex-wrap items-center gap-3 text-[10px]">
+            <div className="flex flex-wrap items-center gap-3 text-xxs">
               <span className="inline-flex items-center gap-1.5 text-danger-fg">
                 <span className="inline-block h-0.5 w-3 border-b-2 border-dashed border-danger-fg" />
                 <span>Without review</span>
@@ -157,97 +157,97 @@ export function SpacedRepetitionCurve({ cards }: SpacedRepetitionCurveProps) {
               <line x1="45" y1="165" x2="570" y2="165" stroke="currentColor" strokeOpacity="0.08" />
 
               {/* Y Axis labels */}
-              <text x="38" y="34" textAnchor="end" className="fill-text-muted text-[10px]">100%</text>
-              <text x="38" y="79" textAnchor="end" className="fill-text-muted text-[10px]">75%</text>
-              <text x="38" y="124" textAnchor="end" className="fill-text-muted text-[10px]">50%</text>
-              <text x="38" y="169" textAnchor="end" className="fill-text-muted text-[10px]">25%</text>
-              <text x="38" y="195" textAnchor="end" className="fill-text-muted text-[10px]">0%</text>
+              <text x="38" y="34" textAnchor="end" className="fill-text-muted text-xxs">100%</text>
+              <text x="38" y="79" textAnchor="end" className="fill-text-muted text-xxs">75%</text>
+              <text x="38" y="124" textAnchor="end" className="fill-text-muted text-xxs">50%</text>
+              <text x="38" y="169" textAnchor="end" className="fill-text-muted text-xxs">25%</text>
+              <text x="38" y="195" textAnchor="end" className="fill-text-muted text-xxs">0%</text>
 
               {/* X Axis line */}
               <line x1="45" y1="190" x2="570" y2="190" stroke="currentColor" strokeOpacity="0.2" strokeWidth="1" />
 
               {/* X Axis ticks & labels */}
-              <text x="55" y="206" textAnchor="middle" className="fill-text-muted text-[10px]">Day 0</text>
+              <text x="55" y="206" textAnchor="middle" className="fill-text-muted text-xxs">Day 0</text>
               <line x1="125" y1="30" x2="125" y2="190" stroke="currentColor" strokeOpacity="0.06" strokeDasharray="2 2" />
-              <text x="125" y="206" textAnchor="middle" className="fill-text-secondary font-medium text-[10px]">Day 1</text>
+              <text x="125" y="206" textAnchor="middle" className="fill-text-secondary text-xxs font-medium">Day 1</text>
               <line x1="210" y1="30" x2="210" y2="190" stroke="currentColor" strokeOpacity="0.06" strokeDasharray="2 2" />
-              <text x="210" y="206" textAnchor="middle" className="fill-text-secondary font-medium text-[10px]">Day 3</text>
+              <text x="210" y="206" textAnchor="middle" className="fill-text-secondary text-xxs font-medium">Day 3</text>
               <line x1="320" y1="30" x2="320" y2="190" stroke="currentColor" strokeOpacity="0.06" strokeDasharray="2 2" />
-              <text x="320" y="206" textAnchor="middle" className="fill-text-secondary font-medium text-[10px]">Day 7 (1 wk)</text>
+              <text x="320" y="206" textAnchor="middle" className="fill-text-secondary text-xxs font-medium">Day 7 (1 wk)</text>
               <line x1="440" y1="30" x2="440" y2="190" stroke="currentColor" strokeOpacity="0.06" strokeDasharray="2 2" />
-              <text x="440" y="206" textAnchor="middle" className="fill-text-secondary font-medium text-[10px]">Day 14 (2 wks)</text>
+              <text x="440" y="206" textAnchor="middle" className="fill-text-secondary text-xxs font-medium">Day 14 (2 wks)</text>
               <line x1="560" y1="30" x2="560" y2="190" stroke="currentColor" strokeOpacity="0.06" strokeDasharray="2 2" />
-              <text x="560" y="206" textAnchor="middle" className="fill-text-secondary font-medium text-[10px]">Day 30 (1 mo)</text>
+              <text x="560" y="206" textAnchor="middle" className="fill-text-secondary text-xxs font-medium">Day 30 (1 mo)</text>
 
-              {/* Curve 1: Unreviewed rapid forgetting curve (Dashed Red/Amber) */}
+              {/* Curve 1: Unreviewed rapid forgetting curve */}
               <path
                 d="M 55 30 Q 80 140, 125 155 T 210 176 T 320 182 T 560 186"
                 fill="none"
-                stroke="var(--color-danger-fg, #ef4444)"
+                stroke="hsl(var(--danger-fg))"
                 strokeWidth="2"
                 strokeDasharray="4 4"
               />
-              <circle cx="165" cy="168" r="3" fill="var(--color-danger-fg, #ef4444)" />
-              <text x="170" y="162" className="fill-danger-fg text-[9px] font-semibold">fades</text>
+              <circle cx="165" cy="168" r="3" fill="hsl(var(--danger-fg))" />
+              <text x="170" y="162" className="fill-danger-fg text-xxs font-semibold">fades</text>
 
               {/* Curve 2: Expanding Spaced Repetition reset curves (Solid Accent) */}
               <path
                 d="M 55 30 Q 90 70, 125 95"
                 fill="none"
-                stroke="var(--color-accent, #6366f1)"
+                stroke="hsl(var(--accent))"
                 strokeWidth="2.5"
               />
-              <line x1="125" y1="95" x2="125" y2="30" stroke="var(--color-accent, #6366f1)" strokeWidth="1.5" strokeDasharray="2 2" />
-              <circle cx="125" cy="30" r="3.5" fill="var(--color-accent, #6366f1)" />
+              <line x1="125" y1="95" x2="125" y2="30" stroke="hsl(var(--accent))" strokeWidth="1.5" strokeDasharray="2 2" />
+              <circle cx="125" cy="30" r="3.5" fill="hsl(var(--accent))" />
 
               <path
                 d="M 125 30 Q 170 65, 210 80"
                 fill="none"
-                stroke="var(--color-accent, #6366f1)"
+                stroke="hsl(var(--accent))"
                 strokeWidth="2.5"
               />
-              <line x1="210" y1="80" x2="210" y2="30" stroke="var(--color-accent, #6366f1)" strokeWidth="1.5" strokeDasharray="2 2" />
-              <circle cx="210" cy="30" r="3.5" fill="var(--color-accent, #6366f1)" />
+              <line x1="210" y1="80" x2="210" y2="30" stroke="hsl(var(--accent))" strokeWidth="1.5" strokeDasharray="2 2" />
+              <circle cx="210" cy="30" r="3.5" fill="hsl(var(--accent))" />
 
               <path
                 d="M 210 30 Q 270 55, 320 68"
                 fill="none"
-                stroke="var(--color-accent, #6366f1)"
+                stroke="hsl(var(--accent))"
                 strokeWidth="2.5"
               />
-              <line x1="320" y1="68" x2="320" y2="30" stroke="var(--color-accent, #6366f1)" strokeWidth="1.5" strokeDasharray="2 2" />
-              <circle cx="320" cy="30" r="3.5" fill="var(--color-accent, #6366f1)" />
+              <line x1="320" y1="68" x2="320" y2="30" stroke="hsl(var(--accent))" strokeWidth="1.5" strokeDasharray="2 2" />
+              <circle cx="320" cy="30" r="3.5" fill="hsl(var(--accent))" />
 
               <path
                 d="M 320 30 Q 380 48, 440 58"
                 fill="none"
-                stroke="var(--color-accent, #6366f1)"
+                stroke="hsl(var(--accent))"
                 strokeWidth="2.5"
               />
-              <line x1="440" y1="58" x2="440" y2="30" stroke="var(--color-accent, #6366f1)" strokeWidth="1.5" strokeDasharray="2 2" />
-              <circle cx="440" cy="30" r="3.5" fill="var(--color-accent, #6366f1)" />
+              <line x1="440" y1="58" x2="440" y2="30" stroke="hsl(var(--accent))" strokeWidth="1.5" strokeDasharray="2 2" />
+              <circle cx="440" cy="30" r="3.5" fill="hsl(var(--accent))" />
 
               <path
                 d="M 440 30 Q 500 42, 560 50"
                 fill="none"
-                stroke="var(--color-accent, #6366f1)"
+                stroke="hsl(var(--accent))"
                 strokeWidth="2.5"
               />
-              <circle cx="560" cy="50" r="3.5" fill="var(--color-accent, #6366f1)" />
+              <circle cx="560" cy="50" r="3.5" fill="hsl(var(--accent))" />
 
               {/* Interval annotations */}
-              <text x="340" y="24" textAnchor="middle" className="fill-accent text-[9px] font-semibold">each review lets the next gap grow</text>
+              <text x="340" y="22" textAnchor="middle" className="fill-accent text-xxs font-semibold">each review lets the next gap grow</text>
             </svg>
           </div>
         </div>
 
         {/* Live Learner Card Distribution Across Expanding Interval Tiers */}
-        <div className="flex flex-col justify-between rounded-xl border border-border-default bg-surface-sunken/40 p-3">
+        <div className="flex flex-col justify-between rounded-lg bg-surface p-3">
           <div className="flex items-center justify-between border-b border-border-subtle pb-2">
-            <h4 className="font-serif text-xs font-semibold text-text-primary">
+            <h4 className="font-sans text-xs font-semibold text-text-primary">
               Your Cards Across Interval Tiers
             </h4>
-            <span className="text-[11px] text-text-muted">
+            <span className="text-xxs text-text-muted">
               {cards.length} total card{cards.length === 1 ? '' : 's'}
             </span>
           </div>
@@ -256,22 +256,22 @@ export function SpacedRepetitionCurve({ cards }: SpacedRepetitionCurveProps) {
             {tierDistribution.map((tier) => (
               <div
                 key={tier.id}
-                className="rounded-lg border border-border-subtle/80 bg-surface px-2.5 py-1.5"
+                className="py-1"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-baseline gap-1.5 truncate">
-                    <span className="truncate text-xs font-semibold text-text-primary">
+                  <div className="flex min-w-0 items-baseline gap-1.5">
+                    <span className="shrink-0 text-xs font-medium text-text-primary">
                       {tier.label}
                     </span>
-                    <span className="hidden text-[10px] text-text-muted sm:inline">
+                    <span className="hidden min-w-0 truncate text-xxs text-text-muted sm:inline">
                       · {tier.rangeDescription}
                     </span>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <span className={cn('text-xs font-bold', tier.colorClass)}>
+                  <div className="flex shrink-0 items-center gap-1.5 tabular-nums">
+                    <span className={cn('text-xs font-semibold', tier.colorClass)}>
                       {tier.count}
                     </span>
-                    <span className="text-[10px] text-text-muted">
+                    <span className="text-xxs text-text-muted">
                       ({tier.percentage}%)
                     </span>
                   </div>

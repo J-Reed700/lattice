@@ -80,7 +80,7 @@ export function OverviewColumn({ review, ref }: OverviewColumnProps) {
       style={{ width: OVERVIEW_PX }}
       className="flex h-full shrink-0 flex-col border-r border-border-subtle bg-surface focus-visible:outline-hidden"
     >
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border-subtle bg-chrome px-2">
+      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border-subtle bg-surface px-2">
         <span className="flex-1 truncate text-xs font-medium text-text-secondary">Overview</span>
         <Button type="button" size="sm" variant="ghost" disabled={syncing || !sync} onClick={() => void sync?.syncNow()}>
           <RefreshCw aria-hidden="true" className={cn(syncing && 'animate-spin')} />

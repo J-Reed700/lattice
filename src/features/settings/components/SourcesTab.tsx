@@ -120,9 +120,11 @@ export function SourcesTab() {
               hint={<FinderHint finder={finder} keys={keys} />}
               stacked
             >
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex w-full items-start justify-between gap-3">
                 {keyStatus ? <KeyField keyStatus={keyStatus} /> : null}
-                <FinderSwitch finder={finder} disabled={busy} onToggle={toggleFinder} />
+                <div className="pt-1.5">
+                  <FinderSwitch finder={finder} disabled={busy} onToggle={toggleFinder} />
+                </div>
               </div>
             </SettingsRow>
           );
@@ -308,44 +310,48 @@ function KeyField({ keyStatus }: { keyStatus: KeyStatusDto }) {
     });
 
   return (
-    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-      <label htmlFor={id} className="sr-only">
-        {keyStatus.name} key
-      </label>
-      <div className="min-w-[14rem] flex-1">
-        <Input
-          id={id}
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          value={draft}
-          placeholder={keyStatus.stored ? 'Paste a new key to replace it' : 'Paste your key'}
-          onChange={(event) => setDraft(event.target.value)}
-        />
-      </div>
-      <Button
-        type="button"
-        variant="outline"
-        disabled={working || !draft.trim()}
-        onClick={save}
-      >
-        {saveKey.isPending ? 'Saving…' : 'Save'}
-      </Button>
-      {keyStatus.stored ? (
-        <>
-          <span className="text-xs text-success-fg">Key saved</span>
+    <div className="min-w-0 flex-1 space-y-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor={id} className="sr-only">
+          {keyStatus.name} key
+        </label>
+        <div className="min-w-[14rem] flex-1">
+          <Input
+            id={id}
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            value={draft}
+            placeholder={keyStatus.stored ? 'Paste a new key to replace it' : 'Paste your key'}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={working || !draft.trim()}
+          onClick={save}
+        >
+          {saveKey.isPending ? 'Saving…' : 'Save'}
+        </Button>
+        {keyStatus.stored ? (
           <Button type="button" variant="ghost" disabled={working} onClick={remove}>
             Remove
           </Button>
-        </>
-      ) : null}
-      <Button
-        type="button"
-        variant="ghost"
-        onClick={() => void openExternalUrl(keyStatus.keyPageUrl)}
-      >
-        Get a key
-      </Button>
+        ) : null}
+      </div>
+      <div className="flex flex-wrap items-center gap-3 text-xs">
+        {keyStatus.stored ? (
+          <span className="font-medium text-success-fg">Key saved</span>
+        ) : null}
+        <button
+          type="button"
+          onClick={() => void openExternalUrl(keyStatus.keyPageUrl)}
+          className="rounded-xs text-xs text-text-muted underline-offset-2 transition-colors duration-fast hover:text-text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Get a key
+        </button>
+      </div>
     </div>
   );
 }

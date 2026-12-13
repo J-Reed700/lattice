@@ -14,7 +14,7 @@ export interface ExamplesTableProps {
 }
 
 const FIELD =
-  'min-h-[44px] rounded-lg border border-border-default bg-surface px-3 py-2 font-mono text-sm text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
+  'h-8 rounded-lg border border-border-default bg-surface px-2.5 font-mono text-xs text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
 
 function Verdict({ example }: { example: Wire.CodingExampleDto }) {
   const look = {
@@ -74,8 +74,8 @@ export function ExamplesTable({ signature, examples, coverage, busy = false, onC
   };
 
   return (
-    <section aria-labelledby="coding-examples-heading" className="rounded-xl border border-border-default bg-surface p-4">
-      <h2 id="coding-examples-heading" className="m-0 mb-2 font-serif text-lg font-semibold text-text-primary">
+    <section aria-labelledby="coding-examples-heading" className="rounded-xl border border-border-subtle bg-surface p-4">
+      <h2 id="coding-examples-heading" className="m-0 mb-2 font-sans text-base font-semibold tracking-tight text-text-primary">
         Your examples
       </h2>
       {coverage ? (
@@ -110,12 +110,12 @@ export function ExamplesTable({ signature, examples, coverage, busy = false, onC
                   <td className="whitespace-pre-wrap p-2 font-mono text-text-primary">{example.expected}</td>
                   <td className="p-2"><Verdict example={example} /></td>
                   <td className="p-2">
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap gap-1.5">
                       <button
                         type="button"
                         onClick={() => edit(example)}
                         aria-label={`Edit example ${index + 1}`}
-                        className="min-h-[36px] cursor-pointer rounded-lg border border-border-default bg-surface px-3 text-xs font-semibold text-text-primary hover:bg-surface-raised"
+                        className="inline-flex h-7 cursor-pointer items-center rounded-md border border-border-default bg-surface px-2.5 text-xs font-medium text-text-primary shadow-control hover:bg-surface-raised"
                       >
                         Edit
                       </button>
@@ -126,7 +126,7 @@ export function ExamplesTable({ signature, examples, coverage, busy = false, onC
                           void onRemove(example.ordinal);
                         }}
                         aria-label={`Remove example ${index + 1}`}
-                        className="min-h-[36px] cursor-pointer rounded-lg border border-border-default bg-surface px-3 text-xs font-semibold text-text-primary hover:bg-surface-raised"
+                        className="inline-flex h-7 cursor-pointer items-center rounded-md border border-border-default bg-surface px-2.5 text-xs font-medium text-text-primary shadow-control hover:bg-surface-raised"
                       >
                         Remove
                       </button>
@@ -172,13 +172,13 @@ export function ExamplesTable({ signature, examples, coverage, busy = false, onC
             <span className="font-mono text-xs text-text-secondary">{signature.returns}</span>
           </div>
         </div>
-        <div className="flex flex-wrap items-start gap-3">
+        <div className="flex flex-wrap items-start gap-2">
           <div className="flex flex-col gap-1">
             <button
               type="submit"
               disabled={!complete || busy}
               aria-describedby={!complete ? 'coding-example-reason' : undefined}
-              className="min-h-[44px] cursor-pointer rounded-lg bg-accent px-4 text-sm font-semibold text-accent-fg hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-8 cursor-pointer items-center rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               Check
             </button>
@@ -192,7 +192,7 @@ export function ExamplesTable({ signature, examples, coverage, busy = false, onC
             <button
               type="button"
               onClick={reset}
-              className="min-h-[44px] cursor-pointer rounded-lg border border-border-default bg-surface px-4 text-sm font-semibold text-text-primary hover:bg-surface-raised"
+              className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-border-default bg-surface px-3.5 text-xs font-medium text-text-primary shadow-control hover:bg-surface-raised"
             >
               Cancel edit
             </button>

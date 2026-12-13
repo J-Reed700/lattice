@@ -203,7 +203,7 @@ export function EntryFromConversation({
       <section className={embedded ? '' : 'mt-12 border-t border-[hsl(var(--border-subtle))] pt-6'}>
       {embedded ? (
         <div className="mb-1">
-          <h3 className="font-serif text-[17px] font-medium leading-snug tracking-[-0.01em] text-text-primary">{entry.title}</h3>
+          <h3 className="font-sans text-sm font-semibold leading-snug tracking-[-0.01em] text-text-primary">{entry.title}</h3>
           <p className="mt-1 text-xs text-text-muted">
             {isLoading && !hasAssistantYet
               ? 'Loading…'
@@ -280,13 +280,13 @@ export function EntryFromConversation({
                 Replies ({insightCount})
               </button>
               <div className="flex items-center gap-1">
-                <CitationVisibilityToggle compact className="h-7 min-h-7 w-7 justify-center px-0" />
+                <CitationVisibilityToggle compact />
                 <button
                   type="button"
                   onClick={() =>
                     navigate(`/chat?conversationId=${encodeURIComponent(entry.id)}`)
                   }
-                  className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-xs text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--surface-raised))] hover:text-[hsl(var(--text-primary))] transition-colors duration-fast"
+                  className="pressable inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-text-secondary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
                   Open in Chat
@@ -295,22 +295,22 @@ export function EntryFromConversation({
                   <PopoverTrigger asChild>
                     <button
                       type="button"
-                      className="rounded-sm p-1 text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--surface-raised))] hover:text-[hsl(var(--text-primary))] transition-colors duration-fast"
+                      className="pressable inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                       aria-label="More actions"
                     >
-                      <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} />
+                      <MoreHorizontal className="h-[15px] w-[15px]" strokeWidth={1.75} />
                     </button>
                   </PopoverTrigger>
-                  <PopoverContent align="end" className="w-60 p-2">
+                  <PopoverContent align="end" className="w-56 rounded-xl p-1">
                     <button
                       type="button"
                       onClick={() => {
                         setIsMoreOpen(false);
                         void startNewChatFromEntrySources();
                       }}
-                      className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--surface))] transition-colors duration-fast"
+                      className="flex h-7 w-full items-center gap-2 rounded-md px-2.5 text-ui text-text-primary transition-colors duration-fast hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <MessageSquare className="h-3.5 w-3.5 text-text-tertiary" strokeWidth={1.75} />
                       New chat from sources
                     </button>
                   </PopoverContent>

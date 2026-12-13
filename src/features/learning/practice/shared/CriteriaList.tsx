@@ -128,9 +128,9 @@ function Evidence({ item }: { item: EvidenceView }) {
 /** Criteria with their points, evidence, feedback and next step, all open. */
 export function CriteriaList({ criteria, heading }: { criteria: CriterionView[]; heading?: string }) {
   return (
-    <section className="rounded-2xl border border-border-default bg-surface p-4 sm:p-5">
-      {heading && <h3 className="mb-4 font-serif text-lg text-text-primary">{heading}</h3>}
-      <ul className="space-y-4">
+    <section className="rounded-xl border border-border-subtle bg-surface p-4 sm:p-5">
+      {heading && <h3 className="mb-3 font-sans text-base font-semibold tracking-tight text-text-primary">{heading}</h3>}
+      <ul className="space-y-3">
         {criteria.map((criterion) => (
           <li key={criterion.id} className="rounded-xl border border-border-subtle bg-surface-sunken p-3 sm:p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">

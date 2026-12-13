@@ -23,10 +23,10 @@ export function SourceTrustSection({
   const reassess = useReassessSourceTrust();
   const entry = trust.data?.sources[0] ?? null;
   return (
-    <section aria-label="Source trust" className="rounded-xl bg-bg p-4">
-      <h4 className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">Trust</h4>
+    <section aria-label="Source trust">
+      <h4 className="text-xxs font-semibold uppercase tracking-wider text-text-muted">Trust</h4>
       {trust.isLoading && <p role="status" className="mt-2 text-xs text-text-muted">Reading this source’s trust…</p>}
-      {trust.error && <p role="alert" className="mt-2 text-xs text-rose-700">Its trust could not be read: {trust.error.message}</p>}
+      {trust.error && <p role="alert" className="mt-2 text-xs text-danger-fg">Its trust could not be read: {trust.error.message}</p>}
       {trust.isSuccess && !entry && <p className="mt-2 text-xs text-text-muted">This source has no saved version to judge.</p>}
       {entry && (
         <div className="mt-2 space-y-3">
@@ -36,13 +36,13 @@ export function SourceTrustSection({
               type="button"
               disabled={reassess.isPending}
               onClick={() => reassess.mutate({ programId, sourceId })}
-              className="min-h-8 rounded-full border border-border px-3 text-xs font-medium text-text-primary disabled:opacity-50"
+              className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-primary transition-colors hover:border-border-strong hover:bg-surface-raised disabled:opacity-50"
             >
               {reassess.isPending ? 'Assessing…' : entry.standing ? 'Assess again' : 'Assess'}
             </button>
           </div>
-          <p className="text-[11px] leading-5 text-text-muted">A source is primary only for a subject it owns; each statement shows the level for that statement’s subject.</p>
-          {reassess.error && <p role="alert" className="text-xs text-rose-700">{reassess.error.message}</p>}
+          <p className="text-xs leading-5 text-text-muted">A source is primary only for a subject it owns; each statement shows the level for that statement’s subject.</p>
+          {reassess.error && <p role="alert" className="text-xs text-danger-fg">{reassess.error.message}</p>}
           <TrustOverrideMenu entry={entry} programId={programId} sourceTitle={sourceTitle} />
         </div>
       )}

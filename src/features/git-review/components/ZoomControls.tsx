@@ -30,7 +30,7 @@ const TITLES: Readonly<Record<ZoomLevel, string>> = {
 export function ZoomControls({ zoom, onZoom, codePx, onCodeSize, className }: ZoomControlsProps) {
   const keys = [shortcutFor('zoomIn'), shortcutFor('zoomOut')].filter((key) => key !== undefined);
   return (
-    <div className={cn('flex items-center gap-2', className)}>
+    <div className={cn('flex shrink-0 items-center gap-1.5', className)}>
       <div role="group" aria-label="Zoom" title={keys.length > 0 ? `Zoom in and out: ${keys.join(' ')}, or pinch` : 'Pinch to zoom'} className="review-zoom">
         {ZOOM_LEVELS.map((level) => (
           <button
@@ -45,8 +45,14 @@ export function ZoomControls({ zoom, onZoom, codePx, onCodeSize, className }: Zo
           </button>
         ))}
       </div>
-      <div role="group" aria-label="Code size" className="flex items-center">
-        <IconButton label="Smaller code" shortcut={shortcutFor('textSmaller')} tooltipSide="top" onClick={() => onCodeSize(-1)}>
+      <div role="group" aria-label="Code size" className="flex shrink-0 items-center">
+        <IconButton
+          label="Smaller code"
+          shortcut={shortcutFor('textSmaller')}
+          tooltipSide="top"
+          className="h-6 w-6 rounded-[5px] [&>svg]:h-3.5 [&>svg]:w-3.5"
+          onClick={() => onCodeSize(-1)}
+        >
           <Minus />
         </IconButton>
         <button
@@ -58,7 +64,13 @@ export function ZoomControls({ zoom, onZoom, codePx, onCodeSize, className }: Zo
         >
           {describeCodePx(codePx)}
         </button>
-        <IconButton label="Larger code" shortcut={shortcutFor('textLarger')} tooltipSide="top" onClick={() => onCodeSize(1)}>
+        <IconButton
+          label="Larger code"
+          shortcut={shortcutFor('textLarger')}
+          tooltipSide="top"
+          className="h-6 w-6 rounded-[5px] [&>svg]:h-3.5 [&>svg]:w-3.5"
+          onClick={() => onCodeSize(1)}
+        >
           <Plus />
         </IconButton>
       </div>

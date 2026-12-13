@@ -73,14 +73,14 @@ export function JournalCalendarPopover({ entries, onJumpToEntry }: JournalCalend
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="rounded-sm p-1.5 text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--surface-raised))] hover:text-[hsl(var(--text-primary))] transition-colors duration-fast"
+          className="pressable inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-text-tertiary transition-[background-color,color,scale] duration-fast hover:bg-[hsl(var(--text-primary)/0.07)] hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           aria-label="Open date picker"
           title="Jump to date"
         >
           <CalendarDays className="h-4 w-4" strokeWidth={1.75} />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-auto p-3">
+      <PopoverContent align="start" className="w-auto rounded-xl p-3">
         {isOpen && <Suspense fallback={<div className="h-[280px] w-[280px]" aria-label="Loading calendar" />}><DayPicker
           mode="single"
           onSelect={handleSelect}
@@ -92,23 +92,23 @@ export function JournalCalendarPopover({ entries, onJumpToEntry }: JournalCalend
             months: 'flex flex-col space-y-4',
             month: 'space-y-4',
             caption: 'flex justify-center pt-1 relative items-center',
-            caption_label: 'text-sm font-medium text-[hsl(var(--text-primary))]',
+            caption_label: 'text-sm font-medium text-text-primary',
             nav: 'space-x-1 flex items-center',
             nav_button:
-              'h-7 w-7 bg-transparent p-0 hover:bg-[hsl(var(--surface))] rounded-sm transition-colors duration-fast text-[hsl(var(--text-tertiary))]',
+              'h-7 w-7 bg-transparent p-0 hover:bg-surface-raised rounded-md transition-colors duration-fast text-text-tertiary hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
             nav_button_previous: 'absolute left-1',
             nav_button_next: 'absolute right-1',
             table: 'w-full border-collapse space-y-1',
             head_row: 'flex',
             head_cell:
-              'text-[hsl(var(--text-tertiary))] rounded-sm w-9 font-normal text-xxs uppercase tracking-[0.08em]',
+              'text-text-tertiary rounded-md w-9 font-normal text-xxs uppercase tracking-[0.08em]',
             row: 'flex w-full mt-2',
             cell: 'text-center text-sm p-0 relative focus-within:relative focus-within:z-20',
-            day: 'h-9 w-9 p-0 font-normal rounded-sm text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--surface))] transition-colors duration-fast',
+            day: 'h-9 w-9 p-0 font-normal rounded-md text-text-primary hover:bg-surface-raised transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
             day_today:
-              'font-semibold text-[hsl(var(--accent-fg))] bg-[hsl(var(--accent))] hover:bg-[hsl(var(--accent-hover))]',
-            day_outside: 'text-[hsl(var(--text-muted))] opacity-60',
-            day_disabled: 'text-[hsl(var(--text-muted))] opacity-40 cursor-not-allowed',
+              'font-semibold text-accent bg-accent-muted hover:bg-accent-muted',
+            day_outside: 'text-text-muted opacity-60',
+            day_disabled: 'text-text-muted opacity-40 cursor-not-allowed',
             day_hidden: 'invisible',
           }}
         /></Suspense>}

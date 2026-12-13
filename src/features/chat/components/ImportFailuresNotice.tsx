@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { AlertTriangle } from 'lucide-react';
 import { Link } from 'react-router';
 
 import { useApi } from '@/contexts/ApiContext';
@@ -24,15 +25,18 @@ export function ImportFailuresNotice() {
   if (!data?.failed && !data?.active && !error) return null;
 
   return (
-    <div role="status" className="border-b border-border-subtle px-6 py-3 text-sm text-text-secondary">
-      {error
-        ? 'Import status is unavailable. Source coverage could not be checked.'
-        : data?.failed
-          ? `${data.failed} ${data.failed === 1 ? 'file failed' : 'files failed'} to import${data.names.length ? `: ${data.names.slice(0, 3).join(', ')}${data.failed > 3 ? '…' : ''}` : ''}. Review or retry the failed files.`
-          : 'Files are still importing. Some sources are not ready to search yet.'}{' '}
-      <Link to="/ingest?tab=history" className="text-accent underline underline-offset-2">
-        Review import history
-      </Link>
+    <div role="status" className="flex items-center gap-2 border-b border-border-subtle bg-surface-sunken/60 px-3.5 py-2 text-xs text-text-secondary @md:px-6">
+      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
+      <p className="min-w-0 leading-snug">
+        {error
+          ? 'Import status is unavailable. Source coverage could not be checked.'
+          : data?.failed
+            ? `${data.failed} ${data.failed === 1 ? 'file failed' : 'files failed'} to import${data.names.length ? `: ${data.names.slice(0, 3).join(', ')}${data.failed > 3 ? '…' : ''}` : ''}. Review or retry the failed files.`
+            : 'Files are still importing. Some sources are not ready to search yet.'}{' '}
+        <Link to="/ingest?tab=history" className="font-medium text-accent underline-offset-2 transition-colors duration-fast hover:text-accent-hover hover:underline">
+          Review import history
+        </Link>
+      </p>
     </div>
   );
 }

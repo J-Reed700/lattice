@@ -87,7 +87,7 @@ export function ReviewStart({ root }: ReviewStartProps) {
         )}
 
         {empty && (
-          <div className="rounded-xl border border-border-subtle bg-surface p-6 shadow-sm">
+          <div className="rounded-xl border border-border-subtle bg-surface p-6">
             <div className="flex items-start gap-4">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-muted text-accent ring-1 ring-inset ring-accent/12">
                 <GitCompareArrows className="h-5 w-5" strokeWidth={1.65} aria-hidden="true" />

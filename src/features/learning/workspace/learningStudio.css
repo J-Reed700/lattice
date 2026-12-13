@@ -5,9 +5,6 @@
   background: hsl(var(--bg));
 }
 
-.learning-studio :is(.text-rose-600, .text-rose-700) { color: hsl(var(--danger-fg)); }
-.learning-studio :is(.text-emerald-700, .text-emerald-800) { color: hsl(var(--success-fg)); }
-
 .studio-page-scroll { padding: 20px clamp(18px, 3vw, 44px) 48px; }
 .studio-page-scroll--workspace { padding: 10px clamp(16px, 2.6vw, 40px) 48px; }
 .studio-page-scroll--workspace:has(.studio-workspace--wide) { padding: 0; overflow: hidden; }
@@ -128,25 +125,20 @@
   text-align: left;
   border: 1px solid hsl(var(--border-subtle));
   background: hsl(var(--surface));
-  box-shadow: var(--shadow-sm);
   padding: 16px 18px;
   border-radius: var(--radius-xl);
-  transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+  transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
 }
 .studio-program-row:hover {
   border-color: hsl(var(--border-default));
   background: hsl(var(--surface-overlay));
-  box-shadow: var(--shadow-md);
-  transform: translateY(-1px);
 }
 .studio-program-row--featured {
   border-color: hsl(var(--border-default));
-  box-shadow: var(--shadow-sm);
   padding: 18px 20px;
 }
 .studio-program-row--featured:hover {
   border-color: hsl(var(--accent) / 0.4);
-  box-shadow: var(--shadow-md);
 }
 .studio-program-row:hover .studio-program-title,
 .studio-program-row:hover .studio-program-arrow {
@@ -618,10 +610,15 @@
   min-height: 28px;
   padding: 4px 10px;
   border-radius: var(--radius-md);
-  background: hsl(var(--accent));
-  color: hsl(var(--accent-fg));
+  background: hsl(var(--action));
+  color: hsl(var(--action-fg));
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
+  box-shadow: var(--shadow-action);
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+.studio-lesson-review:hover {
+  background: hsl(var(--action-hover));
 }
 .studio-lesson.is-expanded > .studio-lesson-header {
   padding: 8px 0 4px;

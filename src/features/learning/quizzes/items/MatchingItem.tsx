@@ -18,7 +18,7 @@ export function MatchingReview({ item, draft, reveal, result }: ReviewProps) {
       const key = reveal.matches[index];
       const part = partAt(result, index);
       const right = part ? part.correct : yours !== null && yours !== undefined && yours === key;
-      return <li key={`${index}-${left}`} className="rounded-xl border border-border px-4 py-2.5 text-sm leading-6">
+      return <li key={`${index}-${left}`} className="rounded-xl border border-border-subtle px-3.5 py-2.5 text-sm leading-6">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="font-semibold text-text-primary">Pair {index + 1}</span>
           <PartMark state={right ? 'right' : 'wrong'}>{right ? 'Correct' : 'Not correct'}</PartMark>

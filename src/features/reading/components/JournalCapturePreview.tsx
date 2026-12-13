@@ -39,29 +39,29 @@ export function JournalCapturePreview({ content, onClose, onOpenNote }: JournalC
       <DialogContent
         unstyled
         hideClose
-        overlayClassName="fixed inset-0 z-70 bg-[hsl(var(--overlay))]"
-        className="capture-preview fixed left-1/2 top-1/2 z-71 w-[calc(100vw-32px)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border-default bg-surface p-6 shadow-md"
+        overlayClassName="fixed inset-0 z-70 bg-overlay"
+        className="capture-preview fixed left-1/2 top-1/2 z-71 w-[calc(100vw-32px)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border-default bg-surface-overlay p-6 shadow-lg"
       >
         <div className="flex items-start justify-between gap-4">
           <div>
-            <NotebookPen className="mb-4 h-6 w-6 text-accent" strokeWidth={1.5} />
-            <DialogTitle asChild><h2 className="font-serif text-2xl text-text-primary">{saved ? 'A thought worth keeping.' : 'Keep this passage'}</h2></DialogTitle>
-            <DialogDescription asChild><p className="mt-2 text-sm text-text-secondary">
+            <NotebookPen className="mb-3 h-5 w-5 text-accent" strokeWidth={1.65} />
+            <DialogTitle asChild><h2 className="font-sans text-lg font-semibold tracking-[-0.02em] text-text-primary">{saved ? 'A thought worth keeping.' : 'Keep this passage'}</h2></DialogTitle>
+            <DialogDescription asChild><p className="mt-1.5 text-sm leading-relaxed text-text-secondary">
               {saved ? `Saved to ${saved.noteTitle || 'your journal'}.` : 'Add the passage and its source attribution to your journal using your capture destination.'}
             </p></DialogDescription>
           </div>
-          <DialogClose aria-label="Close capture preview" disabled={isSaving} className="rounded-md p-2 text-text-secondary hover:bg-surface-raised disabled:opacity-40"><X size={18} /></DialogClose>
+          <DialogClose aria-label="Close capture preview" disabled={isSaving} className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-secondary transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"><X size={16} /></DialogClose>
         </div>
-        <blockquote className="my-6 max-h-[35vh] overflow-auto whitespace-pre-wrap border-l-2 border-accent pl-4 font-serif text-base leading-relaxed text-text-primary">{content.replace(/^> ?/gm, '')}</blockquote>
+        <blockquote className="my-5 max-h-[35vh] overflow-auto whitespace-pre-wrap border-l-2 border-accent pl-4 font-serif text-base leading-relaxed text-text-primary">{content.replace(/^> ?/gm, '')}</blockquote>
         {error && <p role="alert" className="mb-4 text-sm text-danger-fg">Couldn't save this passage. {error}</p>}
-        <div className="flex items-center justify-end gap-3">
+        <div className="flex items-center justify-end gap-2">
           {saved ? <>
-            <span role="status" className="mr-auto flex items-center gap-2 text-sm text-success-fg"><Check size={16} />Saved</span>
-            <button type="button" onClick={onClose} className="px-3 py-2 text-sm text-text-secondary">Keep reading</button>
-            <button type="button" onClick={() => onOpenNote(saved.noteId)} className="rounded-md bg-[hsl(var(--action))] px-4 py-2 text-sm text-[hsl(var(--action-fg))] hover:bg-[hsl(var(--action-hover))]">Open entry</button>
+            <span role="status" className="mr-auto flex items-center gap-1.5 text-ui font-medium text-success-fg"><Check size={15} />Saved</span>
+            <button type="button" onClick={onClose} className="inline-flex h-8 items-center rounded-lg px-3 text-ui font-medium text-text-secondary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">Keep reading</button>
+            <button type="button" onClick={() => onOpenNote(saved.noteId)} className="inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-ui font-medium text-action-fg shadow-action transition-colors duration-fast hover:bg-action-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">Open entry</button>
           </> : <>
-            <button type="button" disabled={isSaving} onClick={onClose} className="px-3 py-2 text-sm text-text-secondary disabled:opacity-40">Cancel</button>
-            <button type="button" disabled={isSaving} onClick={() => void save()} className="rounded-md bg-[hsl(var(--action))] px-4 py-2 text-sm text-[hsl(var(--action-fg))] hover:bg-[hsl(var(--action-hover))] disabled:opacity-60">{isSaving ? 'Saving…' : 'Add to journal'}</button>
+            <button type="button" disabled={isSaving} onClick={onClose} className="inline-flex h-8 items-center rounded-lg px-3 text-ui font-medium text-text-secondary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40">Cancel</button>
+            <button type="button" disabled={isSaving} onClick={() => void save()} className="inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-ui font-medium text-action-fg shadow-action transition-colors duration-fast hover:bg-action-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">{isSaving ? 'Saving…' : 'Add to journal'}</button>
           </>}
         </div>
       </DialogContent>

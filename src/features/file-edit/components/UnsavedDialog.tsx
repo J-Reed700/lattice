@@ -83,7 +83,13 @@ export function UnsavedDialog({ request, open, onChoose }: UnsavedDialogProps) {
           <Button type="button" variant="outline" disabled={saving} onClick={() => onChoose(false)}>
             Cancel
           </Button>
-          <Button type="button" variant="outline" disabled={saving} onClick={discardAll}>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={saving}
+            onClick={discardAll}
+            className="text-danger-fg hover:border-danger/35 hover:bg-danger-muted hover:text-danger-fg"
+          >
             Discard
           </Button>
           <Button type="button" disabled={saving} onClick={() => void saveAll()}>

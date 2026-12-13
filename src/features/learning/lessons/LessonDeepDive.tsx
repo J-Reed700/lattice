@@ -81,7 +81,7 @@ function SavedDeepDive({ deepDive, sectionTitle, sources, wrap }: {
           {deepDive.sourceIds.length > 0 && sources.length > 0 && (
             <SourceLine ids={deepDive.sourceIds} sources={sources} />
           )}
-          <p className="mt-3 text-[11px] text-text-muted">
+          <p className="mt-3 text-xxs text-text-muted">
             {deepDive.sourceIds.length > 0
               ? 'AI deep dive · grounded in cited sources, not sentence-audited'
               : 'AI deep dive · not source-audited'}

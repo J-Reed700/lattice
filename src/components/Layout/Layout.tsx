@@ -135,7 +135,7 @@ function NavButton({ item, isActive, onClick, compact }: NavButtonProps) {
             <motion.span
               layoutId="rail-active"
               aria-hidden="true"
-              transition={reduceMotion ? { duration: 0 } : { type: 'spring', visualDuration: 0.22, bounce: 0.12 }}
+              transition={reduceMotion ? { duration: 0 } : { type: 'spring', visualDuration: 0.18, bounce: 0 }}
               className="absolute inset-0 rounded-lg bg-surface shadow-sm ring-1 ring-border-subtle dark:bg-surface-overlay"
             />
           ) : (
@@ -215,10 +215,10 @@ export function Layout() {
             <div data-tauri-drag-region className="min-h-4 flex-1" />
           </div>
 
-          <div className="flex w-full shrink-0 flex-col items-center gap-px border-t border-border-subtle/70 pt-2">
+          <div className="flex w-full shrink-0 flex-col items-center gap-px border-t border-border-subtle pt-2">
             <Iris compact={compact} />
-            <IndexingStatusRail />
-            <HeaderDownloadsIndicator />
+            <IndexingStatusRail compact={compact} />
+            <HeaderDownloadsIndicator compact={compact} />
             <NavButton item={SETTINGS_NAV} isActive={activeView === SETTINGS_NAV.view} onClick={handleAsyncEvent(() => go(SETTINGS_NAV.view))} compact={compact} />
             {/* Only a wide window has a labeled rail to collapse. */}
             <Tooltip delayDuration={500}>

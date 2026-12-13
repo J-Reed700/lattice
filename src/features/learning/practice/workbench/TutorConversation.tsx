@@ -71,10 +71,10 @@ export function TutorConversation({
       : null;
 
   return (
-    <section aria-labelledby="tutor-conversation-heading" className="rounded-2xl border border-border-default bg-surface p-5 sm:p-6">
+    <section aria-labelledby="tutor-conversation-heading" className="rounded-xl border border-border-subtle bg-surface p-5 sm:p-6">
       <div className="flex items-center gap-2 text-accent">
         <MessageCircle size={15} aria-hidden="true" />
-        <h4 id="tutor-conversation-heading" className="font-serif text-xl text-text-primary">
+        <h4 id="tutor-conversation-heading" className="font-sans text-lg font-semibold tracking-tight text-text-primary">
           Tutor conversation
         </h4>
       </div>
@@ -126,14 +126,14 @@ export function TutorConversation({
                     if (ok) setComposer('');
                   });
                 }}
-                className="rounded-full border border-border-default px-3 py-1.5 text-xs font-semibold text-text-secondary hover:border-accent hover:text-accent disabled:opacity-40"
+                className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-secondary shadow-control hover:border-border-strong hover:bg-surface-raised hover:text-text-primary disabled:opacity-40"
               >
                 Request critique
               </button>
             </div>
             {canTutor && critiqueReason && <p className="mt-1 text-right text-xs text-text-muted">{critiqueReason}</p>}
           </div>
-          <div className="rounded-xl border border-border-default bg-surface-sunken p-3">
+          <div className="rounded-xl border border-border-subtle bg-surface-sunken p-3">
             <div className="flex items-center gap-2">
               <Lightbulb size={14} className="text-accent" aria-hidden="true" />
               <span className="text-xs font-semibold text-text-primary">Hint ladder</span>
@@ -149,14 +149,14 @@ export function TutorConversation({
                     type="button"
                     disabled={!canTutor || busy || used || locked}
                     onClick={() => void onHint(hint)}
-                    className="flex min-w-0 items-center gap-2 rounded-lg border border-border-default bg-surface px-3 py-2 text-left text-xs text-text-secondary hover:border-accent disabled:opacity-60"
+                    className="flex min-w-0 items-center gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-left text-xs text-text-secondary transition-colors hover:border-border-default hover:text-text-primary disabled:opacity-60"
                   >
-                    <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-accent-muted text-xs font-semibold text-accent">
+                    <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-accent-muted text-xxs font-semibold text-accent">
                       {index + 1}
                     </span>
                     <span className="min-w-0 flex-1">
                       {hint.title}
-                      {locked && <span className="block text-xs text-text-muted">Available with Full help</span>}
+                      {locked && <span className="block text-xxs text-text-muted">Available with Full help</span>}
                     </span>
                     {used && (
                       <span className="flex shrink-0 items-center gap-1 text-success-fg">

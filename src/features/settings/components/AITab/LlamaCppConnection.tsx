@@ -4,6 +4,7 @@ import { Button, Input, SettingsRow, SettingsSection } from '@/components/ui';
 import { useApi } from '@/contexts/ApiContext';
 import { probeLlamaCppServer } from '@/features/settings/hooks/connectionProbes';
 import type { LlamaCppSettingsDto } from '@/lib/bindings';
+import { cn } from '@/lib/utils';
 import { toast } from '@/stores/toastStore';
 
 import { useLlmSettings } from './useLlmSettings';
@@ -104,8 +105,8 @@ export function LlamaCppConnection() {
           disabled={testing}
         />
       </SettingsRow>
-      <SettingsRow label="llama.cpp model" htmlFor="llamaCppModel">
-        <div className="space-y-2">
+      <SettingsRow label="llama.cpp model" htmlFor="llamaCppModel" stacked={models.length > 0}>
+        <div className="w-full min-w-0 space-y-2">
           <Input
             id="llamaCppModel"
             value={draft.model}
@@ -120,7 +121,7 @@ export function LlamaCppConnection() {
             ))}
           </datalist>
           {models.length > 0 ? (
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Models reported by llama.cpp server">
+            <div className="flex min-w-0 flex-wrap gap-1.5" role="group" aria-label="Models reported by llama.cpp server">
               {models.map((model) => {
                 const selected = draft.model.trim() === model;
                 return (
@@ -130,11 +131,12 @@ export function LlamaCppConnection() {
                     aria-pressed={selected}
                     disabled={testing}
                     onClick={() => update('model', model)}
-                    className={`rounded-md border px-2 py-1 font-mono text-xs transition-colors ${
+                    className={cn(
+                      'max-w-full truncate rounded-md border px-2.5 py-1 font-mono text-xs transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                       selected
-                        ? 'border-accent bg-accent/15 text-text-primary'
-                        : 'border-border-default bg-surface text-text-secondary hover:border-border-strong hover:text-text-primary'
-                    }`}
+                        ? 'border-accent/35 bg-accent-muted font-medium text-accent'
+                        : 'border-border-subtle bg-surface text-text-secondary hover:border-border-default hover:text-text-primary',
+                    )}
                   >
                     {model}
                   </button>

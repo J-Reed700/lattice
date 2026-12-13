@@ -364,8 +364,8 @@ export function EntryEditor({
         </div>
 
         {ready && activeNote ? (
-          <div className="shrink-0 border-t border-border-subtle bg-bg/95 backdrop-blur-xs">
-            <div className="w-full px-6 py-2.5 lg:px-8">
+          <div className="shrink-0 border-t border-border-subtle bg-bg">
+            <div className="mx-auto w-full max-w-[740px] min-w-0 px-8 py-2.5 lg:px-14">
               <EntryActionRail
                 selectedEntryId={selectedEntry?.id ?? null}
                 pinnedCount={pinnedEntryCount}
@@ -420,7 +420,7 @@ export function EntryEditor({
               </div>
             ) : (
               <section aria-label="Saved sources">
-                <h3 className="mb-3 font-serif text-[17px] font-medium text-text-primary">Sources & citations</h3>
+                <h3 className="mb-2 font-sans text-sm font-semibold text-text-primary">Sources & citations</h3>
                 <p className="mb-4 text-xs leading-relaxed text-text-muted">
                   Select a source here or a citation in the page text to open its passage.
                 </p>

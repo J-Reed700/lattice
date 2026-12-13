@@ -59,22 +59,22 @@ export function DrawerTrigger() {
           exit={{ opacity: 0, y: 12 }}
           transition={{ duration: 0.18, ease: 'easeOut' }}
           aria-label={`Show downloads (${activeCount} active)`}
-          className="fixed bottom-5 right-5 z-30 flex items-center gap-2.5 rounded-full border border-[hsl(var(--border-subtle))] bg-[hsl(var(--surface))] py-2 pl-3 pr-4 shadow-md transition-colors duration-fast hover:bg-[hsl(var(--surface-raised))]"
+          className="fixed bottom-5 right-5 z-30 flex items-center gap-2.5 rounded-full border border-border-default bg-surface-overlay py-2 pl-3 pr-4 shadow-md transition-colors duration-fast hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Download
-            className="h-4 w-4 shrink-0 animate-pulse text-[hsl(var(--accent))]"
+            className="h-4 w-4 shrink-0 animate-pulse text-accent"
             strokeWidth={1.75}
           />
           <span className="flex flex-col items-start">
-            <span className="text-xs font-medium leading-tight text-[hsl(var(--text-primary))]">
+            <span className="text-xs font-medium leading-tight text-text-primary">
               {activeCount} download{activeCount === 1 ? '' : 's'}
             </span>
-            <span className="mt-1 block h-1 w-24 overflow-hidden rounded-full bg-[hsl(var(--surface-raised))]">
+            <span className="mt-1 block h-1 w-24 overflow-hidden rounded-full bg-surface-sunken">
               {percentage === null ? (
-                <span className="block h-full w-1/3 animate-pulse rounded-full bg-[hsl(var(--accent))] opacity-60" />
+                <span className="block h-full w-1/3 animate-pulse rounded-full bg-accent opacity-60" />
               ) : (
                 <span
-                  className="block h-full rounded-full bg-[hsl(var(--accent))] transition-[width] duration-300 ease-out"
+                  className="block h-full rounded-full bg-accent transition-[width] duration-300 ease-out"
                   style={{ width: `${percentage}%` }}
                 />
               )}
