@@ -1,7 +1,7 @@
 //! Tauri commands for clearing and inspecting the in-memory search query cache.
 
 use crate::interfaces::di::Container;
-use lattice_core::shared::error::AppError;
+use lattice_core::shared::ipc::ApiError;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -28,7 +28,7 @@ pub struct CacheMetrics {
 /// Clears all entries from the in-memory search query cache.
 #[tauri::command]
 #[specta::specta]
-pub fn clear_search_cache(container: State<'_, Container>) -> Result<(), AppError> {
+pub fn clear_search_cache(container: State<'_, Container>) -> Result<(), ApiError> {
     container.query_cache().clear();
     tracing::info!("Search cache manually cleared");
     Ok(())
@@ -37,7 +37,7 @@ pub fn clear_search_cache(container: State<'_, Container>) -> Result<(), AppErro
 /// Returns current size, capacity, hit/miss counts, and hit rate for the search cache.
 #[tauri::command]
 #[specta::specta]
-pub fn get_cache_stats(container: State<'_, Container>) -> Result<SearchCacheStats, AppError> {
+pub fn get_cache_stats(container: State<'_, Container>) -> Result<SearchCacheStats, ApiError> {
     let stats = container.query_cache().stats();
     Ok(SearchCacheStats {
         size: stats.size,
@@ -72,7 +72,7 @@ pub fn get_cache_stats(container: State<'_, Container>) -> Result<SearchCacheSta
 /// Reads the metrics of the app's query cache, which the container holds
 #[tauri::command]
 #[specta::specta]
-pub fn get_cache_metrics(container: State<'_, Container>) -> Result<CacheMetrics, AppError> {
+pub fn get_cache_metrics(container: State<'_, Container>) -> Result<CacheMetrics, ApiError> {
     let metrics = container.query_cache().metrics();
     Ok(CacheMetrics {
         hits: metrics.hits,
@@ -93,6 +93,6 @@ pub fn get_cache_metrics(container: State<'_, Container>) -> Result<CacheMetrics
 /// the same operation. Use whichever name is more convenient for your use case.
 #[tauri::command]
 #[specta::specta]
-pub fn clear_cache(container: State<'_, Container>) -> Result<(), AppError> {
+pub fn clear_cache(container: State<'_, Container>) -> Result<(), ApiError> {
     clear_search_cache(container)
 }

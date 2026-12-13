@@ -95,13 +95,15 @@ fn render_args(params: &[Param<'_>]) -> String {
     format!("{prefix}{{ {fields} }}")
 }
 
-/// `X` for `Result<X, Y>`; any other return type unchanged.
-fn render_result(ret: &str) -> String {
+/// `X` for `Result<X, ApiError>`; plain non-`Result` return types pass through unchanged;
+/// any `Result<X, E>` whose error type is not `ApiError` is rejected so commands cannot
+/// bypass structured `ApiError` serialization.
+fn render_result(command: &str, ret: &str) -> Result<String, String> {
     let inner = ret
         .strip_prefix("Result<")
         .and_then(|rest| rest.strip_suffix('>'));
     let Some(inner) = inner else {
-        return ret.to_string();
+        return Ok(ret.to_string());
     };
     let mut depth = 0i32;
     for c in inner.chars() {
@@ -111,16 +113,29 @@ fn render_result(ret: &str) -> String {
             _ => {}
         }
         if depth < 0 {
-            return ret.to_string();
+            return Ok(ret.to_string());
         }
     }
-    split_top(inner, ',')
-        .first()
-        .map_or_else(|| ret.to_string(), |ok| ok.trim().to_string())
+    let parts = split_top(inner, ',');
+    match parts.as_slice() {
+        [ok, err] => {
+            let err = err.trim();
+            if err != "ApiError" {
+                return Err(format!(
+                    "command `{command}` returns `Result<{}, {err}>`; fallible IPC commands must return `Result<_, ApiError>`",
+                    ok.trim()
+                ));
+            }
+            Ok(ok.trim().to_string())
+        }
+        _ => Err(format!(
+            "command `{command}` has malformed Result return type `{ret}`"
+        )),
+    }
 }
 
 /// The args and result of one method header line.
-fn parse_header(line: &str) -> Result<(String, String), String> {
+fn parse_header(command: &str, line: &str) -> Result<(String, String), String> {
     let header = line.trim_end();
     if header.contains("=>") {
         return Err(format!(
@@ -138,7 +153,10 @@ fn parse_header(line: &str) -> Result<(String, String), String> {
         .strip_prefix(") : Promise<")
         .and_then(|rest| rest.strip_suffix("> {"))
         .ok_or_else(unreadable)?;
-    Ok((render_args(&parse_params(params)?), render_result(ret)))
+    Ok((
+        render_args(&parse_params(params)?),
+        render_result(command, ret)?,
+    ))
 }
 
 /// The snake_case command named by the first route invoked in `region`.
@@ -168,7 +186,7 @@ pub fn render_contracts(bindings: &str) -> Result<String, String> {
                 line.trim_end()
             )
         })?;
-        let contract = parse_header(line)?;
+        let contract = parse_header(command, line)?;
         if entries.insert(command, contract).is_some() {
             return Err(format!("command `{command}` is generated more than once"));
         }
@@ -339,5 +357,29 @@ mod tests {
             "m",
         )]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_result_with_non_api_error_is_rejected() {
+        let app_err = render(&[method("bad", "", "Result<null, AppError>", "bad")]);
+        assert!(
+            app_err
+                .as_ref()
+                .is_err_and(|msg| msg.contains("bad") && msg.contains("ApiError")),
+            "expected AppError command rejection, got {app_err:?}"
+        );
+
+        let string_err = render(&[method(
+            "badString",
+            "",
+            "Result<string, string>",
+            "bad_string",
+        )]);
+        assert!(
+            string_err
+                .as_ref()
+                .is_err_and(|msg| msg.contains("bad_string") && msg.contains("ApiError")),
+            "expected string error command rejection, got {string_err:?}"
+        );
     }
 }

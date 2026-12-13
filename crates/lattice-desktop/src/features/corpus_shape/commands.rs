@@ -22,6 +22,7 @@ use crate::features::corpus_shape::use_cases::{
 use crate::interfaces::di::Container;
 use lattice_core::application::ports::{ChunkRepositoryPort, LLMPort};
 use lattice_core::shared::error::Result;
+use lattice_core::shared::ipc::ApiError;
 
 /// Summary of a cluster run for UI consumption.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -58,7 +59,7 @@ pub struct ClusterDto {
 pub async fn cluster_vault_run<R: tauri::Runtime>(
     container: State<'_, Container>,
     window: tauri::Window<R>,
-) -> Result<ClusterRunDto> {
+) -> std::result::Result<ClusterRunDto, ApiError> {
     use tauri::Emitter;
 
     let sink: ProgressSink = Arc::new(move |progress| {
@@ -72,7 +73,9 @@ pub async fn cluster_vault_run<R: tauri::Runtime>(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_clusters(container: State<'_, Container>) -> Result<Vec<ClusterDto>> {
+pub async fn list_clusters(
+    container: State<'_, Container>,
+) -> std::result::Result<Vec<ClusterDto>, ApiError> {
     let database = container.database().clone();
     let repo = SqliteClusterRepository::new(database);
     let run = repo.get_latest_run().await?;

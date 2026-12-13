@@ -706,6 +706,8 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         .typ::<lattice_core::application::contracts::git_review::ReviewLensDto>()
         .typ::<lattice_core::application::contracts::git_review::SavedReviewLensDto>()
         .typ::<lattice_core::application::contracts::git_review::SaveReviewLensInputDto>()
+        // The payload of `indexing://progress`: an event, so no command returns it.
+        .typ::<lattice::features::indexing::engine::progress::IndexProgress>()
         // Persisted in `metadata.turn` rather than returned by a command, so it
         // reaches no signature on its own and has to be named here.
         .typ::<lattice::features::conversation::chat::TurnRecordDto>()
@@ -899,7 +901,7 @@ mod tests {
             Some("file")
         );
         assert!(qualified.contains(
-            "async readFileBytes(path: string) : Promise<Result<ArrayBuffer, AppError>>"
+            "async readFileBytes(path: string) : Promise<Result<ArrayBuffer, ApiError>>"
         ));
         assert!(qualified.contains("TAURI_INVOKE(\"plugin:file|read_file_bytes\", { path })"));
         assert!(contracts.contains("\tread_file_bytes: { path: string };\n"));

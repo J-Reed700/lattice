@@ -291,8 +291,8 @@ export const TauriEventNames = {
     Failed: 'download:failed' as const,
   },
   Indexing: {
-    // Single event name for all indexing events (discriminated by payload.type)
-    Event: 'indexing-progress' as const,
+    // Live indexing progress snapshots (`IndexingProgressEventDto`)
+    Event: 'indexing://progress' as const,
   },
   Models: {
     /// Warm-up status of a model role, from the boot pre-warm and from Settings.
@@ -302,17 +302,6 @@ export const TauriEventNames = {
   },
   LLM: {
     StreamChunk: 'llm-stream' as const,
-    QueryStarted: 'llm-query-started' as const,
-    QueryCompleted: 'llm-query-completed' as const,
-  },
-  FileWatch: {
-    Event: 'file-watch-event' as const,
-    Started: 'file-watch-started' as const,
-    Error: 'file-watch-error' as const,
-  },
-  Search: {
-    Started: 'search-started' as const,
-    Complete: 'search-complete' as const,
   },
   Vault: {
     WriteError: 'vault:write-error' as const,
