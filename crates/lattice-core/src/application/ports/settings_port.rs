@@ -29,6 +29,84 @@ pub fn merge_json_update(target: &mut serde_json::Value, update: serde_json::Val
     }
 }
 
+/// Map-valued fields under `settings.llm` whose keys are user-managed entries
+/// (model IDs or `ModelRef` strings) rather than fixed struct fields.
+/// Updating one of these replaces the map wholesale so removed entries are
+/// actually deleted instead of lingering under recursive merge.
+const LLM_REPLACE_MAP_FIELDS: &[&str] = &[
+    "localModelConfigs",
+    "modelWindows",
+    "visionDeclarations",
+];
+
+fn is_replace_only_field(category: SettingsCategory, key: &str) -> bool {
+    matches!(category, SettingsCategory::Llm) && LLM_REPLACE_MAP_FIELDS.contains(&key)
+}
+
+/// Merges a single field update into a settings category JSON object.
+///
+/// Structured sub-objects merge recursively so partial patches preserve
+/// untouched fields, while map-valued LLM collections (`localModelConfigs`,
+/// `modelWindows`, `visionDeclarations`) are replaced wholesale so deleted
+/// entries are removed.
+pub fn merge_settings_category_field(
+    category: SettingsCategory,
+    category_map: &mut serde_json::Map<String, serde_json::Value>,
+    key: String,
+    value: serde_json::Value,
+) {
+    if is_replace_only_field(category, &key) {
+        category_map.insert(key, value);
+        return;
+    }
+
+    match category_map.get_mut(&key) {
+        Some(existing) => merge_json_update(existing, value),
+        None => {
+            category_map.insert(key, value);
+        }
+    }
+}
+
+/// Merges a top-level (`category: None`) settings field update into a
+/// serialized `SettingsDto` JSON object, preserving wholesale replacement for
+/// map-valued `llm` fields while recursively merging structured sub-objects.
+pub fn merge_settings_root_field(
+    settings_map: &mut serde_json::Map<String, serde_json::Value>,
+    key: String,
+    value: serde_json::Value,
+) {
+    if key == "llm" {
+        match (settings_map.get_mut(&key), value) {
+            (
+                Some(serde_json::Value::Object(existing_llm)),
+                serde_json::Value::Object(llm_updates),
+            ) => {
+                for (llm_key, llm_value) in llm_updates {
+                    merge_settings_category_field(
+                        SettingsCategory::Llm,
+                        existing_llm,
+                        llm_key,
+                        llm_value,
+                    );
+                }
+            }
+            (Some(existing), other) => merge_json_update(existing, other),
+            (None, other) => {
+                settings_map.insert(key, other);
+            }
+        }
+        return;
+    }
+
+    match settings_map.get_mut(&key) {
+        Some(existing) => merge_json_update(existing, value),
+        None => {
+            settings_map.insert(key, value);
+        }
+    }
+}
+
 /// Port interface for settings repository.
 ///
 /// Implementations handle persistence of application settings,
@@ -205,12 +283,7 @@ impl SettingsRepositoryPort for MockSettingsRepository {
                     })?
                     .clone();
                 for (key, value) in updates {
-                    match category_map.get_mut(&key) {
-                        Some(existing) => merge_json_update(existing, value),
-                        None => {
-                            category_map.insert(key, value);
-                        }
-                    }
+                    merge_settings_category_field(cat, &mut category_map, key, value);
                 }
 
                 match cat {
@@ -265,12 +338,7 @@ impl SettingsRepositoryPort for MockSettingsRepository {
                 })?;
 
                 for (key, value) in updates {
-                    match settings_map.get_mut(&key) {
-                        Some(existing) => merge_json_update(existing, value),
-                        None => {
-                            settings_map.insert(key, value);
-                        }
-                    }
+                    merge_settings_root_field(settings_map, key, value);
                 }
 
                 *settings =
@@ -371,5 +439,118 @@ mod tests {
         let reset = repo.reset(Some(SettingsCategory::Search)).await.unwrap();
 
         assert_eq!(reset.search.max_results, 10); // Back to default
+    }
+
+    #[tokio::test]
+    async fn test_mock_repository_llm_map_deletions_and_structured_subobject_merge() {
+        let repo = MockSettingsRepository::new();
+
+        // Seed all three map-valued LLM settings and a structured sub-object.
+        let seeded = repo
+            .update(
+                Some(SettingsCategory::Llm),
+                HashMap::from([
+                    (
+                        "localModelConfigs".to_string(),
+                        serde_json::json!({
+                            "model-a": { "contextLength": 8192, "kvCacheQuantization": true },
+                            "model-b": { "seed": 7 }
+                        }),
+                    ),
+                    (
+                        "modelWindows".to_string(),
+                        serde_json::json!({
+                            "ollama:llama3": { "contextWindow": 32768 },
+                            "cloud:openai/gpt-4o": { "maxOutputTokens": 4096 }
+                        }),
+                    ),
+                    (
+                        "visionDeclarations".to_string(),
+                        serde_json::json!({
+                            "ollama:llava": {
+                                "enabled": true,
+                                "geometry": { "kind": "fixed", "side": 336, "tokens": 576 }
+                            }
+                        }),
+                    ),
+                    (
+                        "llamaCpp".to_string(),
+                        serde_json::json!({
+                            "url": "http://localhost:9090",
+                            "model": "initial.gguf"
+                        }),
+                    ),
+                ]),
+            )
+            .await
+            .unwrap();
+        assert_eq!(seeded.llm.local_model_configs.len(), 2);
+        assert_eq!(seeded.llm.model_windows.len(), 2);
+        assert_eq!(seeded.llm.vision_declarations.len(), 1);
+        assert_eq!(seeded.llm.llama_cpp.url, "http://localhost:9090");
+
+        // Deleting keys in category-scoped LLM updates must remove them wholesale,
+        // while partial updates to structured sub-objects still merge.
+        let trimmed = repo
+            .update(
+                Some(SettingsCategory::Llm),
+                HashMap::from([
+                    (
+                        "localModelConfigs".to_string(),
+                        serde_json::json!({ "model-b": { "seed": 7 } }),
+                    ),
+                    (
+                        "modelWindows".to_string(),
+                        serde_json::json!({}),
+                    ),
+                    (
+                        "visionDeclarations".to_string(),
+                        serde_json::json!({}),
+                    ),
+                    (
+                        "llamaCpp".to_string(),
+                        serde_json::json!({ "model": "next.gguf" }),
+                    ),
+                ]),
+            )
+            .await
+            .unwrap();
+
+        assert!(!trimmed.llm.local_model_configs.contains_key("model-a"));
+        assert!(trimmed.llm.local_model_configs.contains_key("model-b"));
+        assert!(trimmed.llm.model_windows.is_empty());
+        assert!(trimmed.llm.vision_declarations.is_empty());
+        assert_eq!(trimmed.llm.llama_cpp.url, "http://localhost:9090");
+        assert_eq!(trimmed.llm.llama_cpp.model, "next.gguf");
+
+        // Deleting the final entry via global (`category: None`) update also clears it
+        // while preserving recursive merge on structured sub-objects.
+        let cleared = repo
+            .update(
+                None,
+                HashMap::from([(
+                    "llm".to_string(),
+                    serde_json::json!({
+                        "localModelConfigs": {},
+                        "thinkingSampling": { "temperature": 0.4 }
+                    }),
+                )]),
+            )
+            .await
+            .unwrap();
+
+        assert!(cleared.llm.local_model_configs.is_empty());
+        assert_eq!(cleared.llm.thinking_sampling.temperature, 0.4);
+        assert_eq!(cleared.llm.thinking_sampling.top_p, 0.95);
+    }
+
+    #[test]
+    fn test_generic_merge_json_update_preserves_recursive_merge() {
+        let mut target = serde_json::json!({ "a": 1, "nested": { "keep": true, "x": 1 } });
+        merge_json_update(&mut target, serde_json::json!({ "nested": { "x": 2 } }));
+        assert_eq!(
+            target,
+            serde_json::json!({ "a": 1, "nested": { "keep": true, "x": 2 } })
+        );
     }
 }

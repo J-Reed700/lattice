@@ -21,7 +21,7 @@ use crate::features::summaries::use_cases::GenerateDocumentSummariesUseCase;
 use crate::infrastructure::vector_index::USearchVectorIndex;
 use crate::interfaces::di::Container;
 use lattice_core::application::ports::vector_search_port::VectorSearchPort;
-use lattice_core::application::ports::{EmbeddingPort, LLMPort};
+use lattice_core::application::ports::{EmbeddingPort, LLMPort, SettingsRepositoryPort};
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::runtime::try_blocking;
 
@@ -190,6 +190,38 @@ pub async fn register(app: tauri::AppHandle, enabled: bool) -> Result<()> {
     Ok(())
 }
 
+/// Read the `search.summary_index_enabled` setting, failing closed so a
+/// disabled or unreadable preference never retrieves stored summaries.
+async fn is_summary_index_enabled(settings_repo: &dyn SettingsRepositoryPort) -> bool {
+    match settings_repo.get_all().await {
+        Ok(settings) => settings.search.summary_index_enabled,
+        Err(error) => {
+            tracing::warn!(%error, "Could not read search settings; skipping summary tier");
+            false
+        }
+    }
+}
+
+/// Whether the summary tier should retrieve summaries for `identity`: requires
+/// `search.summary_index_enabled` to be on and at least one stored summary row.
+async fn summary_retrieval_ready(
+    settings_repo: &dyn SettingsRepositoryPort,
+    repository: &dyn SummaryRepositoryPort,
+    identity: &str,
+) -> bool {
+    if !is_summary_index_enabled(settings_repo).await {
+        return false;
+    }
+    match repository.count_for_identity(identity).await {
+        Ok(0) => false,
+        Ok(_) => true,
+        Err(error) => {
+            tracing::warn!(%error, "Could not read summary counts; skipping summary tier");
+            false
+        }
+    }
+}
+
 /// Summaries' registrar surface on `Container`.
 impl Container {
     /// The summary tier's trigger and open indexes: one per app, shared by
@@ -200,20 +232,20 @@ impl Container {
 
     /// The summary retrieval tier, or `None` when it has nothing to offer.
     ///
-    /// `None` is the default and the common case: no active embedding model,
-    /// or no summaries stored under it. The check is one indexed `COUNT`, so a
-    /// vault with the tier switched off pays nothing per turn.
+    /// `None` is the default and the common case: `summary_index_enabled` is
+    /// off, no active embedding model, or no summaries stored under it.
     pub async fn summary_search(&self) -> Option<Arc<SummarySearch>> {
         let identity = self.search.embedding_identity()?;
         let repository: Arc<dyn SummaryRepositoryPort> =
             Arc::new(SqliteSummaryRepository::new(self.database().clone()));
-        match repository.count_for_identity(&identity).await {
-            Ok(0) => return None,
-            Ok(_) => {}
-            Err(error) => {
-                tracing::warn!(%error, "Could not read summary counts; skipping summary tier");
-                return None;
-            }
+        if !summary_retrieval_ready(
+            self.settings_repository().as_ref(),
+            repository.as_ref(),
+            &identity,
+        )
+        .await
+        {
+            return None;
         }
         let index = self
             .summary_tier()
@@ -236,6 +268,64 @@ impl Container {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::summaries::entity::DocumentSummary;
+    use lattice_core::application::contracts::settings::{SettingsCategory, SettingsDto};
+    use lattice_core::application::ports::summary_search::SummaryLevel;
+    use lattice_core::application::ports::MockSettingsRepository;
+    use lattice_core::shared::persistence::Database;
+
+    #[tokio::test]
+    async fn summary_retrieval_stops_immediately_when_setting_is_disabled() {
+        let pool = lattice_core::shared::testing::sqlite::migrated_in_memory()
+            .await
+            .unwrap();
+        sqlx::query("PRAGMA foreign_keys = ON")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO documents (id, file_path, file_name, size_bytes, modified_at, checksum) \
+             VALUES ('doc-1', '/library/manual.pdf', 'manual.pdf', 1, '2026-09-16', 'doc-1')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let db = Database::new(pool);
+        let repository = SqliteSummaryRepository::new(db);
+        let identity = "test-embedder:v1";
+        let row = DocumentSummary::new(
+            "doc-1",
+            None,
+            SummaryLevel::Document,
+            "Flight manual summary.",
+            identity,
+        );
+        repository
+            .replace_for_document("doc-1", identity, std::slice::from_ref(&row))
+            .await
+            .unwrap();
+        assert_eq!(repository.count_for_identity(identity).await.unwrap(), 1);
+
+        // Enabled with existing rows -> retrieval active.
+        let mut enabled_settings = SettingsDto::default();
+        enabled_settings.search.summary_index_enabled = true;
+        let settings_repo = MockSettingsRepository::with_settings(enabled_settings);
+        assert!(summary_retrieval_ready(&settings_repo, &repository, identity).await);
+        // Enabled with no rows for a different identity -> inactive.
+        assert!(!summary_retrieval_ready(&settings_repo, &repository, "other-embedder:v1").await);
+
+        // Turning summary_index_enabled off immediately stops retrieval even while rows stay in SQLite.
+        settings_repo
+            .update(
+                Some(SettingsCategory::Search),
+                HashMap::from([("summaryIndexEnabled".into(), serde_json::json!(false))]),
+            )
+            .await
+            .unwrap();
+        assert_eq!(repository.count_for_identity(identity).await.unwrap(), 1);
+        assert!(!summary_retrieval_ready(&settings_repo, &repository, identity).await);
+    }
 
     #[tokio::test]
     async fn flush_all_persists_coalesced_summary_vectors_to_disk() {

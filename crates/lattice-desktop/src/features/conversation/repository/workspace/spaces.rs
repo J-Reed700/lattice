@@ -98,10 +98,10 @@ impl ConversationRepository {
         UPDATE conversation_spaces
         SET
             name = COALESCE(?, name),
-            description = COALESCE(?, description),
-            icon = COALESCE(?, icon),
-            accent_color = COALESCE(?, accent_color),
-            space_prompt = COALESCE(?, space_prompt),
+            description = CASE WHEN ? != 0 THEN NULL ELSE COALESCE(?, description) END,
+            icon = CASE WHEN ? != 0 THEN NULL ELSE COALESCE(?, icon) END,
+            accent_color = CASE WHEN ? != 0 THEN NULL ELSE COALESCE(?, accent_color) END,
+            space_prompt = CASE WHEN ? != 0 THEN NULL ELSE COALESCE(?, space_prompt) END,
             tool_preferences_json = COALESCE(?, tool_preferences_json),
             is_archived = COALESCE(?, is_archived),
             sort_order = COALESCE(?, sort_order),
@@ -110,9 +110,13 @@ impl ConversationRepository {
         "#,
         )
         .bind(request.name)
+        .bind(i64::from(request.clear_description))
         .bind(request.description)
+        .bind(i64::from(request.clear_icon))
         .bind(request.icon)
+        .bind(i64::from(request.clear_accent_color))
         .bind(request.accent_color)
+        .bind(i64::from(request.clear_space_prompt))
         .bind(request.space_prompt)
         .bind(request.tool_preferences_json)
         .bind(is_archived)
@@ -252,5 +256,132 @@ impl ConversationRepository {
         Ok(RenameConversationResponseDto {
             status: "success".to_string(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::conversation::space_repository::ConversationSpaceRepository;
+    use crate::infrastructure::persistence::database::initialize_database;
+    use lattice_core::shared::persistence::Database;
+    use lattice_core::shared::testing::sqlite::file_options;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    async fn setup_repo() -> (tempfile::TempDir, Database, ConversationRepository) {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(5)
+            .connect_with(file_options(dir.path().join("spaces.db")))
+            .await
+            .unwrap();
+        let db = Database::new(pool);
+        initialize_database(&db).await.unwrap();
+        let repo = ConversationRepository::new(db.clone());
+        (dir, db, repo)
+    }
+
+    #[tokio::test]
+    async fn update_conversation_space_clears_explicitly_cleared_fields_and_preserves_coalesced_columns() {
+        let (_dir, db, repo) = setup_repo().await;
+        let spaces = ConversationSpaceRepository::new(db);
+        let created = spaces
+            .create(CreateConversationSpaceRequestDto {
+                name: "Botany".into(),
+                description: Some("Plants and fungi".into()),
+                icon: Some("🌿".into()),
+                accent_color: Some("#3a7".into()),
+                space_prompt: Some("Cite field guides.".into()),
+                tool_preferences_json: Some("{\"knowledgeBase\":true}".into()),
+            })
+            .await
+            .unwrap();
+
+        // Set non-default is_archived and sort_order so we can prove COALESCE preserves them.
+        let seeded = repo
+            .update_conversation_space(UpdateConversationSpaceRequestDto {
+                space_id: created.id.clone(),
+                name: None,
+                description: None,
+                icon: None,
+                accent_color: None,
+                space_prompt: None,
+                tool_preferences_json: None,
+                is_archived: Some(true),
+                sort_order: Some(7),
+                clear_description: false,
+                clear_icon: false,
+                clear_accent_color: false,
+                clear_space_prompt: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(seeded.description.as_deref(), Some("Plants and fungi"));
+        assert_eq!(seeded.icon.as_deref(), Some("🌿"));
+        assert_eq!(seeded.accent_color.as_deref(), Some("#3a7"));
+        assert_eq!(seeded.space_prompt.as_deref(), Some("Cite field guides."));
+        assert!(seeded.is_archived);
+        assert_eq!(seeded.sort_order, 7);
+
+        // Clear all four clearable fields while leaving is_archived and sort_order as None.
+        let cleared = repo
+            .update_conversation_space(UpdateConversationSpaceRequestDto {
+                space_id: created.id.clone(),
+                name: Some("Botany".into()),
+                description: None,
+                icon: None,
+                accent_color: None,
+                space_prompt: None,
+                tool_preferences_json: None,
+                is_archived: None,
+                sort_order: None,
+                clear_description: true,
+                clear_icon: true,
+                clear_accent_color: true,
+                clear_space_prompt: true,
+            })
+            .await
+            .unwrap();
+        assert_eq!(cleared.name, "Botany");
+        assert_eq!(cleared.description, None);
+        assert_eq!(cleared.icon, None);
+        assert_eq!(cleared.accent_color, None);
+        assert_eq!(cleared.space_prompt, None);
+        assert_eq!(
+            cleared.tool_preferences_json.as_deref(),
+            Some("{\"knowledgeBase\":true}")
+        );
+        assert!(cleared.is_archived);
+        assert_eq!(cleared.sort_order, 7);
+
+        // Verify persisted state on refetch.
+        let listed = repo.list_conversation_spaces().await.unwrap();
+        let persisted = listed.iter().find(|s| s.id == created.id).unwrap();
+        assert_eq!(persisted.description, None);
+        assert_eq!(persisted.icon, None);
+        assert_eq!(persisted.accent_color, None);
+        assert_eq!(persisted.space_prompt, None);
+        assert!(persisted.is_archived);
+        assert_eq!(persisted.sort_order, 7);
+    }
+
+    #[test]
+    fn update_space_dto_defaults_clear_flags_to_false_when_omitted() {
+        let dto: UpdateConversationSpaceRequestDto = serde_json::from_value(serde_json::json!({
+            "spaceId": "space-1",
+            "name": "Renamed",
+            "description": null,
+            "icon": null,
+            "accentColor": null,
+            "spacePrompt": null,
+            "toolPreferencesJson": null,
+            "isArchived": null,
+            "sortOrder": null
+        }))
+        .unwrap();
+        assert!(!dto.clear_description);
+        assert!(!dto.clear_icon);
+        assert!(!dto.clear_accent_color);
+        assert!(!dto.clear_space_prompt);
     }
 }

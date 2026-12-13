@@ -118,6 +118,7 @@ describe('useSpaceEditor', () => {
     await act(() => result.current.saveSpaceEnvironment());
     expect(api.updateConversationSpace).toHaveBeenCalledWith({
       spaceId: 'botany', name: 'Botany', description: null, icon: '🌵', accentColor: null, spacePrompt: 'Prefer herbarium records.',
+      clearDescription: true, clearIcon: false, clearAccentColor: true, clearSpacePrompt: false,
       toolPreferencesJson: JSON.stringify({ knowledgeBase: false, strictSources: false, webSearch: false, deepResearchMode: false, enabledTools: [] }),
       isArchived: null, sortOrder: null,
     });
@@ -135,7 +136,32 @@ describe('useSpaceEditor', () => {
     await act(() => result.current.saveSpaceEnvironment());
     expect(api.updateConversationSpace).toHaveBeenCalledWith(expect.objectContaining({
       name: 'Plant science', description: 'Leaves and roots', icon: null, spacePrompt: null, accentColor: '#abc',
+      clearDescription: false, clearIcon: true, clearAccentColor: false, clearSpacePrompt: true,
       toolPreferencesJson: JSON.stringify({ knowledgeBase: true, strictSources: true, webSearch: true, deepResearchMode: false, enabledTools: ['web_search', 'fetch_url_content'] }),
+    }));
+  });
+
+  it('sets all explicit clear flags when every optional field is cleared while keeping archive and sort untouched', async () => {
+    const { result } = setup('botany');
+    act(() => {
+      result.current.setSpaceDescriptionDraft('');
+      result.current.setSpaceIconDraft('');
+      result.current.setSpaceAccentDraft('');
+      result.current.setSpacePromptDraft('');
+    });
+    await act(() => result.current.saveSpaceEnvironment());
+    expect(api.updateConversationSpace).toHaveBeenCalledWith(expect.objectContaining({
+      spaceId: 'botany',
+      description: null,
+      icon: null,
+      accentColor: null,
+      spacePrompt: null,
+      clearDescription: true,
+      clearIcon: true,
+      clearAccentColor: true,
+      clearSpacePrompt: true,
+      isArchived: null,
+      sortOrder: null,
     }));
   });
 

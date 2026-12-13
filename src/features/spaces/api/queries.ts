@@ -28,7 +28,12 @@ export function useSpacesQuery(enabled = true) {
 }
 
 type CreateSpaceRequest = Parameters<typeof VaultAPI.createConversationSpace>[0];
-type UpdateSpaceRequest = Parameters<typeof VaultAPI.updateConversationSpace>[0];
+type UpdateSpaceRequest = Parameters<typeof VaultAPI.updateConversationSpace>[0] & {
+  clearDescription?: boolean;
+  clearIcon?: boolean;
+  clearAccentColor?: boolean;
+  clearSpacePrompt?: boolean;
+};
 type ArchiveSpaceRequest = Parameters<typeof VaultAPI.archiveConversationSpace>[0];
 
 /**

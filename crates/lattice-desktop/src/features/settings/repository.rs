@@ -21,8 +21,10 @@ use lattice_core::application::contracts::settings::{
 };
 use lattice_core::application::ports::credentials_port::CredentialsPort;
 use lattice_core::application::ports::llm_port::RemoteServer;
-use lattice_core::application::ports::settings_port::SettingsImportOutcome;
-use lattice_core::application::ports::{merge_json_update, SettingsRepositoryPort};
+use lattice_core::application::ports::settings_port::{
+    merge_settings_category_field, merge_settings_root_field, SettingsImportOutcome,
+};
+use lattice_core::application::ports::SettingsRepositoryPort;
 use lattice_core::application::services::credentials::CredentialKey;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::ErrorCode;
@@ -351,6 +353,7 @@ impl SettingsRepository {
     /// Merge updates into a category.
     fn merge_category_updates(
         &self,
+        category: SettingsCategory,
         category_value: serde_json::Value,
         updates: &HashMap<String, serde_json::Value>,
     ) -> Result<serde_json::Value> {
@@ -360,12 +363,7 @@ impl SettingsRepository {
             .clone();
 
         for (key, value) in updates {
-            match category_map.get_mut(key) {
-                Some(existing) => merge_json_update(existing, value.clone()),
-                None => {
-                    category_map.insert(key.clone(), value.clone());
-                }
-            }
+            merge_settings_category_field(category, &mut category_map, key.clone(), value.clone());
         }
 
         Ok(serde_json::Value::Object(category_map))
@@ -429,7 +427,7 @@ impl SettingsRepositoryPort for SettingsRepository {
                     SettingsCategory::Sourcing => serde_json::to_value(&settings.sourcing)?,
                 };
 
-                let merged = self.merge_category_updates(category_value, &updates)?;
+                let merged = self.merge_category_updates(cat, category_value, &updates)?;
 
                 match cat {
                     SettingsCategory::Indexing => {
@@ -485,12 +483,7 @@ impl SettingsRepositoryPort for SettingsRepository {
                 })?;
 
                 for (key, value) in updates {
-                    match settings_map.get_mut(&key) {
-                        Some(existing) => merge_json_update(existing, value),
-                        None => {
-                            settings_map.insert(key, value);
-                        }
-                    }
+                    merge_settings_root_field(settings_map, key, value);
                 }
 
                 settings = serde_json::from_value(serde_json::Value::Object(settings_map.clone()))?;

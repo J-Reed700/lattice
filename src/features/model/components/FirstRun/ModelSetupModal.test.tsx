@@ -109,15 +109,17 @@ describe('ModelSetupModal', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Chat model download failed', { message: 'hub offline' }));
   });
 
-  it('installs the embedding model alone, with an estimated size label', async () => {
+  it('installs the embedding model alone and explains when no chat model fits', async () => {
     mocks.api.checkFirstRunStatus.mockResolvedValue({ ok: true, data: status({ chat_model: null, total_estimated_size_bytes: null }) });
     renderModal();
     const button = await install();
-    expect(button).toHaveTextContent('Install · ~5 GB');
-    expect(screen.queryByText('BGE Small')).not.toBeInTheDocument();
+    expect(button).toHaveTextContent('Install · 128 MB');
+    expect(screen.getByText('BGE Small')).toBeInTheDocument();
+    expect(screen.getByText(/No local chat model fits/i)).toBeInTheDocument();
     fireEvent.click(button);
+    await waitFor(() => expect(mocks.api.downloadDefaultEmbeddingModel).toHaveBeenCalled());
     expect(mocks.api.downloadModel).not.toHaveBeenCalled();
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Installing models', { message: 'Downloading in the background.' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Installing models · 128 MB', { message: 'Downloading in the background.' }));
   });
 
   it('cannot install without an embedding model', async () => {

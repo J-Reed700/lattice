@@ -78,14 +78,22 @@ export function useSpaceEditor() {
 
   const saveSpaceEnvironment = async () => {
     if (!selectedSpace) return;
+    const description = spaceDescriptionDraft.trim() || null;
+    const icon = spaceIconDraft.trim() || null;
+    const accentColor = normalizeHexColor(spaceAccentDraft);
+    const spacePrompt = spacePromptDraft.trim() || null;
     try {
       await mutations.update.mutateAsync({
         spaceId: selectedSpace.id,
         name: spaceNameDraft.trim() || selectedSpace.name,
-        description: spaceDescriptionDraft.trim() ? spaceDescriptionDraft.trim() : null,
-        icon: spaceIconDraft.trim() ? spaceIconDraft.trim() : null,
-        accentColor: normalizeHexColor(spaceAccentDraft),
-        spacePrompt: spacePromptDraft.trim() ? spacePromptDraft.trim() : null,
+        description,
+        icon,
+        accentColor,
+        spacePrompt,
+        clearDescription: description === null,
+        clearIcon: icon === null,
+        clearAccentColor: accentColor === null,
+        clearSpacePrompt: spacePrompt === null,
         toolPreferencesJson: buildSpaceToolPreferencesJson({
           knowledgeBase: spaceKbDefault,
           strictSources: spaceStrictSourcesDefault,

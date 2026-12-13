@@ -27,6 +27,11 @@ describe('KeyboardShortcutsModal', () => {
     expect(rowOf(section('Go to'), 'Studio')).toMatch(/(⌘|Ctrl)7$/);
   });
 
+  it('lists Edit mode under Everywhere with Mod+Shift+E', () => {
+    render(<KeyboardShortcutsModal isOpen onClose={vi.fn()} />);
+    expect(rowOf(section('Everywhere'), 'Edit mode')).toMatch(/(⌘⇧|CtrlShift)E$/);
+  });
+
   it('lists the group a surface added while it is mounted, and drops it when the surface goes', () => {
     render(<KeyboardShortcutsModal isOpen onClose={vi.fn()} />);
     expect(screen.queryByRole('heading', { name: 'Review' })).not.toBeInTheDocument();
