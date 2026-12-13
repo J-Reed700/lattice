@@ -47,6 +47,8 @@ export interface CodeViewerProps {
    * until the document is to be replaced.
    */
   editing?: Extension | null;
+  /** Wrap long lines to the viewer's width instead of scrolling horizontally. */
+  wrap?: boolean;
 }
 
 function foldMarker(open: boolean): HTMLElement {
@@ -66,6 +68,10 @@ const folding: Extension = [
 
 /** The part of the editor that is editable or not, swapped without rebuilding the view. */
 const editableSlot = new Compartment();
+
+/** Whether long lines wrap to the viewer's width, swapped without rebuilding the view. */
+const wrapSlot = new Compartment();
+const wrapping = (on: boolean): Extension => (on ? EditorView.lineWrapping : []);
 
 /** Whether a key press belongs to something else: a field being typed in, or a dialog. */
 const ownedElsewhere = (target: EventTarget | null) =>
@@ -90,6 +96,7 @@ export function CodeViewer({
   inlines,
   renderInline,
   editing,
+  wrap = false,
 }: CodeViewerProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -103,12 +110,14 @@ export function CodeViewer({
   const languageRef = useRef(language);
   const onPressMarkRef = useRef(onPressMark);
   const editingRef = useRef(editing);
+  const wrapRef = useRef(wrap);
   const textRef = useRef(text);
   useLayoutEffect(() => {
     onSelectRef.current = onSelectLines;
     languageRef.current = language;
     onPressMarkRef.current = onPressMark;
     editingRef.current = editing;
+    wrapRef.current = wrap;
     textRef.current = text;
   });
   // Counts the times the view is to be made again for a text it does not hold.
@@ -151,6 +160,7 @@ export function CodeViewer({
           rangeHighlight({ className: 'cm-explorer-highlight' }),
           inlineBlocks({ onHost: hostBlock }),
           lineTooltip(actionsHost),
+          wrapSlot.of(wrapping(wrapRef.current)),
           editableSlot.of(editingRef.current ?? readOnlyExtension),
           // Focusable, so ⌘F and the fold keys reach it after a click.
           EditorView.contentAttributes.of({ 'aria-label': `Contents of ${path}`, tabindex: '0' }),
@@ -198,6 +208,10 @@ export function CodeViewer({
       wanted = false;
     };
   }, [editor, language, path]);
+
+  useEffect(() => {
+    editor?.dispatch({ effects: wrapSlot.reconfigure(wrapping(wrap)) });
+  }, [editor, wrap]);
 
   useEffect(() => {
     editor?.dispatch({ effects: [setLineSelection.of(selection), setRangeHighlight.of(highlight)] });

@@ -13,6 +13,7 @@ import { create } from 'zustand';
 import { setFolderThreadHost } from '@/features/chat/model/folderThreadHost';
 
 const ROOT_KEY = 'explorer.root';
+const WRAP_KEY = 'explorer.wrap';
 
 /** Lines of a file, 1-based and inclusive, as the backend's `ExplorerLineRangeDto`. */
 export interface ExplorerLineRange {
@@ -82,6 +83,8 @@ export interface ExplorerState {
   aliases: Readonly<Record<string, string>>;
   /** Edit mode: the open file can be changed and saved. It stays on from file to file until it is turned off or the folder changes. */
   editing: boolean;
+  /** Wrap long lines in the file viewer to fit its pane width. Persisted across sessions and folders. */
+  wrap: boolean;
 
   setRoot: (_root: ExplorerRoot | null) => void;
   /**
@@ -106,6 +109,7 @@ export interface ExplorerState {
   retarget: (_from: string, _to: string) => void;
   setSelection: (_range: ExplorerLineRange | null) => void;
   setEditing: (_editing: boolean) => void;
+  toggleWrap: () => void;
   /** Open a file and light up the lines a line reference names. */
   reveal: (_path: string, _range: ExplorerLineRange) => void;
 }
@@ -117,6 +121,11 @@ function read<T>(key: string, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function readBoolean(key: string, fallback: boolean): boolean {
+  const value = read<unknown>(key, fallback);
+  return typeof value === 'boolean' ? value : fallback;
 }
 
 function write(key: string, value: unknown): void {
@@ -227,6 +236,7 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
   highlight: null,
   aliases: {},
   editing: false,
+  wrap: readBoolean(WRAP_KEY, true),
 
   setRoot: (root) => {
     void get().switchRoot(root);
@@ -330,6 +340,12 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
   setSelection: (selection) => set({ selection }),
 
   setEditing: (editing) => set({ editing }),
+
+  toggleWrap: () => {
+    const wrap = !get().wrap;
+    write(WRAP_KEY, wrap);
+    set({ wrap });
+  },
 
   reveal: (cited, range) => {
     const path = get().aliases[cited] ?? cited;

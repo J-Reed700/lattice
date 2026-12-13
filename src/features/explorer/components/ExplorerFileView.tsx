@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from 'react';
 
-import { ChevronLeft, ChevronRight, FileQuestion, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileQuestion, WrapText, X } from 'lucide-react';
 
 import { useExplorerFileQuery, useExplorerLocateQuery } from '@/features/explorer/api/queries';
 import { useExplorerStore } from '@/features/explorer/stores/explorerStore';
@@ -66,6 +66,16 @@ function MissingFile({ root, path, message }: { root: string; path: string; mess
 
 const isMac = typeof navigator !== 'undefined' && navigator.platform.toUpperCase().includes('MAC');
 const MOD = isMac ? '⌘' : 'Ctrl+';
+const WRAP_SHORTCUT = isMac ? '⌥Z' : 'Alt+Z';
+
+/** A field outside CodeMirror's own text surface (or an open dialog), where global file shortcuts yield. */
+const ownedOutsideEditor = (target: EventTarget | null) => {
+  const own =
+    target instanceof Element
+      ? target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="alertdialog"]')
+      : null;
+  return own !== null && !own.matches('.cm-content');
+};
 
 const NAV_BUTTON =
   'inline-flex h-6 w-6 items-center justify-center rounded-sm text-text-tertiary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.08)] hover:text-text-primary disabled:pointer-events-none disabled:opacity-35';
@@ -78,6 +88,8 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
   const openPath = useExplorerStore((state) => state.openPath);
   const selection = useExplorerStore((state) => state.selection);
   const setSelection = useExplorerStore((state) => state.setSelection);
+  const wrap = useExplorerStore((state) => state.wrap);
+  const toggleWrap = useExplorerStore((state) => state.toggleWrap);
   const canGoBack = useExplorerStore((state) => state.back.length > 0);
   const canGoForward = useExplorerStore((state) => state.forward.length > 0);
   const goBack = useExplorerStore((state) => state.goBack);
@@ -98,6 +110,20 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [goBack, goForward]);
+
+  // ⌥Z (Alt+Z) toggles line wrapping in the open file, including while editing in CodeMirror.
+  useEffect(() => {
+    if (!openPath) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (event.code !== 'KeyZ' && event.key.toLowerCase() !== 'z') return;
+      if (ownedOutsideEditor(event.target)) return;
+      event.preventDefault();
+      toggleWrap();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [openPath, toggleWrap]);
 
   const file = useExplorerFileQuery(root, openPath);
   const data = file.data;
@@ -123,7 +149,7 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-9 shrink-0 items-center gap-2.5 border-b border-border-subtle bg-surface/40 px-3">
+      <div className="@container flex h-9 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface/40 px-3">
         <div className="-ml-1.5 flex shrink-0 items-center">
           <button type="button" aria-label="Back" title={`Back (${MOD}[)`} disabled={!canGoBack} onClick={goBack} className={NAV_BUTTON}>
             <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
@@ -135,11 +161,11 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
         <p className="flex min-w-0 flex-1 items-baseline gap-1 overflow-hidden text-[12.5px] text-text-secondary" title={openPath}>
           {segments.length > 1 && (
             <>
-              <span className="min-w-0 truncate text-text-muted">{segments.slice(0, -1).join(' / ')}</span>
-              <span aria-hidden="true" className="shrink-0 text-text-muted">/</span>
+              <span className="hidden min-w-0 shrink-[999] truncate text-text-muted @sm:inline">{segments.slice(0, -1).join(' / ')}</span>
+              <span aria-hidden="true" className="hidden shrink-0 text-text-muted @sm:inline">/</span>
             </>
           )}
-          <span className="shrink-0 font-medium text-text-primary">{segments[segments.length - 1]}</span>
+          <span className="min-w-0 truncate font-medium text-text-primary">{segments[segments.length - 1]}</span>
         </p>
         {selection && (
           <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-sm bg-[hsl(var(--text-primary)/0.06)] pl-1.5 pr-0.5 text-[11px] tabular-nums text-text-secondary">
@@ -155,11 +181,23 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
           </span>
         )}
         {data && !data.binary && !data.tooLarge && (
-          <span className="shrink-0 text-[11px] tabular-nums text-text-muted">
+          <span className="hidden shrink-0 text-[11px] tabular-nums text-text-muted @sm:inline">
             {data.lineCount.toLocaleString()} {data.lineCount === 1 ? 'line' : 'lines'}{languageLabel ? ` · ${languageLabel}` : ''}
           </span>
         )}
-        <EditToggle editing={editing} onToggle={toggle} disabledReason={notEditable} dirty={dirty} />
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            aria-label="Wrap lines"
+            aria-pressed={wrap}
+            title={`Wrap lines (${WRAP_SHORTCUT})`}
+            onClick={toggleWrap}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-tertiary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.07)] hover:text-text-primary aria-pressed:bg-accent-muted aria-pressed:text-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <WrapText className="h-[15px] w-[15px]" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+          <EditToggle editing={editing} onToggle={toggle} disabledReason={notEditable} dirty={dirty} />
+        </div>
       </div>
       <div className="min-h-0 flex-1">
         {file.isPending ? (
@@ -174,6 +212,7 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
             text={text}
             language={data?.language ?? null}
             editing={editing}
+            wrap={wrap}
             onCannotEdit={cannotEdit}
             onAskInChat={onAskInChat}
           />
