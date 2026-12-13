@@ -206,6 +206,7 @@ export function ProgramLibrary({ programs, loading, error, onRetry, onOpen, onBu
   flashcardsRef: RefObject<HTMLElement | null>;
   outlineGeneration?: OutlineGenerationLibraryState;
 }) {
+  const hasActiveCourse = Boolean(programs?.some((program) => program.status === 'active'));
   const continuing = programs?.find((program) => program.status === 'active' && program.completedLessons < program.lessonCount);
   const orderedPrograms = programs && continuing
     ? [continuing, ...programs.filter((program) => program.id !== continuing.id)]
@@ -219,7 +220,7 @@ export function ProgramLibrary({ programs, loading, error, onRetry, onOpen, onBu
         <p>Focused courses, practice, and recall that stay on this device.</p>
       </div>
       <div className="studio-library-actions">
-        <StudyHabitsBar onSelectFramework={onSelectFramework} />
+        <StudyHabitsBar onSelectFramework={onSelectFramework} hasActiveCourse={hasActiveCourse} />
         <span className="hidden h-4 w-px bg-border-subtle sm:inline-block" aria-hidden="true" />
         <EditModeToggle size="sm" className="h-8 border-transparent bg-transparent px-2 text-xs shadow-none hover:border-transparent hover:bg-surface-raised" />
         <div role="group" aria-label="Course portability" className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border-subtle bg-surface-sunken/70 p-0.5">

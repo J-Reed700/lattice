@@ -9,8 +9,6 @@ import {
   Pause,
   Play,
   RotateCcw,
-  ShieldAlert,
-  ShieldCheck,
 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -27,6 +25,7 @@ export type { FrameworkAction };
 
 export interface StudyHabitsBarProps {
   onSelectFramework?: (action: FrameworkAction) => void;
+  hasActiveCourse?: boolean;
 }
 
 function formatSeconds(totalSeconds: number): string {
@@ -36,7 +35,7 @@ function formatSeconds(totalSeconds: number): string {
 }
 
 /** The focus timer, study-habits checklist and learning guide, as one inline toolbar group. */
-export function StudyHabitsBar({ onSelectFramework }: StudyHabitsBarProps) {
+export function StudyHabitsBar({ onSelectFramework, hasActiveCourse = true }: StudyHabitsBarProps) {
   const timer = useFocusTimer();
   const running = timer.endsAt !== null;
   const finished = timer.remainingSeconds === 0;
@@ -64,7 +63,7 @@ export function StudyHabitsBar({ onSelectFramework }: StudyHabitsBarProps) {
             variant="ghost"
             className={cn(
               'h-8 gap-1.5 px-2 text-xs font-medium',
-              running || timer.focusGuard || showBreakSuggestion
+              running || showBreakSuggestion
                 ? 'text-accent'
                 : 'text-text-secondary hover:text-text-primary',
             )}
@@ -137,20 +136,7 @@ export function StudyHabitsBar({ onSelectFramework }: StudyHabitsBarProps) {
               </div>
             </div>
           )}
-          <div className="flex items-center justify-between gap-2 border-t border-border-subtle pt-2.5">
-            <button
-              type="button"
-              onClick={timer.toggleFocusGuard}
-              className={cn(
-                'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors',
-                timer.focusGuard
-                  ? 'border-success/30 bg-success-muted text-success-fg'
-                  : 'border-border-subtle bg-surface text-text-secondary hover:border-border-default hover:text-text-primary',
-              )}
-            >
-              {timer.focusGuard ? <ShieldCheck className="size-3 text-success-fg" /> : <ShieldAlert className="size-3 text-text-muted" />}
-              Focus guard
-            </button>
+          <div className="flex items-center justify-end gap-2 border-t border-border-subtle pt-2.5">
             <button
               type="button"
               onClick={() => openFrameworksModal('habits')}
@@ -161,11 +147,6 @@ export function StudyHabitsBar({ onSelectFramework }: StudyHabitsBarProps) {
               <span className="font-mono text-xxs text-text-muted">{completedCount}/{totalCount}</span>
             </button>
           </div>
-          {timer.focusGuard && (
-            <p className="rounded-md bg-success-muted/35 px-2.5 py-1.5 text-xxs leading-relaxed text-success-fg">
-              Single-tasking active: one tab, no notifications, 30–45m focus block.
-            </p>
-          )}
         </PopoverContent>
       </Popover>
 
@@ -186,6 +167,7 @@ export function StudyHabitsBar({ onSelectFramework }: StudyHabitsBarProps) {
         onOpenChange={setIsModalOpen}
         initialTab={modalTab}
         onSelectFramework={onSelectFramework}
+        hasActiveCourse={hasActiveCourse}
       />
     </div>
   );

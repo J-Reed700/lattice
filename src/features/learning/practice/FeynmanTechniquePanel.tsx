@@ -75,7 +75,14 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
     const point = points[index];
     if (!point) return;
     setReviewCardPointIndex(index);
-    setComparison((current) => current && { ...current, drafted: [...current.drafted, index] });
+  };
+
+  const markCardSaved = (index: number) => {
+    setComparison((current) =>
+      current && !current.drafted.includes(index)
+        ? { ...current, drafted: [...current.drafted, index] }
+        : current,
+    );
   };
 
   const conceptOptions = useMemo(() => {
@@ -180,6 +187,7 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
                     setSelectedConcept(e.target.value);
                   }
                   setComparison(null);
+                  setReviewCardPointIndex(null);
                 }}
                 className="h-8 w-full rounded-lg border border-border-default bg-surface px-3 text-xs text-text-primary outline-hidden focus:border-accent focus:ring-1 focus:ring-ring"
               >
@@ -199,6 +207,7 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
                 onChange={(e) => {
                   setCustomConcept(e.target.value);
                   setComparison(null);
+                  setReviewCardPointIndex(null);
                 }}
                 placeholder="Enter specific concept or idea to explain"
                 className="h-8 w-full rounded-lg border border-border-default bg-surface px-3 text-xs text-text-primary placeholder:text-text-muted outline-hidden focus:border-accent focus:ring-1 focus:ring-ring sm:w-64"
@@ -344,6 +353,7 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
                             front={point.title}
                             back={point.body.trim() || point.title}
                             sourceLabel="Drafted from a gap found using the Feynman technique"
+                            onSaved={() => markCardSaved(index)}
                           />
                         ) : (
                           <div className="flex justify-end">

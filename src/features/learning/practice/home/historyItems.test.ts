@@ -43,9 +43,14 @@ describe('history', () => {
     expect(entry).toMatchObject({ card: 'code', target: { kind: 'coding-activity', activityId: 'old' } });
   });
 
-  it('keeps every other practical kind, opening the activity selected', () => {
-    const [entry] = buildHistory({ ...empty, activities: [activity({ id: 'lab', kind: 'code_lab' })] });
-    expect(entry).toMatchObject({ target: { kind: 'activity', activityId: 'lab' } });
+  it('keeps every other practical kind, opening the activity selected with its lesson id', () => {
+    const [entry] = buildHistory({ ...empty, activities: [activity({ id: 'lab', kind: 'code_lab', lessonId: 'lesson-2' })] });
+    expect(entry).toMatchObject({ target: { kind: 'activity', activityId: 'lab', lessonId: 'lesson-2' } });
+  });
+
+  it('carries null lessonId for a course-level practical activity', () => {
+    const [entry] = buildHistory({ ...empty, activities: [activity({ id: 'lab-course', kind: 'code_lab', lessonId: undefined as unknown as string })] });
+    expect(entry).toMatchObject({ target: { kind: 'activity', activityId: 'lab-course', lessonId: null } });
   });
 
   it('puts the interview and role-play kinds under their cards', () => {

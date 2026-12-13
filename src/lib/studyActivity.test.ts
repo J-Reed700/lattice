@@ -148,6 +148,24 @@ describe('Study request activity', () => {
     expect(activities()[0]).toMatchObject({ status: 'completed', destination: { flashcards: true, deckId: 'deck-1' } });
   });
 
+  it('publishes a receipt for create_interview_study_deck with tab undefined and extracts deckId on finish', async () => {
+    let resolve!: (value: unknown) => void;
+    vi.mocked(invoke).mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    const result = studyApi.createInterviewStudyDeck({ programId: 'course-1', activityId: 'act-1', targetAt: null });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(activities()).toMatchObject([{
+      status: 'pending',
+      title: 'Creating your interview recall deck',
+      destination: { flashcards: true, tab: undefined, programId: undefined },
+    }]);
+    resolve({ id: 'deck-interview' });
+    await result;
+    expect(activities()[0]).toMatchObject({
+      status: 'completed',
+      destination: { flashcards: true, deckId: 'deck-interview', tab: undefined, programId: undefined },
+    });
+  });
+
   it('withdraws the receipt of a save or export whose dialog was closed, and keeps one that wrote a file', async () => {
     let resolve!: (value: unknown) => void;
     vi.mocked(invoke).mockImplementationOnce(() => new Promise(done => { resolve = done; }));

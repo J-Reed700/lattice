@@ -100,7 +100,7 @@ export function PracticeArea({ program, currentLesson, currentModule, view }: Pr
             .catch((error: unknown) => setStartError(getErrorMessage(error)));
           break;
         case 'activity':
-          view.openActivity(target.activityId);
+          view.openActivity(target.activityId, null, target.lessonId);
           break;
         case 'attempt':
           view.openAttempt(target.mode, { sessionId: target.sessionId, lessonId: target.lessonId });
@@ -145,8 +145,8 @@ export function PracticeArea({ program, currentLesson, currentModule, view }: Pr
 
   const openSubTab = (id: SubTabId) => {
     if (id === 'attempt') view.openAttempt(view.attemptMode, view.attempt);
-    else if (id === 'drill') view.openDrill(view.drillAttemptId);
-    else view.openActivity(view.activity.activityId, null);
+    else if (id === 'drill') view.resumeDrill();
+    else view.resumeActivity();
   };
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -170,6 +170,11 @@ export function PracticeArea({ program, currentLesson, currentModule, view }: Pr
   const attemptLesson = view.attempt
     ? (program.modules.flatMap((module) => module.lessons).find((lesson) => lesson.id === view.attempt?.lessonId) ?? currentLesson)
     : currentLesson;
+  const activityLesson = view.activity.lessonId === undefined
+    ? (currentLesson ?? null)
+    : view.activity.lessonId === null
+      ? null
+      : (program.modules.flatMap((module) => module.lessons).find((lesson) => lesson.id === view.activity.lessonId) ?? null);
 
   return (
     <div className="space-y-4">
@@ -274,11 +279,23 @@ export function PracticeArea({ program, currentLesson, currentModule, view }: Pr
       </div>
       <div role="tabpanel" id={panelId('activity')} aria-labelledby={tabId('activity')} hidden={kind !== 'activity'}>
         {view.visited.has('activity') && (
-          <PracticalWorkbenchPanel program={program} lesson={currentLesson ?? null} activityId={view.activity.activityId} composer={view.activity.composer} />
+          <PracticalWorkbenchPanel
+            program={program}
+            lesson={activityLesson}
+            activityId={view.activity.activityId}
+            openNonce={view.activityOpenNonce}
+            composer={view.activity.composer}
+          />
         )}
       </div>
       <div role="tabpanel" id={panelId('drill')} aria-labelledby={tabId('drill')} hidden={kind !== 'drill'}>
-        {view.visited.has('drill') && <CourseDrillsPanel programId={programId} attemptId={view.drillAttemptId} />}
+        {view.visited.has('drill') && (
+          <CourseDrillsPanel
+            programId={programId}
+            attemptId={view.drillOpen.attemptId}
+            openNonce={view.drillOpen.nonce}
+          />
+        )}
       </div>
     </div>
   );

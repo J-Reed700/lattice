@@ -1077,4 +1077,30 @@ describe('Learning Studio program workflow', () => {
     expect(screen.getAllByText('A thoughtful course')).toHaveLength(1);
     expect(screen.getByText('Continue studying')).toBeVisible();
   });
+
+  it('disables course-scoped guide actions when only draft courses exist and opens the active course sub-view when an active course exists', async () => {
+    const user = userEvent.setup();
+    const draft = program('draft');
+    mocks.list.mockResolvedValue(ok([summary(draft)]));
+    mocks.get.mockResolvedValue(ok(draft));
+
+    const first = show();
+    await user.click(await screen.findByRole('button', { name: 'How to learn so it lasts' }));
+    expect(screen.getByRole('button', { name: 'Open the explanation workbench' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Open mixed review' })).toBeEnabled();
+    first.unmount();
+
+    const active = program('active', true);
+    active.summary.id = 'active-1';
+    active.summary.title = 'Active course';
+    mocks.list.mockResolvedValue(ok([summary(draft), summary(active)]));
+    mocks.get.mockImplementation(async (id: string) => ok(id === 'active-1' ? active : draft));
+    mocks.plan.mockResolvedValue(ok({ programId: 'active-1', jobs: [] }));
+
+    show();
+    await screen.findByRole('button', { name: /Active course/ });
+    await user.click(screen.getByRole('button', { name: 'How to learn so it lasts' }));
+    await user.click(screen.getByRole('button', { name: 'Open the explanation workbench' }));
+    expect(await screen.findByText(/The Feynman Technique · Teach a Beginner/i)).toBeVisible();
+  });
 });

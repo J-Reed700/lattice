@@ -115,6 +115,9 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
   const [reviewingTopics, setReviewingTopics] = useState(false);
   const [contextVisible, setContextVisible] = useState(true);
   const [title, setTitle] = useState(program.summary.title);
+  useEffect(() => {
+    setTitle(program.summary.title);
+  }, [program.summary.title]);
   const notebookDrafts = useNotebookDrafts();
   const { clear: clearNotebookDrafts } = notebookDrafts;
   // Import flushes pending saves first. Retained workbenches must now discard

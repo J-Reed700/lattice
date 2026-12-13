@@ -63,6 +63,35 @@ describe('usePracticeView', () => {
     expect(result.current.view).toEqual({ kind: 'coding-build', choice });
   });
 
+  it('increments the drill open nonce on explicit opens and keeps it unchanged on resumeDrill', () => {
+    const { result } = renderHook(() => usePracticeView());
+    expect(result.current.drillOpen).toEqual({ attemptId: null, nonce: 0 });
+    act(() => result.current.openDrill('d-1'));
+    expect(result.current.drillOpen).toEqual({ attemptId: 'd-1', nonce: 1 });
+    act(() => result.current.openDrill('d-1'));
+    expect(result.current.drillOpen).toEqual({ attemptId: 'd-1', nonce: 2 });
+    act(() => result.current.openDrill());
+    expect(result.current.drillOpen).toEqual({ attemptId: null, nonce: 3 });
+    act(() => result.current.openAttempt());
+    act(() => result.current.resumeDrill());
+    expect(result.current.view).toEqual({ kind: 'drill', attemptId: null });
+    expect(result.current.drillOpen).toEqual({ attemptId: null, nonce: 3 });
+  });
+
+  it('carries lessonId on openActivity and preserves it across resumeActivity', () => {
+    const { result } = renderHook(() => usePracticeView());
+    act(() => result.current.openActivity('act-2', null, 'lesson-2'));
+    expect(result.current.activity).toEqual({ activityId: 'act-2', composer: null, lessonId: 'lesson-2' });
+    const nonce = result.current.activityOpenNonce;
+    act(() => result.current.openAttempt());
+    act(() => result.current.resumeActivity());
+    expect(result.current.activity).toEqual({ activityId: 'act-2', composer: null, lessonId: 'lesson-2' });
+    expect(result.current.activityOpenNonce).toBe(nonce);
+    act(() => result.current.openActivity('act-course', null, null));
+    expect(result.current.activity).toEqual({ activityId: 'act-course', composer: null, lessonId: null });
+    expect(result.current.activityOpenNonce).toBe(nonce + 1);
+  });
+
   it('discards every retained screen on reset', () => {
     const { result } = renderHook(() => usePracticeView());
     act(() => result.current.openActivity('activity-1'));

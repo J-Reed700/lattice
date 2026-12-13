@@ -157,6 +157,8 @@ describe('Learning Studio Plan editor', () => {
     expect(screen.getByText(/Add lesson · Compare a second case/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Preview changes' }));
     expect(await screen.findByText('Add “Compare a second case” after the current lesson.')).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Proposed operations' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Preview changes' })).toBeDisabled();
     expect(mocks.preview).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 9, operations: [expect.objectContaining({ kind: 'add_lesson', module_id: 'module-1', lesson: expect.objectContaining({ title: 'Compare a second case', state: 'outline' }) })] }));
     await user.click(screen.getByRole('button', { name: 'Accept revision' }));
     await waitFor(() => expect(mocks.accept).toHaveBeenCalledWith(expect.objectContaining({ revisionId: 'revision-2', expectedRevision: 9 })));
@@ -196,6 +198,7 @@ describe('Learning Studio Plan editor', () => {
     await user.click(screen.getByRole('button', { name: 'Discard draft' }));
     await waitFor(() => expect(mocks.discard).toHaveBeenCalledWith(expect.objectContaining({ revisionId: 'revision-2' })));
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'Review before accepting' })).not.toBeInTheDocument());
+    expect(screen.queryByRole('heading', { name: 'Proposed operations' })).not.toBeInTheDocument();
     expect(screen.getByText('No pending revision')).toBeVisible();
   });
 
@@ -226,6 +229,7 @@ describe('Learning Studio Plan editor', () => {
     await user.click(screen.getByRole('button', { name: 'Add to preview' }));
     await user.click(screen.getByRole('button', { name: 'Preview changes' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Revision changed; reload and retry.');
+    expect(screen.getByRole('heading', { name: 'Proposed operations' })).toBeVisible();
     expect(screen.getByText('Accepted revision 4')).toBeVisible();
   });
 

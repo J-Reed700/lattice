@@ -98,17 +98,20 @@ export const learningClaimReviewKey = (programId: string, lessonId: string) =>
   [...learningClaimReviewPrefix(programId), lessonId] as const;
 export const LEARNING_CHECKER_ACCURACY_KEY = ['learning-checker-accuracy'] as const;
 export const learningVerifierAuditKey = (programId: string) => ['learning-verifier-audit', programId] as const;
+export const learningLessonAuditPrefix = (programId: string) =>
+  ['learning-lesson-audit', programId] as const;
 export const learningLessonAuditKey = (programId: string, lessonId: string) =>
-  ['learning-lesson-audit', programId, lessonId] as const;
+  [...learningLessonAuditPrefix(programId), lessonId] as const;
 /** Names the deep dive being written for one section, so it is found wherever that section is shown. */
 export const learningSectionDeepDiveKey = (programId: string, lessonId: string, sectionIndex: number) =>
   ['lesson-deep-dive', programId, lessonId, sectionIndex] as const;
 
 /** Every source trust read: a site override moves levels in every course. */
 export const LEARNING_SOURCE_TRUST_ROOT = ['learning-source-trust'] as const;
+export const learningSourceTrustPrefix = (programId: string) =>
+  [...LEARNING_SOURCE_TRUST_ROOT, programId] as const;
 export const learningSourceTrustKey = (request: GetLearningSourceTrustRequestDto) => [
-  ...LEARNING_SOURCE_TRUST_ROOT,
-  request.programId,
+  ...learningSourceTrustPrefix(request.programId),
   request.sourceIds.join('\n'),
   request.claim?.statement ?? null,
   request.claim?.sourceVersionIds.join('\n') ?? null,
