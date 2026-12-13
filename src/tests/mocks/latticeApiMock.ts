@@ -1,185 +1,89 @@
-import { vi } from 'vitest';
+import { vi, type Mock } from 'vitest';
 
 import type { VaultClients } from '@/lib/apiClients';
+import { makeAppSettings } from '@/tests/fixtures/appSettings';
+
+type VaultClientMocks = {
+  [K in keyof VaultClients]?: Mock<VaultClients[K]>;
+};
 
 /**
  * Mock implementation of VaultAPI for testing.
  *
- * The object is checked against the composed facade: every method name must
- * exist on `VaultClients` and each stub must be assignable to the real
- * signature, so a renamed or removed command fails the type-check instead of
- * surfacing as `undefined is not a function` in an unrelated test. Only the
- * surface tests actually exercise is stubbed, hence `Partial`.
+ * Every stub is typed against its exact `VaultClients[K]` signature and the
+ * object is checked against `Partial<VaultClients> & VaultClientMocks`, so a
+ * renamed command or drifted return shape fails the type-check instead of
+ * hiding behind untyped `vi.fn()`. Only the surface tests actually exercise is
+ * stubbed, hence `Partial`.
  */
 export function createVaultAPIMock() {
-  const mockSettings = {
-    indexing: {
-      chunkSize: 800,
-      chunkOverlap: 120,
-      batchSize: 100,
-      autoIndexNewFiles: true,
-      fileTypes: [],
-      excludePatterns: [],
-    },
-    search: {
-      maxResults: 10,
-      similarityThreshold: 0.7,
-      hybridSearchAlpha: 0.5,
-      retrievalTuning: {
-        docShortlistCandidateMin: 48,
-        docShortlistCandidateMax: 192,
-        docShortlistDocMin: 10,
-        docShortlistDocMax: 32,
-        shortlistGateMinCandidates: 8,
-        shortlistGateMinDocs: 4,
-        wikiSearchMaxResults: 5,
-        webSearchMaxResults: 5,
-        readWebPages: true,
-        deepResearchDepth: 3,
-        deepResearchBranchQueries: 3,
-        externalSearchMaxWikiTerms: 8,
-        externalSearchMaxWebTerms: 10,
-        externalSearchQueryMaxChars: 1200,
-        rerankMaxCandidates: 64,
-        rerankQueryMaxChars: 6000,
-        sufficiencyMinTopScore: 0.35,
-        sufficiencyMinTermCoverage: 0.4,
-        sufficiencyRetryEnabled: true,
-        overlapMinHitsForMultiTerm: 2,
-        docSupportMultiHitRatioFactor: 0.35,
-        docSupportSingleHitRatioFactor: 0.65,
-        docSupportMultiHitRatioMin: 0.18,
-        docSupportMultiHitRatioMax: 0.4,
-        docSupportSingleHitRatioMin: 0.3,
-        docSupportSingleHitRatioMax: 0.55,
-      },
-      vectorIndexCompression: { mode: 'none', dims: 512, quantization: 'i8' },
-      summaryIndexEnabled: false,
-    },
-    llm: {
-      provider: 'auto',
-      model: 'llama3.2:latest',
-      temperature: 0.7,
-      topP: 0.8,
-      topK: 20,
-      repeatPenalty: 1.0,
-      presencePenalty: 1.5,
-      answerThinking: false,
-      thinkingOverride: 'auto',
-      thinkingSampling: { temperature: 1, topP: 0.95, topK: 20, presencePenalty: 1.5, repeatPenalty: 1 },
-      speculativeDecoding: { mode: 'off' },
-      maxTokens: 131072,
-      contextWindow: 131072,
-      ollamaUrl: 'http://localhost:11434',
-      ollamaAuthHeaderName: '',
-      timeoutSeconds: 30,
-      streamResponses: true,
-      prompts: {
-        systemPrompt:
-          "You are Lattice, a precise research assistant. Use the user's documents when available. Cite sources using [#]. Never fabricate document IDs.",
-        greetingPromptTemplate:
-          'The user greeted you: "{question}". Reply briefly, warmly, and offer help with their knowledge base.',
-        ragPromptTemplate:
-          "Answer the user's question using only the provided context. Cite sources using [#]. If you need to call get_document, use the exact Document ID shown in the context.\n\nContext:\n{context}\n\nQuestion: {question}\n\nAnswer:",
-        noContextPromptTemplate:
-          'The user asked: "{question}"\n\nNo relevant documents were found in their knowledge base. Respond politely and ask if they\'d like to upload or specify a document.',
-      },
-      verification: {
-        enabled: true,
-      },
-      toolOutput: {
-        excerptChars: 4000,
-        highlightTermsMax: 8,
-        templates: {
-          defaultTemplate: 'Tool output:\n{json}',
-          getDocumentTemplate:
-            'Document ID: {document_id}\nTitle: {title}\nChunks: {chunk_count}\nExcerpt: {excerpt}{truncated}',
-          semanticSearchTemplate:
-            'Search results (showing {shown} of {total_found}):\n{results}',
-        },
-      },
-      router: {
-        enabled: false,
-        model: 'qwen3.5-4b-q4_k_m',
-        timeoutMs: 350,
-        maxTokens: 120,
-        temperature: 0.1,
-        ambiguityThreshold: 0.62,
-        preferLastDocument: true,
-        promptTemplate:
-          'You are a routing assistant for a knowledge base chat.\nReturn ONLY valid JSON with the fields:\n- action: "use_last_document" | "new_search" | "clarify"\n- confidence: number from 0 to 1\n- clarify_question: string or null\n- rationale: short string\n\nUser query: {query}\nHas recent document: {has_recent_document}\nRecent document title: {recent_document_title}\n\nDecide whether the user is referring to the recent document or wants a new search. If uncertain, choose "clarify".\nJSON:',
-        clarifyPromptTemplate:
-          'Are you asking about the recent document ({recent_document_title}), or should I search for something else?',
-      },
-      externalModelDirectories: [],
-      customTools: [],
-      boundedConversationMemory: true,
-    },
-    ui: {
-      theme: 'system',
-      fontSize: 14,
-      showPreview: true,
-      resultsPerPage: 10,
-      enableAnimations: true,
-    },
-    sync: {
-      syncEnabled: false,
-      syncUrl: '',
-      syncIntervalMinutes: 30,
-      autoSync: false,
-      syncOnStartup: false,
-    },
-    backup: {
-      autoBackupEnabled: false,
-      backupFrequency: 'daily',
-      backupRetentionDays: 30,
-      backupPath: '',
-      compressBackups: true,
-    },
-  };
+  const mockSettings = makeAppSettings();
 
   const api = {
     // File operations
-    indexFile: vi.fn().mockResolvedValue({ success: true }),
-    clearIndexingFailure: vi.fn().mockResolvedValue({ ok: true, data: null }),
-    deleteDocument: vi.fn().mockResolvedValue({ success: true }),
+    indexFile: vi.fn<VaultClients['indexFile']>().mockResolvedValue({
+      ok: true,
+      data: {
+        documentId: 'test-document',
+        chunksCreated: 0,
+        status: 'indexed',
+        error: null,
+        filePath: '/vault/test.md',
+      },
+    }),
+    clearIndexingFailure: vi.fn<VaultClients['clearIndexingFailure']>().mockResolvedValue({ ok: true, data: null }),
+    deleteDocument: vi.fn<VaultClients['deleteDocument']>().mockResolvedValue({ ok: true, data: null }),
 
     // Model operations
-    downloadModel: vi.fn().mockResolvedValue({ success: true }),
-    warmUpActiveChatModel: vi.fn().mockResolvedValue({ ok: true, data: null }),
-    warmUpActiveUtilityModel: vi.fn().mockResolvedValue({ ok: true, data: null }),
-    unloadLocalModel: vi.fn().mockResolvedValue({ ok: true, data: true }),
-    warmupStatus: vi.fn().mockResolvedValue({ ok: true, data: [] }),
-    clearActiveChatModel: vi.fn().mockResolvedValue({ ok: true, data: null }),
-    clearActiveEmbeddingModel: vi.fn().mockResolvedValue({ ok: true, data: null }),
+    downloadModel: vi.fn<VaultClients['downloadModel']>().mockResolvedValue({
+      ok: true,
+      data: { download_id: 'test-download', status: 'queued' },
+    }),
+    warmUpActiveChatModel: vi.fn<VaultClients['warmUpActiveChatModel']>().mockResolvedValue({ ok: true, data: null }),
+    warmUpActiveUtilityModel: vi.fn<VaultClients['warmUpActiveUtilityModel']>().mockResolvedValue({ ok: true, data: null }),
+    unloadLocalModel: vi.fn<VaultClients['unloadLocalModel']>().mockResolvedValue({ ok: true, data: true }),
+    warmupStatus: vi.fn<VaultClients['warmupStatus']>().mockResolvedValue({ ok: true, data: [] }),
+    clearActiveChatModel: vi.fn<VaultClients['clearActiveChatModel']>().mockResolvedValue({ ok: true, data: null }),
+    clearActiveEmbeddingModel: vi.fn<VaultClients['clearActiveEmbeddingModel']>().mockResolvedValue({ ok: true, data: null }),
     checkFirstRunStatus: vi
-      .fn()
-      .mockResolvedValue({ ok: true, data: JSON.stringify({ needs_setup: false }) }),
-    recommendChatModels: vi.fn().mockResolvedValue({ ok: true, data: [] }),
-    readModelFits: vi.fn().mockResolvedValue({ ok: true, data: [] }),
-    downloadDefaultEmbeddingModel: vi.fn().mockResolvedValue({ ok: true, data: '' }),
+      .fn<VaultClients['checkFirstRunStatus']>()
+      .mockResolvedValue({
+        ok: true,
+        data: JSON.stringify({
+          needs_setup: false,
+          recommended_model_id: null,
+          recommended_model_name: null,
+          estimated_size_bytes: null,
+          embedding_model: null,
+          chat_model: null,
+          total_estimated_size_bytes: null,
+        }),
+      }),
+    recommendChatModels: vi.fn<VaultClients['recommendChatModels']>().mockResolvedValue({ ok: true, data: [] }),
+    readModelFits: vi.fn<VaultClients['readModelFits']>().mockResolvedValue({ ok: true, data: [] }),
+    downloadDefaultEmbeddingModel: vi.fn<VaultClients['downloadDefaultEmbeddingModel']>().mockResolvedValue({ ok: true, data: '' }),
     listLeftoverEmbeddingFiles: vi
-      .fn()
+      .fn<VaultClients['listLeftoverEmbeddingFiles']>()
       .mockResolvedValue({ ok: true, data: { paths: [], total_bytes: 0 } }),
     removeLeftoverEmbeddingFiles: vi
-      .fn()
+      .fn<VaultClients['removeLeftoverEmbeddingFiles']>()
       .mockResolvedValue({ ok: true, data: { paths: [], total_bytes: 0 } }),
     getModelDownloadPath: vi
-      .fn()
+      .fn<VaultClients['getModelDownloadPath']>()
       .mockResolvedValue({ ok: true, data: '/tmp/lattice/models' }),
 
     // Settings operations
-    getSettings: vi.fn().mockResolvedValue(mockSettings),
-    updateSettings: vi.fn().mockResolvedValue(mockSettings),
-    setCloudApiKey: vi.fn().mockResolvedValue({ ok: true, data: null }),
-    getSourcesStatus: vi.fn().mockResolvedValue({ ok: true, data: { finders: [], keys: [] } }),
-    saveSourceKey: vi.fn().mockResolvedValue({ ok: true, data: { finders: [], keys: [] } }),
-    removeSourceKey: vi.fn().mockResolvedValue({ ok: true, data: { finders: [], keys: [] } }),
-    savedWebArticle: vi.fn().mockResolvedValue({ ok: true, data: null }),
-    checkSourcingAddress: vi.fn().mockResolvedValue({ ok: true, data: true }),
+    getSettings: vi.fn<VaultClients['getSettings']>().mockResolvedValue({ ok: true, data: mockSettings }),
+    updateSettings: vi.fn<VaultClients['updateSettings']>().mockResolvedValue({ ok: true, data: mockSettings }),
+    setCloudApiKey: vi.fn<VaultClients['setCloudApiKey']>().mockResolvedValue({ ok: true, data: null }),
+    getSourcesStatus: vi.fn<VaultClients['getSourcesStatus']>().mockResolvedValue({ ok: true, data: { finders: [], keys: [] } }),
+    saveSourceKey: vi.fn<VaultClients['saveSourceKey']>().mockResolvedValue({ ok: true, data: { finders: [], keys: [] } }),
+    removeSourceKey: vi.fn<VaultClients['removeSourceKey']>().mockResolvedValue({ ok: true, data: { finders: [], keys: [] } }),
+    savedWebArticle: vi.fn<VaultClients['savedWebArticle']>().mockResolvedValue({ ok: true, data: null }),
+    checkSourcingAddress: vi.fn<VaultClients['checkSourcingAddress']>().mockResolvedValue({ ok: true, data: true }),
     // Default to the state a fresh install is really in: the reranker model is
     // downloaded on demand and is not there yet.
-    getRerankerStatus: vi.fn().mockResolvedValue({
+    getRerankerStatus: vi.fn<VaultClients['getRerankerStatus']>().mockResolvedValue({
       ok: true,
       data: {
         installed: false,
@@ -188,7 +92,7 @@ export function createVaultAPIMock() {
         path: '/models/reranker/qwen3-reranker-0.6b.gguf',
       },
     }),
-    downloadReranker: vi.fn().mockResolvedValue({
+    downloadReranker: vi.fn<VaultClients['downloadReranker']>().mockResolvedValue({
       ok: true,
       data: {
         installed: true,
@@ -197,7 +101,7 @@ export function createVaultAPIMock() {
         path: '/models/reranker/qwen3-reranker-0.6b.gguf',
       },
     }),
-    removeReranker: vi.fn().mockResolvedValue({
+    removeReranker: vi.fn<VaultClients['removeReranker']>().mockResolvedValue({
       ok: true,
       data: {
         installed: false,
@@ -206,10 +110,16 @@ export function createVaultAPIMock() {
         path: '/models/reranker/qwen3-reranker-0.6b.gguf',
       },
     }),
-    getRemoteAuthHeaderStatus: vi.fn().mockResolvedValue({ ok: true, data: { ollama: null, llamaCpp: null } }),
-    saveRemoteAuthHeaderValue: vi.fn().mockResolvedValue({ ok: true, data: null }),
-    testLlamaCppConnection: vi.fn().mockResolvedValue({ ok: true, data: { endpoint: '/v1/chat/completions', models: ['test-model'] } }),
-  testOllamaConnection: vi.fn().mockResolvedValue({
+    getRemoteAuthHeaderStatus: vi.fn<VaultClients['getRemoteAuthHeaderStatus']>().mockResolvedValue({
+      ok: true,
+      data: { ollama: null, llamaCpp: null },
+    }),
+    saveRemoteAuthHeaderValue: vi.fn<VaultClients['saveRemoteAuthHeaderValue']>().mockResolvedValue({ ok: true, data: null }),
+    testLlamaCppConnection: vi.fn<VaultClients['testLlamaCppConnection']>().mockResolvedValue({
+      ok: true,
+      data: { endpoint: '/v1/chat/completions', models: ['test-model'] },
+    }),
+    testOllamaConnection: vi.fn<VaultClients['testOllamaConnection']>().mockResolvedValue({
       ok: true,
       data: {
         endpoint: 'http://localhost:11434',
@@ -218,66 +128,82 @@ export function createVaultAPIMock() {
     }),
 
     // Tag operations
-    getDocumentTags: vi.fn().mockResolvedValue({
+    getDocumentTags: vi.fn<VaultClients['getDocumentTags']>().mockResolvedValue({
       ok: true,
       data: { documentId: 'test-document', tags: [] },
     }),
-    listAllTags: vi.fn().mockResolvedValue({
+    listAllTags: vi.fn<VaultClients['listAllTags']>().mockResolvedValue({
       ok: true,
       data: { tags: [] },
     }),
-    generateTagsForDocument: vi.fn().mockResolvedValue({ ok: true, data: [] }),
-    applyTags: vi.fn().mockResolvedValue({ ok: true, data: [] }),
-    removeTagFromDocument: vi.fn().mockResolvedValue({ ok: true, data: null }),
+    generateTagsForDocument: vi.fn<VaultClients['generateTagsForDocument']>().mockResolvedValue({ ok: true, data: [] }),
+    applyTags: vi.fn<VaultClients['applyTags']>().mockResolvedValue({ ok: true, data: [] }),
+    removeTagFromDocument: vi.fn<VaultClients['removeTagFromDocument']>().mockResolvedValue({ ok: true, data: null }),
 
-    cancelIndexing: vi.fn().mockResolvedValue({ success: true }),
+    cancelIndexing: vi.fn<VaultClients['cancelIndexing']>().mockResolvedValue({ ok: true, data: null }),
 
     // Conversation operations
-    getConversationMessages: vi.fn().mockResolvedValue({
+    getConversationMessages: vi.fn<VaultClients['getConversationMessages']>().mockResolvedValue({
       ok: true,
       data: { messages: [], total: 0 },
     }),
 
     // Workspace note operations
-    listWorkspaceNotes: vi.fn().mockResolvedValue({
+    listWorkspaceNotes: vi.fn<VaultClients['listWorkspaceNotes']>().mockResolvedValue({
       ok: true,
       data: { notes: [] },
     }),
-    createWorkspaceNote: vi.fn().mockResolvedValue({
+    createWorkspaceNote: vi.fn<VaultClients['createWorkspaceNote']>().mockResolvedValue({
       ok: true,
       data: {
+        revision: 1,
         id: 'test-note',
         title: 'Test note',
+        journalId: null,
         content: '',
         linkedDocumentIds: [],
         linkedConversationIds: [],
         highlights: [],
         stickyNotes: [],
         conversationSnapshots: [],
+        sources: [],
+        citations: [],
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: '2026-01-01T00:00:00.000Z',
       },
     }),
-    captureReference: vi.fn().mockResolvedValue({ ok: true, data: { noteId: 'note', noteTitle: 'Journal', linkedDocumentCount: 0, snapshotId: 'snapshot' } }),
-    updateWorkspaceNote: vi.fn().mockImplementation(async (note) => ({
+    captureReference: vi.fn<VaultClients['captureReference']>().mockResolvedValue({
+      ok: true,
+      data: { noteId: 'note', noteTitle: 'Journal', linkedDocumentCount: 0, snapshotId: 'snapshot' },
+    }),
+    updateWorkspaceNote: vi.fn<VaultClients['updateWorkspaceNote']>().mockImplementation(async (note) => ({
       ok: true,
       data: note,
     })),
-    listVaultConflicts: vi.fn().mockResolvedValue({ ok: true, data: [] }),
-    dismissVaultConflicts: vi.fn().mockResolvedValue({ ok: true, data: null }),
+    listVaultConflicts: vi.fn<VaultClients['listVaultConflicts']>().mockResolvedValue({ ok: true, data: [] }),
+    dismissVaultConflicts: vi.fn<VaultClients['dismissVaultConflicts']>().mockResolvedValue({ ok: true, data: null }),
 
     // Branching, starters, and passage references
-    listConversationTangents: vi.fn().mockResolvedValue({ ok: true, data: [] }),
-    createConversationTangent: vi.fn().mockResolvedValue({ ok: false, error: 'No tangent fixture configured' }),
-    listCodeTangents: vi.fn().mockResolvedValue({ ok: true, data: [] }),
-    listCodeTangentSummaries: vi.fn().mockResolvedValue({ ok: true, data: [] }),
-    createCodeTangent: vi.fn().mockResolvedValue({ ok: false, error: 'No tangent fixture configured' }),
-    promoteConversationTangent: vi.fn().mockResolvedValue({ ok: false, error: 'No tangent fixture configured' }),
-    truncateConversationAfter: vi.fn().mockResolvedValue({
+    listConversationTangents: vi.fn<VaultClients['listConversationTangents']>().mockResolvedValue({ ok: true, data: [] }),
+    createConversationTangent: vi.fn<VaultClients['createConversationTangent']>().mockResolvedValue({
+      ok: false,
+      error: 'No tangent fixture configured',
+    }),
+    listCodeTangents: vi.fn<VaultClients['listCodeTangents']>().mockResolvedValue({ ok: true, data: [] }),
+    listCodeTangentSummaries: vi.fn<VaultClients['listCodeTangentSummaries']>().mockResolvedValue({ ok: true, data: [] }),
+    createCodeTangent: vi.fn<VaultClients['createCodeTangent']>().mockResolvedValue({
+      ok: false,
+      error: 'No tangent fixture configured',
+    }),
+    promoteConversationTangent: vi.fn<VaultClients['promoteConversationTangent']>().mockResolvedValue({
+      ok: false,
+      error: 'No tangent fixture configured',
+    }),
+    truncateConversationAfter: vi.fn<VaultClients['truncateConversationAfter']>().mockResolvedValue({
       ok: true,
       data: { conversationId: 'test-conversation', deletedCount: 0, messages: [] },
     }),
-    continueInNewConversation: vi.fn().mockResolvedValue({
+    continueInNewConversation: vi.fn<VaultClients['continueInNewConversation']>().mockResolvedValue({
       ok: true,
       data: {
         conversation: {
@@ -287,7 +213,7 @@ export function createVaultAPIMock() {
         },
       },
     }),
-    forkConversation: vi.fn().mockResolvedValue({
+    forkConversation: vi.fn<VaultClients['forkConversation']>().mockResolvedValue({
       ok: true,
       data: {
         conversation: {
@@ -298,11 +224,18 @@ export function createVaultAPIMock() {
         copiedMessageCount: 0,
       },
     }),
-    regenerateResponse: vi.fn().mockResolvedValue({
+    regenerateResponse: vi.fn<VaultClients['regenerateResponse']>().mockResolvedValue({
       ok: true,
-      data: { conversationId: 'test-conversation', messages: [], contextUsed: 0 },
+      data: {
+        conversationId: 'test-conversation',
+        message: '',
+        messages: [],
+        contextUsed: 0,
+        sources: [],
+        timingMetrics: null,
+      },
     }),
-    compactConversation: vi.fn().mockResolvedValue({
+    compactConversation: vi.fn<VaultClients['compactConversation']>().mockResolvedValue({
       ok: true,
       data: {
         compaction: {
@@ -318,8 +251,8 @@ export function createVaultAPIMock() {
         },
       },
     }),
-    cancelConversationCompaction: vi.fn().mockResolvedValue({ ok: true, data: true }),
-    getConversationMemory: vi.fn().mockResolvedValue({
+    cancelConversationCompaction: vi.fn<VaultClients['cancelConversationCompaction']>().mockResolvedValue({ ok: true, data: true }),
+    getConversationMemory: vi.fn<VaultClients['getConversationMemory']>().mockResolvedValue({
       ok: true,
       data: {
         conversationId: 'test-conversation',
@@ -339,7 +272,7 @@ export function createVaultAPIMock() {
         featureEnabled: false,
       },
     }),
-    generateChatStarters: vi.fn().mockResolvedValue({
+    generateChatStarters: vi.fn<VaultClients['generateChatStarters']>().mockResolvedValue({
       ok: true,
       data: {
         fingerprint: 'test',
@@ -348,7 +281,7 @@ export function createVaultAPIMock() {
         documentCount: 0,
       },
     }),
-    createPassageReference: vi.fn().mockResolvedValue({
+    createPassageReference: vi.fn<VaultClients['createPassageReference']>().mockResolvedValue({
       ok: true,
       data: {
         id: 'test-reference',
@@ -363,12 +296,12 @@ export function createVaultAPIMock() {
         createdAt: '2026-01-01T00:00:00.000Z',
       },
     }),
-    listPassageReferences: vi.fn().mockResolvedValue({ ok: true, data: [] }),
+    listPassageReferences: vi.fn<VaultClients['listPassageReferences']>().mockResolvedValue({ ok: true, data: [] }),
 
     // Off-device backup (encrypted archive).
     // Unconfigured by default: the block renders its setup CTA and nothing
     // else, so tests that are not about archives are unaffected.
-    getArchiveStatus: vi.fn().mockResolvedValue({
+    getArchiveStatus: vi.fn<VaultClients['getArchiveStatus']>().mockResolvedValue({
       ok: true,
       data: {
         configured: false,
@@ -384,33 +317,33 @@ export function createVaultAPIMock() {
         archives: [],
       },
     }),
-    beginArchiveSetup: vi.fn().mockResolvedValue({
+    beginArchiveSetup: vi.fn<VaultClients['beginArchiveSetup']>().mockResolvedValue({
       ok: true,
       data: { recoveryWords: [], confirmIndices: [] },
     }),
     confirmArchiveSetup: vi
-      .fn()
+      .fn<VaultClients['confirmArchiveSetup']>()
       .mockResolvedValue({ ok: false, error: 'not configured in this test' }),
     chooseArchiveDestination: vi
-      .fn()
+      .fn<VaultClients['chooseArchiveDestination']>()
       .mockResolvedValue({ ok: false, error: 'not configured in this test' }),
     setArchiveKeepCount: vi
-      .fn()
+      .fn<VaultClients['setArchiveKeepCount']>()
       .mockResolvedValue({ ok: false, error: 'not configured in this test' }),
     setArchivePassphrase: vi
-      .fn()
+      .fn<VaultClients['setArchivePassphrase']>()
       .mockResolvedValue({ ok: false, error: 'not configured in this test' }),
-    rotateRecoveryCode: vi.fn().mockResolvedValue({
+    rotateRecoveryCode: vi.fn<VaultClients['rotateRecoveryCode']>().mockResolvedValue({
       ok: true,
       data: { recoveryWords: [], confirmIndices: [] },
     }),
     disableArchive: vi
-      .fn()
+      .fn<VaultClients['disableArchive']>()
       .mockResolvedValue({ ok: false, error: 'not configured in this test' }),
     createArchiveNow: vi
-      .fn()
+      .fn<VaultClients['createArchiveNow']>()
       .mockResolvedValue({ ok: false, error: 'not configured in this test' }),
-    restoreArchive: vi.fn().mockResolvedValue({
+    restoreArchive: vi.fn<VaultClients['restoreArchive']>().mockResolvedValue({
       ok: true,
       data: {
         outcome: 'cancelled',
@@ -423,7 +356,7 @@ export function createVaultAPIMock() {
     }),
 
     // Transcription
-    transcribeFile: vi.fn().mockResolvedValue({
+    transcribeFile: vi.fn<VaultClients['transcribeFile']>().mockResolvedValue({
       ok: true,
       data: {
         filePath: '/vault/voice-memo.m4a',
@@ -433,25 +366,32 @@ export function createVaultAPIMock() {
         text: '',
       },
     }),
-    transcribeSpeech: vi.fn().mockResolvedValue({ ok: true, data: { text: '', language: 'en', durationMs: 0 } }),
+    transcribeSpeech: vi.fn<VaultClients['transcribeSpeech']>().mockResolvedValue({
+      ok: true,
+      data: { text: '', language: 'en', durationMs: 0 },
+    }),
     getTranscriptionStatus: vi
-      .fn()
-      .mockResolvedValue({ ok: true, data: {
-        modelReady: false,
-        modelName: null,
-        voiceModel: { modelId: 'whisper-tiny-q8', modelName: 'Whisper Tiny', downloadBytes: 41_841_632, license: 'MIT' },
-      } }),
+      .fn<VaultClients['getTranscriptionStatus']>()
+      .mockResolvedValue({
+        ok: true,
+        data: {
+          modelReady: false,
+          modelName: null,
+          modelId: null,
+          voiceModel: { modelId: 'whisper-tiny-q8', modelName: 'Whisper Tiny', downloadBytes: 41_841_632, license: 'MIT' },
+        },
+      }),
 
     // A course's evidence index: ready unless a test says otherwise.
     courseIndexStatus: vi
-      .fn()
+      .fn<VaultClients['courseIndexStatus']>()
       .mockResolvedValue({ ok: true, data: { state: 'ready', mode: 'hybrid' } }),
-    courseIndexOpen: vi.fn().mockResolvedValue({ ok: true, data: null }),
-    courseIndexClose: vi.fn().mockResolvedValue({ ok: true, data: null }),
+    courseIndexOpen: vi.fn<VaultClients['courseIndexOpen']>().mockResolvedValue({ ok: true, data: null }),
+    courseIndexClose: vi.fn<VaultClients['courseIndexClose']>().mockResolvedValue({ ok: true, data: null }),
 
     // Learning Tangents
     createLearningTangent: vi
-      .fn()
+      .fn<VaultClients['createLearningTangent']>()
       .mockImplementation(async (request) => ({
         ok: true,
         data: {
@@ -473,20 +413,44 @@ export function createVaultAPIMock() {
           contextMessageCount: 1,
         },
       })),
-    listLearningTangents: vi.fn().mockResolvedValue({ ok: true, data: [] }),
+    listLearningTangents: vi.fn<VaultClients['listLearningTangents']>().mockResolvedValue({ ok: true, data: [] }),
     createTutorChat: vi
-      .fn()
-      .mockImplementation(async (request) => ({
-        ok: true,
-        data: {
-          id: 'mock-tutor-chat-id',
-          title: request.title,
-          programId: request.programId,
-          lessonId: request.lessonId,
-          updatedAt: new Date().toISOString(),
-        },
-      })),
-    deepenLearningSection: vi.fn().mockResolvedValue({
+      .fn<VaultClients['createTutorChat']>()
+      .mockImplementation(async (request) => {
+        const now = new Date().toISOString();
+        return {
+          ok: true,
+          data: {
+            id: 'mock-tutor-chat-id',
+            title: request.title,
+            modelChoice: { kind: 'default' },
+            systemPrompt: null,
+            createdAt: now,
+            updatedAt: now,
+            messageCount: 0,
+            totalTokens: 0,
+            spaceId: null,
+            isSaved: null,
+            isBookmarked: null,
+            isPinned: null,
+            isArchived: null,
+            savedAt: null,
+            bookmarkedAt: null,
+            pinnedAt: null,
+            archivedAt: null,
+            lastMessagePreview: null,
+            compaction: null,
+            forkedFromConversationId: null,
+            forkedFromMessageId: null,
+            explorerRoot: null,
+            reviewId: null,
+            programId: request.programId,
+            lessonId: request.lessonId,
+            tangentParentId: null,
+          },
+        };
+      }),
+    deepenLearningSection: vi.fn<VaultClients['deepenLearningSection']>().mockResolvedValue({
       ok: true,
       data: {
         lessonId: 'mock-lesson',
@@ -497,7 +461,7 @@ export function createVaultAPIMock() {
         },
       },
     }),
-    critiqueLessonResponse: vi.fn().mockResolvedValue({
+    critiqueLessonResponse: vi.fn<VaultClients['critiqueLessonResponse']>().mockResolvedValue({
       ok: true,
       data: {
         verdict: 'solid',
@@ -564,7 +528,7 @@ export function createVaultAPIMock() {
         }
       });
     }),
-  } satisfies Partial<VaultClients> & { __reset: () => void };
+  } satisfies Partial<VaultClients> & VaultClientMocks & { __reset: () => void };
 
   return api;
 }

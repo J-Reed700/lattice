@@ -28,7 +28,7 @@ import type {
 } from '../../src/lib/bindings';
 import { makeAppSettings } from '../../src/tests/fixtures/appSettings';
 import { installShell, STAMP, type ShellBackend } from './shell';
-import { serveCommands, type Fixture, type MockArgs } from './tauri';
+import { serveCommands, type Fixture } from './tauri';
 
 export const REPO_ROOT = '/fixtures/lattice-demo';
 export const AUTH_PATH = 'src/auth.ts';
@@ -809,11 +809,10 @@ export async function installGitReviewFixture(page: Page, options: GitReviewFixt
       return { conversation: found };
     },
     create_conversation: (args) => {
-      const req = args.request as { title?: string; spaceId?: string } | undefined;
       const created: Fixture<ConversationDto> = {
         id: `conv-created-${nextConversationId++}`,
-        title: req?.title ?? 'Review thread',
-        spaceId: req?.spaceId ?? 'space_general',
+        title: args.request?.title ?? 'Review thread',
+        spaceId: 'space_general',
         isArchived: false,
         createdAt: STAMP,
         updatedAt: STAMP,
@@ -841,7 +840,7 @@ export async function installGitReviewFixture(page: Page, options: GitReviewFixt
       const msgs = messagesByConversation.get(id) ?? [];
       return { messages: msgs, total: msgs.length };
     },
-    chat_with_conversation: (args: MockArgs) => {
+    chat_with_conversation: (args) => {
       const conversationId = String(args.conversationId);
       const question = String(args.message ?? '');
       const answer = `Explanation for: ${question}`;

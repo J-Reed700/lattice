@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 
 import { CONVERSATION, installChatFixture } from './chat';
-import { serveCommands, type MockArgs } from './tauri';
+import { serveCommands } from './tauri';
 
 export const SAID = 'Why do some volcanoes erupt?';
 
@@ -13,7 +13,7 @@ export async function installVoiceFixture(page: Page) {
   const { handlers } = await serveCommands(page, () => ({}));
   const speechStatus = handlers.get_speech_status;
   await serveCommands(page, () => ({
-    get_speech_status: async (args: MockArgs) => ({ ...(await speechStatus?.(args)), modelReady: true }),
+    get_speech_status: async () => ({ ...(await speechStatus?.()), modelReady: true }),
     get_transcription_status: () => ({ modelReady: true, modelName: 'Whisper Tiny', voiceModel: WHISPER }),
     transcribe_speech: () => ({ text: SAID, language: 'en', durationMs: 3_000 }),
     // A fifth of a second of silence at Kokoro's rate.
