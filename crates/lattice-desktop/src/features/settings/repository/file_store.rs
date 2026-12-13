@@ -224,9 +224,11 @@ impl SettingsRepository {
 /// compression, so it takes the new one (the index rebuilds on the next
 /// start); any other setting is kept.
 fn release_untouched_vector_compression(
-    settings: &mut crate::features::settings::dto::SettingsDto,
+    settings: &mut lattice_core::application::contracts::settings::SettingsDto,
 ) {
-    use crate::features::settings::dto::{VectorIndexCompressionModeDto, VectorQuantizationDto};
+    use lattice_core::application::contracts::settings::{
+        VectorIndexCompressionModeDto, VectorQuantizationDto,
+    };
 
     let stored = &mut settings.search.vector_index_compression;
     if stored.mode == VectorIndexCompressionModeDto::Truncated
@@ -240,13 +242,15 @@ fn release_untouched_vector_compression(
 /// Versions 1 and 2 judged 48 reranking candidates by default; version 3
 /// judges the whole 64-candidate pool the rank fusion was measured on. A
 /// document still on 48 never chose it, so it moves; any other count stays.
-fn release_untouched_rerank_candidates(settings: &mut crate::features::settings::dto::SettingsDto) {
+fn release_untouched_rerank_candidates(
+    settings: &mut lattice_core::application::contracts::settings::SettingsDto,
+) {
     const OLD_RERANK_MAX_CANDIDATES: u32 = 48;
 
     let tuning = &mut settings.search.retrieval_tuning;
     if tuning.rerank_max_candidates == OLD_RERANK_MAX_CANDIDATES {
         tuning.rerank_max_candidates =
-            crate::features::settings::dto::RetrievalTuningSettingsDto::default()
+            lattice_core::application::contracts::settings::RetrievalTuningSettingsDto::default()
                 .rerank_max_candidates;
     }
 }
@@ -256,12 +260,14 @@ fn release_untouched_rerank_candidates(settings: &mut crate::features::settings:
 /// with a presence penalty of 1.5 that older documents fill in on read).
 /// Temperature was 0.7 in both. A value still exactly on the old default was
 /// never tuned, so it moves; any other value was someone's choice and stays.
-fn release_untouched_answer_sampling(settings: &mut crate::features::settings::dto::SettingsDto) {
+fn release_untouched_answer_sampling(
+    settings: &mut lattice_core::application::contracts::settings::SettingsDto,
+) {
     const OLD_TOP_P: f32 = 0.9;
     const OLD_TOP_K: i32 = 40;
     const OLD_REPEAT_PENALTY: f32 = 1.1;
 
-    let defaults = crate::features::settings::dto::LLMSettingsDto::default();
+    let defaults = lattice_core::application::contracts::settings::LLMSettingsDto::default();
     let stored = &mut settings.llm;
     if stored.top_p == OLD_TOP_P {
         stored.top_p = defaults.top_p;

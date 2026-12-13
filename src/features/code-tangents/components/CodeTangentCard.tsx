@@ -1,11 +1,12 @@
 import { useCallback, useState } from 'react';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronUp, GitBranch, PanelRightOpen, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, GitBranch, PanelRightOpen, Pencil, X } from 'lucide-react';
 
 import { CodeExcerpt } from '@/components/CodeExcerpt';
 import { IconButton } from '@/components/ui/IconButton';
-import { ChatPanel, conversationUiStore, TangentConversation } from '@/features/chat';
+import { InlineTitleEditor } from '@/components/ui/InlineTitleEditor';
+import { ChatPanel, conversationUiStore, TangentConversation, useRenameConversation } from '@/features/chat';
 import { describeLineRange, quotedLines, shortRevision } from '@/utils/codeRange';
 
 import { refreshCodeTangent } from '../api/queries';
@@ -27,6 +28,8 @@ export function CodeTangentCard({ tangent, onClose, autoFocus = false }: {
 }) {
   const queryClient = useQueryClient();
   const [collapsed, setCollapsed] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const renameConversation = useRenameConversation();
   const { anchor } = tangent;
   const refresh = useCallback(() => refreshCodeTangent(queryClient, tangent), [queryClient, tangent]);
   const openInPanel = () => conversationUiStore.setState({ requestedTangent: { parentId: tangent.parentId, tangentId: tangent.id } });
@@ -44,12 +47,33 @@ export function CodeTangentCard({ tangent, onClose, autoFocus = false }: {
     >
       <header className="flex h-9 items-center gap-1 border-b border-border-subtle px-2.5">
         <GitBranch className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
-        <h3 className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-text-primary" title={tangent.title}>
-          {tangent.title}
-          {anchor.revision && <span className="font-normal text-text-muted"> · commit {shortRevision(anchor.revision)}</span>}
-        </h3>
-        {tangent.replies > 0 && (
+        {renaming ? (
+          <InlineTitleEditor
+            key={tangent.id}
+            value={tangent.title}
+            ariaLabel={`Rename tangent: ${tangent.title}`}
+            emptyMessage="Tangent title cannot be empty."
+            saveLabel="Save tangent title"
+            onSave={(nextTitle) => renameConversation(tangent.id, nextTitle)}
+            onCancel={() => setRenaming(false)}
+          />
+        ) : (
+          <h3
+            onDoubleClick={() => setRenaming(true)}
+            className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-text-primary"
+            title={tangent.title}
+          >
+            {tangent.title}
+            {anchor.revision && <span className="font-normal text-text-muted"> · commit {shortRevision(anchor.revision)}</span>}
+          </h3>
+        )}
+        {!renaming && tangent.replies > 0 && (
           <span className="shrink-0 text-[11px] tabular-nums text-text-muted">{tangent.replies === 1 ? '1 answer' : `${tangent.replies} answers`}</span>
+        )}
+        {!renaming && (
+          <IconButton label="Rename tangent" onClick={() => setRenaming(true)}>
+            <Pencil />
+          </IconButton>
         )}
         <IconButton label="Open in panel" onClick={openInPanel}><PanelRightOpen /></IconButton>
         <IconButton label={collapsed ? 'Show the conversation' : 'Hide the conversation'} onClick={() => setCollapsed((value) => !value)}>

@@ -40,7 +40,19 @@ function widestIn(row: number): number {
   return Math.max(TANGENT_MIN, Math.min(TANGENT_MAX, room));
 }
 
-const TangentDockContext = createContext<{ expanded: boolean; toggleExpanded: () => void } | null>(null);
+const TangentDockContext = createContext<{
+  expanded: boolean;
+  toggleExpanded: () => void;
+  collapseExpanded: () => void;
+} | null>(null);
+
+/** Shrinks an expanded tangent dock (e.g. when a file reference is clicked so the revealed code is visible). */
+export function useCollapseTangentDock(): () => void {
+  const dock = useContext(TangentDockContext);
+  return dock ? dock.collapseExpanded : NOOP;
+}
+
+const NOOP = () => {};
 
 /**
  * The panel a conversation's tangents, or a course's, open in. Its left edge
@@ -59,7 +71,14 @@ export function TangentDock({ id, label, onClose, children }: {
   const [expanded, setExpanded] = useState(false);
   const widest = widestIn(row);
   const width = Math.min(preferred, widest);
-  const dock = useMemo(() => ({ expanded, toggleExpanded: () => setExpanded((value) => !value) }), [expanded]);
+  const dock = useMemo(
+    () => ({
+      expanded,
+      toggleExpanded: () => setExpanded((value) => !value),
+      collapseExpanded: () => setExpanded(false),
+    }),
+    [expanded],
+  );
 
   useEffect(() => {
     const element = dockRef.current?.parentElement;

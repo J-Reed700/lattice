@@ -19,12 +19,15 @@
 
 /* Focus ------------------------------------------------------------------------ */
 
-/* One file at a time, a whole strip wide: a swipe lands on the next, never between. */
-.review-strip[data-zoom='focus'] .review-strip__scroller {
+/* One file at a time, a whole strip wide: a swipe lands on the next, never between.
+   Suspended while a programmatic jump repositions the virtualised strip so WebKit
+   cannot snap back to a previously mounted column before the target renders. */
+.review-strip[data-zoom='focus'] .review-strip__scroller:not([data-jumping]) {
   scroll-snap-type: x mandatory;
 }
 
 .review-strip[data-zoom='focus'] .review-slot {
+  scroll-snap-align: start;
   scroll-snap-stop: always;
 }
 

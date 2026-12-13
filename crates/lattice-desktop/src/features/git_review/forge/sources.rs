@@ -17,7 +17,7 @@ use crate::features::git_review::errors::no_folder;
 use crate::features::git_review::repository::ReviewRecord;
 use crate::features::git_review::service::GitReviewService;
 use crate::features::git_review::session::ReviewSession;
-use lattice_core::application::ports::forge::{ForgePort, ForgeProject};
+use lattice_core::application::ports::forge::{ForgeProject, ForgeReadPort};
 use lattice_core::application::ports::git_repository::{FileText, ReadLimits};
 use lattice_core::domain::git_review::{ChangeRequestRef, CommitId, RepoPath};
 use lattice_core::shared::{AppError, Result};
@@ -34,7 +34,7 @@ pub trait RemoteVersions: Send + Sync + std::fmt::Debug {
 /// A change request's host as a place to read files from.
 #[derive(Debug)]
 pub struct ForgeVersions {
-    forge: Arc<dyn ForgePort>,
+    forge: Arc<dyn ForgeReadPort>,
     project: ForgeProject,
     runtime: Handle,
 }
@@ -42,7 +42,7 @@ pub struct ForgeVersions {
 impl ForgeVersions {
     /// Reads through `forge`, which serves the project of `cr`. Made from
     /// async code, so the runtime it waits on is the one it was made on.
-    pub fn new(forge: Arc<dyn ForgePort>, cr: &ChangeRequestRef) -> Result<Self> {
+    pub fn new(forge: Arc<dyn ForgeReadPort>, cr: &ChangeRequestRef) -> Result<Self> {
         let runtime = Handle::try_current().map_err(|_| {
             AppError::InternalError("Reading from a code host needs the app's runtime.".to_owned())
         })?;

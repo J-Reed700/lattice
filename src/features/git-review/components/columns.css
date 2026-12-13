@@ -17,15 +17,16 @@
   min-height: 0;
 }
 
-/* Sideways by trackpad, shift-wheel or keys; a column's start snaps to the
-   strip's edge only when it is near, so free scrolling still works. The file
-   rail's width, when it overlays the strip, is `--review-rail-width`. */
+/* Sideways by trackpad, shift-wheel or keys. CSS scroll-snap is kept off the
+   virtualised strip because mutating mounted snap targets during a scroll
+   triggers WebKit resnap cascades; overflow-anchor is off for the same reason.
+   The file rail's width, when it overlays the strip, is `--review-rail-width`. */
 .review-strip__scroller {
   flex: 1;
   min-height: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  scroll-snap-type: x proximity;
+  overflow-anchor: none;
   scroll-padding-inline-start: var(--review-rail-width, 0px);
   overscroll-behavior-x: contain;
 }
@@ -35,13 +36,12 @@
   height: 100%;
 }
 
-/* A column and the divider that starts its directory, snapped to as one. */
+/* A column and the divider that starts its directory. */
 .review-slot {
   position: absolute;
   top: 0;
   bottom: 0;
   display: flex;
-  scroll-snap-align: start;
 }
 
 .review-divider {

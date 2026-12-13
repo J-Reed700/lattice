@@ -100,6 +100,7 @@ beforeEach(() => {
     sendMessage: vi.fn().mockResolvedValue('answered'),
     cancelGeneration: vi.fn().mockResolvedValue(undefined),
     deleteConversation: vi.fn().mockResolvedValue(true),
+    renameConversation: vi.fn().mockResolvedValue(true),
     setSelectedSpace: vi.fn(),
     regenerateResponse: vi.fn(),
   };
@@ -120,8 +121,8 @@ describe('CourseTangentChat', () => {
     expect(within(chat).getByText('They checked each other.')).toBeInTheDocument();
     expect(screen.queryByText('Context about the Senate')).not.toBeInTheDocument();
     expect(mocks.chatProps).toMatchObject({ embedded: true, autoFocus: true });
-    expect(screen.getByText('Tangent · Consuls')).toBeInTheDocument();
-    expect(screen.getByText('Ancient Rome · The Republic')).toBeInTheDocument();
+    expect(screen.getByText('Why two?')).toBeInTheDocument();
+    expect(screen.getByText('Ancient Rome · The Republic · Consuls')).toBeInTheDocument();
     expect(screen.getByText('The Republic › The Senate › Consuls')).toBeInTheDocument();
     expect(screen.getByText('Two consuls were elected each year.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Jump to lesson' })).not.toBeInTheDocument();
@@ -151,9 +152,19 @@ describe('CourseTangentChat', () => {
 
   it('names the lesson when the tangent has no section', async () => {
     renderChat({ tangent: { ...tangent, sectionTitle: null } });
-    expect(screen.getByText('Tangent · The Senate')).toBeInTheDocument();
+    expect(screen.getByText('Ancient Rome · The Republic · The Senate')).toBeInTheDocument();
     expect(screen.getByText('The Republic › The Senate')).toBeInTheDocument();
     await sharedChat();
+  });
+
+  it('renames the course tangent from its header', async () => {
+    renderChat();
+    await sharedChat();
+    fireEvent.click(screen.getByRole('button', { name: 'Rename tangent' }));
+    const input = screen.getByRole('textbox', { name: 'Rename tangent: Why two?' });
+    fireEvent.change(input, { target: { value: 'Dual consulship' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(mocks.store.renameConversation).toHaveBeenCalledWith('tangent-1', 'Dual consulship'));
   });
 
   it('gives an empty tangent a line about the passage and three starters, as data', async () => {

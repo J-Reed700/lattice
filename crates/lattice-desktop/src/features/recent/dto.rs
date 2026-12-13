@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub use lattice_core::application::contracts::recent_documents::RecentDocumentRecord as RecentDocumentDto;
+use lattice_core::application::contracts::recent_documents::RecentDocumentRecord as RecentDocumentDto;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrackAccessRequestDto {

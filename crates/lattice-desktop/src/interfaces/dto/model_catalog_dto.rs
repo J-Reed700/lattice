@@ -21,16 +21,16 @@ pub enum ModelCategoryDto {
     Speech,
 }
 
-impl From<crate::features::model_management::domain::ModelCategory> for ModelCategoryDto {
-    fn from(domain: crate::features::model_management::domain::ModelCategory) -> Self {
+impl From<lattice_core::domain::models::selection::ModelCategory> for ModelCategoryDto {
+    fn from(domain: lattice_core::domain::models::selection::ModelCategory) -> Self {
         match domain {
-            crate::features::model_management::domain::ModelCategory::LLM => Self::LLM,
-            crate::features::model_management::domain::ModelCategory::Embedding => Self::Embedding,
-            crate::features::model_management::domain::ModelCategory::OCR => Self::OCR,
-            crate::features::model_management::domain::ModelCategory::Transcription => {
+            lattice_core::domain::models::selection::ModelCategory::LLM => Self::LLM,
+            lattice_core::domain::models::selection::ModelCategory::Embedding => Self::Embedding,
+            lattice_core::domain::models::selection::ModelCategory::OCR => Self::OCR,
+            lattice_core::domain::models::selection::ModelCategory::Transcription => {
                 Self::Transcription
             }
-            crate::features::model_management::domain::ModelCategory::Speech => Self::Speech,
+            lattice_core::domain::models::selection::ModelCategory::Speech => Self::Speech,
         }
     }
 }
@@ -46,12 +46,12 @@ pub enum PerformanceTierDto {
     Accurate,
 }
 
-impl From<crate::features::model_management::domain::PerformanceTier> for PerformanceTierDto {
-    fn from(domain: crate::features::model_management::domain::PerformanceTier) -> Self {
+impl From<lattice_core::domain::models::selection::PerformanceTier> for PerformanceTierDto {
+    fn from(domain: lattice_core::domain::models::selection::PerformanceTier) -> Self {
         match domain {
-            crate::features::model_management::domain::PerformanceTier::Fast => Self::Fast,
-            crate::features::model_management::domain::PerformanceTier::Balanced => Self::Balanced,
-            crate::features::model_management::domain::PerformanceTier::Accurate => Self::Accurate,
+            lattice_core::domain::models::selection::PerformanceTier::Fast => Self::Fast,
+            lattice_core::domain::models::selection::PerformanceTier::Balanced => Self::Balanced,
+            lattice_core::domain::models::selection::PerformanceTier::Accurate => Self::Accurate,
         }
     }
 }
@@ -184,8 +184,8 @@ impl From<lattice_core::domain::models::selection::EmbeddingCompatibility>
     }
 }
 
-impl From<crate::features::model_management::domain::ModelMetadata> for ModelMetadataDto {
-    fn from(domain: crate::features::model_management::domain::ModelMetadata) -> Self {
+impl From<lattice_core::domain::models::selection::ModelMetadata> for ModelMetadataDto {
+    fn from(domain: lattice_core::domain::models::selection::ModelMetadata) -> Self {
         Self {
             id: domain.id,
             name: domain.name,

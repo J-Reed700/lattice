@@ -32,6 +32,8 @@ pub async fn git_review_set_publish_mode(
     let comments = parse_comments(&comment_ids)?;
     Ok(container
         .git_review()
+        .forge()
+        .publish()
         .set_publish_mode(&comments, PublishState::from(mode))
         .await?)
 }
@@ -48,6 +50,8 @@ pub async fn git_review_comment_now(
     let comment = parse_comment(&comment_id)?;
     Ok(container
         .git_review()
+        .forge()
+        .publish()
         .comment_now(&comment, as_file.unwrap_or(false))
         .await?)
 }
@@ -68,7 +72,9 @@ pub async fn git_review_submit_forge_review(
     let as_file = parse_comments(&file_comment_ids.unwrap_or_default())?;
     Ok(container
         .git_review()
-        .submit_forge_review(&id, &body, verdict.into(), &as_file)
+        .forge()
+        .publish()
+        .submit_review(&id, &body, verdict.into(), &as_file)
         .await?)
 }
 
@@ -83,7 +89,9 @@ pub async fn git_review_set_forge_resolved(
     let discussion = DiscussionId::parse(&discussion_id).map_err(AppError::from)?;
     Ok(container
         .git_review()
-        .set_forge_resolved(&discussion, resolved)
+        .forge()
+        .publish()
+        .set_resolved(&discussion, resolved)
         .await?)
 }
 
@@ -98,6 +106,8 @@ pub async fn git_review_post_timeline_comment(
     let id = args::review_id(&review_id)?;
     Ok(container
         .git_review()
+        .forge()
+        .publish()
         .post_timeline_comment(&id, &body)
         .await?)
 }

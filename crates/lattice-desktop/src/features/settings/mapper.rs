@@ -6,7 +6,7 @@
 //! Currently, settings use DTOs directly without separate domain models, but this mapper
 //! provides a place for future domain model conversion if needed.
 
-use crate::features::settings::dto::{
+use lattice_core::application::contracts::settings::{
     ExportSettingsRequestDto, ExportSettingsResponseDto, ImportSettingsRequestDto,
     ImportSettingsResponseDto, ResetSettingsRequestDto, SettingsCategory, SettingsDto,
     UpdateSettingsRequestDto, ValidationResult,

@@ -30,9 +30,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use lattice_core::application::ports::forge::{
-    ChangeRequest, ChangeRequestQuery, ChangeRequestSummary, CrRevisions, Fetched, ForgePort,
-    ForgeProject, ForgeThread, ForgeThreadId, ForgeUser, Listing, OutgoingComment, OutgoingReview,
-    PostedComment, PublishProgress, RemoteImage, SubmittedReview, TimelineItem, Validators,
+    ChangeRequest, ChangeRequestQuery, ChangeRequestSummary, CrRevisions, Fetched, ForgeImagePort,
+    ForgeProject, ForgeReadPort, ForgeThread, ForgeThreadId, ForgeUser, ForgeWritePort, Listing,
+    OutgoingComment, OutgoingReview, PostedComment, PublishProgress, RemoteImage, SubmittedReview,
+    TimelineItem, Validators,
 };
 use lattice_core::application::ports::git_repository::{
     ChangeSet, CommitSummary, FileText, ReadLimits,
@@ -86,7 +87,7 @@ pub(super) fn owner_and_repo(project: &ProjectPath) -> Result<(&str, &str)> {
 }
 
 #[async_trait]
-impl ForgePort for GithubForge {
+impl ForgeReadPort for GithubForge {
     fn kind(&self) -> ForgeKind {
         ForgeKind::GitHub
     }
@@ -156,7 +157,10 @@ impl ForgePort for GithubForge {
     async fn timeline(&self, cr: &ChangeRequestRef) -> Result<Listing<TimelineItem>> {
         self.read_timeline(cr).await
     }
+}
 
+#[async_trait]
+impl ForgeWritePort for GithubForge {
     async fn comment_now(
         &self,
         cr: &ChangeRequestRef,
@@ -199,7 +203,10 @@ impl ForgePort for GithubForge {
     ) -> Result<()> {
         self.resolve_thread(cr, thread, resolved).await
     }
+}
 
+#[async_trait]
+impl ForgeImagePort for GithubForge {
     async fn fetch_image(&self, url: &str, limit: u64) -> Result<RemoteImage> {
         images::fetch(&self.client, url, limit).await
     }

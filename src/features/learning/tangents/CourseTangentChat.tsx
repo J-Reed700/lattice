@@ -1,9 +1,11 @@
 import { useState } from 'react';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ExternalLink, GitBranch, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ExternalLink, GitBranch, Pencil, Trash2, X } from 'lucide-react';
 
 import { IconButton } from '@/components/ui/IconButton';
+import { InlineTitleEditor } from '@/components/ui/InlineTitleEditor';
+import { useRenameConversation } from '@/features/chat';
 import { ChatPanel } from '@/features/chat/components/ChatPanel';
 import { TangentConversation } from '@/features/chat/components/tangents/TangentConversation';
 import { TangentExpandButton } from '@/features/chat/components/tangents/TangentDock';
@@ -46,7 +48,9 @@ export function CourseTangentChat({
   const selectConversation = useConversationsStore((state) => state.selectConversation);
   const deleteConversation = useConversationsStore((state) => state.deleteConversation);
   const queryClient = useQueryClient();
+  const renameConversation = useRenameConversation();
   const [mutating, setMutating] = useState(false);
+  const [renaming, setRenaming] = useState(false);
 
   const handleOpenInChat = async () => {
     try {
@@ -90,21 +94,42 @@ export function CourseTangentChat({
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-surface">
-      <header className="tangent-panel-header flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle px-3">
+      <header className="tangent-panel-header flex h-12 shrink-0 items-center gap-1.5 border-b border-border-subtle px-3">
         <IconButton label="All course tangents" onClick={onBackToList}>
           <ArrowLeft className="h-4 w-4" />
         </IconButton>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-text-primary">
-            <GitBranch className="h-3.5 w-3.5 text-accent shrink-0" aria-hidden="true" />
-            <span className="truncate">
-              Tangent · {tangent.sectionTitle ?? tangent.lessonTitle}
-            </span>
+        {renaming ? (
+          <InlineTitleEditor
+            key={id}
+            value={tangent.title}
+            ariaLabel={`Rename tangent: ${tangent.title}`}
+            emptyMessage="Tangent title cannot be empty."
+            saveLabel="Save tangent title"
+            onSave={(nextTitle) => renameConversation(id, nextTitle)}
+            onCancel={() => setRenaming(false)}
+          />
+        ) : (
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-text-primary">
+              <GitBranch className="h-3.5 w-3.5 text-accent shrink-0" aria-hidden="true" />
+              <span
+                onDoubleClick={() => setRenaming(true)}
+                title={tangent.title}
+                className="truncate"
+              >
+                {tangent.title}
+              </span>
+            </div>
+            <p className="truncate text-[11px] text-text-muted">
+              {tangent.programTitle} · {tangent.moduleTitle} · {tangent.sectionTitle ?? tangent.lessonTitle}
+            </p>
           </div>
-          <p className="truncate text-[11px] text-text-muted">
-            {tangent.programTitle} · {tangent.moduleTitle}
-          </p>
-        </div>
+        )}
+        {!renaming && (
+          <IconButton label="Rename tangent" onClick={() => setRenaming(true)}>
+            <Pencil className="h-4 w-4" />
+          </IconButton>
+        )}
         <CitationVisibilityToggle compact className="h-8 min-h-8 w-8 justify-center px-0" />
         <IconButton label="Open in full Chat" onClick={() => void handleOpenInChat()}>
           <ExternalLink className="h-4 w-4" />

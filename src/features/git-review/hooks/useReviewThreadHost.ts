@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, type RefObject } from 'react';
 
-import { setReviewThreadHost } from '@/features/chat/model/reviewThreadHost';
+import { setReviewThreadHost } from '@/features/chat';
 import type * as Wire from '@/lib/bindings';
 
 import { gitReviewFocus } from '../model/chatFocus';
@@ -27,6 +27,8 @@ interface RevealingStrip {
 
 export interface UseReviewThreadHostOptions {
   reviewId: string;
+  /** The repository folder this review belongs to; `null` for forge-only reviews or before loading. */
+  root?: string | null;
   /** The round on screen; `null` until the review has loaded, when there is nothing to point at yet. */
   snapshotId: string | null;
   headKind: Wire.HeadKindDto | null;
@@ -45,11 +47,12 @@ export interface UseReviewThreadHostOptions {
  * references open. A reference to a column on screen scrolls to it and marks
  * the lines on their side; any other opens read-only beside the strip.
  *
- * Registered once and cleared on unmount; what it reads is the page as it is
- * when a turn is sent or a reference is clicked.
+ * Registered while open (updated if `root` resolves) and cleared on unmount;
+ * what it reads is the page as it is when a turn is sent or a reference is clicked.
  */
 export function useReviewThreadHost({
   reviewId,
+  root = null,
   snapshotId,
   headKind,
   filter,
@@ -95,10 +98,11 @@ export function useReviewThreadHost({
 
   useEffect(() => {
     setReviewThreadHost({
+      root,
       focusFor: (id) => focusFor(id),
       reveal: (target, range) => reveal(target, range),
       revealOnDisk: (path, range) => revealOnDisk(path, range),
     });
     return () => setReviewThreadHost(null);
-  }, []);
+  }, [root]);
 }

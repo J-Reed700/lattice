@@ -100,6 +100,24 @@ describe('useDownloadedModels', () => {
     await expect(act(() => (result.current[method] as (...a: string[]) => Promise<void>)(...args))).rejects.toThrow('model is loading');
   });
 
+  it('surfaces backend details when setActiveEmbeddingModel fails due to a missing sidecar', async () => {
+    const { result } = renderHook(() => useDownloadedModels(), { wrapper });
+    await waitFor(() => expect(result.current.downloadedModels).toHaveLength(3));
+
+    mocks.api.setActiveEmbeddingModel.mockResolvedValueOnce({
+      ok: false,
+      error: 'AI model not available',
+      details: {
+        code: 'MODEL_NOT_LOADED',
+        message: 'AI model not available',
+        details: "Lattice's bundled llama-server can't run on this machine: /target/debug/llama-server does not exist.",
+      },
+    });
+    await expect(act(() => result.current.setActiveEmbeddingModel('spare'))).rejects.toThrow(
+      "Lattice's bundled llama-server can't run on this machine: /target/debug/llama-server does not exist.",
+    );
+  });
+
   it('deletes a model and its file by default', async () => {
     const { result } = renderHook(() => useDownloadedModels(), { wrapper });
     await act(() => result.current.deleteDownloadedModel('spare'));

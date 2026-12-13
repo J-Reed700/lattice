@@ -7,7 +7,6 @@
 //!
 //! ## Public surface
 //!
-//! - `crate::features::model_management::domain`
 //! - `crate::features::model_management::use_cases`
 //! - `crate::features::model_management::commands` (basic)
 //! - `crate::features::model_management::commands_extra` (extended)
@@ -24,7 +23,6 @@ pub mod cache_adapter;
 pub mod commands;
 pub mod commands_extra;
 pub mod di;
-pub mod domain;
 pub mod header_source;
 pub mod huggingface_adapter;
 pub mod machine_probe;

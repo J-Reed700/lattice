@@ -133,7 +133,7 @@ pub async fn get_file_path_by_id(
 #[specta::specta]
 pub async fn get_indexed_folders(
     container: State<'_, Container>,
-) -> Result<Vec<file_commands::IndexedFolder>, ApiError> {
+) -> Result<Vec<lattice_core::application::contracts::file_library::IndexedFolder>, ApiError> {
     file_commands::get_indexed_folders(container)
         .await
         .map_err(ApiError::from)
@@ -144,7 +144,7 @@ pub async fn get_indexed_folders(
 pub async fn get_indexing_activities(
     limit: usize,
     container: State<'_, Container>,
-) -> Result<Vec<file_commands::IndexingActivity>, ApiError> {
+) -> Result<Vec<lattice_core::application::contracts::file_library::IndexingActivity>, ApiError> {
     file_commands::get_indexing_activities(container, limit)
         .await
         .map_err(ApiError::from)

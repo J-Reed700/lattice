@@ -124,7 +124,7 @@ export function ModelRolesProvider({ children }: ProviderProps) {
             await clearActiveEmbeddingModel();
           } else {
             await setActiveEmbeddingModel(modelId);
-            toast.info('Embedding model prepared. Restart Lattice to use its search index.');
+            toast.success('Embedding model activated');
           }
         } else if (role === 'utility') {
           if (modelId === null) {

@@ -313,7 +313,7 @@ export function ChatView() {
       ) : (
         <ConversationSidebar onCollapse={() => setSidebarCollapsed(true)} />
       )}
-      <ChatPanel showErrorBanner={sidebarCollapsed} />
+      <ChatPanel showErrorBanner={sidebarCollapsed} showHeaderTitle />
       <ReaderPane rowWidth={row.width} availableWidth={row.available} resetKey={activeConversationId} />
       <ConversationSpotlight isOpen={isSpotlightOpen} onClose={() => setIsSpotlightOpen(false)} />
     </div>

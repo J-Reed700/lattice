@@ -3,7 +3,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Archive,
-  Check,
   ClipboardCopy,
   Combine,
   GitBranch,
@@ -18,11 +17,11 @@ import {
   RotateCcw,
   Star,
   Trash2,
-  X,
 } from 'lucide-react';
 import { flushSync } from 'react-dom';
 
 import { IconButton } from '@/components/ui/IconButton';
+import { InlineTitleEditor } from '@/components/ui/InlineTitleEditor';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   formatJournalGroupLabel,
@@ -97,7 +96,12 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
   const [openActionsId, setOpenActionsId] = useState<string | null>(null);
   const [renamingConversationId, setRenamingConversationId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
-  useEffect(() => { if (isSelectionMode) { setRenamingConversationId(null); setRenameDraft(''); } }, [isSelectionMode]);
+  useEffect(() => {
+    if (isSelectionMode) {
+      setRenamingConversationId(null);
+      setRenameDraft('');
+    }
+  }, [isSelectionMode]);
   const spaceNameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const space of spaces) {
@@ -211,30 +215,6 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
   const cancelRenameConversation = () => {
     setRenamingConversationId(null);
     setRenameDraft('');
-  };
-
-  const saveConversationRename = async (
-    conversationId: string,
-    currentTitle: string
-  ) => {
-    const nextTitle = renameDraft.trim();
-    if (!nextTitle) {
-      toast.warning('Title required', {
-        message: 'Conversation title cannot be empty.',
-        duration: 2800,
-      });
-      return;
-    }
-
-    if (nextTitle === currentTitle.trim()) {
-      cancelRenameConversation();
-      return;
-    }
-
-    const didRename = await renameConversation(conversationId, nextTitle);
-    if (didRename) {
-      cancelRenameConversation();
-    }
   };
 
   const navRef = useRef<HTMLElement>(null);
@@ -391,55 +371,17 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
                       )}
 
                       {renamingConversationId === conversation.id ? (
-                        <div
-                          className="flex min-w-0 flex-1 items-center gap-1"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <input
-                            autoFocus
-                            value={renameDraft}
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                void saveConversationRename(
-                                  conversation.id,
-                                  conversation.title
-                                );
-                                return;
-                              }
-                              if (e.key === 'Escape') {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                cancelRenameConversation();
-                              }
-                            }}
-                            className="h-6 min-w-0 flex-1 rounded-sm border border-border-default bg-bg px-2 text-sm text-text-primary outline-hidden transition-colors duration-fast focus:border-accent"
-                            aria-label={`Rename conversation: ${conversation.title}`}
-                          />
-                          <IconButton
-                            label="Save conversation title"
-                            onClick={handleAsyncEvent(async (e) => {
-                              e.stopPropagation();
-                              await saveConversationRename(
-                                conversation.id,
-                                conversation.title
-                              );
-                            })}
-                          >
-                            <Check />
-                          </IconButton>
-                          <IconButton
-                            label="Cancel rename"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              cancelRenameConversation();
-                            }}
-                          >
-                            <X />
-                          </IconButton>
-                        </div>
+                        <InlineTitleEditor
+                          key={conversation.id}
+                          value={conversation.title}
+                          draft={renameDraft}
+                          onDraftChange={setRenameDraft}
+                          ariaLabel={`Rename conversation: ${conversation.title}`}
+                          emptyMessage="Conversation title cannot be empty."
+                          saveLabel="Save conversation title"
+                          onSave={(nextTitle) => renameConversation(conversation.id, nextTitle)}
+                          onCancel={cancelRenameConversation}
+                        />
                       ) : (
                         <h3
                           className={`min-w-0 flex-1 truncate text-ui text-text-primary ${isActive ? 'font-medium' : 'font-normal'

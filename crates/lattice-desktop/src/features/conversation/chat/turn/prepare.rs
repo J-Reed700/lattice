@@ -1,9 +1,9 @@
 //! Stage 1: everything the turn establishes before it decides what to read.
 use super::budget::TurnBudget;
 use super::*;
-use crate::features::conversation::chat::ports::SettingsDto;
 use crate::features::conversation::ConversationServiceTrait;
 use lattice_core::application::contracts::images::ChatImageDto;
+use lattice_core::application::contracts::settings::SettingsDto;
 use lattice_core::application::contracts::turn_focus::TurnFocus;
 use lattice_core::application::ports::llm_port::{ModelRequirements, PinnedModel, ToolSupport};
 use lattice_core::application::ports::{LLMPort, ToolDefinition};

@@ -79,8 +79,8 @@ export const learningQuizOverviewKey = (programId: string) => ['learning-quiz-ov
 /** One quiz form: the runner's answers, then the result. */
 export const LEARNING_QUIZ_FORM_ROOT = ['learning-quiz-form'] as const;
 export const learningQuizFormKey = (formId: string | null) => [...LEARNING_QUIZ_FORM_ROOT, formId] as const;
-/** Every list of course tangents. */
-export const LEARNING_TANGENTS_ROOT = ['learning-tangents'] as const;
+/** Every list of course tangents. Under the conversation prefix, so renames reach them too. */
+export const LEARNING_TANGENTS_ROOT = conversationKeys.learningTangents;
 /** The tangents of every course, as the Library lists them. */
 export const LEARNING_ALL_TANGENTS_KEY = [...LEARNING_TANGENTS_ROOT, 'all'] as const;
 /** The tangents of one course. */

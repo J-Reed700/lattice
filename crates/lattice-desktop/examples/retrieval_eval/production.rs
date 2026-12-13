@@ -50,13 +50,13 @@ use lattice::features::indexing::engine::metadata_extractor::extract_metadata;
 use lattice::features::search::engine::reranker::Reranker;
 use lattice::features::search::engine::text_search::SqliteTextSearch;
 use lattice::features::search::use_cases::HybridSearchUseCase;
-use lattice::features::settings::dto::RetrievalTuningSettingsDto;
 use lattice::infrastructure::ml::tokenizer::load_tokenizer;
 use lattice::infrastructure::persistence::repositories::ChunkRepository;
 use lattice::infrastructure::vector_index::{USearchVectorIndex, VectorIndexCompression};
 use lattice_core::application::contracts::search::{
     BranchKind, RerankOptions, SearchModeDto, SearchRequestDto,
 };
+use lattice_core::application::contracts::settings::RetrievalTuningSettingsDto;
 use lattice_core::application::ports::vector_search_port::VectorIndexEntry;
 use lattice_core::application::ports::{EmbeddingPort, VectorSearchPort};
 use lattice_core::domain::value_objects::ContextualizedChunk;

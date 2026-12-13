@@ -1,6 +1,6 @@
 //! Validate Settings Use Case
 
-use crate::features::settings::dto::{SettingsDto, ValidationResult};
+use lattice_core::application::contracts::settings::{SettingsDto, ValidationResult};
 use lattice_core::application::ports::SettingsRepositoryPort;
 use std::sync::Arc;
 

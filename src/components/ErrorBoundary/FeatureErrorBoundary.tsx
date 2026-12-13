@@ -2,6 +2,8 @@ import React from 'react';
 
 import { RefreshCw } from 'lucide-react';
 
+import { requestWindowReload } from '@/shared/runtime/reloadGuard';
+
 import { ErrorBoundary } from './ErrorBoundary';
 import { sanitizeErrorMessage } from '../../utils/redact';
 
@@ -31,7 +33,7 @@ function FeatureErrorFallback({ error, reset, featureName, exhausted }: FeatureE
         {exhausted ? (
           <button
             type="button"
-            onClick={() => window.location.reload()}
+            onClick={() => void requestWindowReload()}
             className="mt-4 ml-2 inline-flex h-8 items-center gap-2 rounded-md border border-border-default bg-surface px-3 text-sm font-medium text-text-primary transition-colors duration-fast hover:bg-surface-raised"
           >
             Reload

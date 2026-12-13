@@ -14,6 +14,13 @@
 //! filesystem work does; the service never holds a database unit of work
 //! across it.
 
+mod facades;
+
+pub use facades::{
+    DiffsFacade, DiscussionsFacade, FiltersFacade, ForgeFacade, ForgePublishFacade, HandoffFacade,
+    PassFacade, SnapshotsFacade, WatcherFacade,
+};
+
 use super::diff_cache::DiffCache;
 use super::errors::{no_folder, review_not_found};
 use super::events::{NoEvents, ReviewEvents};
@@ -36,6 +43,7 @@ use lattice_core::application::ports::text_diff::TextDiffPort;
 use lattice_core::domain::git_review::{
     CommitId, ComparisonSpec, DomainResult, RepoPath, RevSpec, ReviewId, ReviewState,
 };
+use lattice_core::shared::fs::CanonicalRoot;
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::{AppError, Result};
 use lru::LruCache;
@@ -83,7 +91,7 @@ pub struct GitReviewService {
     opener: Arc<dyn GitOpenerPort>,
     diff: Arc<dyn TextDiffPort>,
     cache: Arc<DiffCache>,
-    sessions: Mutex<LruCache<String, Arc<ReviewSession>>>,
+    sessions: Mutex<LruCache<CanonicalRoot, Arc<ReviewSession>>>,
     clock: Clock,
     pub(super) stats_budget: Duration,
     events: RwLock<Arc<dyn ReviewEvents>>,
@@ -220,7 +228,7 @@ impl GitReviewService {
     /// (`/tmp` for `/private/tmp`), then finds what was saved under the root.
     /// A folder that can't be opened (gone, or no longer a repository) stays as
     /// given, so what was saved under it can still be listed.
-    pub(super) async fn root_of(&self, path: &str) -> String {
+    pub(super) async fn root_of(&self, path: &str) -> CanonicalRoot {
         match self
             .session(path)
             .await
@@ -229,13 +237,13 @@ impl GitReviewService {
             Ok(root) => root,
             Err(error) => {
                 tracing::debug!(%error, "A folder can't be opened, so it is used as it was given");
-                path.trim().to_owned()
+                CanonicalRoot::from_raw_fallback(path)
             }
         }
     }
 
     /// [`Self::root_of`] for a root that may be left out.
-    pub(super) async fn optional_root_of(&self, path: Option<&str>) -> Option<String> {
+    pub(super) async fn optional_root_of(&self, path: Option<&str>) -> Option<CanonicalRoot> {
         match path {
             Some(path) => Some(self.root_of(path).await),
             None => None,
@@ -243,10 +251,10 @@ impl GitReviewService {
     }
 
     /// What the repository's settings say, or nothing set.
-    pub(super) async fn settings(&self, root: &str) -> Result<RepositorySettings> {
-        Ok(repository::read_settings(&self.database, root)
+    pub(super) async fn settings(&self, root: &CanonicalRoot) -> Result<RepositorySettings> {
+        Ok(repository::read_settings(&self.database, root.as_str())
             .await?
-            .unwrap_or_else(|| RepositorySettings::unset(root)))
+            .unwrap_or_else(|| RepositorySettings::unset(root.as_str())))
     }
 
     pub async fn open_repository(&self, path: &str) -> Result<GitRepositoryDto> {
@@ -262,10 +270,8 @@ impl GitReviewService {
             .as_ref()
             .map(|name| name.short().to_owned());
         Ok(GitRepositoryDto {
-            name: Path::new(&root)
-                .file_name()
-                .map_or_else(|| root.clone(), |name| name.to_string_lossy().into_owned()),
-            root,
+            name: root.display_name(),
+            root: root.into_string(),
             head: HeadStateDto::from(&described.head),
             default_branch: settings
                 .default_base
@@ -336,11 +342,13 @@ impl GitReviewService {
     /// `root` is given.
     pub async fn list(&self, root: Option<&str>) -> Result<Vec<GitReviewSummaryDto>> {
         let root = self.optional_root_of(root).await;
-        Ok(repository::list_reviews(&self.database, root.as_deref())
-            .await?
-            .iter()
-            .map(summary_dto)
-            .collect())
+        Ok(
+            repository::list_reviews(&self.database, root.as_ref().map(CanonicalRoot::as_str))
+                .await?
+                .iter()
+                .map(summary_dto)
+                .collect(),
+        )
     }
 
     /// The review with its latest round, and whether the repository has moved
@@ -415,13 +423,13 @@ impl GitReviewService {
 }
 
 /// The key a repository's session is kept under: its canonical root.
-pub(super) fn root_key(root: &Path) -> String {
-    root.to_string_lossy().into_owned()
+pub(super) fn root_key(root: &Path) -> CanonicalRoot {
+    CanonicalRoot::from_canonical_path(root)
 }
 
 /// The key of the repository `session` opened. A session made from a folder
 /// always has one; a change request read without a clone has none.
-pub(super) fn folder_key(session: &ReviewSession) -> Result<String> {
+pub(super) fn folder_key(session: &ReviewSession) -> Result<CanonicalRoot> {
     Ok(root_key(session.git()?.root()))
 }
 

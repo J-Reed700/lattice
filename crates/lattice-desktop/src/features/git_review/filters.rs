@@ -19,6 +19,7 @@ use lattice_core::domain::git_review::viewed::{is_viewed, Mark};
 use lattice_core::domain::git_review::{
     FileChange, PresetId, RepoPath, RevSpec, ReviewId, SnapshotId,
 };
+use lattice_core::shared::fs::CanonicalRoot;
 use lattice_core::shared::{AppError, Result};
 use std::collections::HashMap;
 
@@ -43,11 +44,13 @@ impl GitReviewService {
     /// ones. With no `root`, the shared ones alone.
     pub async fn presets(&self, root: Option<&str>) -> Result<Vec<PresetDto>> {
         let root = self.optional_root_of(root).await;
-        Ok(repository::list_presets(&self.database, root.as_deref())
-            .await?
-            .iter()
-            .map(preset_dto)
-            .collect())
+        Ok(
+            repository::list_presets(&self.database, root.as_ref().map(CanonicalRoot::as_str))
+                .await?
+                .iter()
+                .map(preset_dto)
+                .collect(),
+        )
     }
 
     /// Saves a filter under a name: a new preset at the end of the list, or,
@@ -75,7 +78,7 @@ impl GitReviewService {
         let saved = repository::save_preset(
             &self.database,
             &id,
-            root.as_deref(),
+            root.as_ref().map(CanonicalRoot::as_str),
             &name,
             filter,
             self.now(),
@@ -92,7 +95,12 @@ impl GitReviewService {
     /// once.
     pub async fn reorder_presets(&self, root: Option<&str>, order: &[PresetId]) -> Result<()> {
         let root = self.optional_root_of(root).await;
-        repository::reorder_presets(&self.database, root.as_deref(), order).await
+        repository::reorder_presets(
+            &self.database,
+            root.as_ref().map(CanonicalRoot::as_str),
+            order,
+        )
+        .await
     }
 
     /// What Review keeps for the repository at `root`.
@@ -111,7 +119,7 @@ impl GitReviewService {
     ) -> Result<RepositorySettingsDto> {
         let session = self.session(&dto.root).await?;
         let settings = RepositorySettings {
-            root: folder_key(&session)?,
+            root: folder_key(&session)?.into_string(),
             default_base: dto
                 .default_base
                 .filter(|base| !base.trim().is_empty())

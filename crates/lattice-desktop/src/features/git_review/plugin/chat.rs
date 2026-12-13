@@ -31,6 +31,7 @@ pub async fn git_review_bind_conversation(
     let review = args::review_id(&review_id)?;
     Ok(container
         .git_review()
+        .handoff()
         .bind_conversation(&conversation_id, &review)
         .await?)
 }
@@ -48,6 +49,7 @@ pub async fn git_review_compose_handoff(
     let scope = HandoffScope::try_from(scope)?;
     Ok(container
         .git_review()
+        .handoff()
         .compose_handoff(&review, &scope)
         .await?)
 }
@@ -61,7 +63,11 @@ pub async fn git_review_mark_sent(
     container: State<'_, Container>,
 ) -> Result<(), ApiError> {
     let comments = parse_comments(&comment_ids)?;
-    Ok(container.git_review().mark_sent(&comments).await?)
+    Ok(container
+        .git_review()
+        .handoff()
+        .mark_sent(&comments)
+        .await?)
 }
 
 /// The message "Review with AI" sends in the review's chat, for the files
@@ -77,6 +83,7 @@ pub async fn git_review_compose_ai_pass(
     let filter = Filter::try_from(filter)?;
     Ok(container
         .git_review()
+        .handoff()
         .compose_ai_pass(&review, &filter)
         .await?)
 }
@@ -93,6 +100,7 @@ pub async fn git_review_export_markdown(
     let scope = HandoffScope::try_from(scope)?;
     Ok(container
         .git_review()
+        .handoff()
         .export_markdown(&review, &scope)
         .await?)
 }

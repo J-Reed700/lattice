@@ -80,10 +80,9 @@ pub fn token_service(host: &ForgeHost) -> String {
     format!("git-review:forge:{host}")
 }
 
-/// One forge's API, for one host. Every write is the direct result of a user
-/// action (design §13): nothing here runs on its own.
+/// Read-only forge metadata, listing, file reading, threads, and timeline.
 #[async_trait]
-pub trait ForgePort: Send + Sync + fmt::Debug {
+pub trait ForgeReadPort: Send + Sync + fmt::Debug {
     fn kind(&self) -> ForgeKind;
 
     /// What the host lets a review do, with the host's read-only setting
@@ -142,7 +141,12 @@ pub trait ForgePort: Send + Sync + fmt::Debug {
     /// pushed and state changes. Truncated when the forge held more than the
     /// adapter reads.
     async fn timeline(&self, cr: &ChangeRequestRef) -> Result<Listing<TimelineItem>>;
+}
 
+/// Write operations on a forge. Every write is the direct result of a user
+/// action (design §13): nothing here runs on its own.
+#[async_trait]
+pub trait ForgeWritePort: Send + Sync + fmt::Debug {
     /// Posts one comment now: a new thread at its position, or a reply. The
     /// change request's head is fetched first and must still be
     /// `comment`'s head (a new thread only).
@@ -205,7 +209,11 @@ pub trait ForgePort: Send + Sync + fmt::Debug {
         thread: &ForgeThreadId,
         resolved: bool,
     ) -> Result<()>;
+}
 
+/// Unauthenticated remote image proxy for avatars and description images.
+#[async_trait]
+pub trait ForgeImagePort: Send + Sync + fmt::Debug {
     /// One picture from `url`, for the page to show: an avatar, or an image in
     /// a description (design §13: the page never contacts an outside host,
     /// so the backend fetches what it shows).
@@ -218,6 +226,12 @@ pub trait ForgePort: Send + Sync + fmt::Debug {
     /// here. At most `limit` bytes; a longer picture is refused, not cut.
     async fn fetch_image(&self, url: &str, limit: u64) -> Result<RemoteImage>;
 }
+
+/// One forge's full API, for one host, combining read, write, and image fetch
+/// capabilities.
+pub trait ForgePort: ForgeReadPort + ForgeWritePort + ForgeImagePort {}
+
+impl<T> ForgePort for T where T: ForgeReadPort + ForgeWritePort + ForgeImagePort {}
 
 /// A picture a forge or a description pointed at, fetched by the backend.
 #[derive(Debug, Clone, PartialEq, Eq)]

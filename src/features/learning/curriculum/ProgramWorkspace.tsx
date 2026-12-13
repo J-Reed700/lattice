@@ -52,6 +52,7 @@ import { useCitationDisplayStore } from '@/features/reading/stores/citationDispl
 import { useEffectiveTheme } from '@/hooks/useApplyTheme';
 import type { LearningLessonDto, LearningModuleDto, LearningOutlineCitationDto, LearningProgramDto } from '@/lib/bindings';
 import type { StudyDestination } from '@/lib/studyActivity';
+import { cn } from '@/lib/utils';
 
 const LazyCanvasPanel = lazy(() => import('@/features/learning/canvas/CanvasPanel'));
 
@@ -102,6 +103,11 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
   const nav = useWorkspaceNavigation(program, destination);
   const { tab, practiceView, savingBeforeMove, afterSaving, activateTab, selectTab, selectMoreTab, discardOpenViews } = nav;
   const [tutorChatId, setTutorChatId] = useState<string | null>(null);
+  const [tutorExpanded, setTutorExpanded] = useState(false);
+  const wideTutor = Boolean(activeProgram && tab === 'tutor' && tutorExpanded);
+  useEffect(() => {
+    if (tab !== 'tutor') setTutorExpanded(false);
+  }, [tab]);
   useEffect(() => {
     onReaderContextChange?.(`${tab}:${tab === 'tutor' ? (tutorChatId ?? '') : ''}`);
   }, [onReaderContextChange, tab, tutorChatId]);
@@ -271,8 +277,9 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
         });
       }}
     >
-      <div className="studio-workspace pb-12">
-        <WorkspaceHeader
+      <div className={cn('studio-workspace pb-12', wideTutor && 'studio-workspace--wide')}>
+        <div className={wideTutor ? 'hidden' : undefined}>
+          <WorkspaceHeader
           program={program}
           coursePlan={coursePlan}
           title={title}
@@ -332,10 +339,17 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
             onToggleContext={() => void afterSaving(() => setContextVisible((visible) => !visible))}
           />
         </WorkspaceHeader>
+        </div>
 
-        <div className="grid min-w-0 grid-cols-1 gap-2">
-          <main className="min-w-0">
-            <section id={WORKSPACE_PANEL_ID} role="tabpanel" tabIndex={-1} {...panelNaming(tab, activeProgram)} className="studio-workspace-panel">
+        <div className={cn('grid min-w-0 grid-cols-1 gap-2', wideTutor && 'flex min-h-0 flex-1 flex-col')}>
+          <main className={cn('min-w-0', wideTutor && 'flex min-h-0 flex-1 flex-col')}>
+            <section
+              id={WORKSPACE_PANEL_ID}
+              role="tabpanel"
+              tabIndex={-1}
+              {...panelNaming(tab, activeProgram)}
+              className={cn('studio-workspace-panel', wideTutor && 'flex min-h-0 flex-1 flex-col')}
+            >
               {activeProgram && tab === 'starting_point' && (
                 <div className="mt-4">
                   <StartingPointPanel programId={programId} onStudy={(lessonId) => goToStep({ kind: 'lesson', title: '', reason: '', lessonId })} onChallenge={(lessonId) => goToStep({ kind: 'assessment', title: '', reason: '', lessonId })} />
@@ -415,7 +429,15 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
                   <SourcesTab program={program} view={nav.sourcesView} onViewChange={nav.setSourcesView} onOpenReview={openHeldReview} />
                 </div>
               )}
-              {activeProgram && tab === 'tutor' && <TutorPanel program={program} lesson={currentLesson} onActiveChatChange={setTutorChatId} />}
+              {activeProgram && tab === 'tutor' && (
+                <TutorPanel
+                  program={program}
+                  lesson={currentLesson}
+                  onActiveChatChange={setTutorChatId}
+                  expanded={wideTutor}
+                  onToggleExpand={() => setTutorExpanded((value) => !value)}
+                />
+              )}
               {activeProgram && tab === 'notebook' && <div className="mt-5"><NotebookPanel enabled program={program} lessonId={currentLesson?.id} {...memoryProps} drafts={notebookDrafts} /></div>}
               {activeProgram && nav.canvasOpened && tab === 'canvas' && (
                 <div className="mt-5">
@@ -437,17 +459,19 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
             </section>
           </main>
 
-          <CourseProvenance
-            program={program}
-            outlineGeneration={outlineGeneration}
-            repair={repair}
-            quizzes={quizzes}
-            memory={memory}
-            lessonsReady={readyCount}
-            lessonsTotal={allLessons.length}
-            saving={savingBeforeMove}
-            onOpenSources={() => selectTab('sources')}
-          />
+          <div className={wideTutor ? 'hidden' : undefined}>
+            <CourseProvenance
+              program={program}
+              outlineGeneration={outlineGeneration}
+              repair={repair}
+              quizzes={quizzes}
+              memory={memory}
+              lessonsReady={readyCount}
+              lessonsTotal={allLessons.length}
+              saving={savingBeforeMove}
+              onOpenSources={() => selectTab('sources')}
+            />
+          </div>
         </div>
       </div>
       {activeProgram && (

@@ -48,7 +48,7 @@ pub async fn should_send_crash_reports(repo: &Arc<dyn SettingsRepositoryPort>) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::settings::dto::SettingsDto;
+    use lattice_core::application::contracts::settings::SettingsDto;
     use lattice_core::application::ports::settings_port::MockSettingsRepository;
 
     #[tokio::test]

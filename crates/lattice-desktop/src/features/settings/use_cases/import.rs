@@ -1,6 +1,8 @@
 //! Import Settings Use Case
 
-use crate::features::settings::dto::{ImportSettingsRequestDto, ImportSettingsResponseDto};
+use lattice_core::application::contracts::settings::{
+    ImportSettingsRequestDto, ImportSettingsResponseDto,
+};
 use lattice_core::application::ports::settings_side_effects_port::SettingsTransitionHints;
 use lattice_core::application::ports::{
     NoopSettingsSideEffects, SettingsRepositoryPort, SettingsSideEffectsPort,
@@ -120,11 +122,9 @@ impl ImportSettingsUseCase {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::settings::{
-        dto::{SettingsCategory, SettingsDto},
-        repository::SettingsRepository,
-    };
+    use crate::features::settings::repository::SettingsRepository;
     use async_trait::async_trait;
+    use lattice_core::application::contracts::settings::{SettingsCategory, SettingsDto};
     use parking_lot::Mutex;
 
     struct ObservedEffects {

@@ -8,8 +8,10 @@ use crate::features::learning::repository::LearningRepository;
 use crate::features::learning::tutor::CourseTurn;
 use crate::interfaces::di::Container;
 use async_trait::async_trait;
+use lattice_core::application::contracts::settings::SettingsDto;
 use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult, ToolDefinition};
 use lattice_core::application::contracts::turn_focus::TurnFocus;
+use lattice_core::application::contracts::web::FetchUrlContentOutput;
 use lattice_core::application::ports::llm_port::{
     ModelRequirements, OptionalLlmLoader, PinnedModel,
 };

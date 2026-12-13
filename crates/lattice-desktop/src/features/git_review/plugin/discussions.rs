@@ -49,7 +49,8 @@ pub async fn git_review_discussions(
     let path = args::optional_path(path)?;
     Ok(container
         .git_review()
-        .discussions(&review, path.as_ref())
+        .threads()
+        .list(&review, path.as_ref())
         .await?)
 }
 
@@ -68,6 +69,7 @@ pub async fn git_review_add_discussion(
     let review = args::review_id(&review_id)?;
     Ok(container
         .git_review()
+        .threads()
         .add_discussion(
             &review,
             anchor,
@@ -92,6 +94,7 @@ pub async fn git_review_add_comment(
     let discussion = parse_discussion(&discussion_id)?;
     Ok(container
         .git_review()
+        .threads()
         .add_comment(
             &discussion,
             CommentKind::from(kind),
@@ -121,6 +124,7 @@ pub async fn git_review_edit_comment(
         .flatten();
     Ok(container
         .git_review()
+        .threads()
         .edit_comment(&comment, kind.map(CommentKind::from), body, suggestion)
         .await?)
 }
@@ -134,7 +138,11 @@ pub async fn git_review_delete_comment(
     container: State<'_, Container>,
 ) -> Result<(), ApiError> {
     let comment = parse_comment(&comment_id)?;
-    Ok(container.git_review().delete_comment(&comment).await?)
+    Ok(container
+        .git_review()
+        .threads()
+        .delete_comment(&comment)
+        .await?)
 }
 
 /// Resolves a discussion, or opens it again.
@@ -148,7 +156,8 @@ pub async fn git_review_set_discussion_state(
     let discussion = parse_discussion(&discussion_id)?;
     Ok(container
         .git_review()
-        .set_discussion_state(&discussion, state.into())
+        .threads()
+        .set_state(&discussion, state.into())
         .await?)
 }
 
@@ -160,7 +169,11 @@ pub async fn git_review_accept_drafts(
     container: State<'_, Container>,
 ) -> Result<(), ApiError> {
     let comments = parse_comments(&comment_ids)?;
-    Ok(container.git_review().accept_drafts(&comments).await?)
+    Ok(container
+        .git_review()
+        .threads()
+        .accept_drafts(&comments)
+        .await?)
 }
 
 /// Throws the assistant's drafts away.
@@ -171,7 +184,11 @@ pub async fn git_review_dismiss_drafts(
     container: State<'_, Container>,
 ) -> Result<(), ApiError> {
     let comments = parse_comments(&comment_ids)?;
-    Ok(container.git_review().dismiss_drafts(&comments).await?)
+    Ok(container
+        .git_review()
+        .threads()
+        .dismiss_drafts(&comments)
+        .await?)
 }
 
 /// A file's version at the head of round `from_sequence` against its version
@@ -190,6 +207,7 @@ pub async fn git_review_interdiff(
     let path = args::repo_path(&path)?;
     Ok(container
         .git_review()
+        .diffs()
         .interdiff(
             &review,
             &path,
@@ -210,7 +228,7 @@ pub async fn git_review_watch(
     container: State<'_, Container>,
 ) -> Result<(), ApiError> {
     let review = args::review_id(&review_id)?;
-    Ok(container.git_review().watch(&review).await?)
+    Ok(container.git_review().watcher().watch(&review).await?)
 }
 
 /// Lets go of a watch started by `git_review_watch`.
@@ -221,6 +239,6 @@ pub async fn git_review_unwatch(
     container: State<'_, Container>,
 ) -> Result<(), ApiError> {
     let review = args::review_id(&review_id)?;
-    container.git_review().unwatch(&review);
+    container.git_review().watcher().unwatch(&review);
     Ok(())
 }

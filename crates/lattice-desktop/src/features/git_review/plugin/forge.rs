@@ -24,7 +24,7 @@ use tauri::State;
 pub async fn git_review_forge_hosts(
     container: State<'_, Container>,
 ) -> Result<Vec<ForgeHostDto>, ApiError> {
-    Ok(container.git_review().forge_hosts().await?)
+    Ok(container.git_review().forge().hosts().await?)
 }
 
 /// Saves a host and, when one is given, its token, which goes to the
@@ -43,7 +43,8 @@ pub async fn git_review_save_forge_host(
 ) -> Result<ForgeHostDto, ApiError> {
     Ok(container
         .git_review()
-        .save_forge_host(
+        .forge()
+        .save_host(
             &host,
             ForgeKind::from(kind),
             api_base,
@@ -61,7 +62,7 @@ pub async fn git_review_remove_forge_host(
     host: String,
     container: State<'_, Container>,
 ) -> Result<(), ApiError> {
-    Ok(container.git_review().remove_forge_host(&host).await?)
+    Ok(container.git_review().forge().remove_host(&host).await?)
 }
 
 /// Asks the host who its token belongs to.
@@ -71,7 +72,7 @@ pub async fn git_review_test_forge_host(
     host: String,
     container: State<'_, Container>,
 ) -> Result<ForgeUserDto, ApiError> {
-    Ok(container.git_review().test_forge_host(&host).await?)
+    Ok(container.git_review().forge().test_host(&host).await?)
 }
 
 /// The projects the repository at `root`'s remotes name on hosts the person
@@ -82,7 +83,7 @@ pub async fn git_review_forge_projects(
     root: String,
     container: State<'_, Container>,
 ) -> Result<Vec<ForgeProjectDto>, ApiError> {
-    Ok(container.git_review().forge_projects(&root).await?)
+    Ok(container.git_review().forge().projects(&root).await?)
 }
 
 /// A project's change requests that satisfy `query`.
@@ -95,6 +96,7 @@ pub async fn git_review_list_change_requests(
 ) -> Result<Vec<ChangeRequestSummaryDto>, ApiError> {
     Ok(container
         .git_review()
+        .forge()
         .list_change_requests(&project, query)
         .await?)
 }
@@ -124,6 +126,7 @@ pub async fn git_review_open_change_request(
     let root = root.filter(|root| !root.trim().is_empty());
     Ok(container
         .git_review()
+        .forge()
         .open_change_request(target, root.as_deref())
         .await?)
 }
@@ -136,7 +139,7 @@ pub async fn git_review_change_request(
     container: State<'_, Container>,
 ) -> Result<ChangeRequestDto, ApiError> {
     let id = args::review_id(&review_id)?;
-    Ok(container.git_review().change_request(&id).await?)
+    Ok(container.git_review().forge().change_request(&id).await?)
 }
 
 /// The change request's conversation, oldest first.
@@ -147,7 +150,7 @@ pub async fn git_review_timeline(
     container: State<'_, Container>,
 ) -> Result<TimelineDto, ApiError> {
     let id = args::review_id(&review_id)?;
-    Ok(container.git_review().timeline(&id).await?)
+    Ok(container.git_review().forge().timeline(&id).await?)
 }
 
 /// Asks the host what is new and writes it down: threads, replies, the
@@ -159,7 +162,7 @@ pub async fn git_review_sync_forge(
     container: State<'_, Container>,
 ) -> Result<SyncOutcomeDto, ApiError> {
     let id = args::review_id(&review_id)?;
-    Ok(container.git_review().sync_forge(&id).await?)
+    Ok(container.git_review().forge().sync(&id).await?)
 }
 
 /// A picture a description points at, fetched by the backend, as a data URL.
@@ -171,5 +174,9 @@ pub async fn git_review_load_remote_image(
     container: State<'_, Container>,
 ) -> Result<String, ApiError> {
     let id = args::review_id(&review_id)?;
-    Ok(container.git_review().load_remote_image(&id, &url).await?)
+    Ok(container
+        .git_review()
+        .forge()
+        .load_remote_image(&id, &url)
+        .await?)
 }

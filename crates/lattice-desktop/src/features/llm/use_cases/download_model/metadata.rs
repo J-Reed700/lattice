@@ -83,7 +83,7 @@ impl DownloadModelUseCase {
                     total_size_bytes: 0,
                     embedding_dimensions: None,
                     embedding_compatibility: None,
-                    format: crate::features::llm::engine::models::ModelFormat::Gguf,
+                    format: lattice_core::domain::models::selection::ModelFormat::Gguf,
                 },
             };
 

@@ -14,7 +14,6 @@ import {
   ownCommentFixture,
   READ_ONLY_CAPABILITIES,
   renderLinked,
-  syncFixture,
 } from './forgeFixtures';
 import { discussionFixture } from '../../../__tests__/discussionFixtures';
 import { failed, ok } from '../../../__tests__/fixtures';
@@ -151,7 +150,7 @@ describe('opening the dialog', () => {
   });
 
   it('keeps an ask made before the host has said what it allows', () => {
-    host({ linked: linkedFixture({ capabilities: null, sync: syncFixture() }) });
+    host({ linked: linkedFixture({ capabilities: null }) });
     ask();
     expect(useForgePublishStore.getState().submitOpen).toBe(true);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

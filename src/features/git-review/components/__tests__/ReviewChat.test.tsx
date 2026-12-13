@@ -43,6 +43,7 @@ function threadsOf(overrides: Partial<ReviewThreads> = {}): ReviewThreads {
     error: null,
     select: vi.fn(),
     create: vi.fn().mockResolvedValue('t3'),
+    rename: vi.fn().mockResolvedValue(true),
     remove: vi.fn().mockResolvedValue(true),
     retry: vi.fn(),
     ensureActive: vi.fn(),
@@ -94,6 +95,26 @@ describe('the chat column', () => {
   it('cannot start another thread while one is being made', () => {
     show(threadsOf({ preparing: true }));
     expect(screen.getByRole('button', { name: 'New thread' })).toBeDisabled();
+  });
+
+  it('renames the active thread from the actions menu and any thread from the switcher', async () => {
+    const user = userEvent.setup();
+    const threads = threadsOf();
+    show(threads);
+
+    await user.click(screen.getByRole('button', { name: 'Conversation actions' }));
+    await user.click(screen.getByRole('button', { name: 'Rename' }));
+    const activeInput = screen.getByRole('textbox', { name: 'Rename conversation: Fix the parser · Dec 10' });
+    await user.clear(activeInput);
+    await user.type(activeInput, 'Parser edge cases{Enter}');
+    expect(threads.rename).toHaveBeenCalledWith('t1', 'Parser edge cases');
+
+    await user.click(screen.getByRole('button', { name: /Fix the parser · Dec 10/ }));
+    await user.click(screen.getAllByRole('button', { name: 'Rename thread' })[1]);
+    const rowInput = screen.getByRole('textbox', { name: 'Rename conversation: Second look · Dec 11' });
+    await user.clear(rowInput);
+    await user.type(rowInput, 'Follow-up review{Enter}');
+    expect(threads.rename).toHaveBeenCalledWith('t2', 'Follow-up review');
   });
 
   it('deletes the active conversation after confirmation', async () => {

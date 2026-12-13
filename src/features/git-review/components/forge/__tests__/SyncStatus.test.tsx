@@ -7,13 +7,21 @@ import { linkedFixture, renderLinked, syncFixture } from './forgeFixtures';
 import { forgeLabels } from '../../../model/forgeLabels';
 import { SyncStatus } from '../SyncStatus';
 
+import type { ForgeSync } from '../../../api/forge';
 import type { LinkedReview } from '../ForgeReviewContext';
 
 const NOW = new Date('2026-12-11T14:00:00').getTime();
 
-function status(over: Partial<LinkedReview> = {}, props: { onRefresh?: () => void; refreshing?: boolean } = {}) {
+function status(
+  over: Partial<LinkedReview> & { sync?: ForgeSync } = {},
+  props: { onRefresh?: () => void; refreshing?: boolean } = {},
+) {
+  const { sync, ...linkedOver } = over;
   const onRefresh = props.onRefresh ?? vi.fn();
-  const view = renderLinked(<SyncStatus onRefresh={onRefresh} refreshing={props.refreshing} />, { linked: linkedFixture(over) });
+  const view = renderLinked(<SyncStatus onRefresh={onRefresh} refreshing={props.refreshing} />, {
+    linked: linkedFixture(linkedOver),
+    sync,
+  });
   return { ...view, onRefresh };
 }
 

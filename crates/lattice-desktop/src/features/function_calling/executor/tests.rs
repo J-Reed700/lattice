@@ -2,9 +2,7 @@
 
 use super::*;
 use crate::features::embedding::mocks::MockEmbeddingService;
-use crate::features::favorites::dto::FavoriteDto;
 use crate::features::function_calling::mocks::MockFunctionRegistry;
-use crate::features::recent::dto::RecentDocumentDto;
 use crate::features::search::mocks::{empty_hybrid_search, MockBM25Search, MockSearchService};
 use crate::features::tags::mocks::MockTagService;
 use crate::features::web::mocks::MockWebService;
@@ -14,6 +12,8 @@ use crate::features::web::services::web::{
 use crate::infrastructure::persistence::repositories::mocks::MockChunkRepository;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use lattice_core::application::contracts::favorites::FavoriteRecord as FavoriteDto;
+use lattice_core::application::contracts::recent_documents::RecentDocumentRecord as RecentDocumentDto;
 use lattice_core::application::contracts::tools::{
     DocumentResult, GetDocumentOutput, ListDocumentsOutput,
 };

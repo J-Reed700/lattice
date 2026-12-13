@@ -569,6 +569,29 @@ describe('ConversationList', () => {
 
         await waitFor(() => expect(screen.queryByText('Thread 0')).toBeInTheDocument());
       });
+
+      it('preserves an in-progress rename draft when the row scrolls out of view and back', async () => {
+        layOutBelow({ above: 0 });
+        renderList({}, (list) => (
+          <div className="overflow-y-auto" data-testid="scroller">{list}</div>
+        ));
+
+        fireEvent.doubleClick(screen.getByRole('heading', { name: 'Thread 0' }));
+        const input = screen.getByRole('textbox', { name: 'Rename conversation: Thread 0' });
+        fireEvent.change(input, { target: { value: 'Half-typed title' } });
+
+        // Scroll far enough down that Thread 0 unmounts from the virtualizer.
+        scrollContainerTo(ROW_20_TOP * 2);
+        await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Rename conversation: Thread 0' })).not.toBeInTheDocument());
+
+        // Scrolling back restores the editor with the in-progress draft intact.
+        scrollContainerTo(0);
+        const restored = await screen.findByRole('textbox', { name: 'Rename conversation: Thread 0' });
+        expect(restored).toHaveValue('Half-typed title');
+
+        fireEvent.keyDown(restored, { key: 'Enter' });
+        await waitFor(() => expect(h.store.renameConversation).toHaveBeenCalledWith('conv-0', 'Half-typed title'));
+      });
     });
   });
 });

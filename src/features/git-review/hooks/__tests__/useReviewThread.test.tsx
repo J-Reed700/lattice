@@ -5,7 +5,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider, type ApiClient } from '@/contexts/ApiContext';
-import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
+import { conversationUiStore } from '@/features/chat';
 import { GENERAL_SPACE_ID } from '@/features/spaces/model/spaces';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { createTestApi } from '@/tests/apiClient';
@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('@/shared/conversations/conversationsStore', () => ({
   useConversationsStore: (select: (state: typeof mocks.store) => unknown) => select(mocks.store),
+  useOptionalConversationsStore: () => undefined,
 }));
 
 const ROOT = '/code/lattice';

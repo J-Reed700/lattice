@@ -412,7 +412,7 @@ impl Container {
         }
         let custom_tool_map: HashMap<
             String,
-            crate::features::settings::dto::CustomToolSettingsDto,
+            lattice_core::application::contracts::settings::CustomToolSettingsDto,
         > = configured_custom_tools
             .into_iter()
             .filter(|tool| tool.enabled)

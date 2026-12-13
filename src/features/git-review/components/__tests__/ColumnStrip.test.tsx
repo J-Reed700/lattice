@@ -350,6 +350,52 @@ describe('moving between columns', () => {
     fireEvent.pointerDown(screen.getByTestId('diff:docs/c.md'));
     expect(focused()).toBe('docs/c.md');
   });
+
+  it('jumps directly for rail picks and long keyboard jumps, suspending scroll-snap until settled', () => {
+    vi.useFakeTimers();
+    const files = Array.from({ length: 12 }, (_, index) => fileFixture(`f${index}.rs`));
+    const { ref, handle } = show(files);
+    const scroller = region();
+    const scrollTo = vi.fn((options?: ScrollToOptions) => {
+      if (typeof options?.left === 'number') scroller.scrollLeft = options.left;
+    });
+    scroller.scrollTo = scrollTo as unknown as typeof scroller.scrollTo;
+
+    act(() => ref.current!.scrollToPath('f10.rs'));
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: expect.any(Number), behavior: 'auto' });
+    expect(scroller).toHaveAttribute('data-jumping', 'true');
+    expect(focused()).toBe('f10.rs');
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(scroller).not.toHaveAttribute('data-jumping');
+
+    scrollTo.mockClear();
+    handle('firstColumn');
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, behavior: 'auto' });
+    expect(focused()).toBe('f0.rs');
+  });
+
+  it('does not leave programmatic scroll stuck when jumping to a last column already clamped at maxScrollLeft', () => {
+    vi.useFakeTimers();
+    const { ref } = show(THREE());
+    const scroller = region();
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 900 });
+    Object.defineProperty(scroller, 'scrollWidth', { configurable: true, value: 2300 });
+    // Already clamped at maxScrollLeft (2300 - 900 = 1400), while docs/c.md starts at 1520.
+    scroller.scrollLeft = 1400;
+
+    act(() => ref.current!.scrollToPath('docs/c.md'));
+    expect(focused()).toBe('docs/c.md');
+
+    // A subsequent reader scroll (without firing wheel first) still updates focusedPath.
+    scroller.scrollLeft = 0;
+    fireEvent.scroll(scroller);
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(focused()).toBe('src/a.rs');
+  });
 });
 
 describe('viewed', () => {
@@ -567,6 +613,35 @@ describe('the current column when the layout changes', () => {
     act(() => useReviewViewStore.getState().setColumnWidth('r1', 'src/a.rs', 900));
     expect(region().scrollLeft).toBe(900);
     expect(focused()).toBe('src/b.rs');
+  });
+
+  it('keeps focus on the last column when narrowing an earlier column clamps scrollLeft before moveTo runs', () => {
+    vi.useFakeTimers();
+    const { handle } = show(THREE());
+    const scroller = region();
+    let scrollWidth = 2280;
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 1200 });
+    Object.defineProperty(scroller, 'scrollWidth', { configurable: true, get: () => scrollWidth });
+
+    // Focus the last column (offset 1520, clamped to maxLeft = 1080).
+    handle('lastColumn');
+    expect(focused()).toBe('docs/c.md');
+    scroller.scrollLeft = 1080;
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+
+    // Narrow the first column from 760 to 500: total width drops to 2020 and the browser clamps scrollLeft to 820
+    // before moveTo reads scrollWidth, then delivers the clamp's scroll event asynchronously.
+    scrollWidth = 2020;
+    scroller.scrollLeft = 820;
+    act(() => useReviewViewStore.getState().setColumnWidth('r1', 'src/a.rs', 500));
+    fireEvent.scroll(scroller);
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+
+    expect(focused()).toBe('docs/c.md');
   });
 
   it('stays at the strip’s start when the order or the list of files changes', () => {

@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 
 import { ChangeRequestHeader } from './ChangeRequestHeader';
 import { ForgeDescription } from './ForgeDescription';
-import { useLinkedReview } from './ForgeReviewContext';
+import { useForgeSyncState, useLinkedReview } from './ForgeReviewContext';
 import { ForgeTimeline } from './ForgeTimeline';
 import { TimelineComposer } from './TimelineComposer';
 import { useTimeline } from '../../api/forge';
@@ -39,11 +39,12 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
  */
 export function OverviewColumn({ review, ref }: OverviewColumnProps) {
   const linked = useLinkedReview();
+  const sync = useForgeSyncState();
   const state = useForgeViewStore((store) => store.overview);
   const setOverview = useForgeViewStore((store) => store.setOverview);
   const timeline = useTimeline(review.id, linked !== null && state === 'pinned');
   if (!linked || state === 'hidden') return null;
-  const { labels, changeRequest, problem, sync } = linked;
+  const { labels, changeRequest, problem } = linked;
   const key = shortcutFor('overview');
 
   if (state === 'collapsed') {
@@ -69,7 +70,7 @@ export function OverviewColumn({ review, ref }: OverviewColumnProps) {
     );
   }
 
-  const syncing = sync.status.state === 'syncing';
+  const syncing = sync?.status.state === 'syncing';
   return (
     <section
       ref={ref}
@@ -81,7 +82,7 @@ export function OverviewColumn({ review, ref }: OverviewColumnProps) {
     >
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border-subtle bg-chrome px-2">
         <span className="flex-1 truncate text-xs font-medium text-text-secondary">Overview</span>
-        <Button type="button" size="sm" variant="ghost" disabled={syncing} onClick={() => void sync.syncNow()}>
+        <Button type="button" size="sm" variant="ghost" disabled={syncing || !sync} onClick={() => void sync?.syncNow()}>
           <RefreshCw aria-hidden="true" className={cn(syncing && 'animate-spin')} />
           {syncing ? 'Syncing…' : 'Sync now'}
         </Button>

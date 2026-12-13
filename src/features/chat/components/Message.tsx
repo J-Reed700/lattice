@@ -14,13 +14,14 @@ import { UserPictures } from '@/features/chat/components/message/UserPictures';
 import { VerificationDetails } from '@/features/chat/components/message/VerificationDetails';
 import { MessageActions } from '@/features/chat/components/MessageActions';
 import { MessageEditor } from '@/features/chat/components/MessageEditor';
+import { useCollapseTangentDock } from '@/features/chat/components/tangents/TangentDock';
 import { TangentSelection } from '@/features/chat/components/tangents/TangentSelection';
 import { TurnRecord } from '@/features/chat/components/turn/TurnRecord';
 import { useMessageEvidence } from '@/features/chat/hooks/useMessageEvidence';
 import { useRevealStreamingRef } from '@/features/chat/hooks/useRevealStreamingRef';
 import { useChatFigures } from '@/features/chat/images/useChatFigures';
 import { openInFolder, revealInFolder } from '@/features/chat/model/folderThreadHost';
-import { revealInReview, revealOnDiskInReview } from '@/features/chat/model/reviewThreadHost';
+import { isReviewHostingRoot, revealInReview, revealOnDiskInReview } from '@/features/chat/model/reviewThreadHost';
 import { attachAnchoredOccurrences } from '@/features/reading/citations';
 import { CitationHoverCard } from '@/features/reading/components/CitationHoverCard';
 import { CitationSourcesRow } from '@/features/reading/components/CitationSourcesRow';
@@ -207,10 +208,11 @@ export const Message = memo(({
     verificationBadge,
   } = verification;
 
+  const collapseTangentDock = useCollapseTangentDock();
   const drawn = useDrawnReply(message, !isUser, showsCodeRefs);
   const normalizedMarkdownContent = drawn ? drawn.readable : message.content;
-  // A review keeps the reader's place: its columns do not move while an answer streams.
-  useRevealStreamingRef(drawn?.files, showsCodeRefs && isPending && !reviewId);
+  // A review (including a code tangent opened inside it) keeps the reader's place: its columns do not move while an answer streams.
+  useRevealStreamingRef(drawn?.files, showsCodeRefs && isPending && !reviewId && !isReviewHostingRoot(explorerRoot));
 
   const {
     isEditing,
@@ -244,11 +246,32 @@ export const Message = memo(({
     sources, ownerKey: messageId ?? domMessageId ?? '', conversationId: conversationId ?? activeConversationId ?? null,
     isAssistantWithSources,
     showCitations, claimVerdicts, showsCodeRefs,
-    revealInExplorer: reviewId
-      ? (path, range) => revealOnDiskInReview(path, { first: range.startLine, last: range.endLine })
-      : revealInFolder,
-    openInExplorer: reviewId ? (path) => revealOnDiskInReview(path, null) : openInFolder,
-    revealRevision: reviewId ? revealInReview : undefined,
+    revealInExplorer: (path, range) => {
+      collapseTangentDock();
+      if (reviewId || isReviewHostingRoot(explorerRoot)) {
+        revealOnDiskInReview(path, { first: range.startLine, last: range.endLine });
+      } else {
+        revealInFolder(path, range);
+      }
+    },
+    openInExplorer: (path) => {
+      collapseTangentDock();
+      if (reviewId || isReviewHostingRoot(explorerRoot)) {
+        revealOnDiskInReview(path, null);
+      } else {
+        openInFolder(path);
+      }
+    },
+    revealRevision: (target, lines) => {
+      collapseTangentDock();
+      if (reviewId || isReviewHostingRoot(explorerRoot)) {
+        revealInReview(target, lines);
+      } else if (lines) {
+        revealInFolder(target.path, { startLine: lines.first, endLine: lines.last });
+      } else {
+        openInFolder(target.path);
+      }
+    },
   });
   const figures = useChatFigures(message, citationMap);
   useEffect(() => {
