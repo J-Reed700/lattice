@@ -20,7 +20,7 @@ const h = vi.hoisted(() => ({
     clearActiveEmbeddingModel: vi.fn(),
     clearActiveUtilityModel: vi.fn(),
   },
-  toast: { info: vi.fn(), error: vi.fn() },
+  toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() },
 }));
 vi.mock('@/features/settings/hooks/useSettingsQuery', () => ({
   useSettingsQuery: () => ({ data: h.settings }),
@@ -104,7 +104,7 @@ describe('ModelRolesProvider roles', () => {
   it('sets and clears the embedding model', async () => {
     const { result } = await setup();
     await act(() => result.current.assignRole('qwen-9b', 'embedding'));
-    expect(h.toast.info).toHaveBeenCalledWith('Embedding model prepared. Restart Lattice to use its search index.');
+    expect(h.toast.success).toHaveBeenCalledWith('Embedding model activated');
     await act(() => result.current.assignRole(null, 'embedding'));
     expect(h.models.clearActiveEmbeddingModel).toHaveBeenCalled();
   });

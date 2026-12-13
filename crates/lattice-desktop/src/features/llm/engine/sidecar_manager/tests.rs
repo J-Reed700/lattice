@@ -638,6 +638,35 @@ fn resolved_sidecar_path_is_the_installed_name_next_to_the_executable() {
     }
 }
 
+#[test]
+fn debug_sidecar_fallback_uses_staged_binary_only_when_installed_copy_is_missing_and_staged_is_non_empty(
+) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let beside = dir.path().join("llama-server");
+    let staged = dir.path().join("llama-server-aarch64-apple-darwin");
+
+    // Empty placeholder is ignored so error messages still name the expected installed path.
+    std::fs::write(&staged, b"").expect("empty staged");
+    assert_eq!(
+        config::resolve_installed_path(beside.clone(), Some(staged.clone())),
+        beside
+    );
+
+    // Non-empty staged binary is used when the copy beside the executable is absent.
+    std::fs::write(&staged, b"ELF").expect("non-empty staged");
+    assert_eq!(
+        config::resolve_installed_path(beside.clone(), Some(staged.clone())),
+        staged
+    );
+
+    // Once the installed copy exists beside the executable, it always wins.
+    std::fs::write(&beside, b"ELF").expect("installed copy");
+    assert_eq!(
+        config::resolve_installed_path(beside.clone(), Some(staged)),
+        beside
+    );
+}
+
 const GPU: Attempt = Attempt {
     binary: SidecarBinary::Primary,
     gpu_offload: true,

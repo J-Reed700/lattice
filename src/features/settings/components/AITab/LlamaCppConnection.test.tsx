@@ -14,10 +14,14 @@ const h = vi.hoisted(() => ({
     reload: vi.fn(),
   },
   toast: { success: vi.fn(), error: vi.fn() },
+  probe: vi.fn(),
 }));
 
 vi.mock('./useLlmSettings', () => ({ useLlmSettings: () => h.llm }));
 vi.mock('@/stores/toastStore', () => ({ toast: h.toast }));
+vi.mock('@/features/settings/hooks/connectionProbes', () => ({
+  probeLlamaCppServer: (...args: unknown[]) => h.probe(...args),
+}));
 
 describe('LlamaCppConnection', () => {
   beforeEach(() => {
@@ -101,6 +105,54 @@ describe('LlamaCppConnection', () => {
     await waitFor(() =>
       expect(h.llm.saveLlmUpdates).toHaveBeenCalledWith({
         llamaCpp: { url: 'http://localhost:9090', model: 'qwen', authHeaderName: 'Authorization' },
+      }),
+    );
+  });
+
+  it('shows all discovered models from a multi-model server and preserves them while editing the model field', async () => {
+    h.llm.llmSettings = {
+      llamaCpp: {
+        url: 'https://llama.vaulltt.org',
+        model: '',
+        authHeaderName: 'Authorization',
+      },
+    };
+    h.llm.authValueSet = { ollama: false, llamaCpp: true };
+    h.probe.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        endpoint: '/v1/chat/completions',
+        models: ['qwen4-35b-a3b-ud-q6_k_xl', 'qwen3.8-27b-ud-q4_k_xl', 'qwen3.8-flash-next'],
+      },
+    });
+
+    render(<LlamaCppConnection />);
+    fireEvent.click(screen.getByRole('button', { name: 'Test llama.cpp connection' }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('group', { name: 'Models reported by llama.cpp server' })).toBeInTheDocument(),
+    );
+    expect(screen.getByRole('button', { name: 'qwen4-35b-a3b-ud-q6_k_xl' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'qwen3.8-27b-ud-q4_k_xl' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'qwen3.8-flash-next' })).toHaveAttribute('aria-pressed', 'false');
+
+    // Editing the model text box must not wipe the discovered models list.
+    fireEvent.change(screen.getByLabelText('llama.cpp model'), { target: { value: '' } });
+    expect(screen.getByRole('button', { name: 'qwen3.8-flash-next' })).toBeInTheDocument();
+
+    // Clicking another discovered model selects it and saves it.
+    fireEvent.click(screen.getByRole('button', { name: 'qwen3.8-27b-ud-q4_k_xl' }));
+    expect(screen.getByLabelText('llama.cpp model')).toHaveValue('qwen3.8-27b-ud-q4_k_xl');
+    expect(screen.getByRole('button', { name: 'qwen3.8-27b-ud-q4_k_xl' })).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save connection' }));
+    await waitFor(() =>
+      expect(h.llm.saveLlmUpdates).toHaveBeenCalledWith({
+        llamaCpp: {
+          url: 'https://llama.vaulltt.org',
+          model: 'qwen3.8-27b-ud-q4_k_xl',
+          authHeaderName: 'Authorization',
+        },
       }),
     );
   });

@@ -288,7 +288,7 @@ function ModelDetailContent({
       addToast({
         type: 'success',
         title: 'Embedding model updated',
-        message: `${metadata.name} is prepared. Restart Lattice to use its search index.`,
+        message: `${metadata.name} is now active for indexing and semantic search.`,
       });
       voidAsync(() => queryClient.invalidateQueries({ queryKey: DOWNLOADED_MODELS_QUERY_KEY }))();
     } catch (error) {

@@ -365,7 +365,11 @@ impl From<AppError> for ApiError {
             AppError::AiModelsNotInstalled(ref msg) | AppError::ModelLoadFailed(ref msg) => {
                 ApiError {
                     code,
-                    message: "AI model not available".to_string(),
+                    message: if msg.trim().is_empty() {
+                        "AI model not available".to_string()
+                    } else {
+                        msg.clone()
+                    },
                     details: Some(msg.clone()),
                 }
             }

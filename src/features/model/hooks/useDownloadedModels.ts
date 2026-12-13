@@ -18,9 +18,15 @@ import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
 export const DOWNLOADED_MODELS_QUERY_KEY = ['downloaded-models'] as const;
 
+/** Surface the backend's specific reason (`details.details`) when `ApiError.message` is only a generic category. */
+function apiErrorMessage(result: { error: string; details?: { details?: unknown } }): string {
+  const detail = result.details?.details;
+  return typeof detail === 'string' && detail.trim().length > 0 ? detail : result.error;
+}
+
 async function loadDownloadedModels(api: ApiClient = VaultAPI): Promise<DownloadedModel[]> {
   const result = await api.getDownloadedModels();
-  if (!result.ok) throw new Error(result.error);
+  if (!result.ok) throw new Error(apiErrorMessage(result));
   return result.data;
 }
 
@@ -74,49 +80,49 @@ export const useDownloadedModels = (options: { refetchOnMount?: 'always' } = {})
   const setActiveChatMutation = useMutation({
     mutationFn: async (modelId: string) => {
       const result = await api.setActiveChatModel(modelId);
-      if (!result.ok) throw new Error(result.error);
+      if (!result.ok) throw new Error(apiErrorMessage(result));
     },
     onSuccess: invalidateModels,
   });
   const setActiveEmbeddingMutation = useMutation({
     mutationFn: async (modelId: string) => {
       const result = await api.setActiveEmbeddingModel(modelId);
-      if (!result.ok) throw new Error(result.error);
+      if (!result.ok) throw new Error(apiErrorMessage(result));
     },
     onSuccess: invalidateModelsAndCourseIndex,
   });
   const setActiveUtilityMutation = useMutation({
     mutationFn: async (modelId: string) => {
       const result = await api.setActiveUtilityModel(modelId);
-      if (!result.ok) throw new Error(result.error);
+      if (!result.ok) throw new Error(apiErrorMessage(result));
     },
     onSuccess: invalidateModels,
   });
   const clearActiveChatMutation = useMutation({
     mutationFn: async () => {
       const result = await api.clearActiveChatModel();
-      if (!result.ok) throw new Error(result.error);
+      if (!result.ok) throw new Error(apiErrorMessage(result));
     },
     onSuccess: invalidateModels,
   });
   const clearActiveEmbeddingMutation = useMutation({
     mutationFn: async () => {
       const result = await api.clearActiveEmbeddingModel();
-      if (!result.ok) throw new Error(result.error);
+      if (!result.ok) throw new Error(apiErrorMessage(result));
     },
     onSuccess: invalidateModelsAndCourseIndex,
   });
   const clearActiveUtilityMutation = useMutation({
     mutationFn: async () => {
       const result = await api.clearActiveUtilityModel();
-      if (!result.ok) throw new Error(result.error);
+      if (!result.ok) throw new Error(apiErrorMessage(result));
     },
     onSuccess: invalidateModels,
   });
   const deleteModelMutation = useMutation({
     mutationFn: async ({ id, deleteFile }: { id: string; deleteFile: boolean }) => {
       const result = await api.deleteDownloadedModel(id, deleteFile);
-      if (!result.ok) throw new Error(result.error);
+      if (!result.ok) throw new Error(apiErrorMessage(result));
     },
     onSuccess: async () => {
       await Promise.all([
@@ -136,7 +142,7 @@ export const useDownloadedModels = (options: { refetchOnMount?: 'always' } = {})
   const warmUp = useCallback(async (call: () => Promise<ApiResult<null>>) => {
     const result = await call();
     await queryClient.invalidateQueries({ queryKey: LOADED_MODELS_QUERY_KEY });
-    if (!result.ok) throw new Error(result.error);
+    if (!result.ok) throw new Error(apiErrorMessage(result));
   }, [queryClient]);
   const warmUpActiveChatModel = useCallback(() => warmUp(api.warmUpActiveChatModel), [api.warmUpActiveChatModel, warmUp]);
   const warmUpActiveUtilityModel = useCallback(() => warmUp(api.warmUpActiveUtilityModel), [api.warmUpActiveUtilityModel, warmUp]);
@@ -145,7 +151,7 @@ export const useDownloadedModels = (options: { refetchOnMount?: 'always' } = {})
   const unloadLocalModel = useCallback(async (modelId: string): Promise<boolean> => {
     const result = await api.unloadLocalModel(modelId);
     await queryClient.invalidateQueries({ queryKey: LOADED_MODELS_QUERY_KEY });
-    if (!result.ok) throw new Error(result.error);
+    if (!result.ok) throw new Error(apiErrorMessage(result));
     return result.data;
   }, [api, queryClient]);
 
@@ -185,9 +191,10 @@ export function reportWarmupFailure(
   role: 'chat' | 'utility'
 ): void {
   if (result.ok) return;
-  console.warn(`[useDownloadedModels] post-download ${role} warmup failed:`, result.error);
+  const reason = apiErrorMessage(result);
+  console.warn(`[useDownloadedModels] post-download ${role} warmup failed:`, reason);
   toast.error(`${modelName} downloaded but couldn't start`, {
-    message: `The ${role} model failed to load: ${result.error}`,
+    message: `The ${role} model failed to load: ${reason}`,
   });
 }
 

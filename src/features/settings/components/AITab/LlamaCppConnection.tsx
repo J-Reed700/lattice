@@ -35,7 +35,8 @@ export function LlamaCppConnection() {
 
   const update = (field: 'url' | 'model' | 'authHeaderName', value: string) => {
     setDraft((current) => ({ ...current, [field]: value }));
-    setModels([]);
+    // Only server identity / auth changes invalidate the discovered model list.
+    if (field !== 'model') setModels([]);
   };
   const stored = authValueSet.llamaCpp;
   const savedHeaderName = saved?.authHeaderName ?? '';
@@ -104,19 +105,44 @@ export function LlamaCppConnection() {
         />
       </SettingsRow>
       <SettingsRow label="llama.cpp model" htmlFor="llamaCppModel">
-        <Input
-          id="llamaCppModel"
-          value={draft.model}
-          list="llamaCppModels"
-          placeholder="Model ID from the server"
-          onChange={(event) => update('model', event.target.value)}
-          disabled={testing}
-        />
-        <datalist id="llamaCppModels">
-          {models.map((model) => (
-            <option key={model} value={model} />
-          ))}
-        </datalist>
+        <div className="space-y-2">
+          <Input
+            id="llamaCppModel"
+            value={draft.model}
+            list="llamaCppModels"
+            placeholder="Model ID from the server"
+            onChange={(event) => update('model', event.target.value)}
+            disabled={testing}
+          />
+          <datalist id="llamaCppModels">
+            {models.map((model) => (
+              <option key={model} value={model} />
+            ))}
+          </datalist>
+          {models.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Models reported by llama.cpp server">
+              {models.map((model) => {
+                const selected = draft.model.trim() === model;
+                return (
+                  <button
+                    key={model}
+                    type="button"
+                    aria-pressed={selected}
+                    disabled={testing}
+                    onClick={() => update('model', model)}
+                    className={`rounded-md border px-2 py-1 font-mono text-xs transition-colors ${
+                      selected
+                        ? 'border-accent bg-accent/15 text-text-primary'
+                        : 'border-border-default bg-surface text-text-secondary hover:border-border-strong hover:text-text-primary'
+                    }`}
+                  >
+                    {model}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
       </SettingsRow>
       <SettingsRow label="llama.cpp auth header name" htmlFor="llamaCppHeaderName">
         <Input
