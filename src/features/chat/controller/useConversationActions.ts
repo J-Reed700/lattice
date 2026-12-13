@@ -11,6 +11,7 @@ import type { VaultAPI } from '@/lib/api';
 import type { ChatModelChoice, ConversationTangentDto } from '@/lib/bindings';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import type { CompactionResult } from '@/shared/conversations/conversationsStore.types';
+import { patchRenamedConversationCaches } from '@/shared/conversations/renameCaches';
 import { clearDraft, conversationDraftKey } from '@/shared/drafts/drafts';
 import type { Conversation } from '@/types/conversation';
 
@@ -160,14 +161,7 @@ export function useConversationActions({ queryClient, addRequestedId, lifecycle 
       setUiError(result.error);
       return false;
     }
-    queryClient.setQueriesData<Conversation[]>({ queryKey: conversationKeys.lists }, current =>
-      current?.map(item => item.id === id
-        ? { ...item, title: nextTitle, updatedAt: new Date().toISOString() }
-        : item)
-    );
-    queryClient.setQueryData<Conversation | null>(conversationKeys.detail(id), current =>
-      current ? { ...current, title: nextTitle, updatedAt: new Date().toISOString() } : current
-    );
+    patchRenamedConversationCaches(queryClient, id, nextTitle);
     await queryClient.invalidateQueries({ queryKey: conversationKeys.allBookmarks });
     return true;
   }, [api, queryClient]);

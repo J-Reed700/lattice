@@ -14,7 +14,12 @@ import { CodeTangentCard } from '../CodeTangentCard';
 
 import type { CodeTangent } from '../../model/anchor';
 
-const h = vi.hoisted(() => ({ chat: null as null | Record<string, unknown>, scope: null as null | Record<string, unknown>, turnEnd: null as null | (() => void) }));
+const h = vi.hoisted(() => ({
+  chat: null as null | Record<string, unknown>,
+  scope: null as null | Record<string, unknown>,
+  turnEnd: null as null | (() => void),
+  renameConversation: vi.fn(),
+}));
 
 vi.mock('@/features/chat', async () => {
   const { conversationUiStore: store } = await vi.importActual<typeof import('@/features/chat/stores/conversationUiStore')>(
@@ -22,6 +27,7 @@ vi.mock('@/features/chat', async () => {
   );
   return {
     conversationUiStore: store,
+    useRenameConversation: () => h.renameConversation,
     // The shared chat and the conversation it is scoped to, as stand-ins that say how they were asked for.
     ChatPanel: (props: Record<string, unknown>) => {
       h.chat = props;
@@ -71,6 +77,7 @@ beforeEach(() => {
   client = new QueryClient();
   h.chat = null;
   h.scope = null;
+  h.renameConversation.mockReset().mockResolvedValue(true);
   conversationUiStore.setState({ requestedTangent: null });
 });
 
@@ -131,6 +138,24 @@ describe('CodeTangentCard', () => {
     fireEvent.keyDown(screen.getByRole('region'), { key: 'Escape' });
 
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('renames the tangent inline, and Escape cancels rename without closing the card', async () => {
+    const user = userEvent.setup();
+    const { onClose } = show();
+
+    await user.click(screen.getByRole('button', { name: 'Rename tangent' }));
+    const input = screen.getByRole('textbox', { name: 'Rename tangent: app.rs · lines 40–42' });
+    expect(input).toHaveValue('app.rs · lines 40–42');
+    await user.keyboard('{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByRole('textbox', { name: 'Rename tangent: app.rs · lines 40–42' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Rename tangent' }));
+    const input2 = screen.getByRole('textbox', { name: 'Rename tangent: app.rs · lines 40–42' });
+    await user.clear(input2);
+    await user.type(input2, 'Entry point question{Enter}');
+    expect(h.renameConversation).toHaveBeenCalledWith('t1', 'Entry point question');
   });
 
   it('refreshes what an answer changes when a turn ends: the file\'s list and the thread\'s', () => {

@@ -66,6 +66,7 @@ function threadsOf(overrides: Partial<ReviewThreads> = {}): ReviewThreads {
     error: null,
     select: vi.fn(),
     create: vi.fn(),
+    rename: vi.fn().mockResolvedValue(true),
     remove: vi.fn(),
     retry: vi.fn(),
     ensureActive: vi.fn().mockResolvedValue('c1'),

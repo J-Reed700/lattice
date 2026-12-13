@@ -58,6 +58,7 @@ const api = {
 /** The controller's actions. */
 const actions = {
   deleteConversation: vi.fn(),
+  renameConversation: vi.fn().mockResolvedValue(true),
   selectConversation: vi.fn(),
   regenerateResponse: vi.fn(),
 };
@@ -308,6 +309,25 @@ describe('TutorPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Delete conversation' }));
 
     await waitFor(() => expect(actions.deleteConversation).toHaveBeenCalledWith('one'));
+  });
+
+  it('renames a tutor chat from the sidebar list and from the chat header', async () => {
+    const user = userEvent.setup();
+    api.listConversationsExplorer.mockResolvedValue(listing(chat('one', 'Centering'), chat('two', 'Walls')));
+    actions.renameConversation.mockResolvedValue(true);
+    show();
+
+    await user.click(await screen.findByRole('button', { name: 'Rename Walls' }));
+    const rowInput = screen.getByRole('textbox', { name: 'Rename conversation: Walls' });
+    await user.clear(rowInput);
+    await user.type(rowInput, 'Thin walls{Enter}');
+    expect(actions.renameConversation).toHaveBeenCalledWith('two', 'Thin walls');
+
+    await user.click(screen.getByRole('button', { name: 'Rename tutor chat' }));
+    const headerInput = screen.getByRole('textbox', { name: 'Rename conversation: Centering' });
+    await user.clear(headerInput);
+    await user.type(headerInput, 'Clay wedging{Enter}');
+    expect(actions.renameConversation).toHaveBeenCalledWith('one', 'Clay wedging');
   });
 
   it('expands the tutor chat to wide screen and restores the chat list sidebar', async () => {

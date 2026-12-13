@@ -3,6 +3,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/contexts/ApiContext';
+import { useRenameConversation } from '@/features/chat';
 import { tutorChatsKey } from '@/features/learning/api/learningQueryKeys';
 import { getErrorMessage } from '@/lib/errorUtils';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
@@ -20,6 +21,7 @@ export interface TutorChats {
   select: (_id: string) => void;
   /** Starts a chat on the course, and on a lesson when it is opened from one. */
   create: (_lesson?: { id: string; title: string }) => Promise<void>;
+  rename: (_id: string, _title: string) => Promise<boolean>;
   remove: (_id: string) => Promise<boolean>;
 }
 
@@ -41,6 +43,7 @@ export function useTutorChats(programId: string, courseTitle: string): TutorChat
   const api = useApi();
   const queryClient = useQueryClient();
   const deleteConversation = useConversationsStore((state) => state.deleteConversation);
+  const rename = useRenameConversation();
   const [selectedByProgram, setSelectedByProgram] = useState<Record<string, string | null>>({});
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -123,6 +126,7 @@ export function useTutorChats(programId: string, courseTitle: string): TutorChat
     error: error ?? (chatsQuery.isError ? chatsQuery.error.message : null),
     select,
     create,
+    rename,
     remove,
   };
 }

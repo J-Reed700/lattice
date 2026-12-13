@@ -64,6 +64,8 @@ export interface ChatPanelProps {
   autoFocus?: boolean;
   /** Render the store error banner inside this panel (e.g. when the sidebar is collapsed or absent). */
   showErrorBanner?: boolean;
+  /** Show the active conversation's editable title in the chat's top bar (for surfaces without their own chat header). */
+  showHeaderTitle?: boolean;
 }
 
 const DEFAULT_CHOICE: ChatModelChoice = { kind: 'default' };
@@ -78,6 +80,7 @@ export function ChatPanel({
   embedded = false,
   autoFocus = false,
   showErrorBanner,
+  showHeaderTitle = false,
 }: ChatPanelProps = {}) {
   const { downloadedModels } = useDownloadedModels();
   const { activeModels } = useActiveModels();
@@ -545,7 +548,12 @@ export function ChatPanel({
 
   if (embedded) return panel;
   return (
-    <ConversationTangents key={activeConversationId} conversationId={activeConversationId} chat={ChatPanel}>
+    <ConversationTangents
+      key={activeConversationId}
+      conversationId={activeConversationId}
+      conversationTitle={showHeaderTitle ? activeConversation?.title : undefined}
+      chat={ChatPanel}
+    >
       {panel}
     </ConversationTangents>
   );

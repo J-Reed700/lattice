@@ -8,6 +8,7 @@ import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
 import type { Conversation } from '@/types/conversation';
 
+import { useRenameConversation } from './useRenameConversation';
 import { fetchConversationList } from '../api/conversationQueryData';
 import { conversationUiStore } from '../stores/conversationUiStore';
 
@@ -21,6 +22,7 @@ export interface BoundThreads {
   select: (id: string) => void;
   /** Creates and binds a new thread, resolving its id or `null` on failure (with `error` set). */
   create: () => Promise<string | null>;
+  rename: (id: string, title: string) => Promise<boolean>;
   remove: (id: string) => Promise<boolean>;
   retry: () => void;
   /**
@@ -84,6 +86,7 @@ export function useBoundThread({
   const queryClient = useQueryClient();
   const createConversation = useConversationsStore((state) => state.createConversation);
   const deleteConversation = useConversationsStore((state) => state.deleteConversation);
+  const rename = useRenameConversation();
   const [selectedByScope, setSelectedByScope] = useState<Record<string, string | null>>({});
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -231,6 +234,7 @@ export function useBoundThread({
     error: error ?? (threadsQuery.isError ? threadsQuery.error.message : null),
     select,
     create,
+    rename,
     remove,
     retry,
     ensureActive,

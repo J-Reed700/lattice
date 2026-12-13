@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
-import { ExternalLink, GitBranch, Search, X } from 'lucide-react';
+import { ExternalLink, GitBranch, Pencil, Search, X } from 'lucide-react';
 
 import { IconButton } from '@/components/ui/IconButton';
+import { InlineTitleEditor } from '@/components/ui/InlineTitleEditor';
+import { useRenameConversation } from '@/features/chat';
 import { TangentDock, TangentExpandButton } from '@/features/chat/components/tangents/TangentDock';
 import { CourseTangentChat } from '@/features/learning/tangents/CourseTangentChat';
 import {
@@ -358,6 +360,8 @@ function CourseTangentCard({
   const navigate = useAppNavigate();
   const setSelectedSpace = useOptionalConversationsStore((state) => state.setSelectedSpace);
   const selectConversation = useOptionalConversationsStore((state) => state.selectConversation);
+  const renameConversation = useRenameConversation();
+  const [renaming, setRenaming] = useState(false);
   const replies = Math.max(0, tangent.messageCount - tangent.contextMessageCount);
   const sectionLabel =
     tangent.sectionTitle ??
@@ -374,8 +378,11 @@ function CourseTangentCard({
     <div
       role="button"
       tabIndex={0}
-      onClick={onOpen}
+      onClick={() => {
+        if (!renaming) onOpen();
+      }}
       onKeyDown={(event) => {
+        if (renaming) return;
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
           onOpen();
@@ -387,19 +394,49 @@ function CourseTangentCard({
         <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[10px] font-medium text-accent">
           {sectionLabel}
         </span>
-        <button
-          type="button"
-          title="Open in Chat"
-          onClick={handleOpenInChat}
-          className="rounded p-1 text-text-muted opacity-0 transition group-hover:opacity-100 hover:text-accent focus-visible:opacity-100 focus-visible:outline-hidden"
-        >
-          <ExternalLink className="h-3.5 w-3.5" />
-        </button>
+        <div className="flex items-center gap-0.5">
+          {!renaming && (
+            <button
+              type="button"
+              aria-label={`Rename ${tangent.title}`}
+              title="Rename tangent"
+              onClick={(event) => {
+                event.stopPropagation();
+                setRenaming(true);
+              }}
+              className="rounded p-1 text-text-muted opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 hover:text-accent focus-visible:opacity-100 focus-visible:outline-hidden"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            title="Open in Chat"
+            onClick={handleOpenInChat}
+            className="rounded p-1 text-text-muted opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 hover:text-accent focus-visible:opacity-100 focus-visible:outline-hidden"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
-      <h5 className="mt-1.5 line-clamp-1 font-serif text-sm font-medium text-text-primary">
-        {tangent.title}
-      </h5>
+      {renaming ? (
+        <div className="mt-1.5">
+          <InlineTitleEditor
+            key={tangent.conversationId}
+            value={tangent.title}
+            ariaLabel={`Rename tangent: ${tangent.title}`}
+            emptyMessage="Tangent title cannot be empty."
+            saveLabel="Save tangent title"
+            onSave={(nextTitle) => renameConversation(tangent.conversationId, nextTitle)}
+            onCancel={() => setRenaming(false)}
+          />
+        </div>
+      ) : (
+        <h5 className="mt-1.5 line-clamp-1 font-serif text-sm font-medium text-text-primary">
+          {tangent.title}
+        </h5>
+      )}
 
       <p className="mt-1 line-clamp-2 font-serif text-xs leading-relaxed text-text-muted">
         {tangent.selectedText}

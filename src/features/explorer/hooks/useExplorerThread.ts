@@ -17,6 +17,7 @@ export interface ExplorerThreads {
   error: string | null;
   select: (_id: string) => void;
   create: () => Promise<void>;
+  rename: (_id: string, _title: string) => Promise<boolean>;
   remove: (_id: string) => Promise<boolean>;
   retry: () => void;
 }
@@ -96,6 +97,7 @@ export function useExplorerThread(root: string | null, rootName: string): Explor
     error: bound.error,
     select: bound.select,
     create,
+    rename: bound.rename,
     remove: bound.remove,
     retry: bound.retry,
   };

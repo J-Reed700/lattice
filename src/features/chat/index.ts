@@ -37,6 +37,7 @@ export { BoundChatColumn } from '@/features/chat/components/BoundChatColumn';
 export type { BoundChatColumnProps, BoundChatThreads } from '@/features/chat/components/BoundChatColumn';
 export { useBoundThread } from '@/features/chat/hooks/useBoundThread';
 export type { BoundThreads, UseBoundThreadOptions } from '@/features/chat/hooks/useBoundThread';
+export { useRenameConversation } from '@/features/chat/hooks/useRenameConversation';
 export {
   revealInReview,
   revealOnDiskInReview,
