@@ -174,14 +174,21 @@ pub struct Held {
 /// that goes only costs its discussion the exact line map (it is then placed by
 /// the lines it quotes), while an unanchored one costs a comparison.
 pub fn eviction(held: &[Held], cap: u64) -> Vec<BlobId> {
+    eviction_protecting(held, &HashSet::new(), cap)
+}
+
+/// Same as [`eviction`], except blobs in `protected` (such as the active round
+/// and Round 1 baseline of a non-Git review, whose content has no Git object
+/// database fallback) are never evicted.
+pub fn eviction_protecting(held: &[Held], protected: &HashSet<BlobId>, cap: u64) -> Vec<BlobId> {
     let mut dropped: Vec<BlobId> = held
         .iter()
-        .filter(|version| !version.anchored && !version.needed)
+        .filter(|version| !version.anchored && !version.needed && !protected.contains(&version.blob))
         .map(|version| version.blob.clone())
         .collect();
     let mut kept: Vec<&Held> = held
         .iter()
-        .filter(|version| version.anchored || version.needed)
+        .filter(|version| version.anchored || version.needed || protected.contains(&version.blob))
         .collect();
     let mut total = kept
         .iter()
@@ -192,6 +199,9 @@ pub fn eviction(held: &[Held], cap: u64) -> Vec<BlobId> {
     for version in kept {
         if total <= cap {
             break;
+        }
+        if protected.contains(&version.blob) {
+            continue;
         }
         total = total.saturating_sub(version.size);
         dropped.push(version.blob.clone());

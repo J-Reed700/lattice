@@ -4,7 +4,7 @@ use super::reads::{file_in, latest_snapshot_in};
 use super::{FileStats, ReviewRecord, SnapshotAppend, SnapshotRecord};
 use crate::features::git_review::errors::{file_not_in_round, review_not_found};
 use crate::features::git_review::kept::Keep;
-use crate::features::git_review::repository::records::comparison_to_json;
+use crate::features::git_review::repository::records::{comparison_to_json, lens_to_json};
 use crate::features::git_review::repository::{bind_size, db_error, discussions, kept_blobs};
 use lattice_core::domain::git_review::{
     CommitId, ComparisonSpec, FileChange, GeneratedReason, RepoPath, ReviewId, ReviewState,
@@ -83,13 +83,15 @@ pub(in crate::features::git_review::repository) async fn insert_review_in(
     review: &ReviewRecord,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT INTO git_reviews (id, root, title, comparison_json, state, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO git_reviews
+            (id, root, title, comparison_json, lens_json, state, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(review.id.as_str())
     .bind(review.root.as_deref())
     .bind(&review.title)
     .bind(comparison_to_json(&review.comparison)?)
+    .bind(lens_to_json(&review.lens)?)
     .bind(review.state.as_str())
     .bind(review.created_at)
     .bind(review.updated_at)

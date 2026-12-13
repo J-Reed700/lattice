@@ -12,7 +12,7 @@ use super::summary::{message, PassSummary};
 use super::PassModelLoader;
 use crate::features::git_review::service::GitReviewService;
 use async_trait::async_trait;
-use lattice_core::domain::git_review::{ReviewId, SnapshotId};
+use lattice_core::domain::git_review::{ReviewId, ReviewLens, SnapshotId};
 use lattice_core::shared::runtime::jobs::{
     Backoff, JobContext, JobHandler, JobKindConfig, JobOutcome, RecoveryPolicy,
 };
@@ -51,6 +51,10 @@ pub struct PassRequest {
     pub verify: bool,
     /// Files the filter showed that the pass does not read.
     pub left_out: u32,
+    /// Review lens active when the pass was queued (defaults to `Auto` for
+    /// backwards compatibility with jobs queued before lenses existed).
+    #[serde(default)]
+    pub lens: ReviewLens,
 }
 
 /// A finished call, as its checkpoint keeps it.
@@ -143,6 +147,7 @@ impl JobHandler for PassJob {
                 conversation_id: request.conversation_id.clone(),
                 paths: remaining,
                 verify: request.verify,
+                lens: Some(request.lens.clone()),
             },
             context.cancellation().clone(),
             resumed,

@@ -45,6 +45,8 @@ impl DiscussionNote {
 /// What a block is made of, section by section.
 pub(in crate::features::git_review) struct Sections {
     pub header: String,
+    /// Active lens & rubric framing for non-default or non-code reviews.
+    pub lens_note: Option<String>,
     pub working_tree: Option<String>,
     /// The changed files the filter shows, as lines.
     pub files: Vec<String>,
@@ -161,10 +163,12 @@ pub(in crate::features::git_review) fn render(sections: &Sections, max_chars: us
         sections.history_tools,
         sections.folder_tools,
     );
+    let lens_note = sections.lens_note.as_deref().unwrap_or_default();
     let note = sections.working_tree.as_deref().unwrap_or_default();
     let top = &sections.header;
-    let room = max_chars
-        .saturating_sub(top.len() + rules.len() + note.len() + DATA_HEADING.len() + FRAMING_CHARS);
+    let room = max_chars.saturating_sub(
+        top.len() + rules.len() + lens_note.len() + note.len() + DATA_HEADING.len() + FRAMING_CHARS,
+    );
 
     let discussions: Vec<String> = sections
         .discussions
@@ -224,6 +228,10 @@ pub(in crate::features::git_review) fn render(sections: &Sections, max_chars: us
     );
 
     let mut out = rules;
+    if !lens_note.is_empty() {
+        out.push_str("\n\n");
+        out.push_str(lens_note);
+    }
     if !note.is_empty() {
         out.push_str("\n\n");
         out.push_str(note);

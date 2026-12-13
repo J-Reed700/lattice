@@ -109,7 +109,8 @@ async fn summaries_in(
 ) -> Result<Vec<ReviewSummary>> {
     sqlx::query(
         "SELECT r.id AS r_id, r.root AS r_root, r.title AS r_title,
-                r.comparison_json AS r_comparison, r.state AS r_state,
+                r.comparison_json AS r_comparison, r.lens_json AS r_lens_json,
+                r.state AS r_state,
                 r.created_at AS r_created_at, r.updated_at AS r_updated_at,
                 s.id, s.review_id, s.sequence, s.base_commit, s.merge_base, s.head_kind,
                 s.head_commit, s.fingerprint, s.truncated, s.created_at,
@@ -237,6 +238,40 @@ pub async fn snapshot_files(db: &Database, snapshot: &SnapshotId) -> Result<Vec<
     read.commit()
         .await
         .map_err(db_error("read the review's files"))?;
+    Ok(files)
+}
+
+/// Every file of the round numbered `sequence` (1-based) in `review`, in tree
+/// order; `None` when the review has no such round. Used by `FolderBaseline`
+/// refreshes to compare current disk state against Round 1's baseline.
+pub async fn snapshot_files_by_sequence(
+    db: &Database,
+    review: &ReviewId,
+    sequence: u32,
+) -> Result<Option<Vec<FileChange>>> {
+    let mut read = db
+        .begin_read()
+        .await
+        .map_err(db_error("read the review's round files"))?;
+    let snapshot_id: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM git_review_snapshots WHERE review_id = ? AND sequence = ?",
+    )
+    .bind(review.as_str())
+    .bind(i64::from(sequence))
+    .fetch_optional(&mut *read)
+    .await
+    .map_err(db_error("read the review's round files"))?;
+    let files = match snapshot_id {
+        Some(raw) => {
+            let id = SnapshotId::parse(&raw)
+                .map_err(|error| super::rows::bad_round(error))?;
+            Some(files_in(&mut read, &id).await?)
+        }
+        None => None,
+    };
+    read.commit()
+        .await
+        .map_err(db_error("read the review's round files"))?;
     Ok(files)
 }
 

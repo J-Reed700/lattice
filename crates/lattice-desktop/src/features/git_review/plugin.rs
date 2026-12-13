@@ -16,6 +16,7 @@ mod discussions;
 mod files;
 mod forge;
 mod forge_publish;
+mod lenses;
 mod pass;
 mod presets;
 mod reviews;
@@ -25,6 +26,7 @@ pub use discussions::*;
 pub use files::*;
 pub use forge::*;
 pub use forge_publish::*;
+pub use lenses::*;
 pub use pass::*;
 pub use presets::*;
 pub use reviews::*;
@@ -74,6 +76,10 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             git_review_rename,
             git_review_set_state,
             git_review_delete,
+            git_review_set_lens,
+            git_review_lenses,
+            git_review_save_lens,
+            git_review_delete_lens,
             git_review_files,
             git_review_file_diff,
             git_review_file_at,

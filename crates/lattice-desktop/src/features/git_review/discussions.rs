@@ -343,6 +343,31 @@ impl GitReviewService {
         let Some(blob) = file.blob_on(place.side).map(|blob| blob.id.clone()) else {
             return Err(no_version(&place.path, place.side));
         };
+        if !review.comparison.is_git() {
+            if file.binary {
+                return Err(AppError::InvalidInput(format!(
+                    "{} is a binary file, so its lines can't be commented on.",
+                    place.path
+                )));
+            }
+            let kept =
+                repository::kept_texts(&self.database, &review.id, std::slice::from_ref(&blob))
+                    .await?;
+            let text = kept.text(&blob).ok_or_else(|| {
+                AppError::InvalidState(format!(
+                    "The stored text for {} is no longer available. Refresh to reload it.",
+                    place.path
+                ))
+            })?;
+            return Ok(capture(
+                snapshot.id.clone(),
+                place.side,
+                place.path.clone(),
+                place.lines,
+                Some(blob),
+                text,
+            )?);
+        }
         let sources = SnapshotFingerprint::parse(&snapshot.fingerprint)
             .ok_or_else(|| unreadable("round", "its fingerprint"))?
             .sources();

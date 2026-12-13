@@ -22,6 +22,7 @@ use lattice_core::application::contracts::git_review::{FileChangeDto, FileChange
 use lattice_core::application::services::tool_handles::{RevisionFileRef, RevisionSide};
 
 use super::binding_repository;
+use super::kept::KeptTexts;
 use super::prompt;
 use super::references::ReviewNames;
 use super::repository::{self, ReviewRecord, SnapshotRecord};
@@ -184,11 +185,15 @@ impl ReviewTurn {
 }
 
 /// The session of a review's repository, when it can be had: the folder is
-/// still there and still a repository.
+/// still there and still a repository. Non-Git reviews use a kept-only session
+/// so chat tools read directly from `kept_blobs` without requiring Git.
 async fn open_session(
     service: &Arc<GitReviewService>,
     review: &ReviewRecord,
 ) -> Option<Arc<ReviewSession>> {
+    if !review.comparison.is_git() {
+        return Some(Arc::new(service.kept_only_session(KeptTexts::default())));
+    }
     let Some(root) = review.root.as_deref() else {
         // A change request reviewed without a clone is read through its host.
         if matches!(review.comparison, ComparisonSpec::ChangeRequest(_)) {

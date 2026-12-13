@@ -16,10 +16,11 @@ use super::fingerprint::SnapshotFingerprint;
 use super::repository::{self, FileStats};
 use super::service::{blocking, GitReviewService};
 use super::session::{Measured, ReviewSession};
+use super::sources;
 use lattice_core::application::contracts::git_review::{FileDiffDto, FileSideDto, TextDiffDto};
 use lattice_core::application::ports::git_repository::ReadLimits;
 use lattice_core::domain::git_review::{
-    ChangeKind, DiffOptions, FileChange, RepoPath, RevSpec, ReviewId, SnapshotId,
+    BlobId, ChangeKind, DiffOptions, FileChange, RepoPath, RevSpec, ReviewId, SnapshotId,
 };
 use lattice_core::shared::{AppError, Result};
 
@@ -41,6 +42,38 @@ impl GitReviewService {
         let file = repository::snapshot_file(&self.database, &context.snapshot.id, path)
             .await?
             .ok_or_else(|| file_not_in_round(path))?;
+        let limits = if extended {
+            ReadLimits::EXTENDED
+        } else {
+            ReadLimits::DEFAULT
+        };
+        if !context.review.comparison.is_git() {
+            let versions: Vec<BlobId> = [file.old.as_ref(), file.new.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(|blob| blob.id.clone())
+                .collect();
+            let mut kept = repository::kept_texts(&self.database, review, &versions).await?;
+            if !file.binary && versions.iter().any(|id| kept.text(id).is_none()) {
+                if let Ok(documents) = self.documents_port() {
+                    sources::fallback_kept_texts(
+                        &context.review.comparison,
+                        &file,
+                        documents.as_ref(),
+                        &mut kept,
+                    )
+                    .await;
+                }
+            }
+            let session = self.kept_only_session(kept);
+            let sources = sources::non_git_sources();
+            let path = path.clone();
+            return blocking(move || {
+                let diff = session.file_diff(&sources, &file, &options, &limits)?;
+                Ok(file_diff_dto(&path, &diff))
+            })
+            .await;
+        }
         let sources = SnapshotFingerprint::parse(&context.snapshot.fingerprint)
             .ok_or_else(|| unreadable("round", "its fingerprint"))?
             .sources();
@@ -48,11 +81,6 @@ impl GitReviewService {
         let session = self
             .session_reading(&session, review, &sources, &file)
             .await?;
-        let limits = if extended {
-            ReadLimits::EXTENDED
-        } else {
-            ReadLimits::DEFAULT
-        };
         // Everything that costs, the reading, the diff, counting the file for
         // the round and shaping the answer (two texts of up to 8 MiB are
         // copied to normalize their line breaks), stays on the blocking pool.
@@ -88,6 +116,11 @@ impl GitReviewService {
         let review = repository::review_record(&self.database, review)
             .await?
             .ok_or_else(review_not_found)?;
+        if !review.comparison.is_git() {
+            return Err(AppError::InvalidState(
+                "This review does not have Git commit history.".to_owned(),
+            ));
+        }
         let session = self.session_for(&review).await?;
         let file = path.clone();
         let found = blocking(move || {

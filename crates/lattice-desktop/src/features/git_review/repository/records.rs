@@ -9,12 +9,48 @@
 use crate::features::git_review::errors::unreadable;
 use lattice_core::domain::git_review::filter::{Filter, GlobPattern};
 use lattice_core::domain::git_review::{
-    Anchor, BlobId, ChangeKind, ChangeRequestRef, ComparisonSpec, ForgeHost, GitReviewError,
-    LineSpan, ProjectPath, RangeHead, RepoPath, RevSpec, Side, SnapshotId,
+    Anchor, BlobId, ChangeKind, ChangeRequestRef, ComparisonSpec, DocumentSource, ForgeHost,
+    GitReviewError, LineSpan, ProjectPath, RangeHead, RepoPath, RevSpec, ReviewLens,
+    ReviewLensKind, Side, SnapshotId,
 };
 use lattice_core::shared::{AppError, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum DocumentSourceRecord {
+    File {
+        path: String,
+    },
+    Library {
+        document_id: String,
+        title: String,
+    },
+}
+
+impl From<&DocumentSource> for DocumentSourceRecord {
+    fn from(source: &DocumentSource) -> Self {
+        match source {
+            DocumentSource::File { path } => Self::File { path: path.clone() },
+            DocumentSource::Library { document_id, title } => Self::Library {
+                document_id: document_id.clone(),
+                title: title.clone(),
+            },
+        }
+    }
+}
+
+impl From<DocumentSourceRecord> for DocumentSource {
+    fn from(record: DocumentSourceRecord) -> Self {
+        match record {
+            DocumentSourceRecord::File { path } => Self::File { path },
+            DocumentSourceRecord::Library { document_id, title } => {
+                Self::Library { document_id, title }
+            }
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
@@ -42,6 +78,20 @@ enum ComparisonRecord {
         host: String,
         project: String,
         number: u64,
+    },
+    Document {
+        head: DocumentSourceRecord,
+    },
+    DocumentComparison {
+        base: DocumentSourceRecord,
+        head: DocumentSourceRecord,
+    },
+    FolderBaseline {
+        root: String,
+    },
+    FolderComparison {
+        base_root: String,
+        head_root: String,
     },
 }
 
@@ -85,6 +135,19 @@ impl From<&ComparisonSpec> for ComparisonRecord {
                 host: request.host.as_str().to_owned(),
                 project: request.project.as_str().to_owned(),
                 number: request.number,
+            },
+            ComparisonSpec::Document { head } => Self::Document { head: head.into() },
+            ComparisonSpec::DocumentComparison { base, head } => Self::DocumentComparison {
+                base: base.into(),
+                head: head.into(),
+            },
+            ComparisonSpec::FolderBaseline { root } => Self::FolderBaseline { root: root.clone() },
+            ComparisonSpec::FolderComparison {
+                base_root,
+                head_root,
+            } => Self::FolderComparison {
+                base_root: base_root.clone(),
+                head_root: head_root.clone(),
             },
         }
     }
@@ -132,6 +195,19 @@ impl ComparisonRecord {
                 )
                 .map_err(bad_comparison)?,
             ),
+            Self::Document { head } => ComparisonSpec::Document { head: head.into() },
+            Self::DocumentComparison { base, head } => ComparisonSpec::DocumentComparison {
+                base: base.into(),
+                head: head.into(),
+            },
+            Self::FolderBaseline { root } => ComparisonSpec::FolderBaseline { root },
+            Self::FolderComparison {
+                base_root,
+                head_root,
+            } => ComparisonSpec::FolderComparison {
+                base_root,
+                head_root,
+            },
         };
         spec.validate().map_err(bad_comparison)?;
         Ok(spec)
@@ -140,6 +216,10 @@ impl ComparisonRecord {
 
 fn bad_comparison(error: GitReviewError) -> AppError {
     unreadable("comparison", error)
+}
+
+fn bad_lens(error: GitReviewError) -> AppError {
+    unreadable("review lens", error)
 }
 
 fn bad_anchor(error: GitReviewError) -> AppError {
@@ -158,6 +238,61 @@ pub(super) fn comparison_from_json(json: &str) -> Result<ComparisonSpec> {
     serde_json::from_str::<ComparisonRecord>(json)
         .map_err(|error| unreadable("comparison", error))?
         .into_spec()
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct LensRecord {
+    kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rubric: Option<String>,
+}
+
+impl Default for LensRecord {
+    fn default() -> Self {
+        Self {
+            kind: ReviewLensKind::Auto.as_str().to_owned(),
+            name: None,
+            rubric: None,
+        }
+    }
+}
+
+impl From<&ReviewLens> for LensRecord {
+    fn from(lens: &ReviewLens) -> Self {
+        Self {
+            kind: lens.kind.as_str().to_owned(),
+            name: lens.name.clone(),
+            rubric: lens.rubric.clone(),
+        }
+    }
+}
+
+impl LensRecord {
+    fn into_lens(self) -> Result<ReviewLens> {
+        let lens = ReviewLens {
+            kind: ReviewLensKind::parse(&self.kind).map_err(bad_lens)?,
+            name: self.name,
+            rubric: self.rubric,
+        };
+        lens.validate().map_err(bad_lens)?;
+        Ok(lens)
+    }
+}
+
+pub(super) fn lens_to_json(lens: &ReviewLens) -> Result<String> {
+    serde_json::to_string(&LensRecord::from(lens)).map_err(serialization_error)
+}
+
+pub(super) fn lens_from_json(json: Option<&str>) -> Result<ReviewLens> {
+    let Some(raw) = json.map(str::trim).filter(|raw| !raw.is_empty()) else {
+        return Ok(ReviewLens::default());
+    };
+    serde_json::from_str::<LensRecord>(raw)
+        .map_err(|error| unreadable("review lens", error))?
+        .into_lens()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -377,10 +512,49 @@ mod tests {
                 )
                 .unwrap(),
             ),
+            ComparisonSpec::Document {
+                head: DocumentSource::File {
+                    path: "/docs/essay.md".to_owned(),
+                },
+            },
+            ComparisonSpec::DocumentComparison {
+                base: DocumentSource::Library {
+                    document_id: "doc-1".to_owned(),
+                    title: "Draft 1".to_owned(),
+                },
+                head: DocumentSource::Library {
+                    document_id: "doc-2".to_owned(),
+                    title: "Draft 2".to_owned(),
+                },
+            },
+            ComparisonSpec::FolderBaseline {
+                root: "/docs/manuscript".to_owned(),
+            },
+            ComparisonSpec::FolderComparison {
+                base_root: "/docs/v1".to_owned(),
+                head_root: "/docs/v2".to_owned(),
+            },
         ] {
             let json = comparison_to_json(&spec).unwrap();
             assert_eq!(comparison_from_json(&json).unwrap(), spec, "{json}");
         }
+    }
+
+    #[test]
+    fn review_lens_survives_storage_and_null_defaults_to_auto() {
+        assert_eq!(lens_from_json(None).unwrap(), ReviewLens::default());
+        assert_eq!(lens_from_json(Some("")).unwrap(), ReviewLens::default());
+        let custom = ReviewLens::custom(
+            Some("Peer Review".to_owned()),
+            "Check methodology and citations.".to_owned(),
+        )
+        .unwrap();
+        let encoded = lens_to_json(&custom).unwrap();
+        assert_eq!(lens_from_json(Some(&encoded)).unwrap(), custom);
+        assert!(matches!(
+            lens_from_json(Some(r#"{"kind":"custom","rubric":""}"#)),
+            Err(AppError::InvalidData(_))
+        ));
     }
 
     #[test]

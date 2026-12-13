@@ -259,6 +259,25 @@ fn describe(ends: &Ends) -> String {
             format!("{} → {to}", base(Some(from.as_str())))
         }
         ComparisonSpec::ChangeRequest(_) => format!("{} → {}", base(None), head(None)),
+        ComparisonSpec::Document { head } => {
+            format!("document {}", one_line(head.display_name(), NAME_CHARS))
+        }
+        ComparisonSpec::DocumentComparison { base, head } => format!(
+            "{} → {}",
+            one_line(base.display_name(), NAME_CHARS),
+            one_line(head.display_name(), NAME_CHARS)
+        ),
+        ComparisonSpec::FolderBaseline { root } => {
+            format!("folder {}", one_line(root, NAME_CHARS))
+        }
+        ComparisonSpec::FolderComparison {
+            base_root,
+            head_root,
+        } => format!(
+            "{} → {}",
+            one_line(base_root, NAME_CHARS),
+            one_line(head_root, NAME_CHARS)
+        ),
     }
 }
 

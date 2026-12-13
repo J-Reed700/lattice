@@ -287,6 +287,7 @@ fn a_file_with_no_text_says_why_instead_of_showing_a_diff() {
 fn sections(files: usize, discussions: usize) -> Sections {
     Sections {
         header: "HEADER".to_owned(),
+        lens_note: None,
         working_tree: None,
         files: (0..files)
             .map(|n| format!("M file{n:03}.rs +1 −1"))

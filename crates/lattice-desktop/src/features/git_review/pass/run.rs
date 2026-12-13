@@ -19,6 +19,7 @@ use super::prompt;
 use super::reply::{self, Finding, Unreadable};
 use super::summary::{PassSummary, Stop};
 use crate::features::git_review::errors::snapshot_not_found;
+use crate::features::git_review::lens_prompts;
 use crate::features::git_review::repository;
 use crate::features::git_review::service::GitReviewService;
 use crate::features::git_review::unified;
@@ -28,7 +29,7 @@ use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::completion_input::{complete_text, TextCall};
 use lattice_core::domain::git_review::filter::Filter;
 use lattice_core::domain::git_review::{
-    ChangeKind, DiffOptions, RepoPath, ReviewId, Side, SnapshotId,
+    classify_paths, ChangeKind, DiffOptions, RepoPath, ReviewId, ReviewLens, Side, SnapshotId,
 };
 use lattice_core::shared::{AppError, Result};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -47,6 +48,8 @@ pub struct PassParams {
     pub paths: Vec<String>,
     /// Whether a second call checks each draft before it is written.
     pub verify: bool,
+    /// Optional explicit lens override; when `None`, uses the review's stored lens.
+    pub lens: Option<ReviewLens>,
 }
 
 /// What one step of the pass finished.
@@ -82,6 +85,8 @@ pub struct PassRun {
     round: u32,
     conversation_id: String,
     verify: bool,
+    review_system: String,
+    verify_system: String,
     cancel: CancellationToken,
     files: HashMap<String, FileChangeDto>,
     queue: VecDeque<String>,
@@ -119,6 +124,11 @@ impl PassRun {
         let listing = service
             .files(&params.review, &params.snapshot, &Filter::default())
             .await?;
+        let content_kind = classify_paths(listing.files.iter().map(|file| file.path.as_str()));
+        let lens = params.lens.unwrap_or(context.review.lens);
+        let single_doc = context.review.comparison.is_single_document();
+        let review_system = lens_prompts::pass_review_system(&lens, content_kind, single_doc);
+        let verify_system = lens_prompts::pass_verify_system(&lens, content_kind, single_doc);
         let files = listing
             .files
             .into_iter()
@@ -134,6 +144,8 @@ impl PassRun {
             round: context.snapshot.sequence,
             conversation_id: params.conversation_id,
             verify: params.verify,
+            review_system,
+            verify_system,
             cancel,
             files,
             queue: params.paths.into(),
@@ -308,7 +320,7 @@ impl PassRun {
         let question = prompt::review(&self.title, self.round, &unit);
         let answered = self
             .ask(
-                prompt::REVIEW_SYSTEM,
+                &self.review_system,
                 &question,
                 reply::findings,
                 &mut delta,
@@ -478,7 +490,7 @@ impl PassRun {
         let question = prompt::verify(&self.title, self.round, &drafts);
         let answer = self
             .ask(
-                prompt::VERIFY_SYSTEM,
+                &self.verify_system,
                 &question,
                 |text| reply::verdicts(text, asked),
                 delta,

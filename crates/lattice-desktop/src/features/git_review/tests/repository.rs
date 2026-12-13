@@ -40,6 +40,7 @@ fn record(id: &str) -> ReviewRecord {
         root: Some("/work/lattice".to_owned()),
         title: "Uncommitted changes".to_owned(),
         comparison: ComparisonSpec::Uncommitted { untracked: true },
+        lens: lattice_core::domain::git_review::ReviewLens::default(),
         state: ReviewState::Open,
         created_at: 10,
         updated_at: 10,

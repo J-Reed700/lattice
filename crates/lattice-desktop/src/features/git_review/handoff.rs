@@ -15,6 +15,7 @@
 //! model to read the changes and draft comments.
 
 use super::errors::review_not_found;
+use super::lens_prompts;
 use super::notes::{fenced, one_line, NAME_CHARS};
 use super::prompt::{file_line, hidden_counts, hidden_text};
 use super::repository::{self, ReviewSummary};
@@ -25,7 +26,7 @@ use lattice_core::application::contracts::git_review::{
 };
 use lattice_core::domain::git_review::comparison::default_title;
 use lattice_core::domain::git_review::filter::Filter;
-use lattice_core::domain::git_review::{CommentId, CommentKind, ReviewId};
+use lattice_core::domain::git_review::{classify_paths, CommentId, CommentKind, ReviewId};
 use lattice_core::shared::{AppError, Result};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -161,6 +162,14 @@ impl GitReviewService {
         let left_out = hidden_text(&hidden_counts(&list.hidden_by))
             .map(|hidden| format!("The filter leaves out {hidden}.\n\n"))
             .unwrap_or_default();
+        let content_kind = classify_paths(list.files.iter().map(|file| file.path.as_str()));
+        let lens_section = lens_prompts::chat_lens_note(
+            &summary.review.lens,
+            content_kind,
+            summary.review.comparison.is_single_document(),
+        )
+        .map(|note| format!("{note}\n\n"))
+        .unwrap_or_default();
         let kinds: Vec<&str> = CommentKind::ALL.iter().map(|kind| kind.as_str()).collect();
         let which = if list.files.len() == 1 {
             "this file".to_owned()
@@ -171,6 +180,7 @@ impl GitReviewService {
             "Please review the change in this review (\"{}\", round {}). Go through {which}:\n\n\
              {files}\n\n\
              {left_out}\
+             {lens_section}\
              Read each file's diff with review_diff, and use read_version when you need the code \
              around it. Then draft comments with propose_comment: one for each thing that needs \
              the author's attention, anchored to the exact lines it is about. The kinds are {}: \
