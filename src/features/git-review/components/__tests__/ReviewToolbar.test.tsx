@@ -237,3 +237,40 @@ describe('the Edit toggle', () => {
     expect(screen.getByRole('button', { name: 'Editing (unsaved)' })).toBeInTheDocument();
   });
 });
+
+describe('domain-agnostic review toolbar', () => {
+  it('shows a Document source pill, lens picker, and hides Explorer switch for standalone documents', () => {
+    toolbar({
+      review: reviewFixture({
+        root: null,
+        title: 'Q3 Strategy Memo',
+        comparison: { mode: 'document', head: { kind: 'file', path: '/docs/memo.md' } },
+        lens: { kind: 'editorial', name: null, rubric: null },
+        filesChanged: 1,
+      }),
+    });
+    expect(screen.getByText('Document')).toBeInTheDocument();
+    expect(screen.getByText('Q3 Strategy Memo')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Review lens: Editorial' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Explorer' })).toBeNull();
+  });
+
+  it('shows a Redline source pill and comparison summary for document comparisons', () => {
+    toolbar({
+      review: reviewFixture({
+        root: null,
+        title: 'Vendor MSA Redline',
+        comparison: {
+          mode: 'document_comparison',
+          base: { kind: 'file', path: '/docs/v1.docx' },
+          head: { kind: 'file', path: '/docs/v2.docx' },
+        },
+        lens: { kind: 'contract', name: null, rubric: null },
+        filesChanged: 1,
+      }),
+    });
+    expect(screen.getByText('Redline')).toBeInTheDocument();
+    expect(screen.getByText('v1.docx → v2.docx')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Review lens: Contract' })).toBeInTheDocument();
+  });
+});

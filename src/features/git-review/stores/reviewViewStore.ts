@@ -14,7 +14,9 @@ import { persist } from 'zustand/middleware';
 import { DEFAULT_DIFF_OPTIONS, type DiffOptions } from '../model/diffOptions';
 import { CODE_PX_DEFAULT, clampCodePx, DEFAULT_ZOOM, stepCodePx, stepZoom, type ZoomLevel } from '../model/zoom';
 
-export type DiffMode = 'unified' | 'split';
+export type DiffMode = 'unified' | 'split' | 'redline';
+/** View mode rendered inside a review column (single-doc reading, editorial redline, or code diffs). */
+export type ColumnViewMode = 'document' | 'redline' | 'unified' | 'split';
 export type ToolbarState = 'full' | 'compact' | 'hidden';
 export type ColumnOrder = 'tree' | 'largest' | 'discussions' | 'unviewed';
 export type ColumnWidth = { kind: 'fit'; across: 1 | 2 | 3 } | { kind: 'px'; px: number };
@@ -100,6 +102,9 @@ export interface ReviewViewState {
   setFocusedPath: (path: string | null) => void;
   selection: LineSelection | null;
   setSelection: (selection: LineSelection | null) => void;
+  /** Per-review session override for the active column view mode (e.g. document/redline/unified/split). */
+  reviewModes: Record<string, ColumnViewMode>;
+  setReviewMode: (reviewId: string, mode: ColumnViewMode) => void;
   /** The paths of the columns on screen, which the chat is told about with each turn. Published by the strip. */
   visiblePaths: string[];
   setVisiblePaths: (paths: readonly string[]) => void;
@@ -204,7 +209,7 @@ export function sanitizePersisted(value: unknown): PersistedView {
   const stored = isRecord(value) ? value : {};
   return {
     toolbar: oneOf(['full', 'compact', 'hidden'], stored.toolbar, DEFAULTS.toolbar),
-    diffMode: oneOf(['unified', 'split'], stored.diffMode, DEFAULTS.diffMode),
+    diffMode: oneOf(['unified', 'split', 'redline'], stored.diffMode, DEFAULTS.diffMode),
     wrap: typeof stored.wrap === 'boolean' ? stored.wrap : DEFAULTS.wrap,
     diffOptions: sanitizeDiffOptions(stored.diffOptions),
     defaultWidth: sanitizeWidth(stored.defaultWidth),
@@ -233,6 +238,7 @@ export const useReviewViewStore = create<ReviewViewState>()(
       reopened: {},
       focusedPath: null,
       selection: null,
+      reviewModes: {},
       visiblePaths: [],
 
       cycleToolbar: () => set((state) => ({ toolbar: NEXT_TOOLBAR[state.toolbar] })),
@@ -297,6 +303,10 @@ export const useReviewViewStore = create<ReviewViewState>()(
         }),
       setFocusedPath: (focusedPath) => set({ focusedPath }),
       setSelection: (selection) => set({ selection }),
+      setReviewMode: (reviewId, mode) =>
+        set((state) => ({
+          reviewModes: { ...state.reviewModes, [reviewId]: mode },
+        })),
       setVisiblePaths: (paths) =>
         set((state) =>
           state.visiblePaths.length === paths.length && state.visiblePaths.every((path, at) => path === paths[at])

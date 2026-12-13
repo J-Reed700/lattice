@@ -9,10 +9,12 @@ import { RepositorySettingsDialog } from './RepositorySettingsDialog';
 import { DeleteReviewDialog, RenameReviewDialog } from './ReviewDialogs';
 import { ReviewExportDialog } from './ReviewExportDialog';
 import { useRenameReview, useSetReviewState } from '../api/queries';
+import { reviewSourceKindOf, type DomainComparisonSpecDto, type ReviewSourceKindDto } from '../api/reviewTypes';
 import { useConfirmUnsavedEdits } from '../hooks/useConfirmUnsavedEdits';
 import { useDeleteReviewAction } from '../hooks/useDeleteReviewAction';
 import { useReviewChatActions } from '../hooks/useReviewChatActions';
 import { baseName } from '../model/comparison';
+import { isGitSource } from '../model/contentKind';
 import { plural } from '../model/format';
 import { UNSENT_COMMENTS } from '../model/handoff';
 
@@ -36,6 +38,11 @@ export function ReviewMenu({ review, onOpen }: ReviewMenuProps) {
   const chat = useReviewChatActions();
   const setState = useSetReviewState();
   const done = review.state === 'done';
+  const sourceKind = reviewSourceKindOf({
+    sourceKind: (review as { sourceKind?: ReviewSourceKindDto }).sourceKind,
+    comparison: review.comparison as DomainComparisonSpecDto,
+  });
+  const gitSource = isGitSource(sourceKind);
 
   const toggleDone = async () => {
     try {
@@ -73,7 +80,7 @@ export function ReviewMenu({ review, onOpen }: ReviewMenuProps) {
         {done ? <RotateCcw aria-hidden="true" /> : <CheckCheck aria-hidden="true" />}
         {done ? 'Reopen' : 'Mark done'}
       </MenuItem>
-      {review.root !== null && (
+      {review.root !== null && gitSource && (
         <MenuItem onSelect={() => onOpen('settings')}>
           <SlidersHorizontal aria-hidden="true" />
           Repository settings…

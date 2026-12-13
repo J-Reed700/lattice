@@ -14,6 +14,14 @@ export {
 } from './diffQueries';
 
 export {
+  useDeleteReviewLens,
+  useLibraryDocuments,
+  useReviewLenses,
+  useSaveReviewLens,
+  useSetReviewLens,
+} from './lenses';
+
+export {
   useDeletePreset,
   usePresets,
   useRememberPreset,

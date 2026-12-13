@@ -18,7 +18,7 @@ import { columnEditBlock } from '../model/editability';
 import { statusLabel } from '../model/filter';
 import { useDiscussionViewStore } from '../stores/discussionViewStore';
 import { useEditViewStore } from '../stores/editViewStore';
-import { MAX_COLUMN_PX, MIN_COLUMN_PX, type DiffMode, type LineSelection } from '../stores/reviewViewStore';
+import { MAX_COLUMN_PX, MIN_COLUMN_PX, type ColumnViewMode, type DiffMode, type LineSelection } from '../stores/reviewViewStore';
 
 import type { DiffViewHandle, DiffViewMemory } from './DiffView';
 import type { SelectionAction } from '../model/selectionActions';
@@ -47,6 +47,7 @@ export interface FileColumnProps {
   collapsed: boolean;
   focused: boolean;
   mode: DiffMode;
+  viewMode?: ColumnViewMode;
   wrap: boolean;
   options: Wire.DiffOptionsDto;
   selection: LineSelection | null;
@@ -92,6 +93,7 @@ function FileColumnView({
   collapsed,
   focused,
   mode,
+  viewMode,
   wrap,
   options,
   selection,
@@ -251,7 +253,8 @@ function FileColumnView({
   const oneSided = file.status === 'added' ? 'New file' : file.status === 'deleted' ? 'Deleted file' : null;
   const whole = wholeFile || openUnchanged;
   // Whether the unchanged lines are open is not part of it: that is changed in the editors in place, which keep their place.
-  const memoryKey = [snapshotId, mode, options.whitespace, options.eol, extended, comparing ? since : ''].join('|');
+  const effectiveViewMode = viewMode ?? mode;
+  const memoryKey = [snapshotId, effectiveViewMode, options.whitespace, options.eol, extended, comparing ? since : ''].join('|');
   const tangentReveal = revealKey !== null && tangents.some((block) => block.key === revealKey) ? revealKey : null;
   const shown = view.data;
   const hasText = typeof shown?.base?.text === 'string' || typeof shown?.head?.text === 'string';
@@ -345,6 +348,7 @@ function FileColumnView({
             onRetry={() => void view.refetch()}
             data={view.data}
             mode={mode}
+            viewMode={effectiveViewMode}
             wrap={wrap}
             // A pick is lines of the round, which a comparison's lines are not.
             selection={comparing ? null : selection}

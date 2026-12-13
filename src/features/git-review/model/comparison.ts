@@ -1,7 +1,9 @@
 import type * as Wire from '@/lib/bindings';
 
-/** What a review compares, as asked: refs and modes, never object ids (§3). */
-export type Comparison = Wire.ComparisonSpecDto;
+import type { DocumentSourceDto, DomainComparisonSpecDto } from '../api/reviewTypes';
+
+/** What a review compares, as asked: refs, documents, folders, or change requests (§3). */
+export type Comparison = DomainComparisonSpecDto;
 
 /** The modes the picker offers, in its tab order. */
 export type ComparisonMode = 'uncommitted' | 'staged' | 'branch' | 'commit' | 'range';
@@ -96,6 +98,10 @@ export function draftFromSpec(spec: Comparison, repository: Wire.GitRepositoryDt
       }
       return { ...fresh, mode: 'range', head: spec.head, base: spec.base, threeDot: spec.threeDot };
     case 'change_request':
+    case 'document':
+    case 'document_comparison':
+    case 'folder_baseline':
+    case 'folder_comparison':
       return fresh;
   }
 }
@@ -129,6 +135,43 @@ export function buildComparison(draft: ComparisonDraft, repository?: Wire.GitRep
   }
 }
 
+/** Human-readable name for a document source (file basename or library title). */
+export function documentSourceLabel(source: DocumentSourceDto): string {
+  if (source.kind === 'library') {
+    const trimmed = source.title.trim();
+    return trimmed !== '' ? trimmed : source.documentId;
+  }
+  return baseName(source.path);
+}
+
+/** Short summary of what a review inspects or compares, for toolbars and subtitles. */
+export function describeComparison(spec: Comparison): string {
+  switch (spec.mode) {
+    case 'uncommitted':
+      return 'Uncommitted changes';
+    case 'staged':
+      return 'Staged changes';
+    case 'unstaged':
+      return 'Unstaged changes';
+    case 'branch':
+      return spec.base ? `${spec.head} against ${spec.base}` : `Branch ${spec.head}`;
+    case 'commit':
+      return `Commit ${spec.commit.slice(0, 7)}`;
+    case 'range':
+      return `${spec.base} ${spec.threeDot ? '...' : '..'} ${spec.head}`;
+    case 'change_request':
+      return `${spec.project} #${spec.number}`;
+    case 'document':
+      return documentSourceLabel(spec.head);
+    case 'document_comparison':
+      return `${documentSourceLabel(spec.base)} → ${documentSourceLabel(spec.head)}`;
+    case 'folder_baseline':
+      return `${baseName(spec.root)} baseline`;
+    case 'folder_comparison':
+      return `${baseName(spec.baseRoot)} → ${baseName(spec.headRoot)}`;
+  }
+}
+
 /** Why a comparison shows nothing, for a review whose file list is empty. */
 export function describeNoChanges(spec: Comparison): string {
   switch (spec.mode) {
@@ -146,6 +189,14 @@ export function describeNoChanges(spec: Comparison): string {
       return 'the two ends of this range have the same files';
     case 'change_request':
       return 'this change request changes no files';
+    case 'document':
+      return 'this document is empty';
+    case 'document_comparison':
+      return 'both versions have identical text';
+    case 'folder_baseline':
+      return 'this folder has no readable files yet';
+    case 'folder_comparison':
+      return 'both folders have identical files';
   }
 }
 
