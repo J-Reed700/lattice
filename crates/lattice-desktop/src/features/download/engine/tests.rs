@@ -58,9 +58,23 @@ fn redirect_location_is_resolved_against_request_url() {
 
 #[test]
 fn authorization_is_not_forwarded_to_untrusted_redirects() {
-    assert!(may_forward_authorization(
+    // Storage/CDN/Xet subdomains and presigned query-auth URLs must NOT receive
+    // Hugging Face Bearer tokens (causes HTTP 400 "Only one auth mechanism allowed").
+    assert!(!may_forward_authorization(
         "https://huggingface.co/org/model/resolve/main/model.gguf",
         "https://cdn-lfs.hf.co/file"
+    ));
+    assert!(!may_forward_authorization(
+        "https://huggingface.co/org/model/resolve/main/model.gguf",
+        "https://cdn-lfs-us-1.huggingface.co/file?X-Amz-Signature=abc"
+    ));
+    assert!(!may_forward_authorization(
+        "https://huggingface.co/org/model/resolve/main/model.gguf",
+        "https://cas-bridge.xethub.hf.co/xet?token=abc"
+    ));
+    assert!(!may_forward_authorization(
+        "https://huggingface.co/org/model/resolve/main/model.gguf",
+        "https://huggingface.co/blobs/abc?X-Amz-Signature=sig"
     ));
     assert!(!may_forward_authorization(
         "https://huggingface.co/org/model/resolve/main/model.gguf",
@@ -318,17 +332,34 @@ fn test_is_content_length_valid_large_file() {
 }
 
 #[test]
-fn test_resolved_resume_offset_requires_partial_content() {
+fn test_resolved_resume_offset_requires_partial_content_and_matching_content_range() {
     assert_eq!(
-        HttpDownloadEngine::resolved_resume_offset(Some(1024), StatusCode::PARTIAL_CONTENT),
+        HttpDownloadEngine::resolved_resume_offset(
+            Some(1024),
+            StatusCode::PARTIAL_CONTENT,
+            Some(1024),
+        )
+        .unwrap(),
         1024
     );
+    assert!(matches!(
+        HttpDownloadEngine::resolved_resume_offset(
+            Some(1024),
+            StatusCode::PARTIAL_CONTENT,
+            Some(0),
+        ),
+        Err(DownloadError::InvalidResponse(_))
+    ));
+    assert!(matches!(
+        HttpDownloadEngine::resolved_resume_offset(Some(1024), StatusCode::PARTIAL_CONTENT, None),
+        Err(DownloadError::InvalidResponse(_))
+    ));
     assert_eq!(
-        HttpDownloadEngine::resolved_resume_offset(Some(1024), StatusCode::OK),
+        HttpDownloadEngine::resolved_resume_offset(Some(1024), StatusCode::OK, None).unwrap(),
         0
     );
     assert_eq!(
-        HttpDownloadEngine::resolved_resume_offset(None, StatusCode::OK),
+        HttpDownloadEngine::resolved_resume_offset(None, StatusCode::OK, None).unwrap(),
         0
     );
 }
@@ -811,4 +842,248 @@ async fn retry_sends_if_range_etag_and_restarts_clean_when_upstream_changes() {
 
     assert_eq!(result.bytes_downloaded, 100);
     assert_eq!(std::fs::read(&part).unwrap(), vec![0xBBu8; 100]);
+}
+
+#[tokio::test]
+async fn get_file_size_does_not_treat_206_content_length_1_as_total_size() {
+    use wiremock::{
+        matchers::{header, method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+
+    let server = MockServer::start().await;
+    Mock::given(method("HEAD"))
+        .and(path("/unknown-total.gguf"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/unknown-total.gguf"))
+        .and(header("range", "bytes=0-0"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("content-range", "bytes 0-0/*")
+                .set_body_bytes(vec![0u8; 1]),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let engine = HttpDownloadEngine::new().unwrap();
+    let url = format!("{}/unknown-total.gguf", server.uri());
+    let (size, _) = engine.get_file_size(&url, None).await.unwrap();
+    assert_eq!(
+        size, None,
+        "206 Partial Content Content-Length: 1 must not be treated as total file size"
+    );
+
+    // 200 OK fallback (server ignored Range) still reads Content-Length as total size.
+    Mock::given(method("HEAD"))
+        .and(path("/full-200.gguf"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/full-200.gguf"))
+        .and(header("range", "bytes=0-0"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![0u8; 20_480]))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (size, _) = engine
+        .get_file_size(&format!("{}/full-200.gguf", server.uri()), None)
+        .await
+        .unwrap();
+    assert_eq!(size, Some(20_480));
+}
+
+#[tokio::test]
+async fn resume_206_verifies_content_range_start_and_rejects_mismatch() {
+    use wiremock::{
+        matchers::{header, method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let part = dir.path().join("resume.gguf.part");
+    std::fs::write(&part, vec![0xAAu8; 50]).unwrap();
+
+    // Mismatched Content-Range start (0 instead of 50) must be rejected without corrupting .part.
+    Mock::given(method("GET"))
+        .and(path("/mismatch.gguf"))
+        .and(header("range", "bytes=50-"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("content-range", "bytes 0-99/100")
+                .set_body_bytes(vec![0xBBu8; 100]),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let engine = HttpDownloadEngine::new().unwrap();
+    let err = engine
+        .download_impl(
+            &format!("{}/mismatch.gguf", server.uri()),
+            &part,
+            Some(50),
+            None,
+            None,
+            Some(100),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, DownloadError::InvalidResponse(_)), "{err:?}");
+    assert_eq!(std::fs::read(&part).unwrap(), vec![0xAAu8; 50]);
+
+    // Matching Content-Range start appends cleanly and hashes the full file.
+    Mock::given(method("GET"))
+        .and(path("/match.gguf"))
+        .and(header("range", "bytes=50-"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("content-range", "bytes 50-99/100")
+                .set_body_bytes(vec![0xBBu8; 50]),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let result = engine
+        .download_impl(
+            &format!("{}/match.gguf", server.uri()),
+            &part,
+            Some(50),
+            None,
+            None,
+            Some(100),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.bytes_downloaded, 100);
+    let mut expected = vec![0xAAu8; 50];
+    expected.extend(vec![0xBBu8; 50]);
+    assert_eq!(std::fs::read(&part).unwrap(), expected);
+}
+
+#[tokio::test]
+async fn http_416_restarts_from_byte_0_once() {
+    use wiremock::{
+        matchers::{header, method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let part = dir.path().join("shrunk.gguf.part");
+    std::fs::write(&part, vec![0xAAu8; 150]).unwrap();
+
+    // First attempt with stale Range: bytes=150- gets 416; retry without Range gets 200.
+    Mock::given(method("GET"))
+        .and(path("/shrunk.gguf"))
+        .and(header("range", "bytes=150-"))
+        .respond_with(ResponseTemplate::new(416).insert_header("content-range", "bytes */100"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/shrunk.gguf"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![0xCCu8; 100]))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let engine = HttpDownloadEngine::new().unwrap();
+    let result = engine
+        .download_with_retry(
+            &format!("{}/shrunk.gguf", server.uri()),
+            &part,
+            Some(150),
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("416 should delete .part and restart from byte 0");
+    assert_eq!(result.bytes_downloaded, 100);
+    assert_eq!(std::fs::read(&part).unwrap(), vec![0xCCu8; 100]);
+}
+
+#[tokio::test]
+async fn stale_presigned_redirect_403_re_resolves_source_url_without_leaking_bearer() {
+    use wiremock::{
+        matchers::{header, header_exists, method, path, query_param},
+        Mock, MockServer, ResponseTemplate,
+    };
+
+    let hub = MockServer::start().await;
+    let cdn = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let part = dir.path().join("presigned.gguf.part");
+
+    // Hub redirects first HEAD to expired presigned URL, second HEAD to fresh presigned URL.
+    Mock::given(method("HEAD"))
+        .and(path("/org/repo/resolve/main/model.gguf"))
+        .and(header("authorization", "Bearer hf_secret"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", format!("{}/blob?X-Amz-Signature=expired", cdn.uri()))
+                .insert_header("x-linked-size", "100"),
+        )
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&hub)
+        .await;
+    Mock::given(method("HEAD"))
+        .and(path("/org/repo/resolve/main/model.gguf"))
+        .and(header("authorization", "Bearer hf_secret"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", format!("{}/blob?X-Amz-Signature=fresh", cdn.uri()))
+                .insert_header("x-linked-size", "100"),
+        )
+        .expect(1)
+        .mount(&hub)
+        .await;
+
+    // CDN refuses any Bearer token on presigned URLs.
+    Mock::given(method("GET"))
+        .and(path("/blob"))
+        .and(header_exists("authorization"))
+        .respond_with(ResponseTemplate::new(400))
+        .expect(0)
+        .mount(&cdn)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/blob"))
+        .and(query_param("X-Amz-Signature", "expired"))
+        .respond_with(ResponseTemplate::new(403))
+        .expect(1)
+        .mount(&cdn)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/blob"))
+        .and(query_param("X-Amz-Signature", "fresh"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![0xDDu8; 100]))
+        .expect(1)
+        .mount(&cdn)
+        .await;
+
+    let engine = HttpDownloadEngine::new().unwrap();
+    let result = engine
+        .download(DownloadOptions {
+            url: format!("{}/org/repo/resolve/main/model.gguf", hub.uri()),
+            destination: part.clone(),
+            resume_from: None,
+            progress_callback: None,
+            auth_token: Some("hf_secret".into()),
+            known_total: None,
+        })
+        .await
+        .expect("expired presigned redirect 403 should re-resolve from source URL");
+    assert_eq!(result.bytes_downloaded, 100);
+    assert_eq!(std::fs::read(&part).unwrap(), vec![0xDDu8; 100]);
 }

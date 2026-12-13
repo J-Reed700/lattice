@@ -119,21 +119,33 @@ impl CompletionProtocol for Anthropic {
         }
         // A block asks for the thinking; on a model that thinks unasked
         // it is the same request, and says how its thinking is shown.
+        // Claude 4.5 and earlier reject `type: "adaptive"` and `display` and
+        // require `{"type": "enabled", "budget_tokens": N}` with `1024 <= N < max_tokens`.
         if fitted.thinking().is_on() {
-            // Thinking is not shown unless asked for: summaries are what a
-            // caller that displays reasoning gets back.
-            let block = if request.include_reasoning {
-                json!({"type":"adaptive","display":"summarized"})
+            if claude_uses_manual_thinking(model) {
+                if let Some(budget) = manual_thinking_budget(max_tokens, effort) {
+                    set_field(
+                        &mut body,
+                        "thinking",
+                        json!({"type":"enabled","budget_tokens":budget}),
+                    )?;
+                }
             } else {
-                json!({"type":"adaptive"})
-            };
-            set_field(&mut body, "thinking", block)?;
+                // Thinking is not shown unless asked for: summaries are what a
+                // caller that displays reasoning gets back.
+                let block = if request.include_reasoning {
+                    json!({"type":"adaptive","display":"summarized"})
+                } else {
+                    json!({"type":"adaptive"})
+                };
+                set_field(&mut body, "thinking", block)?;
+            }
         } else if effort == Some("none") {
             if let Some(off) = claude_thinking_off(model) {
                 set_field(&mut body, "thinking", off)?;
             }
         }
-        if let Some(effort) = effort {
+        if let Some(effort) = effort.filter(|_| claude_supports_output_effort(model)) {
             // Anthropic has no "none" effort of its own, so the answer
             // itself is held at the lowest setting instead.
             let effort = if effort == "none" { "low" } else { effort };
@@ -370,6 +382,61 @@ fn claude_thinking_off(model: &str) -> Option<Value> {
     }
 }
 
+/// Parses `(family, major, minor)` from Anthropic model IDs such as
+/// `claude-sonnet-4-5-20250929`, `claude-opus-4-6`, `claude-sonnet-4-20250514`,
+/// `claude-opus-5-5`, or `claude-3-7-sonnet-20250219`.
+fn claude_family_version(model: &str) -> Option<(&str, u32, u32)> {
+    let parts: Vec<&str> = model.strip_prefix("claude-")?.split('-').collect();
+    let is_ver = |part: &str| {
+        !part.is_empty() && part.len() <= 2 && part.chars().all(|c| c.is_ascii_digit())
+    };
+    if let [first, second, family, ..] = parts.as_slice() {
+        if is_ver(first) && is_ver(second) {
+            let major = first.parse().ok()?;
+            let minor = second.parse().ok()?;
+            return Some((family, major, minor));
+        }
+    }
+    let [family, rest @ ..] = parts.as_slice() else {
+        return None;
+    };
+    let mut nums = rest.iter().take_while(|part| is_ver(part));
+    let major = nums.next()?.parse().ok()?;
+    let minor = nums.next().and_then(|part| part.parse().ok()).unwrap_or(0);
+    Some((family, major, minor))
+}
+
+/// Claude 4.5 and earlier extended-thinking models reject `type: "adaptive"`
+/// (introduced in Claude 4.6) and require `type: "enabled"` with `budget_tokens`.
+fn claude_uses_manual_thinking(model: &str) -> bool {
+    claude_family_version(model).is_some_and(|(_, major, minor)| (major, minor) < (4, 6))
+}
+
+/// Claude 4.6+ (and unversioned/future aliases) accept `output_config.effort`
+/// without a beta header; Claude 4.5 and earlier reject it with HTTP 400.
+fn claude_supports_output_effort(model: &str) -> bool {
+    !claude_uses_manual_thinking(model)
+}
+
+/// Picks a valid manual thinking `budget_tokens` satisfying Anthropic's
+/// `1024 <= budget_tokens < max_tokens` contract, or `None` when `max_tokens`
+/// leaves no room for thinking.
+fn manual_thinking_budget(max_tokens: u32, effort: Option<&str>) -> Option<u32> {
+    const MIN_BUDGET: u32 = 1024;
+    if max_tokens <= MIN_BUDGET {
+        return None;
+    }
+    let max_budget = ((u64::from(max_tokens) * 3) / 4) as u32;
+    let upper = max_budget.max(MIN_BUDGET).min(max_tokens - 1);
+    let target = match effort {
+        Some("low") => 2_048,
+        Some("medium") => 8_192,
+        Some("high") | Some("max") => 16_384,
+        _ => (max_tokens / 2).min(10_000),
+    };
+    Some(target.clamp(MIN_BUDGET, upper))
+}
+
 /// Whether this Claude model thinks with no `thinking` block asking: every
 /// model from the 5 family on, where omitting the block runs adaptive
 /// thinking (and Opus 5.5 refuses to have it turned off). The family is the
@@ -458,9 +525,32 @@ fn messages(input: &[CompletionInput]) -> Result<(Vec<String>, Vec<Value>)> {
                 id,
                 name,
                 arguments,
-            } => messages.push(
-                json!({"role":"assistant","content":[{"type":"tool_use","id":id,"name":name,"input":arguments}]}),
-            ),
+            } => {
+                let block = json!({"type":"tool_use","id":id,"name":name,"input":arguments});
+                if let Some(last) = messages
+                    .last_mut()
+                    .filter(|m| field(m, "role") == "assistant")
+                {
+                    if let Some(content) = last.get_mut("content").and_then(Value::as_array_mut) {
+                        content.push(block);
+                    } else if let Some(text) = last
+                        .get("content")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                    {
+                        let mut blocks = Vec::new();
+                        if !text.is_empty() {
+                            blocks.push(json!({"type":"text","text":text}));
+                        }
+                        blocks.push(block);
+                        set_field(last, "content", Value::Array(blocks))?;
+                    } else {
+                        set_field(last, "content", json!([block]))?;
+                    }
+                } else {
+                    messages.push(json!({"role":"assistant","content":[block]}));
+                }
+            }
             CompletionInput::ToolResult { id, output } => {
                 let result = json!({"type":"tool_result","tool_use_id":id,"content":output});
                 if let Some(last) = messages

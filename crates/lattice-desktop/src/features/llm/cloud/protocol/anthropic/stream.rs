@@ -190,7 +190,7 @@ impl EventDecoder for Events {
         self.completed.is_some()
     }
 
-    fn is_failure(&self, kind: &str) -> bool {
+    fn is_failure(&self, kind: &str, _event: &Value) -> bool {
         kind == "error"
     }
 

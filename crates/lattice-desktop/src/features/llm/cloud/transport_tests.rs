@@ -815,3 +815,73 @@ async fn complete_whole_rejects_oversized_body_and_over_budget_tool_calls() {
     assert!(matches!(err, AppError::AnswerOverBudget(_)), "{err:?}");
     assert!(err.to_string().contains("tool call count"), "{err}");
 }
+
+#[test]
+fn google_429_distinguishes_hard_quota_exhaustion_from_transient_rpm_tpm_limits() {
+    let google = protocols(CloudProvider::Google).completion;
+
+    // Transient RPM/TPM 429s MUST remain retryable (`RateLimitExceeded`, Verdict::Resend).
+    for body in [
+        json!([{"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "Resource has been exhausted (e.g. check quota)."}}]),
+        json!({"error": {
+            "code": 429,
+            "status": "RESOURCE_EXHAUSTED",
+            "message": "You exceeded your current quota, please check your plan and billing details. * Quota exceeded for metric: generate_content_free_tier_requests, limit: 15. Please retry in 24s.",
+            "details": [
+                {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "quotaValue": "15"}]},
+                {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "24s"}
+            ]
+        }}),
+    ] {
+        let (verdict, error) = classify_status(google, reqwest::StatusCode::TOO_MANY_REQUESTS, &body);
+        assert_eq!(verdict, Verdict::Resend, "{body}: {error:?}");
+        assert!(matches!(error, AppError::RateLimitExceeded(_)), "{body}: {error:?}");
+        assert!(ErrorClass::of(&error).is_temporary(), "{body}");
+    }
+
+    // Hard quota/billing/daily exhaustion MUST fail fast (`InvalidConfig`, Verdict::Fail).
+    for body in [
+        json!([{"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "You exceeded your current quota, please check your plan and billing details. * Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: gemini-2.5-pro"}}]),
+        json!([{"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded.", "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier", "quotaValue": "50"}]}]}}]),
+        json!({"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded.", "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaId": "GenerateRequestsPerMinutePerProjectPerModel", "quotaValue": "0"}]}]}}),
+        json!([{"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "Billing is not enabled for this project."}}]),
+        json!([{"error": {"type": "insufficient_quota", "code": "insufficient_quota", "message": "You exceeded your current quota."}}]),
+    ] {
+        let (verdict, error) = classify_status(google, reqwest::StatusCode::TOO_MANY_REQUESTS, &body);
+        assert_eq!(verdict, Verdict::Fail, "{body}: {error:?}");
+        assert!(matches!(error, AppError::InvalidConfig(_)), "{body}: {error:?}");
+        assert!(!ErrorClass::of(&error).is_temporary(), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn google_array_wrapped_400_classifies_structured_output_refusal() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!([{
+            "error": {
+                "code": 400,
+                "status": "INVALID_ARGUMENT",
+                "message": "Invalid JSON schema in response_format: unsupported schema"
+            }
+        }])))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let settings = LLMSettingsDto {
+        provider: LLMProvider::Google,
+        model: "gemini-2.5-flash".into(),
+        ..Default::default()
+    };
+    let mut client =
+        CloudLlm::new(&settings, "test-secret".into(), Some(settings.max_tokens)).unwrap();
+    client.endpoint = format!("{}/v1beta/openai/chat/completions", server.uri());
+
+    let error = client.complete(&structured()).await.unwrap_err();
+    assert!(matches!(error, AppError::ModelRejected(_)), "{error:?}");
+    assert!(
+        error.to_string().contains("structured output schema"),
+        "{error}"
+    );
+}

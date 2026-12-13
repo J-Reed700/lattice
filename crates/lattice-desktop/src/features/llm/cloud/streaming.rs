@@ -3,7 +3,7 @@
 //! returned response.
 use super::protocol::{CompletionProtocol, EventDecoder};
 use super::timing::StreamClock;
-use super::{field, CompletionResponse};
+use super::{field, unwrap_error_reply, CompletionResponse};
 use crate::features::llm::fitting::{ResponseBudget, StreamBudget};
 use crate::features::llm::resend::HttpFailure;
 use crate::features::llm::scheduler::rejection;
@@ -123,6 +123,20 @@ pub(super) fn invalid(detail: &str) -> AppError {
     AppError::Network(format!("Invalid cloud stream: {detail}"))
 }
 
+fn rpc_error_status(status: &str) -> Option<u16> {
+    match status {
+        "INVALID_ARGUMENT" | "FAILED_PRECONDITION" | "OUT_OF_RANGE" => Some(400),
+        "UNAUTHENTICATED" => Some(401),
+        "PERMISSION_DENIED" => Some(403),
+        "NOT_FOUND" => Some(404),
+        "DEADLINE_EXCEEDED" => Some(408),
+        "RESOURCE_EXHAUSTED" => Some(429),
+        "INTERNAL" | "DATA_LOSS" | "UNKNOWN" => Some(500),
+        "UNAVAILABLE" => Some(503),
+        _ => None,
+    }
+}
+
 impl Decoder {
     #[cfg(test)]
     fn new(protocol: &'static dyn CompletionProtocol) -> Self {
@@ -182,28 +196,46 @@ impl Decoder {
         if data.is_empty() || data == "[DONE]" {
             return Ok(());
         }
-        let event: Value =
+        let raw_event: Value =
             serde_json::from_str(&data).map_err(|_| invalid("invalid event JSON"))?;
-        let kind = field(&event, "type").as_str().unwrap_or("");
-        if self.events.is_failure_event(kind, &event) {
+        let event = unwrap_error_reply(&raw_event);
+        let kind = field(event, "type").as_str().unwrap_or("");
+        if self.events.is_failure(kind, event) {
             // Provider error text may contain the user's prompt.
             let explicit_status = event
                 .pointer("/error/code")
                 .or_else(|| event.pointer("/response/error/code"))
                 .and_then(Value::as_u64)
-                .and_then(|code| u16::try_from(code).ok());
+                .and_then(|code| u16::try_from(code).ok())
+                .or_else(|| {
+                    event
+                        .pointer("/error/status")
+                        .and_then(Value::as_str)
+                        .and_then(rpc_error_status)
+                });
             let error_kind = event
                 .pointer("/error/type")
-                .or_else(|| event.pointer("/error/status"))
-                .or_else(|| event.pointer("/error/code"))
-                .or_else(|| event.pointer("/response/error/code"))
                 .and_then(Value::as_str)
+                .or_else(|| event.pointer("/error/code").and_then(Value::as_str))
+                .or_else(|| event.pointer("/error/status").and_then(Value::as_str))
+                .or_else(|| {
+                    event
+                        .pointer("/response/error/code")
+                        .and_then(Value::as_str)
+                })
                 .unwrap_or(kind);
             let error_message = event
                 .pointer("/error/message")
                 .or_else(|| event.pointer("/response/error/message"))
                 .and_then(Value::as_str)
                 .unwrap_or_default();
+            if let Some(status) =
+                explicit_status.and_then(|code| reqwest::StatusCode::from_u16(code).ok())
+            {
+                if self.protocol.out_of_credit(status, event) {
+                    return Err(super::status_error(self.protocol, status, event));
+                }
+            }
             if let Some(error) = rejection::structured_output_error(
                 error_kind,
                 error_message,
@@ -212,14 +244,21 @@ impl Decoder {
             ) {
                 return Err(error);
             }
+            let label = if !kind.is_empty() {
+                kind
+            } else if !error_kind.is_empty() {
+                error_kind
+            } else {
+                "error"
+            };
             let (_, error) = HttpFailure::classify(
                 explicit_status,
                 error_kind,
-                format!("Cloud stream failed ({kind})"),
+                format!("Cloud stream failed ({label})"),
             );
             return Err(error);
         }
-        self.events.event(&event, kind, on_text, on_reasoning)?;
+        self.events.event(event, kind, on_text, on_reasoning)?;
         self.budget.check_token_events(self.events.token_events())?;
         self.budget
             .check_tool_calls(self.events.tool_call_count())?;

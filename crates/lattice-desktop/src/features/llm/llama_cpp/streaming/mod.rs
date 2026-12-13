@@ -217,16 +217,17 @@ impl Decoder {
                 .flatten();
         }
         // Keep the reasoning for display; the replayed turn drops it.
+        // OpenAI-compatible proxies may mirror both `reasoning_content` and
+        // `reasoning` in one delta; take only the first non-empty key.
         for key in REASONING_KEYS {
             if let Some(value) = choice
                 .get("delta")
                 .and_then(|d| d.get(key))
                 .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
             {
-                if !value.is_empty() {
-                    emitted_token = true;
-                    self.generated = true;
-                }
+                emitted_token = true;
+                self.generated = true;
                 self.reasoning_delta.push_str(value);
                 let entry = self.reasoning.entry(key).or_default();
                 entry.push_str(value);
@@ -234,6 +235,7 @@ impl Decoder {
                     self.repetition_loop = true;
                     return Err(repetition_loop_error());
                 }
+                break;
             }
         }
         if let Some(calls) = choice
@@ -314,6 +316,16 @@ impl Decoder {
         Ok(())
     }
 
+    /// Flushes an unterminated trailing SSE line left in the buffer when the
+    /// server closes the stream without a final newline.
+    pub fn flush_trailing(&mut self) -> Result<Vec<String>> {
+        if !self.done && self.budget.has_buffered() {
+            self.push(b"\n")
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
     pub fn finish(&self) -> Result<()> {
         if self.finish_reason.is_some() {
             Ok(())
@@ -324,9 +336,7 @@ impl Decoder {
         }
     }
     pub fn into_response(mut self) -> Result<CompletionResponse> {
-        if !self.done && self.budget.has_buffered() {
-            let _ = self.push(b"\n")?;
-        }
+        let _ = self.flush_trailing()?;
         self.finish()?;
         let timings = self.timings;
         let content = if self.content_filter.closed_unmatched_think() {

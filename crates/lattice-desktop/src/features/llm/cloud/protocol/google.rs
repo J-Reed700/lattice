@@ -17,7 +17,7 @@ use super::{
 };
 use crate::features::llm::cloud::catalog::CloudModelDto;
 use crate::features::llm::cloud::reply::call_arguments;
-use crate::features::llm::cloud::{field, set_field, timing};
+use crate::features::llm::cloud::{field, set_field, timing, unwrap_error_reply};
 use crate::features::llm::fitting::{Fitted, Thinking};
 use crate::features::llm::openai_chat::openai_content_parts;
 
@@ -46,9 +46,20 @@ impl ProviderApi for Google {
         request.header("x-goog-api-key", key)
     }
 
-    /// Google answers in OpenAI's error shape.
+    /// Google's OpenAI-compatible endpoint can answer in either OpenAI's shape
+    /// or Google RPC's `RESOURCE_EXHAUSTED` shape (often array-wrapped).
+    /// `RESOURCE_EXHAUSTED` is used for BOTH transient RPM/TPM limits and hard
+    /// billing/zero-quota/daily exhaustion, so only treat the hard-exhaustion
+    /// signals as non-retryable out-of-credit.
     fn out_of_credit(&self, status: StatusCode, reply: &Value) -> bool {
-        status == StatusCode::TOO_MANY_REQUESTS && insufficient_quota(reply)
+        if status != StatusCode::TOO_MANY_REQUESTS {
+            return false;
+        }
+        let reply = unwrap_error_reply(reply);
+        if insufficient_quota(reply) {
+            return true;
+        }
+        is_google_hard_quota_exhausted(reply)
     }
 }
 
@@ -353,11 +364,14 @@ fn chat_messages(input: &[CompletionInput]) -> Result<Vec<Value>> {
                         "arguments": arguments.to_string(),
                     }
                 });
-                if let Some(last) = messages.last_mut().filter(|m| {
-                    field(m, "role") == "assistant" && field(m, "tool_calls").is_array()
-                }) {
+                if let Some(last) = messages
+                    .last_mut()
+                    .filter(|m| field(m, "role") == "assistant")
+                {
                     if let Some(calls) = last.get_mut("tool_calls").and_then(Value::as_array_mut) {
                         calls.push(call);
+                    } else {
+                        set_field(last, "tool_calls", json!([call]))?;
                     }
                 } else {
                     messages.push(json!({
@@ -376,4 +390,145 @@ fn chat_messages(input: &[CompletionInput]) -> Result<Vec<Value>> {
         }
     }
     Ok(messages)
+}
+
+/// Distinguishes non-retryable Google quota/billing exhaustion (zero-tier
+/// quota `limit: 0`, billing disabled, daily/monthly quota exhaustion) from
+/// transient RPM/TPM `RESOURCE_EXHAUSTED` rate limits that should retry.
+fn is_google_hard_quota_exhausted(reply: &Value) -> bool {
+    let status = reply.pointer("/error/status").and_then(Value::as_str);
+    let code = reply.pointer("/error/code").and_then(Value::as_u64);
+    if status != Some("RESOURCE_EXHAUSTED") && code != Some(429) {
+        return false;
+    }
+
+    let mut has_zero_quota = false;
+    let mut has_daily_violation = false;
+    let mut has_per_minute_or_second_violation = false;
+    let mut has_hard_reason = false;
+
+    if let Some(details) = reply.pointer("/error/details").and_then(Value::as_array) {
+        for detail in details {
+            if let Some(reason) = detail.get("reason").and_then(Value::as_str) {
+                if matches!(
+                    reason,
+                    "BILLING_DISABLED"
+                        | "BILLING_NOT_ENABLED"
+                        | "ACCOUNT_STATE_INVALID"
+                        | "INSUFFICIENT_QUOTA"
+                        | "QUOTA_EXHAUSTED"
+                        | "SPEND_LIMIT_EXCEEDED"
+                ) {
+                    has_hard_reason = true;
+                }
+            }
+            if let Some(violations) = detail.get("violations").and_then(Value::as_array) {
+                for violation in violations {
+                    let quota_value_is_zero = match violation.get("quotaValue") {
+                        Some(Value::String(v)) => v.trim() == "0",
+                        Some(Value::Number(n)) => n.as_u64() == Some(0),
+                        _ => false,
+                    };
+                    if quota_value_is_zero {
+                        has_zero_quota = true;
+                    }
+                    let id = violation
+                        .get("quotaId")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    let metric = violation
+                        .get("quotaMetric")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    let desc = violation
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    if has_zero_limit_phrase(&desc) {
+                        has_zero_quota = true;
+                    }
+                    let combined = format!("{id} {metric} {desc}");
+                    if combined.contains("perminute")
+                        || combined.contains("per_minute")
+                        || combined.contains("per minute")
+                        || combined.contains("persecond")
+                        || combined.contains("per_second")
+                        || combined.contains("per second")
+                    {
+                        has_per_minute_or_second_violation = true;
+                    }
+                    if combined.contains("perday")
+                        || combined.contains("per_day")
+                        || combined.contains("per day")
+                        || combined.contains("daily")
+                    {
+                        has_daily_violation = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if has_zero_quota || has_hard_reason {
+        return true;
+    }
+    if has_daily_violation && !has_per_minute_or_second_violation {
+        return true;
+    }
+
+    let message = reply
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+
+    if has_zero_limit_phrase(&message) {
+        return true;
+    }
+    if [
+        "billing is not enabled",
+        "enable billing",
+        "billing account",
+        "out of credit",
+        "credit balance",
+        "insufficient quota",
+        "spend limit",
+        "spending cap",
+        "monthly quota",
+        "quota exhausted",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle))
+    {
+        return true;
+    }
+    let mentions_short_window = has_per_minute_or_second_violation
+        || message.contains("per minute")
+        || message.contains("per second")
+        || message.contains("perminute")
+        || message.contains("persecond");
+    if !mentions_short_window
+        && ["per day", "daily quota", "daily limit", "requestsperday"]
+            .iter()
+            .any(|needle| message.contains(needle))
+    {
+        return true;
+    }
+
+    false
+}
+
+fn has_zero_limit_phrase(lower: &str) -> bool {
+    let mut rest = lower;
+    while let Some((_, after)) = rest.split_once("limit: 0") {
+        let next_is_digit = after.as_bytes().first().is_some_and(u8::is_ascii_digit);
+        if !next_is_digit {
+            return true;
+        }
+        rest = after;
+    }
+    false
 }

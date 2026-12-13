@@ -525,3 +525,200 @@ fn cloud_stream_failure_events_classify_schema_rejections_and_invalid_requests_a
     );
     assert!(!invalid_err.to_string().contains("sensitive prompt"));
 }
+
+#[test]
+fn google_stream_detects_in_stream_error_objects_and_arrays() {
+    let mut obj_decoder = Decoder::new(protocols(CloudProvider::Google).completion);
+    let obj_err = obj_decoder
+        .push(
+            &frames(&[json!({
+                "error": {
+                    "code": 503,
+                    "status": "UNAVAILABLE",
+                    "message": "sensitive upstream failure"
+                }
+            })]),
+            &|_| Ok(()),
+            &|_| Ok(()),
+        )
+        .unwrap_err();
+    assert!(matches!(obj_err, AppError::Network(_)), "{obj_err:?}");
+    assert!(!obj_err.to_string().contains("sensitive upstream failure"));
+
+    let mut arr_rate_decoder = Decoder::new(protocols(CloudProvider::Google).completion);
+    let arr_rate_err = arr_rate_decoder
+        .push(
+            &frames(&[json!([{
+                "error": {
+                    "code": 429,
+                    "status": "RESOURCE_EXHAUSTED",
+                    "message": "Resource has been exhausted (e.g. check quota)."
+                }
+            }])]),
+            &|_| Ok(()),
+            &|_| Ok(()),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(arr_rate_err, AppError::RateLimitExceeded(_)),
+        "{arr_rate_err:?}"
+    );
+
+    let mut arr_quota_decoder = Decoder::new(protocols(CloudProvider::Google).completion);
+    let arr_quota_err = arr_quota_decoder
+        .push(
+            &frames(&[json!([{
+                "error": {
+                    "code": 429,
+                    "status": "RESOURCE_EXHAUSTED",
+                    "message": "Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: gemini-2.5-pro"
+                }
+            }])]),
+            &|_| Ok(()),
+            &|_| Ok(()),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(arr_quota_err, AppError::InvalidConfig(_)),
+        "{arr_quota_err:?}"
+    );
+}
+
+#[test]
+fn google_stream_fails_on_truncated_stream_without_finish_reason() {
+    let mut text_decoder = Decoder::new(protocols(CloudProvider::Google).completion);
+    text_decoder
+        .push(
+            &frames(&[
+                json!({"choices":[{"index":0,"delta":{"content":"Partial answer"}}]}),
+            ]),
+            &|_| Ok(()),
+            &|_| Ok(()),
+        )
+        .unwrap();
+    text_decoder
+        .push(b"data: [DONE]\n\n", &|_| Ok(()), &|_| Ok(()))
+        .unwrap();
+    let err = text_decoder
+        .finish(&|_| Ok(()), &|_| Ok(()))
+        .unwrap_err();
+    assert!(matches!(err, AppError::Network(_)), "{err:?}");
+
+    let mut tool_decoder = Decoder::new(protocols(CloudProvider::Google).completion);
+    tool_decoder
+        .push(
+            &frames(&[json!({
+                "choices":[{"index":0,"delta":{"tool_calls":[{"id":"call-1","type":"function","function":{"name":"search","arguments":"{\"q\":\"rust\"}"}}]}}]
+            })]),
+            &|_| Ok(()),
+            &|_| Ok(()),
+        )
+        .unwrap();
+    let err = tool_decoder
+        .finish(&|_| Ok(()), &|_| Ok(()))
+        .unwrap_err();
+    assert!(matches!(err, AppError::Network(_)), "{err:?}");
+}
+
+#[test]
+fn google_stream_separates_unindexed_parallel_tool_calls_and_overwrites_repeated_ids() {
+    // 1. Parallel calls in a single chunk with no `index`.
+    let same_chunk = frames(&[
+        json!({
+            "choices": [{
+                "index": 0,
+                "delta": {
+                    "tool_calls": [
+                        {"id": "call_1", "type": "function", "function": {"name": "search", "arguments": "{\"q\":\"a\"}"}},
+                        {"id": "call_2", "type": "function", "function": {"name": "fetch", "arguments": "{\"id\":2}"}}
+                    ]
+                }
+            }]
+        }),
+        json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}),
+    ]);
+    let mut decoder = Decoder::new(protocols(CloudProvider::Google).completion);
+    decoder
+        .push(&same_chunk, &|_| Ok(()), &|_| Ok(()))
+        .unwrap();
+    let response = decoder.finish(&|_| Ok(()), &|_| Ok(())).unwrap();
+    assert_eq!(response.tool_calls.len(), 2);
+    assert!(
+        matches!(&response.tool_calls[0], CompletionInput::ToolCall { id, name, arguments } if id == "call_1" && name == "search" && arguments["q"] == "a")
+    );
+    assert!(
+        matches!(&response.tool_calls[1], CompletionInput::ToolCall { id, name, arguments } if id == "call_2" && name == "fetch" && arguments["id"] == 2)
+    );
+
+    // 2. Parallel calls across chunks with repeated IDs and empty-ID continuations.
+    let multi_chunk = frames(&[
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_a","type":"function","function":{"name":"search","arguments":"{\"q\":\""}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"id":"","function":{"arguments":"one"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_a","function":{"arguments":"\"}"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_b","type":"function","function":{"name":"read","arguments":"{\"n\":7}"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":8}}),
+    ]);
+    let mut decoder = Decoder::new(protocols(CloudProvider::Google).completion);
+    decoder
+        .push(&multi_chunk, &|_| Ok(()), &|_| Ok(()))
+        .unwrap();
+    let response = decoder.finish(&|_| Ok(()), &|_| Ok(())).unwrap();
+    assert_eq!(response.tool_calls.len(), 2);
+    assert!(
+        matches!(&response.tool_calls[0], CompletionInput::ToolCall { id, name, arguments } if id == "call_a" && name == "search" && arguments["q"] == "one")
+    );
+    assert!(
+        matches!(&response.tool_calls[1], CompletionInput::ToolCall { id, name, arguments } if id == "call_b" && name == "read" && arguments["n"] == 7)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn openai_stream_tracks_function_call_arguments_deltas_and_arms_stall_timeout() {
+    let mut decoder = Decoder::new(protocols(CloudProvider::Openai).completion);
+    decoder
+        .push(
+            &frames(&[
+                json!({"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"search"}}),
+                json!({"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":""}),
+                json!({"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"{\"q\":\"rust\"}"}),
+            ]),
+            &|_| Ok(()),
+            &|_| Ok(()),
+        )
+        .unwrap();
+    assert!(decoder.events.has_tool_output());
+    assert_eq!(decoder.events.tool_call_count(), 1);
+    assert_eq!(decoder.events.token_events(), 1);
+
+    // Over-budget tool calls fail incrementally on `response.output_item.added`.
+    let tool_budget = ResponseBudget::for_tokens(16);
+    let mut over_tools =
+        Decoder::with_budget(protocols(CloudProvider::Openai).completion, tool_budget);
+    let items: Vec<Value> = (0..5)
+        .map(|i| json!({"type":"response.output_item.added","output_index":i,"item":{"type":"function_call","id":format!("fc_{i}"),"call_id":format!("call_{i}"),"name":"search"}}))
+        .collect();
+    let err = over_tools
+        .push(&frames(&items), &|_| Ok(()), &|_| Ok(()))
+        .unwrap_err();
+    assert!(matches!(err, AppError::AnswerOverBudget(_)), "{err:?}");
+
+    // Stall timeout arms once `response.function_call_arguments.delta` arrives on a tool-only turn.
+    let started = frames(&[
+        json!({"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"search"}}),
+        json!({"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"{\"q\":"}),
+    ]);
+    let pending =
+        futures::stream::iter([Ok::<_, std::io::Error>(started)]).chain(futures::stream::pending());
+    let err = drain(
+        protocols(CloudProvider::Openai).completion,
+        pending,
+        ResponseBudget::default(),
+        Duration::from_secs(2),
+        Instant::now(),
+        &|_| Ok(()),
+        &|_| Ok(()),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("stalled"), "{err}");
+}

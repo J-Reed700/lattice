@@ -331,26 +331,38 @@ fn inspect_prefix(bytes: &[u8]) -> PrefixVerdict {
     PrefixVerdict::Compatible
 }
 
+fn has_query_auth(url: &url::Url) -> bool {
+    url.query_pairs().any(|(key, _)| {
+        let key = key.to_ascii_lowercase();
+        key.starts_with("x-amz-")
+            || key.starts_with("x-goog-")
+            || matches!(
+                key.as_str(),
+                "signature" | "sig" | "token" | "access_token" | "auth" | "expires"
+            )
+    })
+}
+
 fn may_forward_compatibility_auth(source: &str, target: &str) -> bool {
     let (Ok(source), Ok(target)) = (url::Url::parse(source), url::Url::parse(target)) else {
         return false;
     };
+    if source != target && has_query_auth(&target) {
+        return false;
+    }
     if source.origin() == target.origin() {
         return true;
     }
     if source.scheme() != "https" || target.scheme() != "https" {
         return false;
     }
-    let is_trusted_hf = |host: &str| {
+    let is_exact_hf_hub = |host: &str| {
         let host = host.trim_end_matches('.').to_ascii_lowercase();
-        host == "huggingface.co"
-            || host.ends_with(".huggingface.co")
-            || host == "hf.co"
-            || host.ends_with(".hf.co")
+        host == "huggingface.co" || host == "hf.co"
     };
     match (source.host_str(), target.host_str()) {
         (Some(source_host), Some(target_host)) => {
-            is_trusted_hf(source_host) && is_trusted_hf(target_host)
+            is_exact_hf_hub(source_host) && is_exact_hf_hub(target_host)
         }
         _ => false,
     }
@@ -764,6 +776,18 @@ mod tests {
         assert!(may_forward_compatibility_auth(
             "https://hf.co./org/repo/resolve/main/m.gguf",
             "https://huggingface.co/org/repo/resolve/main/m.gguf"
+        ));
+        assert!(!may_forward_compatibility_auth(
+            "https://huggingface.co/org/repo/resolve/main/m.gguf",
+            "https://cdn-lfs.hf.co/bucket/m.gguf"
+        ));
+        assert!(!may_forward_compatibility_auth(
+            "https://huggingface.co/org/repo/resolve/main/m.gguf",
+            "https://cas-bridge.xethub.hf.co/bucket/m.gguf?token=abc"
+        ));
+        assert!(!may_forward_compatibility_auth(
+            "https://huggingface.co/org/repo/resolve/main/m.gguf",
+            "https://huggingface.co/blobs/m.gguf?X-Amz-Signature=abc"
         ));
         assert!(!may_forward_compatibility_auth(
             "https://huggingface.co/org/repo/resolve/main/m.gguf",

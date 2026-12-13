@@ -609,6 +609,25 @@ where
             break;
         }
     }
+    let trailing_deltas =
+        decoder
+            .flush_trailing()
+            .map_err(|error| match decoder.take_server_failure() {
+                Some(failure) => Failure::Server(failure),
+                None if decoder.repetition_loop() => Failure::RepetitionLoop(error),
+                None => Failure::Permanent(error),
+            })?;
+    for text in trailing_deltas {
+        *emitted = true;
+        on_text(text).map_err(Failure::Permanent)?;
+    }
+    let trailing_reasoning = decoder.take_reasoning_delta();
+    if !trailing_reasoning.is_empty() {
+        if let Some(deliver) = on_reasoning {
+            *emitted = true;
+            deliver(trailing_reasoning).map_err(Failure::Permanent)?;
+        }
+    }
     decoder
         .finish()
         .map_err(|error| Failure::Retry(error, None))?;

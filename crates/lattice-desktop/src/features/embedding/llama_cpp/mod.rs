@@ -87,6 +87,7 @@ impl LlamaEmbeddingService {
         prefixes: &'static EmbeddingPrefixes,
     ) -> Result<Self> {
         let http = lattice_core::shared::http::loopback_client_builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
             .build()
             .map_err(|e| {
                 AppError::ModelLoadFailed(format!("No HTTP client: {}", WithCauses(&e)))

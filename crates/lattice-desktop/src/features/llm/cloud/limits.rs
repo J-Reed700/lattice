@@ -79,7 +79,11 @@ async fn report_from(
         .timeout(REPORT_TIMEOUT)
         .build()
         .map_err(|e| AppError::Network(WithCauses(&e).to_string()))?;
-    let url = model_url(base, api.version, model).ok_or_else(failed)?;
+    let model_segment = match provider {
+        CloudProvider::Google => model.strip_prefix("models/").unwrap_or(model),
+        _ => model,
+    };
+    let url = model_url(base, api.version, model_segment).ok_or_else(failed)?;
     let response = protocol
         .sign_management(client.get(url), key)
         .send()

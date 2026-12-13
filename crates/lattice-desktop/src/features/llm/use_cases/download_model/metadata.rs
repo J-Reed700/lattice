@@ -4,6 +4,7 @@ use lattice_core::application::ports::model_catalog::ExternalModelMetadata;
 use lattice_core::domain::models::curated::get_all_curated_models;
 use lattice_core::shared::error::AppError;
 
+use super::plan::encode_hf_path_segments;
 use super::DownloadModelUseCase;
 
 impl DownloadModelUseCase {
@@ -21,7 +22,8 @@ impl DownloadModelUseCase {
             gguf_filename.to_string(),
             format!(
                 "https://huggingface.co/{}/resolve/main/{}",
-                repo_id, gguf_filename
+                encode_hf_path_segments(repo_id),
+                encode_hf_path_segments(gguf_filename)
             ),
             0,
         )]
@@ -74,7 +76,10 @@ impl DownloadModelUseCase {
                         lattice_core::domain::models::selection::PerformanceTier::Balanced,
                     supported_quantizations: vec![],
                     capabilities: vec!["chat".into()],
-                    download_url: Some(format!("https://huggingface.co/{}", repo_id)),
+                    download_url: Some(format!(
+                        "https://huggingface.co/{}",
+                        encode_hf_path_segments(&repo_id)
+                    )),
                     license: "unknown".into(),
                     requires_auth: false,
                     model_id: Some(repo_id.clone()),
@@ -91,7 +96,10 @@ impl DownloadModelUseCase {
             resolved.id = model_id.to_string();
             resolved.model_id = Some(repo_id.clone());
             resolved.default_filename = Some(filename.clone());
-            resolved.download_url = Some(format!("https://huggingface.co/{}", repo_id));
+            resolved.download_url = Some(format!(
+                "https://huggingface.co/{}",
+                encode_hf_path_segments(&repo_id)
+            ));
             resolved.files.clear();
             if resolved.total_size_bytes == 0 && resolved.size_gb > 0.0 {
                 resolved.total_size_bytes = (resolved.size_gb * 1_000_000_000.0) as u64;

@@ -1,5 +1,8 @@
 //! The HTTP transfer: ranged requests, retries, resume, and the checksum check.
-use super::{DownloadResult, HttpDownloadEngine, ProgressCallback};
+use super::{
+    may_forward_authorization, parse_content_range, resolve_redirect_location, DownloadEngine,
+    DownloadResult, HttpDownloadEngine, ProgressCallback,
+};
 use lattice_core::domain::download::DownloadError;
 use lattice_core::shared::error::WithCauses;
 use reqwest::{header, Response, StatusCode};
@@ -13,6 +16,7 @@ use tracing::{debug, error, info, warn};
 enum TransferAttemptError {
     Download(DownloadError),
     EtagChanged,
+    RangeNotSatisfiable,
 }
 
 impl From<DownloadError> for TransferAttemptError {
@@ -102,6 +106,7 @@ impl HttpDownloadEngine {
         })
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) async fn download_with_retry(
         &self,
         url: &str,
@@ -111,14 +116,41 @@ impl HttpDownloadEngine {
         auth_token: Option<&String>,
         expected_total_bytes: Option<u64>,
     ) -> Result<DownloadResult, DownloadError> {
+        self.download_with_retry_from_source(
+            url,
+            url,
+            destination,
+            initial_resume_from,
+            progress_callback,
+            auth_token.map(String::as_str),
+            expected_total_bytes,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn download_with_retry_from_source(
+        &self,
+        source_url: &str,
+        initial_resolved_url: &str,
+        destination: &PathBuf,
+        initial_resume_from: Option<u64>,
+        progress_callback: Option<ProgressCallback>,
+        source_auth_token: Option<&str>,
+        expected_total_bytes: Option<u64>,
+    ) -> Result<DownloadResult, DownloadError> {
         // Remote model hosts occasionally terminate long streams mid-transfer.
         // A few extra resume attempts drastically improves completion rates.
         const MAX_RETRIES: u32 = 6;
+        const MAX_RE_RESOLVE_ATTEMPTS: u32 = 2;
         const BACKOFF_DELAYS: [u64; 5] = [1, 2, 4, 8, 12];
 
+        let mut current_url = initial_resolved_url.to_string();
         let mut resume_from = initial_resume_from;
         let mut expected_etag: Option<String> = None;
         let mut last_error = None;
+        let mut re_resolve_attempts: u32 = 0;
+        let mut restarted_after_416 = false;
 
         for attempt in 0..MAX_RETRIES {
             if attempt > 0 {
@@ -136,13 +168,17 @@ impl HttpDownloadEngine {
                 tokio::time::sleep(Duration::from_secs(delay_secs)).await;
             }
 
+            let attempt_auth_token = source_auth_token
+                .filter(|_| may_forward_authorization(source_url, &current_url))
+                .map(str::to_owned);
+
             match self
                 .download_impl_with_etag(
-                    url,
+                    &current_url,
                     destination,
                     resume_from,
                     progress_callback.clone(),
-                    auth_token,
+                    attempt_auth_token.as_ref(),
                     expected_total_bytes,
                     &mut expected_etag,
                 )
@@ -151,7 +187,7 @@ impl HttpDownloadEngine {
                 Ok(result) => return Ok(result),
                 Err(TransferAttemptError::EtagChanged) => {
                     warn!(
-                        url = %url,
+                        url = %current_url,
                         "Remote file ETag changed during partial resume; restarting from byte 0"
                     );
                     let _ = tokio::fs::remove_file(destination).await;
@@ -161,8 +197,53 @@ impl HttpDownloadEngine {
                         "Remote file changed during download".to_string(),
                     ));
                 }
+                Err(TransferAttemptError::RangeNotSatisfiable) => {
+                    let err = DownloadError::HttpError {
+                        status: StatusCode::RANGE_NOT_SATISFIABLE.as_u16(),
+                        message: "Range not satisfiable (416)".to_string(),
+                    };
+                    if restarted_after_416 {
+                        return Err(err);
+                    }
+                    restarted_after_416 = true;
+                    warn!(
+                        url = %current_url,
+                        resume_from = ?resume_from,
+                        "Server returned HTTP 416 Range Not Satisfiable; deleting partial file and restarting from byte 0"
+                    );
+                    let _ = tokio::fs::remove_file(destination).await;
+                    resume_from = None;
+                    expected_etag = None;
+                    last_error = Some(err);
+                }
                 Err(TransferAttemptError::Download(e)) => {
-                    if Self::is_retryable_error(&e) {
+                    let is_stale_redirect_auth = matches!(
+                        &e,
+                        DownloadError::HttpError {
+                            status: 401 | 403,
+                            ..
+                        }
+                    ) && current_url != source_url
+                        && re_resolve_attempts < MAX_RE_RESOLVE_ATTEMPTS;
+
+                    if is_stale_redirect_auth {
+                        re_resolve_attempts += 1;
+                        warn!(
+                            source_url = %source_url,
+                            stale_url = %current_url,
+                            re_resolve_attempt = re_resolve_attempts,
+                            "Redirected download URL rejected with 401/403; re-resolving source URL"
+                        );
+                        if destination.exists() {
+                            if let Ok(metadata) = tokio::fs::metadata(destination).await {
+                                resume_from = Some(metadata.len());
+                            }
+                        }
+                        let (_, fresh_url) =
+                            self.get_file_size(source_url, source_auth_token).await?;
+                        current_url = fresh_url;
+                        last_error = Some(e);
+                    } else if Self::is_retryable_error(&e) {
                         last_error = Some(e);
 
                         if destination.exists() {
@@ -182,7 +263,7 @@ impl HttpDownloadEngine {
         }
 
         error!(
-            url = %url,
+            url = %current_url,
             attempts = MAX_RETRIES,
             "Download failed after all retry attempts"
         );
@@ -199,23 +280,51 @@ impl HttpDownloadEngine {
         auth_token: Option<&String>,
         if_range_etag: Option<&str>,
     ) -> Result<Response, DownloadError> {
-        let mut request = self.client.get(url);
+        const MAX_REDIRECTS: usize = 10;
+        let mut current_url = url.to_string();
 
-        if let Some(start) = start_byte {
-            request = request.header(header::RANGE, format!("bytes={}-", start));
-            if let Some(etag) = if_range_etag {
-                request = request.header(header::IF_RANGE, etag);
+        for hop in 0..=MAX_REDIRECTS {
+            let mut request = self.no_redirect_client.get(&current_url);
+
+            if let Some(start) = start_byte {
+                request = request.header(header::RANGE, format!("bytes={}-", start));
+                if let Some(etag) = if_range_etag {
+                    request = request.header(header::IF_RANGE, etag);
+                }
             }
+
+            if let Some(token) = auth_token.filter(|_| may_forward_authorization(url, &current_url))
+            {
+                request = request.header(header::AUTHORIZATION, format!("Bearer {}", token));
+            }
+
+            let response = request.send().await.map_err(|e| {
+                DownloadError::NetworkError(format!("Request failed: {}", WithCauses(&e)))
+            })?;
+
+            if response.status().is_redirection() {
+                if let Some(location) = response.headers().get(header::LOCATION) {
+                    if hop == MAX_REDIRECTS {
+                        return Err(DownloadError::NetworkError(
+                            "Too many redirects during download".to_string(),
+                        ));
+                    }
+                    let location = location.to_str().map_err(|error| {
+                        DownloadError::InvalidResponse(format!(
+                            "Redirect Location is not valid text: {error}"
+                        ))
+                    })?;
+                    current_url = resolve_redirect_location(&current_url, location)?;
+                    continue;
+                }
+            }
+
+            return Ok(response);
         }
 
-        if let Some(token) = auth_token {
-            request = request.header(header::AUTHORIZATION, format!("Bearer {}", token));
-        }
-
-        request
-            .send()
-            .await
-            .map_err(|e| DownloadError::NetworkError(format!("Request failed: {}", WithCauses(&e))))
+        Err(DownloadError::NetworkError(
+            "Download exceeded redirect limit".to_string(),
+        ))
     }
 
     #[cfg(test)]
@@ -244,6 +353,10 @@ impl HttpDownloadEngine {
             TransferAttemptError::EtagChanged => {
                 DownloadError::ValidationFailed("Remote file changed during download".to_string())
             }
+            TransferAttemptError::RangeNotSatisfiable => DownloadError::HttpError {
+                status: StatusCode::RANGE_NOT_SATISFIABLE.as_u16(),
+                message: "Range not satisfiable (416)".to_string(),
+            },
         })
     }
 
@@ -282,6 +395,10 @@ impl HttpDownloadEngine {
             headers = ?response.headers(),
             "Received HTTP response"
         );
+
+        if status == StatusCode::RANGE_NOT_SATISFIABLE && resume_from.is_some() {
+            return Err(TransferAttemptError::RangeNotSatisfiable);
+        }
 
         if !status.is_success() && status != StatusCode::PARTIAL_CONTENT {
             let status_code = status.as_u16();
@@ -324,7 +441,10 @@ impl HttpDownloadEngine {
         // Use expected_total_bytes from HEAD request instead of response Content-Length
         // This ensures we get the correct size after following redirects
         let total_bytes = expected_total_bytes;
-        let resume_offset = Self::resolved_resume_offset(resume_from, status);
+        let content_range_start =
+            parse_content_range(response.headers()).map(|(start, _, _)| start);
+        let resume_offset =
+            Self::resolved_resume_offset(resume_from, status, content_range_start)?;
 
         if resume_from.is_some() && resume_offset == 0 && status.is_success() {
             warn!(
