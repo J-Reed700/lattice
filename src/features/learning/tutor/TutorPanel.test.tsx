@@ -309,4 +309,21 @@ describe('TutorPanel', () => {
 
     await waitFor(() => expect(actions.deleteConversation).toHaveBeenCalledWith('one'));
   });
+
+  it('expands the tutor chat to wide screen and restores the chat list sidebar', async () => {
+    const user = userEvent.setup();
+    api.listConversationsExplorer.mockResolvedValue(listing(chat('one', 'Centering')));
+    show();
+
+    const sidebar = await screen.findByRole('complementary', { name: 'Tutor chats' });
+    expect(sidebar).not.toHaveClass('hidden');
+
+    await user.click(screen.getByRole('button', { name: 'Expand chat' }));
+    expect(sidebar).toHaveClass('hidden');
+    expect(screen.getByRole('button', { name: 'Restore chat width' })).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(screen.getByRole('button', { name: 'Restore chat width' }));
+    expect(sidebar).not.toHaveClass('hidden');
+    expect(screen.getByRole('button', { name: 'Expand chat' })).toBeInTheDocument();
+  });
 });

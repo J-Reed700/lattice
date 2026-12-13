@@ -195,13 +195,13 @@ describe('writing', () => {
 describe('syncing', () => {
   it('syncs when the reader asks, and says it is syncing meanwhile', async () => {
     const syncNow = vi.fn().mockResolvedValue(undefined);
-    const { user } = show({ linked: linkedFixture({ sync: syncFixture({ syncNow }) }) });
+    const { user } = show({ sync: syncFixture({ syncNow }) });
     await user.click(screen.getByRole('button', { name: 'Sync now' }));
     expect(syncNow).toHaveBeenCalledTimes(1);
   });
 
   it('is not offered a second sync while one is under way', () => {
-    show({ linked: linkedFixture({ sync: syncFixture({ status: { state: 'syncing' } }) }) });
+    show({ sync: syncFixture({ status: { state: 'syncing' } }) });
     expect(screen.getByRole('button', { name: 'Syncing…' })).toBeDisabled();
   });
 });

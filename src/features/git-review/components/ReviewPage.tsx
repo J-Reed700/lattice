@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router';
 
 import { SectionLoading } from '@/components/LoadingState';
 import { SplitHandle } from '@/components/ui/SplitHandle';
-import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
+import { conversationUiStore } from '@/features/chat';
 import { useCodeTangentSurface } from '@/features/code-tangents';
 import { useExplorerIndexCommands } from '@/features/explorer';
 import { registerEditorFlush } from '@/features/file-edit';
@@ -130,6 +130,14 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const setChatWidth = useReviewViewStore((state) => state.setChatWidth);
   const toggleChat = useReviewViewStore((state) => state.toggleChat);
   const swapChatSide = useReviewViewStore((state) => state.swapChatSide);
+  const [chatExpanded, setChatExpanded] = useState(false);
+  const wideChat = chatOpen && chatExpanded;
+  const wideChatRef = useRef(wideChat);
+  wideChatRef.current = wideChat;
+  const toggleChatExpanded = useCallback(() => setChatExpanded((value) => !value), []);
+  useEffect(() => {
+    if (!chatOpen) setChatExpanded(false);
+  }, [chatOpen]);
   const { mutate: refreshReview, mutateAsync: readRoundAgain, isPending: refreshing } = refresh;
   const editSaved = useEditViewStore((state) => state.saved.length > 0);
   useStatsRefresh(reviewId, snapshotId, review.data?.statsComplete);
@@ -176,15 +184,28 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     [zoomTo],
   );
   usePinchZoom(bodyEl, zoomBy);
-  /** Lines a chat reference asked to be shown while the map had no strip: shown once the strip that replaces it is there. */
+  /** Lines a chat reference asked to be shown while the map or wide chat hid the strip: shown once the strip is visible again. */
   const waitingReveal = useRef<Parameters<ColumnStripHandle['revealLines']> | null>(null);
-  /** What a chat reference asks of the strip: the map has none, so the reference first brings the strip back, at that file. */
+  const waitingScroll = useRef<string | null>(null);
+  /** What a chat reference asks of the strip: restores wide chat and brings the strip back from the map if needed. */
   const revealing = useRef({
     scrollToPath: (path: string) => {
+      if (wideChatRef.current) {
+        waitingScroll.current = path;
+        setChatExpanded(false);
+        if (!stripRef.current) zoomTo('strip', path);
+        return;
+      }
       if (stripRef.current) stripRef.current.scrollToPath(path);
       else zoomTo('strip', path);
     },
     revealLines: (path: string, side: 'base' | 'head', startLine: number, lineCount: number) => {
+      if (wideChatRef.current) {
+        waitingReveal.current = [path, side, startLine, lineCount];
+        setChatExpanded(false);
+        if (!stripRef.current) zoomTo('strip', path);
+        return;
+      }
       if (stripRef.current) {
         stripRef.current.revealLines(path, side, startLine, lineCount);
         return;
@@ -194,15 +215,25 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     },
   });
   useLayoutEffect(() => {
+    if (wideChat || stripRef.current === null) return;
     const waiting = waitingReveal.current;
-    if (waiting === null || stripRef.current === null) return;
-    waitingReveal.current = null;
-    stripRef.current.revealLines(...waiting);
+    if (waiting !== null) {
+      waitingReveal.current = null;
+      waitingScroll.current = null;
+      stripRef.current.revealLines(...waiting);
+      return;
+    }
+    const scrollPath = waitingScroll.current;
+    if (scrollPath !== null) {
+      waitingScroll.current = null;
+      stripRef.current.scrollToPath(scrollPath);
+    }
   });
   /** The strip's memory of its columns, which the map takes the strip away from and gives back. */
   const [columnKeep] = useState(createColumnKeep);
   const referenceCount = useRef(0);
   const openReference = useCallback((request: Omit<ReferenceRequest, 'nonce'>) => {
+    setChatExpanded(false);
     referenceCount.current += 1;
     setReference({ ...request, nonce: referenceCount.current });
   }, []);
@@ -276,6 +307,9 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const recheck = useCallback(() => readReviewAgain().then((read) => read.data), [readReviewAgain]);
   // Edit mode (design §12.13): the toggle, the keys and the palette turn it on and off, and it reads the round again on the way.
   const edit = useEditMode({ review: review.data, refresh: refreshAndWait, recheck });
+  useEffect(() => {
+    if (edit.editing) setChatExpanded(false);
+  }, [edit.editing]);
 
   const stale = review.data?.staleness.stale === true;
   const linked = (review.data?.changeRequest ?? null) !== null;
@@ -291,6 +325,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     strip: stripRef,
   });
   const toggleOverview = useCallback(() => {
+    setChatExpanded(false);
     if (overviewRef.current?.contains(document.activeElement)) {
       bodyEl?.focus();
       return;
@@ -352,6 +387,21 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
     },
     [remember],
   );
+  const leaveReview = useCallback(() => navigate(REVIEW_START_PATH), [navigate]);
+  const openFromMap = useCallback((path: string) => zoomTo('strip', path), [zoomTo]);
+  const selectRailFile = useCallback(
+    (path: string) => (stripRef.current ? stripRef.current.scrollToPath(path) : zoomTo('strip', path)),
+    [zoomTo],
+  );
+  const scrubRailFile = useCallback(
+    (path: string) => (stripRef.current ? stripRef.current.scrollToPath(path, false) : setFocusedPath(path)),
+    [setFocusedPath],
+  );
+  const closeReference = useCallback(() => setReference(null), []);
+  const resetChatWidth = useCallback(() => setChatWidth(DEFAULT_CHAT_PX), [setChatWidth]);
+  const { reviewWithAi: runReviewWithAi } = chatActions;
+  const reviewWithAi = useCallback(() => void runReviewWithAi(), [runReviewWithAi]);
+  const setZoomLevel = useCallback((level: ZoomLevel) => zoomTo(level), [zoomTo]);
   useReviewKeys({ enabled: review.data !== undefined, stripRef, handlers });
   useReviewShortcutSheet();
   // The window closing asks about unsaved work for the whole app, and first takes what the columns have not handed over.
@@ -364,7 +414,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
       <ReviewUnavailable
         reviewId={reviewId}
         message={review.error.message}
-        onLeave={() => navigate(REVIEW_START_PATH)}
+        onLeave={leaveReview}
       />
     );
   }
@@ -393,7 +443,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
         focusedPath={focusedPath}
         root={root}
         round={review.data.snapshot}
-        onOpen={(path) => zoomTo('strip', path)}
+        onOpen={openFromMap}
       />
     );
   } else {
@@ -415,7 +465,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const chatPx = Math.min(chatWidth, chatMax);
   const chatColumn = chatOpen && (
     <>
-      {chatSide === 'right' && (
+      {!wideChat && chatSide === 'right' && (
         <SplitHandle
           label="Resize chat"
           width={chatPx}
@@ -423,17 +473,28 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           max={chatMax}
           side={-1}
           onResize={setChatWidth}
-          onReset={() => setChatWidth(DEFAULT_CHAT_PX)}
+          onReset={resetChatWidth}
         />
       )}
       <section
         aria-label="Chat about this review"
-        className={cn('h-full shrink-0 border-border-subtle', chatSide === 'right' ? 'border-l' : 'border-r')}
-        style={{ width: chatPx }}
+        data-expanded={wideChat || undefined}
+        className={cn(
+          'h-full border-border-subtle',
+          wideChat ? 'min-w-0 flex-1' : 'shrink-0',
+          !wideChat && (chatSide === 'right' ? 'border-l' : 'border-r'),
+        )}
+        style={wideChat ? undefined : { width: chatPx }}
       >
-        <ReviewChat reviewId={reviewId} threads={threads} focusRequest={focusRequest} />
+        <ReviewChat
+          reviewId={reviewId}
+          threads={threads}
+          focusRequest={focusRequest}
+          expanded={wideChat}
+          onToggleExpand={toggleChatExpanded}
+        />
       </section>
-      {chatSide === 'left' && (
+      {!wideChat && chatSide === 'left' && (
         <SplitHandle
           label="Resize chat"
           width={chatPx}
@@ -441,7 +502,7 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           max={chatMax}
           side={1}
           onResize={setChatWidth}
-          onReset={() => setChatWidth(DEFAULT_CHAT_PX)}
+          onReset={resetChatWidth}
         />
       )}
     </>
@@ -460,10 +521,10 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           onFilterRequestHandled={clearFilterRequest}
           refreshing={refreshing}
           onRefresh={refreshNow}
-          onDeleted={() => navigate(REVIEW_START_PATH)}
+          onDeleted={leaveReview}
           chatOpen={chatOpen}
           onToggleChat={toggleChat}
-          onReviewWithAi={() => void chatActions.reviewWithAi()}
+          onReviewWithAi={reviewWithAi}
           reviewWithAiBusy={chatActions.busy}
           editing={edit.editing}
           onToggleEdit={edit.toggle}
@@ -479,34 +540,37 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
         {/* A row: the chat on its side, the columns, and a read-only column a chat reference opened. */}
         <div ref={setRow} className="flex min-h-0 flex-1">
           {chatSide === 'left' && chatColumn}
-          {/* It has nothing to show, and shows nothing, when the round has no files and no discussion lost its file. */}
-          {fileRailOpen && (
-            <FileRail
-              reviewId={reviewId}
-              snapshotId={review.data.snapshot.id}
-              round={review.data.snapshot}
-              root={root}
-              files={shown}
-              focusedPath={focusedPath}
-              // On the map there is no strip to scroll: a file chosen in the list is zoomed into.
-              onSelect={(path) => (stripRef.current ? stripRef.current.scrollToPath(path) : zoomTo('strip', path))}
-              onScrub={(path) => (stripRef.current ? stripRef.current.scrollToPath(path, false) : setFocusedPath(path))}
-            />
-          )}
-          <OverviewColumn ref={overviewRef} review={review.data} />
-          <div ref={setBodyEl} tabIndex={-1} className="relative min-h-0 min-w-0 flex-1 outline-hidden">
-            {body}
+          {/* Hidden, not unmounted, when chat is expanded so editors, drafts and scroll survive. */}
+          <div className={wideChat ? 'hidden' : 'flex min-h-0 min-w-0 flex-1'}>
+            {/* It has nothing to show, and shows nothing, when the round has no files and no discussion lost its file. */}
+            {fileRailOpen && (
+              <FileRail
+                reviewId={reviewId}
+                snapshotId={review.data.snapshot.id}
+                round={review.data.snapshot}
+                root={root}
+                files={shown}
+                focusedPath={focusedPath}
+                // On the map there is no strip to scroll: a file chosen in the list is zoomed into.
+                onSelect={selectRailFile}
+                onScrub={scrubRailFile}
+              />
+            )}
+            <OverviewColumn ref={overviewRef} review={review.data} />
+            <div ref={setBodyEl} tabIndex={-1} className="relative min-h-0 min-w-0 flex-1 outline-hidden">
+              {body}
+            </div>
+            {reference && (
+              <ReferenceColumn request={reference} reviewId={reviewId} root={root} onClose={closeReference} />
+            )}
           </div>
-          {reference && (
-            <ReferenceColumn request={reference} reviewId={reviewId} root={root} onClose={() => setReference(null)} />
-          )}
           {chatSide === 'right' && chatColumn}
         </div>
         <ReviewFooter
           review={review.data}
           files={shown}
           zoom={zoom}
-          onZoom={(level) => zoomTo(level)}
+          onZoom={setZoomLevel}
           codePx={codePx}
           onCodeSize={stepCode}
         />

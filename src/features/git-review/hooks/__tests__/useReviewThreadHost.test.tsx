@@ -1,7 +1,7 @@
 import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-import { reviewFocusFor, revealInReview, revealOnDiskInReview, setReviewThreadHost } from '@/features/chat/model/reviewThreadHost';
+import { reviewFocusFor, revealInReview, revealOnDiskInReview, setReviewThreadHost } from '@/features/chat';
 
 import { EMPTY_FILTER } from '../../model/filter';
 import { useReviewViewStore } from '../../stores/reviewViewStore';

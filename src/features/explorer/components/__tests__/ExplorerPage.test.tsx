@@ -38,7 +38,18 @@ vi.mock('@/shared/conversations/conversationsStore', () => ({
     select({ loadSpaces: mocks.loadSpaces, conversations: [], spaces: [], selectedSpaceId: null, activeConversationId: null, loadConversationLinkedDocuments: vi.fn() }),
 }));
 vi.mock('../../hooks/useExplorerThread', () => ({ useExplorerThread: () => ({ threads: [] }) }));
-vi.mock('../ExplorerChat', () => ({ ExplorerChat: () => <div>chat column</div> }));
+vi.mock('../ExplorerChat', () => ({
+  ExplorerChat: ({ expanded, onToggleExpand }: { expanded?: boolean; onToggleExpand?: () => void }) => (
+    <div>
+      chat column
+      {onToggleExpand && (
+        <button type="button" onClick={onToggleExpand}>
+          {expanded ? 'Restore chat width' : 'Expand chat'}
+        </button>
+      )}
+    </div>
+  ),
+}));
 vi.mock('../ExplorerFileView', () => ({ ExplorerFileView: ({ root }: { root: string }) => <div>file view of {root}</div> }));
 vi.mock('../ExplorerTree', () => ({ ExplorerTree: () => <div>folder tree</div> }));
 vi.mock('../ExplorerSearch', () => ({
@@ -484,5 +495,34 @@ describe('ExplorerPage with a folder open', () => {
     const expandedReaderWidth = Number.parseInt(((await screen.findByLabelText('Source reader')) as HTMLElement).style.width, 10);
     expect(treeWidth + 320 + expandedReaderWidth).toBeLessThanOrEqual(1728 - 320);
     vi.unstubAllGlobals();
+  });
+
+  it('expands chat to wide screen, preserves mounted file view, and restores on toggle or file reveal', () => {
+    renderPage();
+    const chat = screen.getByRole('region', { name: 'Chat about this folder' });
+    const filePane = screen.getByRole('main', { name: 'File' }).parentElement?.parentElement;
+    expect(chat).not.toHaveAttribute('data-expanded');
+    expect(screen.getByRole('separator', { name: 'Resize chat' })).toBeInTheDocument();
+    expect(filePane).not.toHaveClass('hidden');
+
+    click('Expand chat');
+    expect(chat).toHaveAttribute('data-expanded', 'true');
+    expect(screen.queryByRole('separator', { name: 'Resize chat' })).not.toBeInTheDocument();
+    expect(filePane).toHaveClass('hidden');
+    // File view stays mounted so open editors and scroll survive.
+    expect(screen.getByText('file view of /notes/history')).toBeInTheDocument();
+
+    click('Restore chat width');
+    expect(chat).not.toHaveAttribute('data-expanded');
+    expect(filePane).not.toHaveClass('hidden');
+
+    // Clicking a file/line reference from wide-screen chat restores the split view automatically.
+    click('Expand chat');
+    expect(chat).toHaveAttribute('data-expanded', 'true');
+    act(() => {
+      useExplorerStore.getState().reveal('src/main.rs', { startLine: 10, endLine: 12 });
+    });
+    expect(chat).not.toHaveAttribute('data-expanded');
+    expect(filePane).not.toHaveClass('hidden');
   });
 });

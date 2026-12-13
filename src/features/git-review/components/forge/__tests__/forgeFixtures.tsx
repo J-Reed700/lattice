@@ -9,7 +9,9 @@ import { renderWithApi } from '@/tests/renderWithApi';
 import { commentFixture, discussionFixture } from '../../../__tests__/discussionFixtures';
 import { reviewFixture } from '../../../__tests__/fixtures';
 import { forgeLabels } from '../../../model/forgeLabels';
-import { ForgeReviewContext, type LinkedReview } from '../ForgeReviewContext';
+import { ForgeReviewContext, ForgeSyncContext, type LinkedReview } from '../ForgeReviewContext';
+
+import type { ForgeSync } from '../../../api/forge';
 
 export const userFixture = (over: Partial<Wire.ForgeUserDto> = {}): Wire.ForgeUserDto => ({
   login: 'bob',
@@ -139,7 +141,7 @@ export const forgeThreadFixture = (over: Partial<Wire.DiscussionDto> = {}): Wire
 export const ownCommentFixture = (over: Partial<Wire.CommentDto> = {}): Wire.CommentDto =>
   commentFixture({ forgeAuthor: null, forgeUrl: null, publishState: 'local', publishError: null, ...over });
 
-export const syncFixture = (over: Partial<LinkedReview['sync']> = {}): LinkedReview['sync'] => ({
+export const syncFixture = (over: Partial<ForgeSync> = {}): ForgeSync => ({
   status: { state: 'idle' },
   headMoved: false,
   syncNow: vi.fn().mockResolvedValue(undefined),
@@ -155,17 +157,22 @@ export const linkedFixture = (over: Partial<LinkedReview> = {}): LinkedReview =>
   changeRequest: changeRequestFixture(),
   problem: null,
   capabilities: capabilitiesFixture(),
-  sync: syncFixture(),
   ...over,
 });
 
 type Api = Parameters<typeof renderWithApi>[1];
 
 /** Renders `ui` as the page renders a linked review's parts: with its provider's value, and a backend of `api`. */
-export function renderLinked(ui: ReactElement, { linked = linkedFixture(), api = {} }: { linked?: LinkedReview | null; api?: Api } = {}) {
+export function renderLinked(
+  ui: ReactElement,
+  { linked = linkedFixture(), sync, api = {} }: { linked?: LinkedReview | null; sync?: ForgeSync | null; api?: Api } = {},
+) {
+  const syncValue = sync !== undefined ? sync : linked ? syncFixture() : null;
   const wrap = (children: ReactNode) => (
     <TooltipProvider delayDuration={0}>
-      <ForgeReviewContext.Provider value={linked}>{children}</ForgeReviewContext.Provider>
+      <ForgeReviewContext.Provider value={linked}>
+        <ForgeSyncContext.Provider value={syncValue}>{children}</ForgeSyncContext.Provider>
+      </ForgeReviewContext.Provider>
     </TooltipProvider>
   );
   return renderWithApi(wrap(ui), api);

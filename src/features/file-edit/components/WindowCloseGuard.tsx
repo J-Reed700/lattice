@@ -4,6 +4,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
 import { registerShutdownHold } from '@/lib/shutdownHolds';
+import { registerReloadGuard } from '@/shared/runtime/reloadGuard';
 import { toast } from '@/stores/toastStore';
 
 import { confirmLeaving } from '../hooks/useUnsavedGuard';
@@ -20,13 +21,19 @@ function unsavedFolders(): Array<readonly [root: string, paths: string[]]> {
   return [...roots].map((root) => [root, dirtyPaths(root)] as const);
 }
 
-/** Asks about the unsaved files of each folder, and closes the window once the person has gone on for all of them. */
-async function askThenClose(): Promise<void> {
+/** Asks about the unsaved files of every folder; returns true once none remain unsaved. */
+async function confirmUnsavedForAllFolders(): Promise<boolean> {
+  flushEditors();
   for (const [root, paths] of unsavedFolders()) {
-    if (!(await confirmLeaving(root, paths))) return;
+    if (!(await confirmLeaving(root, paths))) return false;
   }
   // Something typed while the questions were open is still theirs to decide on.
-  if (unsavedFolders().length > 0) return;
+  return unsavedFolders().length === 0;
+}
+
+/** Asks about the unsaved files of each folder, and closes the window once the person has gone on for all of them. */
+async function askThenClose(): Promise<void> {
+  if (!(await confirmUnsavedForAllFolders())) return;
   try {
     await getCurrentWindow().close();
   } catch (error) {
@@ -46,9 +53,10 @@ async function askThenClose(): Promise<void> {
  * the questions are for every folder at once, whichever screen is showing.
  *
  * A reload (an error screen's Reload, or the page in a browser) drops the
- * buffers without closing anything, so the page also asks the webview to
- * question it, which the webview does where it can (WebView2, a browser; not
- * WKWebView, which goes ahead).
+ * buffers without closing anything. In-app Reload buttons go through
+ * `@/shared/runtime/reloadGuard`, which asks this guard first even on macOS
+ * WKWebView (where `beforeunload` cancellation is ignored); `beforeunload` is
+ * also hooked for browser reloads and WebView2.
  *
  * Mount it once at the app root, beside `FileEditDialogs`. Outside the desktop
  * app there is no native close to hold.
@@ -62,6 +70,7 @@ export function WindowCloseGuard() {
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, []);
+  useEffect(() => registerReloadGuard(confirmUnsavedForAllFolders), []);
   useEffect(() => {
     if (!isTauri()) return;
     let asking = false;

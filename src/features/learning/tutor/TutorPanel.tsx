@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { BookOpen, MessageSquarePlus, Trash2 } from 'lucide-react';
+import { BookOpen, Maximize2, MessageSquarePlus, Minimize2, Trash2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/IconButton';
@@ -29,15 +29,21 @@ function starterTopic(program: LearningProgramDto, chatLessonId: string | null |
  * The Tutor tab: the course's tutor chats beside the shared chat, which brings
  * everything a chat has here.
  */
-export function TutorPanel({ program, lesson, onActiveChatChange }: {
+export function TutorPanel({ program, lesson, onActiveChatChange, expanded, onToggleExpand }: {
   program: LearningProgramDto;
   /** The lesson the workspace is on: a new chat can start from it. */
   lesson?: LearningLessonDto;
   onActiveChatChange?: (chatId: string | null) => void;
+  /** Whether the tutor chat is expanded to fill the Studio workspace. */
+  expanded?: boolean;
+  onToggleExpand?: () => void;
 }) {
   const programId = program.summary.id;
   const chats = useTutorChats(programId, program.summary.title);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(false);
+  const isExpanded = expanded ?? uncontrolledExpanded;
+  const toggleExpand = onToggleExpand ?? (() => setUncontrolledExpanded((value) => !value));
   const activeId = chats.active?.id ?? null;
 
   useEffect(() => {
@@ -47,8 +53,19 @@ export function TutorPanel({ program, lesson, onActiveChatChange }: {
   const starterTarget = starterTopic(program, chats.active?.lessonId, lesson);
 
   return (
-    <div className="mt-4 grid h-[calc(100vh-14rem)] min-h-[28rem] grid-cols-[14rem_minmax(0,1fr)] gap-3">
-      <aside aria-label="Tutor chats" className="flex min-h-0 flex-col rounded-xl border border-border-subtle bg-surface-sunken/70">
+    <div
+      data-expanded={isExpanded || undefined}
+      className={
+        isExpanded
+          ? 'flex min-h-0 flex-1 flex-col'
+          : 'mt-4 grid h-[calc(100vh-14rem)] min-h-[28rem] grid-cols-[14rem_minmax(0,1fr)] gap-3'
+      }
+    >
+      {/* Hidden, not unmounted, in wide screen so scroll position and dialogs stay intact. */}
+      <aside
+        aria-label="Tutor chats"
+        className={isExpanded ? 'hidden' : 'flex min-h-0 flex-col rounded-xl border border-border-subtle bg-surface-sunken/70'}
+      >
         <div className="flex items-center justify-between gap-1 border-b border-border-subtle px-3 py-2">
           <h3 className="text-sm font-semibold text-text-primary">Tutor chats</h3>
           <div className="flex items-center gap-0.5">
@@ -89,7 +106,21 @@ export function TutorPanel({ program, lesson, onActiveChatChange }: {
           ))}
         </ul>
       </aside>
-      <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-sm">
+      <div
+        className={
+          isExpanded
+            ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface'
+            : 'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-sm'
+        }
+      >
+        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-chrome px-3">
+          <span className="min-w-0 truncate text-[13px] font-medium text-text-primary">
+            {chats.active?.title ?? 'Tutor chat'}
+          </span>
+          <IconButton label={isExpanded ? 'Restore chat width' : 'Expand chat'} active={isExpanded} onClick={toggleExpand}>
+            {isExpanded ? <Minimize2 /> : <Maximize2 />}
+          </IconButton>
+        </div>
         {chats.error && <p role="alert" className="border-b border-border-subtle px-4 py-2 text-sm text-danger-fg">{chats.error}</p>}
         {chats.active ? (
           <ScopedConversationProvider conversationId={chats.active.id}>

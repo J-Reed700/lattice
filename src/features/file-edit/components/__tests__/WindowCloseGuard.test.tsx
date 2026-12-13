@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { flushPendingSaves, registerPendingSave } from '@/lib/pendingSaves';
 import { heldForShutdown } from '@/lib/shutdownHolds';
+import { requestWindowReload } from '@/shared/runtime/reloadGuard';
 import { useToastStore } from '@/stores/toastStore';
 
 import { useBufferStore } from '../../stores/bufferStore';
@@ -166,6 +167,47 @@ describe('the window closing', () => {
     unmount();
 
     expect(heldForShutdown()).toBe(false);
+  });
+});
+
+describe('in-app reload guard', () => {
+  it('reloads immediately when there are no unsaved edits', async () => {
+    render(<WindowCloseGuard />);
+    const reload = vi.fn();
+
+    await requestWindowReload(reload);
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(questions()).toEqual([]);
+  });
+
+  it('asks about unsaved edits and aborts reload when the person chooses to stay', async () => {
+    dirty(APP, 'src/a.rs');
+    render(<WindowCloseGuard />);
+    const reload = vi.fn();
+
+    const pending = requestWindowReload(reload);
+    await waitFor(() => expect(questions()).toHaveLength(1));
+    expect(reload).not.toHaveBeenCalled();
+
+    answer(questions()[0] as Unsaved, false);
+    await pending;
+
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('reloads once the person confirms discarding unsaved edits', async () => {
+    dirty(APP, 'src/a.rs');
+    render(<WindowCloseGuard />);
+    const reload = vi.fn();
+
+    const pending = requestWindowReload(reload);
+    await waitFor(() => expect(questions()).toHaveLength(1));
+
+    answer(questions()[0] as Unsaved, true);
+    await pending;
+
+    expect(reload).toHaveBeenCalledOnce();
   });
 });
 

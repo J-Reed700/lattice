@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useQueryClient } from '@tanstack/react-query';
 
-import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
+import { conversationUiStore } from '@/features/chat';
 import { isJobFinished } from '@/features/jobs/api';
 import type * as Wire from '@/lib/bindings';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';

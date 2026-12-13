@@ -14,7 +14,7 @@ import {
   summaryFixture,
 } from './forgeFixtures';
 import { failed, ok, reviewFixture } from '../../../__tests__/fixtures';
-import { ForgeReviewProvider, useForgeWords, useLinkedReview } from '../ForgeReviewContext';
+import { ForgeReviewProvider, useForgeSyncState, useForgeWords, useLinkedReview } from '../ForgeReviewContext';
 
 type Api = Parameters<typeof apiWrapper>[0];
 
@@ -108,5 +108,28 @@ describe('a review linked to a change request', () => {
   it('keeps in step with its host from the start', async () => {
     const { gitReviewSyncForge } = inReview(linkedReviewFixture());
     await waitFor(() => expect(gitReviewSyncForge).toHaveBeenCalledWith('r1'));
+  });
+
+  it('separates sync updates into ForgeSyncContext without changing the LinkedReview identity', async () => {
+    let resolveSync: ((value: ReturnType<typeof ok<Wire.SyncOutcomeDto>>) => void) | null = null;
+    const gitReviewSyncForge = vi.fn(
+      () =>
+        new Promise<ReturnType<typeof ok<Wire.SyncOutcomeDto>>>((resolve) => {
+          resolveSync = resolve;
+        }),
+    );
+    const { result } = inReview(
+      linkedReviewFixture(),
+      { gitReviewSyncForge },
+      () => ({ linked: useLinkedReview(), sync: useForgeSyncState() }),
+    );
+    await waitFor(() => expect(result.current.linked?.changeRequest).toBeDefined());
+    expect(result.current.sync?.status.state).toBe('syncing');
+    const linkedBefore = result.current.linked;
+
+    resolveSync!(ok({ changed: false, newThreads: 0, updatedThreads: 0, removedThreads: 0, headMoved: true }));
+    await waitFor(() => expect(result.current.sync?.status.state).toBe('synced'));
+    expect(result.current.sync?.headMoved).toBe(true);
+    expect(result.current.linked).toBe(linkedBefore);
   });
 });

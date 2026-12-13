@@ -7,8 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { isMacOS } from '@/config/shortcuts';
-import { revealInReview, revealOnDiskInReview, reviewFocusFor } from '@/features/chat/model/reviewThreadHost';
-import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
+import { conversationUiStore, revealInReview, revealOnDiskInReview, reviewFocusFor } from '@/features/chat';
 import { usePaletteCommandsStore } from '@/features/palette/stores/paletteCommandsStore';
 import type * as Wire from '@/lib/bindings';
 import { conversationDraftKey, readDraft, setDraft } from '@/shared/drafts/drafts';
@@ -60,9 +59,18 @@ vi.mock('../../hooks/useReviewThread', () => ({
   },
 }));
 vi.mock('../ReviewChat', () => ({
-  ReviewChat: (props: { reviewId: string; focusRequest: number; threads: { activeId: string | null } }) => {
+  ReviewChat: (props: { reviewId: string; focusRequest: number; threads: { activeId: string | null }; expanded?: boolean; onToggleExpand?: () => void }) => {
     mocks.chatProps(props);
-    return <div data-testid="chat" data-focus-request={props.focusRequest}>chat of {props.reviewId}</div>;
+    return (
+      <div data-testid="chat" data-focus-request={props.focusRequest}>
+        chat of {props.reviewId}
+        {props.onToggleExpand && (
+          <button type="button" onClick={props.onToggleExpand}>
+            {props.expanded ? 'Restore chat width' : 'Expand chat'}
+          </button>
+        )}
+      </div>
+    );
   },
 }));
 vi.mock('../ReferenceColumn', () => ({
@@ -227,6 +235,33 @@ describe('the chat column', () => {
   it('starts none for a review that has not loaded', () => {
     renderPage({ gitReviewGet: vi.fn().mockReturnValue(new Promise(() => undefined)) });
     expect(mocks.threadOptions).not.toHaveBeenCalledWith(expect.objectContaining({ autoCreate: true }));
+  });
+
+  it('expands to wide screen, keeps the strip mounted, and restores on toggle or line reveal', async () => {
+    const { user } = renderPage();
+    const strip = await screen.findByTestId('strip');
+    const chat = await screen.findByRole('region', { name: 'Chat about this review' });
+    const stripPane = strip.parentElement?.parentElement;
+
+    await user.click(screen.getByRole('button', { name: 'Expand chat' }));
+    expect(chat).toHaveAttribute('data-expanded', 'true');
+    expect(screen.queryByRole('separator', { name: 'Resize chat' })).not.toBeInTheDocument();
+    expect(stripPane).toHaveClass('hidden');
+    expect(strip).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Restore chat width' }));
+    expect(chat).not.toHaveAttribute('data-expanded');
+    expect(stripPane).not.toHaveClass('hidden');
+
+    // Revealing lines from wide-screen chat restores the split view and then scrolls to the lines.
+    await user.click(screen.getByRole('button', { name: 'Expand chat' }));
+    expect(chat).toHaveAttribute('data-expanded', 'true');
+    act(() => {
+      revealOnDiskInReview('src/a.rs', { first: 5, last: 7 });
+    });
+    expect(chat).not.toHaveAttribute('data-expanded');
+    expect(stripPane).not.toHaveClass('hidden');
+    expect(mocks.revealLines).toHaveBeenCalledWith('src/a.rs', 'head', 5, 3);
   });
 });
 

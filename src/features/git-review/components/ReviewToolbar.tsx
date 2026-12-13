@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 
 import { ComparisonTrigger } from './ComparisonTrigger';
 import { FilterBar, type FilterEditRequest } from './FilterBar';
-import { useLinkedReview } from './forge/ForgeReviewContext';
+import { useForgeSyncState } from './forge/ForgeReviewContext';
 import { ForgeToolbarItems } from './forge/ForgeToolbarItems';
 import { PresetMenu, PresetMenuDialogs, type PresetDialog } from './PresetMenu';
 import { ReviewMenu, ReviewMenuDialogs, type ReviewDialog } from './ReviewMenu';
@@ -163,7 +163,7 @@ export function ReviewToolbar({
   }, [choosable]);
   const viewed = files.filter((file) => file.viewed === 'yes').length;
   // A linked review is out of date too when its host has new commits, though nothing on disk moved.
-  const forgeMoved = useLinkedReview()?.sync.headMoved === true;
+  const forgeMoved = useForgeSyncState()?.headMoved === true;
   const stale = describeStaleness(review.staleness) ?? (forgeMoved ? 'The change request has new commits' : null);
   const rules = activeRules(filter).length;
   const hidden = summarizeHidden(hiddenBy).total;

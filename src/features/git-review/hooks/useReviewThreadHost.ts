@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, type RefObject } from 'react';
 
-import { setReviewThreadHost } from '@/features/chat/model/reviewThreadHost';
+import { setReviewThreadHost } from '@/features/chat';
 import type * as Wire from '@/lib/bindings';
 
 import { gitReviewFocus } from '../model/chatFocus';

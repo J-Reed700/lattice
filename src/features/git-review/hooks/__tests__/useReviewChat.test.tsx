@@ -5,7 +5,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider, type ApiClient } from '@/contexts/ApiContext';
-import { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
+import { conversationUiStore } from '@/features/chat';
 import { JOB_STATUS_EVENT } from '@/features/jobs/api';
 import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import { conversationDraftKey, readDraft, setDraft } from '@/shared/drafts/drafts';

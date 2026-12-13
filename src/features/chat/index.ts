@@ -31,3 +31,15 @@ export { TangentDock, TangentExpandButton } from '@/features/chat/components/tan
 export { TangentPanel } from '@/features/chat/components/tangents/TangentPanel';
 export { fetchConversationList } from '@/features/chat/api/conversationQueryData';
 export { conversationUiStore } from '@/features/chat/stores/conversationUiStore';
+
+// Shared bound-chat column & thread management (Explorer, Review) and Review's thread host bridge.
+export { BoundChatColumn } from '@/features/chat/components/BoundChatColumn';
+export type { BoundChatColumnProps, BoundChatThreads } from '@/features/chat/components/BoundChatColumn';
+export { useBoundThread } from '@/features/chat/hooks/useBoundThread';
+export type { BoundThreads, UseBoundThreadOptions } from '@/features/chat/hooks/useBoundThread';
+export {
+  revealInReview,
+  revealOnDiskInReview,
+  reviewFocusFor,
+  setReviewThreadHost,
+} from '@/features/chat/model/reviewThreadHost';
