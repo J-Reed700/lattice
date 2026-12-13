@@ -11,6 +11,10 @@ import { IconButton } from './IconButton';
 export interface InlineTitleEditorProps {
   /** Initial title text to edit. */
   value: string;
+  /** Optional controlled draft value (preserves in-progress edits across virtualized unmounts). */
+  draft?: string;
+  /** Called whenever the draft input changes. */
+  onDraftChange?: (nextDraft: string) => void;
   /** Accessible label for the text input (e.g. "Rename conversation: Foo"). */
   ariaLabel: string;
   /** Saves the trimmed non-empty title; returns true to close the editor. */
@@ -34,6 +38,8 @@ export interface InlineTitleEditorProps {
  */
 export function InlineTitleEditor({
   value,
+  draft,
+  onDraftChange,
   ariaLabel,
   onSave,
   onCancel,
@@ -43,13 +49,21 @@ export function InlineTitleEditor({
   className,
   inputClassName,
 }: InlineTitleEditorProps) {
-  const [draft, setDraft] = useState(value);
+  const [uncontrolledDraft, setUncontrolledDraft] = useState(value);
+  const currentDraft = draft ?? uncontrolledDraft;
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
 
+  const updateDraft = (next: string) => {
+    if (draft === undefined) {
+      setUncontrolledDraft(next);
+    }
+    onDraftChange?.(next);
+  };
+
   const commit = async () => {
     if (savingRef.current) return;
-    const nextTitle = draft.trim();
+    const nextTitle = currentDraft.trim();
     if (!nextTitle) {
       toast.warning('Title required', {
         message: emptyMessage,
@@ -80,9 +94,9 @@ export function InlineTitleEditor({
     >
       <input
         autoFocus
-        value={draft}
+        value={currentDraft}
         disabled={saving}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => updateDraft(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault();

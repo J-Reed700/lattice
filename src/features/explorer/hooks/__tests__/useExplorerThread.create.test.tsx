@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/api', () => ({ VaultAPI: mocks.api, default: mocks.api }));
 vi.mock('@/shared/conversations/conversationsStore', () => ({
   useConversationsStore: (select: (state: typeof mocks.store) => unknown) => select(mocks.store),
+  useOptionalConversationsStore: () => undefined,
 }));
 
 const ROOT = '/Users/me/herbarium';

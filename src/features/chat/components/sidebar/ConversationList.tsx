@@ -95,7 +95,13 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [openActionsId, setOpenActionsId] = useState<string | null>(null);
   const [renamingConversationId, setRenamingConversationId] = useState<string | null>(null);
-  useEffect(() => { if (isSelectionMode) { setRenamingConversationId(null); } }, [isSelectionMode]);
+  const [renameDraft, setRenameDraft] = useState('');
+  useEffect(() => {
+    if (isSelectionMode) {
+      setRenamingConversationId(null);
+      setRenameDraft('');
+    }
+  }, [isSelectionMode]);
   const spaceNameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const space of spaces) {
@@ -201,12 +207,14 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
     if (messageId) scrollToMessage(messageId);
   };
 
-  const beginRenameConversation = (conversationId: string) => {
+  const beginRenameConversation = (conversationId: string, title: string) => {
     setRenamingConversationId(conversationId);
+    setRenameDraft(title);
   };
 
   const cancelRenameConversation = () => {
     setRenamingConversationId(null);
+    setRenameDraft('');
   };
 
   const navRef = useRef<HTMLElement>(null);
@@ -366,6 +374,8 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
                         <InlineTitleEditor
                           key={conversation.id}
                           value={conversation.title}
+                          draft={renameDraft}
+                          onDraftChange={setRenameDraft}
                           ariaLabel={`Rename conversation: ${conversation.title}`}
                           emptyMessage="Conversation title cannot be empty."
                           saveLabel="Save conversation title"
@@ -378,7 +388,7 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
                             }`}
                           onDoubleClick={(e) => {
                             e.stopPropagation();
-                            beginRenameConversation(conversation.id);
+                            beginRenameConversation(conversation.id, conversation.title);
                           }}
                           title={conversation.title}
                         >
@@ -511,7 +521,7 @@ export function ConversationList({ isJournalScope, isSelectionMode, selectedConv
 
                               <div className="my-1 h-px bg-border-subtle" />
 
-                              <button type="button" className={MENU_ITEM_CLASS} onClick={() => { setOpenActionsId(null); beginRenameConversation(conversation.id); }}>
+                              <button type="button" className={MENU_ITEM_CLASS} onClick={() => { setOpenActionsId(null); beginRenameConversation(conversation.id, conversation.title); }}>
                                 <Pencil className="h-4 w-4" />Rename
                               </button>
                               <button type="button" className={MENU_ITEM_CLASS} onClick={() => { setOpenActionsId(null); void setConversationSaved(conversation.id, !conversation.isSaved); }}>

@@ -47,8 +47,8 @@ export interface UseReviewThreadHostOptions {
  * references open. A reference to a column on screen scrolls to it and marks
  * the lines on their side; any other opens read-only beside the strip.
  *
- * Registered once and cleared on unmount; what it reads is the page as it is
- * when a turn is sent or a reference is clicked.
+ * Registered while open (updated if `root` resolves) and cleared on unmount;
+ * what it reads is the page as it is when a turn is sent or a reference is clicked.
  */
 export function useReviewThreadHost({
   reviewId,
@@ -60,7 +60,6 @@ export function useReviewThreadHost({
   strip,
   onReference,
 }: UseReviewThreadHostOptions): void {
-  const currentRoot = useEffectEvent(() => root);
   const focusFor = useEffectEvent((id: string): Wire.GitReviewFocusDto | null => {
     if (id !== reviewId || snapshotId === null) return null;
     const { focusedPath, selection, visiblePaths } = useReviewViewStore.getState();
@@ -99,11 +98,11 @@ export function useReviewThreadHost({
 
   useEffect(() => {
     setReviewThreadHost({
-      root: () => currentRoot(),
+      root,
       focusFor: (id) => focusFor(id),
       reveal: (target, range) => reveal(target, range),
       revealOnDisk: (path, range) => revealOnDisk(path, range),
     });
     return () => setReviewThreadHost(null);
-  }, []);
+  }, [root]);
 }

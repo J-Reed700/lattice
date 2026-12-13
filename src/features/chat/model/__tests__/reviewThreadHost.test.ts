@@ -57,10 +57,9 @@ describe('the review thread host', () => {
     expect(isReviewHostingRoot('/work/other')).toBe(false);
     expect(isReviewHostingRoot(null)).toBe(false);
 
-    let liveRoot: string | null = null;
-    setReviewThreadHost({ root: () => liveRoot, focusFor: () => null, reveal: vi.fn(), revealOnDisk: vi.fn() });
+    setReviewThreadHost({ root: null, focusFor: () => null, reveal: vi.fn(), revealOnDisk: vi.fn() });
     expect(isReviewHostingRoot('/work/repo')).toBe(false);
-    liveRoot = '/work/repo';
+    setReviewThreadHost({ root: '/work/repo', focusFor: () => null, reveal: vi.fn(), revealOnDisk: vi.fn() });
     expect(isReviewHostingRoot('/work/repo')).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-import { renderHook } from '@testing-library/react';
+import { render, renderHook, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import { isReviewHostingRoot, reviewFocusFor, revealInReview, revealOnDiskInReview, setReviewThreadHost } from '@/features/chat';
@@ -90,6 +90,22 @@ describe('being the review Chat reads', () => {
   it('has nothing to tell when the reader is nowhere in particular', () => {
     setup();
     expect(reviewFocusFor('r1')).toBeNull();
+  });
+
+  it('allows reading isReviewHostingRoot during a React render and updates when root resolves', () => {
+    const { rerender, options } = setup({ root: null });
+
+    function StreamingConsumer({ root }: { root: string }) {
+      const hosted = isReviewHostingRoot(root);
+      return <div data-testid="hosted">{hosted ? 'yes' : 'no'}</div>;
+    }
+
+    const viewRender = render(<StreamingConsumer root="/work/repo" />);
+    expect(screen.getByTestId('hosted')).toHaveTextContent('no');
+
+    rerender({ ...options, root: '/work/repo' });
+    viewRender.rerender(<StreamingConsumer root="/work/repo" />);
+    expect(screen.getByTestId('hosted')).toHaveTextContent('yes');
   });
 });
 
