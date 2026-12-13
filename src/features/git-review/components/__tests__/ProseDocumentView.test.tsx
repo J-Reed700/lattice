@@ -1,0 +1,72 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+
+import { ProseDocumentView } from '../ProseDocumentView';
+
+vi.mock('@/components/TiptapEditor', () => ({
+  TiptapViewer: ({ content }: { content: string }) => <div data-testid="rendered-markdown">{content}</div>,
+}));
+
+describe('ProseDocumentView', () => {
+  it('renders calm prose lines without diff markers and selects single lines and Shift+click ranges', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const onAdd = vi.fn();
+
+    render(
+      <ProseDocumentView
+        path="docs/proposal.txt"
+        text={'First paragraph.\nSecond paragraph.\nThird paragraph.\n'}
+        selection={null}
+        onSelect={onSelect}
+        onAdd={onAdd}
+      />,
+    );
+
+    expect(screen.getByText('First paragraph.')).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Rendered' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Select line 1' }));
+    expect(onSelect).toHaveBeenLastCalledWith({ path: 'docs/proposal.txt', side: 'head', startLine: 1, lineCount: 1 });
+
+    await user.keyboard('{Shift>}');
+    await user.click(screen.getByRole('button', { name: 'Select line 3' }));
+    await user.keyboard('{/Shift}');
+    expect(onSelect).toHaveBeenLastCalledWith({ path: 'docs/proposal.txt', side: 'head', startLine: 1, lineCount: 3 });
+
+    await user.click(screen.getByRole('button', { name: 'Add comment on line 2' }));
+    expect(onAdd).toHaveBeenCalledWith({ path: 'docs/proposal.txt', side: 'head', startLine: 2, lineCount: 1 });
+  });
+
+  it('offers a Rendered / Lines toggle for Markdown documents and renders inline discussion blocks', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <ProseDocumentView
+        path="draft.md"
+        text={'# Title\n\nBody paragraph.\n'}
+        selection={{ path: 'draft.md', side: 'head', startLine: 3, lineCount: 1 }}
+        onSelect={vi.fn()}
+        floating={{ node: <div data-testid="floating-bar">Actions</div>, room: 40 }}
+        blocks={[
+          {
+            key: 'd1',
+            side: 'head',
+            startLine: 3,
+            endLine: 3,
+            note: null,
+            content: <div data-testid="discussion-card">Great point here</div>,
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId('floating-bar')).toBeInTheDocument();
+    expect(screen.getByTestId('discussion-card')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Rendered' }));
+    expect(screen.getByTestId('rendered-markdown')).toHaveTextContent('# Title');
+    expect(screen.getByTestId('discussion-card')).toBeInTheDocument();
+  });
+});

@@ -103,9 +103,31 @@ describe('the repositories on the start screen', () => {
     expect(within(unborn).getByRole('button', { name: 'Review this branch' })).toBeDisabled();
   });
 
-  it('shows the empty state when there is nothing to review', async () => {
+  it('shows the domain-agnostic launcher without Git repository boilerplate when no repositories are present', async () => {
     renderStart({ gitReviewOpenRepository: openRepository({}) });
-    expect(await screen.findByText('Pick a repository to review')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Document or Draft/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Folder\b/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Choose a repository…/ })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Repositories' })).not.toBeInTheDocument();
+  });
+
+  it('opens the document and folder review dialogs and links to Compare', async () => {
+    const user = userEvent.setup();
+    renderStart({
+      gitReviewOpenRepository: openRepository({}),
+      gitReviewLenses: vi.fn().mockResolvedValue(ok([])),
+    });
+
+    await user.click(await screen.findByRole('button', { name: /Document or Draft/ }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Review a document or draft');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    await user.click(screen.getByRole('button', { name: /^Folder\b/ }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Review a folder');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    await user.click(screen.getByRole('button', { name: 'Compare documents in a table' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/compare');
   });
 });
 
@@ -224,19 +246,60 @@ describe('reviews already made', () => {
     expect(screen.getAllByRole('button', { name: /^Review \d+/ })).toHaveLength(14);
   });
 
+  it('shows source-kind pills and non-auto lens badges for recent reviews', async () => {
+    renderStart({
+      gitReviewOpenRepository: openRepository({}),
+      gitReviewList: vi.fn().mockResolvedValue(
+        ok([
+          summaryFixture({
+            id: 'r-doc',
+            root: null,
+            title: 'Board Memo',
+            comparison: { mode: 'document', head: { kind: 'file', path: '/docs/memo.md' } },
+            lens: { kind: 'editorial', name: null, rubric: null },
+            filesChanged: 1,
+          }),
+          summaryFixture({
+            id: 'r-red',
+            root: null,
+            title: 'MSA Redline',
+            comparison: {
+              mode: 'document_comparison',
+              base: { kind: 'file', path: '/docs/v1.docx' },
+              head: { kind: 'file', path: '/docs/v2.docx' },
+            },
+            lens: { kind: 'contract', name: null, rubric: null },
+            filesChanged: 1,
+            added: 12,
+            removed: 8,
+          }),
+        ]),
+      ),
+    });
+
+    const docButton = await screen.findByRole('button', { name: /Board Memo/ });
+    expect(docButton).toHaveTextContent('Document');
+    expect(docButton).toHaveTextContent('Editorial');
+
+    const redlineButton = screen.getByRole('button', { name: /MSA Redline/ });
+    expect(redlineButton).toHaveTextContent('Redline');
+    expect(redlineButton).toHaveTextContent('Contract');
+    expect(redlineButton).toHaveTextContent('v1.docx → v2.docx');
+  });
+
   it('says why the list is missing when it cannot be read', async () => {
     renderStart({ gitReviewOpenRepository: openRepository({}), gitReviewList: vi.fn().mockResolvedValue(failed('The database is locked.')) });
     expect(await screen.findByRole('alert')).toHaveTextContent('Your reviews couldn\'t be listed: The database is locked.');
   });
 });
 
-describe('Choose a folder…', () => {
+describe('Choose a repository…', () => {
   it('opens the repository that contains the folder picked', async () => {
     const user = userEvent.setup();
     const selectFolder = vi.fn().mockResolvedValue(`${ROOT}/src`);
     const gitReviewOpenRepository = openRepository({ [`${ROOT}/src`]: repositoryFixture() });
     renderStart({ selectFolder, gitReviewOpenRepository });
-    await user.click(screen.getByRole('button', { name: 'Choose a folder…' }));
+    await user.click(screen.getByRole('button', { name: /Choose a repository…/ }));
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(`/review?root=${encodeURIComponent(ROOT)}`));
   });
 
@@ -244,8 +307,8 @@ describe('Choose a folder…', () => {
     const user = userEvent.setup();
     const gitReviewOpenRepository = openRepository({});
     renderStart({ selectFolder: vi.fn().mockResolvedValue(null), gitReviewOpenRepository });
-    await user.click(screen.getByRole('button', { name: 'Choose a folder…' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose a folder…' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: /Choose a repository…/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Choose a repository…/ })).toBeEnabled());
     expect(gitReviewOpenRepository).not.toHaveBeenCalled();
     expect(screen.getByTestId('where')).toHaveTextContent(/^\/review$/);
   });
@@ -253,7 +316,7 @@ describe('Choose a folder…', () => {
   it('says so when the folder is inside no repository, and stays where it is', async () => {
     const user = userEvent.setup();
     renderStart({ selectFolder: vi.fn().mockResolvedValue('/notes'), gitReviewOpenRepository: openRepository({}) });
-    await user.click(screen.getByRole('button', { name: 'Choose a folder…' }));
+    await user.click(screen.getByRole('button', { name: /Choose a repository…/ }));
     await waitFor(() =>
       expect(useToastStore.getState().toasts.map(({ title, message }) => ({ title, message }))).toEqual([
         { title: "Couldn't open that folder", message: NOT_A_REPOSITORY },

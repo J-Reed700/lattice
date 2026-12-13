@@ -4,8 +4,10 @@ import type * as Wire from '@/lib/bindings';
 import { formatBytes } from '@/utils/formatters';
 
 import { DiffView, type DiffViewHandle, type DiffViewMemory, type DiffViewProps } from './DiffView';
+import { ProseDocumentView } from './ProseDocumentView';
+import { ProseRedlineView } from './ProseRedlineView';
 
-import type { DiffMode, LineSelection } from '../stores/reviewViewStore';
+import type { ColumnViewMode, DiffMode, LineSelection } from '../stores/reviewViewStore';
 
 /**
  * What the reader chose in one column, which scrolling it out of the strip and
@@ -77,6 +79,8 @@ export interface FileColumnBodyProps {
   onRetry: () => void;
   data: Wire.FileDiffDto | undefined;
   mode: DiffMode;
+  /** Resolved column presentation mode (document, redline, unified, or split). Defaults to `mode`. */
+  viewMode?: ColumnViewMode;
   wrap: boolean;
   selection: LineSelection | null;
   onSelect: (selection: LineSelection | null) => void;
@@ -97,6 +101,7 @@ export function FileColumnBody({
   onRetry,
   data,
   mode,
+  viewMode,
   wrap,
   selection,
   onSelect,
@@ -191,28 +196,61 @@ export function FileColumnBody({
         : `This file has not changed since round ${choices.since}.`
       : null;
 
+  const effectiveViewMode: ColumnViewMode = viewMode ?? mode;
+  const editing = inline.edit !== null && inline.edit !== undefined;
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       {notice && <p className="shrink-0 border-b border-border-subtle px-3 py-1.5 text-xs text-text-muted">{notice}</p>}
       <div className="min-h-0 flex-1">
-        <DiffView
-          mode={mode}
-          wrap={wrap}
-          selection={selection}
-          onSelect={onSelect}
-          memory={memory}
-          onMemory={onMemory}
-          {...inline}
-          ref={diffRef}
-          path={file.path}
-          language={file.language}
-          base={baseText}
-          head={headText}
-          diff={data.diff}
-          counts={{ base: base?.lineCount ?? 0, head: head?.lineCount ?? 0 }}
-          wholeFile={choices.wholeFile}
-          memoryKey={memoryKey}
-        />
+        {!editing && effectiveViewMode === 'document' && choices.since === null && headText !== null ? (
+          <ProseDocumentView
+            ref={diffRef}
+            path={file.path}
+            text={headText}
+            selection={selection}
+            onSelect={onSelect}
+            blocks={inline.blocks}
+            onAdd={inline.onAdd}
+            reveal={inline.reveal}
+            onRevealed={inline.onRevealed}
+            floating={inline.floating}
+          />
+        ) : !editing && effectiveViewMode === 'redline' ? (
+          <ProseRedlineView
+            ref={diffRef}
+            path={file.path}
+            base={baseText}
+            head={headText}
+            diff={data.diff}
+            selection={selection}
+            onSelect={onSelect}
+            blocks={inline.blocks}
+            onAdd={inline.onAdd}
+            reveal={inline.reveal}
+            onRevealed={inline.onRevealed}
+            floating={inline.floating}
+          />
+        ) : (
+          <DiffView
+            mode={effectiveViewMode === 'split' ? 'split' : 'unified'}
+            wrap={wrap}
+            selection={selection}
+            onSelect={onSelect}
+            memory={memory}
+            onMemory={onMemory}
+            {...inline}
+            ref={diffRef}
+            path={file.path}
+            language={file.language}
+            base={baseText}
+            head={headText}
+            diff={data.diff}
+            counts={{ base: base?.lineCount ?? 0, head: head?.lineCount ?? 0 }}
+            wholeFile={choices.wholeFile}
+            memoryKey={memoryKey}
+          />
+        )}
       </div>
     </div>
   );

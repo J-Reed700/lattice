@@ -6,7 +6,10 @@ import { gitReviewChatApi } from './chatClient';
 import { gitReviewDiscussionsApi } from './discussionsClient';
 import { gitReviewForgeApi } from './forgeClient';
 import { gitReviewForgePublishApi } from './forgePublishClient';
+import { gitReviewLensesApi } from './lensesClient';
 import { gitReviewPassApi } from './passClient';
+
+import type { DomainComparisonSpecDto, ReviewLensDto } from './reviewTypes';
 
 /**
  * The `git_review` commands (design §9.2). Review reads a repository and
@@ -41,10 +44,17 @@ export const gitReviewApi = {
     }),
 
   gitReviewCreate: (
-    root: string,
-    comparison: Wire.ComparisonSpecDto,
+    root: string | null,
+    comparison: DomainComparisonSpecDto,
     title?: string | null,
-  ): Promise<ApiResult<Wire.GitReviewDto>> => apiCall('git_review_create', { root, comparison, title: title ?? null }),
+    lens?: ReviewLensDto | null,
+  ): Promise<ApiResult<Wire.GitReviewDto>> =>
+    apiCall('git_review_create', {
+      root,
+      comparison: comparison as Wire.ComparisonSpecDto,
+      title: title ?? null,
+      ...(lens !== undefined ? { lens } : {}),
+    }),
 
   /** The saved reviews of one repository, or of every repository, most recently updated first. */
   gitReviewList: (root?: string | null): Promise<ApiResult<Wire.GitReviewSummaryDto[]>> =>
@@ -129,4 +139,5 @@ export const gitReviewApi = {
   ...gitReviewPassApi,
   ...gitReviewForgeApi,
   ...gitReviewForgePublishApi,
+  ...gitReviewLensesApi,
 };
