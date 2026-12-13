@@ -189,6 +189,10 @@
     "postcss-selector-parser": "^7.1.6",
     "@puppeteer/browsers": "^3.2.3",
     "sass": "^1.105.1",
-    "katex": "$katex"
+    "katex": "$katex",
+    "readdir-glob": {
+      "minimatch": "^11.0.13"
+    },
+    "css-what": "^8.1.0"
   }
 }
