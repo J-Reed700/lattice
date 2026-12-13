@@ -119,48 +119,48 @@ function ReadingPage({ readPath, load, title, showTitle = false, originalUrl, li
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center h-full">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
+      <div className="flex h-full items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-text-muted" />
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-full p-8">
-        <div className="text-center space-y-2">
-          <AlertCircle className="w-12 h-12 text-[hsl(var(--danger))] mx-auto" />
-          <p className="text-[hsl(var(--danger))] font-medium">Failed to load article</p>
-          <p className="text-sm text-[hsl(var(--text-secondary))]">{error}</p>
+      <div className="flex h-full items-center justify-center p-8">
+        <div className="space-y-2 text-center">
+          <AlertCircle className="mx-auto h-10 w-10 text-danger-fg" />
+          <p className="font-medium text-danger-fg">Failed to load article</p>
+          <p className="text-sm text-text-secondary">{error}</p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="h-full min-h-0 flex flex-col bg-[hsl(var(--bg))]">
+    <div className="flex h-full min-h-0 flex-col bg-bg">
       {showTitle && title && (
-        <div className="px-6 py-4 border-b">
-          <h1 className="m-0 text-xl font-semibold text-[hsl(var(--text-primary))]">{title}</h1>
+        <div className="border-b border-border-subtle px-6 py-4">
+          <h1 className="m-0 font-sans text-xl font-semibold text-text-primary">{title}</h1>
         </div>
       )}
       {(originalUrl || links.length > 0) && (
-        <div className="px-6 py-3 border-b bg-[hsl(var(--surface))]/10">
-          <div className="flex flex-wrap items-center gap-3">
+        <div className="border-b border-border-subtle bg-surface/40 px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {originalUrl && (
               <button
                 type="button"
                 onClick={handleAsyncEvent(() => openExternalUrl(originalUrl))}
-                className="inline-flex items-center gap-2 rounded-full border border-[hsl(var(--border-subtle))]/70 bg-[hsl(var(--surface))]/90 px-4 py-1.5 text-sm text-primary hover:opacity-90"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-primary transition-colors duration-fast hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <ExternalLink size={14} />
+                <ExternalLink size={13} />
                 Open Original URL
               </button>
             )}
             {links.length > 0 && (
               <button
                 type="button"
-                className="inline-flex items-center gap-2 rounded-full border border-[hsl(var(--border-subtle))]/70 bg-[hsl(var(--surface))]/80 px-3 py-1 text-xs text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 text-xs font-medium text-text-secondary transition-colors duration-fast hover:border-border-default hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => setLinksShownFor(showLinks ? null : readPath)}
               >
                 <Link2 size={12} />
@@ -169,19 +169,19 @@ function ReadingPage({ readPath, load, title, showTitle = false, originalUrl, li
             )}
           </div>
           {showLinks && links.length > 0 && (
-            <div className="mt-3 flex flex-col gap-2 max-h-36 overflow-auto rounded-xl border border-[hsl(var(--border-subtle))]/70 bg-[hsl(var(--surface))]/55 p-3">
+            <div className="mt-2.5 flex max-h-36 flex-col gap-1.5 overflow-auto rounded-xl border border-border-subtle bg-surface p-3">
               {links.slice(0, 20).map((link) => (
                 <button
                   key={link}
                   type="button"
-                  className="text-left text-sm text-primary hover:underline break-all"
+                  className="break-all text-left text-xs text-accent hover:underline"
                   onClick={handleAsyncEvent(() => openExternalUrl(link))}
                 >
                   {link}
                 </button>
               ))}
               {links.length > 20 && (
-                <p className="text-xs text-[hsl(var(--text-secondary))]">
+                <p className="text-xs text-text-secondary">
                   Showing 20 of {links.length} links
                 </p>
               )}

@@ -303,7 +303,7 @@ export function ContextMenu({
   return (
     <div
       ref={menuRef}
-      className="fixed z-50 max-h-[calc(100vh-16px)] min-w-[200px] overflow-y-auto rounded-md border border-border-subtle bg-surface-raised py-1 shadow-md"
+      className="fixed z-50 max-h-[calc(100vh-16px)] min-w-[208px] overflow-y-auto rounded-xl border border-border-default bg-surface-overlay p-1 shadow-lg"
       style={{
         left: position.x,
         top: position.y,
@@ -329,32 +329,32 @@ export function ContextMenu({
             key={action.id}
             onClick={() => !isDisabled && action.action()}
             disabled={isDisabled}
-            className={`flex w-full items-center gap-3 px-4 py-2 text-left text-sm transition-colors duration-fast ${
+            className={`flex h-7 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-ui transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-[15px] ${
               isDisabled
                 ? 'cursor-not-allowed opacity-50'
                 : action.dangerous
-                ? 'text-[hsl(var(--danger-fg))] hover:bg-[hsl(var(--danger-muted))]'
-                : 'text-text-secondary hover:bg-surface'
+                ? 'text-danger-fg hover:bg-danger-muted'
+                : 'text-text-primary hover:bg-surface-raised'
             }`}
             role="menuitem"
           >
-            {action.icon && <span className="shrink-0">{action.icon}</span>}
+            {action.icon && <span className="shrink-0 text-current opacity-80">{action.icon}</span>}
             <span>{action.label}</span>
           </button>
         );
       })}
 
-      <div className="mx-2 my-1 h-px bg-border-subtle" />
-      <div className="px-4 pb-1 pt-2">
-        <p className="text-xs text-text-muted">Spaces</p>
+      <div className="my-1 h-px bg-border-subtle" />
+      <div className="px-2.5 pb-1 pt-1.5">
+        <p className="text-xxs font-medium uppercase tracking-[0.06em] text-text-muted">Spaces</p>
       </div>
 
       {isLoadingSpaces && (
-        <div className="px-4 pb-2 text-xs text-text-muted">Loading…</div>
+        <div className="px-2.5 pb-1.5 text-xs text-text-muted">Loading…</div>
       )}
 
       {!isLoadingSpaces && spaces.length === 0 && (
-        <div className="px-4 pb-2 text-xs text-text-muted">No spaces yet.</div>
+        <div className="px-2.5 pb-1.5 text-xs text-text-muted">No spaces yet.</div>
       )}
 
       {!isLoadingSpaces && spaces.map((space) => {
@@ -365,10 +365,10 @@ export function ContextMenu({
             key={`space-${space.id}`}
             onClick={() => void toggleSpaceAssignment(space.id)}
             disabled={isSaving}
-            className={`flex w-full items-center justify-between gap-3 px-4 py-2 text-left text-sm transition-colors duration-fast ${
+            className={`flex h-7 w-full items-center justify-between gap-2.5 rounded-md px-2.5 text-left text-ui transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
               isSaving
                 ? 'cursor-not-allowed text-text-muted opacity-60'
-                : 'text-text-secondary hover:bg-surface'
+                : 'text-text-primary hover:bg-surface-raised'
             }`}
             role="menuitemcheckbox"
             aria-checked={assigned}

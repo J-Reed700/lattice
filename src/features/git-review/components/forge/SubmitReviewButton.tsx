@@ -14,7 +14,7 @@ import { useForgePublishStore } from '../../stores/forgePublishStore';
  * again, included), and the way to the dialog that publishes them. It
  * is there for a linked review whose host can be written to, and for no other.
  */
-export function SubmitReviewButton({ reviewId }: { reviewId: string }) {
+export function SubmitReviewButton({ reviewId, className }: { reviewId: string; className?: string }) {
   const linked = useLinkedReview();
   const setOpen = useForgePublishStore((state) => state.setSubmitOpen);
   const writable = linked?.capabilities?.readOnly === false;
@@ -27,6 +27,7 @@ export function SubmitReviewButton({ reviewId }: { reviewId: string }) {
       type="button"
       variant={waiting > 0 ? 'default' : 'outline'}
       size="sm"
+      className={className}
       title={key ? `Publish your review (${key})` : 'Publish your review'}
       onClick={() => setOpen(true)}
     >

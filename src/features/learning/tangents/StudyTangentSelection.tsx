@@ -212,7 +212,7 @@ export function StudyTangentSelection({
             }}
           >
             {isTooLong && (
-              <p className="px-2 py-1 text-[11px] text-warning-fg">
+              <p className="px-2 py-1 text-xxs text-warning-fg">
                 Select a shorter passage (up to 8,000 characters)
               </p>
             )}
@@ -336,7 +336,7 @@ export function SectionTangentBar({
             type="button"
             title={t.title}
             onClick={() => tangentsContext.openTangent(t.conversationId)}
-            className="inline-flex h-6 max-w-[168px] items-center truncate rounded-md border border-border-subtle bg-surface px-2 text-[11px] text-text-secondary transition-colors hover:border-border-default hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-6 max-w-[168px] items-center truncate rounded-md border border-border-subtle bg-surface px-2 text-xxs text-text-secondary transition-colors hover:border-border-default hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             {t.title}
           </button>
@@ -376,7 +376,7 @@ export function SectionTangentBar({
             rows={8}
             onChange={(event) => setTrimPassage(event.target.value)}
             aria-describedby={`${passageId}-length`}
-            className="w-full resize-y rounded-lg border border-border bg-surface p-3 text-sm leading-relaxed outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            className="w-full resize-y rounded-lg border border-border-default bg-surface p-3 text-sm leading-relaxed outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           />
           <div className="flex items-center justify-between gap-3">
             <span id={`${passageId}-length`} className="text-xs text-text-muted">
@@ -385,7 +385,7 @@ export function SectionTangentBar({
             <button
               type="button"
               disabled={!trimLength || trimLength > MAX_STUDY_TANGENT_PASSAGE_LENGTH || tangentsContext.isCreating}
-              className="rounded-lg bg-accent px-3 py-2 text-sm text-accent-fg disabled:opacity-40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex h-8 items-center justify-center rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action transition-colors hover:bg-action-hover disabled:opacity-40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => {
                 if (trimPassage) {
                   startFromText(trimPassage.trim());

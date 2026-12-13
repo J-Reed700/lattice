@@ -36,11 +36,11 @@ export function ResponseEditor({
   const submitReason = !text.trim() ? 'Write a response to submit it.' : busy && !submitting ? 'Another action is in progress.' : null;
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-border-default bg-surface">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-default px-5 py-4">
+    <section className="overflow-hidden rounded-xl border border-border-subtle bg-surface">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle px-5 py-3.5">
         <div>
-          <div className="text-xs font-semibold uppercase tracking-[.15em] text-accent">Your artifact</div>
-          <h4 className="mt-1 font-serif text-xl text-text-primary">Work through the reasoning</h4>
+          <div className="text-xxs font-semibold uppercase tracking-[.15em] text-accent">Your artifact</div>
+          <h4 className="mt-0.5 font-sans text-base font-semibold tracking-tight text-text-primary">Work through the reasoning</h4>
         </div>
         <SaveStatus state={saveState} />
       </div>
@@ -53,9 +53,9 @@ export function ResponseEditor({
         disabled={!active}
         onChange={(event) => onChange(event.target.value)}
         placeholder="Write your response, reasoning, or working here…"
-        className="min-h-[250px] w-full resize-y bg-transparent px-5 py-5 text-sm leading-7 text-text-primary placeholder:text-text-muted focus:outline-hidden focus:ring-2 focus:ring-accent disabled:opacity-70 sm:min-h-[330px] sm:px-7"
+        className="min-h-[250px] w-full resize-y bg-transparent px-5 py-4 text-sm leading-7 text-text-primary placeholder:text-text-muted focus:outline-hidden focus:ring-2 focus:ring-ring disabled:opacity-70 sm:min-h-[320px] sm:px-6"
       />
-      <div className="space-y-3 border-t border-border-default bg-surface-sunken px-5 py-3">
+      <div className="space-y-2.5 border-t border-border-subtle bg-surface-sunken px-5 py-3">
         {saveFailed && (
           <StatusLine
             state={{
@@ -66,17 +66,17 @@ export function ResponseEditor({
           />
         )}
         {actionError && <StatusLine state={{ kind: 'error', message: actionError, retry: onRetryAction }} />}
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs leading-5 text-text-muted">
             Your writing autosaves to this attempt. Submitting freezes this version for feedback.
           </p>
-          <div className="flex flex-col items-end gap-1.5">
+          <div className="flex flex-col items-end gap-1">
             <div className="flex flex-wrap gap-2">
               {conflict && (
                 <button
                   type="button"
                   onClick={onReload}
-                  className="rounded-full border border-warning-muted px-3 py-2 text-xs font-semibold text-warning-fg"
+                  className="inline-flex h-8 items-center rounded-lg border border-warning/30 bg-warning-muted px-3 text-xs font-medium text-warning-fg"
                 >
                   Reload the saved attempt · keep my text
                 </button>
@@ -86,7 +86,7 @@ export function ResponseEditor({
                   type="button"
                   disabled={busy || !text.trim()}
                   onClick={onSubmit}
-                  className="rounded-full bg-accent px-4 py-2 text-xs font-semibold text-accent-fg disabled:opacity-45"
+                  className="inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover disabled:opacity-45"
                 >
                   {submitting ? 'Submitting…' : 'Submit response'}
                 </button>

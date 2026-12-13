@@ -36,9 +36,9 @@ export function ReviewComposer({ material = 'code', selection, onClearSelection,
   };
 
   return (
-    <section aria-label={editing ? 'Edit comment' : 'Add a comment'} className="rounded-2xl border border-border bg-surface p-4">
-      <h3 className="text-sm font-medium text-text-primary">{editing ? 'Edit comment' : 'Add a comment'}</h3>
-      <div className="mt-2 flex min-h-6 items-center gap-2 text-xs text-text-secondary" aria-live="polite">
+    <section aria-label={editing ? 'Edit comment' : 'Add a comment'} className="rounded-xl border border-border-subtle bg-surface p-3.5">
+      <h3 className="text-xs font-semibold text-text-primary">{editing ? 'Edit comment' : 'Add a comment'}</h3>
+      <div className="mt-1.5 flex min-h-6 items-center gap-2 text-xs text-text-secondary" aria-live="polite">
         {selection ? (
           <>
             <span className="min-w-0 truncate font-mono text-text-primary">{selection}</span>
@@ -66,14 +66,14 @@ export function ReviewComposer({ material = 'code', selection, onClearSelection,
             save();
           }
         }}
-        className="mt-3 w-full resize-y rounded-xl border border-border bg-bg px-3 py-2 text-sm leading-6 text-text-primary outline-hidden focus:border-accent focus:ring-2 focus:ring-accent/15"
+        className="mt-2.5 w-full resize-y rounded-lg border border-border-default bg-surface-sunken px-3 py-2 text-sm leading-6 text-text-primary outline-hidden focus:border-accent focus:ring-2 focus:ring-ring/20"
       />
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
         <select
           aria-label="Severity"
           value={severity ?? ''}
           onChange={(event) => setSeverity(SEVERITIES.find((known) => known === event.target.value) ?? null)}
-          className="rounded-lg border border-border bg-bg px-2.5 py-1.5 text-xs text-text-primary outline-hidden focus:border-accent"
+          className="h-8 rounded-lg border border-border-default bg-surface px-2.5 text-xs text-text-primary outline-hidden focus:border-accent"
         >
           <option value="">No severity</option>
           {SEVERITIES.map((known) => (
@@ -81,8 +81,8 @@ export function ReviewComposer({ material = 'code', selection, onClearSelection,
           ))}
         </select>
         <div className="flex items-center gap-2">
-          {editing && <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>}
-          <Button type="button" disabled={!ready} onClick={save}>{editing ? 'Save comment' : 'Add comment'}</Button>
+          {editing && <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>}
+          <Button type="button" size="sm" disabled={!ready} onClick={save}>{editing ? 'Save comment' : 'Add comment'}</Button>
         </div>
       </div>
     </section>

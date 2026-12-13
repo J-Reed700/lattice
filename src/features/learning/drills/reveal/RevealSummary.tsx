@@ -40,9 +40,9 @@ export function RevealSummary({ result, reveal }: { result: CodeReviewResultDto;
   const leading = leadingLine(reveal);
   return (
     <section aria-labelledby={headingId} className={`${panel} overflow-hidden`}>
-      <header className="border-b border-border bg-surface-raised px-5 py-5 sm:px-6">
+      <header className="border-b border-border-subtle bg-surface px-5 py-4 sm:px-6">
         <p className={eyebrow}>Result · {drillMeta(result.drill, result.mode)}</p>
-        <h2 id={headingId} ref={headingRef} tabIndex={-1} className="mt-1 font-serif text-2xl leading-tight text-text-primary outline-hidden">
+        <h2 id={headingId} ref={headingRef} tabIndex={-1} className="mt-1 font-sans text-xl font-semibold leading-tight tracking-tight text-text-primary outline-hidden">
           {result.drill.title}
         </h2>
         <p className="mt-1.5 text-sm text-text-secondary">

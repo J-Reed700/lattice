@@ -23,7 +23,7 @@ export interface SelectionToolbarProps {
 }
 
 const BUTTON_CLASS =
-  'inline-flex items-center gap-1 text-xs text-[hsl(var(--text-primary))] transition-colors duration-fast hover:text-[hsl(var(--accent))]';
+  'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-text-primary transition-colors duration-fast hover:bg-surface-raised hover:text-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
 
 export function SelectionToolbar({
   selection,
@@ -53,7 +53,7 @@ export function SelectionToolbar({
             transform: 'translateX(-50%)',
             zIndex: 60,
           }}
-          className="pointer-events-auto flex items-center gap-3 rounded-sm border border-[hsl(var(--border-subtle))] bg-[hsl(var(--surface-raised))] px-2 py-1 shadow-md"
+          className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-border-default bg-surface-overlay p-1 shadow-lg"
         >
           <button
             type="button"

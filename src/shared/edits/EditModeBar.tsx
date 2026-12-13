@@ -40,9 +40,9 @@ export function EditModeBar(): ReactNode {
         <div
           role="region"
           aria-label="Edit mode"
-          className="fixed inset-x-0 top-0 z-40 flex items-center justify-between gap-3 border-b border-[hsl(var(--border-subtle))] bg-[hsl(var(--surface-overlay))] px-4 py-2 text-ui text-[hsl(var(--text-primary))] shadow-sm"
+          className="fixed left-1/2 top-[max(0.5rem,calc(var(--titlebar-inset)+0.25rem))] z-40 flex w-[min(32rem,calc(100vw-6rem))] -translate-x-1/2 items-center justify-between gap-3 rounded-xl border border-border-default bg-surface-overlay px-3.5 py-2 text-ui text-text-primary shadow-lg"
         >
-          <span>Edit mode: choose a piece to correct it.</span>
+          <span className="min-w-0 truncate">Edit mode: choose a piece to correct it.</span>
           <Button type="button" size="sm" variant="outline" onClick={() => set(false)}>
             Done
           </Button>

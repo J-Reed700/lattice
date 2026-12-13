@@ -35,8 +35,8 @@ export function TangentBlock({ tangent, side, open, focus, onFocused, onToggle }
 
   if (open) {
     return (
-      <div data-tangent={tangent.id} className="review-tangent">
-        <CodeTangentCard tangent={tangent} onClose={onToggle} autoFocus={focus} />
+      <div data-tangent={tangent.id} className="review-tangent min-w-0 max-w-full">
+        <CodeTangentCard tangent={tangent} onClose={onToggle} autoFocus={focus} embedded />
       </div>
     );
   }

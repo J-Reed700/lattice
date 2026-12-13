@@ -10,16 +10,23 @@
   padding: 2px;
   border: 1px solid hsl(var(--border-subtle));
   border-radius: 10px;
-  background: hsl(var(--bg));
+  background: hsl(var(--surface));
   color: hsl(var(--text-secondary));
-  box-shadow: 0 2px 8px hsl(var(--text-primary) / 0.04);
+  box-shadow: var(--shadow-md);
 }
 
 .conversation-navigator[data-expanded] {
   width: min(240px, calc(100% - 24px));
   height: min(420px, calc(100% - 24px));
   padding: 6px;
-  box-shadow: 0 8px 32px hsl(var(--text-primary) / 0.10);
+  background: hsl(var(--surface-overlay));
+  box-shadow: var(--shadow-lg);
+}
+
+@container chat-panel (width < 28rem) {
+  .conversation-navigator {
+    display: none;
+  }
 }
 
 .conversation-navigator-heading,

@@ -158,11 +158,11 @@ export function StudyHabitsBar({ onSelectFramework }: StudyHabitsBarProps) {
             >
               <Heart className="size-3 text-accent" />
               <span>Habits</span>
-              <span className="font-mono text-[10px] text-text-muted">{completedCount}/{totalCount}</span>
+              <span className="font-mono text-xxs text-text-muted">{completedCount}/{totalCount}</span>
             </button>
           </div>
           {timer.focusGuard && (
-            <p className="rounded-md bg-success-muted/35 px-2.5 py-1.5 text-[11px] leading-relaxed text-success-fg">
+            <p className="rounded-md bg-success-muted/35 px-2.5 py-1.5 text-xxs leading-relaxed text-success-fg">
               Single-tasking active: one tab, no notifications, 30–45m focus block.
             </p>
           )}

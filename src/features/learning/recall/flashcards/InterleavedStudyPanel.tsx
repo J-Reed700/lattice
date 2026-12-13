@@ -139,9 +139,9 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
 
   if (sessionCards && sessionCards.length > 0) {
     return (
-      <div className="rounded-2xl border border-accent/40 bg-surface p-6 shadow-sm">
+      <div className="rounded-xl border border-border-subtle bg-surface p-6 shadow-sm">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
-          <div className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent/10 px-3.5 py-1 text-xs font-semibold text-accent">
+          <div className="inline-flex items-center gap-2 rounded-full bg-accent-muted px-3 py-1 text-xs font-semibold text-accent">
             <Shuffle size={13} />
             <span>
               Interleaved Topic Mix: {distinctTopicsCount} distinct {distinctTopicsCount === 1 ? 'topic' : 'topics'} · {distinctDecksCount} {distinctDecksCount === 1 ? 'deck' : 'decks'} mixed
@@ -151,7 +151,7 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
           <button
             type="button"
             onClick={() => setSessionCards(null)}
-            className="rounded-full border border-border-default px-3 py-1 text-xs text-text-muted hover:text-text-primary"
+            className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-secondary shadow-control transition-colors hover:border-border-strong hover:bg-surface-raised hover:text-text-primary"
           >
             Exit session
           </button>
@@ -169,13 +169,13 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-border-subtle bg-surface px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface px-4 py-3 shadow-sm">
         <div className="flex items-center gap-3">
           <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-muted text-accent">
             <Shuffle size={15} />
           </span>
           <div>
-            <h3 className="font-sans text-sm font-semibold tracking-[-0.015em] text-text-primary">
+            <h3 className="font-sans text-sm font-semibold tracking-tight text-text-primary">
               Interleaved Topic Practice
             </h3>
             <p className="text-xs text-text-muted">
@@ -190,7 +190,7 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
           size="sm"
           aria-expanded={isExpanded}
           onClick={() => setIsExpanded((prev) => !prev)}
-          className="inline-flex items-center gap-1.5 rounded-full text-xs"
+          className="inline-flex items-center gap-1.5 text-xs"
         >
           <Shuffle size={12} />
           <span>{isExpanded ? 'Configure mix' : 'Open interleaved mixer'}</span>
@@ -200,20 +200,20 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
       {isExpanded && (
         <section
           aria-label="Interleaved Multi-Deck Study"
-          className="rounded-2xl border border-border-default bg-surface p-5 shadow-xs sm:p-6"
+          className="rounded-xl border border-border-subtle bg-surface p-5 shadow-sm sm:p-6"
         >
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <div className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[.14em] text-accent">
+              <div className="inline-flex items-center gap-1.5 text-xxs font-semibold uppercase tracking-[.14em] text-accent">
                 <Shuffle size={13} />
                 <span>Interleaving · Cross-Topic Practice</span>
               </div>
-              <h3 className="mt-1 font-sans text-lg font-semibold tracking-[-0.02em] text-text-primary">
+              <h3 className="mt-1 font-sans text-lg font-semibold tracking-tight text-text-primary">
                 Interleaved Multi-Deck Study Session
               </h3>
             </div>
 
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-surface-sunken px-3 py-1 text-xs font-medium text-text-secondary">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-sunken px-3 py-1 text-xs font-medium text-text-secondary">
               <Layers size={12} className="text-accent" />
               <span>{decks.length} decks available</span>
             </span>
@@ -224,14 +224,14 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
           </p>
 
           {/* Deck Selection & Options */}
-          <div className="mt-5 rounded-xl border border-border-default bg-surface-sunken/40 p-4">
+          <div className="mt-5 rounded-xl border border-border-subtle bg-surface-sunken/40 p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-medium text-text-primary">Select decks to mix:</span>
                 <button
                   type="button"
                   onClick={selectAll}
-                  className="text-[11px] text-accent underline hover:text-accent-fg"
+                  className="text-xxs font-medium text-accent underline hover:text-text-primary"
                 >
                   Mix all decks
                 </button>
@@ -239,7 +239,7 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
                 <button
                   type="button"
                   onClick={clearSelection}
-                  className="text-[11px] text-text-muted underline hover:text-text-primary"
+                  className="text-xxs text-text-muted underline hover:text-text-primary"
                 >
                   Clear
                 </button>
@@ -247,14 +247,14 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
 
               <div className="flex flex-wrap items-center gap-3">
                 {/* Mode selection */}
-                <div className="inline-flex rounded-lg border border-border-default bg-surface p-0.5 text-xs">
+                <div className="inline-flex rounded-lg border border-border-subtle bg-surface-sunken p-0.5 text-xs">
                   <button
                     type="button"
                     onClick={() => setSessionMode('flashcard')}
                     className={cn(
-                      'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                      'inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium transition-colors',
                       sessionMode === 'flashcard'
-                        ? 'bg-accent text-accent-fg'
+                        ? 'bg-surface text-text-primary shadow-2xs'
                         : 'text-text-secondary hover:text-text-primary',
                     )}
                   >
@@ -264,9 +264,9 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
                     type="button"
                     onClick={() => setSessionMode('quiz')}
                     className={cn(
-                      'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                      'inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium transition-colors',
                       sessionMode === 'quiz'
-                        ? 'bg-accent text-accent-fg'
+                        ? 'bg-surface text-text-primary shadow-2xs'
                         : 'text-text-secondary hover:text-text-primary',
                     )}
                   >
@@ -297,8 +297,8 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
                     className={cn(
                       'flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-left transition-colors',
                       isSelected
-                        ? 'border-accent/60 bg-accent/5'
-                        : 'border-border-default bg-surface hover:border-border-strong',
+                        ? 'border-accent bg-accent-muted/25 ring-1 ring-accent/20'
+                        : 'border-border-subtle bg-surface hover:border-border-default',
                     )}
                   >
                     <input
@@ -309,7 +309,7 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
                     />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-xs font-medium text-text-primary">{deck.title}</span>
-                      <span className="mt-0.5 block truncate text-[10px] text-text-muted">
+                      <span className="mt-0.5 block truncate text-xxs text-text-muted">
                         {deck.cardCount} cards · {deck.dueCount} due
                         {deck.focus ? ` · ${deck.focus}` : ''}
                       </span>
@@ -330,7 +330,7 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               {selectedDeckIds.length >= 2 ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/20 bg-accent/10 px-3 py-1 text-xs font-medium text-accent">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-muted px-3 py-1 text-xs font-medium text-accent">
                   <Sparkles size={12} />
                   <span>
                     {interleavedCards.length} {sessionMode === 'quiz' ? 'quiz questions' : 'cards'} across {distinctTopicsCount} {distinctTopicsCount === 1 ? 'topic' : 'topics'} ready to interleave
@@ -346,7 +346,7 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
             <Button
               disabled={selectedDeckIds.length < 2 || interleavedCards.length === 0 || isLoadingDecks}
               onClick={() => setSessionCards(interleavedCards)}
-              className="inline-flex items-center gap-1.5 rounded-full"
+              className="inline-flex items-center gap-1.5"
             >
               <Play size={13} />
               <span>

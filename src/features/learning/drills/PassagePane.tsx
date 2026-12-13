@@ -104,7 +104,7 @@ export function PassagePane({ drill, writingFix, selection, onSelectLines, highl
                         }}
                         className={cn(
                           'group relative inline cursor-pointer rounded px-0.5 text-inherit [box-decoration-break:clone] [-webkit-box-decoration-break:clone] transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent',
-                          picked ? 'bg-accent-muted' : 'hover:bg-surface-hover',
+                          picked ? 'bg-accent-muted' : 'hover:bg-surface-raised',
                           within(highlight, sentence.line) && 'ring-2 ring-accent/50',
                         )}
                       >

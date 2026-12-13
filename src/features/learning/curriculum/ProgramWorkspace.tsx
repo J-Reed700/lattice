@@ -277,7 +277,7 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
         });
       }}
     >
-      <div className={cn('studio-workspace pb-12', wideTutor && 'studio-workspace--wide')}>
+      <div className={cn('studio-workspace', tab === 'tutor' || tab === 'canvas' ? 'pb-4' : 'pb-12', wideTutor && 'studio-workspace--wide')}>
         <div className={wideTutor ? 'hidden' : undefined}>
           <WorkspaceHeader
           program={program}
@@ -440,8 +440,8 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
               )}
               {activeProgram && tab === 'notebook' && <div className="mt-5"><NotebookPanel enabled program={program} lessonId={currentLesson?.id} {...memoryProps} drafts={notebookDrafts} /></div>}
               {activeProgram && nav.canvasOpened && tab === 'canvas' && (
-                <div className="mt-5">
-                  <Suspense fallback={<div role="status" className="rounded-xl border border-border bg-surface p-8 text-sm text-text-muted">Opening Canvas…</div>}>
+                <div className="mt-4">
+                  <Suspense fallback={<div role="status" className="rounded-xl border border-border-subtle bg-surface p-8 text-sm text-text-muted">Opening Canvas…</div>}>
                     <LazyCanvasPanel programId={programId} lessonId={currentLesson?.id} lessonTitle={currentLesson?.title ?? 'Learning canvas'} theme={theme} enabled lesson={currentLesson} />
                   </Suspense>
                 </div>
@@ -459,7 +459,7 @@ export function ProgramWorkspace({ program, destination, outlineGeneration, init
             </section>
           </main>
 
-          <div className={wideTutor ? 'hidden' : undefined}>
+          <div className={wideTutor || tab === 'tutor' || tab === 'canvas' ? 'hidden' : undefined}>
             <CourseProvenance
               program={program}
               outlineGeneration={outlineGeneration}

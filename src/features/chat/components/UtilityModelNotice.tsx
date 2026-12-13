@@ -35,7 +35,7 @@ export function UtilityModelNotice() {
   return (
     <div
       role="status"
-      className="flex items-center justify-between gap-3 border-b border-border-subtle bg-surface-sunken/60 px-6 py-1.5 text-xs text-text-tertiary"
+      className="flex items-center justify-between gap-3 border-b border-border-subtle bg-surface-sunken/60 px-3.5 py-2 text-xs text-text-secondary @md:px-6"
     >
       <div className="flex min-w-0 items-center gap-2">
         <Info className="h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={1.75} aria-hidden="true" />

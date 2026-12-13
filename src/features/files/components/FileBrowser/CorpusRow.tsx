@@ -69,7 +69,7 @@ export function CorpusRow({
           onToggleSelect();
         }
       }}
-      className={`group flex cursor-pointer items-center gap-3 pr-3.5 transition-colors duration-fast ${
+      className={`group flex cursor-pointer items-center gap-3 pr-3.5 transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
         isSelected ? 'bg-accent-muted/70' : 'row-hover'
       }`}
       style={{ height: ROW_HEIGHT, paddingLeft: 12 + indent }}
@@ -84,7 +84,7 @@ export function CorpusRow({
           onToggleSelect();
         }}
         className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border transition-opacity duration-fast ${
-          showCheckbox ? 'opacity-100' : 'opacity-0'
+          showCheckbox ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
         } ${
           isSelected ? 'border-accent bg-accent' : 'border-border-default bg-surface'
         }`}
@@ -114,6 +114,15 @@ export function CorpusRow({
         </span>
       </div>
 
+      {formatBadge ? (
+        <span
+          aria-hidden="true"
+          className="hidden h-6 shrink-0 items-center rounded-full border border-border-subtle bg-surface-sunken px-2.5 text-[11px] font-medium text-text-secondary sm:inline-flex"
+        >
+          {formatBadge}
+        </span>
+      ) : null}
+
       <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-fast group-hover:opacity-100 group-focus-within:opacity-100">
         {onRename ? (
           <RowAction label="Rename" onClick={onRename}>
@@ -125,24 +134,16 @@ export function CorpusRow({
             <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
           </RowAction>
         ) : null}
-      </div>
-      {formatBadge ? (
-        <span
-          aria-hidden="true"
-          className="hidden h-6 shrink-0 items-center rounded-full border border-border-subtle bg-surface-sunken/70 px-2.5 text-[11px] font-medium text-text-secondary sm:inline-flex"
+        <button
+          type="button"
+          aria-label={`Actions for ${doc.fileName}`}
+          onClick={event => { event.stopPropagation(); onContextMenu(event); }}
+          onDoubleClick={event => event.stopPropagation()}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-muted transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {formatBadge}
-        </span>
-      ) : null}
-      <button
-        type="button"
-        aria-label={`Actions for ${doc.fileName}`}
-        onClick={event => { event.stopPropagation(); onContextMenu(event); }}
-        onDoubleClick={event => event.stopPropagation()}
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-muted transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary"
-      >
-        <MoreHorizontal className="h-4 w-4" />
-      </button>
+          <MoreHorizontal className="h-4 w-4" />
+        </button>
+      </div>
     </div>
   );
 }
@@ -167,9 +168,9 @@ function RowAction({
         event.stopPropagation();
         onClick();
       }}
-      className={`flex h-7 w-7 items-center justify-center rounded-sm text-text-muted transition-colors duration-fast ${
+      className={`flex h-7 w-7 items-center justify-center rounded-md text-text-muted transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
         danger
-          ? 'hover:bg-[hsl(var(--danger-muted))] hover:text-[hsl(var(--danger-fg))]'
+          ? 'hover:bg-danger-muted hover:text-danger-fg'
           : 'hover:bg-surface-raised hover:text-text-primary'
       }`}
     >

@@ -435,12 +435,6 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
     });
 
     if (operation.status === 'completed') {
-      console.log('[BatchFileImport] Job complete:', {
-        status: operation.status,
-        successful: operation.successfulFiles,
-        failed: operation.failedFiles,
-      });
-
       setIsImporting(false);
       setCurrentJobId(null);
 
@@ -492,7 +486,7 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
           'rounded-xl border border-dashed px-6 py-11 text-center transition-colors duration-fast',
           isDragging
             ? 'border-accent bg-accent-muted/40'
-            : 'border-border-default bg-bg/60 hover:border-border-strong'
+            : 'border-border-default bg-surface/60 hover:border-border-strong'
         )}
         onDrop={handleAsyncEvent(handleDrop)}
         onDragOver={handleDragOver}
@@ -507,7 +501,7 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
             type="button"
             onClick={handleAsyncEvent(handleFileSelect)}
             disabled={isImporting}
-            className="text-accent transition-colors duration-fast hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-xs text-accent transition-colors duration-fast hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
           >
             choose files
           </button>
@@ -519,7 +513,7 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
           {SUPPORTED_FORMAT_CHIPS.map((fmt) => (
             <span
               key={fmt}
-              className="inline-flex items-center rounded-md bg-[hsl(var(--text-primary)/0.05)] px-2 py-0.5 text-[11px] font-medium text-text-secondary"
+              className="inline-flex items-center rounded-md bg-surface-sunken px-2 py-0.5 text-[11px] font-medium text-text-secondary ring-1 ring-inset ring-border-subtle"
             >
               {fmt}
             </span>

@@ -113,20 +113,20 @@ export function PreparingFor({ programId, goal, profile, loading, loadError, onR
 
   const details = profile?.details.trim();
   const interviewAt = profile?.interviewAt ?? null;
-  const field = 'mt-1 block w-full rounded-lg border border-border-default bg-surface-sunken px-3 py-2 text-sm text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
+  const field = 'mt-1 block w-full rounded-lg border border-border-default bg-surface-sunken px-3 py-1.5 text-sm text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
 
   return (
-    <section aria-labelledby={`${uid}-heading`} className="rounded-xl border border-border-default bg-surface p-5">
+    <section aria-labelledby={`${uid}-heading`} className="rounded-xl border border-border-subtle bg-surface p-3.5 sm:p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <h2 id={`${uid}-heading`} className="text-xs font-semibold uppercase tracking-wider text-text-muted">
+          <h2 id={`${uid}-heading`} className="text-xxs font-semibold uppercase tracking-wider text-text-muted">
             Preparing for
           </h2>
-          <p className="mt-1 text-base font-medium text-text-primary">{goal}</p>
-          {details && <p className="mt-1 whitespace-pre-line text-sm text-text-secondary">{details}</p>}
+          <p className="mt-1 line-clamp-2 text-sm font-medium text-text-primary">{goal}</p>
+          {details && <p className="mt-1 whitespace-pre-line text-xs text-text-secondary">{details}</p>}
           {interviewAt !== null && (
-            <p className="mt-2 inline-flex items-center gap-1.5 text-sm text-text-secondary">
-              <CalendarClock className="h-4 w-4" aria-hidden="true" />
+            <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-text-secondary">
+              <CalendarClock className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
               <span>Interview on {new Date(interviewAt).toLocaleDateString(undefined, { dateStyle: 'long' })}</span>
             </p>
           )}
@@ -138,9 +138,9 @@ export function PreparingFor({ programId, goal, profile, loading, loadError, onR
             type="button"
             onClick={open}
             disabled={loading || Boolean(loadError)}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border-default px-3 text-sm font-medium text-text-primary hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-surface px-2.5 text-xs font-medium text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
           >
-            <Pencil className="h-4 w-4" aria-hidden="true" />
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
             Edit
           </button>
         )}
@@ -148,13 +148,13 @@ export function PreparingFor({ programId, goal, profile, loading, loadError, onR
 
       {editing && (
         <form
-          className="mt-4 space-y-3"
+          className="mt-3.5 space-y-3 border-t border-border-subtle pt-3.5"
           onSubmit={(event) => {
             event.preventDefault();
             void save();
           }}
         >
-          <label className="block text-sm font-medium text-text-secondary">
+          <label className="block text-xs font-medium text-text-secondary">
             What you are preparing for
             <textarea
               value={form.details}
@@ -165,28 +165,28 @@ export function PreparingFor({ programId, goal, profile, loading, loadError, onR
             />
           </label>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-sm font-medium text-text-secondary">
+            <label className="block text-xs font-medium text-text-secondary">
               Language
               <input type="text" value={form.language} onChange={(event) => set('language')(event.target.value)} className={field} />
             </label>
-            <label className="block text-sm font-medium text-text-secondary">
+            <label className="block text-xs font-medium text-text-secondary">
               Interview date
               <input type="datetime-local" value={form.interviewAt} onChange={(event) => set('interviewAt')(event.target.value)} className={field} />
             </label>
-            <label className="block text-sm font-medium text-text-secondary">
+            <label className="block text-xs font-medium text-text-secondary">
               Company
               <input type="text" value={form.company} onChange={(event) => set('company')(event.target.value)} className={field} />
             </label>
-            <label className="block text-sm font-medium text-text-secondary">
+            <label className="block text-xs font-medium text-text-secondary">
               Role
               <input type="text" value={form.role} onChange={(event) => set('role')(event.target.value)} className={field} />
             </label>
           </div>
           {conflict && (
-            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-warning-muted px-3 py-2 text-sm text-warning-fg">
+            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-warning-muted px-3 py-2 text-xs text-warning-fg">
               <TriangleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>This changed somewhere else since you opened it. Load the latest to see it.</span>
-              <button type="button" onClick={() => void loadLatest()} className="min-h-11 font-semibold underline">
+              <button type="button" onClick={() => void loadLatest()} className="h-7 font-semibold underline">
                 Load the latest
               </button>
             </div>
@@ -196,7 +196,7 @@ export function PreparingFor({ programId, goal, profile, loading, loadError, onR
             <button
               type="submit"
               disabled={saving || conflict}
-              className="inline-flex min-h-11 items-center rounded-lg bg-accent px-4 text-sm font-semibold text-accent-fg hover:opacity-90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+              className="inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
             >
               Save
             </button>
@@ -204,12 +204,12 @@ export function PreparingFor({ programId, goal, profile, loading, loadError, onR
               type="button"
               onClick={() => setEditing(false)}
               disabled={saving}
-              className="inline-flex min-h-11 items-center rounded-lg border border-border-default px-4 text-sm font-medium text-text-primary hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3.5 text-xs font-medium text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             >
               Cancel
             </button>
           </div>
-          {conflict && <p className="text-sm text-text-secondary">Save is off until you load the latest, so nothing newer is overwritten.</p>}
+          {conflict && <p className="text-xs text-text-secondary">Save is off until you load the latest, so nothing newer is overwritten.</p>}
         </form>
       )}
     </section>

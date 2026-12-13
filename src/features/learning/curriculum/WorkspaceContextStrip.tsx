@@ -97,7 +97,7 @@ function ModuleDetails({ module, citations }: { module: LearningModuleDto; citat
 function CoursePreparationLine({ courseLine, paceMinutes }: Pick<PreparationControls, 'courseLine' | 'paceMinutes'>) {
   if (!courseLine) return null;
   return (
-    <span className="mr-1 inline-flex flex-wrap items-center gap-1.5 text-[11px] text-text-tertiary">
+    <span className="mr-1 inline-flex flex-wrap items-center gap-1.5 text-xxs text-text-tertiary">
       <span>{courseLine}</span>
       {paceMinutes != null && <span className="text-text-muted">{paceLine(paceMinutes)}</span>}
     </span>
@@ -116,7 +116,7 @@ function PreparationButton({ attentionCount, onManage }: Pick<PreparationControl
       <SlidersHorizontal size={12} aria-hidden="true" />
       <span>Preparation</span>
       {attentionCount > 0 && (
-        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent/15 px-1 text-[10px] font-semibold tabular-nums text-accent">
+        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent-muted px-1 text-xxs font-semibold tabular-nums text-accent">
           {attentionCount}
         </span>
       )}

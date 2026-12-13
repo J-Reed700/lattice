@@ -25,7 +25,7 @@ function SectionPicker({ sections, known, value, onChange, disabled }: {
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <label htmlFor={id} className="text-text-secondary">Put it back at the end of</label>
       <select id={id} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}
-        className="h-9 rounded-md border border-border bg-bg px-2 text-sm text-text-primary">
+        className="h-8 rounded-lg border border-border-default bg-surface pl-2.5 pr-8 text-xs text-text-primary">
         {known ? <option value={WHERE_IT_WAS}>Where it was</option> : <option value={NONE} disabled>Choose a section</option>}
         {sections.map((section) => <option key={section.index} value={String(section.index)}>{sectionLabel(section)}</option>)}
       </select>
@@ -56,7 +56,7 @@ function TakenOutRow({ entry, sections, busy, checked, onToggle, onPutBack, onAd
   const editBox = useId();
   const editSection = onEditSection && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onEditSection}>Edit the section</Button>;
   return (
-    <li className="flex gap-3 rounded-xl border border-border p-4">
+    <li className="flex gap-3 rounded-xl border border-border-subtle p-4">
       {actionable && <ReviewCheckbox checked={checked} label={`Select: ${entry.sentence}`} onToggle={onToggle} disabled={busy} />}
       <div className="min-w-0 flex-1">
         <p className="font-serif text-base leading-6 text-text-primary">{entry.sentence}</p>
@@ -74,7 +74,7 @@ function TakenOutRow({ entry, sections, busy, checked, onToggle, onPutBack, onAd
           {editing && <div>
             <label htmlFor={editBox} className="text-xs font-medium text-text-secondary">The sentence to put back</label>
             <textarea id={editBox} value={text} rows={3} onChange={(event) => setText(event.target.value)}
-              className="mt-1 w-full rounded-md border border-border bg-bg p-2 font-serif text-base leading-6 text-text-primary" />
+              className="mt-1 w-full rounded-lg border border-border-default bg-bg p-2.5 font-serif text-base leading-6 text-text-primary" />
           </div>}
           <SectionPicker sections={sections} known={known} value={place} onChange={setPlace} disabled={busy} />
           <div className="flex flex-wrap gap-2">
@@ -123,7 +123,7 @@ export function RemovedStatements({ sentences, rewritten = [], sections = [], bu
   return (
     <section aria-label="Statements taken out of the lesson">
       {error && <PlainError error={error} />}
-      <h3 className="font-serif text-xl text-text-primary">Taken out of the lesson</h3>
+      <h3 className="font-sans text-lg font-semibold tracking-tight text-text-primary">Taken out of the lesson</h3>
       <p className="mt-1 text-sm leading-6 text-text-secondary">
         The checks did not stand these statements up, so their sentences were taken out. Nothing below is in the lesson now.
       </p>
@@ -150,11 +150,11 @@ export function RemovedStatements({ sentences, rewritten = [], sections = [], bu
           }]} />
       </div>}
       {rewritten.length > 0 && <>
-        <h3 className="mt-8 font-serif text-xl text-text-primary">Rewritten in the lesson</h3>
+        <h3 className="mt-8 font-sans text-lg font-semibold tracking-tight text-text-primary">Rewritten in the lesson</h3>
         <p className="mt-1 text-sm leading-6 text-text-secondary">The checks rewrote these sentences. Restore the original to take the rewrite out.</p>
         <ul role="list" aria-label="Sentences the checks rewrote" className="mt-4 space-y-3">
           {rewritten.map((entry) => (
-            <li key={entry.claimId} className="rounded-xl border border-border p-4">
+            <li key={entry.claimId} className="rounded-xl border border-border-subtle p-4">
               <p className="text-xs font-medium text-text-secondary">It said</p>
               <p className="font-serif text-base leading-6 text-text-primary">{entry.original}</p>
               <p className="mt-2 text-xs font-medium text-text-secondary">It says now</p>

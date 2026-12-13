@@ -111,7 +111,7 @@ export function InlineTitleEditor({
           }
         }}
         className={cn(
-          'h-6 min-w-0 flex-1 rounded-sm border border-border-default bg-bg px-2 text-sm text-text-primary outline-hidden transition-colors duration-fast focus:border-accent disabled:opacity-60',
+          'h-7 min-w-0 flex-1 rounded-md border border-border-default bg-bg px-2 text-ui text-text-primary outline-hidden transition-colors duration-fast focus:border-accent disabled:opacity-60',
           inputClassName,
         )}
         aria-label={ariaLabel}

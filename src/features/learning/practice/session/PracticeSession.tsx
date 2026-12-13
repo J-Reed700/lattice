@@ -64,7 +64,7 @@ export function PracticeSession({ programId, sessionId, kinds, onExit, onTryInte
           <button
             type="button"
             onClick={onExit}
-            className="mt-3 min-h-[44px] cursor-pointer rounded-lg border border-border-default bg-surface px-4 text-sm font-semibold text-text-primary hover:bg-surface-raised"
+            className="mt-3 inline-flex h-8 cursor-pointer items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised"
           >
             Back to Practice
           </button>

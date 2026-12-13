@@ -26,7 +26,7 @@ export function LessonFromMemory() {
         rows={6}
         maxLength={MAX_LEARNER_RESPONSE_CHARS}
         placeholder="The ideas, why they work, when they don’t apply, and how they connect…"
-        className="mt-3 block w-full min-w-0 rounded-md border border-border bg-surface px-3 py-2 text-sm leading-6 text-text-primary"
+        className="mt-3 block w-full min-w-0 rounded-lg border border-border-default bg-surface px-3 py-2 text-sm leading-6 text-text-primary outline-hidden focus:border-accent"
       />
       {!compared && (
         <div className="mt-3 flex flex-wrap items-center gap-3">

@@ -92,7 +92,7 @@ export function Composer({
       <ChatModelNotice {...modelNotice} />
       {notice}
 
-      <form onSubmit={handleAsyncEvent(composer.handleSubmit)} className="chat-column chat-beside-margin mx-auto w-full px-6 pb-5 pt-1">
+      <form onSubmit={handleAsyncEvent(composer.handleSubmit)} className="chat-column chat-beside-margin mx-auto w-full px-3 pb-3 pt-1 @md:px-6 @md:pb-5">
         {/* One object: the page you write on, with its tools along the bottom edge. */}
         <div className="rounded-2xl border border-border-default bg-surface shadow-md transition-shadow duration-base focus-within:border-accent/45 focus-within:ring-2 focus-within:ring-ring/20">
           {chips}
@@ -251,7 +251,7 @@ export function Composer({
 
             <span
               role={voice.phase === 'off' ? undefined : 'status'}
-              className="hidden shrink-0 items-center gap-1 self-center pr-1 text-[11px] text-[hsl(var(--text-muted))] sm:inline-flex"
+              className={`${voice.phase !== 'off' ? 'inline-flex' : 'hidden @lg:inline-flex'} shrink-0 items-center gap-1 self-center pr-1 text-[11px] text-[hsl(var(--text-muted))]`}
             >
               {voice.phase !== 'off'
                 ? VOICE_STATUS[voice.phase]

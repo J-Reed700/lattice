@@ -166,7 +166,7 @@ export function ModelSetupModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] flex-col gap-5 sm:max-w-[520px]">
+      <DialogContent className="flex max-h-[85vh] flex-col gap-5 sm:max-w-[560px]">
         <DialogHeader className="shrink-0 space-y-2">
           <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-xl bg-accent-muted text-accent">
             <Cpu className="h-5 w-5" strokeWidth={1.6} />
@@ -191,8 +191,10 @@ export function ModelSetupModal({
                   <label
                     key={entry.modelId}
                     className={cn(
-                      'flex cursor-pointer items-start gap-3 rounded-lg border px-3.5 py-3 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
-                      checked ? 'border-accent bg-accent-muted/40' : 'border-border-subtle hover:bg-surface-hover',
+                      'flex cursor-pointer items-start gap-3 rounded-lg border px-3.5 py-3 transition-colors duration-fast has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+                      checked
+                        ? 'border-accent bg-accent-muted/40'
+                        : 'border-border-subtle hover:border-border-default hover:bg-surface-raised/60',
                     )}
                   >
                     <input
@@ -232,24 +234,38 @@ export function ModelSetupModal({
           )}
         </div>
 
-        <DialogFooter className="shrink-0 flex-col gap-2 sm:flex-row sm:items-center">
-          {/* Skipping never depends on the status, so a re-read never blocks
-              it; only Install waits for the fresh recommendation. */}
-          <Button variant="ghost" onClick={handleSkip} className="sm:mr-auto">
-            Not now
-          </Button>
-          <Button variant="ghost" onClick={() => setUseKey(true)}>
-            Use an API key instead
-          </Button>
-          <Button variant="ghost" onClick={handleSeeAll}>
-            See all models
-          </Button>
-          <Button
-            onClick={handleAsyncEvent(handleInstall)}
-            disabled={loading || !status.embedding_model || notEnoughDisk}
-          >
-            Install · {sizeLabel}
-          </Button>
+        <DialogFooter className="shrink-0 flex-col gap-3 border-t border-border-subtle pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-secondary">
+            <button
+              type="button"
+              onClick={() => setUseKey(true)}
+              className="rounded-sm font-medium text-text-secondary transition-colors duration-fast hover:text-text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Use an API key instead
+            </button>
+            <span aria-hidden="true" className="text-text-muted">·</span>
+            <button
+              type="button"
+              onClick={handleSeeAll}
+              className="rounded-sm font-medium text-text-secondary transition-colors duration-fast hover:text-text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              See all models
+            </button>
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            {/* Skipping never depends on the status, so a re-read never blocks
+                it; only Install waits for the fresh recommendation. */}
+            <Button type="button" variant="ghost" onClick={handleSkip}>
+              Not now
+            </Button>
+            <Button
+              type="button"
+              onClick={handleAsyncEvent(handleInstall)}
+              disabled={loading || !status.embedding_model || notEnoughDisk}
+            >
+              Install · {sizeLabel}
+            </Button>
+          </div>
         </DialogFooter>
         </>}
       </DialogContent>

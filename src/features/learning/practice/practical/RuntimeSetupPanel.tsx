@@ -173,7 +173,7 @@ export function RuntimeSetupPanel({
   return (
     <section
       id="learning-runtime-setup"
-      className="rounded-2xl border border-border bg-surface p-4 outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
+      className="rounded-xl border border-border-subtle bg-surface p-4 outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
       aria-labelledby="runtime-setup-title"
     >
       <button
@@ -184,21 +184,21 @@ export function RuntimeSetupPanel({
         onClick={() => setExpanded((value) => !value)}
         className="flex w-full flex-wrap items-center gap-3 text-left"
       >
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent/10 text-accent">
-          <Code2 size={17} />
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-muted text-accent">
+          <Code2 size={15} />
         </span>
         <span className="min-w-40 flex-1">
           <span
             id="runtime-setup-title"
-            className="block text-xs font-semibold uppercase tracking-[.14em] text-accent"
+            className="block text-xxs font-semibold uppercase tracking-[.14em] text-accent"
           >
             Execution environments
           </span>
-          <span className="mt-1 block text-xs leading-5 text-text-secondary">
+          <span className="mt-0.5 block text-xs leading-5 text-text-secondary">
             Python and JavaScript are included. Add C#, Rust, or React when you need them.
           </span>
         </span>
-        <span className="rounded-full bg-bg px-2.5 py-1 text-xs text-text-muted">
+        <span className="rounded-md bg-surface-sunken px-2.5 py-1 text-xs text-text-muted">
           {readyBuiltinCount} included · {enabledProfileCount} prepared
         </span>
         <ChevronDown
@@ -458,7 +458,7 @@ export function RuntimeSetupPanel({
                             !availableEngines.length || prepare.isPending
                           }
                           onClick={() => setupPreset(preset)}
-                          className="mt-3 inline-flex w-fit items-center gap-1.5 rounded-full bg-accent px-3 py-2 text-xs font-semibold text-accent-fg disabled:opacity-45"
+                          className="mt-3 inline-flex h-8 w-fit items-center gap-1.5 rounded-lg bg-action px-3 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover disabled:opacity-45"
                         >
                           {busy && (
                             <LoaderCircle size={12} className="animate-spin" />

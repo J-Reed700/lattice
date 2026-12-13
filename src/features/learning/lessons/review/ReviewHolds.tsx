@@ -27,7 +27,7 @@ export function StopReason({ reason }: { reason: StopReasonDto }) {
 export function FocusMessage({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="space-y-3">
-      <h2 className="font-serif text-xl text-text-primary">{title}</h2>
+      <h2 className="font-sans text-lg font-semibold tracking-tight text-text-primary">{title}</h2>
       <div className="space-y-2 text-sm leading-6 text-text-secondary">{children}</div>
     </section>
   );

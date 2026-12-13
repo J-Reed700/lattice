@@ -107,7 +107,7 @@ export function PageList({
                       }
                     }}
                     aria-label={`Rename ${shown}`}
-                    className="h-8 rounded-md text-ui"
+                    className="h-7 rounded-md px-2 text-ui"
                   />
                 ) : (
                   <button

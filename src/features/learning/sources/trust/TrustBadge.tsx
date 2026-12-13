@@ -15,7 +15,7 @@ const LEVEL_ICON: Record<LearningTrustLevel, LucideIcon> = {
   distrusted: Ban,
 };
 
-const CHIP = 'inline-flex max-w-full items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[10px] font-medium text-text-secondary';
+const CHIP = 'inline-flex max-w-full items-center gap-1 rounded-full border border-border-subtle px-2 py-0.5 text-xxs font-medium text-text-secondary';
 
 /** The level as words and a shape. Not interactive: safe inside a row button or a summary. */
 export function TrustLevelChip({ trust }: { trust: LearningSourceTrustDto }) {

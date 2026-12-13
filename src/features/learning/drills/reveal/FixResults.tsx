@@ -47,7 +47,7 @@ function FixRow({ fix, ranked }: { fix: IssueFix; ranked: readonly RankedIssue[]
   return (
     <article aria-labelledby={titleId} className={`${panel} p-4 sm:p-5`}>
       <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <h3 id={titleId} className="font-serif text-base leading-snug text-text-primary">
+        <h3 id={titleId} className="font-sans text-base font-semibold tracking-tight leading-snug text-text-primary">
           {entry ? `Issue ${entry.number}: ${entry.issue.patternName}` : `Issue ${fix.issue + 1}`}
         </h3>
         <div className="flex flex-wrap items-center gap-2">

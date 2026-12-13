@@ -363,7 +363,7 @@ function ContentEditorDialog({ request, onScheduleReturnFocus }: ContentEditorDi
                   )}
 
                   {saveError && (
-                    <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[hsl(var(--border-default))] bg-[hsl(var(--surface-sunken))] p-3 text-xs text-[hsl(var(--danger-fg))]">
+                    <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger/25 bg-danger-muted px-3.5 py-2.5 text-xs text-danger-fg">
                       <span>{saveError}</span>
                       {lastFailedRequest && (
                         <Button

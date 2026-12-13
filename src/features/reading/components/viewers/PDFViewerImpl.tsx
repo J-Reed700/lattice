@@ -227,52 +227,56 @@ export function PDFViewer({
   }
 
   return (
-    <div className="h-full flex flex-col bg-[hsl(var(--surface))]">
-      {/* Modern toolbar */}
-      <div className="flex items-center justify-between px-6 py-3 bg-[hsl(var(--bg))] border-b shadow-sm">
+    <div className="flex h-full flex-col bg-surface">
+      {/* Toolbar */}
+      <div className="flex items-center justify-between border-b border-border-subtle bg-bg px-4 py-2">
         {/* Page navigation */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1.5">
           <button
+            type="button"
             onClick={goToPrevPage}
             disabled={pageNumber <= 1}
-            className="p-2 rounded-md hover:bg-[hsl(var(--surface-raised))] disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-fast"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-secondary transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
             aria-label="Previous page"
           >
-            <ChevronLeft className="w-5 h-5 text-[hsl(var(--text-primary))]" />
+            <ChevronLeft className="h-4 w-4" />
           </button>
-          <span className="text-sm font-medium text-[hsl(var(--text-primary))] min-w-[100px] text-center">
+          <span className="min-w-[100px] text-center text-xs font-medium tabular-nums text-text-primary">
             {isResolvingPassage
               ? 'Finding the passage…'
               : `Page ${pageNumber} of ${numPages || '...'}`}
           </span>
           <button
+            type="button"
             onClick={goToNextPage}
             disabled={pageNumber >= numPages}
-            className="p-2 rounded-md hover:bg-[hsl(var(--surface-raised))] disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-fast"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-secondary transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
             aria-label="Next page"
           >
-            <ChevronRight className="w-5 h-5 text-[hsl(var(--text-primary))]" />
+            <ChevronRight className="h-4 w-4" />
           </button>
         </div>
 
         {/* Zoom controls */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1.5">
           <button
+            type="button"
             onClick={zoomOut}
-            className="p-2 rounded-md hover:bg-[hsl(var(--surface-raised))] transition-colors duration-fast"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-secondary transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             aria-label="Zoom out"
           >
-            <ZoomOut className="w-5 h-5 text-[hsl(var(--text-primary))]" />
+            <ZoomOut className="h-4 w-4" />
           </button>
-          <span className="text-sm font-medium text-[hsl(var(--text-primary))] min-w-[60px] text-center">
+          <span className="min-w-[48px] text-center text-xs font-medium tabular-nums text-text-primary">
             {Math.round(scale * 100)}%
           </span>
           <button
+            type="button"
             onClick={zoomIn}
-            className="p-2 rounded-md hover:bg-[hsl(var(--surface-raised))] transition-colors duration-fast"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-secondary transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             aria-label="Zoom in"
           >
-            <ZoomIn className="w-5 h-5 text-[hsl(var(--text-primary))]" />
+            <ZoomIn className="h-4 w-4" />
           </button>
         </div>
       </div>

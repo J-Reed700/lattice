@@ -33,7 +33,7 @@ export const SourceReaderFooter = ({
         <button
           type="button"
           onClick={onShowInFolder}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-[hsl(var(--text-secondary))] shadow-control transition-colors duration-fast hover:bg-surface-raised hover:text-[hsl(var(--text-primary))]"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-surface px-3 text-ui font-medium text-text-secondary shadow-control transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ExternalLink size={14} />
           <span>{platformRevealLabel}</span>
@@ -46,16 +46,16 @@ export const SourceReaderFooter = ({
         <div
           role="group"
           aria-label="Import web source"
-          className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-sunken/70 p-0.5"
+          className="inline-flex h-8 items-center gap-1 rounded-lg border border-border-default bg-surface-sunken/70 pl-2.5 pr-0.5"
         >
           {importScopeSelect}
           <button
             type="button"
             onClick={onImportUrl}
             disabled={isImportingUrl}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2.5 text-xs font-medium text-[hsl(var(--text-primary))] shadow-2xs transition-colors duration-fast hover:bg-surface-raised disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2.5 text-xs font-medium text-text-primary shadow-2xs transition-colors duration-fast hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isImportingUrl ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+            {isImportingUrl ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
             <span>Import</span>
           </button>
         </div>
@@ -64,9 +64,9 @@ export const SourceReaderFooter = ({
       <button
         type="button"
         onClick={onOpenPrimary}
-        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[hsl(var(--action))] px-3.5 text-xs font-medium text-[hsl(var(--action-fg))] shadow-action transition-colors duration-fast hover:bg-[hsl(var(--action-hover))]"
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-action px-3.5 text-ui font-medium text-action-fg shadow-action transition-colors duration-fast hover:bg-action-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <Download size={14} />
+        <ExternalLink size={14} />
         <span>{primaryActionLabel}</span>
       </button>
     </div>

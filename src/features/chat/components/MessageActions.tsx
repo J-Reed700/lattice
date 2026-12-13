@@ -9,6 +9,7 @@ import { TangentReplyAction, type TangentReplySource } from '@/features/chat/com
 import { TangentSelectionContext } from '@/features/chat/components/tangents/TangentSelection';
 import { ListenButton } from '@/features/speech/components/ListenButton';
 import type { ChatModelChoice } from '@/lib/bindings';
+import { cn } from '@/lib/utils';
 import type { MessageVerificationSummary, SourceWithMetadata } from '@/types/conversation';
 
 const DEFAULT_CHOICE: ChatModelChoice = { kind: 'default' };
@@ -352,7 +353,7 @@ export function MessageActions({
                 role="menuitem"
                 disabled={isBusy}
                 onClick={fromMenu(() => void onDelete())}
-                className={`${MENU_ITEM_CLASS} text-danger-fg hover:bg-danger-muted`}
+                className={cn(MENU_ITEM_CLASS, 'text-danger-fg hover:bg-danger-muted focus-visible:bg-danger-muted')}
               >
                 <Trash2 className="h-3.5 w-3.5 shrink-0" />
                 Delete message
@@ -454,11 +455,13 @@ export function MessageActions({
             onClick={() => void onBookmarkToggle()}
             aria-label={isBookmarked ? 'Remove from references' : 'Add to references'}
             title={isBookmarked ? 'Remove from references' : 'Save reference'}
-            className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.06)] ${FOCUS_CLASS} ${
+            className={cn(
+              'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.06)]',
+              FOCUS_CLASS,
               isBookmarked
                 ? 'text-accent hover:text-accent-hover'
-                : 'text-text-muted hover:text-text-primary'
-            }`}
+                : 'text-text-muted hover:text-text-primary',
+            )}
           >
             <Bookmark className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-current' : ''}`} />
             {isBookmarked ? 'Referenced' : 'Reference'}

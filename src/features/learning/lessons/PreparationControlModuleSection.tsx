@@ -93,7 +93,7 @@ function StatusPill({ row }: { row: LessonPreparationRow }) {
 
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${STATUS_BADGE_STYLES[row.status]}`}
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xxs font-medium ${STATUS_BADGE_STYLES[row.status]}`}
     >
       {row.status === 'running' && (
         <LoaderCircle size={11} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -275,7 +275,7 @@ export function PreparationControlModuleSection({
                                 aria-valuenow={row.checksCompleted}
                                 aria-valuemin={0}
                                 aria-valuemax={row.checksTotal}
-                                className="h-1 flex-1 overflow-hidden rounded-full bg-border-subtle"
+                                className="h-1 flex-1 overflow-hidden rounded-full bg-surface-sunken"
                               >
                                 <div
                                   className="h-full rounded-full bg-accent transition-[width] motion-reduce:transition-none"
@@ -284,7 +284,7 @@ export function PreparationControlModuleSection({
                                   }}
                                 />
                               </div>
-                              <span className="shrink-0 tabular-nums text-[11px] text-text-muted">
+                              <span className="shrink-0 tabular-nums text-xxs text-text-muted">
                                 {row.checksCompleted}/{row.checksTotal}
                               </span>
                             </div>

@@ -20,6 +20,7 @@ export function ExplorerChat({
       threads={threads}
       listHeading="Threads in this folder"
       openingLabel="Opening this folder’s thread…"
+      emptyNote="Ask about this folder, or select lines in a file."
       composerNotice={<ExplorerIndexNotice />}
       composerChips={<ExplorerSelectionChip />}
       expanded={expanded}

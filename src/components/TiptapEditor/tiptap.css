@@ -728,31 +728,18 @@
 
 /* Callout Variants */
 
-/* NOTE: Sky / Blue */
+/* NOTE: Neutral warm stone */
 .tiptap-editor blockquote.callout-note,
 .tiptap-viewer blockquote.callout-note {
-  border-left-color: #0284c7;
-  background-color: rgb(2 132 199 / 0.05);
+  border-left-color: hsl(var(--border-strong));
+  background-color: hsl(var(--surface-sunken) / 0.65);
 }
 .tiptap-editor blockquote.callout-note .callout-header,
 .tiptap-viewer blockquote.callout-note .callout-header {
-  color: #0284c7;
-}
-.dark .tiptap-editor blockquote.callout-note,
-.dark .tiptap-viewer blockquote.callout-note,
-[data-theme="dark"] .tiptap-editor blockquote.callout-note,
-[data-theme="dark"] .tiptap-viewer blockquote.callout-note {
-  border-left-color: #38bdf8;
-  background-color: rgb(56 189 248 / 0.07);
-}
-.dark .tiptap-editor blockquote.callout-note .callout-header,
-.dark .tiptap-viewer blockquote.callout-note .callout-header,
-[data-theme="dark"] .tiptap-editor blockquote.callout-note .callout-header,
-[data-theme="dark"] .tiptap-viewer blockquote.callout-note .callout-header {
-  color: #38bdf8;
+  color: hsl(var(--text-secondary));
 }
 
-/* TIP: Emerald / Success */
+/* TIP: Success */
 .tiptap-editor blockquote.callout-tip,
 .tiptap-viewer blockquote.callout-tip {
   border-left-color: hsl(var(--success));
@@ -763,28 +750,15 @@
   color: hsl(var(--success-fg));
 }
 
-/* IMPORTANT: Violet / Purple */
+/* IMPORTANT: Copper accent */
 .tiptap-editor blockquote.callout-important,
 .tiptap-viewer blockquote.callout-important {
-  border-left-color: #7c3aed;
-  background-color: rgb(124 58 237 / 0.05);
+  border-left-color: hsl(var(--accent));
+  background-color: hsl(var(--accent-muted) / 0.45);
 }
 .tiptap-editor blockquote.callout-important .callout-header,
 .tiptap-viewer blockquote.callout-important .callout-header {
-  color: #7c3aed;
-}
-.dark .tiptap-editor blockquote.callout-important,
-.dark .tiptap-viewer blockquote.callout-important,
-[data-theme="dark"] .tiptap-editor blockquote.callout-important,
-[data-theme="dark"] .tiptap-viewer blockquote.callout-important {
-  border-left-color: #a78bfa;
-  background-color: rgb(167 139 250 / 0.08);
-}
-.dark .tiptap-editor blockquote.callout-important .callout-header,
-.dark .tiptap-viewer blockquote.callout-important .callout-header,
-[data-theme="dark"] .tiptap-editor blockquote.callout-important .callout-header,
-[data-theme="dark"] .tiptap-viewer blockquote.callout-important .callout-header {
-  color: #a78bfa;
+  color: hsl(var(--accent));
 }
 
 /* WARNING: Amber / Warning */

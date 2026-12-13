@@ -81,12 +81,12 @@ function AIModelsTabContent() {
         <Button type="button" variant="outline" onClick={browseCatalog}>Browse catalog <ArrowUpRight className="ml-2 h-4 w-4" aria-hidden="true" /></Button>
       } />
 
-      <div className="mb-6 flex flex-wrap gap-x-5 gap-y-2 rounded-xl border border-border-subtle bg-surface px-4 py-3 text-xs leading-relaxed text-text-secondary shadow-sm">
-        <span><strong className="font-semibold text-accent">Chat</strong> · Conversations</span>
-        <span><strong className="font-semibold text-accent">Utility</strong> · Background tasks</span>
-        <span><strong className="font-semibold text-accent">Embedding</strong> · Library search</span>
-        <span><strong className="font-semibold text-accent">Learning</strong> · Lessons and study decks</span>
-        <span><strong className="font-semibold text-accent">Verifier</strong> · Lesson statement audits</span>
+      <div className="mb-6 flex flex-wrap gap-x-5 gap-y-1.5 border-y border-border-subtle py-2.5 text-xs leading-relaxed text-text-secondary">
+        <span><strong className="font-medium text-text-primary">Chat</strong> · Conversations</span>
+        <span><strong className="font-medium text-text-primary">Utility</strong> · Background tasks</span>
+        <span><strong className="font-medium text-text-primary">Embedding</strong> · Library search</span>
+        <span><strong className="font-medium text-text-primary">Learning</strong> · Lessons and study decks</span>
+        <span><strong className="font-medium text-text-primary">Verifier</strong> · Lesson statement audits</span>
       </div>
       <LearningModelBanner />
       <SettingsSection title="On this computer" actions={<HardDrive className="h-4 w-4 text-text-muted" aria-hidden="true" />}>

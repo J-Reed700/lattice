@@ -123,7 +123,7 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-9 shrink-0 items-center gap-3 border-b border-border-subtle px-3">
+      <div className="flex h-9 shrink-0 items-center gap-2.5 border-b border-border-subtle bg-surface/40 px-3">
         <div className="-ml-1.5 flex shrink-0 items-center">
           <button type="button" aria-label="Back" title={`Back (${MOD}[)`} disabled={!canGoBack} onClick={goBack} className={NAV_BUTTON}>
             <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
@@ -132,9 +132,14 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
             <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
           </button>
         </div>
-        <p className="min-w-0 flex-1 truncate text-[12.5px] text-text-secondary" title={openPath}>
-          {segments.length > 1 && <span className="text-text-muted">{segments.slice(0, -1).join(' / ')} / </span>}
-          <span className="font-medium text-text-primary">{segments[segments.length - 1]}</span>
+        <p className="flex min-w-0 flex-1 items-baseline gap-1 overflow-hidden text-[12.5px] text-text-secondary" title={openPath}>
+          {segments.length > 1 && (
+            <>
+              <span className="min-w-0 truncate text-text-muted">{segments.slice(0, -1).join(' / ')}</span>
+              <span aria-hidden="true" className="shrink-0 text-text-muted">/</span>
+            </>
+          )}
+          <span className="shrink-0 font-medium text-text-primary">{segments[segments.length - 1]}</span>
         </p>
         {selection && (
           <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-sm bg-[hsl(var(--text-primary)/0.06)] pl-1.5 pr-0.5 text-[11px] tabular-nums text-text-secondary">

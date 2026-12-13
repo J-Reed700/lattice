@@ -42,12 +42,12 @@ export function FrozenSourceRail({
   }, [workspace.data, versionIds]);
 
   return (
-    <section aria-labelledby="frozen-sources-heading" className="rounded-2xl border border-border-default bg-surface p-5">
+    <section aria-labelledby="frozen-sources-heading" className="rounded-xl border border-border-subtle bg-surface p-4">
       <div className="flex items-center gap-2 text-accent">
-        <BookOpen size={15} />
-        <span className="text-xs font-semibold uppercase tracking-[.15em]">Frozen source context</span>
+        <BookOpen size={14} />
+        <span className="text-xxs font-semibold uppercase tracking-[.15em]">Frozen source context</span>
       </div>
-      <h3 id="frozen-sources-heading" className="mt-1 font-serif text-xl text-text-primary">
+      <h3 id="frozen-sources-heading" className="mt-1 font-sans text-base font-semibold tracking-tight text-text-primary">
         Saved versions for this attempt
       </h3>
       <p className="mt-1 text-xs leading-5 text-text-muted">

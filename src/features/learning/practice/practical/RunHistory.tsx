@@ -11,17 +11,17 @@ export function RunHistory({
   setSelectedRunId: (runId: string) => void;
 }) {
   return (
-    <section className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
+    <section className="rounded-xl border border-border-subtle bg-surface p-4 sm:p-5">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <div className="text-xs font-semibold uppercase tracking-[.14em] text-text-muted">
+          <div className="text-xxs font-semibold uppercase tracking-[.14em] text-text-muted">
             Run history
           </div>
-          <h3 className="mt-1 font-serif text-lg text-text-primary">
+          <h3 className="mt-1 font-sans text-base font-semibold tracking-tight text-text-primary">
             This activity’s attempts
           </h3>
         </div>
-        <span className="rounded-full bg-bg px-3 py-1.5 text-xs text-text-muted">
+        <span className="rounded-md bg-surface-sunken px-2.5 py-1 text-xs text-text-muted">
           {runs.length}
         </span>
       </div>

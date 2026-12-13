@@ -107,14 +107,14 @@ export function EntryHeader({
   return (
     <header className="journal-page-header mb-7">
       {/* Top workspace bar: date on the left, formatting pill centered, save & context on the right. */}
-      <div className="sticky top-0 z-10 flex min-h-12 flex-wrap items-center justify-between gap-3 border-b border-border-subtle bg-bg/95 px-6 py-2 text-xs text-text-muted backdrop-blur-xs lg:px-8">
+      <div className="sticky top-0 z-10 flex min-h-12 flex-wrap items-center justify-between gap-3 border-b border-border-subtle bg-bg px-6 py-2 text-xs text-text-muted lg:px-8">
         <span className="min-w-0 truncate" title={journalName}>{subline}</span>
-        {toolbar ? <div className="flex items-center justify-center">{toolbar}</div> : null}
+        {toolbar ? <div className="flex min-w-0 items-center justify-center">{toolbar}</div> : null}
         <div className="flex shrink-0 items-center gap-2" title={formatRelativeEdit(lastEditedAt)}>
-          <span className="tabular-nums">
+          <span className="journal-word-count tabular-nums">
             {formattedWordCount} word{wordCount === 1 ? '' : 's'}
           </span>
-          <span aria-hidden="true">·</span>
+          <span className="journal-word-count" aria-hidden="true">·</span>
           <EntryAutosaveIndicator
             hasPendingChanges={hasPendingChanges}
             isSaving={isSaving}

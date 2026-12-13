@@ -305,7 +305,7 @@ export const Message = memo(({
         ref={articleRef}
         id={domMessageId}
         data-role={message.role}
-        className={`chat-turn group px-6 ${isUser ? 'pb-2 pt-7' : 'pb-5 pt-3'}${isFresh ? ' animate-in fade-in-0 slide-in-from-bottom-1 duration-base ease-out' : ''}`}
+        className={`chat-turn group px-3.5 @md:px-6 ${isUser ? 'pb-2 pt-7' : 'pb-5 pt-3'}${isFresh ? ' animate-in fade-in-0 slide-in-from-bottom-1 duration-base ease-out' : ''}`}
       >
         <div className="chat-turn-grid">
         <div className="chat-turn-main min-w-0">

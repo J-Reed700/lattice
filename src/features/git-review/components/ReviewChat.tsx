@@ -35,6 +35,7 @@ export function ReviewChat({ reviewId, threads, focusRequest, expanded = false, 
       threads={threads}
       listHeading="Threads in this review"
       openingLabel="Opening this review’s thread…"
+      emptyNote="Ask about these changes, or select lines to focus."
       composerNotice={
         threads.activeId ? (
           <>

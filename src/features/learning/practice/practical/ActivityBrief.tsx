@@ -27,11 +27,11 @@ export function ActivityBrief({
   const companyUrl = websiteLink(activeActivity.interviewPlan?.companyUrl);
   const isInterview = activeActivity.kind === "interview" || Boolean(activeActivity.interviewPlan);
   return (
-    <section className="rounded-2xl border border-border-default bg-surface p-4 sm:p-6 shadow-xs">
+    <section className="rounded-xl border border-border-subtle bg-surface p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full bg-accent-muted px-2.5 py-1 text-xs font-semibold uppercase tracking-wider text-accent">
+            <span className="rounded-md bg-accent-muted px-2 py-0.5 text-xxs font-semibold uppercase tracking-wider text-accent">
               {activeActivity.kind.replace("_", " ")}
             </span>
             <span className="text-xs text-text-muted">
@@ -39,7 +39,7 @@ export function ActivityBrief({
               {activeActivity.generatorModel}
             </span>
           </div>
-          <h3 className="mt-2 break-words font-serif text-2xl text-text-primary">
+          <h3 className="mt-2 break-words font-sans text-xl font-semibold tracking-tight text-text-primary">
             {activeActivity.title}
           </h3>
           <div className="mt-3 text-sm leading-7 text-text-secondary">
@@ -76,7 +76,7 @@ export function ActivityBrief({
                 Company Interview Dossier
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-2">
-                <h4 className="font-serif text-lg font-medium text-text-primary">
+                <h4 className="font-sans text-base font-semibold tracking-tight text-text-primary">
                   {activeActivity.interviewPlan.companyName}
                 </h4>
                 <span className="text-sm text-text-muted">·</span>

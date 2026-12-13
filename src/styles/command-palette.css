@@ -5,17 +5,17 @@
   inset: 0;
   background: hsl(var(--overlay));
   z-index: 9998;
-  animation: overlay-in 120ms var(--ease-out);
 }
 
 .command-palette-container {
   position: fixed;
   top: 16vh;
   left: 50%;
-  transform: translateX(-50%);
+  translate: -50% 0;
   width: 90%;
   max-width: 640px;
   z-index: 9999;
+  outline: none;
 }
 
 .command-palette {
@@ -24,6 +24,7 @@
   max-height: 60vh;
   overflow: hidden;
   background: hsl(var(--surface-overlay));
+  border: 1px solid hsl(var(--border-default));
   border-radius: var(--radius-2xl);
   box-shadow: var(--shadow-lg);
 }
@@ -113,32 +114,12 @@
   background: hsl(var(--accent-muted));
 }
 
+:is(.dark, [data-theme="dark"]) .command-item[aria-selected='true'] {
+  background: hsl(var(--accent-muted) / 0.7);
+}
+
 .command-item[aria-selected='true'] svg {
   color: hsl(var(--accent));
-}
-
-.command-shortcut {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 18px;
-  padding: 0 5px;
-  font-family: var(--font-sans);
-  font-size: 10.5px;
-  font-weight: 500;
-  line-height: 1;
-  letter-spacing: 0.02em;
-  color: hsl(var(--text-tertiary));
-  background: hsl(var(--surface));
-  border-radius: 4px;
-  box-shadow: 0 1px 0 rgb(40 28 16 / 0.12), 0 0 0 1px hsl(var(--border-default));
-}
-
-:is(.dark, [data-theme="dark"]) .command-shortcut {
-  background: hsl(var(--surface-raised));
-  box-shadow: inset 0 1px 0 rgb(255 245 230 / 0.08), 0 1px 1px rgb(0 0 0 / 0.35), 0 0 0 1px hsl(var(--border-default));
 }
 
 .command-empty {
@@ -162,26 +143,4 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-.command-footer-hint kbd {
-  font-family: var(--font-sans);
-  font-size: 10.5px;
-  font-weight: 500;
-  line-height: 1;
-  min-width: 19px;
-  height: 18px;
-  padding: 0 4.5px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 4px;
-  background: hsl(var(--surface));
-  color: hsl(var(--text-tertiary));
-  box-shadow: 0 1px 0 rgb(40 28 16 / 0.12), 0 0 0 1px hsl(var(--border-default));
-}
-
-:is(.dark, [data-theme="dark"]) .command-footer-hint kbd {
-  background: hsl(var(--surface-raised));
-  box-shadow: inset 0 1px 0 rgb(255 245 230 / 0.08), 0 1px 1px rgb(0 0 0 / 0.35), 0 0 0 1px hsl(var(--border-default));
 }

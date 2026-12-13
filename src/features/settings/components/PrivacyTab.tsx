@@ -41,7 +41,7 @@ export function PrivacyTab() {
 
   return (
     <>
-      <PageHeader title="Privacy" meta="Your documents and models stay on this device." />
+      <PageHeader title="Privacy" description="Your documents and models stay on this device." />
 
       <SettingsSection title="What leaves this device">
         <SettingsRow

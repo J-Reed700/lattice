@@ -4,6 +4,7 @@ import { MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
 
 import { IconButton } from '@/components/ui/IconButton';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { SidebarHeader } from '@/components/ui/SidebarHeader';
 import { useIndexedFoldersQuery } from '@/features/files/hooks/useIndexedFoldersQuery';
 import { formatFolderDisplayName } from '@/features/files/model/documentMetadata';
 import { type ClusterDto, type ClusterProgressPayload } from '@/types';
@@ -89,7 +90,9 @@ export function LibraryRail({
   const folders = foldersQuery.data ?? [];
 
   return (
-    <aside className="flex h-full w-[236px] shrink-0 flex-col gap-6 overflow-y-auto border-r border-border-subtle bg-surface-sunken/70 px-3 py-5">
+    <aside className="flex h-full w-[236px] shrink-0 flex-col border-r border-border-subtle bg-surface-sunken/70">
+      <SidebarHeader title="Library" className="border-b border-border-subtle" />
+      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-3 py-4">
       <RailSection heading="Folders">
         <RailRow
           label="All documents"
@@ -180,6 +183,7 @@ export function LibraryRail({
           />
         ))}
       </RailSection>
+      </div>
     </aside>
   );
 }
@@ -205,7 +209,7 @@ function CollectionRow({ collection, count, isActive, onClick, onRename, onDelet
         type="button"
         onClick={onClick}
         aria-current={isActive ? 'page' : undefined}
-        className={`flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-left text-ui transition-colors duration-fast ${
+        className={`flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-left text-ui transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
           isActive
             ? 'font-semibold text-text-primary'
             : 'text-text-secondary hover:text-text-primary'
@@ -218,13 +222,19 @@ function CollectionRow({ collection, count, isActive, onClick, onRename, onDelet
       {onRename || onDelete ? (
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
-            <button type="button" aria-label={`Actions for ${collection.name}`} className="mr-1 rounded-md p-1.5 text-text-muted hover:bg-surface-sunken hover:text-text-primary">
+            <button
+              type="button"
+              aria-label={`Actions for ${collection.name}`}
+              className={`mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-muted transition-[opacity,background-color,color] duration-fast hover:bg-surface-sunken hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
+                open ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+              }`}
+            >
               <MoreHorizontal className="h-4 w-4" />
             </button>
           </PopoverTrigger>
-          <PopoverContent align="start" side="right" className="w-44 p-1">
-            {onRename ? <button type="button" className="w-full rounded-md px-3 py-2 text-left text-sm hover:bg-[hsl(var(--text-primary)/0.06)]" onClick={() => { setOpen(false); onRename(); }}>Rename collection</button> : null}
-            {onDelete ? <button type="button" className="w-full rounded-md px-3 py-2 text-left text-sm text-danger hover:bg-danger-muted" onClick={() => { setOpen(false); onDelete(); }}>Delete collection</button> : null}
+          <PopoverContent align="start" side="right" className="w-44 rounded-xl p-1">
+            {onRename ? <button type="button" className="flex h-7 w-full items-center rounded-md px-2.5 text-left text-ui text-text-primary hover:bg-surface-raised" onClick={() => { setOpen(false); onRename(); }}>Rename collection</button> : null}
+            {onDelete ? <button type="button" className="flex h-7 w-full items-center rounded-md px-2.5 text-left text-ui text-danger-fg hover:bg-danger-muted" onClick={() => { setOpen(false); onDelete(); }}>Delete collection</button> : null}
           </PopoverContent>
         </Popover>
       ) : null}

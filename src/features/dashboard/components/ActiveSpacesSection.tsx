@@ -71,10 +71,10 @@ export function ActiveSpacesSection({
                 type="button"
                 onClick={() => openSpace(space.id)}
                 className={cn(
-                  'pressable inline-flex h-7 max-w-full items-center gap-2 rounded-full border px-3 text-xs transition-[transform,background-color,border-color,color,box-shadow,scale] duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                  'pressable inline-flex h-7 max-w-full items-center gap-2 rounded-full border px-3 text-xs transition-[background-color,border-color,color,scale] duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                   isActive
-                    ? 'border-accent/35 bg-accent-muted font-semibold text-text-primary shadow-xs'
-                    : 'border-border-subtle bg-surface font-medium text-text-secondary shadow-xs hover:-translate-y-px hover:border-border-default hover:text-text-primary hover:shadow-sm',
+                    ? 'border-accent/35 bg-accent-muted font-semibold text-text-primary'
+                    : 'border-border-subtle bg-surface font-medium text-text-secondary hover:border-border-default hover:bg-surface-raised/50 hover:text-text-primary',
                 )}
               >
                 <SpaceGlyph space={space} size="sm" />

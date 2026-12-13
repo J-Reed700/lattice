@@ -47,7 +47,7 @@ export function ClozeEditor({ item, draft, disabled, promptId, onChange }: Edito
   };
   const input = (index: number) => <input key={`blank-${index}`} type="text" autoComplete="off" aria-label={`Blank ${index + 1} of ${total}`}
     value={draft.blankResponses[index] ?? ''} disabled={disabled} onChange={(event) => setBlank(index, event.target.value)}
-    className="mx-1 inline-block min-h-11 w-40 max-w-full rounded-lg border-0 border-b-2 border-accent/50 bg-accent/5 px-2 align-baseline font-sans text-base text-text-primary outline-hidden focus:border-accent focus:ring-2 focus:ring-accent/30 disabled:opacity-60" />;
+    className="mx-1 inline-block h-9 w-36 max-w-full rounded-md border-0 border-b-2 border-accent/50 bg-accent-muted/35 px-2 align-baseline font-sans text-sm text-text-primary outline-hidden focus:border-accent focus:ring-2 focus:ring-ring/25 disabled:opacity-60" />;
   const inline = segments.some((segment) => 'blank' in segment);
   return <div>
     <div id={promptId} className="max-w-3xl font-serif text-[1.35rem] leading-[2.6rem] text-text-primary">
@@ -67,7 +67,7 @@ export function ClozeReview({ item, draft, reveal, result }: ReviewProps) {
     <ul className="mt-3 space-y-2">{reveal.blanks.map((key, index) => {
       const yours = draft.blankResponses[index]?.trim();
       const part = partAt(result, index);
-      return <li key={index} className="rounded-xl border border-border px-4 py-2.5 text-sm">
+      return <li key={index} className="rounded-xl border border-border-subtle px-3.5 py-2.5 text-sm">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="font-semibold text-text-primary">Blank {index + 1}</span>
           {part && <PartMark state={part.correct ? 'right' : 'wrong'}>{part.correct ? 'Correct' : 'Not correct'}</PartMark>}

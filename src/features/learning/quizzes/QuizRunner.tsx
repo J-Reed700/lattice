@@ -25,18 +25,18 @@ function RunnerItem({ item, index, draft, practice, disabled, sources, onChange,
   const { Editor, Review } = renderer;
   return <article aria-labelledby={promptId}>
     <div className="flex flex-wrap items-center gap-2">
-      <span className="text-[11px] font-semibold uppercase tracking-[.15em] text-text-muted">Question {index + 1} · {renderer.label}</span>
-      {item.previouslyExposed && <span className="rounded-full bg-bg px-2.5 py-0.5 text-[11px] font-medium text-text-secondary">Seen before · a repeat from an earlier attempt</span>}
-      {item.format === 'explanation' && <span className="text-[11px] text-text-muted">· worth {points(item.points)} {item.points === 1 ? 'point' : 'points'}</span>}
+      <span className="text-xxs font-semibold uppercase tracking-[.15em] text-text-muted">Question {index + 1} · {renderer.label}</span>
+      {item.previouslyExposed && <span className="rounded-full bg-surface-sunken px-2.5 py-0.5 text-xxs font-medium text-text-secondary">Seen before · a repeat from an earlier attempt</span>}
+      {item.format === 'explanation' && <span className="text-xxs text-text-muted">· worth {points(item.points)} {item.points === 1 ? 'point' : 'points'}</span>}
     </div>
     {!renderer.ownsPrompt && <div id={promptId} className="mt-3 max-w-3xl font-serif text-[1.4rem] leading-snug text-text-primary"><TiptapViewer content={item.prompt} /></div>}
     <div className={renderer.ownsPrompt ? 'mt-3' : 'mt-6'}><Editor item={item} draft={draft} disabled={disabled} promptId={promptId} onChange={onChange} /></div>
-    {practice && item.keyReveal && <section aria-label="Feedback on this answer" className="mt-6 rounded-2xl border border-accent/25 bg-accent/5 p-4 sm:p-5">
+    {practice && item.keyReveal && <section aria-label="Feedback on this answer" className="mt-6 rounded-xl border border-accent/25 bg-accent-muted/35 p-4 sm:p-5">
       <div className={eyebrow}>Feedback · practice</div>
       <div className="mt-3"><Review item={item} draft={draft} reveal={item.keyReveal} result={null} /></div>
     </section>}
-    {practice && !item.keyReveal && isAnswered(item, draft) && item.format !== 'explanation' && <button type="button" onClick={onCheck} className={`${quietPill} mt-5`}><Eye size={15} aria-hidden="true" /> Check my answer</button>}
-    {practice && item.format === 'explanation' && <p className="mt-4 rounded-xl bg-bg/70 px-4 py-2.5 text-xs leading-5 text-text-secondary">Written answers are graded when you finish the round, all together, so this one has no feedback until then.</p>}
+    {practice && !item.keyReveal && isAnswered(item, draft) && item.format !== 'explanation' && <button type="button" onClick={onCheck} className={`${quietPill} mt-5`}><Eye size={14} aria-hidden="true" /> Check my answer</button>}
+    {practice && item.format === 'explanation' && <p className="mt-4 rounded-xl bg-surface-sunken px-4 py-2.5 text-xs leading-5 text-text-secondary">Written answers are graded when you finish the round, all together, so this one has no feedback until then.</p>}
     <QuizSourceLine citations={item.sourceCitations} sources={sources} />
   </article>;
 }
@@ -94,16 +94,16 @@ export function QuizRunner({ form, sources, coverage, onExit, onSubmitted, reloa
 
   return <div className="space-y-3">
     <BackLink label="Quizzes" onClick={() => void leave()} />
-    <section className="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm" aria-label={`${scopeKindLabel[kind]}: ${form.title}`}>
-      <header className={`${parchmentBand} px-5 py-5 sm:px-8`}>
+    <section className="overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-sm" aria-label={`${scopeKindLabel[kind]}: ${form.title}`}>
+      <header className={`${parchmentBand} border-b px-5 py-4 sm:px-8`}>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
             <div className={eyebrow}>{practice ? 'Practice · ' : ''}{scopeKindLabel[kind]} · {form.title}</div>
-            <h2 className="mt-1 font-serif text-[1.75rem] leading-tight text-text-primary">{practice ? 'Practice round' : scopeHeadline[kind]}</h2>
+            <h2 className="mt-1 font-sans text-xl font-semibold leading-tight tracking-tight text-text-primary">{practice ? 'Practice round' : scopeHeadline[kind]}</h2>
             <p className="mt-1.5 max-w-2xl text-sm leading-6 text-text-secondary">{practice
               ? 'Ungraded. Check each answer as you go; nothing here counts toward your result.'
               : 'Keys are shown after you submit. You can pause and resume any time.'}</p>
-            {paused && <p role="status" className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-3 py-1 text-xs font-semibold text-accent"><CirclePause size={14} aria-hidden="true" /> Paused · answer any question to pick up where you left off</p>}
+            {paused && <p role="status" className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-accent-muted px-2.5 py-1 text-xs font-medium text-accent"><CirclePause size={14} aria-hidden="true" /> Paused · answer any question to pick up where you left off</p>}
             {coverage && kind !== 'lesson' && <p className="mt-1 text-xs font-medium text-text-secondary">{coverageWords(coverage, kind)}.</p>}
           </div>
           <div className="shrink-0 text-right">
@@ -113,25 +113,25 @@ export function QuizRunner({ form, sources, coverage, onExit, onSubmitted, reloa
           </div>
         </div>
       </header>
-      <div className="px-5 py-6 sm:px-8 sm:py-8">
+      <div className="px-5 py-6 sm:px-8 sm:py-7">
         <QuestionRail items={form.items} drafts={autosave.drafts} current={index} onSelect={go} />
         <p className="sr-only" aria-live="polite">Question {index + 1} of {total}</p>
-        <div className="mt-7">{item && <RunnerItem key={item.id} item={item} index={index} draft={autosave.drafts[item.id]} practice={practice} disabled={busy}
+        <div className="mt-6">{item && <RunnerItem key={item.id} item={item} index={index} draft={autosave.drafts[item.id]} practice={practice} disabled={busy}
           sources={sources} onChange={(patch) => autosave.update(item.id, patch)} onCheck={() => void autosave.flush()} />}</div>
       </div>
-      <footer className="border-t border-border px-5 py-4 sm:px-8">
+      <footer className="border-t border-border-subtle px-5 py-4 sm:px-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <button type="button" disabled={index === 0} onClick={() => go(index - 1)} className={quietPill}><ArrowLeft size={15} aria-hidden="true" /> Previous</button>
+          <button type="button" disabled={index === 0} onClick={() => go(index - 1)} className={quietPill}><ArrowLeft size={14} aria-hidden="true" /> Previous</button>
           <div className="flex flex-wrap gap-2">
-            {index < total - 1 && <button type="button" onClick={() => go(index + 1)} className={quietPill}>Next <ArrowRight size={15} aria-hidden="true" /></button>}
-            <button type="button" disabled={busy || answered !== total} onClick={() => setConfirm('submit')} className={primaryPill}><Send size={15} aria-hidden="true" /> {practice ? 'Finish practice' : 'Submit answers'}</button>
+            {index < total - 1 && <button type="button" onClick={() => go(index + 1)} className={quietPill}>Next <ArrowRight size={14} aria-hidden="true" /></button>}
+            <button type="button" disabled={busy || answered !== total} onClick={() => setConfirm('submit')} className={primaryPill}><Send size={14} aria-hidden="true" /> {practice ? 'Finish practice' : 'Submit answers'}</button>
           </div>
         </div>
         <p className="mt-2 flex flex-wrap items-center justify-end gap-x-2 text-xs text-text-muted">
           {answered !== total && <span>Answer all {total} questions before submitting ·</span>}
-          <button type="button" onClick={() => setConfirm('pause')} className="min-h-11 font-medium text-text-secondary underline-offset-2 hover:text-text-primary hover:underline">Pause</button>
+          <button type="button" onClick={() => setConfirm('pause')} className="inline-flex h-7 items-center rounded-md px-2 font-medium text-text-secondary underline-offset-2 transition-colors hover:bg-surface-raised hover:text-text-primary hover:underline">Pause</button>
         </p>
-        {(autosave.saveError || actionError) && <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/20 bg-rose-500/5 px-4 py-3 text-sm text-rose-800 dark:text-rose-200">
+        {(autosave.saveError || actionError) && <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger-muted px-4 py-3 text-sm text-danger-fg">
           <span>{actionError?.message ?? autosave.saveError}</span>
           {autosave.conflict
             ? <button type="button" onClick={() => void autosave.reloadKeepingAnswers()} className={quietPill}>Reload · keep my answers</button>

@@ -26,7 +26,7 @@ export function EntryActionRail({
   weekCandidates,
 }: EntryActionRailProps) {
   return (
-    <div className="flex items-center justify-between gap-4">
+    <div className="flex min-w-0 items-center justify-between gap-4">
       <SynthesizePopover
         selectedEntryId={selectedEntryId}
         pinnedCount={pinnedCount}
@@ -35,7 +35,7 @@ export function EntryActionRail({
         disabled={disabled}
         weekCandidates={weekCandidates}
       />
-      <p className="text-xs text-text-muted">
+      <p className="min-w-0 truncate text-xs text-text-muted">
         Select text to highlight
       </p>
     </div>

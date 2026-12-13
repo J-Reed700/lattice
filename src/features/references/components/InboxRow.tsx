@@ -58,10 +58,10 @@ export function InboxRow({
           onSelect();
         }
       }}
-      className={`group relative w-full cursor-pointer rounded-xl px-3 py-2.5 transition-[background-color,box-shadow] duration-fast ${
+      className={`group relative w-full cursor-pointer rounded-lg px-2.5 py-2 transition-[background-color,box-shadow] duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
         isActive
-          ? 'bg-surface shadow-sm ring-1 ring-border-subtle'
-          : 'hover:bg-surface/65'
+          ? 'bg-surface shadow-sm ring-1 ring-border-subtle dark:bg-surface-overlay'
+          : 'row-hover'
       }`}
     >
       <div className="flex items-center gap-1.5">
@@ -79,9 +79,7 @@ export function InboxRow({
       {preview && <p className="mt-0.5 truncate text-xs text-text-tertiary">{preview}</p>}
 
       <div
-        className={`absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-lg pl-1.5 transition-opacity duration-fast ${
-          isActive ? 'bg-surface/95' : 'bg-surface-raised/95'
-        } ${
+        className={`absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-md bg-surface px-0.5 shadow-2xs ring-1 ring-border-subtle transition-opacity duration-fast ${
           showActions ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
         onClick={(e) => e.stopPropagation()}

@@ -8,8 +8,8 @@ import type { LearningQuizScopeKind, LearningQuizStatusDto } from '@/lib/binding
 
 const startLabel: Record<LearningQuizScopeKind, string> = { lesson: 'Start quiz', module: 'Start test', course: 'Start exam' };
 const prepareLabel: Record<LearningQuizScopeKind, string> = { lesson: 'Prepare questions', module: 'Prepare test', course: 'Prepare exam' };
-const smallPrimary = primaryPill.replace('px-5', 'px-4');
-const textLink = 'inline-flex min-h-11 items-center gap-1 rounded-full px-2 text-sm font-medium text-accent hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50';
+const smallPrimary = primaryPill;
+const textLink = 'inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
 
 /** The buttons for one quiz's state. Nothing is ever locked: an unprepared lesson says how to get its quiz. */
 export function QuizStatusActions({ status, launcher, lessonPrepared = true, onOpenLesson, onViewResult, retakeLabel = 'Retake' }: {
@@ -60,11 +60,11 @@ export function QuizStatusRow({ status, launcher, number, lessonPrepared, onOpen
   const fresh = status.verdict === 'passed' || status.verdict === 'not_passed' ? freshnessWords(status) : undefined;
   const error = launcher.errorFor(status);
   const topUp = Boolean(fresh && status.freshItems < status.formSize && status.bankStatus === 'ready');
-  return <div id={`quiz-${status.scope.kind}-${status.scope.id ?? 'course'}`} tabIndex={-1} className="grid gap-3 py-4 outline-hidden focus-visible:ring-2 focus-visible:ring-accent sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+  return <div id={`quiz-${status.scope.kind}-${status.scope.id ?? 'course'}`} tabIndex={-1} className="grid gap-3 py-3.5 outline-hidden focus-visible:ring-2 focus-visible:ring-ring sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
     <div className="min-w-0">
       <div className="flex items-baseline gap-2">
-        {number && <span className="w-6 shrink-0 font-serif text-base tabular-nums text-accent">{number}</span>}
-        <span className={`min-w-0 ${emphasis ? 'font-serif text-lg text-text-primary' : 'text-sm font-medium text-text-primary'}`}>{status.title}</span>
+        {number && <span className="w-6 shrink-0 font-mono text-xs font-medium tabular-nums text-accent">{number}</span>}
+        <span className={`min-w-0 ${emphasis ? 'font-sans text-base font-semibold tracking-tight text-text-primary' : 'text-sm font-medium text-text-primary'}`}>{status.title}</span>
       </div>
       <div className={`mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 ${number ? 'pl-8' : ''}`}>
         <VerdictChip words={words} />
@@ -75,7 +75,7 @@ export function QuizStatusRow({ status, launcher, number, lessonPrepared, onOpen
         {status.coverage && status.scope.kind !== 'lesson' && `${status.bankStatus === 'ready' ? ' · ' : ''}${coverageWords(status.coverage, status.scope.kind)}`}
       </p>
       {fresh && <p className={`mt-0.5 text-xs leading-5 text-text-muted ${number ? 'pl-8' : ''}`}>{fresh}{topUp && <> <button type="button" onClick={() => void launcher.prepareBank(status, true)} className="inline-flex items-center gap-1 font-medium text-accent hover:underline"><Sparkles size={12} aria-hidden="true" />Prepare more questions</button></>}</p>}
-      {error && <p role="alert" className={`mt-1 text-xs text-rose-700 dark:text-rose-300 ${number ? 'pl-8' : ''}`}>{error}</p>}
+      {error && <p role="alert" className={`mt-1 text-xs text-danger-fg ${number ? 'pl-8' : ''}`}>{error}</p>}
     </div>
     <div className={`flex flex-wrap items-center gap-1.5 sm:justify-end ${number ? 'pl-8 sm:pl-0' : ''}`}>
       <QuizStatusActions status={status} launcher={launcher} lessonPrepared={lessonPrepared} onOpenLesson={onOpenLesson} onViewResult={onViewResult} />

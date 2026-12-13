@@ -100,7 +100,7 @@ export function WorkspaceHeader({ program, coursePlan, title, onTitleChange, out
           <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border-subtle" />
           {draft ? (
             <>
-              <span className="shrink-0 rounded-md bg-accent-muted px-2 py-0.5 text-[11px] font-semibold text-accent">Draft outline</span>
+              <span className="shrink-0 rounded-md bg-accent-muted px-2 py-0.5 text-xxs font-semibold text-accent">Draft outline</span>
               <h1 className="sr-only">{title || 'Untitled program'}</h1>
               <label className="sr-only" htmlFor="program-title">Program title</label>
               <input id="program-title" aria-label="Program title" value={title} onChange={(e) => onTitleChange(e.target.value)} className="studio-course-title-input" />

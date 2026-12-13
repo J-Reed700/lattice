@@ -77,7 +77,7 @@ export function CourseSyllabus({
       <div
         id="course-syllabus-content"
         hidden={!open}
-        className={compact ? 'surface-pop absolute right-0 top-full z-30 mt-1.5 max-h-[75vh] w-[min(920px,calc(100vw-3rem))] overflow-y-auto rounded-xl bg-surface-overlay p-5 shadow-lg' : 'border-t border-border p-4 sm:p-5'}
+        className={compact ? 'surface-pop absolute right-0 top-full z-30 mt-1.5 max-h-[75vh] w-[min(920px,calc(100vw-3rem))] overflow-y-auto rounded-xl bg-surface-overlay p-5 shadow-lg' : 'border-t border-border-subtle p-4 sm:p-5'}
       >
         <p className="mb-5 max-w-3xl text-sm leading-6 text-text-secondary">
           {program.summary.status === 'draft'
@@ -144,7 +144,7 @@ export function CourseSyllabus({
                     </li>
                   ))}
                 </ul>
-                <ol className="mt-4 divide-y divide-border border-t border-border">
+                <ol className="mt-4 divide-y divide-border-subtle border-t border-border-subtle">
                   {module.lessons.map((lesson, lessonIndex) => (
                     <li key={lesson.id} className="py-1">
                       <Editable content={{ kind: 'learning.lesson', key: lesson.id }} label={`lesson: ${lesson.title}`}>
@@ -154,14 +154,14 @@ export function CourseSyllabus({
                             onSelect(module, lesson.id);
                             afterChoosing();
                           }}
-                          className="group flex min-h-12 w-full items-center gap-2 py-2 text-left text-sm hover:text-accent"
+                          className="group flex min-h-10 w-full items-center gap-2 py-1.5 text-left text-sm hover:text-accent"
                         >
                           <span className="w-8 shrink-0 text-xs tabular-nums text-text-muted">{lesson.completed ? <Check size={14} className="text-accent" /> : `${index + 1}.${lessonIndex + 1}`}</span>
                           <span className="min-w-0 flex-1 text-text-primary">{lesson.title}</span>
                           <span className="inline-flex shrink-0 items-center gap-1 text-xs text-text-muted"><Clock3 size={12} />{lesson.estimatedMinutes}m</span>
                           <ArrowRight size={13} className="shrink-0 text-accent opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
                         </button>
-                        <p className="ml-10 text-[11px] leading-5 text-text-muted">{lesson.objective}</p>
+                        <p className="ml-10 text-xs leading-5 text-text-muted">{lesson.objective}</p>
                       </Editable>
                       <OutlineCitation citation={findOutlineCitation(evidence, 'lesson_objective', module.id, lesson.objective, lessonIndex, lesson.id)} onOpen={onOpenCitation} className="ml-10" />
                       {renderTopics && <div className="ml-10">{renderTopics(lesson.id)}</div>}

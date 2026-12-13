@@ -202,10 +202,10 @@ const FileCard = memo(({ doc, isSelected, onClick, onDoubleClick, onContextMenu 
           onDoubleClick();
         }
       }}
-      className={`group flex h-[104px] cursor-pointer flex-col justify-between rounded-xl border p-3.5 transition-[transform,border-color,background-color,box-shadow] duration-base focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
+      className={`group flex h-[104px] cursor-pointer flex-col justify-between rounded-xl border p-3.5 transition-[border-color,background-color] duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
         isSelected
-          ? 'border-border-default bg-surface-raised shadow-sm ring-1 ring-accent/25'
-          : 'border-border-subtle bg-surface shadow-sm hover:-translate-y-px hover:border-border-default hover:shadow-md'
+          ? 'border-border-default bg-surface-raised ring-1 ring-accent/25'
+          : 'border-border-subtle bg-surface hover:border-border-default hover:bg-surface-raised/50'
       }`}
     >
       <div className="flex items-center justify-between gap-2">

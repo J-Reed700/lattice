@@ -77,7 +77,7 @@ export function CollapsedJournalSidebar({
       <button
         type="button"
         onClick={onExpand}
-        className="row-hover pressable rounded-md p-2 text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))]"
+        className="row-hover pressable inline-flex h-8 w-8 items-center justify-center rounded-lg text-text-tertiary hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         aria-label="Expand sidebar"
         title="Expand sidebar (⌘\\)"
       >
@@ -86,7 +86,7 @@ export function CollapsedJournalSidebar({
       <button
         type="button"
         onClick={onNewPage}
-        className="row-hover pressable rounded-md p-2 text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))]"
+        className="row-hover pressable inline-flex h-8 w-8 items-center justify-center rounded-lg text-text-tertiary hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         aria-label="New page"
         title="New page (⌘N)"
       >

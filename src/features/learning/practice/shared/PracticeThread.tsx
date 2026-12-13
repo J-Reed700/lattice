@@ -220,7 +220,7 @@ export function PracticeThread({
         ref={log}
         role="log"
         aria-label={label}
-        className="flex max-h-[28rem] min-h-24 flex-col gap-3 overflow-y-auto rounded-2xl border border-border-subtle bg-surface p-3"
+        className="flex max-h-[28rem] min-h-24 flex-col gap-3 overflow-y-auto rounded-xl border border-border-subtle bg-surface p-3"
       >
         {messages.map((message) => (
           <Message key={message.id} message={message} render={renderMessage} />
@@ -241,9 +241,9 @@ export function PracticeThread({
         disabled={Boolean(disabled)}
         rows={3}
         maxLength={maxLength}
-        className="w-full resize-y rounded-xl border border-border-default bg-surface-sunken px-3 py-2 text-sm text-text-primary focus:outline-hidden focus:ring-2 focus:ring-ring disabled:opacity-60"
+        className="w-full resize-y rounded-lg border border-border-default bg-surface-sunken px-3 py-2 text-sm text-text-primary focus:outline-hidden focus:ring-2 focus:ring-ring disabled:opacity-60"
       />
-      <div className="flex flex-wrap items-center justify-end gap-3">
+      <div className="flex flex-wrap items-center justify-end gap-2.5">
         {voice ? (
           <VoiceControls
             messages={messages}
@@ -259,9 +259,9 @@ export function PracticeThread({
           type="button"
           onClick={() => void send()}
           disabled={Boolean(disabled) || Boolean(busy) || text.trim() === ''}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg focus:outline-hidden focus:ring-2 focus:ring-ring disabled:opacity-60"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-action px-3 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover focus:outline-hidden focus:ring-2 focus:ring-ring disabled:opacity-50"
         >
-          <Send size={14} aria-hidden="true" />
+          <Send size={13} aria-hidden="true" />
           Send
         </button>
       </div>

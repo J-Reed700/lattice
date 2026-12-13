@@ -158,7 +158,7 @@ export function SnapshotToolbar({
         setMenuOpen(false);
         action();
       }}
-      className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-sm text-[hsl(var(--text-primary))] transition-colors duration-fast hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:outline-hidden"
+      className="flex h-7 w-full items-center rounded-md px-2.5 text-left text-ui text-text-primary transition-colors duration-fast hover:bg-surface-raised focus-visible:bg-surface-raised focus-visible:outline-hidden"
     >
       {label}
     </button>
@@ -278,7 +278,7 @@ export function SnapshotToolbar({
               <MoreHorizontal />
             </IconButton>
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-60 p-1">
+          <PopoverContent align="end" className="w-56 rounded-xl p-1">
             <div role="menu" aria-label="More" className="flex flex-col">
               {menuItem('Open live page in browser', onOpenLive)}
               {menuItem('Copy link', onCopyLink)}

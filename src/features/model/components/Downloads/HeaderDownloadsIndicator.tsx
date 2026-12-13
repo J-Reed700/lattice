@@ -3,15 +3,16 @@ import { useMemo } from 'react';
 import { Download } from 'lucide-react';
 
 import { useDownloadState } from '@/features/model/hooks/useDownloadState';
+import { cn } from '@/lib/utils';
 
 /**
  * Sidebar-rail affordance for the downloads drawer.
  *
  * Renders nothing when the store is empty so the rail stays clean for users who
- * have never downloaded a model. Sized to match `NavButton` (44×44 minimum tap
- * target) so it sits flush in the nav column.
+ * have never downloaded a model. Sized to match `NavButton` (`h-8 rounded-lg`)
+ * so it sits flush in the nav column.
  */
-export function HeaderDownloadsIndicator() {
+export function HeaderDownloadsIndicator({ compact = false }: { compact?: boolean } = {}) {
   const {
     downloadsMap: downloads,
     activeDownloadsSet: activeDownloads,
@@ -44,32 +45,37 @@ export function HeaderDownloadsIndicator() {
       title={label}
       aria-label={label}
       aria-expanded={isDrawerOpen}
-      className={`
-        relative flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md p-3
-        transition-colors duration-fast
-        ${
-          isDrawerOpen
-            ? 'bg-[hsl(var(--accent-muted))] text-[hsl(var(--accent))]'
-            : 'text-[hsl(var(--text-muted))] hover:bg-[hsl(var(--surface-raised))] hover:text-[hsl(var(--text-primary))]'
-        }
-      `}
+      className={cn(
+        'group relative flex h-8 w-full items-center justify-center gap-2.5 rounded-lg px-2.5 transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+        !compact && 'xl:justify-start',
+        isDrawerOpen
+          ? 'bg-accent-muted text-accent'
+          : 'text-text-tertiary hover:bg-[hsl(var(--text-primary)/0.04)] hover:text-text-primary',
+      )}
     >
-      <Download
-        className={`h-[18px] w-[18px] ${activeCount > 0 ? 'animate-pulse' : ''}`}
-        strokeWidth={1.75}
-      />
+      <span className="relative flex h-4 w-4 shrink-0 items-center justify-center">
+        <Download className="h-4 w-4" strokeWidth={1.6} />
+        {badgeCount === null && hasFailure && (
+          <span
+            className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-danger"
+            aria-hidden="true"
+          />
+        )}
+      </span>
+
+      <span className={cn('hidden min-w-0 flex-1 truncate text-left text-ui', !compact && 'xl:block')}>
+        Downloads
+      </span>
 
       {badgeCount !== null && (
-        <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[hsl(var(--accent))] px-1 text-[10px] font-medium leading-none text-[hsl(var(--bg))]">
+        <span
+          className={cn(
+            'flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold tabular-nums leading-none text-accent-fg',
+            compact ? 'absolute right-1 top-1' : 'absolute right-1 top-1 xl:static xl:ml-auto',
+          )}
+        >
           {badgeCount > 9 ? '9+' : badgeCount}
         </span>
-      )}
-
-      {badgeCount === null && hasFailure && (
-        <span
-          className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[hsl(var(--danger,0_70%_50%))]"
-          aria-hidden="true"
-        />
       )}
     </button>
   );

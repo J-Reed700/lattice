@@ -132,14 +132,14 @@ export const ClaimInFocus = forwardRef<HTMLParagraphElement, {
 
       {sheet}
 
-      <div className={stickyActions ? 'sticky bottom-0 -mx-4 border-t border-border bg-surface px-4 pb-3 pt-3' : undefined}>
+      <div className={stickyActions ? 'sticky bottom-0 -mx-4 border-t border-border-subtle bg-surface px-4 pb-3 pt-3' : undefined}>
         <ClaimActions item={item} sharing={sharing} suggested={why.fixes[0] ?? 'accept'} busy={busy} error={error} form={form}
           onFormChange={onFormChange} onAct={onAct} onAcceptSource={onAcceptSource} onAddSource={onAddSource} closest={Boolean(closest)} published={published} />
         {onEditSection && <Button type="button" variant="ghost" size="sm" className="mt-2" onClick={onEditSection}>Edit the section</Button>}
         {onEditQuestion && <Button type="button" variant="ghost" size="sm" className="mt-2" onClick={onEditQuestion}>Edit the question</Button>}
       </div>
 
-      <p aria-hidden="true" className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-text-muted [@media(pointer:coarse)]:hidden">
+      <p aria-hidden="true" className="flex flex-wrap gap-x-3 gap-y-1 text-xxs text-text-muted [@media(pointer:coarse)]:hidden">
         {LEGEND.map(([key, what]) => <span key={key}><kbd className="kbd">{key}</kbd> {what}</span>)}
       </p>
     </article>

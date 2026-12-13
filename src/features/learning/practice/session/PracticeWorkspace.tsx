@@ -86,7 +86,7 @@ export function PracticeWorkspace({ programId, initial, prepared, kind, onExit, 
 
       {run.status ? <StatusLine state={run.status} /> : null}
 
-      <div role="tablist" aria-label="Workspace panels" className="flex gap-2 lg:hidden">
+      <div role="tablist" aria-label="Workspace panels" className="inline-flex w-fit gap-0.5 rounded-lg border border-border-subtle bg-surface-sunken p-0.5 lg:hidden">
         {(
           [
             ['task', copy.taskPanel],
@@ -100,8 +100,8 @@ export function PracticeWorkspace({ programId, initial, prepared, kind, onExit, 
             role="tab"
             aria-selected={panel === name}
             onClick={() => setPanel(name)}
-            className={`min-h-[44px] cursor-pointer rounded-lg px-3 text-sm ${
-              panel === name ? 'bg-accent font-semibold text-accent-fg' : 'text-text-secondary hover:text-text-primary'
+            className={`inline-flex h-7 cursor-pointer items-center rounded-md px-2.5 text-xs font-medium ${
+              panel === name ? 'bg-surface text-text-primary shadow-control' : 'text-text-secondary hover:text-text-primary'
             }`}
           >
             {label}

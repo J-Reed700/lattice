@@ -30,7 +30,7 @@ export interface ChatModelNoticeProps {
 }
 
 const ROW_CLASS =
-  'flex items-center justify-between gap-3 border-t border-border-subtle bg-surface-sunken/50 px-6 py-1.5 text-xs text-text-secondary';
+  'flex items-center justify-between gap-3 border-t border-border-subtle bg-surface-sunken/50 px-3.5 py-1.5 text-xs text-text-secondary @md:px-6';
 const ACTION_CLASS =
   'shrink-0 font-medium text-accent underline-offset-2 transition-colors duration-fast hover:text-accent-hover hover:underline';
 

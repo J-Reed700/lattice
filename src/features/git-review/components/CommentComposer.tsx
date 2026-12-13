@@ -203,14 +203,16 @@ export function CommentComposer({
           {error}
         </p>
       )}
-      <div className="flex items-center gap-2">
-        <Button type="submit" size="sm" disabled={!canPost}>
-          {submitting ? 'Posting…' : SUBMIT_LABEL[mode]}
-        </Button>
-        <Button type="button" size="sm" variant="ghost" disabled={submitting} onClick={leave}>
-          Cancel
-        </Button>
-        <span className="ml-auto text-xs text-text-muted">{isMacOS() ? '⌘↵' : 'Ctrl+↵'} posts</span>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs text-text-muted">{isMacOS() ? '⌘↵' : 'Ctrl+↵'} posts</span>
+        <div className="flex items-center gap-1.5">
+          <Button type="button" size="sm" variant="ghost" disabled={submitting} onClick={leave}>
+            Cancel
+          </Button>
+          <Button type="submit" size="sm" disabled={!canPost}>
+            {submitting ? 'Posting…' : SUBMIT_LABEL[mode]}
+          </Button>
+        </div>
       </div>
     </form>
   );

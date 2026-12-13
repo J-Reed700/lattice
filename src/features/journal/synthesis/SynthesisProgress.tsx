@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, ArrowUpRight, Check, CheckCircle2, ChevronDown, Combine, Loader2, RotateCcw, X } from 'lucide-react';
 
+import { Button } from '@/components/ui';
 import { useApi } from '@/contexts/ApiContext';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type { SynthesisStage } from '@/lib/bindings';
@@ -210,12 +211,12 @@ export function SynthesisProgress() {
           <div className="flex items-center justify-between gap-3 border-t border-border-subtle px-4 py-3">
             <span className="text-xs tabular-nums text-text-muted" aria-hidden="true">{elapsedTime(elapsed)} {running ? 'elapsed' : 'total'}{entryCount ? ` · ${entryCount} ${entryCount === 1 ? 'entry' : 'entries'}` : ''}</span>
             {running ? <button type="button" onClick={() => showDetails(false)} className="rounded-sm text-xs font-medium text-accent hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">Keep working</button>
-              : view.kind === 'saved' ? <button type="button" onClick={() => {
+              : view.kind === 'saved' ? <Button type="button" size="sm" onClick={() => {
                 navigate(`/journals?${new URLSearchParams({ noteId: view.saved.noteId }).toString()}`);
                 dismiss();
-              }} className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-accent-fg hover:bg-accent-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">Open journal page<ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" /></button>
-                : view.kind === 'ready' ? <button type="button" onClick={() => void applySynthesis(view.synthesis, client, api)} className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-accent-fg hover:bg-accent-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">Save to Journal</button>
-                  : <button type="button" onClick={retry} className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-accent-fg hover:bg-accent-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"><RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />{failedSave ? 'Retry saving' : 'Try again'}</button>}
+              }}>Open journal page<ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" /></Button>
+                : view.kind === 'ready' ? <Button type="button" size="sm" onClick={() => void applySynthesis(view.synthesis, client, api)}>Save to Journal</Button>
+                  : <Button type="button" size="sm" onClick={retry}><RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />{failedSave ? 'Retry saving' : 'Try again'}</Button>}
           </div>
         </div>
       )}

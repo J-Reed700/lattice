@@ -89,7 +89,7 @@ export function AddToCollectionDialog({ documentIds, onClose }: {
         <form onSubmit={event => { event.preventDefault(); void create(); }} className="space-y-3 border-t border-border-subtle pt-4">
           <label htmlFor="new-collection-name" className="text-sm text-text-secondary">New collection</label>
           <Input id="new-collection-name" placeholder="Collection name" value={name} onChange={event => { setName(event.target.value); setError(''); }} />
-          {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
+          {error ? <p role="alert" className="text-sm text-danger-fg">{error}</p> : null}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={!name.trim()}>Create and add</Button>
@@ -191,7 +191,7 @@ export function RenameCollectionDialog({ collection, onClose }: { collection: Cu
           }).catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
         }}>
           <Input aria-label="Collection name" value={name} onChange={event => { setName(event.target.value); setError(''); }} />
-          {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
+          {error ? <p role="alert" className="text-sm text-danger-fg">{error}</p> : null}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={!name.trim()}>Rename</Button>
