@@ -62,7 +62,7 @@ export function AskTangentPopover({ anchor, onAsked, onCancel, draft, onDraftCha
           if (!asking) onCancel();
         }
       }}
-      className="w-[22rem] max-w-[calc(100vw-1.5rem)] rounded-lg border border-border-subtle bg-surface-raised p-3 shadow-lg"
+      className="w-[22rem] max-w-[calc(100vw-1.5rem)] rounded-lg border border-border-default bg-surface-overlay p-3 shadow-lg"
     >
       <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-text-secondary">
         <GitBranch className="h-3.5 w-3.5 text-accent" aria-hidden="true" />

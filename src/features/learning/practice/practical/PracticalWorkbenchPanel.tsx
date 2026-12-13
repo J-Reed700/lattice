@@ -230,7 +230,7 @@ export function PracticalWorkbenchPanel({
     return (
       <div
         role="status"
-        className="rounded-2xl border border-border-default bg-surface p-8 text-sm text-text-muted"
+        className="rounded-xl border border-border-subtle bg-surface p-8 text-sm text-text-muted"
       >
         <LoaderCircle className="mr-2 inline animate-spin text-accent" size={16} aria-hidden="true" />
         Loading practical workspace…
@@ -238,8 +238,8 @@ export function PracticalWorkbenchPanel({
     );
   if (query.isError || !workspace)
     return (
-      <section className="rounded-2xl border border-border-default bg-surface p-6 shadow-xs">
-        <h3 className="font-serif text-xl text-text-primary">
+      <section className="rounded-xl border border-border-subtle bg-surface p-6">
+        <h3 className="font-sans text-lg font-semibold tracking-tight text-text-primary">
           Labs &amp; simulations unavailable
         </h3>
         <p role="alert" className="mt-2 text-sm text-danger-fg">
@@ -248,7 +248,7 @@ export function PracticalWorkbenchPanel({
         <button
           type="button"
           onClick={() => void query.refetch()}
-          className="mt-4 rounded-full border border-border-default bg-surface px-4 py-2 text-sm text-text-primary hover:bg-surface-raised"
+          className="mt-4 inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3.5 text-xs font-medium text-text-primary shadow-control hover:bg-surface-raised"
         >
           Try again
         </button>
@@ -301,13 +301,13 @@ export function PracticalWorkbenchPanel({
       <header>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[.16em] text-accent">
+            <div className="flex items-center gap-2 text-xxs font-semibold uppercase tracking-[.16em] text-accent">
               <Beaker size={14} aria-hidden="true" /> Labs &amp; simulations
             </div>
-            <h2 className="mt-1 font-serif text-2xl text-text-primary">
+            <h2 className="mt-1 font-sans text-xl font-semibold tracking-tight text-text-primary">
               Work through a real brief
             </h2>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-text-secondary">
+            <p className="mt-1.5 max-w-2xl text-xs leading-6 text-text-secondary">
               Choose a task, work through the brief, and learn from the results.
             </p>
           </div>
@@ -316,7 +316,7 @@ export function PracticalWorkbenchPanel({
             type="button"
             disabled={lesson?.preparation !== "ready" || generatePending}
             onClick={openComposer}
-            className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-45"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover disabled:opacity-45"
           >
             <Plus size={14} aria-hidden="true" /> New activity
           </button>
@@ -371,13 +371,13 @@ export function PracticalWorkbenchPanel({
 
         <div className="min-w-0 space-y-4">
           {!activeActivity ? (
-            <section className="grid min-h-64 place-items-center rounded-2xl border border-dashed border-border-default bg-surface p-7 text-center">
+            <section className="grid min-h-56 place-items-center rounded-xl border border-dashed border-border-default bg-surface p-7 text-center">
               <div>
-                <CircleHelp className="mx-auto h-7 w-7 text-text-muted" />
-                <h3 className="mt-3 font-serif text-xl text-text-primary">
+                <CircleHelp className="mx-auto h-6 w-6 text-text-muted" />
+                <h3 className="mt-2.5 font-sans text-lg font-semibold tracking-tight text-text-primary">
                   Your workspace starts with an activity
                 </h3>
-                <p className="mt-2 max-w-sm text-sm leading-6 text-text-secondary">
+                <p className="mt-1.5 max-w-sm text-xs leading-5 text-text-secondary">
                   Create a brief from a ready lesson to open its artifact editor
                   or role simulation.
                 </p>

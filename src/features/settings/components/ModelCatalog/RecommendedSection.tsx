@@ -33,7 +33,7 @@ export function RecommendedSection({ recommendations, models, onSelect }: Recomm
                 <button
                   type="button"
                   onClick={() => onSelect(row)}
-                  className="flex w-full rounded-lg border border-border-subtle px-3.5 py-3 text-left hover:bg-surface-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex w-full rounded-lg border border-border-subtle px-3.5 py-3 text-left transition-colors duration-fast hover:border-border-default hover:bg-surface-raised/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   {body}
                 </button>

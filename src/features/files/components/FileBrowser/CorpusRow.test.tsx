@@ -62,9 +62,12 @@ describe('CorpusRow', () => {
 
   it('opens the menu from a right-click or the actions button', () => {
     const props = renderRow();
+    const actionsButton = screen.getByRole('button', { name: 'Actions for Herbal.pdf' });
+    expect(actionsButton.className).toContain('opacity-60');
+    expect(actionsButton.closest('.opacity-0')).toBeNull();
     fireEvent.contextMenu(row());
-    fireEvent.click(screen.getByRole('button', { name: 'Actions for Herbal.pdf' }));
-    fireEvent.doubleClick(screen.getByRole('button', { name: 'Actions for Herbal.pdf' }));
+    fireEvent.click(actionsButton);
+    fireEvent.doubleClick(actionsButton);
     expect(props.onContextMenu).toHaveBeenCalledTimes(2);
     expect(props.onClick).not.toHaveBeenCalled();
     expect(props.onDoubleClick).not.toHaveBeenCalled();

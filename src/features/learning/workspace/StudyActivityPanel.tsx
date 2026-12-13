@@ -44,30 +44,30 @@ function ActivityCard({ activity, now, onOpen }: { activity: StudyActivity; now:
   const destination = activity.destination;
   const waiting = useClaimsWaitingIn(destination, !pending && !failed);
   const outcome = pending ? 'Waiting for the result' : failed ? 'Request failed' : waiting > 0 ? claimsNeedYou(waiting) : 'Request completed';
-  return <article aria-label={activity.title} className="rounded-xl border border-border bg-surface px-4 py-2.5">
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-      <p className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-        {pending ? <LoaderCircle size={14} className="shrink-0 animate-spin text-accent motion-reduce:animate-none" aria-hidden="true" /> : !failed ? <Check size={14} className="shrink-0 text-accent" aria-hidden="true" /> : null}
+  return <article aria-label={activity.title} className="rounded-lg border border-border-subtle bg-bg/60 px-3 py-2">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <p className="flex min-w-0 flex-1 items-center gap-2 text-xs">
+        {pending ? <LoaderCircle size={13} className="shrink-0 animate-spin text-accent motion-reduce:animate-none" aria-hidden="true" /> : !failed ? <Check size={13} className="shrink-0 text-success-fg" aria-hidden="true" /> : null}
         <span className="min-w-0 truncate"><span className="font-semibold text-text-primary">{activity.title}</span>{activity.courseTitle && <span className="text-text-muted"> · {activity.courseTitle}</span>}</span>
       </p>
       <span className="shrink-0 text-xs tabular-nums text-text-muted" aria-live="off">{pending ? 'Elapsed' : 'Took'} {duration((activity.finishedAt ?? now) - activity.startedAt)}</span>
-      <span role="status" className={`shrink-0 text-xs ${failed ? 'text-rose-700 dark:text-rose-300' : waiting > 0 ? 'font-medium text-text-primary' : 'text-text-secondary'}`}>{outcome}</span>
+      <span role="status" className={`shrink-0 text-xs ${failed ? 'text-danger-fg' : waiting > 0 ? 'font-medium text-text-primary' : 'text-text-secondary'}`}>{outcome}</span>
       <span className="flex shrink-0 items-center gap-1.5">
         {waiting > 0
-          ? <button type="button" onClick={() => onOpen({ ...destination, tab: 'lessons', review: 'claims' })} className="min-h-8 rounded-full bg-accent px-3 text-xs font-semibold text-accent-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">Review</button>
-          : (destination.programId || destination.flashcards || destination.screen) && <button type="button" onClick={() => onOpen(destination)} className="min-h-8 rounded-full border border-border px-3 text-xs font-medium text-text-primary hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">{failed ? 'Return to task to retry' : pending ? 'Open task' : 'View result'}</button>}
-        {!pending && <button type="button" onClick={() => dismissStudyActivity(activity.id)} className="min-h-8 rounded-full px-3 text-xs text-text-muted hover:bg-bg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">Dismiss</button>}
+          ? <button type="button" onClick={() => onOpen({ ...destination, tab: 'lessons', review: 'claims' })} className="inline-flex h-7 items-center rounded-md bg-action px-2.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">Review</button>
+          : (destination.programId || destination.flashcards || destination.screen) && <button type="button" onClick={() => onOpen(destination)} className="inline-flex h-7 items-center rounded-md border border-border-default bg-surface px-2.5 text-xs font-medium text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">{failed ? 'Return to task to retry' : pending ? 'Open task' : 'View result'}</button>}
+        {!pending && <button type="button" onClick={() => dismissStudyActivity(activity.id)} className="inline-flex h-7 items-center rounded-md px-2 text-xs text-text-muted hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">Dismiss</button>}
       </span>
     </div>
-    {failed && <p role="alert" className="mt-1.5 text-sm leading-6 text-text-secondary">{activity.error}</p>}
-    <details key={activity.status} className="mt-1 text-xs text-text-secondary">
-      <summary className="cursor-pointer rounded-md py-1 font-medium text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">Task details</summary>
-      <div className="mt-2 rounded-lg bg-bg p-3">
+    {failed && <p role="alert" className="mt-1 text-xs leading-5 text-danger-fg">{activity.error}</p>}
+    <details key={activity.status} className="mt-0.5 text-xs text-text-secondary">
+      <summary className="cursor-pointer rounded-md py-0.5 text-xs font-medium text-text-tertiary hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">Task details</summary>
+      <div className="mt-1.5 rounded-lg border border-border-subtle bg-surface p-2.5">
         <p className="leading-5">{pending ? activity.detail : failed ? 'The request did not finish. Its error is shown above.' : 'The app has returned a result. Open the task to review it.'}</p>
-        <p className="mt-3 font-medium">What this task involves</p>
-        <ul className="mt-2 list-disc space-y-1 pl-4">{activity.involves.map(step => <li key={step}>{step}</li>)}</ul>
-        <p className="mt-3 leading-5 text-text-muted">These are the task’s steps, not live completion indicators. Live stage updates are not available for this task.</p>
-        <p className="mt-2 text-text-muted">Started {new Date(activity.startedAt).toLocaleTimeString()}{activity.finishedAt ? ` · Finished ${new Date(activity.finishedAt).toLocaleTimeString()}` : ''}</p>
+        <p className="mt-2.5 font-medium text-text-primary">What this task involves</p>
+        <ul className="mt-1.5 list-disc space-y-0.5 pl-4">{activity.involves.map(step => <li key={step}>{step}</li>)}</ul>
+        <p className="mt-2.5 leading-5 text-text-muted">These are the task’s steps, not live completion indicators. Live stage updates are not available for this task.</p>
+        <p className="mt-1.5 text-text-muted">Started {new Date(activity.startedAt).toLocaleTimeString()}{activity.finishedAt ? ` · Finished ${new Date(activity.finishedAt).toLocaleTimeString()}` : ''}</p>
       </div>
     </details>
     {pending && now - activity.startedAt >= 60_000 && <p className="mt-1 text-xs leading-5 text-text-muted">Still waiting for a response. You can keep browsing Study.</p>}
@@ -107,21 +107,21 @@ export function StudyActivityPanel({ onOpen }: { onOpen: (destination: StudyDest
   }, [active.length]);
 
   if (!activities.length) return null;
-  return <section aria-label="Study activity" className="shrink-0 border-b border-accent/20 bg-surface px-4 py-3 sm:px-6">
-    <div className="mx-auto max-w-[1500px]">
+  return <section aria-label="Study activity" className="shrink-0 border-b border-border-subtle bg-surface px-4 py-2 sm:px-6">
+    <div className="mx-auto max-w-[1360px]">
       <div className="flex items-center justify-between gap-3">
-        <button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={() => setExpanded(value => !value)} className="flex min-h-10 min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent/10 text-accent"><Clock3 size={16} aria-hidden="true" /></span>
-          <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-text-primary">Study activity</span><span role="status" className="block text-xs text-text-muted">{active.length ? `${active.length} running` : 'No requests running'}{failures.length ? ` · ${failures.length} ${failures.length === 1 ? 'needs' : 'need'} attention` : ''}</span></span>
+        <button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={() => setExpanded(value => !value)} className="flex min-h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">
+          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-accent-muted text-accent"><Clock3 size={13} aria-hidden="true" /></span>
+          <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5"><span className="text-xs font-semibold text-text-primary">Study activity</span><span role="status" className="text-xs text-text-muted">{active.length ? `${active.length} running` : 'No requests running'}{failures.length ? ` · ${failures.length} ${failures.length === 1 ? 'needs' : 'need'} attention` : ''}</span></span>
           {!expanded && active.length > 0 && <span aria-live="off" className="text-xs tabular-nums text-text-muted">{duration(now - Math.min(...active.map(item => item.startedAt)))}</span>}
-          {expanded ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+          {expanded ? <ChevronUp size={15} className="text-text-muted" aria-hidden="true" /> : <ChevronDown size={15} className="text-text-muted" aria-hidden="true" />}
           <span className="sr-only">{expanded ? 'Collapse activity' : 'Expand activity'}</span>
         </button>
-        {activities.some(item => item.status !== 'pending') && <button type="button" onClick={() => dismissStudyActivity()} aria-label="Clear finished activity" title="Clear finished activity" className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-text-muted hover:bg-bg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"><X size={16} /></button>}
+        {activities.some(item => item.status !== 'pending') && <button type="button" onClick={() => dismissStudyActivity()} aria-label="Clear finished activity" title="Clear finished activity" className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"><X size={14} /></button>}
       </div>
       <div id={panelId} hidden={!expanded}>
-        <p className="my-3 text-xs leading-5 text-text-muted">{active.length ? 'Work continues while you browse Study. Collapse this panel to keep reading.' : 'Recent Study requests. Open a result or clear finished activity.'}</p>
-        <div ref={activityList} className="grid max-h-[38vh] gap-2 overflow-y-auto pb-1 pr-1">{ordered.map(activity => <ActivityCard key={activity.id} activity={activity} now={now} onOpen={destination => { setExpanded(false); onOpen(destination); }} />)}</div>
+        <p className="my-1.5 text-xs leading-5 text-text-muted">{active.length ? 'Work continues while you browse Study. Collapse this panel to keep reading.' : 'Recent Study requests. Open a result or clear finished activity.'}</p>
+        <div ref={activityList} className="grid max-h-[32vh] gap-1.5 overflow-y-auto pb-1 pr-1">{ordered.map(activity => <ActivityCard key={activity.id} activity={activity} now={now} onOpen={destination => { setExpanded(false); onOpen(destination); }} />)}</div>
       </div>
     </div>
   </section>;

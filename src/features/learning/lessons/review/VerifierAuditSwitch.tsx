@@ -53,7 +53,7 @@ export function VerifierAuditSwitch({ programId }: { programId: string }) {
           </p>
         </div>
         <button type="button" role="switch" aria-checked={data.on} aria-describedby={helpId} disabled={set.isPending || (!data.on && !data.destination)} onClick={toggle}
-          className={`min-h-9 shrink-0 rounded-full border px-4 text-xs font-semibold disabled:opacity-50 ${data.on ? 'border-accent bg-accent text-accent-fg' : 'border-border text-text-secondary'}`}>
+          className={`inline-flex h-8 shrink-0 items-center rounded-lg border px-3.5 text-xs font-medium transition-colors disabled:opacity-50 ${data.on ? 'border-accent/40 bg-accent-muted text-accent' : 'border-border-default bg-surface text-text-secondary hover:border-border-strong hover:text-text-primary'}`}>
           {data.on ? 'On' : 'Off'}
         </button>
       </div>
@@ -62,7 +62,7 @@ export function VerifierAuditSwitch({ programId }: { programId: string }) {
       </p>}
       {data.on && <p className="mt-3 text-xs text-text-muted">{data.webSearch ? 'The Verifier may search the web for this course. ' : ''}You can turn this off at any time; audits already running stop at the next batch.</p>}
       {data.usage.audits > 0 && <p className="mt-2 text-xs tabular-nums text-text-muted">This course: {data.usage.audits} {data.usage.audits === 1 ? 'audit' : 'audits'} · {data.usage.inputTokens.toLocaleString()} tokens sent · {data.usage.outputTokens.toLocaleString()} received</p>}
-      {set.error && <p role="alert" className="mt-3 text-xs text-rose-700">{set.error.message}</p>}
+      {set.error && <p role="alert" className="mt-3 text-xs text-danger-fg">{set.error.message}</p>}
 
       <Dialog open={consentOpen} onOpenChange={(open) => { if (!open && !set.isPending) setConsentOpen(false); }}>
         <DialogContent className="max-w-lg">
@@ -74,13 +74,13 @@ export function VerifierAuditSwitch({ programId }: { programId: string }) {
             </div>
           </DialogDescription>
           <label className="mt-2 flex items-center gap-2 text-sm text-text-primary">
-            <input type="checkbox" checked={webSearch} onChange={(event) => setWebSearch(event.target.checked)} />
+            <input type="checkbox" checked={webSearch} onChange={(event) => setWebSearch(event.target.checked)} className="accent-accent" />
             Allow the Verifier to use web search for this course
           </label>
-          {set.error && <p role="alert" className="text-xs text-rose-700">{set.error.message}</p>}
+          {set.error && <p role="alert" className="text-xs text-danger-fg">{set.error.message}</p>}
           <div className="mt-4 flex flex-wrap justify-end gap-2">
-            <button type="button" disabled={set.isPending} onClick={() => setConsentOpen(false)} className="min-h-9 rounded-full border border-border px-4 text-xs">Cancel</button>
-            <button type="button" disabled={set.isPending} onClick={confirm} className="min-h-9 rounded-full bg-accent px-4 text-xs font-semibold text-accent-fg disabled:opacity-50">
+            <button type="button" disabled={set.isPending} onClick={() => setConsentOpen(false)} className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3.5 text-xs font-medium text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary disabled:opacity-50">Cancel</button>
+            <button type="button" disabled={set.isPending} onClick={confirm} className="inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action transition-colors hover:bg-action-hover disabled:opacity-50">
               {set.isPending ? 'Turning on…' : `Turn on and send lesson text to ${provider}`}
             </button>
           </div>

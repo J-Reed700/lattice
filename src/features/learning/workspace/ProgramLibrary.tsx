@@ -257,7 +257,7 @@ export function ProgramLibrary({ programs, loading, error, onRetry, onOpen, onBu
             const isFeatured = program.id === continuing?.id;
             const created = new Date(program.createdAt);
             const createdLabel = Number.isNaN(created.getTime()) ? 'date unavailable' : created.toLocaleDateString();
-            return <button type="button" key={program.id} onClick={() => onOpen(program.id)} className={`studio-program-row border border-border-subtle bg-surface shadow-sm ${isFeatured ? 'studio-program-row--featured' : ''}`}>
+            return <button type="button" key={program.id} onClick={() => onOpen(program.id)} className={`studio-program-row ${isFeatured ? 'studio-program-row--featured' : ''}`}>
               <span className="studio-program-cover" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
               <span className="studio-program-copy">
                 {isFeatured && <span className="studio-program-badge">Continue studying</span>}

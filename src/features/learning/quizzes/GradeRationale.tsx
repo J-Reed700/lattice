@@ -18,7 +18,7 @@ const verdictWords: Record<LearningCriterionVerdict, { label: string; icon: Reac
 
 export function CriterionVerdict({ verdict }: { verdict: LearningCriterionVerdict }) {
   const words = verdictWords[verdict];
-  return <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${words.className}`}><span aria-hidden="true">{words.icon}</span>{words.label}</span>;
+  return <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xxs font-semibold ${words.className}`}><span aria-hidden="true">{words.icon}</span>{words.label}</span>;
 }
 
 function sourceTitle(sources: LearningSourceDto[], id: string | null) {
@@ -31,9 +31,9 @@ export function HighlightedAnswer({ answer, criteria }: { answer: string; criter
   if (!answer.trim()) return <p className="text-sm italic text-text-muted">No answer given.</p>;
   return <div>
     <p className="whitespace-pre-wrap text-sm leading-7 text-text-secondary">{segments.map((segment, index) => (segment.quote
-      ? <mark key={index} data-quote={segment.quote} className="rounded bg-accent/15 px-0.5 text-text-primary">{segment.text}<sup className="ml-0.5 font-sans text-[10px] font-bold text-accent">{segment.quote}</sup><span className="sr-only"> (quote {segment.quote})</span></mark>
+      ? <mark key={index} data-quote={segment.quote} className="rounded bg-accent-muted px-0.5 text-text-primary">{segment.text}<sup className="ml-0.5 font-sans text-xxs font-semibold text-accent">{segment.quote}</sup><span className="sr-only"> (quote {segment.quote})</span></mark>
       : <span key={index}>{segment.text}</span>))}</p>
-    {loose.length > 0 && <ul className="mt-2 space-y-1 text-xs text-text-muted">{loose.map((item) => <li key={item.quote}><span className="font-bold text-accent">{item.quote}</span> “{item.text}”</li>)}</ul>}
+    {loose.length > 0 && <ul className="mt-2 space-y-1 text-xs text-text-muted">{loose.map((item) => <li key={item.quote}><span className="font-semibold text-accent">{item.quote}</span> “{item.text}”</li>)}</ul>}
   </div>;
 }
 
@@ -46,7 +46,7 @@ function CriterionRow({ criterion, quotes, sources, programId, ownerKey }: { cri
       ? criterion.sourceNumber
       : null;
   const citationExcerpts = criterion.sourceSupport?.anchors.map((anchor) => anchor.exact).filter(Boolean) ?? [];
-  return <li className="rounded-xl border border-border bg-surface px-4 py-3">
+  return <li className="rounded-xl border border-border-subtle bg-surface px-4 py-3">
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <CriterionVerdict verdict={criterion.verdict} />
       <span className="text-sm font-semibold text-text-primary">{criterion.title}</span>
@@ -69,7 +69,7 @@ function CriterionRow({ criterion, quotes, sources, programId, ownerKey }: { cri
       label="Source"
       className="mt-2"
     /> : showCitations && criterion.sourceQuote && (sourceNumber !== null ? (
-      <div className="mt-2 rounded-lg border border-border/70 bg-background/60 px-3 py-2">
+      <div className="mt-2 rounded-lg border border-border-subtle bg-bg/60 px-3 py-2">
         <CitationCard
           number={sourceNumber}
           title={sourceTitle(sources, criterion.sourceVersionId)}
@@ -105,18 +105,18 @@ export function GradeRationale({ rationale, answer, lostPoints, statusWord, sour
 }) {
   const [open, setOpen] = useState(lostPoints);
   return <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)} className="group mt-4 rounded-xl border border-border-subtle bg-surface-sunken">
-    <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-2xl px-4 text-sm font-semibold text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent">
+    <summary className="flex h-9 cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 text-xs font-semibold text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">
       <span>{lostPoints ? 'Why this lost points' : 'How this was graded'}</span>
-      <ChevronDown size={16} aria-hidden="true" className="text-text-muted transition group-open:rotate-180" />
+      <ChevronDown size={15} aria-hidden="true" className="text-text-muted transition group-open:rotate-180" />
     </summary>
     <div className="space-y-4 px-4 pb-4">
       <p className="font-serif text-base leading-7 text-text-primary">{rationale.summary}</p>
       <section aria-label="Your answer">
-        <h5 className="text-[10px] font-semibold uppercase tracking-[.15em] text-text-muted">Your answer</h5>
+        <h5 className="text-xxs font-semibold uppercase tracking-[.15em] text-text-muted">Your answer</h5>
         <div className="mt-1.5 rounded-xl bg-surface px-4 py-3"><HighlightedAnswer answer={answer} criteria={rationale.criteria} /></div>
       </section>
       <section aria-label="Criteria">
-        <h5 className="text-[10px] font-semibold uppercase tracking-[.15em] text-text-muted">Criteria</h5>
+        <h5 className="text-xxs font-semibold uppercase tracking-[.15em] text-text-muted">Criteria</h5>
         <div className="mt-1.5"><RationaleCriteria rationale={rationale} answer={answer} sources={sources} programId={programId} ownerKey={ownerKey} /></div>
       </section>
       <p className="text-xs text-text-muted">{graderLine(rationale, statusWord)}</p>

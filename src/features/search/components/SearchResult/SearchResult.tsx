@@ -186,27 +186,8 @@ export function RelevanceMeter({
   );
 }
 
-export function getSearchTypeTone(typeLabel: string): string {
-  const lower = typeLabel.toLowerCase();
-  if (lower === 'web' || lower === 'html') {
-    return 'bg-sky-500/10 text-sky-700 ring-1 ring-inset ring-sky-500/15 dark:bg-sky-400/15 dark:text-sky-300 dark:ring-sky-400/20';
-  }
-  if (lower === 'markdown' || lower === 'md') {
-    return 'bg-accent-muted text-accent ring-1 ring-inset ring-accent/15';
-  }
-  if (lower === 'pdf') {
-    return 'bg-rose-500/10 text-rose-700 ring-1 ring-inset ring-rose-500/15 dark:bg-rose-400/15 dark:text-rose-300 dark:ring-rose-400/20';
-  }
-  if (lower === 'code' || lower === 'json') {
-    return 'bg-teal-500/10 text-teal-700 ring-1 ring-inset ring-teal-500/15 dark:bg-teal-400/15 dark:text-teal-300 dark:ring-teal-400/20';
-  }
-  if (lower === 'spreadsheet' || lower === 'csv') {
-    return 'bg-emerald-500/10 text-emerald-700 ring-1 ring-inset ring-emerald-500/15 dark:bg-emerald-400/15 dark:text-emerald-300 dark:ring-emerald-400/20';
-  }
-  if (lower === 'word' || lower === 'docx' || lower === 'epub') {
-    return 'bg-amber-500/10 text-amber-700 ring-1 ring-inset ring-amber-500/15 dark:bg-amber-400/15 dark:text-amber-300 dark:ring-amber-400/20';
-  }
-  return 'bg-slate-500/10 text-slate-700 ring-1 ring-inset ring-slate-500/15 dark:bg-slate-400/15 dark:text-slate-300 dark:ring-slate-400/20';
+export function getSearchTypeTone(_typeLabel?: string): string {
+  return 'bg-surface-sunken text-text-secondary ring-1 ring-inset ring-border-subtle';
 }
 
 function SearchResultComponent({

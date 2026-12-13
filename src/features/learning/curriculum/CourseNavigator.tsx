@@ -27,7 +27,7 @@ export function CourseNavigator({ modules, moduleId, lessonId, disabled, onModul
       keywords: module.lessons.map((lesson) => lesson.title),
       indicator: module.lessons.length > 0 && module.lessons.every((lesson) => lesson.completed)
         ? <Check size={14} aria-hidden="true" />
-        : <span className="font-mono text-[10px]" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>,
+        : <span className="font-mono text-xxs" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>,
     };
   });
   const lessonOptions = [

@@ -18,13 +18,13 @@ export const ImportScopeSelect = ({
   className = '',
 }: ImportScopeSelectProps) => (
   <label
-    className={`inline-flex items-center gap-2 text-xs text-[hsl(var(--text-secondary))] ${className}`.trim()}
+    className={`inline-flex items-center gap-1.5 text-xs text-text-secondary ${className}`.trim()}
   >
-    <span className="text-[hsl(var(--text-muted))]">Scope</span>
+    <span className="text-text-muted">Scope</span>
     <select
       value={value}
       onChange={(event) => onChange(event.target.value)}
-      className="min-w-48 rounded-sm border border-border-default bg-surface-raised px-2 py-1 text-sm text-[hsl(var(--text-primary))] focus:outline-hidden focus:ring-2 focus:ring-[hsl(var(--ring))]"
+      className="h-7 max-w-44 rounded-md border-0 bg-transparent pl-1.5 pr-6 text-xs font-medium text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
     >
       {allowUnscoped && <option value="">Unscoped</option>}
       {spaces.map((space) => (

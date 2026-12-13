@@ -209,7 +209,7 @@ describe('ToastContainer', () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it('should dismiss all toasts on Escape key', () => {
+  it('should dismiss all toasts on Escape key', async () => {
     toast.success('Test');
     render(<ToastContainer />);
 
@@ -217,8 +217,26 @@ describe('ToastContainer', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' });
 
-    waitFor(() => {
+    await waitFor(() => {
       expect(screen.queryByText('Test')).not.toBeInTheDocument();
+    });
+  });
+
+  it('should still dismiss toasts on Escape even when a dialog is open', async () => {
+    toast.success('Dialog toast');
+    render(
+      <>
+        <div role="dialog" aria-label="Sample dialog" />
+        <ToastContainer />
+      </>
+    );
+
+    expect(screen.getByText('Dialog toast')).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    await waitFor(() => {
+      expect(screen.queryByText('Dialog toast')).not.toBeInTheDocument();
     });
   });
 });

@@ -80,3 +80,21 @@ it('updates both document chrome and JS consumers when the OS theme changes', ()
   unmount();
   expect(listeners.size).toBe(0);
 });
+
+it('suppresses CSS transitions synchronously during a theme switch and cleans up immediately', () => {
+  settings.theme = 'dark';
+  const { rerender } = renderHook(useApplyTheme);
+  expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
+  expect(document.documentElement).not.toHaveAttribute('data-theme-switching');
+
+  const setAttributeSpy = vi.spyOn(document.documentElement, 'setAttribute');
+  const removeAttributeSpy = vi.spyOn(document.documentElement, 'removeAttribute');
+
+  settings.theme = 'light';
+  rerender();
+
+  expect(setAttributeSpy).toHaveBeenCalledWith('data-theme-switching', '');
+  expect(removeAttributeSpy).toHaveBeenCalledWith('data-theme-switching');
+  expect(document.documentElement).toHaveAttribute('data-theme', 'light');
+  expect(document.documentElement).not.toHaveAttribute('data-theme-switching');
+});

@@ -39,11 +39,11 @@ function Choice({ name, value, checked, disabled = false, onSelect, title, detai
 }) {
   return (
     <label className={cn(
-      'flex items-start gap-3 rounded-xl border p-4 transition focus-within:ring-2 focus-within:ring-ring',
+      'flex items-start gap-2.5 rounded-xl border p-3.5 transition-colors focus-within:ring-2 focus-within:ring-ring',
       disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
-      checked ? 'border-accent bg-accent-muted' : cn('border-border-subtle', !disabled && 'hover:border-border-default'),
+      checked ? 'border-accent bg-accent-muted/30 ring-1 ring-accent/20' : cn('border-border-subtle bg-surface', !disabled && 'hover:border-border-default'),
     )}>
-      <input type="radio" name={name} value={value} checked={checked} disabled={disabled} onChange={onSelect} className="mt-1 accent-[hsl(var(--accent))]" />
+      <input type="radio" name={name} value={value} checked={checked} disabled={disabled} onChange={onSelect} className="mt-0.5 h-4 w-4 shrink-0 appearance-none rounded-full border border-border-strong bg-surface transition-colors checked:border-[5px] checked:border-accent focus-visible:outline-hidden" />
       <span className="min-w-0">
         <span className="block text-xs font-semibold text-text-primary">{title}</span>
         <span className="mt-0.5 block text-xs leading-5 text-text-secondary">{detail}</span>
@@ -172,8 +172,8 @@ export function DrillChoose({ programId, options, onChange, onStart, onOpenAttem
 
   return (
     <>
-      <h2 className="font-serif text-2xl text-text-primary">Review drills</h2>
-      <p className="mt-2 max-w-2xl text-xs leading-6 text-text-secondary">
+      <h2 className="font-sans text-xl font-semibold tracking-tight text-text-primary">Review drills</h2>
+      <p className="mt-1.5 max-w-2xl text-xs leading-6 text-text-secondary">
         Review something you did not write, built from a lesson of this course, and find what is wrong in it. Then see every planted error, and what the lesson says about it.
       </p>
       {!view && !viewError && <p role="status" className="mt-4 text-xs text-text-secondary">{READING}</p>}

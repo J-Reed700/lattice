@@ -242,16 +242,16 @@ export function SimulationPanel({
   const finishLabel = isInterview ? 'Finish interview' : 'Finish simulation';
 
   return (
-    <section className="rounded-2xl border border-border-default bg-surface p-4 sm:p-5">
+    <section className="rounded-xl border border-border-subtle bg-surface p-4 sm:p-5">
       <div className="flex items-start gap-3">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-muted text-accent">
-          <Users size={18} aria-hidden="true" />
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-accent-muted text-accent">
+          <Users size={16} aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="text-xs font-semibold uppercase tracking-[.14em] text-accent">
+          <div className="text-xxs font-semibold uppercase tracking-[.14em] text-accent">
             {isInterview ? 'Company interview practice' : 'Role-based simulation'}
           </div>
-          <h3 className="mt-1 font-serif text-xl text-text-primary">
+          <h3 className="mt-1 font-sans text-lg font-semibold tracking-tight text-text-primary">
             {isInterview ? 'Answer one question at a time' : 'Take a role, respond to the situation'}
           </h3>
           <p className="mt-1 text-xs leading-5 text-text-secondary">
@@ -276,7 +276,7 @@ export function SimulationPanel({
               onChange={(event) => setTypedRoles({ ...typed, activityId: activity.id, learner: event.target.value })}
               maxLength={100}
               disabled={busy}
-              className="mt-1.5 w-full min-w-0 rounded-lg border border-border-default bg-surface px-3 py-2.5 text-sm text-text-primary"
+              className="mt-1.5 h-8 w-full min-w-0 rounded-lg border border-border-default bg-surface px-3 text-sm text-text-primary"
             />
           </label>
           <label className="text-xs font-medium text-text-secondary">
@@ -288,7 +288,7 @@ export function SimulationPanel({
               }
               maxLength={100}
               disabled={busy}
-              className="mt-1.5 w-full min-w-0 rounded-lg border border-border-default bg-surface px-3 py-2.5 text-sm text-text-primary"
+              className="mt-1.5 h-8 w-full min-w-0 rounded-lg border border-border-default bg-surface px-3 text-sm text-text-primary"
             />
           </label>
           <div className="space-y-1.5 sm:col-span-2">
@@ -296,7 +296,7 @@ export function SimulationPanel({
               type="button"
               disabled={busy || !learnerRole.trim() || !counterpartRole.trim()}
               onClick={begin}
-              className="inline-flex w-fit items-center gap-2 rounded-full bg-accent px-4 py-2.5 text-xs font-semibold text-accent-fg disabled:opacity-45"
+              className="inline-flex h-8 w-fit items-center gap-1.5 rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover disabled:opacity-45"
             >
               <Play size={13} aria-hidden="true" /> {isInterview ? 'Start interview' : 'Start simulation'}
             </button>
@@ -310,7 +310,7 @@ export function SimulationPanel({
         </div>
       ) : (
         <div className="mt-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface-sunken px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface-sunken px-3.5 py-2.5">
             <div className="text-xs text-text-secondary">
               <strong className="text-text-primary">{session.learnerRole}</strong> with{' '}
               <strong className="text-text-primary">{session.counterpartRole}</strong> ·{' '}
@@ -322,7 +322,7 @@ export function SimulationPanel({
                   type="button"
                   disabled={busy || !hasLearnerTurn}
                   onClick={end}
-                  className="rounded-full border border-border-default bg-surface px-3 py-2 text-xs font-medium text-text-primary hover:border-accent hover:text-accent disabled:opacity-40"
+                  className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised disabled:opacity-40"
                 >
                   {finishLabel}
                 </button>
@@ -333,7 +333,7 @@ export function SimulationPanel({
               <button
                 type="button"
                 onClick={onRestart}
-                className="rounded-full border border-border-default bg-surface px-3 py-2 text-xs font-medium text-text-primary hover:border-accent hover:text-accent"
+                className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised"
               >
                 Start another attempt
               </button>

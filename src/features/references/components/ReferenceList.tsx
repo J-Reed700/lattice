@@ -167,12 +167,8 @@ export function ReferenceList({
         }
       />
 
-      {/* Origin — one line */}
-      <div className="shrink-0 border-b border-border-subtle px-4 py-2">
+      <div className="shrink-0 space-y-2 border-b border-border-subtle px-4 pb-2.5 pt-1">
         <ReferenceOriginPicker value={originFilter} onChange={handleOriginChange} />
-      </div>
-
-      <div className="shrink-0 space-y-2.5 border-b border-border-subtle px-4 py-2.5">
         <SidebarSearch value={query} onChange={setQuery} placeholder="Search references" />
         <SidebarTabs value={statusChip} onChange={setStatusChip} options={FILTER_OPTIONS} />
       </div>

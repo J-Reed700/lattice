@@ -44,16 +44,16 @@ export function SavedSourcePreview({
   const readingMinutes = Math.max(1, Math.ceil(wordCount / 225));
 
   return (
-    <section className="mt-4 overflow-hidden rounded-2xl border border-border bg-bg" aria-label="Saved source">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-surface/70 px-4 py-3 sm:px-5">
+    <section className="mt-4 overflow-hidden rounded-xl border border-border-subtle bg-bg" aria-label="Saved source">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle bg-surface-sunken/50 px-4 py-2.5 sm:px-5">
         <div>
           <p className="text-xs font-medium text-text-primary">Saved source</p>
-          <p className="mt-0.5 text-[10px] text-text-muted">
+          <p className="mt-0.5 text-xxs text-text-muted">
             {wordCount.toLocaleString()} words · about {readingMinutes} min
           </p>
         </div>
       </header>
-      <div className="px-5 py-5 sm:px-7">
+      <div className="px-5 py-5 sm:px-6">
         {opening.empty ? (
           <p className="font-serif text-[15px] leading-7 text-text-secondary">This saved version has no text.</p>
         ) : (
@@ -62,14 +62,14 @@ export function SavedSourcePreview({
             {(opening.truncated || overflows) && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-linear-to-t from-background to-transparent"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-linear-to-t from-bg to-transparent"
               />
             )}
           </div>
         )}
-        <details className="mt-4 group">
-          <summary className="cursor-pointer text-[11px] font-medium text-text-muted hover:text-text-primary">Exact capture</summary>
-          <p className="mt-3 rounded-lg border border-border bg-surface px-3 py-2 text-[10px] leading-4 text-text-muted">
+        <details className="group mt-4 border-t border-border-subtle pt-3">
+          <summary className="cursor-pointer text-xs font-medium text-text-muted transition-colors hover:text-text-primary">Exact capture</summary>
+          <p className="mt-2.5 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xxs leading-4 text-text-muted">
             This is the immutable text used for evidence, search, and the saved content hash.
           </p>
           <pre className="mt-3 max-h-[60vh] overflow-auto whitespace-pre-wrap wrap-break-word font-mono text-xs leading-6 text-text-secondary">{fullText}</pre>

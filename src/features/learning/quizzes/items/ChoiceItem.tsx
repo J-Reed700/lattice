@@ -4,7 +4,7 @@ import { optionLetter, type EditorProps, type ReviewProps } from '@/features/lea
 import { KeyExplanation, PartMark, ReasonLine } from '@/features/learning/quizzes/items/ReviewParts';
 import { moveRoving } from '@/features/learning/quizzes/items/roving';
 
-const rowBase = 'flex min-h-11 w-full items-start gap-3 rounded-xl border px-4 py-3 text-left text-sm leading-6 transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-60';
+const rowBase = 'flex min-h-10 w-full items-start gap-3 rounded-xl border px-3.5 py-2.5 text-left text-sm leading-6 transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60';
 
 /** One pill row of a radiogroup. Arrow keys move the choice, as in a native group. */
 export function ChoiceRow({ label, letter, checked, focusable, disabled, onSelect }: {
@@ -16,8 +16,8 @@ export function ChoiceRow({ label, letter, checked, focusable, disabled, onSelec
   };
   return <button type="button" role="radio" aria-checked={checked} tabIndex={focusable ? 0 : -1} disabled={disabled}
     onClick={() => onSelect()} onKeyDown={onKeyDown}
-    className={`${rowBase} ${checked ? 'border-accent bg-accent/5 text-text-primary ring-1 ring-accent/30' : 'border-border text-text-secondary hover:bg-bg'}`}>
-    <span aria-hidden="true" className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border text-xs font-semibold ${checked ? 'border-accent bg-accent text-accent-fg' : 'border-border text-text-muted'}`}>{letter}</span>
+    className={`${rowBase} ${checked ? 'border-accent bg-accent-muted/35 text-text-primary ring-1 ring-accent/25' : 'border-border-subtle bg-surface text-text-secondary hover:border-border-default hover:bg-surface-raised'}`}>
+    <span aria-hidden="true" className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border text-xs font-semibold ${checked ? 'border-accent bg-accent text-accent-fg' : 'border-border-default text-text-muted'}`}>{letter}</span>
     <span className="min-w-0 pt-px">{label}</span>
   </button>;
 }
@@ -53,8 +53,8 @@ export function ChoiceReview({ item, draft, reveal }: ReviewProps) {
     .filter(({ index, why }) => why.trim() && index !== chosen && !reveal.correctIndices.includes(index));
   return <div>
     <ul className="space-y-2">{item.options.map((option, index) => <li key={`${index}-${option}`}
-      className={`flex flex-wrap items-start gap-3 rounded-xl border px-4 py-2.5 text-sm leading-6 ${reveal.correctIndices.includes(index) ? 'border-emerald-500/30 bg-emerald-500/5' : index === chosen ? 'border-rose-500/30 bg-rose-500/5' : 'border-border'}`}>
-      <span aria-hidden="true" className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-border text-xs font-semibold text-text-muted">{optionLetter(index)}</span>
+      className={`flex flex-wrap items-start gap-3 rounded-xl border px-3.5 py-2.5 text-sm leading-6 ${reveal.correctIndices.includes(index) ? 'border-success/30 bg-success-muted/45' : index === chosen ? 'border-danger/30 bg-danger-muted/45' : 'border-border-subtle'}`}>
+      <span aria-hidden="true" className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-border-default text-xs font-semibold text-text-muted">{optionLetter(index)}</span>
       <span className="min-w-0 flex-1 text-text-secondary">{option}</span>
       {choiceWords(index === chosen, reveal.correctIndices.includes(index))}
     </li>)}</ul>

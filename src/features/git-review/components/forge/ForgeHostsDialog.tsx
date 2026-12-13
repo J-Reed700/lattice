@@ -15,7 +15,7 @@ export function ForgeHostsDialog({ onClose }: { onClose: () => void }) {
           <DialogTitle>Code hosts</DialogTitle>
           <DialogDescription>Where Lattice reads change requests from, and publishes your comments to when you choose.</DialogDescription>
         </DialogHeader>
-        <ForgeHostsSettings />
+        <ForgeHostsSettings inDialog />
       </DialogContent>
     </Dialog>
   );

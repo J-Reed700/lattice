@@ -20,17 +20,17 @@ export function ActivityShelf({
 }) {
   return (
     <aside className="min-w-0 space-y-4">
-      <section className="rounded-2xl border border-border bg-surface p-4">
+      <section className="rounded-xl border border-border-subtle bg-surface p-4">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <div className="text-xs font-semibold uppercase tracking-[.15em] text-text-muted">
+            <div className="text-xxs font-semibold uppercase tracking-[.15em] text-text-muted">
               Activity shelf
             </div>
-            <h3 className="mt-1 font-serif text-xl text-text-primary">
+            <h3 className="mt-1 font-sans text-base font-semibold tracking-tight text-text-primary">
               {lesson?.title ?? "Choose a lesson"}
             </h3>
           </div>
-          <span className="rounded-full bg-bg px-2.5 py-1 text-xs text-text-muted">
+          <span className="rounded-md bg-surface-sunken px-2 py-0.5 text-xs text-text-muted">
             {activities.length}
           </span>
         </div>
@@ -69,11 +69,11 @@ export function ActivityShelf({
                   <span className="truncate text-xs font-semibold uppercase tracking-[.12em] text-accent">
                     {activity.kind.replace("_", " ")}
                   </span>
-                  <span className="text-xs capitalize text-text-muted">
+                  <span className="shrink-0 text-xs capitalize text-text-muted">
                     {activity.status}
                   </span>
                 </span>
-                <span className="mt-1 block font-serif text-base leading-5 text-text-primary">
+                <span className="mt-1 block font-sans text-sm font-semibold leading-5 text-text-primary">
                   {activity.title}
                 </span>
                 <span className="mt-2 line-clamp-2 block text-xs leading-4 text-text-secondary">

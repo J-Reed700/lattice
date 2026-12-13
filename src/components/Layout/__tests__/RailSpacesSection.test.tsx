@@ -314,7 +314,7 @@ describe('RailSpacesSection', () => {
     expect(screen.getByRole('button', { name: 'More spaces (6 more)' })).toBeInTheDocument();
   });
 
-  it('uses the full active pill only when on Chat to avoid dual competing active pills off Chat', async () => {
+  it('uses the tonal active highlight only when on Chat to avoid competing with the active route pill', async () => {
     conversationUiStore.setState({ selectedSpaceId: 'sp-1' });
     api.listConversationSpaces.mockResolvedValue({
       ok: true,
@@ -324,10 +324,10 @@ describe('RailSpacesSection', () => {
     const { rerenderWith } = renderSpaces({ isOnChat: false });
     const offChatBtn = await screen.findByRole('button', { name: 'Space: Research' });
     expect(offChatBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(offChatBtn).not.toHaveClass('bg-surface');
+    expect(offChatBtn).not.toHaveClass('bg-[hsl(var(--text-primary)/0.07)]');
 
     rerenderWith({ compact: false, isOnChat: true, initialPath: '/chat' });
     const onChatBtn = await screen.findByRole('button', { name: 'Space: Research' });
-    expect(onChatBtn).toHaveClass('bg-surface', 'shadow-sm', 'ring-1', 'ring-border-subtle');
+    expect(onChatBtn).toHaveClass('bg-[hsl(var(--text-primary)/0.07)]', 'text-text-primary');
   });
 });

@@ -123,23 +123,23 @@ function Card({ id, programId, definition, promise, badge, onStart }: CardProps)
   const handleChange = useCallback((next: Record<string, string>) => setValues(next), []);
 
   return (
-    <article data-testid={`card-${id}`} aria-labelledby={`${uid}-title`} className="flex flex-col justify-between gap-4 rounded-xl border border-border-subtle bg-surface p-5 shadow-sm transition-shadow hover:border-border-default hover:shadow-md">
+    <article data-testid={`card-${id}`} aria-labelledby={`${uid}-title`} className="flex flex-col justify-between gap-3.5 rounded-xl border border-border-subtle bg-surface p-4 transition-colors hover:border-border-default">
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <span className="grid h-9 w-9 place-items-center rounded-lg bg-accent-muted text-accent">
-            <Icon className="h-4.5 w-4.5" aria-hidden="true" />
+          <span className="grid h-8 w-8 place-items-center rounded-lg bg-accent-muted text-accent">
+            <Icon className="h-4 w-4" aria-hidden="true" />
           </span>
           {badge && (
-            <span className="inline-flex min-h-6 items-center gap-1.5 rounded-md bg-accent-muted px-2 py-0.5 text-xs font-semibold text-accent">
+            <span className="inline-flex h-6 items-center gap-1 rounded-md bg-accent-muted px-2 text-xxs font-semibold text-accent">
               <Sparkles className="h-3 w-3" aria-hidden="true" />
               {badge}
             </span>
           )}
         </div>
-        <h3 id={`${uid}-title`} className="font-sans text-base font-semibold tracking-[-0.02em] text-text-primary">
+        <h3 id={`${uid}-title`} className="font-sans text-base font-semibold tracking-tight text-text-primary">
           {title}
         </h3>
-        <p id={`${uid}-promise`} className="text-sm text-text-secondary">
+        <p id={`${uid}-promise`} className="text-xs leading-relaxed text-text-secondary">
           {promise}
         </p>
         <StartSentence
@@ -156,7 +156,7 @@ function Card({ id, programId, definition, promise, badge, onStart }: CardProps)
         type="button"
         aria-label={`Start ${title}`}
         onClick={() => onStart(values)}
-        className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-accent px-4 text-sm font-semibold text-accent-fg hover:opacity-90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex h-8 w-full items-center justify-center rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action transition-colors hover:bg-action-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
       >
         Start
       </button>
@@ -200,11 +200,11 @@ export function PracticeHome({ programId, goal, lessonId, onStart, onOpenTarget,
   const showBuildFailed = codingBuild?.phase.kind === 'failed';
 
   return (
-    <div data-testid="practice-home" className="space-y-8">
+    <div data-testid="practice-home" className="space-y-6">
       {(showActiveBuild || showBuiltReady || showBuildFailed) && (
         <section
           aria-label="Coding build status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-default bg-surface p-4"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface px-4 py-3"
         >
           <div className="min-w-0 flex-1">
             {showActiveBuild ? (
@@ -234,7 +234,7 @@ export function PracticeHome({ programId, goal, lessonId, onStart, onOpenTarget,
                     onResumeBuild?.(codingBuild.choice);
                   }
                 }}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-semibold text-accent-fg hover:opacity-90"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-action px-3 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover"
               >
                 Open build
               </button>
@@ -244,14 +244,14 @@ export function PracticeHome({ programId, goal, lessonId, onStart, onOpenTarget,
                 <button
                   type="button"
                   onClick={() => onResumeBuild?.(codingBuild.choice)}
-                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-semibold text-accent-fg hover:opacity-90"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-action px-3 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover"
                 >
                   Open problem
                 </button>
                 <button
                   type="button"
                   onClick={() => clearCodingBuild(programId)}
-                  className="inline-flex min-h-10 items-center rounded-lg border border-border-default px-3 text-xs font-medium text-text-secondary hover:bg-surface-raised"
+                  className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-secondary shadow-control hover:border-border-strong hover:bg-surface-raised hover:text-text-primary"
                 >
                   Dismiss
                 </button>
@@ -262,14 +262,14 @@ export function PracticeHome({ programId, goal, lessonId, onStart, onOpenTarget,
                 <button
                   type="button"
                   onClick={() => onResumeBuild?.(codingBuild.choice)}
-                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-semibold text-accent-fg hover:opacity-90"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-action px-3 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover"
                 >
                   View build
                 </button>
                 <button
                   type="button"
                   onClick={() => clearCodingBuild(programId)}
-                  className="inline-flex min-h-10 items-center rounded-lg border border-border-default px-3 text-xs font-medium text-text-secondary hover:bg-surface-raised"
+                  className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-secondary shadow-control hover:border-border-strong hover:bg-surface-raised hover:text-text-primary"
                 >
                   Dismiss
                 </button>
@@ -278,47 +278,51 @@ export function PracticeHome({ programId, goal, lessonId, onStart, onOpenTarget,
           </div>
         </section>
       )}
-      <PreparingFor
-        programId={programId}
-        goal={goal}
-        profile={profile}
-        loading={profileState.loading}
-        loadError={profileState.error}
-        onRetryLoad={profileState.retry}
-        onSaved={profileState.set}
-        onReload={profileState.reload}
-      />
 
       {continueItem && (
-        <section aria-labelledby="practice-continue-heading" className="rounded-xl border border-border-default bg-surface p-5">
-          <h2 id="practice-continue-heading" className="text-xs font-semibold uppercase tracking-wider text-text-muted">
-            Continue
-          </h2>
-          <p className="mt-1 text-base font-medium text-text-primary">{continueItem.title}</p>
-          <p className="text-sm text-text-secondary">
-            {CARD_LABELS[continueItem.card]} · {continueItem.detail}
-            {continueItem.stoppedAt ? ` · ${continueItem.stoppedAt}` : ''}
-          </p>
+        <section aria-labelledby="practice-continue-heading" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface px-4 py-3.5">
+          <div className="min-w-0 flex-1">
+            <h2 id="practice-continue-heading" className="text-xxs font-semibold uppercase tracking-wider text-text-muted">
+              Continue
+            </h2>
+            <p className="mt-0.5 text-sm font-semibold text-text-primary">{continueItem.title}</p>
+            <p className="text-xs text-text-secondary">
+              {CARD_LABELS[continueItem.card]} · {continueItem.detail}
+              {continueItem.stoppedAt ? ` · ${continueItem.stoppedAt}` : ''}
+            </p>
+          </div>
           <button
             type="button"
             onClick={() => onOpenTarget(continueItem.target)}
-            className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-fg hover:opacity-90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             Continue
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </section>
       )}
 
-      <DueStrip items={due.items} loading={due.loading} error={due.error} onRetry={due.retry} onStart={onStartDue} />
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 [&:has(form)>section:first-child]:lg:col-span-2">
+        <PreparingFor
+          programId={programId}
+          goal={goal}
+          profile={profile}
+          loading={profileState.loading}
+          loadError={profileState.error}
+          onRetryLoad={profileState.retry}
+          onSaved={profileState.set}
+          onReload={profileState.reload}
+        />
+        <DueStrip items={due.items} loading={due.loading} error={due.error} onRetry={due.retry} onStart={onStartDue} />
+      </div>
 
       <section aria-labelledby="practice-start-heading" className="space-y-3">
-        <h2 id="practice-start-heading" className="font-sans text-lg font-semibold tracking-[-0.02em] text-text-primary">
+        <h2 id="practice-start-heading" className="font-sans text-lg font-semibold tracking-tight text-text-primary">
           Start something new
         </h2>
         {fitStatus.checking && <StatusLine state={{ kind: 'busy', label: 'Checking whether this course teaches code…' }} />}
         {fitStatus.error && <StatusLine state={{ kind: 'error', message: fitStatus.error, retry: fitStatus.retry }} />}
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
           {cards.map((id) => (
             <Card
               key={id}

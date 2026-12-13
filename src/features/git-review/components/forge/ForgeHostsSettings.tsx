@@ -5,6 +5,7 @@ import { ShieldCheck } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/Checkbox';
+import { SettingsSection } from '@/components/ui/SettingsSection';
 import type * as Wire from '@/lib/bindings';
 import { toast } from '@/stores/toastStore';
 
@@ -103,7 +104,14 @@ function HostRow({ entry }: { entry: Entry }) {
               {connected ? 'Replace token' : 'Connect'}
             </Button>
             {connected && (
-              <Button type="button" size="sm" variant="ghost" aria-label={`Remove ${entry.host}`} onClick={() => setRemoving(true)}>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                aria-label={`Remove ${entry.host}`}
+                className="text-text-secondary hover:bg-danger-muted hover:text-danger-fg"
+                onClick={() => setRemoving(true)}
+              >
                 Remove
               </Button>
             )}
@@ -111,13 +119,15 @@ function HostRow({ entry }: { entry: Entry }) {
         )}
       </div>
       {connected && !editing && (
-        <Checkbox
-          label="Read only"
-          description="Lattice reads this host and never offers to publish to it."
-          checked={saved.readOnly}
-          disabled={save.isPending}
-          onCheckedChange={setReadOnly}
-        />
+        <div className="pl-7">
+          <Checkbox
+            label="Read only"
+            description="Lattice reads this host and never offers to publish to it."
+            checked={saved.readOnly}
+            disabled={save.isPending}
+            onCheckedChange={setReadOnly}
+          />
+        </div>
       )}
       {editing && (
         <TokenForm
@@ -159,7 +169,7 @@ function HostRow({ entry }: { entry: Entry }) {
  * given, each with who its token is for, and the two most common ready to
  * connect. A token is pasted once, tested at once and kept in the keychain.
  */
-export function ForgeHostsSettings() {
+export function ForgeHostsSettings({ inDialog = false }: { inDialog?: boolean }) {
   const hosts = useForgeHosts();
   const [adding, setAdding] = useState(false);
   const connection = useConnectForgeHost();
@@ -175,9 +185,15 @@ export function ForgeHostsSettings() {
     }
   };
 
-  return (
-    <section aria-label="Code hosts" className="flex flex-col gap-3">
-      <div className="flex items-start gap-2 rounded-lg bg-surface-sunken px-3 py-2 text-xs leading-relaxed text-text-secondary">
+  const addButton = !adding ? (
+    <Button type="button" variant="outline" size="sm" onClick={() => setAdding(true)}>
+      Add host…
+    </Button>
+  ) : null;
+
+  const content = (
+    <div className="flex flex-col gap-3">
+      <div className="mt-3 flex items-start gap-2.5 rounded-lg border border-border-subtle bg-surface-sunken/70 px-3 py-2.5 text-xs leading-relaxed text-text-secondary">
         <ShieldCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-text-muted" />
         <p>
           Connect a code host to review its {EVERY_NOUN_PLURAL} here: read the description, the conversation and every code thread,
@@ -210,10 +226,22 @@ export function ForgeHostsSettings() {
           }}
         />
       ) : (
-        <Button type="button" variant="outline" className="self-start" onClick={() => setAdding(true)}>
-          Add host…
-        </Button>
+        inDialog && <div className="self-start">{addButton}</div>
       )}
-    </section>
+    </div>
+  );
+
+  if (inDialog) {
+    return (
+      <section aria-label="Code hosts" className="flex flex-col">
+        {content}
+      </section>
+    );
+  }
+
+  return (
+    <SettingsSection title="Code hosts" actions={addButton} className="mb-0">
+      {content}
+    </SettingsSection>
   );
 }

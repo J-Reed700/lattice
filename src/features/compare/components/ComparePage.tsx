@@ -129,7 +129,7 @@ export function ComparePage() {
   const body = (() => {
     if (documentIds.length < 2) {
       return (
-        <div className="rounded-xl border border-border-subtle bg-surface p-6 shadow-sm">
+        <div className="rounded-xl border border-border-subtle bg-surface p-6">
           <EmptyState
             className="py-16"
             icon={<Columns3 />}
@@ -143,7 +143,7 @@ export function ComparePage() {
     if (!hasRun || columns.length === 0) return null;
     if (query.isPending || query.isFetching) {
       return (
-        <div className="rounded-xl border border-border-subtle bg-surface p-6 shadow-sm">
+        <div className="rounded-xl border border-border-subtle bg-surface p-6">
           <p className="inline-flex items-center gap-2 text-sm text-text-tertiary">
             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             Reading {documentIds.length} {documentIds.length === 1 ? 'document' : 'documents'}…
@@ -153,7 +153,7 @@ export function ComparePage() {
     }
     if (query.error) {
       return (
-        <div className="space-y-3 rounded-xl border border-border-subtle bg-surface p-6 shadow-sm">
+        <div className="space-y-3 rounded-xl border border-border-subtle bg-surface p-6">
           <p className="text-sm text-danger-fg">
             Couldn’t build the table. {query.error.message}
           </p>
@@ -170,7 +170,7 @@ export function ComparePage() {
     }
     if (!table || table.rows.length === 0) {
       return (
-        <div className="rounded-xl border border-border-subtle bg-surface p-6 shadow-sm">
+        <div className="rounded-xl border border-border-subtle bg-surface p-6">
           <p className="text-sm text-text-tertiary">Nothing to compare.</p>
         </div>
       );
@@ -188,7 +188,7 @@ export function ComparePage() {
 
   return (
     <main className="h-full overflow-y-auto bg-bg">
-      <div className="mx-auto w-full max-w-[1100px] px-6 pt-10 pb-16">
+      <div className="mx-auto w-full max-w-[1100px] px-8 pt-8 pb-16">
         <PageHeader
           title="Compare"
           meta={metaLine}

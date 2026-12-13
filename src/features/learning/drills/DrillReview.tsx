@@ -114,24 +114,24 @@ export function DrillReview({ drill, back }: { drill: CodeReviewDrill; back: Rea
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border-default px-4 py-3 sm:px-6">
-        {back}
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border-subtle px-4 py-2.5 sm:px-5">
         <div className="min-w-0">
-          <h2 className="truncate font-serif text-lg text-text-primary">{session.drill.title}</h2>
+          <h2 className="truncate font-sans text-base font-semibold tracking-tight text-text-primary">{session.drill.title}</h2>
           <p className="text-xs text-text-muted">{drillMeta(session.drill, session.mode)}</p>
         </div>
-        {session.limitMs !== null && (
-          <div className="ml-auto">
+        <div className="ml-auto flex flex-wrap items-center gap-2.5">
+          {session.limitMs !== null && (
             <DrillClock startedAt={session.startedAt} limitMs={session.limitMs} />
-          </div>
-        )}
+          )}
+          {back}
+        </div>
       </header>
 
-      <p className="border-b border-border-subtle bg-surface-sunken px-4 py-2 text-xs font-medium text-text-secondary sm:px-6">
+      <p className="border-b border-border-subtle bg-surface-sunken px-4 py-2 text-xs font-medium text-text-secondary sm:px-5">
         {taskLine(passage, session.drill.issues)}
       </p>
 
-      <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4 sm:p-6 lg:grid-cols-[minmax(0,1fr)_minmax(22rem,28rem)] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
+      <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_minmax(22rem,28rem)] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
         <div className="h-[32rem] min-h-0 lg:h-full">
           <MaterialPane
             drill={session.drill}
@@ -147,7 +147,7 @@ export function DrillReview({ drill, back }: { drill: CodeReviewDrill; back: Rea
           />
         </div>
 
-        <div className="flex min-h-0 flex-col gap-4 lg:overflow-y-auto lg:pr-1">
+        <div className="flex min-h-0 flex-col gap-3.5 lg:overflow-y-auto lg:pr-1">
           <ReviewComposer
             key={editing?.id ?? 'new'}
             material={kind}
@@ -168,7 +168,7 @@ export function DrillReview({ drill, back }: { drill: CodeReviewDrill; back: Rea
             onMove={(finding, delta) => review.move(finding.id, delta)}
           />
 
-          <section aria-labelledby="drill-fix-title" className="rounded-2xl border border-border-default bg-surface p-4">
+          <section aria-labelledby="drill-fix-title" className="rounded-xl border border-border-subtle bg-surface p-3.5">
             <h3 id="drill-fix-title" className="text-xs font-semibold text-text-primary">Your fix</h3>
             <p className="mt-1 text-xs leading-5 text-text-secondary">
               {passage
@@ -176,7 +176,7 @@ export function DrillReview({ drill, back }: { drill: CodeReviewDrill; back: Rea
                 : 'Optional. Edit your own copy of the files; only the files you change are handed in.'}
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Button type="button" variant="outline" aria-expanded={writingFix} onClick={() => setWritingFix((open) => !open)}>
+              <Button type="button" variant="outline" size="sm" aria-expanded={writingFix} onClick={() => setWritingFix((open) => !open)}>
                 {writingFix ? (passage ? 'Back to the explanation' : 'Back to the code') : 'Write a fix (optional)'}
               </Button>
               {changed > 0 && (
@@ -190,9 +190,9 @@ export function DrillReview({ drill, back }: { drill: CodeReviewDrill; back: Rea
             </div>
           </section>
 
-          <div className="sticky bottom-0 mt-auto space-y-3 border-t border-border-default bg-bg pb-1 pt-3">
+          <div className="sticky bottom-0 mt-auto space-y-2.5 border-t border-border-subtle bg-surface pb-1 pt-3">
             {failure && <DrillFailure failure={failure} onRetry={retry} />}
-            <Button type="button" size="lg" className="w-full" disabled={review.submitting} onClick={handIn}>
+            <Button type="button" className="w-full" disabled={review.submitting} onClick={handIn}>
               {review.submitting ? 'Submitting…' : 'Submit review'}
             </Button>
           </div>

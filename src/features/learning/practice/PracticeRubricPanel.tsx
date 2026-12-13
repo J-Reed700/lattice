@@ -75,15 +75,15 @@ export function RubricPanel({
 
 export function ResultPanel({ result }: { result: NonNullable<LearningPracticeSessionDto['result']> }) {
   return (
-    <section aria-labelledby="workbench-result-heading" className="rounded-2xl border border-success-muted bg-surface p-5 sm:p-6">
+    <section aria-labelledby="workbench-result-heading" className="rounded-xl border border-success/30 bg-surface p-5 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <div className="text-xs font-semibold uppercase tracking-[.15em] text-success-fg">Response evidence</div>
-          <h4 id="workbench-result-heading" className="mt-1 font-serif text-xl text-text-primary">
+          <div className="text-xxs font-semibold uppercase tracking-[.15em] text-success-fg">Response evidence</div>
+          <h4 id="workbench-result-heading" className="mt-1 font-sans text-lg font-semibold tracking-tight text-text-primary">
             Feedback on revision {result.artifactRevision}
           </h4>
         </div>
-        <span className="rounded-full bg-surface-sunken px-3 py-1.5 text-xs font-semibold uppercase tracking-wider text-text-muted">
+        <span className="rounded-md bg-surface-sunken px-2.5 py-1 text-xxs font-semibold uppercase tracking-wider text-text-muted">
           {result.gradeStatus}
         </span>
       </div>
@@ -92,10 +92,10 @@ export function ResultPanel({ result }: { result: NonNullable<LearningPracticeSe
       </p>
       <div className="mt-4 grid gap-2 sm:grid-cols-2">
         {result.evidence.map((item, i) => (
-          <article key={`${item.dimension}-${i}`} className="rounded-xl border border-border-default bg-surface p-3">
+          <article key={`${item.dimension}-${i}`} className="rounded-xl border border-border-subtle bg-surface p-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-text-primary">{dimensionName(item.dimension)}</span>
-              <span className={`rounded-full px-2 py-1 text-xs uppercase tracking-wider ${item.observed ? 'bg-success-muted text-success-fg' : 'bg-surface-sunken text-text-muted'}`}>
+              <span className={`rounded-md px-2 py-0.5 text-xxs uppercase tracking-wider ${item.observed ? 'bg-success-muted text-success-fg' : 'bg-surface-sunken text-text-muted'}`}>
                 {item.observed ? 'Observed' : 'Not observed'}
               </span>
             </div>
@@ -136,8 +136,8 @@ export function ConfirmDialog({
     <Dialog open onOpenChange={(open) => { if (!open) onCancel(); }}>
       <DialogContent
         hideClose
-        overlayClassName="fixed inset-0 z-50 bg-bg/80"
-        className="block max-w-md rounded-2xl border border-border-default bg-surface p-6 shadow-2xl"
+        overlayClassName="fixed inset-0 z-50 bg-overlay"
+        className="block max-w-md rounded-xl border border-border-default bg-surface p-6 shadow-lg"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           cancelRef.current?.focus();
@@ -148,10 +148,10 @@ export function ConfirmDialog({
         onInteractOutside={(event) => event.preventDefault()}
       >
         <DialogTitle asChild>
-          <h3 className="font-serif text-2xl text-text-primary">{title}</h3>
+          <h3 className="font-sans text-lg font-semibold tracking-tight text-text-primary">{title}</h3>
         </DialogTitle>
         <DialogDescription asChild>
-          <p className="mt-3 text-sm leading-6 text-text-secondary">{description}</p>
+          <p className="mt-2.5 text-sm leading-6 text-text-secondary">{description}</p>
         </DialogDescription>
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <button
@@ -159,7 +159,7 @@ export function ConfirmDialog({
             type="button"
             disabled={pending}
             onClick={onCancel}
-            className="rounded-full border border-border-default px-4 py-2.5 text-xs font-medium text-text-secondary disabled:opacity-50"
+            className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3.5 text-xs font-medium text-text-secondary shadow-control hover:border-border-strong hover:bg-surface-raised hover:text-text-primary disabled:opacity-50"
           >
             Keep working
           </button>
@@ -167,7 +167,7 @@ export function ConfirmDialog({
             type="button"
             disabled={pending}
             onClick={onConfirm}
-            className="rounded-full bg-accent px-4 py-2.5 text-xs font-semibold text-accent-fg disabled:opacity-50"
+            className="inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover disabled:opacity-50"
           >
             {pending ? 'Saving…' : confirmLabel}
           </button>

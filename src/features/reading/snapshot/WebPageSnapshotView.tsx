@@ -35,9 +35,9 @@ export interface WebPageSnapshotViewProps {
 }
 
 const primaryButton =
-  'inline-flex h-8 items-center rounded-md bg-[hsl(var(--accent))] px-3 text-sm font-medium text-[hsl(var(--accent-fg))] transition-colors duration-fast hover:bg-[hsl(var(--accent-hover))] disabled:cursor-not-allowed disabled:opacity-60';
+  'inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-ui font-medium text-action-fg shadow-action transition-colors duration-fast hover:bg-action-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60';
 const secondaryButton =
-  'inline-flex h-8 items-center rounded-md border border-border-default bg-surface-raised px-3 text-sm font-medium text-[hsl(var(--text-primary))] transition-colors duration-fast hover:bg-surface-hover';
+  'inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-ui font-medium text-text-primary shadow-control transition-colors duration-fast hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
 
 function SkeletonBars() {
   return (
@@ -87,7 +87,7 @@ function SnapshotFrame({ src, host, zoom }: SnapshotFrameProps) {
   };
 
   return (
-    <div className="relative h-full overflow-hidden rounded-md border border-border-subtle bg-white">
+    <div className="relative h-full overflow-hidden rounded-md border border-border-subtle bg-surface">
       <iframe
         ref={frameRef}
         sandbox=""
@@ -95,8 +95,9 @@ function SnapshotFrame({ src, host, zoom }: SnapshotFrameProps) {
         title={`Frozen copy of ${host}`}
         src={src}
         onLoad={onLoad}
-        className="block border-0"
+        className="block border-0 bg-white"
         style={{
+          colorScheme: 'light',
           transform: `scale(${zoom})`,
           transformOrigin: '0 0',
           width: `calc(100% / ${zoom})`,
@@ -104,7 +105,7 @@ function SnapshotFrame({ src, host, zoom }: SnapshotFrameProps) {
         }}
       />
       {loaded ? null : (
-        <div className="absolute inset-0 bg-white">
+        <div className="absolute inset-0 bg-surface">
           <SkeletonBars />
         </div>
       )}

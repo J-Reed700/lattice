@@ -26,7 +26,7 @@ import type {
 
 type Scope = 'source' | 'site' | 'site_subject';
 
-const FIELD = 'mt-1 w-full rounded-lg border border-border bg-bg px-2.5 py-2 text-xs text-text-primary';
+const FIELD = 'mt-1 h-8 w-full rounded-lg border border-border-default bg-surface px-2.5 text-xs text-text-primary';
 
 export function scopeOf(entry: LearningTrustOverrideDto): LearningTrustOverrideScopeDto {
   if (entry.scope === 'source') return { scope: 'source', programId: entry.programId, sourceId: entry.sourceId };
@@ -147,22 +147,22 @@ export function TrustOverrideMenu({
         aria-expanded={open}
         aria-controls={`${id}-menu`}
         onClick={() => (open ? close() : setOpen(true))}
-        className="inline-flex min-h-8 items-center gap-1 rounded-full border border-border px-3 font-medium text-text-primary hover:border-accent/50"
+        className="inline-flex h-8 items-center gap-1 rounded-lg border border-border-default bg-surface px-3 font-medium text-text-primary transition-colors hover:border-border-strong hover:bg-surface-raised"
       >
         Change trust… <ChevronDown size={13} aria-hidden="true" className={open ? 'rotate-180' : ''} />
       </button>
       {open && (
-        <form id={`${id}-menu`} aria-label={`Trust for ${sourceTitle}`} onSubmit={(event) => void apply(event)} className="mt-2 space-y-3 rounded-xl border border-border bg-bg p-3">
+        <form id={`${id}-menu`} aria-label={`Trust for ${sourceTitle}`} onSubmit={(event) => void apply(event)} className="mt-2.5 space-y-3 rounded-xl border border-border-subtle bg-bg p-3.5">
           {entry.overrides.length > 0 && (
             <section aria-label="Overrides in force">
-              <h4 className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">In force</h4>
+              <h4 className="text-xxs font-semibold uppercase tracking-wider text-text-muted">In force</h4>
               <ul className="mt-1 space-y-1">
                 {entry.overrides.map((override) => {
                   const line = overrideLines([override])[0];
                   return (
                     <li key={line} className="flex items-center justify-between gap-2">
                       <span className="text-text-primary">{line}</span>
-                      <button type="button" disabled={busy} onClick={() => void reset(override)} aria-label={`Reset: ${line}`} className="inline-flex min-h-8 items-center gap-1 rounded-full px-2 text-accent hover:underline disabled:opacity-50">
+                      <button type="button" disabled={busy} onClick={() => void reset(override)} aria-label={`Reset: ${line}`} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-accent hover:underline disabled:opacity-50">
                         <RotateCcw size={12} aria-hidden="true" /> Reset
                       </button>
                     </li>
@@ -214,11 +214,11 @@ export function TrustOverrideMenu({
           {impact
             ? <p role="status">{impactLine(impact, scope === 'source' ? 'source' : 'site')}</p>
             : fetched.isFetching && <p role="status" className="text-text-muted">Counting the statements this would re-decide…</p>}
-          {error && <p role="alert" className="text-rose-700">{error}</p>}
+          {error && <p role="alert" className="text-danger-fg">{error}</p>}
           {done && <p role="status" className="text-text-primary">{done}</p>}
           <div className="flex flex-wrap gap-2">
-            <button type="submit" disabled={busy} className="min-h-8 rounded-full bg-accent px-3 font-semibold text-accent-fg disabled:opacity-50">{busy ? 'Saving…' : applyLabel}</button>
-            <button type="button" onClick={close} className="min-h-8 rounded-full border border-border px-3 text-text-primary">Close</button>
+            <button type="submit" disabled={busy} className="inline-flex h-8 items-center rounded-lg bg-action px-3.5 font-medium text-action-fg shadow-action transition-colors hover:bg-action-hover disabled:opacity-50">{busy ? 'Saving…' : applyLabel}</button>
+            <button type="button" onClick={close} className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 font-medium text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary">Close</button>
           </div>
         </form>
       )}

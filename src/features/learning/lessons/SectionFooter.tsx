@@ -10,7 +10,7 @@ export function SectionFooter({ children, trailing }: { children?: ReactNode; tr
     <div
       role="group"
       aria-label="Section actions"
-      className="mt-4 flex flex-wrap items-center gap-2 border-t border-border-subtle/70 pt-2.5 text-xs text-text-muted empty:hidden [&:not(:has(>:not(:empty)))]:hidden"
+      className="mt-4 flex flex-wrap items-center gap-2 border-t border-border-subtle pt-2.5 text-xs text-text-muted empty:hidden [&:not(:has(>:not(:empty)))]:hidden"
     >
       {children}
       {trailing && (

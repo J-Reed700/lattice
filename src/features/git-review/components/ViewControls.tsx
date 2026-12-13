@@ -40,7 +40,9 @@ const WIDTHS: ReadonlyArray<{ value: WidthChoice; label: string }> = [
   { value: 'px', label: 'Fixed width' },
 ];
 
-const SELECT_CLASS = 'h-7 w-auto min-w-0 gap-1.5 rounded-md px-2 text-xs';
+const SELECT_CLASS =
+  'h-7 w-auto min-w-0 gap-1 rounded-md border-border-subtle bg-transparent px-2 text-xs text-text-secondary shadow-none hover:border-border-default hover:bg-surface-raised hover:text-text-primary';
+const DIVIDER = <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border-subtle" />;
 /** A column's width steps by this much with the stepper's arrows. */
 const WIDTH_STEP_PX = 40;
 
@@ -91,23 +93,27 @@ export function ViewControls({ className }: { className?: string }) {
         options={DIFF_MODES}
         onValueChange={view.setDiffMode}
       />
-      <IconButton
-        label="Wrap lines"
-        shortcut={shortcutFor('toggleWrap')}
-        active={view.wrap}
-        aria-pressed={view.wrap}
-        onClick={view.toggleWrap}
-      >
-        <WrapText />
-      </IconButton>
-      <IconButton
-        label="Collapse viewed columns"
-        active={view.autoCollapseViewed}
-        aria-pressed={view.autoCollapseViewed}
-        onClick={() => view.setAutoCollapseViewed(!view.autoCollapseViewed)}
-      >
-        <FoldHorizontal />
-      </IconButton>
+      {DIVIDER}
+      <div className="flex items-center gap-0.5">
+        <IconButton
+          label="Wrap lines"
+          shortcut={shortcutFor('toggleWrap')}
+          active={view.wrap}
+          aria-pressed={view.wrap}
+          onClick={view.toggleWrap}
+        >
+          <WrapText />
+        </IconButton>
+        <IconButton
+          label="Collapse viewed columns"
+          active={view.autoCollapseViewed}
+          aria-pressed={view.autoCollapseViewed}
+          onClick={() => view.setAutoCollapseViewed(!view.autoCollapseViewed)}
+        >
+          <FoldHorizontal />
+        </IconButton>
+      </div>
+      {DIVIDER}
 
       <Select
         value={choiceOf(view.defaultWidth)}

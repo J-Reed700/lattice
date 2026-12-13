@@ -111,6 +111,23 @@ describe('PracticeArea', () => {
     localStorage.clear();
   });
 
+  it('keeps Back to Practice available during a coding session and returns to Practice home', async () => {
+    const user = userEvent.setup();
+    function Open() {
+      const view = usePracticeView();
+      return (
+        <>
+          <button type="button" onClick={() => view.openCoding('s1')}>open session</button>
+          <PracticeArea program={program} currentLesson={lesson('lesson-1')} currentModule={undefined} view={view} />
+        </>
+      );
+    }
+    render(<Open />);
+    await user.click(screen.getByRole('button', { name: 'open session' }));
+    await user.click(screen.getByRole('button', { name: 'Back to Practice' }));
+    expect(screen.getByRole('button', { name: 'start coding' })).toBeVisible();
+  });
+
   it('opens the practical workbench with no activity selected from the workbench button', async () => {
     const user = userEvent.setup();
     render(<Harness />);

@@ -249,9 +249,9 @@ export function RootLayout() {
               e.preventDefault();
             }
           }}
-          className="fixed inset-0 z-[9999] flex items-center justify-center bg-bg/90 p-6 backdrop-blur-xs focus:outline-hidden"
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-overlay p-6 focus:outline-hidden"
         >
-          <div className="w-full max-w-sm rounded-lg border border-border-subtle bg-surface-raised p-6 shadow-md">
+          <div className="w-full max-w-sm rounded-2xl border border-border-default bg-surface-overlay p-6 shadow-lg">
             <h2 id="restore-lockout-title" className="text-base font-medium text-text-primary">
               Restart required
             </h2>

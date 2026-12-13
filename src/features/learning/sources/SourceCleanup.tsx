@@ -51,28 +51,28 @@ function RemovableGroup({ programId, heading, note, noun, items }: {
   };
 
   return (
-    <section aria-label={heading} className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
-      <h3 className="text-xs font-semibold uppercase tracking-wider text-text-muted">{heading}</h3>
+    <section aria-label={heading} className="rounded-xl border border-border-subtle bg-surface p-4 sm:p-5">
+      <h3 className="text-xxs font-semibold uppercase tracking-wider text-text-muted">{heading}</h3>
       <p className="mt-1 max-w-3xl text-xs leading-5 text-text-secondary">{note}</p>
       <ul className="mt-3 max-h-64 space-y-1.5 overflow-auto">
         {items.map((item) => (
-          <li key={item.sourceId} className="min-w-0 rounded-lg bg-bg px-3 py-2">
+          <li key={item.sourceId} className="min-w-0 rounded-lg border border-border-subtle bg-bg px-3 py-2">
             <span className="block truncate text-xs font-medium text-text-primary">{item.title}</span>
-            {item.url && <span className="block truncate text-[10px] text-text-muted">{item.url}</span>}
-            {item.reason && <span className="mt-1 inline-block rounded-full border border-border px-1.5 py-px text-[10px] text-text-secondary">{item.reason}</span>}
+            {item.url && <span className="block truncate text-xxs text-text-muted">{item.url}</span>}
+            {item.reason && <span className="mt-1 inline-block rounded-full border border-border-subtle px-1.5 py-px text-xxs text-text-secondary">{item.reason}</span>}
           </li>
         ))}
       </ul>
-      {error && <p role="alert" className="mt-3 text-xs text-rose-700">{error}</p>}
+      {error && <p role="alert" className="mt-3 text-xs text-danger-fg">{error}</p>}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {confirming ? (
           <>
             <span className="text-xs text-text-secondary">Remove {count}? Each keeps its saved history and can be brought back later.</span>
-            <button type="button" disabled={busy} onClick={() => void removeAll()} className="rounded-full bg-rose-700 px-3.5 py-2 text-[10px] font-semibold text-white disabled:opacity-50">{busy ? 'Removing…' : 'Confirm removal'}</button>
-            <button type="button" disabled={busy} onClick={() => setConfirming(false)} className="rounded-full border border-border px-3.5 py-2 text-[10px] text-text-secondary disabled:opacity-50">Keep them</button>
+            <button type="button" disabled={busy} onClick={() => void removeAll()} className="inline-flex h-8 items-center rounded-lg border border-danger/35 bg-danger-muted px-3 text-xs font-medium text-danger-fg transition-colors hover:bg-danger-muted/80 disabled:opacity-50">{busy ? 'Removing…' : 'Confirm removal'}</button>
+            <button type="button" disabled={busy} onClick={() => setConfirming(false)} className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary disabled:opacity-50">Keep them</button>
           </>
         ) : (
-          <button type="button" onClick={() => setConfirming(true)} className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 px-3.5 py-2 text-[10px] font-semibold text-rose-700"><Trash2 size={12} />Remove {count}</button>
+          <button type="button" onClick={() => setConfirming(true)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-danger/30 bg-danger-muted/60 px-3 text-xs font-medium text-danger-fg transition-colors hover:bg-danger-muted"><Trash2 size={12} />Remove {count}</button>
         )}
       </div>
     </section>

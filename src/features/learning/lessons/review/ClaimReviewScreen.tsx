@@ -169,9 +169,9 @@ export function ClaimReviewScreen({ programId, lessonId, lessonTitle, courseRevi
   useKeyboardShortcuts(escape, { context: 'review' });
 
   const header = (
-    <header className="border-b border-border px-4 py-3 sm:px-6">
+    <header className="border-b border-border-subtle bg-surface px-4 py-3 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <button type="button" onClick={onBack} className="inline-flex min-h-10 min-w-0 items-center gap-2 text-left font-serif text-lg text-text-primary hover:text-accent">
+        <button type="button" onClick={onBack} className="inline-flex min-h-8 min-w-0 items-center gap-2 text-left font-sans text-base font-semibold tracking-tight text-text-primary transition-colors hover:text-accent">
           <ArrowLeft size={16} aria-hidden="true" className="shrink-0" /><span className="truncate">{lessonTitle}</span>
         </button>
         {review && <div className="flex flex-wrap items-center justify-end gap-3">
@@ -206,14 +206,14 @@ export function ClaimReviewScreen({ programId, lessonId, lessonTitle, courseRevi
   if (session.query.isPending) {
     return <div className="flex h-full min-h-0 flex-col bg-bg">{header}
       <div role="status" aria-label="Loading the review" className="grid flex-1 gap-4 p-4 md:grid-cols-[20rem_1fr] sm:p-6">
-        <div className="h-64 animate-pulse rounded-2xl bg-surface" /><div className="h-96 animate-pulse rounded-2xl bg-surface" />
+        <div className="h-64 animate-pulse rounded-xl border border-border-subtle bg-surface" /><div className="h-96 animate-pulse rounded-xl border border-border-subtle bg-surface" />
       </div></div>;
   }
   if (session.query.isError) {
     return <div className="flex h-full min-h-0 flex-col bg-bg">{header}
-      <div role="alert" className="m-4 rounded-xl bg-danger-muted p-4 text-sm text-text-primary sm:m-6">
+      <div role="alert" className="m-4 rounded-xl border border-danger/25 bg-danger-muted p-4 text-sm text-danger-fg sm:m-6">
         <p>{session.query.error.message}</p>
-        <Button type="button" variant="outline" className="mt-3" onClick={() => void session.query.refetch()}>Load again</Button>
+        <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void session.query.refetch()}>Load again</Button>
       </div></div>;
   }
 
@@ -297,47 +297,47 @@ export function ClaimReviewScreen({ programId, lessonId, lessonTitle, courseRevi
     <div ref={rootRef} {...drop.handlers} className={`relative flex h-full min-h-0 flex-col bg-bg ${drop.dragging ? 'ring-2 ring-inset ring-accent' : ''}`}>
       {header}
       {/* Always in the tree, so the first announcement is not lost. */}
-      <div role="status" className={session.message ? 'flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-2 text-sm text-text-secondary sm:px-6' : 'sr-only'}>
+      <div role="status" className={session.message ? 'flex flex-wrap items-center gap-3 border-b border-border-subtle bg-surface px-4 py-2 text-sm text-text-secondary sm:px-6' : 'sr-only'}>
         <p>{session.message}</p>
         {session.undo && <Button type="button" size="sm" variant="outline" disabled={session.acting} onClick={() => void session.undoLast()} aria-keyshortcuts="U">Undo</Button>}
       </div>
       {drop.importing && <p role="status" className="px-4 py-2 text-xs text-text-secondary sm:px-6">Importing {drop.importing}…</p>}
       {drop.error && <p role="alert" className="px-4 py-2 text-xs text-danger-fg sm:px-6">{drop.error}</p>}
       {!sheet && (attachRun.isPending || attachRun.backendPending) && (
-        <p role="status" className="flex items-center gap-2 border-b border-border bg-surface px-4 py-2 text-xs text-text-secondary sm:px-6">
+        <p role="status" className="flex items-center gap-2 border-b border-border-subtle bg-surface px-4 py-2 text-xs text-text-secondary sm:px-6">
           <LoaderCircle size={13} className="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
           <span>{attachRun.progress ? progressLine(attachRun.progress) : attachRun.isPending ? 'Checking your source…' : 'Finishing the previous source check…'}</span>
         </p>
       )}
       {!sheet && !attachRun.isPending && attachRun.completedBanner && (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-2 text-sm text-text-primary sm:px-6">
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-4 py-2 text-sm text-text-primary sm:px-6">
           <span>{attachRun.completedBanner}</span>
           <button type="button" onClick={() => clearAttachBanner(programId, lessonId)} className="text-xs font-medium text-text-muted underline">Dismiss</button>
         </div>
       )}
       {!sheet && !attachRun.isPending && !attachRun.backendPending && attachRun.error && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-danger-muted px-4 py-2 text-xs text-danger-fg sm:px-6">
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-danger-muted px-4 py-2 text-xs text-danger-fg sm:px-6">
           <span>{attachRun.error}</span>
           <button type="button" onClick={() => clearAttachBanner(programId, lessonId)} className="font-medium underline">Dismiss</button>
         </div>
       )}
-      {legend && <section aria-label="Keyboard keys" className="border-b border-border bg-surface px-4 py-3 sm:px-6">
+      {legend && <section aria-label="Keyboard keys" className="border-b border-border-subtle bg-surface px-4 py-3 sm:px-6">
         <ul className="grid gap-1 text-xs text-text-secondary sm:grid-cols-2 lg:grid-cols-3">
           {ALL_KEYS.map(([key, what]) => <li key={key}><kbd className="kbd">{key}</kbd> {what}</li>)}
         </ul>
         <p className="mt-2 text-xs text-text-muted">Keys do nothing while you type in a field.</p>
       </section>}
 
-      {lessonSheet && <div className="max-h-[60vh] shrink-0 overflow-y-auto border-b border-border px-4 py-3 sm:px-6">{lessonSheet}</div>}
+      {lessonSheet && <div className="max-h-[60vh] shrink-0 overflow-y-auto border-b border-border-subtle px-4 py-3 sm:px-6">{lessonSheet}</div>}
 
       {narrow ? (
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-          {narrowView === 'queue' ? queueWithBar : <div className="rounded-2xl bg-surface p-4 shadow-sheet">{focus}</div>}
+          {narrowView === 'queue' ? queueWithBar : <div className="rounded-xl border border-border-subtle bg-surface p-4 shadow-sm">{focus}</div>}
         </div>
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-[minmax(15rem,20rem)_minmax(0,1fr)] gap-4 p-4 lg:grid-cols-[minmax(17rem,22rem)_minmax(0,1fr)] sm:p-6">
-          <div className="flex min-h-0 flex-col rounded-2xl bg-surface-raised p-2">{queueWithBar}</div>
-          <div className="min-h-0 overflow-y-auto rounded-2xl bg-surface p-5 shadow-sheet sm:p-6">{focus}</div>
+          <div className="flex min-h-0 flex-col rounded-xl border border-border-subtle bg-surface-sunken/70 p-2">{queueWithBar}</div>
+          <div className="min-h-0 overflow-y-auto rounded-xl border border-border-subtle bg-surface p-5 shadow-sm sm:p-6">{focus}</div>
         </div>
       )}
 

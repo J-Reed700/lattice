@@ -58,7 +58,7 @@ export function FullPageError({ error, errorInfo, resetError }: FullPageErrorPro
   return (
     <div className="flex min-h-screen items-center justify-center bg-bg p-6">
       <div className="w-full max-w-md">
-        <h1 className="font-serif text-xl font-semibold text-text-primary">Lattice ran into a problem.</h1>
+        <h1 className="font-sans text-xl font-semibold tracking-[-0.02em] text-text-primary">Lattice ran into a problem.</h1>
         <p className="mt-2 text-sm text-text-secondary">{userFriendlyMessage}</p>
 
         <div className="mt-6 flex items-center gap-2">

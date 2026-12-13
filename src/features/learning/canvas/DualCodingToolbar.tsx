@@ -84,11 +84,11 @@ export function DualCodingToolbar({
   }, [mermaidSource]);
 
   return (
-    <div className="mb-4 rounded-xl border border-border-default bg-surface px-3.5 py-2.5 shadow-2xs">
+    <div className="mb-4 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 shadow-2xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-          <div className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-sunken px-2.5 py-1 text-xs font-semibold text-text-primary">
-            <span className="flex h-4 w-4 items-center justify-center rounded bg-accent/15 text-accent">
+          <div className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-sunken px-2.5 text-xs font-semibold text-text-primary">
+            <span className="flex h-4 w-4 items-center justify-center rounded bg-accent-muted text-accent">
               <Brain size={12} />
             </span>
             <span>Dual Coding</span>
@@ -104,11 +104,11 @@ export function DualCodingToolbar({
                 type="button"
                 title={tmpl.description}
                 onClick={() => handleApply(tmpl.id)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-border-default bg-surface px-2.5 py-1 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:bg-accent/10 hover:text-accent"
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border-default bg-surface px-2.5 text-xs font-medium text-text-secondary shadow-control transition-colors hover:border-border-strong hover:bg-surface-raised hover:text-text-primary"
               >
                 <IconComponent size={13} className="text-accent" />
                 <span>{tmpl.label}</span>
-                <span className="rounded bg-surface-sunken px-1.5 py-0.5 text-[9px] text-text-muted">
+                <span className="rounded bg-surface-sunken px-1.5 py-0.5 text-xxs text-text-muted">
                   {tmpl.badge}
                 </span>
               </button>
@@ -116,7 +116,7 @@ export function DualCodingToolbar({
           })}
 
           {appliedTemplate && (
-            <span role="status" className="inline-flex items-center gap-1 text-[11px] font-medium text-success-fg">
+            <span role="status" className="inline-flex items-center gap-1 text-xxs font-medium text-success-fg">
               <Sparkles size={12} /> Applied {appliedTemplate} to canvas
             </span>
           )}
@@ -127,10 +127,10 @@ export function DualCodingToolbar({
           aria-expanded={referenceOpen}
           aria-controls={drawerId}
           onClick={() => setReferenceOpen((prev) => !prev)}
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+          className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
             referenceOpen
-              ? 'border-accent bg-accent/10 text-accent'
-              : 'border-border-default bg-surface text-text-secondary hover:border-accent/40 hover:text-text-primary'
+              ? 'border-accent/50 bg-accent-muted/45 text-accent'
+              : 'border-border-default bg-surface text-text-secondary shadow-control hover:border-border-strong hover:bg-surface-raised hover:text-text-primary'
           }`}
         >
           <FileText size={12} />
@@ -139,7 +139,7 @@ export function DualCodingToolbar({
         </button>
       </div>
 
-      <details className="mt-2 border-t border-border-subtle/60 pt-1.5 text-[11px] text-text-muted">
+      <details className="mt-2 border-t border-border-subtle pt-1.5 text-xxs text-text-muted">
         <summary className="cursor-pointer select-none text-text-muted transition-colors hover:text-text-secondary">
           Dual Coding &amp; Visualization rationale
         </summary>
@@ -152,18 +152,18 @@ export function DualCodingToolbar({
         <section
           id={drawerId}
           aria-label="Side-by-Side Lesson Text & Mermaid Preview"
-          className="mt-3 border-t border-border-default pt-3"
+          className="mt-3 border-t border-border-subtle pt-3"
         >
-          <div className="mb-3 flex items-center justify-between border-b border-border-subtle pb-2.5">
-            <div className="flex items-center gap-2">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
+            <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border-subtle bg-surface-sunken p-0.5">
               <button
                 type="button"
                 aria-pressed={activeTab === 'text'}
                 onClick={() => setActiveTab('text')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors ${
                   activeTab === 'text'
-                    ? 'bg-accent text-accent-fg'
-                    : 'text-text-secondary hover:bg-surface-sunken hover:text-text-primary'
+                    ? 'bg-surface text-text-primary shadow-2xs'
+                    : 'text-text-secondary hover:text-text-primary'
                 }`}
               >
                 <FileText size={13} />
@@ -173,10 +173,10 @@ export function DualCodingToolbar({
                 type="button"
                 aria-pressed={activeTab === 'mermaid'}
                 onClick={() => setActiveTab('mermaid')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors ${
                   activeTab === 'mermaid'
-                    ? 'bg-accent text-accent-fg'
-                    : 'text-text-secondary hover:bg-surface-sunken hover:text-text-primary'
+                    ? 'bg-surface text-text-primary shadow-2xs'
+                    : 'text-text-secondary hover:text-text-primary'
                 }`}
               >
                 <Network size={13} />
@@ -189,7 +189,7 @@ export function DualCodingToolbar({
                 <button
                   type="button"
                   onClick={() => void handleCopyMermaid()}
-                  className="inline-flex items-center gap-1 rounded-md border border-border-default bg-surface px-2.5 py-1 text-xs text-text-secondary hover:bg-surface-sunken"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-border-default bg-surface px-2.5 text-xs text-text-secondary shadow-control hover:bg-surface-raised hover:text-text-primary"
                 >
                   {copied ? <Check size={12} className="text-success-fg" /> : <Copy size={12} />}
                   {copied ? 'Copied to clipboard' : 'Copy Mermaid for Notebook'}
@@ -209,8 +209,8 @@ export function DualCodingToolbar({
           {activeTab === 'text' ? (
             <div className="max-h-80 space-y-3 overflow-y-auto pr-1">
               {lessonObjective && (
-                <div className="rounded-lg border border-accent/20 bg-accent/10 p-3">
-                  <div className="text-[10px] font-semibold uppercase tracking-[.12em] text-accent">
+                <div className="rounded-lg border border-accent/20 bg-accent-muted/35 p-3">
+                  <div className="text-xxs font-semibold uppercase tracking-[.12em] text-accent">
                     Lesson Objective
                   </div>
                   <p className="mt-1 text-xs leading-5 text-text-primary">{lessonObjective}</p>
@@ -221,7 +221,7 @@ export function DualCodingToolbar({
                 lessonBlocks.map((block, idx) => (
                   <article
                     key={block.id || `block-${idx}`}
-                    className="rounded-lg border border-border-default bg-surface-sunken/40 p-3"
+                    className="rounded-lg border border-border-subtle bg-surface-sunken/40 p-3"
                   >
                     <h4 className="text-xs font-semibold text-text-primary">{block.title}</h4>
                     <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-text-secondary">
@@ -240,11 +240,11 @@ export function DualCodingToolbar({
               <p className="text-xs text-text-secondary">
                 This diagram is automatically generated from the lesson&apos;s conceptual hierarchy. Copy the Mermaid syntax to embed it into your personal Notebook or notes.
               </p>
-              <div className="overflow-hidden rounded-lg border border-border-default bg-surface p-3">
+              <div className="overflow-hidden rounded-lg border border-border-subtle bg-surface p-3">
                 <MermaidFigure source={mermaidSource}>
                   <pre
                     data-testid="mermaid-code-preview"
-                    className="overflow-x-auto rounded-lg bg-surface-sunken p-3 font-mono text-[11px] leading-relaxed text-text-primary"
+                    className="overflow-x-auto rounded-lg bg-surface-sunken p-3 font-mono text-xxs leading-relaxed text-text-primary"
                   >
                     {mermaidSource}
                   </pre>

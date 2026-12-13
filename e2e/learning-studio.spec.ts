@@ -2780,7 +2780,7 @@ test("C# files remain readable at 390px and search controls have contrast in bot
   for (const theme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-    const contrast = await page.locator("button.bg-accent:not(:disabled)").evaluateAll(buttonContrast);
+    const contrast = await page.locator("button.bg-accent:not(:disabled), button.bg-action:not(:disabled)").evaluateAll(buttonContrast);
     for (const button of contrast) expect(button.ratio, `${theme} ${button.label}`).toBeGreaterThanOrEqual(4.5);
     await page.screenshot({ path: test.info().outputPath(`studio-activity-dialog-${theme}-390px.png`), animations: "disabled" });
   }

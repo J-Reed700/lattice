@@ -194,7 +194,7 @@ export function HandwrittenSynthesisTools({
 
     // Draw lined paper background
     ctx.save();
-    ctx.strokeStyle = 'rgba(200, 210, 225, 0.35)';
+    ctx.strokeStyle = 'rgba(168, 162, 158, 0.35)';
     ctx.lineWidth = 1;
     for (let y = 30; y < canvas.height; y += 26) {
       ctx.beginPath();
@@ -372,10 +372,10 @@ export function HandwrittenSynthesisTools({
   };
 
   return (
-    <div className="mt-3 space-y-2.5">
+    <div className="mt-3 space-y-3">
       {/* 1. Own-Words Synthesis Indicator */}
       {!isWarning ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface-sunken/40 px-3 py-1.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-sunken/50 px-3 py-1.5 text-xs">
           <div className="flex items-center gap-2">
             <span className="font-semibold text-text-primary">Own-Words Synthesis</span>
             <span className="text-text-muted">·</span>
@@ -392,7 +392,7 @@ export function HandwrittenSynthesisTools({
           </div>
         </div>
       ) : (
-        <div className="rounded-xl border border-warning-muted bg-warning-muted/20 p-3.5 text-xs leading-5">
+        <div className="rounded-xl border border-warning/30 bg-warning-muted/30 p-3.5 text-xs leading-5">
           <div className="flex items-center gap-2 font-semibold text-warning-fg">
             <AlertCircle size={14} className="shrink-0" />
             <span>High verbatim overlap ({overlap.percent}%)</span>
@@ -402,12 +402,12 @@ export function HandwrittenSynthesisTools({
           </p>
           {overlap.matchedPhrases.length > 0 && (
             <div className="mt-2.5">
-              <span className="text-[11px] font-medium text-text-primary">Copied source phrases to rephrase:</span>
+              <span className="text-xxs font-medium text-text-primary">Copied source phrases to rephrase:</span>
               <div className="mt-1 flex flex-wrap gap-1.5">
                 {overlap.matchedPhrases.slice(0, 4).map((phrase) => (
                   <span
                     key={phrase}
-                    className="rounded border border-warning-muted/60 bg-surface px-2 py-0.5 font-mono text-[11px] text-text-secondary"
+                    className="rounded border border-border-subtle bg-surface px-2 py-0.5 font-mono text-xxs text-text-secondary"
                   >
                     &ldquo;{phrase}&rdquo;
                   </span>
@@ -419,15 +419,15 @@ export function HandwrittenSynthesisTools({
       )}
 
       {/* 2. Handwritten Notes / Freehand Ink Sketchpad */}
-      <div className="rounded-xl border border-border-default bg-surface shadow-xs">
-        <header className="flex items-center justify-between p-3.5">
+      <div className="border-t border-border-subtle pt-3">
+        <header className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <span className="grid h-6 w-6 place-items-center rounded-md bg-accent/10 text-accent">
+            <span className="grid h-6 w-6 place-items-center rounded-md bg-accent-muted text-accent">
               <PenTool size={13} />
             </span>
             <div>
               <div className="text-xs font-semibold text-text-primary">Handwritten Note &amp; Sketch Pad</div>
-              <div className="text-[11px] text-text-muted">
+              <div className="text-xxs text-text-muted">
                 Engages motor-perceptual memory and forces synthesis
               </div>
             </div>
@@ -437,7 +437,7 @@ export function HandwrittenSynthesisTools({
             type="button"
             onClick={handleTogglePad}
             aria-expanded={isOpen}
-            className="inline-flex items-center gap-1.5 rounded-full border border-border-default bg-surface-sunken px-3 py-1 text-xs font-medium text-text-secondary hover:text-text-primary"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-secondary shadow-control transition-colors hover:border-border-strong hover:bg-surface-raised hover:text-text-primary"
           >
             <span className="sr-only">Handwritten Note &amp; Sketch Pad &mdash; </span>
             <span>{isOpen ? 'Hide sketchpad' : 'Open sketchpad'}</span>
@@ -446,16 +446,16 @@ export function HandwrittenSynthesisTools({
         </header>
 
         {isOpen && (
-          <div className="border-t border-border-subtle p-3.5 sm:p-4">
+          <div className="mt-3">
             <p className="mb-3 text-xs leading-5 text-text-secondary">
               Write key takeaways down by hand instead of typing. Handwriting engages motor-perceptual memory and forces synthesis. Use a stylus, Apple Pencil, trackpad, or mouse.
             </p>
 
             {/* Toolbar */}
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-default bg-surface-sunken/60 p-2 text-xs">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface-sunken/60 p-2 text-xs">
               {/* Color choices */}
               <div className="flex items-center gap-1.5">
-                <span className="mr-1 text-[11px] text-text-muted">Ink:</span>
+                <span className="mr-1 text-xxs text-text-muted">Ink:</span>
                 {PEN_COLORS.map((c) => (
                   <button
                     key={c.id}
@@ -475,9 +475,9 @@ export function HandwrittenSynthesisTools({
                 <button
                   type="button"
                   onClick={() => setIsHighlighter((v) => !v)}
-                  className={`ml-2 inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                  className={`ml-2 inline-flex h-7 items-center gap-1 rounded-md px-2 text-xxs font-medium transition-colors ${
                     isHighlighter
-                      ? 'bg-yellow-400/20 text-yellow-600 dark:text-yellow-400 ring-1 ring-yellow-400'
+                      ? 'bg-warning-muted text-warning-fg ring-1 ring-warning'
                       : 'border border-border-default bg-surface text-text-secondary hover:text-text-primary'
                   }`}
                 >
@@ -487,22 +487,24 @@ export function HandwrittenSynthesisTools({
               </div>
 
               {/* Width choices */}
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] text-text-muted">Width:</span>
-                {PEN_WIDTHS.map((w) => (
-                  <button
-                    key={w.id}
-                    type="button"
-                    onClick={() => setSelectedWidth(w.width)}
-                    className={`rounded px-2 py-0.5 text-[11px] ${
-                      selectedWidth === w.width
-                        ? 'bg-accent text-accent-fg font-medium'
-                        : 'text-text-muted hover:text-text-primary'
-                    }`}
-                  >
-                    {w.label}
-                  </button>
-                ))}
+              <div className="flex items-center gap-1.5">
+                <span className="text-xxs text-text-muted">Width:</span>
+                <div className="inline-flex rounded-md border border-border-subtle bg-surface-sunken p-0.5">
+                  {PEN_WIDTHS.map((w) => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => setSelectedWidth(w.width)}
+                      className={`rounded px-2 py-0.5 text-xxs transition-colors ${
+                        selectedWidth === w.width
+                          ? 'bg-surface font-medium text-text-primary shadow-2xs'
+                          : 'text-text-muted hover:text-text-primary'
+                      }`}
+                    >
+                      {w.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* Actions */}
@@ -511,7 +513,7 @@ export function HandwrittenSynthesisTools({
                   type="button"
                   onClick={handleUndo}
                   disabled={strokes.length === 0}
-                  className="inline-flex items-center gap-1 rounded border border-border-default bg-surface px-2 py-1 text-[11px] text-text-secondary hover:text-text-primary disabled:opacity-40"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-border-default bg-surface px-2 text-xxs font-medium text-text-secondary transition-colors hover:bg-surface-raised hover:text-text-primary disabled:opacity-40"
                 >
                   <Undo2 size={12} />
                   Undo
@@ -520,7 +522,7 @@ export function HandwrittenSynthesisTools({
                   type="button"
                   onClick={handleClear}
                   disabled={strokes.length === 0}
-                  className="inline-flex items-center gap-1 rounded border border-border-default bg-surface px-2 py-1 text-[11px] text-text-secondary hover:text-danger-fg disabled:opacity-40"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-border-default bg-surface px-2 text-xxs font-medium text-text-secondary transition-colors hover:bg-surface-raised hover:text-danger-fg disabled:opacity-40"
                 >
                   <RotateCcw size={12} />
                   Clear
@@ -528,8 +530,8 @@ export function HandwrittenSynthesisTools({
               </div>
             </div>
 
-            {/* Canvas Surface */}
-            <div className="overflow-hidden rounded-xl border border-border-default bg-surface-sunken">
+            {/* Canvas Surface (warm paper sheet in both light & dark mode so #1e293b ink stays legible) */}
+            <div className="overflow-hidden rounded-xl border border-border-default bg-[#faf8f4] shadow-2xs">
               <canvas
                 ref={canvasRef}
                 aria-label="Handwritten sketchpad canvas"
@@ -539,24 +541,24 @@ export function HandwrittenSynthesisTools({
                 onPointerMove={handlePointerMove}
                 onPointerUp={finishDrawing}
                 onPointerCancel={finishDrawing}
-                className="h-64 w-full touch-none cursor-crosshair bg-surface"
+                className="h-64 w-full touch-none cursor-crosshair bg-[#faf8f4] text-[#1c1917]"
               />
             </div>
 
             {/* Transcribe / Attach Takeaway */}
-            <div className="mt-3.5 flex flex-wrap items-center gap-2">
+            <div className="mt-3 flex flex-wrap items-center gap-2">
               <input
                 type="text"
                 value={takeawayText}
                 onChange={(e) => setTakeawayText(e.target.value)}
                 placeholder="Transcribe key takeaway from handwriting (e.g. 'Always test hypothesis against counter-evidence')..."
-                className="min-w-64 flex-1 rounded-xl border border-border-default bg-surface-sunken px-3.5 py-2 text-xs text-text-primary focus:border-accent focus:outline-hidden"
+                className="h-8 min-w-64 flex-1 rounded-lg border border-border-default bg-surface px-3 text-xs text-text-primary shadow-control focus:border-accent focus:outline-hidden"
               />
               <button
                 type="button"
                 onClick={handleAttachTakeaway}
                 disabled={!takeawayText.trim() || !onInsertSynthesis}
-                className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3.5 py-2 text-xs font-semibold text-accent-fg hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-action px-3 text-xs font-medium text-action-fg shadow-action transition-colors hover:bg-action-hover disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {attachedToast ? <Check size={13} /> : <Sparkles size={13} />}
                 {attachedToast ? 'Attached!' : 'Attach Takeaway to Note'}

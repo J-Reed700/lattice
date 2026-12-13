@@ -167,7 +167,7 @@ export const ToastItem: React.FC<ToastItemProps> = ({
       aria-atomic="true"
       className={`
         relative w-full max-w-sm overflow-hidden
-        rounded-md border border-border-subtle bg-surface-raised shadow-md
+        rounded-xl border border-border-subtle bg-surface-overlay shadow-lg
         transition-opacity duration-base ease-out
         ${isExiting ? 'opacity-0' : 'opacity-100'}
         ${index > 0 ? 'mt-2' : ''}
@@ -181,7 +181,7 @@ export const ToastItem: React.FC<ToastItemProps> = ({
         </div>
 
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-text-primary">{toast.title}</p>
+          <p className="text-ui font-medium text-text-primary">{toast.title}</p>
           {toast.message && (
             <p className="mt-0.5 text-xs text-text-secondary wrap-break-word">{toast.message}</p>
           )}
@@ -189,7 +189,7 @@ export const ToastItem: React.FC<ToastItemProps> = ({
             <button
               type="button"
               onClick={handleAction}
-              className="mt-2 text-xs font-medium text-text-primary underline-offset-2 hover:underline"
+              className="mt-2 inline-flex h-6 items-center rounded-md px-2 -ml-2 text-xs font-medium text-accent transition-colors duration-fast hover:bg-accent-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             >
               {toast.action.label}
             </button>
@@ -200,7 +200,7 @@ export const ToastItem: React.FC<ToastItemProps> = ({
           <button
             type="button"
             onClick={handleDismiss}
-            className="-mr-1 -mt-1 shrink-0 rounded-sm p-1 text-text-muted transition-colors duration-fast hover:bg-surface hover:text-text-primary"
+            className="-mr-1 -mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-text-muted transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             aria-label="Dismiss notification"
           >
             <CloseIcon className="h-3.5 w-3.5" />

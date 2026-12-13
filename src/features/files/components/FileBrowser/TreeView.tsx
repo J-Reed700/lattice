@@ -235,7 +235,7 @@ export const TreeView = ({
   return (
     <div
       ref={parentRef}
-      className="min-h-0 max-h-full overflow-y-auto rounded-xl border border-border-subtle bg-surface shadow-sm"
+      className="min-h-0 max-h-full overflow-y-auto rounded-xl border border-border-subtle bg-surface"
     >
       <div style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}>
         {virtualizer.getVirtualItems().map((virtualRow) => {

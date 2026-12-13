@@ -68,7 +68,7 @@ export function ModelCatalogResults({
                 type="button"
                 onClick={() => onBrowseCategory(category)}
                 aria-label={`View all ${title.toLowerCase()} models`}
-                className={`${CATALOG_TEXT_BUTTON_CLASS} w-full justify-between px-4 py-5 font-medium hover:bg-surface-raised`}
+                className={`${CATALOG_TEXT_BUTTON_CLASS} w-full justify-between border-t border-border-subtle px-4 py-2.5 font-medium hover:bg-surface-raised`}
               >
                 View all {categoryModels.length}
                 <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />

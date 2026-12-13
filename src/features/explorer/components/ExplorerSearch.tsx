@@ -30,7 +30,7 @@ export function ExplorerSearch({ root, onActiveChange }: { root: string; onActiv
 
   return (
     <>
-      <div className="relative shrink-0 border-b border-border-subtle px-2 py-1.5">
+      <div className="relative flex h-9 shrink-0 items-center border-b border-border-subtle px-2">
         <Search className="pointer-events-none absolute left-4 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
         <input
           type="search"
@@ -39,7 +39,7 @@ export function ExplorerSearch({ root, onActiveChange }: { root: string; onActiv
           onKeyDown={(event) => { if (event.key === 'Escape') setInput(''); }}
           placeholder="Search in folder"
           aria-label="Search in folder"
-          className="h-7 w-full rounded-md bg-[hsl(var(--text-primary)/0.04)] pl-7 pr-7 text-[12.5px] text-text-primary placeholder:text-text-muted focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:hidden"
+          className="h-[26px] w-full rounded-md bg-[hsl(var(--text-primary)/0.04)] pl-7 pr-7 text-[12.5px] text-text-primary placeholder:text-text-muted focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:hidden"
         />
         {input && (
           <button

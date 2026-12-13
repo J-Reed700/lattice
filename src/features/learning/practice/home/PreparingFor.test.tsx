@@ -75,4 +75,12 @@ describe('PreparingFor', () => {
     await user.click(screen.getByRole('button', { name: /Retry|Try again/ }));
     expect(practiceHomeApi.saveProfile).toHaveBeenCalledTimes(2);
   });
+
+  it('shows the full goal text without clamping it to two lines', () => {
+    const longGoal = 'Master distributed systems consensus, storage engine internals, replication protocols, and fault-tolerant service design for senior systems interviews.';
+    show({ goal: longGoal });
+    const goalElement = screen.getByText(longGoal);
+    expect(goalElement).toBeVisible();
+    expect(goalElement.className).not.toContain('line-clamp-');
+  });
 });

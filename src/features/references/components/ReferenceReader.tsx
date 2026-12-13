@@ -3,7 +3,6 @@ import { useMemo } from 'react';
 import { Bookmark } from 'lucide-react';
 
 import { attachAnchoredOccurrences } from '@/features/reading/citations';
-import { CitationVisibilityToggle } from '@/features/reading/components/CitationVisibilityToggle';
 import { SourceCitations } from '@/features/reading/components/SourceCitations';
 import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
 import { ReferenceActionRail } from '@/features/references/components/ReferenceActionRail';
@@ -71,10 +70,10 @@ export function ReferenceReader({
   if (!bookmark) {
     return (
       <main className="relative flex min-h-0 flex-1 flex-col overflow-y-auto bg-bg">
-        <div className="mx-auto flex w-full max-w-[clamp(680px,72vw,860px)] flex-1 flex-col items-center justify-center px-6 py-10">
-          <div className="w-full max-w-[440px] rounded-xl border border-border-subtle bg-surface p-8 text-center shadow-sm">
-            <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-accent-muted text-accent ring-1 ring-inset ring-accent/12">
-              <Bookmark className="h-5 w-5" strokeWidth={1.65} />
+        <div className="mx-auto flex w-full max-w-[740px] flex-1 flex-col items-center justify-center px-8 py-12">
+          <div className="w-full max-w-[420px] text-center">
+            <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-surface-sunken text-text-secondary ring-1 ring-inset ring-border-subtle">
+              <Bookmark className="h-4 w-4" strokeWidth={1.65} />
             </span>
             <h1 className="mt-4 font-sans text-lg font-semibold tracking-[-0.02em] text-text-primary">
               Your reference shelf.
@@ -94,51 +93,46 @@ export function ReferenceReader({
 
   return (
     <main className="relative flex min-h-0 flex-1 flex-col overflow-y-auto bg-bg">
-      <div className="mx-auto flex w-full max-w-[clamp(680px,72vw,860px)] flex-1 flex-col px-6 py-8">
-        <div className="rounded-xl border border-border-subtle bg-surface p-6 shadow-sm sm:p-8">
-          <ReferenceHeader
-            bookmark={bookmark}
-            space={space}
-            capture={capture}
-            onOpenConversation={onOpenConversation}
-            onOpenCapturedNote={onOpenCapturedNote}
-          />
-          <div className="mb-4 flex justify-end">
-            <CitationVisibilityToggle />
+      <div className="mx-auto flex w-full max-w-[740px] flex-1 flex-col px-8 pt-8 pb-16">
+        <ReferenceHeader
+          bookmark={bookmark}
+          space={space}
+          capture={capture}
+          onOpenConversation={onOpenConversation}
+          onOpenCapturedNote={onOpenCapturedNote}
+        />
+        <ReferenceBody
+          bookmark={bookmark}
+          payload={enrichedPayload}
+          resolutionFailed={resolutionFailed}
+          onViewSource={onViewSource}
+        />
+        {showCitations && sources.length > 0 && (
+          <div className="mt-6">
+            <SourceCitations
+              sources={sources}
+              onViewSource={(src, occ) => onViewSource(src, occ ?? null)}
+            />
           </div>
-          <ReferenceBody
-            bookmark={bookmark}
-            payload={enrichedPayload}
-            resolutionFailed={resolutionFailed}
-            onViewSource={onViewSource}
-          />
-          {showCitations && sources.length > 0 && (
-            <div className="mt-6">
-              <SourceCitations
-                sources={sources}
-                onViewSource={(src, occ) => onViewSource(src, occ ?? null)}
-              />
-            </div>
-          )}
-          <ReferenceAnnotationStrip
-            id={bookmark.id}
-            title={bookmark.title}
-            note={bookmark.note}
-            onSave={onSaveAnnotations}
-          />
-          <p className="mt-6 text-xs text-text-muted">
-            Lattice uses your saved references in future answers.
-          </p>
-          <ReferenceActionRail
-            isCaptured={Boolean(capture)}
-            captureDestinationLabel={captureLabel}
-            onOpenInChat={onOpenInChat}
-            onCopy={onCopy}
-            onCapture={onCapture}
-            onOpenCapturedNote={onOpenCapturedNote}
-            onDelete={onDelete}
-          />
-        </div>
+        )}
+        <ReferenceAnnotationStrip
+          id={bookmark.id}
+          title={bookmark.title}
+          note={bookmark.note}
+          onSave={onSaveAnnotations}
+        />
+        <p className="mt-6 text-xs text-text-muted">
+          Lattice uses your saved references in future answers.
+        </p>
+        <ReferenceActionRail
+          isCaptured={Boolean(capture)}
+          captureDestinationLabel={captureLabel}
+          onOpenInChat={onOpenInChat}
+          onCopy={onCopy}
+          onCapture={onCapture}
+          onOpenCapturedNote={onOpenCapturedNote}
+          onDelete={onDelete}
+        />
       </div>
     </main>
   );

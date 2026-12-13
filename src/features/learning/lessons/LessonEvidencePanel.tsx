@@ -48,19 +48,19 @@ export function Passage({
   return (
     <details className="rounded-lg bg-bg p-3" open={defaultOpen}>
       <summary className="cursor-pointer text-xs font-medium text-text-secondary">
-        <span className="mr-2 inline-grid h-5 min-w-5 place-items-center rounded bg-accent/10 px-1 text-[10px] font-semibold text-accent">
+        <span className="mr-2 inline-grid h-5 min-w-5 place-items-center rounded bg-accent-muted px-1 text-xxs font-semibold text-accent">
           {number}
         </span>
         {passage.title}
-        {provenance && <span className="ml-2 rounded-full border border-border px-2 py-0.5 text-[10px] font-medium text-text-secondary">{provenance}</span>}
+        {provenance && <span className="ml-2 rounded-full border border-border-subtle px-2 py-0.5 text-xxs font-medium text-text-secondary">{provenance}</span>}
         {passage.trust && <span className="ml-2"><TrustLevelChip trust={passage.trust} /></span>}
       </summary>
       {passage.trust && passage.trust.reasons.length > 0 && (
-        <ul aria-label="Why this level" className="mt-2 list-disc space-y-0.5 pl-4 text-[10px] leading-4 text-text-muted">
+        <ul aria-label="Why this level" className="mt-2 list-disc space-y-0.5 pl-4 text-xxs leading-4 text-text-muted">
           {passage.trust.reasons.map((reason, index) => <li key={`${reason.code}-${index}`}>{reason.text}</li>)}
         </ul>
       )}
-      <p className="mt-2 break-all text-[10px] text-text-muted">
+      <p className="mt-2 break-all text-xxs text-text-muted">
         Saved version {passage.sourceVersionId} · bytes {passage.startByte}–{passage.endByte} · {passage.retrievalKind.replace(/_/g, ' ')}
       </p>
       <blockquote className="mt-2 whitespace-pre-wrap wrap-anywhere border-l-2 border-accent/40 pl-3 font-serif text-sm leading-6 text-text-primary">
@@ -83,15 +83,15 @@ export function Passage({
 function ResolutionChip({ claim }: { claim: LearningClaimEvidenceDto }) {
   const text = resolutionText(claim);
   if (claim.resolution === 'not_verified' || claim.resolution === 'source_removed') {
-    return <span className="rounded-full border border-warning/40 bg-warning-muted/40 px-2 py-1 text-[10px] font-medium text-text-primary">{text}</span>;
+    return <span className="rounded-full border border-warning/40 bg-warning-muted/40 px-2 py-0.5 text-xxs font-medium text-text-primary">{text}</span>;
   }
   if (claim.resolution === 'confirmed_by_you') {
-    return <span className="rounded-full border border-border bg-bg px-2 py-1 text-[10px] font-medium text-text-secondary">{text}</span>;
+    return <span className="rounded-full border border-border-subtle bg-bg px-2 py-0.5 text-xxs font-medium text-text-secondary">{text}</span>;
   }
   if (claim.class === 'common') {
-    return <span className="rounded-full border border-border px-2 py-1 text-[10px] font-medium text-text-secondary">{text}</span>;
+    return <span className="rounded-full border border-border-subtle px-2 py-0.5 text-xxs font-medium text-text-secondary">{text}</span>;
   }
-  return <span className="rounded-full bg-emerald-700/10 px-2 py-1 text-[9px] font-semibold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">{text}</span>;
+  return <span className="rounded-full bg-success-muted px-2 py-0.5 text-xxs font-semibold uppercase tracking-wider text-success-fg">{text}</span>;
 }
 
 /** What a statement was checked as and passed by: its class, when it has one and the user has not settled it. */
@@ -143,11 +143,11 @@ function ClaimEvidence({
   });
   const how = checkWords(claim, citations) ?? (claim.sufficiency ? sufficiencyNote(claim.sufficiency) : null);
   return (
-    <article className="wrap-anywhere rounded-lg border border-border p-3">
+    <article className="wrap-anywhere rounded-lg border border-border-subtle p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <p className="text-sm font-medium leading-6 text-text-primary">{claim.claim}</p>
         <span className="flex flex-wrap items-center gap-2">
-          {claim.relation && <span className="text-[10px] font-medium uppercase tracking-wider text-text-muted">{relationLabel(claim.relation)}</span>}
+          {claim.relation && <span className="text-xxs font-medium uppercase tracking-wider text-text-muted">{relationLabel(claim.relation)}</span>}
           <ResolutionChip claim={claim} />
         </span>
       </div>
@@ -158,7 +158,7 @@ function ClaimEvidence({
         <p className="mt-2 text-xs leading-5 text-text-secondary">The source that supported this statement was deleted. The lesson stays readable; use Review to attach another source or confirm it.</p>
       )}
       {claim.contentQuote && (
-        <blockquote className="mt-2 border-l-2 border-border pl-3 text-xs leading-5 text-text-muted">
+        <blockquote className="mt-2 border-l-2 border-border-subtle pl-3 text-xs leading-5 text-text-muted">
           <span className="font-medium text-text-secondary">In the lesson: </span>
           {claim.contentQuote}
         </blockquote>
@@ -266,7 +266,7 @@ export function LessonEvidencePanel({
         <div className="mt-3 space-y-4">
           {report.isFetching && <p role="status" className="text-sm text-text-muted">Loading the saved verification report…</p>}
           {report.error && (
-            <div role="alert" className="text-sm text-rose-700">
+            <div role="alert" className="text-sm text-danger-fg">
               <p>{report.error.message}</p>
               <button type="button" onClick={() => void report.refetch()} className="mt-2 underline">Retry evidence</button>
             </div>

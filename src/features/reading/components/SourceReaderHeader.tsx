@@ -3,9 +3,9 @@ import { X, Maximize2, Minimize2, PanelRightClose } from 'lucide-react';
 import { DialogClose, DialogTitle } from '@/components/ui/dialog';
 
 const TITLE_CLASS =
-  'wrap-break-word text-lg font-semibold font-serif leading-snug text-[hsl(var(--text-primary))]';
+  'wrap-break-word font-sans text-base font-semibold leading-snug tracking-[-0.015em] text-text-primary';
 const WINDOW_BUTTON_CLASS =
-  'inline-flex h-7 w-7 items-center justify-center rounded-md text-text-secondary transition-colors duration-fast hover:bg-surface hover:text-text-primary';
+  'inline-flex h-7 w-7 items-center justify-center rounded-md text-text-secondary transition-colors duration-fast hover:bg-surface hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
 
 interface SourceReaderHeaderProps {
   /** The docked pane has no dialog around it, so its title and close are plain elements. */

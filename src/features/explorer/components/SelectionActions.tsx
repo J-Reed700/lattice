@@ -18,17 +18,20 @@ export function SelectionActions({ label, problem, onAskTangent, onAskInChat }: 
   onAskInChat?: () => void;
 }) {
   return (
-    <div role="toolbar" aria-label={`Actions for ${label}`} className="flex items-center gap-0.5 rounded-lg border border-border-subtle bg-surface-raised p-1 shadow-lg">
+    <div role="toolbar" aria-label={`Actions for ${label}`} className="flex items-center gap-0.5 rounded-lg border border-border-default bg-surface-overlay p-1 shadow-md">
       <button type="button" className={ACTION} disabled={problem !== null} title={problem ?? 'Ask a tangent about these lines (T)'} onClick={onAskTangent}>
         <GitBranch className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} aria-hidden="true" />
         Ask a tangent
         <kbd className="rounded-sm bg-[hsl(var(--text-primary)/0.07)] px-1 font-mono text-[10px] text-text-muted" aria-hidden="true">T</kbd>
       </button>
       {onAskInChat && (
-        <button type="button" className={ACTION} title="Ask about these lines in the chat beside the file" onClick={onAskInChat}>
-          <MessageSquare className="h-3.5 w-3.5 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
-          Ask in the chat
-        </button>
+        <>
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-border-subtle" />
+          <button type="button" className={ACTION} title="Ask about these lines in the chat beside the file" onClick={onAskInChat}>
+            <MessageSquare className="h-3.5 w-3.5 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
+            Ask in the chat
+          </button>
+        </>
       )}
     </div>
   );

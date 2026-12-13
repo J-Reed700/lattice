@@ -66,15 +66,15 @@ export function MessageEditor({
         aria-label="Edit this message"
         className="w-full resize-none rounded-md border border-border-default bg-surface px-4 py-3 font-sans text-base text-[hsl(var(--text-primary))] outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
       />
-      <div className="mt-2 flex items-center justify-between gap-3">
-        <span className="text-xs text-[hsl(var(--text-muted))]">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs text-text-muted">
           Sending replaces the turns after this one.
         </span>
-        <div className="flex items-center gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <button
             type="button"
             onClick={onCancel}
-            className="text-[hsl(var(--text-muted))] transition-colors duration-fast hover:text-[hsl(var(--text-secondary))]"
+            className="inline-flex h-7 items-center rounded-md px-2.5 font-medium text-text-secondary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             Cancel
           </button>
@@ -82,7 +82,7 @@ export function MessageEditor({
             type="button"
             onClick={() => void onSendAsBranch(trimmed)}
             disabled={!canSend}
-            className="text-[hsl(var(--text-secondary))] transition-colors duration-fast hover:text-[hsl(var(--text-primary))] disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-7 items-center rounded-md border border-border-default bg-surface px-2.5 font-medium text-text-primary shadow-control transition-colors duration-fast hover:border-border-strong hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
           >
             Send as branch
           </button>
@@ -90,7 +90,7 @@ export function MessageEditor({
             type="button"
             onClick={() => void onSend(trimmed)}
             disabled={!canSend}
-            className="text-[hsl(var(--accent))] transition-colors duration-fast hover:text-[hsl(var(--accent-hover))] disabled:cursor-not-allowed disabled:opacity-50"
+            className="pressable inline-flex h-7 items-center rounded-md bg-action px-2.5 font-medium text-action-fg shadow-action transition-colors duration-fast hover:bg-action-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
           >
             Send
           </button>

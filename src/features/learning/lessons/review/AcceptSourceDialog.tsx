@@ -36,8 +36,8 @@ function AcceptSourceBody({ programId, support, sharing, onClose, onTrusted }: P
 
   const count = impact ?? sharing;
   return (
-    <DialogContent className="max-w-lg rounded-2xl border border-border bg-surface p-5 shadow-sheet">
-      <DialogTitle className="font-serif text-xl text-text-primary">Accept this source for the course</DialogTitle>
+    <DialogContent className="max-w-lg rounded-xl border border-border-subtle bg-surface p-5 shadow-xl">
+      <DialogTitle className="font-sans text-lg font-semibold tracking-tight text-text-primary">Accept this source for the course</DialogTitle>
       <DialogDescription className="mt-1 text-sm leading-6 text-text-secondary">
         <span className="font-medium text-text-primary">{support.source.title}</span>, {kindWithArticle(support.kind)}{support.site ? ` from ${support.site}` : ''}.
         {' '}{claimsCount(count)} rest on this source in this course. Each is checked again with the source trusted; any it states are verified.
@@ -45,14 +45,14 @@ function AcceptSourceBody({ programId, support, sharing, onClose, onTrusted }: P
       <fieldset className="mt-4">
         <legend className="text-xs font-medium text-text-secondary">Treat it as</legend>
         {ACCEPT_LEVELS.map((choice) => (
-          <label key={choice} className="mt-2 flex min-h-9 items-center gap-2 text-sm text-text-primary">
-            <input type="radio" name={`${id}-level`} value={choice} checked={level === choice} onChange={() => setLevel(choice)} />
-            {standingWords(choice)}{choice === 'established' && <span className="text-xs text-text-muted"> (usual)</span>}
+          <label key={choice} className="mt-2 flex min-h-8 cursor-pointer items-center gap-2.5 text-sm text-text-primary">
+            <input type="radio" name={`${id}-level`} value={choice} checked={level === choice} onChange={() => setLevel(choice)} className="h-4 w-4 shrink-0 appearance-none rounded-full border border-border-strong bg-surface transition-colors checked:border-[5px] checked:border-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring" />
+            <span>{standingWords(choice)}{choice === 'established' && <span className="text-xs text-text-muted"> (usual)</span>}</span>
           </label>
         ))}
       </fieldset>
       <label htmlFor={`${id}-note`} className="mt-4 block text-xs font-medium text-text-secondary">Note (optional)</label>
-      <textarea id={`${id}-note`} value={note} onChange={(event) => setNote(event.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm" />
+      <textarea id={`${id}-note`} value={note} onChange={(event) => setNote(event.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-border-default bg-bg px-3 py-2 text-sm text-text-primary" />
       {set.error && <p role="alert" className="mt-2 text-xs text-danger-fg">{set.error.message}</p>}
       <div className="mt-5 flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>

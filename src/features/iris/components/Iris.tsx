@@ -95,7 +95,7 @@ function IrisPresence({ compact }: IrisProps) {
               aria-label={label}
               data-testid="iris"
               className={cn(
-                'group relative flex h-9 w-full items-center justify-center gap-2.5 rounded-md px-2.5 transition-colors duration-fast',
+                'group relative flex h-8 w-full items-center justify-center gap-2.5 rounded-lg px-2.5 transition-colors duration-fast',
                 !compact && 'xl:justify-start',
                 'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                 open ? 'bg-[hsl(var(--text-primary)/0.06)]' : 'hover:bg-[hsl(var(--text-primary)/0.04)]',

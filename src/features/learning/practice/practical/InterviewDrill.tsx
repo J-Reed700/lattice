@@ -34,14 +34,14 @@ export function InterviewDrill({ programId, activity }: { programId: string; act
   const validTarget = Number.isFinite(targetAt) && targetAt > Date.now();
   if (!questions) return null;
   return (
-    <section aria-labelledby={`interview-drill-${activity.id}`} className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
+    <section aria-labelledby={`interview-drill-${activity.id}`} className="rounded-xl border border-border-subtle bg-surface p-4 sm:p-5">
       <div className="flex items-start gap-3">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent/10 text-accent">
-          <Layers size={18} />
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-accent-muted text-accent">
+          <Layers size={16} />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="text-xs font-semibold uppercase tracking-[.14em] text-accent">Spaced drill</div>
-          <h3 id={`interview-drill-${activity.id}`} className="mt-1 font-serif text-xl text-text-primary">
+          <div className="text-xxs font-semibold uppercase tracking-[.14em] text-accent">Spaced drill</div>
+          <h3 id={`interview-drill-${activity.id}`} className="mt-1 font-sans text-lg font-semibold tracking-tight text-text-primary">
             Drill these {questions} {questions === 1 ? "question" : "questions"} until they stick
           </h3>
           <p className="mt-1 text-xs leading-5 text-text-secondary">
@@ -63,13 +63,13 @@ export function InterviewDrill({ programId, activity }: { programId: string; act
             type="datetime-local"
             value={when}
             onChange={(event) => setWhen(event.target.value)}
-            className="mt-1.5 block rounded-lg border border-border bg-bg px-3 py-2 text-sm"
+            className="mt-1.5 block h-8 rounded-lg border border-border-default bg-surface-sunken px-3 text-xs text-text-primary"
           />
         </label>
         <button
           type="submit"
           disabled={create.isPending}
-          className="inline-flex items-center gap-2 rounded-full bg-accent px-4 py-2.5 text-xs font-semibold text-accent-fg disabled:opacity-45"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover disabled:opacity-45"
         >
           {create.isPending ? <LoaderCircle size={13} className="animate-spin" /> : <Layers size={13} />}
           {create.isPending ? "Making the drill…" : "Make drill deck"}
@@ -83,8 +83,8 @@ export function InterviewDrill({ programId, activity }: { programId: string; act
         </p>
       )}
       <Dialog open={deck !== null} onOpenChange={(open) => { if (!open) setDeck(null); }}>
-        <DialogContent className="max-h-[92dvh] max-w-3xl overflow-y-auto rounded-2xl border border-border-default bg-surface p-5 sm:p-6">
-          <DialogTitle className="pr-6 font-serif text-xl text-text-primary">{deck?.title}</DialogTitle>
+        <DialogContent className="max-h-[92dvh] max-w-3xl overflow-y-auto rounded-xl border border-border-default bg-surface p-5 sm:p-6">
+          <DialogTitle className="pr-6 font-sans text-lg font-semibold tracking-tight text-text-primary">{deck?.title}</DialogTitle>
           <DialogDescription className="sr-only">Review the cards made from this interview.</DialogDescription>
           {deck && <FlashcardSession cards={deck.cards} mode="flashcard" title={deck.title} targetAt={deck.targetAt} onClose={() => setDeck(null)} />}
         </DialogContent>

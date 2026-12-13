@@ -57,8 +57,8 @@ function comesBack(dueAt: number): string {
   return `Comes back ${new Date(dueAt).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}`;
 }
 
-const CARD = 'rounded-xl border border-border-default bg-surface p-4';
-const HEADING = 'm-0 mb-3 font-serif text-lg font-semibold text-text-primary';
+const CARD = 'rounded-xl border border-border-subtle bg-surface p-4';
+const HEADING = 'm-0 mb-3 font-sans text-base font-semibold tracking-tight text-text-primary';
 
 export function DebriefFrame({ session, debrief, kind, onExit, onTryInterview }: DebriefFrameProps) {
   const { facts } = debrief;
@@ -68,23 +68,23 @@ export function DebriefFrame({ session, debrief, kind, onExit, onTryInterview }:
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-4 sm:p-6">
       <header className="flex flex-col gap-2">
-        <h1 className="m-0 font-serif text-2xl font-bold text-text-primary">Debrief: {session.title}</h1>
+        <h1 className="m-0 font-sans text-2xl font-semibold tracking-tight text-text-primary">Debrief: {session.title}</h1>
         <p className="m-0 text-sm text-text-secondary">
           {clockText(totalMs)} of active time.
         </p>
-        <div className="flex flex-wrap items-center gap-3 pt-1">
+        <div className="flex flex-wrap items-center gap-2 pt-1">
           <button
             type="button"
             onClick={onTryInterview}
-            className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-fg hover:opacity-90"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover"
           >
             <span>Try it under interview conditions</span>
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
           <button
             type="button"
             onClick={onExit}
-            className="min-h-[44px] cursor-pointer rounded-lg border border-border-default bg-surface px-4 text-sm font-semibold text-text-primary hover:bg-surface-raised"
+            className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-border-default bg-surface px-3.5 text-xs font-medium text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised"
           >
             Back to Practice
           </button>

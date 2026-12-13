@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import { CitationVisibilityToggle } from '@/features/reading/components/CitationVisibilityToggle';
 
 interface ReferenceActionRailProps {
   isCaptured: boolean;
@@ -59,17 +60,16 @@ export function ReferenceActionRail({
   };
 
   return (
-    <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-4">
+    <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-4">
       <div className="flex flex-wrap items-center gap-1.5">
-        <div role="group" aria-label="Share and chat actions" className="inline-flex items-center gap-0.5">
+        <div role="group" aria-label="Share and chat actions" className="inline-flex flex-wrap items-center gap-0.5">
           <Button
             type="button"
             variant="ghost"
-            size="sm"
             onClick={onOpenInChat}
             disabled={originDisabled}
             title={originDisabled ? originDisabledReason : 'Open in Chat'}
-            className="h-8 rounded-lg px-2.5 text-xs text-text-secondary hover:text-text-primary"
+            className="px-2.5 text-text-secondary hover:text-text-primary"
           >
             <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             Open in Chat
@@ -77,10 +77,9 @@ export function ReferenceActionRail({
           <Button
             type="button"
             variant="ghost"
-            size="sm"
             onClick={() => void handleCopy()}
             title="Copy reference content"
-            className="h-8 rounded-lg px-2.5 text-xs text-text-secondary hover:text-text-primary"
+            className="px-2.5 text-text-secondary hover:text-text-primary"
           >
             {copiedTick ? (
               <Check className="h-3.5 w-3.5 text-accent" strokeWidth={2} aria-hidden="true" />
@@ -89,6 +88,7 @@ export function ReferenceActionRail({
             )}
             Copy
           </Button>
+          <CitationVisibilityToggle className="h-8 rounded-lg px-2.5 text-ui" />
         </div>
 
         <span className="h-4 w-px bg-border-subtle" aria-hidden="true" />
@@ -97,11 +97,10 @@ export function ReferenceActionRail({
           <Button
             type="button"
             variant="ghost"
-            size="sm"
             onClick={() => void handleCapture()}
             disabled={capturing}
             title={captureDestinationLabel}
-            className="h-8 rounded-lg px-2.5 text-xs text-text-secondary hover:text-text-primary"
+            className="px-2.5 text-text-secondary hover:text-text-primary"
           >
             {capturing ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin text-text-muted" strokeWidth={1.75} aria-hidden="true" />
@@ -114,10 +113,9 @@ export function ReferenceActionRail({
             <Button
               type="button"
               variant="ghost"
-              size="sm"
               onClick={onOpenCapturedNote}
               title="Open the note this reference was captured to"
-              className="h-8 rounded-lg px-2.5 text-xs text-text-secondary hover:text-text-primary"
+              className="px-2.5 text-text-secondary hover:text-text-primary"
             >
               <NotebookPen className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
               Open captured note
@@ -128,10 +126,9 @@ export function ReferenceActionRail({
       <Button
         type="button"
         variant="ghost"
-        size="sm"
         onClick={onDelete}
         title="Delete reference"
-        className="h-8 rounded-lg px-2.5 text-xs text-text-muted hover:bg-danger-muted hover:text-danger-fg"
+        className="ml-auto px-2.5 text-text-muted hover:bg-danger-muted hover:text-danger-fg"
       >
         <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
         Delete
