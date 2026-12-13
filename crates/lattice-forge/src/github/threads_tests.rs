@@ -572,3 +572,182 @@ async fn a_pull_requests_250_commits_are_the_most_github_lists_and_say_so() {
     assert_eq!(listing.items.len(), 250);
     assert!(listing.truncated, "GitHub stops at 250 without saying so");
 }
+
+// --- 64-bit fullDatabaseId & GHES < 3.16 fallback ----------------------------
+
+fn comment_full_id(id: Value, body: &str) -> Value {
+    json!({
+        "fullDatabaseId": id,
+        "url": "https://github.com/o/r/pull/12#discussion_r2500000001",
+        "body": body,
+        "createdAt": "2026-12-01T10:00:00Z",
+        "updatedAt": "2026-12-01T10:05:00Z",
+        "author": { "login": "bob", "avatarUrl": "https://avatars.example/bob", "url": "https://github.com/bob", "name": "Bob" },
+        "commit": { "oid": "d".repeat(40) },
+        "originalCommit": { "oid": "e".repeat(40) },
+    })
+}
+
+fn query_text(request: &wiremock::Request) -> String {
+    serde_json::from_slice::<Value>(&request.body)
+        .ok()
+        .and_then(|v| v.get("query").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn fetch_threads_and_root_comment_read_64_bit_full_database_id_strings() {
+    let server = MockServer::start().await;
+    let big_id = 3_000_000_001_u64;
+    let big_id_str = big_id.to_string();
+
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(|req: &wiremock::Request| {
+            let q = query_text(req);
+            q.contains("reviewThreads") && q.contains("fullDatabaseId") && !q.contains("databaseId")
+        })
+        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(
+            vec![thread_json(
+                "T_BIG",
+                vec![
+                    comment_full_id(json!(big_id_str), "First"),
+                    comment_full_id(json!(big_id + 1), "Second"),
+                ],
+                2,
+            )],
+            false,
+        )))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(|req: &wiremock::Request| {
+            let q = query_text(req);
+            q.contains("PullRequestReviewThread")
+                && q.contains("fullDatabaseId")
+                && !q.contains("databaseId")
+        })
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": {
+                "node": {
+                    "comments": { "nodes": [{ "fullDatabaseId": big_id.to_string() }] }
+                }
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let (forge, _dir) = github_for(&server);
+    let listing = forge.fetch_threads(&cr()).await.unwrap();
+    assert_eq!(listing.items.len(), 1);
+    assert_eq!(listing.items[0].comments[0].id, "3000000001");
+    assert_eq!(listing.items[0].comments[1].id, "3000000002");
+
+    let root = forge
+        .root_comment_id(&ForgeThreadId::new("T_BIG"))
+        .await
+        .unwrap();
+    assert_eq!(root, big_id);
+}
+
+#[tokio::test]
+async fn fetch_threads_and_root_comment_fall_back_to_database_id_on_older_ghes() {
+    let server = MockServer::start().await;
+    let schema_err = json!({
+        "errors": [{
+            "message": "Field 'fullDatabaseId' doesn't exist on type 'PullRequestReviewComment'",
+            "extensions": {
+                "code": "undefinedField",
+                "typeName": "PullRequestReviewComment",
+                "fieldName": "fullDatabaseId"
+            }
+        }]
+    });
+
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(|req: &wiremock::Request| query_text(req).contains("fullDatabaseId"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(schema_err))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(|req: &wiremock::Request| {
+            let q = query_text(req);
+            q.contains("reviewThreads") && q.contains("databaseId") && !q.contains("fullDatabaseId")
+        })
+        .respond_with(|req: &wiremock::Request| {
+            let after = serde_json::from_slice::<Value>(&req.body)
+                .ok()
+                .and_then(|v| v.pointer("/variables/after").and_then(Value::as_str).map(str::to_owned));
+            if after.is_none() {
+                ResponseTemplate::new(200).set_body_json(threads_page(
+                    vec![thread_json("T1", vec![comment(101, "Page 1")], 1)],
+                    true,
+                ))
+            } else {
+                ResponseTemplate::new(200).set_body_json(threads_page(
+                    vec![thread_json("T2", vec![comment(102, "Page 2")], 1)],
+                    false,
+                ))
+            }
+        })
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(|req: &wiremock::Request| {
+            let q = query_text(req);
+            q.contains("PullRequestReviewThread")
+                && q.contains("databaseId")
+                && !q.contains("fullDatabaseId")
+        })
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": {
+                "node": {
+                    "comments": { "nodes": [{ "databaseId": 101 }] }
+                }
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let (forge, _dir) = github_for(&server);
+    let listing = forge.fetch_threads(&cr()).await.unwrap();
+    assert_eq!(listing.items.len(), 2);
+    assert_eq!(listing.items[0].comments[0].id, "101");
+    assert_eq!(listing.items[1].comments[0].id, "102");
+    // Page 1 failed on fullDatabaseId, retried with databaseId; page 2 went straight to databaseId.
+    assert_eq!(server.received_requests().await.unwrap().len(), 3);
+
+    let root = forge
+        .root_comment_id(&ForgeThreadId::new("T1"))
+        .await
+        .unwrap();
+    assert_eq!(root, 101);
+}
+
+#[tokio::test]
+async fn fetch_threads_does_not_fall_back_on_unrelated_graphql_errors() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(|req: &wiremock::Request| query_text(req).contains("fullDatabaseId"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "errors": [{
+                "type": "FORBIDDEN",
+                "message": "Resource not accessible by integration"
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let (forge, _dir) = github_for(&server);
+    let err = forge.fetch_threads(&cr()).await.unwrap_err();
+    assert!(matches!(err, lattice_core::shared::error::AppError::HttpStatus { status: 403, .. }));
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}

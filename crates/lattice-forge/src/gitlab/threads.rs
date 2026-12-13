@@ -19,6 +19,7 @@ use super::wire::{author, Discussion, Note, NotePosition, RangeEnd};
 use super::{GitlabForge, DIGEST};
 use crate::client::Pages;
 use crate::common::{digest_of, millis, pushes, same_host, sort_timeline, PER_PAGE};
+use crate::markers::strip_markers;
 use crate::positions::{split_suggestion_spanned, ParsedSuggestion};
 
 impl GitlabForge {
@@ -152,7 +153,8 @@ pub(super) fn comment_from(
     thread: Option<&DiffPosition>,
     mr_url: &str,
 ) -> ForgeComment {
-    let (body, found) = split_suggestion_spanned(note.body.as_deref().unwrap_or_default());
+    let raw_body = strip_markers(note.body.as_deref().unwrap_or_default());
+    let (body, found) = split_suggestion_spanned(&raw_body);
     let suggestion_span = found
         .as_ref()
         .and_then(|found| suggestion_span(found, note.position.as_ref(), thread));
@@ -353,7 +355,7 @@ pub(super) fn timeline_comment(note: &Note, mr_url: &str) -> TimelineItem {
     TimelineItem::Comment {
         id: note.id.to_string(),
         author: author(note.author.as_ref()),
-        body_md: note.body.clone().unwrap_or_default(),
+        body_md: strip_markers(note.body.as_deref().unwrap_or_default()),
         at: millis(note.created_at.as_deref()),
         url: Some(note_url(mr_url, note.id)),
     }

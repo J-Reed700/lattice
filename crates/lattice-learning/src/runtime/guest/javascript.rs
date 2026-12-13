@@ -5,6 +5,7 @@ use super::super::embedded_runtime::{cancelled, BuiltinLabExecutionSpec};
 use super::super::lab_runtime::{LearningLabExecutionResult, LearningLabRunStatus};
 use lattice_core::shared::error::{AppError, Result};
 use rquickjs::{function::Rest, Coerced, Context, Function, Module, Object, Runtime};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
@@ -49,9 +50,18 @@ pub(super) fn execute(
     let runtime = Runtime::new().map_err(|error| AppError::InternalError(error.to_string()))?;
     runtime.set_memory_limit((u64::from(spec.limits.memory_megabytes) * 1024 * 1024) as usize);
     runtime.set_max_stack_size(512 * 1024);
+    let timed_out = Arc::new(AtomicBool::new(false));
     let interrupt_token = token.clone();
+    let interrupt_timed_out = timed_out.clone();
     runtime.set_interrupt_handler(Some(Box::new(move || {
-        interrupt_token.is_cancelled() || started.elapsed() >= timeout
+        if interrupt_token.is_cancelled() {
+            return true;
+        }
+        if started.elapsed() >= timeout {
+            interrupt_timed_out.store(true, Ordering::Relaxed);
+            return true;
+        }
+        false
     })));
     let context =
         Context::full(&runtime).map_err(|error| AppError::InternalError(error.to_string()))?;
@@ -100,15 +110,11 @@ pub(super) fn execute(
         };
         execute().map_err(|error| rquickjs::CaughtError::from_error(&ctx, error).to_string())
     });
-    let status = if token.is_cancelled() {
-        LearningLabRunStatus::Cancelled
-    } else if started.elapsed() >= timeout {
-        LearningLabRunStatus::TimedOut
-    } else if evaluation.is_ok() {
-        LearningLabRunStatus::Passed
-    } else {
-        LearningLabRunStatus::Failed
-    };
+    let status = classify_status(
+        token.is_cancelled(),
+        timed_out.load(Ordering::Relaxed),
+        evaluation.is_ok(),
+    );
     let mut captured = output
         .lock()
         .map_err(|_| AppError::InternalError("Learning output capture failed.".into()))?;
@@ -127,6 +133,18 @@ pub(super) fn execute(
         output_truncated: captured.truncated,
         duration_ms: started.elapsed().as_millis().min(i64::MAX as u128) as i64,
     })
+}
+
+fn classify_status(cancelled: bool, timed_out: bool, succeeded: bool) -> LearningLabRunStatus {
+    if cancelled {
+        LearningLabRunStatus::Cancelled
+    } else if succeeded {
+        LearningLabRunStatus::Passed
+    } else if timed_out {
+        LearningLabRunStatus::TimedOut
+    } else {
+        LearningLabRunStatus::Failed
+    }
 }
 
 #[cfg(test)]
@@ -262,5 +280,29 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn completed_evaluation_is_not_misclassified_as_timed_out() {
+        assert_eq!(
+            classify_status(false, false, true),
+            LearningLabRunStatus::Passed
+        );
+        assert_eq!(
+            classify_status(false, true, true),
+            LearningLabRunStatus::Passed
+        );
+        assert_eq!(
+            classify_status(false, true, false),
+            LearningLabRunStatus::TimedOut
+        );
+        assert_eq!(
+            classify_status(false, false, false),
+            LearningLabRunStatus::Failed
+        );
+        assert_eq!(
+            classify_status(true, true, false),
+            LearningLabRunStatus::Cancelled
+        );
     }
 }

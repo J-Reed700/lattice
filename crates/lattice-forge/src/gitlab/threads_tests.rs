@@ -802,6 +802,46 @@ fn a_note_links_to_itself_on_the_merge_requests_page() {
     assert_eq!(note_url(MR_URL, 42), format!("{MR_URL}#note_42"));
 }
 
+#[test]
+fn a_code_comment_lattice_sent_is_read_back_without_its_marker() {
+    let body = "Prefer this.\n\n```suggestion:-0+0\nlet n = 2;\n```\n\n<!-- lattice-comment:c1 -->";
+    let found = thread(&discussion(
+        "d",
+        false,
+        vec![
+            code_note(1, body, text_position(Value::Null, json!(5)), false),
+            code_note(
+                2,
+                "Reply text.\n\n<!-- lattice-comment:c2 -->",
+                text_position(Value::Null, json!(5)),
+                false,
+            ),
+        ],
+    ));
+    assert_eq!(found.comments[0].body, "Prefer this.");
+    assert_eq!(found.comments[0].suggestion.as_deref(), Some("let n = 2;\n"));
+    assert_eq!(found.comments[1].body, "Reply text.");
+}
+
+#[test]
+fn a_timeline_comment_lattice_sent_is_read_back_without_its_marker() {
+    let summary = plain_note(1, "Overall: good.\n\n<!-- lattice-review:sub-1 -->");
+    let reply = plain_note(2, "Thanks!\n\n<!-- lattice-comment:c3 -->");
+    let items = timeline_of(&[discussion("d", false, vec![summary, reply])], MR_URL);
+    assert_eq!(items.len(), 2);
+    let TimelineItem::Comment { body_md: first, .. } = &items[0] else {
+        panic!("{:?}", items[0]);
+    };
+    let TimelineItem::Comment {
+        body_md: second, ..
+    } = &items[1]
+    else {
+        panic!("{:?}", items[1]);
+    };
+    assert_eq!(first, "Overall: good.");
+    assert_eq!(second, "Thanks!");
+}
+
 // --- What a read cut short says so ---------------------------------------------
 
 mod cut_short {

@@ -12,6 +12,21 @@ BASE = os.path.dirname(globals().get("__file__") or "")
 if BASE and BASE not in sys.path:
     sys.path.insert(0, BASE)
 
+# Capture original stdout before importing learner code so sys.stdout rebinding
+# in solution.py cannot hijack or silence harness framing.
+_OUT = sys.stdout
+MAX_IMPORT_CHARS = 16_384
+MAX_FIELD_CHARS = 4_096
+MAX_TOTAL_CASE_CHARS = 48_000
+TRUNCATED_SUFFIX = "... [truncated]"
+
+
+def cap_text(value, limit=MAX_FIELD_CHARS):
+    if value is None or len(value) <= limit:
+        return value
+    keep = max(0, limit - len(TRUNCATED_SUFFIX))
+    return value[:keep] + TRUNCATED_SUFFIX
+
 SCALE_NAMES = {
     "range": range,
     "list": list,
@@ -112,11 +127,45 @@ def close(left, right, tolerance):
     return left == right
 
 
+def _canonical_repr(value, seen=None):
+    if isinstance(value, (dict, list, tuple, set, frozenset)):
+        if seen is None:
+            seen = set()
+        obj_id = id(value)
+        if obj_id in seen:
+            return "<cycle:" + type(value).__name__ + ">"
+        seen.add(obj_id)
+        try:
+            if isinstance(value, dict):
+                items = sorted(
+                    (_canonical_repr(k, seen), _canonical_repr(v, seen))
+                    for k, v in value.items()
+                )
+                return "{" + ", ".join(k + ": " + v for k, v in items) + "}"
+            if isinstance(value, list):
+                return "[" + ", ".join(_canonical_repr(item, seen) for item in value) + "]"
+            if isinstance(value, tuple):
+                if len(value) == 1:
+                    return "(" + _canonical_repr(value[0], seen) + ",)"
+                return "(" + ", ".join(_canonical_repr(item, seen) for item in value) + ")"
+            if isinstance(value, set):
+                items = sorted(_canonical_repr(item, seen) for item in value)
+                return "set([" + ", ".join(items) + "])"
+            items = sorted(_canonical_repr(item, seen) for item in value)
+            return "frozenset([" + ", ".join(items) + "])"
+        finally:
+            seen.remove(obj_id)
+    return repr(value)
+
+
 def same_elements(left, right):
-    try:
-        return sorted(map(repr, left)) == sorted(map(repr, right))
-    except TypeError:
-        return left == right
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, (list, tuple)):
+        return sorted(_canonical_repr(item) for item in left) == sorted(
+            _canonical_repr(item) for item in right
+        )
+    return left == right
 
 
 def matches(kind, result, expected):
@@ -130,26 +179,38 @@ def matches(kind, result, expected):
 
 def canonical(kind, result):
     if kind.get("kind", "exact") == "unordered":
-        try:
-            return repr(sorted(map(repr, result)))
-        except TypeError:
-            return repr(result)
+        if isinstance(result, (list, tuple)):
+            return (
+                type(result).__name__
+                + ":"
+                + repr(sorted(_canonical_repr(item) for item in result))
+            )
+        return _canonical_repr(result)
     return repr(result)
 
 
-def emit(nonce, case_id, status, actual=None, printed="", error=None, elapsed=0):
+def emit(
+    nonce,
+    case_id,
+    status,
+    actual=None,
+    printed="",
+    error=None,
+    elapsed=0,
+    field_limit=MAX_FIELD_CHARS,
+):
     line = json.dumps(
         {
             "caseId": case_id,
             "status": status,
-            "actual": actual,
-            "printed": printed,
-            "error": error,
+            "actual": cap_text(actual, field_limit),
+            "printed": cap_text(printed, field_limit),
+            "error": cap_text(error, field_limit),
             "elapsedMs": elapsed,
         }
     )
-    sys.stdout.write(nonce + line + "\n")
-    sys.stdout.flush()
+    _OUT.write(nonce + line + "\n")
+    _OUT.flush()
 
 
 def main():
@@ -158,6 +219,9 @@ def main():
     nonce = spec["nonce"]
     function = spec["function"]
     cases = spec["cases"]
+    field_limit = min(
+        MAX_FIELD_CHARS, max(256, MAX_TOTAL_CASE_CHARS // max(len(cases), 1))
+    )
 
     target = None
     load_error = None
@@ -170,24 +234,30 @@ def main():
             load_error = "NameError: " + function + " is not defined in solution.py"
     except BaseException as error:
         load_error = describe(error)
-    text = imported.getvalue()
+    text = cap_text(imported.getvalue(), MAX_IMPORT_CHARS)
     if text:
-        sys.stdout.write(text if text.endswith("\n") else text + "\n")
-        sys.stdout.flush()
+        _OUT.write(text if text.endswith("\n") else text + "\n")
+        _OUT.flush()
 
     failing = False
     for case in cases:
         case_id = case["id"]
         scale = bool(case.get("scale"))
         if load_error is not None:
-            emit(nonce, case_id, "error", error=load_error)
+            emit(nonce, case_id, "error", error=load_error, field_limit=field_limit)
             failing = True
             continue
         try:
             arguments = [argument(source, scale) for source in case["args"]]
             call_arguments = copy.deepcopy(arguments)
         except Exception as error:
-            emit(nonce, case_id, "error", error="bad arguments: " + describe(error))
+            emit(
+                nonce,
+                case_id,
+                "error",
+                error="bad arguments: " + describe(error),
+                field_limit=field_limit,
+            )
             failing = True
             continue
         sink = io.StringIO()
@@ -200,9 +270,17 @@ def main():
         except BaseException as error:
             failure = describe(error)
         elapsed = int((time.perf_counter() - started) * 1000)
-        printed = sink.getvalue().rstrip("\r\n")
+        printed = cap_text(sink.getvalue().rstrip("\r\n"), field_limit)
         if failure is not None:
-            emit(nonce, case_id, "error", printed=printed, error=failure, elapsed=elapsed)
+            emit(
+                nonce,
+                case_id,
+                "error",
+                printed=printed,
+                error=failure,
+                elapsed=elapsed,
+                field_limit=field_limit,
+            )
             failing = True
             continue
         kind = case.get("compare") or {}
@@ -213,19 +291,35 @@ def main():
                 actual = hashlib.sha256(canonical(kind, result).encode("utf-8")).hexdigest()
                 status = "ran" if digest is None else ("passed" if actual == digest else "failed")
             else:
-                actual = repr(result)
                 if expected_source is None:
                     status = "ran"
                 else:
                     expected = ast.literal_eval(expected_source)
                     status = "passed" if matches(kind, result, expected) else "failed"
+                actual = cap_text(repr(result), field_limit)
         except Exception as error:
-            emit(nonce, case_id, "error", printed=printed, error=describe(error), elapsed=elapsed)
+            emit(
+                nonce,
+                case_id,
+                "error",
+                printed=printed,
+                error=describe(error),
+                elapsed=elapsed,
+                field_limit=field_limit,
+            )
             failing = True
             continue
         if status == "failed":
             failing = True
-        emit(nonce, case_id, status, actual=actual, printed=printed, elapsed=elapsed)
+        emit(
+            nonce,
+            case_id,
+            status,
+            actual=actual,
+            printed=printed,
+            elapsed=elapsed,
+            field_limit=field_limit,
+        )
     if failing:
         sys.exit(1)
 

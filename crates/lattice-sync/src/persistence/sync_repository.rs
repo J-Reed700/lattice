@@ -34,6 +34,31 @@ ORDER BY created_at ASC, id ASC
 LIMIT 200
 "#;
 
+/// Selects committed document operations for other devices to pull.
+/// Conflicting operations remain in `document_ops` with `applied_version IS NULL`
+/// for idempotent replay and must not be returned as applied changes.
+const PULL_CHANGES_SQL: &str = r#"
+SELECT
+  seq,
+  client_op_id,
+  action::text AS action,
+  path,
+  title,
+  content,
+  content_hash,
+  base_version,
+  applied_version,
+  created_at
+FROM document_ops
+WHERE user_id = $1
+  AND seq > $2
+  AND device_id <> $3
+  AND seq <= $5
+  AND applied_version IS NOT NULL
+ORDER BY seq ASC
+LIMIT $4
+"#;
+
 #[derive(Debug, Clone)]
 pub struct PgSyncRepository {
     pool: PgPool,
@@ -207,35 +232,14 @@ impl SyncRepository for PgSyncRepository {
         .await?
         .unwrap_or(0);
 
-        let rows = sqlx::query_as::<_, ChangeRow>(
-            r#"
-            SELECT
-              seq,
-              client_op_id,
-              action::text AS action,
-              path,
-              title,
-              content,
-              content_hash,
-              base_version,
-              applied_version,
-              created_at
-            FROM document_ops
-            WHERE user_id = $1
-              AND seq > $2
-              AND device_id <> $3
-              AND seq <= $5
-            ORDER BY seq ASC
-            LIMIT $4
-            "#,
-        )
-        .bind(user_id)
-        .bind(since_seq)
-        .bind(device.id)
-        .bind(limit)
-        .bind(high_watermark)
-        .fetch_all(tx.as_mut())
-        .await?;
+        let rows = sqlx::query_as::<_, ChangeRow>(PULL_CHANGES_SQL)
+            .bind(user_id)
+            .bind(since_seq)
+            .bind(device.id)
+            .bind(limit)
+            .bind(high_watermark)
+            .fetch_all(tx.as_mut())
+            .await?;
 
         let changes = rows
             .into_iter()
@@ -747,12 +751,20 @@ impl SyncRepository for PgSyncRepository {
 
 #[cfg(test)]
 mod tests {
-    use super::PENDING_CONFLICTS_SQL;
+    use super::{PENDING_CONFLICTS_SQL, PULL_CHANGES_SQL};
 
     #[test]
     fn pending_conflicts_query_bounds_per_pull_payload_and_orders_oldest_first() {
         let upper = PENDING_CONFLICTS_SQL.to_ascii_uppercase();
         assert!(upper.contains("LIMIT 200"));
         assert!(upper.contains("ORDER BY CREATED_AT ASC, ID ASC"));
+    }
+
+    #[test]
+    fn pull_changes_sql_excludes_unapplied_conflicting_ops() {
+        assert!(
+            PULL_CHANGES_SQL.contains("AND applied_version IS NOT NULL"),
+            "pull_changes must exclude rejected/conflicting document_ops with NULL applied_version"
+        );
     }
 }

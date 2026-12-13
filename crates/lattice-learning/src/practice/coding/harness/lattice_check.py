@@ -7,7 +7,17 @@ import sys
 import time
 
 NONCE = "__NONCE__"
+_OUT = sys.stdout
+MAX_FIELD_CHARS = 4_096
+_TRUNCATED_SUFFIX = "... [truncated]"
 _failed = []
+
+
+def _cap_text(value, limit=MAX_FIELD_CHARS):
+    if value is None or len(value) <= limit:
+        return value
+    keep = max(0, limit - len(_TRUNCATED_SUFFIX))
+    return value[:keep] + _TRUNCATED_SUFFIX
 
 
 def _emit(name, status, printed, error, elapsed):
@@ -16,13 +26,13 @@ def _emit(name, status, printed, error, elapsed):
             "caseId": name,
             "status": status,
             "actual": None,
-            "printed": printed,
-            "error": error,
+            "printed": _cap_text(printed),
+            "error": _cap_text(error),
             "elapsedMs": elapsed,
         }
     )
-    sys.stdout.write(NONCE + line + "\n")
-    sys.stdout.flush()
+    _OUT.write(NONCE + line + "\n")
+    _OUT.flush()
 
 
 @contextlib.contextmanager
@@ -49,7 +59,16 @@ def case(name):
 
 def _finish():
     if _failed:
-        sys.stdout.flush()
+        _OUT.flush()
+        if sys.stdout is not _OUT:
+            try:
+                sys.stdout.flush()
+            except Exception:
+                pass
+        try:
+            sys.stderr.flush()
+        except Exception:
+            pass
         os._exit(1)
 
 

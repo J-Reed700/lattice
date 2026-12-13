@@ -325,14 +325,32 @@ fn runner_args(runner: Runner) -> Vec<OsString> {
 /// What the engines need from the environment: somewhere to put temporary
 /// files, which is the run's own scratch directory.
 fn runner_environment(scratch: &Path) -> Vec<(OsString, OsString)> {
+    runner_environment_for(scratch, cfg!(windows), cfg!(target_os = "linux"), |name| {
+        std::env::var_os(name)
+    })
+}
+
+fn runner_environment_for(
+    scratch: &Path,
+    is_windows: bool,
+    is_linux: bool,
+    lookup: impl Fn(&str) -> Option<OsString>,
+) -> Vec<(OsString, OsString)> {
     let scratch = scratch.as_os_str().to_owned();
     let mut environment = vec![(OsString::from("TMPDIR"), scratch.clone())];
-    if cfg!(windows) {
+    if is_windows {
         environment.push(("TEMP".into(), scratch.clone()));
         environment.push(("TMP".into(), scratch));
         // Process start-up on Windows needs to find its system libraries.
-        if let Some(root) = std::env::var_os("SystemRoot") {
+        if let Some(root) = lookup("SystemRoot") {
             environment.push(("SystemRoot".into(), root));
+        }
+    }
+    if is_linux {
+        // Linux AppImage bundles shared libraries under LD_LIBRARY_PATH needed
+        // by the dynamic linker before main() runs.
+        if let Some(library_path) = lookup("LD_LIBRARY_PATH") {
+            environment.push(("LD_LIBRARY_PATH".into(), library_path));
         }
     }
     environment
@@ -713,6 +731,9 @@ pub(super) mod tests {
             // CoreFoundation sets this in every process that loads it.
             allowed.push("__CF_USER_TEXT_ENCODING");
         }
+        if cfg!(target_os = "linux") {
+            allowed.push("LD_LIBRARY_PATH");
+        }
         for name in report["environment"].as_array().into_iter().flatten() {
             let name = name.as_str().unwrap_or_default();
             assert!(allowed.contains(&name), "inherited {name}");
@@ -761,5 +782,28 @@ pub(super) mod tests {
         assert!(started.elapsed() < Duration::from_secs(30));
         assert!(child.try_wait()?.is_some(), "the child is still running");
         Ok(())
+    }
+
+    #[test]
+    fn runner_environment_preserves_ld_library_path_on_linux_only() {
+        let scratch = Path::new("/tmp/lattice-scratch");
+        let lookup = |name: &str| match name {
+            "LD_LIBRARY_PATH" => Some(OsString::from("/tmp/.mount_app/usr/lib")),
+            "SystemRoot" => Some(OsString::from("C:\\Windows")),
+            _ => None,
+        };
+
+        let linux = runner_environment_for(scratch, false, true, lookup);
+        assert!(linux.contains(&(
+            OsString::from("LD_LIBRARY_PATH"),
+            OsString::from("/tmp/.mount_app/usr/lib"),
+        )));
+        assert!(!linux.iter().any(|(k, _)| k == "SystemRoot"));
+
+        let linux_unset = runner_environment_for(scratch, false, true, |_| None);
+        assert!(!linux_unset.iter().any(|(k, _)| k == "LD_LIBRARY_PATH"));
+
+        let macos = runner_environment_for(scratch, false, false, lookup);
+        assert!(!macos.iter().any(|(k, _)| k == "LD_LIBRARY_PATH"));
     }
 }

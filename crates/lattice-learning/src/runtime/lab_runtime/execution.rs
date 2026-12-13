@@ -133,17 +133,32 @@ pub async fn detect_container_engine(
         Duration::from_secs(3),
         engine
             .command()
-            .args(["version", "--format", "{{.Server.Version}}"])
+            .args(["version", "--format", engine.version_format()])
             .output(),
     )
     .await;
     match response {
-        Ok(Ok(output)) if output.status.success() => LearningLabRuntimeCapability {
-            engine,
-            available: true,
-            version: Some(String::from_utf8_lossy(&output.stdout).trim().to_owned()),
-            reason: None,
-        },
+        Ok(Ok(output)) if output.status.success() => {
+            let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            if version.is_empty() {
+                LearningLabRuntimeCapability {
+                    engine,
+                    available: false,
+                    version: None,
+                    reason: Some(format!(
+                        "{} did not report a running engine version.",
+                        engine.executable()
+                    )),
+                }
+            } else {
+                LearningLabRuntimeCapability {
+                    engine,
+                    available: true,
+                    version: Some(version),
+                    reason: None,
+                }
+            }
+        }
         Ok(Ok(output)) => LearningLabRuntimeCapability {
             engine,
             available: false,

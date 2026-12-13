@@ -32,7 +32,6 @@ use wasmtime_wasi::{FsPerms, WasiCtxBuilder, WasiCtxView, WasiView};
 
 const EPOCH_INTERVAL: Duration = Duration::from_millis(10);
 const WASM_FUEL_PER_CPU_MILLISECOND: u64 = 2_000_000;
-const FUEL_EXHAUSTED_MARKER: &str = "__LATTICE_PYTHON_FUEL_EXHAUSTED__";
 /// Physical sandboxed WASI guest workspace budget (matches `lab_runtime::MAX_TOTAL_BYTES`).
 const MAX_TEMP_INPUT_BYTES: usize = lab_runtime::MAX_TOTAL_BYTES;
 const COMPILED_EXTENSION: &str = "cwasm";
@@ -40,6 +39,51 @@ const COMPILED_DIGEST_EXTENSION: &str = "sha256";
 /// Held by the run compiling the interpreter into the module cache. Its
 /// extension is neither of the above, so the stale-artifact sweep keeps it.
 const COMPILE_LOCK_NAME: &str = "compile.lock";
+
+#[derive(Debug, PartialEq, Eq)]
+enum ModuleExit {
+    Exited(i32),
+    FuelExhausted,
+    Trapped(String),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ExecutionOutcome {
+    Completed(ModuleExit),
+    TimedOut,
+    Cancelled,
+}
+
+fn classify_execution(
+    outcome: ExecutionOutcome,
+) -> (LearningLabRunStatus, Option<i32>, Option<String>) {
+    match outcome {
+        ExecutionOutcome::Cancelled => (
+            LearningLabRunStatus::Cancelled,
+            None,
+            Some("Python execution cancelled.".to_string()),
+        ),
+        ExecutionOutcome::TimedOut => (
+            LearningLabRunStatus::TimedOut,
+            None,
+            Some("Python execution timed out.".to_string()),
+        ),
+        ExecutionOutcome::Completed(ModuleExit::Exited(0)) => {
+            (LearningLabRunStatus::Passed, Some(0), None)
+        }
+        ExecutionOutcome::Completed(ModuleExit::Exited(code)) => {
+            (LearningLabRunStatus::Failed, Some(code), None)
+        }
+        ExecutionOutcome::Completed(ModuleExit::FuelExhausted) => (
+            LearningLabRunStatus::TimedOut,
+            None,
+            Some("Python instruction budget exceeded.".to_string()),
+        ),
+        ExecutionOutcome::Completed(ModuleExit::Trapped(detail)) => {
+            (LearningLabRunStatus::Failed, None, Some(detail))
+        }
+    }
+}
 
 /// Execute a protected `checks.py` entry point under Wasmtime. `ready` is
 /// called once the interpreter module is loaded, when the lab's clock starts.
@@ -192,37 +236,20 @@ async fn execute_python_guest(
     });
 
     let execution = tokio::select! {
-        _ = cancellation.cancelled() => Err("Python execution cancelled.".to_string()),
-        _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => Err("Python execution timed out.".to_string()),
-        result = run_module(&mut store, &linker, module) => result,
+        biased;
+        _ = cancellation.cancelled() => ExecutionOutcome::Cancelled,
+        exit = run_module(&mut store, &linker, module) => ExecutionOutcome::Completed(exit),
+        _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => ExecutionOutcome::TimedOut,
     };
     ticker.abort();
 
     let mut captured = output
         .lock()
         .map_err(|_| AppError::InternalError("Python output capture failed.".into()))?;
-    let timed_out = started.elapsed() >= timeout;
-    let fuel_exhausted = execution
-        .as_ref()
-        .is_err_and(|error| error.starts_with(FUEL_EXHAUSTED_MARKER));
-    let status = if cancellation.is_cancelled() {
-        LearningLabRunStatus::Cancelled
-    } else if timed_out || fuel_exhausted {
-        LearningLabRunStatus::TimedOut
-    } else if execution.is_ok() {
-        LearningLabRunStatus::Passed
-    } else {
-        LearningLabRunStatus::Failed
-    };
-    if let Err(error) = execution {
-        let detail = error.strip_prefix(FUEL_EXHAUSTED_MARKER).unwrap_or(&error);
+    let (status, exit_code, diagnostic) = classify_execution(execution);
+    if let Some(detail) = diagnostic {
         captured.append_stderr(format!("{detail}\n").as_bytes());
     }
-    let exit_code = match &status {
-        LearningLabRunStatus::Passed => Some(0),
-        LearningLabRunStatus::Failed => Some(1),
-        _ => None,
-    };
     let mut stdout = String::from_utf8_lossy(&captured.stdout).into_owned();
     let mut stderr = String::from_utf8_lossy(&captured.stderr).into_owned();
     captured.truncated |= truncate_string(&mut stdout, spec.limits.output_bytes);
@@ -431,29 +458,29 @@ async fn run_module(
     store: &mut Store<StoreState>,
     linker: &Linker<StoreState>,
     module: &Module,
-) -> std::result::Result<(), String> {
-    let instance = linker
-        .instantiate_async(&mut *store, module)
-        .await
-        .map_err(classify_wasmtime_error)?;
-    let start = instance
-        .get_typed_func::<(), ()>(&mut *store, "_start")
-        .map_err(|error| error.to_string())?;
+) -> ModuleExit {
+    let instance = match linker.instantiate_async(&mut *store, module).await {
+        Ok(instance) => instance,
+        Err(error) => return classify_wasmtime_error(error),
+    };
+    let start = match instance.get_typed_func::<(), ()>(&mut *store, "_start") {
+        Ok(start) => start,
+        Err(error) => return ModuleExit::Trapped(error.to_string()),
+    };
     match start.call_async(&mut *store, ()).await {
-        Ok(()) => Ok(()),
+        Ok(()) => ModuleExit::Exited(0),
         Err(error) => match error.downcast_ref::<I32Exit>() {
-            Some(exit) if exit.0 == 0 => Ok(()),
-            Some(exit) => Err(format!("Python exited with status {}.", exit.0)),
-            None => Err(classify_wasmtime_error(error)),
+            Some(exit) => ModuleExit::Exited(exit.0),
+            None => classify_wasmtime_error(error),
         },
     }
 }
 
-fn classify_wasmtime_error(error: wasmtime::Error) -> String {
+fn classify_wasmtime_error(error: wasmtime::Error) -> ModuleExit {
     if error.downcast_ref::<wasmtime::Trap>() == Some(&wasmtime::Trap::OutOfFuel) {
-        return format!("{FUEL_EXHAUSTED_MARKER}Python instruction budget exceeded.");
+        return ModuleExit::FuelExhausted;
     }
-    error.to_string()
+    ModuleExit::Trapped(error.to_string())
 }
 
 fn truncate_string(value: &mut String, max_bytes: usize) -> bool {
@@ -572,11 +599,10 @@ impl AsyncWrite for BoundedOutputWriter {
                 return Poll::Ready(Err(io::Error::other("Python output lock was poisoned")));
             }
         };
-        let count = output.append(this.channel, bytes);
-        if count == 0 && !bytes.is_empty() {
-            return Poll::Ready(Err(io::Error::other("Python output limit exceeded")));
-        }
-        Poll::Ready(Ok(count))
+        output.append(this.channel, bytes);
+        // Consume excess bytes cleanly once the capture budget is full so WASI
+        // fd_write succeeds with output.truncated = true instead of raising EIO.
+        Poll::Ready(Ok(bytes.len()))
     }
 
     fn poll_flush(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -741,6 +767,13 @@ mod tests {
         let mut input = spec("print('x' * 10000)\n", "import solution\n");
         input.limits.output_bytes = 4_096;
         let execution = execute_python_lab(&input, CancellationToken::new()).await?;
+        assert_eq!(
+            execution.status,
+            LearningLabRunStatus::Passed,
+            "output overflow should truncate cleanly rather than raising EIO: {}",
+            execution.stderr
+        );
+        assert_eq!(execution.exit_code, Some(0));
         assert!(execution.output_truncated);
         assert!(execution.stdout.len() + execution.stderr.len() <= 4_096);
 
@@ -804,5 +837,90 @@ mod tests {
             .recv_timeout(Duration::from_secs(10))
             .expect("the waiting run goes on once the compile is done");
         waiter.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn preserves_nonzero_exit_code_without_synthetic_stderr() -> Result<()> {
+        let input = spec(
+            "",
+            "import sys\nsys.stderr.write('boom\\n')\nsys.exit(42)\n",
+        );
+        let execution = execute_python_lab(&input, CancellationToken::new()).await?;
+        assert_eq!(execution.status, LearningLabRunStatus::Failed);
+        assert_eq!(execution.exit_code, Some(42));
+        assert_eq!(execution.stderr, "boom\n");
+        assert!(
+            !execution.stderr.contains("Python exited with status"),
+            "normal I32Exit must not inject host status text into guest stderr"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn bounded_output_writer_discards_overflow_without_error() -> Result<()> {
+        use tokio::io::AsyncWriteExt;
+
+        let shared = Arc::new(Mutex::new(BoundedOutput::new(8)));
+        let mut writer = BoundedOutputWriter::new(shared.clone(), OutputChannel::Stdout);
+        writer
+            .write_all(b"1234567890abcdef")
+            .await
+            .map_err(|error| AppError::InternalError(error.to_string()))?;
+        writer
+            .write_all(b"more")
+            .await
+            .map_err(|error| AppError::InternalError(error.to_string()))?;
+        let captured = shared
+            .lock()
+            .map_err(|_| AppError::InternalError("lock poisoned".into()))?;
+        assert_eq!(captured.stdout, b"12345678");
+        assert!(captured.truncated);
+        Ok(())
+    }
+
+    #[test]
+    fn classify_execution_preserves_exit_codes_and_trap_diagnostics() {
+        assert_eq!(
+            classify_execution(ExecutionOutcome::Completed(ModuleExit::Exited(0))),
+            (LearningLabRunStatus::Passed, Some(0), None)
+        );
+        assert_eq!(
+            classify_execution(ExecutionOutcome::Completed(ModuleExit::Exited(7))),
+            (LearningLabRunStatus::Failed, Some(7), None)
+        );
+        assert_eq!(
+            classify_execution(ExecutionOutcome::Completed(ModuleExit::FuelExhausted)),
+            (
+                LearningLabRunStatus::TimedOut,
+                None,
+                Some("Python instruction budget exceeded.".to_string()),
+            )
+        );
+        assert_eq!(
+            classify_execution(ExecutionOutcome::Completed(ModuleExit::Trapped(
+                "wasm trap: out of memory".into()
+            ))),
+            (
+                LearningLabRunStatus::Failed,
+                None,
+                Some("wasm trap: out of memory".to_string()),
+            )
+        );
+        assert_eq!(
+            classify_execution(ExecutionOutcome::TimedOut),
+            (
+                LearningLabRunStatus::TimedOut,
+                None,
+                Some("Python execution timed out.".to_string()),
+            )
+        );
+        assert_eq!(
+            classify_execution(ExecutionOutcome::Cancelled),
+            (
+                LearningLabRunStatus::Cancelled,
+                None,
+                Some("Python execution cancelled.".to_string()),
+            )
+        );
     }
 }

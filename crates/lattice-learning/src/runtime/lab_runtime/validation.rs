@@ -122,6 +122,7 @@ pub fn validate_lab_files(
         ));
     }
     let mut seen = HashSet::new();
+    let mut seen_case_insensitive = HashSet::new();
     let mut total = 0usize;
     for file in files {
         let path = validate_lab_path(&file.path)?;
@@ -132,7 +133,8 @@ pub fn validate_lab_files(
                 "Lab files exceed the 2 MiB run limit.".into(),
             ));
         }
-        if !seen.insert(path) {
+        let lower = file.path.to_lowercase();
+        if !seen.insert(path) || !seen_case_insensitive.insert(lower) {
             return Err(AppError::InvalidInput(
                 "A lab run cannot contain duplicate file paths.".into(),
             ));
@@ -144,9 +146,11 @@ pub fn validate_lab_files(
         ));
     }
     let mut read_only = HashSet::new();
+    let mut read_only_case_insensitive = HashSet::new();
     for value in read_only_paths {
         let path = validate_lab_path(value)?;
-        if !read_only.insert(path.clone()) {
+        let lower = value.to_lowercase();
+        if !read_only.insert(path.clone()) || !read_only_case_insensitive.insert(lower) {
             return Err(AppError::InvalidInput(
                 "A lab run cannot repeat a read-only path.".into(),
             ));

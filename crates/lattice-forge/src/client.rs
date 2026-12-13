@@ -574,6 +574,25 @@ impl ApiClient {
         self.graphql(query, variables, false).await
     }
 
+    /// [`Self::graphql_query_counted`] for a query naming a field the server
+    /// may not have: `None` when it says `field` is not in its schema (for
+    /// example, `fullDatabaseId` on an older GitHub Enterprise Server), so the
+    /// caller can ask another way.
+    pub(crate) async fn graphql_query_unless_missing<T: DeserializeOwned>(
+        &self,
+        query: &str,
+        field: &str,
+        variables: &serde_json::Value,
+    ) -> Result<Option<(T, u64)>> {
+        match self
+            .graphql_inner(query, variables, false, Some(field))
+            .await?
+        {
+            GraphqlOutcome::Data(data, size) => Ok(Some((data, size))),
+            GraphqlOutcome::MissingField => Ok(None),
+        }
+    }
+
     /// A GraphQL mutation, which is a write: one at a time, with the gap.
     pub(crate) async fn graphql_mutation<T: DeserializeOwned>(
         &self,
@@ -591,6 +610,21 @@ impl ApiClient {
         variables: &serde_json::Value,
         write: bool,
     ) -> Result<(T, u64)> {
+        match self.graphql_inner(query, variables, write, None).await? {
+            GraphqlOutcome::Data(data, size) => Ok((data, size)),
+            GraphqlOutcome::MissingField => Err(AppError::InternalError(
+                "GraphQL query returned MissingField without a field fallback.".to_owned(),
+            )),
+        }
+    }
+
+    async fn graphql_inner<T: DeserializeOwned>(
+        &self,
+        query: &str,
+        variables: &serde_json::Value,
+        write: bool,
+        missing_field: Option<&str>,
+    ) -> Result<GraphqlOutcome<T>> {
         let url = self.graphql_url()?;
         let body = serde_json::json!({ "query": query, "variables": variables });
         let mut limited = 0u32;
@@ -624,6 +658,11 @@ impl ApiClient {
                     }
                     .into());
                 }
+                if missing_field
+                    .is_some_and(|field| is_missing_field_error(&envelope.errors, field))
+                {
+                    return Ok(GraphqlOutcome::MissingField);
+                }
                 return Err(self.graphql_error(error));
             }
             let data = envelope.data.ok_or_else(|| {
@@ -632,7 +671,7 @@ impl ApiClient {
                     self.kind.display_name()
                 ))
             })?;
-            return Ok((data, size));
+            return Ok(GraphqlOutcome::Data(data, size));
         }
     }
 
@@ -928,6 +967,12 @@ pub(crate) use helpers::{
     is_loopback, next_page_from_link, parse_api_base, read_capped, with_page,
 };
 
+enum GraphqlOutcome<T> {
+    /// The answer, and how many bytes it was.
+    Data(T, u64),
+    MissingField,
+}
+
 #[derive(Deserialize)]
 struct GraphqlEnvelope<T> {
     data: Option<T>,
@@ -941,6 +986,47 @@ struct GraphqlError {
     message: String,
     #[serde(default, rename = "type")]
     kind: Option<String>,
+    #[serde(default)]
+    extensions: Option<serde_json::Value>,
+}
+
+/// Whether `errors` contains a GraphQL schema validation error indicating that
+/// `field` does not exist on the server's schema.
+fn is_missing_field_error(errors: &[GraphqlError], field: &str) -> bool {
+    errors.iter().any(|error| {
+        if matches!(
+            error.kind.as_deref(),
+            Some("NOT_FOUND" | "FORBIDDEN" | "INSUFFICIENT_SCOPES" | "RATE_LIMITED")
+        ) {
+            return false;
+        }
+        if let Some(extensions) = error
+            .extensions
+            .as_ref()
+            .and_then(serde_json::Value::as_object)
+        {
+            let is_undefined = extensions
+                .get("code")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|code| code.eq_ignore_ascii_case("undefinedField"));
+            if is_undefined {
+                let names_field = extensions
+                    .get("fieldName")
+                    .and_then(serde_json::Value::as_str)
+                    .map_or_else(|| error.message.contains(field), |name| name == field);
+                if names_field {
+                    return true;
+                }
+            }
+        }
+        let message = error.message.to_ascii_lowercase();
+        let needle = field.to_ascii_lowercase();
+        message.contains(&needle)
+            && (message.contains("doesn't exist")
+                || message.contains("does not exist")
+                || message.contains("cannot query field")
+                || message.contains("unknown field"))
+    })
 }
 
 #[cfg(test)]

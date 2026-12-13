@@ -60,6 +60,26 @@ impl LearningContainerEngine {
         }
     }
 
+    /// Go template passed to `<engine> version --format ...` to verify the
+    /// container engine is usable and retrieve its version.
+    pub(crate) fn version_format(self) -> &'static str {
+        self.version_format_for(cfg!(target_os = "linux"))
+    }
+
+    pub(crate) fn version_format_for(self, is_linux: bool) -> &'static str {
+        match (self, is_linux) {
+            // Native Linux Podman is daemonless, so `.Server` is nil even when
+            // local containers work. Docker and non-Linux Podman (macOS/Windows
+            // `podman machine`) require a running daemon/VM, so they must keep
+            // requiring `.Server.Version` to avoid reporting a stopped daemon
+            // as available via `.Client.Version`.
+            (Self::Podman, true) => {
+                "{{if .Server}}{{.Server.Version}}{{else}}{{.Client.Version}}{{end}}"
+            }
+            _ => "{{.Server.Version}}",
+        }
+    }
+
     /// Build an engine command that works both from a login shell and from a
     /// desktop launch whose PATH omits common package-manager/app locations.
     pub(crate) fn command(self) -> BoundCommand {
