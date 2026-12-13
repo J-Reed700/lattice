@@ -66,7 +66,7 @@ export function AuditLessonNow({ programId, lessonId }: { programId: string; les
         </div>
       )}
       {run.error && (
-        <div className="mt-2 flex w-full flex-wrap items-center justify-between gap-2 text-rose-700">
+        <div className="mt-2 flex w-full flex-wrap items-center justify-between gap-2 text-danger-fg">
           <p role="alert">{run.error.message}</p>
           <button type="button" onClick={run.reset} className="shrink-0 font-medium underline">
             Dismiss

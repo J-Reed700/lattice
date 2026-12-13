@@ -69,7 +69,7 @@ export function InsightMessage({ message, onOpenSource }: InsightMessageProps) {
   return (
     <article
       ref={articleRef}
-      className="border-b border-[hsl(var(--border-subtle)/0.6)] py-4 last:border-b-0"
+      className="border-b border-border-subtle py-4 last:border-b-0"
     >
       {createdLabel && (
         <p className="mb-1.5 text-xxs uppercase tracking-[0.08em] text-[hsl(var(--text-muted))]">
@@ -77,7 +77,7 @@ export function InsightMessage({ message, onOpenSource }: InsightMessageProps) {
         </p>
       )}
       <div
-        className="journal-insight-body max-w-none wrap-break-word font-serif text-[15px] leading-[1.65] wrap-anywhere"
+        className="journal-insight-body max-w-none font-serif text-[15px] leading-[1.65] wrap-anywhere"
         onClick={handleBodyClick}
         onMouseOver={handleBodyMouseOver}
         onMouseLeave={handleBodyMouseLeave}

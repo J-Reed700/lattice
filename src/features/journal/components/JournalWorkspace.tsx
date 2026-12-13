@@ -259,7 +259,7 @@ export function JournalWorkspace() {
   }
 
   return (
-    <div className="relative flex h-full overflow-hidden bg-[hsl(var(--bg))] text-[hsl(var(--text-primary))]">
+    <div className="relative flex h-full w-full min-w-0 overflow-hidden bg-bg text-text-primary">
       {sidebarCollapsed ? (
         <CollapsedJournalSidebar
           onExpand={() => setSidebarCollapsed(false)}

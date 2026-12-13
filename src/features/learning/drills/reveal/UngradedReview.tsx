@@ -27,7 +27,7 @@ export function UngradedReview({ result, onRegrade, onNextDrill, regrading }: {
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <section aria-labelledby={headingId} className={`${panel} px-5 py-5 sm:px-6`}>
         <p className={eyebrow}>Result · {drillMeta(result.drill, result.mode)}</p>
-        <h2 id={headingId} ref={headingRef} tabIndex={-1} className="mt-1 font-serif text-2xl leading-tight text-text-primary outline-hidden">
+        <h2 id={headingId} ref={headingRef} tabIndex={-1} className="mt-1 font-sans text-2xl font-semibold tracking-tight leading-tight text-text-primary outline-hidden">
           This review could not be graded
         </h2>
         <p role="alert" className="mt-3 rounded-xl bg-danger-muted px-4 py-3 text-sm leading-6 text-text-primary">

@@ -15,11 +15,11 @@ const buttonVariants = cva(
         destructive:
           "bg-danger text-accent-fg shadow-action hover:bg-danger/90",
         outline:
-          "border border-border-default bg-surface text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised",
+          "border border-border-default bg-surface text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised aria-pressed:border-accent/35 aria-pressed:bg-accent-muted aria-pressed:text-accent",
         secondary:
-          "border border-border-subtle bg-surface-raised/75 text-text-primary shadow-control hover:border-border-default hover:bg-surface-raised",
+          "border border-border-subtle bg-surface-raised/75 text-text-primary shadow-control hover:border-border-default hover:bg-surface-raised aria-pressed:border-accent/35 aria-pressed:bg-accent-muted aria-pressed:text-accent",
         ghost:
-          "text-text-secondary hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary",
+          "text-text-secondary hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary aria-pressed:bg-accent-muted aria-pressed:text-accent",
         link: "text-accent underline-offset-4 hover:underline",
       },
       size: {

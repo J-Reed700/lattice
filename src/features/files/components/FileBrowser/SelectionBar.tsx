@@ -79,7 +79,7 @@ export function SelectionBar({
       </span>
 
       <div role="group" aria-label="Organize selection" className="flex flex-wrap items-center gap-1">
-        <Button type="button" size="sm" onClick={onAddToCollection}>
+        <Button type="button" onClick={onAddToCollection}>
           Add to collection
         </Button>
         {onRemoveFromCollection ? (

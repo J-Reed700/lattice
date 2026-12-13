@@ -266,15 +266,15 @@ export function CommandPaletteDialog({
       <DialogContent
         unstyled
         hideClose
-        overlayClassName="command-palette-backdrop animate-in fade-in duration-fast"
-        className="command-palette-container animate-in fade-in zoom-in-95 duration-fast"
+        overlayClassName="command-palette-backdrop overlay-fade"
+        className="command-palette-container surface-pop"
         aria-describedby={undefined}
         aria-modal="true"
       >
         <DialogTitle className="sr-only">Command palette</DialogTitle>
         <Command className="command-palette" label="Command palette" shouldFilter={searchQuery.length < 2}>
           <div className="command-input-wrapper group">
-            <Search className="command-input-icon transition-colors group-focus-within:!text-accent" strokeWidth={1.75} />
+            <Search className="command-input-icon transition-colors group-focus-within:text-accent" strokeWidth={1.75} />
             <Command.Input
               placeholder={searchMode ? 'Search documents' : 'Search, or type a command'}
               className="command-input"
@@ -300,10 +300,10 @@ export function CommandPaletteDialog({
                       key={result.id}
                       value={`search-result-${result.id}`}
                       onSelect={handleAsyncEvent(() => handleSearchResultSelect(result))}
-                      className="command-item group rounded-lg outline-hidden transition-colors duration-75 aria-selected:!bg-accent-muted dark:aria-selected:!bg-accent-muted/70"
+                      className="command-item group rounded-lg outline-hidden transition-colors duration-75"
                     >
                       <div className="flex items-start gap-3 px-3 py-2">
-                        <FileText className="mt-0.5 h-4 w-4 shrink-0 text-text-muted transition-colors duration-75 group-aria-selected:!text-accent" strokeWidth={1.75} />
+                        <FileText className="mt-0.5 h-4 w-4 shrink-0 text-text-muted transition-colors duration-75 group-aria-selected:text-accent" strokeWidth={1.75} />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-baseline justify-between gap-3">
                             <span className="truncate text-sm text-text-primary group-aria-selected:font-medium">{name}</span>
@@ -419,13 +419,13 @@ export function CommandPaletteDialog({
 
           <div className="command-footer">
             <span className="command-footer-hint">
-              <kbd className="!border !border-border-default !bg-surface !text-text-secondary shadow-2xs">↑↓</kbd> Move
+              <kbd className="kbd">↑↓</kbd> Move
             </span>
             <span className="command-footer-hint">
-              <kbd className="!border !border-border-default !bg-surface !text-text-secondary shadow-2xs">↵</kbd> Open
+              <kbd className="kbd">↵</kbd> Open
             </span>
             <span className="command-footer-hint">
-              <kbd className="!border !border-border-default !bg-surface !text-text-secondary shadow-2xs">Esc</kbd> Close
+              <kbd className="kbd">Esc</kbd> Close
             </span>
           </div>
         </Command>

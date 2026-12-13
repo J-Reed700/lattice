@@ -141,8 +141,8 @@ export function LessonPreparationControlCenter({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-[hsl(var(--overlay))] backdrop-blur-[1px]" />
-        <Dialog.Content className="fixed inset-y-0 right-0 z-50 flex h-full w-full max-w-[46rem] flex-col border-l border-border bg-surface-overlay shadow-2xl outline-hidden">
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-overlay" />
+        <Dialog.Content className="fixed inset-y-0 right-0 z-50 flex h-full w-full max-w-[46rem] flex-col border-l border-border-subtle bg-surface shadow-2xl outline-hidden">
           <header className="shrink-0 border-b border-border-subtle bg-surface px-5 py-4">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
@@ -176,7 +176,7 @@ export function LessonPreparationControlCenter({
                 aria-valuenow={model.counts.ready}
                 aria-valuemin={0}
                 aria-valuemax={model.counts.total}
-                className="h-1.5 overflow-hidden rounded-full bg-border-subtle"
+                className="h-1.5 overflow-hidden rounded-full bg-surface-sunken"
               >
                 <div
                   className="h-full rounded-full bg-accent transition-[width] motion-reduce:transition-none"
@@ -479,7 +479,7 @@ export function LessonPreparationControlCenter({
             />
 
             {moduleSections.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-border bg-bg p-8 text-center">
+              <div className="rounded-xl border border-dashed border-border-default bg-bg p-8 text-center">
                 <p className="text-sm font-medium text-text-primary">No matching lessons</p>
                 <p className="mt-1 text-xs text-text-secondary">
                   Adjust the status filter or search query to see lessons in this course.

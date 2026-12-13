@@ -68,22 +68,22 @@ export const STATE_LABELS: Record<DownloadState, string> = {
 
 /** Tailwind text colour per state, using the app's CSS custom properties. */
 export const STATE_TEXT_CLASS: Record<DownloadState, string> = {
-  Pending: 'text-[hsl(var(--text-muted))]',
-  Downloading: 'text-[hsl(var(--accent))]',
-  Paused: 'text-[hsl(var(--text-muted))]',
-  Completed: 'text-[hsl(var(--success,var(--accent)))]',
-  Failed: 'text-[hsl(var(--danger,0_70%_50%))]',
-  Cancelled: 'text-[hsl(var(--text-muted))]',
+  Pending: 'text-text-muted',
+  Downloading: 'text-accent',
+  Paused: 'text-text-muted',
+  Completed: 'text-success-fg',
+  Failed: 'text-danger-fg',
+  Cancelled: 'text-text-muted',
 };
 
 /** Fill colour for the progress bar per state. */
 export const STATE_BAR_CLASS: Record<DownloadState, string> = {
-  Pending: 'bg-[hsl(var(--text-muted))]',
-  Downloading: 'bg-[hsl(var(--accent))]',
-  Paused: 'bg-[hsl(var(--text-muted))]',
-  Completed: 'bg-[hsl(var(--success,var(--accent)))]',
-  Failed: 'bg-[hsl(var(--danger,0_70%_50%))]',
-  Cancelled: 'bg-[hsl(var(--text-muted))]',
+  Pending: 'bg-text-muted',
+  Downloading: 'bg-accent',
+  Paused: 'bg-text-muted',
+  Completed: 'bg-success',
+  Failed: 'bg-danger',
+  Cancelled: 'bg-text-muted',
 };
 
 /** States that represent work still in flight (or resumable). */

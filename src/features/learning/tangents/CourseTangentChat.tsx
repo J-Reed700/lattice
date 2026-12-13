@@ -120,7 +120,7 @@ export function CourseTangentChat({
                 {tangent.title}
               </span>
             </div>
-            <p className="truncate text-[11px] text-text-muted">
+            <p className="truncate text-xxs text-text-muted">
               {tangent.programTitle} · {tangent.moduleTitle} · {tangent.sectionTitle ?? tangent.lessonTitle}
             </p>
           </div>
@@ -140,41 +140,42 @@ export function CourseTangentChat({
         </IconButton>
       </header>
 
-      <div className="tangent-starting-point shrink-0 border-b border-border-subtle bg-surface/50 p-3.5">
+      <div className="tangent-starting-point shrink-0 border-b border-border-subtle bg-surface-sunken/40 px-3.5 py-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-[11px] font-medium text-text-muted">
+          <span className="truncate text-xxs font-medium text-text-muted">
             {breadcrumb}
           </span>
-          {isDifferentLesson && (
+          <div className="flex shrink-0 items-center gap-2">
+            {isDifferentLesson && (
+              <button
+                type="button"
+                onClick={() => onJumpToLesson?.(tangent.moduleId, tangent.lessonId)}
+                className="text-xxs font-medium text-accent hover:underline"
+              >
+                Jump to lesson
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => onJumpToLesson?.(tangent.moduleId, tangent.lessonId)}
-              className="shrink-0 text-xs text-accent hover:underline"
+              onClick={() => void handleOpenInChat()}
+              className="inline-flex items-center gap-1 text-xxs text-text-muted transition-colors hover:text-text-primary"
             >
-              Jump to lesson
+              <ExternalLink className="h-3 w-3" />
+              Open in Chat
             </button>
-          )}
+            <IconButton
+              label="Delete tangent"
+              disabled={isSending || mutating}
+              onClick={() => void handleDelete()}
+              className="h-6 w-6"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </IconButton>
+          </div>
         </div>
-        <blockquote className="tangent-starting-point-quote mt-2 max-h-28 overflow-y-auto whitespace-pre-wrap wrap-break-word border-l-2 border-accent pl-3 font-serif text-xs leading-relaxed text-text-secondary">
+        <blockquote className="tangent-starting-point-quote mt-1.5 max-h-24 overflow-y-auto whitespace-pre-wrap wrap-break-word border-l-2 border-accent/60 pl-3 font-serif text-xs leading-relaxed text-text-secondary">
           {tangent.selectedText}
         </blockquote>
-        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border-subtle/60 pt-2 text-xs">
-          <button
-            type="button"
-            onClick={() => void handleOpenInChat()}
-            className="inline-flex items-center gap-1 text-[11px] text-text-secondary hover:text-accent"
-          >
-            <ExternalLink className="h-3 w-3" />
-            Open in Chat
-          </button>
-          <IconButton
-            label="Delete tangent"
-            disabled={isSending || mutating}
-            onClick={() => void handleDelete()}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </IconButton>
-        </div>
       </div>
 
       <TangentConversation conversationId={id} inheritedCount={Math.max(1, tangent.contextMessageCount)}>

@@ -154,22 +154,22 @@ export function LocalModelConfigModal({
   return (
     <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px]" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-overlay" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="fixed left-1/2 top-1/2 z-50 w-full max-w-[640px] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border-subtle bg-surface-raised shadow-2xl outline-none"
+          className="fixed left-1/2 top-1/2 z-50 w-full max-w-[640px] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border-default bg-surface-overlay shadow-lg outline-hidden"
         >
           {/* Header */}
-          <div className="relative flex items-center justify-center border-b border-border-subtle px-5 py-3.5">
+          <div className="relative flex items-center justify-center border-b border-border-subtle px-12 py-3.5">
             <button
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="absolute left-4 flex h-7 w-7 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-surface hover:text-text-primary"
+              className="absolute left-4 flex h-7 w-7 items-center justify-center rounded-md text-text-secondary transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <Dialog.Title className="truncate text-sm font-semibold text-text-primary">
+            <Dialog.Title className="min-w-0 truncate text-sm font-semibold text-text-primary">
               {model.model_name}
             </Dialog.Title>
           </div>
@@ -179,13 +179,13 @@ export function LocalModelConfigModal({
             <div>
               <div className="mb-1.5 text-xs font-medium text-text-secondary">Model file</div>
               <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-surface px-3.5 py-2.5">
-                <span className="truncate text-sm font-medium text-text-primary">
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary">
                   {model.model_name}
                 </span>
-                <span className="rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[11px] text-text-secondary">
+                <span className="shrink-0 rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[11px] text-text-secondary">
                   {quantTag}
                 </span>
-                <span className="rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[11px] uppercase text-text-secondary">
+                <span className="shrink-0 rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[11px] uppercase text-text-secondary">
                   GGUF
                 </span>
               </div>

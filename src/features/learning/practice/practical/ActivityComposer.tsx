@@ -219,7 +219,7 @@ export function ActivityComposer({
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent
-        className="max-h-[90dvh] max-w-xl gap-0 overflow-y-auto rounded-2xl border border-border-default bg-surface p-5 sm:p-6"
+        className="max-h-[90dvh] max-w-xl gap-0 overflow-y-auto rounded-xl border border-border-default bg-surface p-5 sm:p-6"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (!openingSetup.current) returnFocusRef.current?.focus();
@@ -227,13 +227,13 @@ export function ActivityComposer({
       >
         <div className="flex items-start justify-between gap-4">
           <div>
-            <div className="text-xs font-semibold uppercase tracking-[.15em] text-accent">
+            <div className="text-xxs font-semibold uppercase tracking-[.15em] text-accent">
               New practical activity
             </div>
-            <DialogTitle className="mt-1 pr-6 font-serif text-2xl text-text-primary">
+            <DialogTitle className="mt-1 pr-6 font-sans text-xl font-semibold tracking-tight text-text-primary">
               Practice in context
             </DialogTitle>
-            <DialogDescription className="mt-2 text-sm leading-6 text-text-secondary">
+            <DialogDescription className="mt-1.5 text-xs leading-5 text-text-secondary">
               For {lesson?.title ?? "this lesson"}. The brief is generated from
               the accepted lesson and any saved sources.
             </DialogDescription>
@@ -409,12 +409,12 @@ export function ActivityComposer({
             className="mt-1.5 w-full rounded-lg border border-border-default bg-surface-sunken px-3 py-2.5 text-sm leading-6 text-text-primary placeholder:text-text-muted outline-hidden focus:border-accent"
           />
         </label>
-        <section className="mt-4 rounded-xl border border-border-default bg-surface-sunken p-4">
+        <section className="mt-4 rounded-xl border border-border-subtle bg-surface-sunken p-4">
           <div className="text-xs font-semibold text-text-primary">
             Help during practice
           </div>
           <div
-            className="mt-3 flex flex-wrap gap-2"
+            className="mt-2.5 inline-flex flex-wrap gap-0.5 rounded-lg border border-border-subtle bg-bg p-0.5"
             role="group"
             aria-label="Practice mode"
           >
@@ -426,13 +426,13 @@ export function ActivityComposer({
                 type="button"
                 aria-pressed={mode === option}
                 onClick={() => setMode(option)}
-                className={`rounded-full border px-3 py-2 text-xs font-medium capitalize ${mode === option ? "border-accent bg-accent text-accent-fg" : "border-border-default bg-surface text-text-secondary"}`}
+                className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium capitalize transition-colors ${mode === option ? "bg-surface text-text-primary shadow-control" : "text-text-secondary hover:text-text-primary"}`}
               >
                 {option}
               </button>
             ))}
           </div>
-          <p className="mt-3 text-xs leading-5 text-text-muted">
+          <p className="mt-2.5 text-xs leading-5 text-text-muted">
             {modeCopy[mode]}
           </p>
           {mode !== "demonstrate" && (
@@ -440,7 +440,7 @@ export function ActivityComposer({
               {["Saved sources", "Tutor", "Notes"].map((aid) => (
                 <label
                   key={aid}
-                  className="inline-flex items-center gap-2 rounded-lg border border-border-default bg-surface px-3 py-2 text-xs text-text-secondary"
+                  className="inline-flex h-8 items-center gap-2 rounded-lg border border-border-subtle bg-surface px-3 text-xs text-text-secondary"
                 >
                   <input
                     type="checkbox"
@@ -468,7 +468,7 @@ export function ActivityComposer({
             disabled={!canSubmit || submitting}
             aria-busy={submitting}
             onClick={() => void submit()}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-xs font-semibold text-accent-fg disabled:opacity-40"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-action px-4 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover disabled:opacity-40"
           >
             {submitting ? (
               <LoaderCircle size={14} className="animate-spin" />

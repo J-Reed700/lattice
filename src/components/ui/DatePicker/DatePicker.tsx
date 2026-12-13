@@ -99,65 +99,58 @@ export function DatePicker({
   return (
     <div className={`relative inline-block ${className}`} ref={containerRef}>
       {/* Input trigger */}
-      <button
-        type="button"
-        onClick={() => !disabled && setIsOpen(!isOpen)}
-        disabled={disabled}
-        className="
-          inline-flex
-          items-center
-          justify-between
-          w-full
-          h-8
-          px-2.5
-          text-ui
-          bg-[hsl(var(--surface))]
-          border
-          border-[hsl(var(--border-default))]
-          rounded-lg
-          shadow-control
-          hover:bg-[hsl(var(--surface-raised))]
-          focus:outline-hidden
-          focus-visible:ring-2
-          focus-visible:ring-[hsl(var(--ring))]
-          focus-visible:ring-offset-2
-          focus-visible:ring-offset-[hsl(var(--bg))]
-          disabled:opacity-50
-          disabled:cursor-not-allowed
-          transition-colors
-          duration-fast
-        "
-        aria-haspopup="dialog"
-        aria-expanded={isOpen}
-        aria-label="Choose date"
-      >
-        <span className="flex items-center gap-2">
-          <Calendar className="h-4 w-4 text-[hsl(var(--text-secondary))]" strokeWidth={1.75} />
-          <span className={selected ? 'text-[hsl(var(--text-primary))]' : 'text-[hsl(var(--text-secondary))]'}>
-            {displayValue}
+      <div className="relative flex w-full items-center">
+        <button
+          type="button"
+          onClick={() => !disabled && setIsOpen(!isOpen)}
+          disabled={disabled}
+          className={`
+            inline-flex
+            items-center
+            justify-between
+            w-full
+            h-8
+            px-2.5
+            ${selected && !disabled ? 'pr-7' : ''}
+            text-ui
+            bg-surface
+            border
+            border-border-default
+            rounded-lg
+            shadow-control
+            hover:bg-surface-raised
+            focus:outline-hidden
+            focus-visible:ring-2
+            focus-visible:ring-ring
+            focus-visible:ring-offset-2
+            focus-visible:ring-offset-bg
+            disabled:opacity-50
+            disabled:cursor-not-allowed
+            transition-colors
+            duration-fast
+          `}
+          aria-haspopup="dialog"
+          aria-expanded={isOpen}
+          aria-label="Choose date"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <Calendar className="h-4 w-4 shrink-0 text-text-secondary" strokeWidth={1.75} />
+            <span className={`truncate ${selected ? 'text-text-primary' : 'text-text-secondary'}`}>
+              {displayValue}
+            </span>
           </span>
-        </span>
+        </button>
         {selected && !disabled && (
           <button
             type="button"
             onClick={handleClear}
-            className="
-              ml-2
-              text-[hsl(var(--text-tertiary))]
-              hover:text-[hsl(var(--text-secondary))]
-              transition-colors
-              duration-fast
-              focus:outline-hidden
-              focus-visible:ring-2
-              focus-visible:ring-[hsl(var(--ring))]
-              rounded
-            "
+            className="absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded-sm text-text-tertiary transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             aria-label="Clear date"
           >
-            <X className="h-4 w-4" strokeWidth={1.75} />
+            <X className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
         )}
-      </button>
+      </div>
 
       {/* Calendar popover */}
       {isOpen && (
@@ -166,11 +159,11 @@ export function DatePicker({
             absolute
             z-50
             mt-2
-            bg-[hsl(var(--surface-raised))]
+            bg-surface-overlay
             border
-            border-[hsl(var(--border-subtle))]
-            rounded-lg
-            shadow-md
+            border-border-subtle
+            rounded-xl
+            shadow-lg
             p-3
             animate-in
             fade-in-0

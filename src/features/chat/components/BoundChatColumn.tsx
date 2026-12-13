@@ -30,6 +30,8 @@ export interface BoundChatColumnProps {
   listHeading: string;
   /** Placeholder text while the first thread is opening. */
   openingLabel: string;
+  /** Calm context-specific note shown when the bound thread has no messages yet. */
+  emptyNote?: string;
   composerNotice?: ReactNode;
   composerChips?: ReactNode;
   /** Whether the chat column is expanded to fill the workspace. */
@@ -55,6 +57,7 @@ export function BoundChatColumn({
   threads,
   listHeading,
   openingLabel,
+  emptyNote,
   composerNotice,
   composerChips,
   expanded = false,
@@ -74,7 +77,7 @@ export function BoundChatColumn({
 
   return (
     <div ref={ref} className="flex h-full min-h-0 min-w-0 flex-col">
-      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border-subtle bg-chrome px-2">
+      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border-subtle bg-surface px-2.5">
         {renamingActive && active ? (
           <InlineTitleEditor
             key={active.id}
@@ -86,88 +89,96 @@ export function BoundChatColumn({
             onCancel={() => setRenamingActive(false)}
           />
         ) : (
-          <Popover
-            open={open}
-            onOpenChange={(nextOpen) => {
-              setOpen(nextOpen);
-              if (!nextOpen) setRenamingThreadId(null);
-            }}
-          >
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                disabled={threads.threads.length === 0}
-                className="row-hover inline-flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-text-primary disabled:opacity-60"
-              >
-                <span className="truncate">{active?.title ?? (threads.preparing ? 'Opening thread…' : 'No thread')}</span>
-                {threads.threads.length > 1 && (
-                  <span className="shrink-0 text-[11px] tabular-nums text-text-muted">{threads.threads.length}</span>
-                )}
-                <ChevronDown className="ml-auto h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            </PopoverTrigger>
-            <PopoverContent align="start" className="max-h-80 w-72 overflow-y-auto p-1">
-              <p className="px-2.5 pb-1 pt-1.5 text-[11px] font-medium uppercase tracking-[.08em] text-text-muted">
-                {listHeading}
-              </p>
-              {threads.threads.map((thread) =>
-                renamingThreadId === thread.id ? (
-                  <div key={thread.id} className="px-2 py-1">
-                    <InlineTitleEditor
-                      key={thread.id}
-                      value={thread.title}
-                      ariaLabel={`Rename conversation: ${thread.title}`}
-                      emptyMessage="Conversation title cannot be empty."
-                      saveLabel="Save conversation title"
-                      onSave={(nextTitle) => threads.rename(thread.id, nextTitle)}
-                      onCancel={() => setRenamingThreadId(null)}
-                    />
-                  </div>
-                ) : (
-                  <div key={thread.id} className="group flex items-center gap-0.5 rounded-sm hover:bg-[hsl(var(--text-primary)/0.06)]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpen(false);
-                        threads.select(thread.id);
-                      }}
-                      className={cn(
-                        'flex min-w-0 flex-1 items-center gap-2 rounded-sm px-2.5 py-1.5 text-left text-[13px] focus-visible:bg-[hsl(var(--text-primary)/0.06)] focus-visible:outline-hidden',
-                        thread.id === threads.activeId ? 'text-text-primary' : 'text-text-secondary',
-                      )}
-                    >
-                      <Check
-                        className={cn('h-3.5 w-3.5 shrink-0 text-accent', thread.id !== threads.activeId && 'invisible')}
-                        strokeWidth={2}
-                        aria-hidden="true"
+          <div className="group flex min-w-0 flex-1 items-center gap-0.5">
+            <Popover
+              open={open}
+              onOpenChange={(nextOpen) => {
+                setOpen(nextOpen);
+                if (!nextOpen) setRenamingThreadId(null);
+              }}
+            >
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  disabled={threads.threads.length === 0}
+                  className="row-hover inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] font-medium text-text-primary disabled:opacity-60"
+                >
+                  <span className="min-w-0 truncate">{active?.title ?? (threads.preparing ? 'Opening thread…' : 'No thread')}</span>
+                  {threads.threads.length > 1 && (
+                    <>
+                      <span className="shrink-0 text-[11px] font-normal tabular-nums text-text-muted">{threads.threads.length}</span>
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
+                    </>
+                  )}
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="max-h-80 w-72 overflow-y-auto p-1">
+                <p className="px-2.5 pb-1 pt-1.5 text-[11px] font-medium uppercase tracking-[.08em] text-text-muted">
+                  {listHeading}
+                </p>
+                {threads.threads.map((thread) =>
+                  renamingThreadId === thread.id ? (
+                    <div key={thread.id} className="px-2 py-1">
+                      <InlineTitleEditor
+                        key={thread.id}
+                        value={thread.title}
+                        ariaLabel={`Rename conversation: ${thread.title}`}
+                        emptyMessage="Conversation title cannot be empty."
+                        saveLabel="Save conversation title"
+                        onSave={(nextTitle) => threads.rename(thread.id, nextTitle)}
+                        onCancel={() => setRenamingThreadId(null)}
                       />
-                      <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-                      <span className="shrink-0 text-[11px] text-text-muted">{relativeDay(thread.updatedAt)}</span>
-                    </button>
-                    <IconButton
-                      label="Rename thread"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setRenamingThreadId(thread.id);
-                      }}
-                      className="mr-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                    >
-                      <Pencil />
-                    </IconButton>
-                  </div>
-                ),
-              )}
-            </PopoverContent>
-          </Popover>
+                    </div>
+                  ) : (
+                    <div key={thread.id} className="group flex items-center gap-0.5 rounded-md hover:bg-[hsl(var(--text-primary)/0.06)]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpen(false);
+                          threads.select(thread.id);
+                        }}
+                        className={cn(
+                          'flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] focus-visible:bg-[hsl(var(--text-primary)/0.06)] focus-visible:outline-hidden',
+                          thread.id === threads.activeId ? 'text-text-primary' : 'text-text-secondary',
+                        )}
+                      >
+                        <Check
+                          className={cn('h-3.5 w-3.5 shrink-0 text-accent', thread.id !== threads.activeId && 'invisible')}
+                          strokeWidth={2}
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+                        <span className="shrink-0 text-[11px] text-text-muted">{relativeDay(thread.updatedAt)}</span>
+                      </button>
+                      <IconButton
+                        label="Rename thread"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setRenamingThreadId(thread.id);
+                        }}
+                        className="mr-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                      >
+                        <Pencil />
+                      </IconButton>
+                    </div>
+                  ),
+                )}
+              </PopoverContent>
+            </Popover>
+            {threads.threads.length <= 1 && active && !open && (
+              <IconButton
+                label="Rename thread"
+                onClick={() => setRenamingActive(true)}
+                className="opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+              >
+                <Pencil />
+              </IconButton>
+            )}
+          </div>
         )}
         <IconButton label="New thread" onClick={() => void threads.create()} disabled={threads.preparing}>
           <MessageSquarePlus />
         </IconButton>
-        {onToggleExpand && (
-          <IconButton label={expanded ? 'Restore chat width' : 'Expand chat'} active={expanded} onClick={onToggleExpand}>
-            {expanded ? <Minimize2 /> : <Maximize2 />}
-          </IconButton>
-        )}
         <Popover open={actionsOpen} onOpenChange={setActionsOpen}>
           <PopoverTrigger asChild>
             <IconButton label="Conversation actions" disabled={!active}>
@@ -177,19 +188,19 @@ export function BoundChatColumn({
           <PopoverContent align="end" className="w-56 p-1.5">
             <button
               type="button"
-              className="flex w-full items-center gap-2.5 rounded-sm px-2.5 py-2 text-left text-sm text-text-primary transition-colors hover:bg-surface-sunken focus-visible:bg-surface-sunken focus-visible:outline-hidden"
+              className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-ui text-text-primary transition-colors hover:bg-[hsl(var(--text-primary)/0.06)] focus-visible:bg-[hsl(var(--text-primary)/0.06)] focus-visible:outline-hidden"
               onClick={() => {
                 setActionsOpen(false);
                 if (active) setRenamingActive(true);
               }}
             >
-              <Pencil className="h-4 w-4" />
+              <Pencil className="h-4 w-4 text-text-muted" />
               Rename
             </button>
             <div className="my-1 h-px bg-border-subtle" />
             <button
               type="button"
-              className="flex w-full items-center gap-2.5 rounded-sm px-2.5 py-2 text-left text-sm text-danger-fg transition-colors hover:bg-danger-muted focus-visible:bg-danger-muted focus-visible:outline-hidden"
+              className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-ui text-danger-fg transition-colors hover:bg-danger-muted focus-visible:bg-danger-muted focus-visible:outline-hidden"
               onClick={() => {
                 setActionsOpen(false);
                 if (active) setDeleteTarget({ id: active.id, title: active.title });
@@ -200,10 +211,18 @@ export function BoundChatColumn({
             </button>
           </PopoverContent>
         </Popover>
+        {onToggleExpand && (
+          <>
+            <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle" />
+            <IconButton label={expanded ? 'Restore chat width' : 'Expand chat'} active={expanded} onClick={onToggleExpand}>
+              {expanded ? <Minimize2 /> : <Maximize2 />}
+            </IconButton>
+          </>
+        )}
       </div>
       {threads.activeId ? (
         <ScopedConversationProvider conversationId={threads.activeId}>
-          <ChatPanel composerNotice={composerNotice} composerChips={composerChips} />
+          <ChatPanel startersNote={emptyNote} composerNotice={composerNotice} composerChips={composerChips} />
         </ScopedConversationProvider>
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">

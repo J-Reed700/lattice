@@ -8,7 +8,7 @@ export function RetryAlert({ message, retry, onDismiss, disabled = false, classN
   disabled?: boolean;
   className?: string;
 }) {
-  return <div role="alert" className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/20 bg-rose-500/5 px-4 py-3 text-sm text-rose-700 ${className}`}>
+  return <div role="alert" className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger-muted px-4 py-3 text-sm text-danger-fg ${className}`}>
     <span className="min-w-0 wrap-break-word">{message}</span>
     {(retry || onDismiss) && (
       <div className="flex flex-wrap items-center gap-3">

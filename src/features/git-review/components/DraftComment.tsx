@@ -32,7 +32,7 @@ export function DraftComment({ reviewId, comment }: DraftCommentProps) {
   return (
     <div
       data-comment={comment.id}
-      className="flex flex-col gap-1.5 rounded-md border border-dashed border-accent/60 bg-accent-muted/25 p-2"
+      className="flex flex-col gap-1.5 border-l-2 border-dashed border-accent/50 bg-accent-muted/20 px-3 py-2"
     >
       <p className="flex items-center gap-1.5 text-xs text-text-secondary">
         <Sparkles aria-hidden="true" className="h-3 w-3 text-accent" />

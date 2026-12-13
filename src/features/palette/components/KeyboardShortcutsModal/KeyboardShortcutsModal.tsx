@@ -76,7 +76,7 @@ export function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShortcutsMod
         hideClose
         aria-describedby={undefined}
         overlayClassName="z-9998"
-        className="z-9999 block max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-surface-overlay p-0 shadow-lg"
+        className="z-9999 block max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-border-default bg-surface-overlay p-0 shadow-lg"
       >
         <div className="flex items-center justify-between border-b border-border-subtle px-5 py-3.5">
           <DialogTitle asChild>
@@ -88,7 +88,7 @@ export function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShortcutsMod
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-muted transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-muted transition-colors duration-fast hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="h-4 w-4" strokeWidth={1.75} />
           </button>
@@ -97,12 +97,12 @@ export function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShortcutsMod
         <div className="space-y-6 px-5 py-4">
           {groups.map((group) => (
             <section key={group.title}>
-              <h3 className="pb-1 text-xxs font-semibold uppercase tracking-[0.08em] text-text-muted">{group.title}</h3>
-              <div className="border-t border-border-subtle">
+              <h3 className="pb-1.5 text-xxs font-semibold uppercase tracking-[0.08em] text-text-muted">{group.title}</h3>
+              <div className="divide-y divide-border-subtle border-t border-border-subtle">
                 {group.shortcuts.map((shortcut) => (
                   <div
                     key={shortcut.description}
-                    className="flex items-center justify-between border-b border-border-subtle py-2"
+                    className="flex items-center justify-between py-2"
                   >
                     <span className="text-sm text-text-secondary">{shortcut.description}</span>
                     <span className="flex items-center gap-1">
@@ -112,7 +112,7 @@ export function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShortcutsMod
                           {keys.map((key, at) => (
                             <kbd
                               key={`${at}:${key}`}
-                              className="inline-flex min-w-[24px] items-center justify-center rounded-md border border-border-default bg-surface px-1.5 py-0.5 font-sans text-xs font-medium text-text-secondary shadow-control"
+                              className="kbd min-w-[22px] px-1.5"
                             >
                               {key}
                             </kbd>

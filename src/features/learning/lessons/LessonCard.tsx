@@ -195,8 +195,8 @@ export function LessonCard({ lesson, moduleId, outlineEvidence, onOpenOutlineCit
               </div>}
             </div>
           ) : (
-            <div className="space-y-3 border-t border-border pt-6">
-              {failedThis && <PlainError error={failedThis.error ? jobErrorToError(failedThis) : new Error('Preparation failed. Your saved checkpoints remain.')} className="text-sm text-rose-700" />}
+            <div className="space-y-3 border-t border-border-subtle pt-6">
+              {failedThis && <PlainError error={failedThis.error ? jobErrorToError(failedThis) : new Error('Preparation failed. Your saved checkpoints remain.')} className="text-sm text-danger-fg" />}
               <div className="flex flex-wrap items-center justify-between gap-4">
               <div><h4 className="font-medium text-text-primary">{queuedThis ? 'Waiting its turn' : failedThis ? 'Preparation stopped' : 'Ready when you are'}</h4><p className="mt-1 text-sm text-text-secondary">{queuedThis ? 'It starts when the lessons ahead of it finish. Pause it from the lesson list.' : 'This prepares this lesson only. The accepted outline stays in place if preparation fails.'}</p></div>
               {!queuedThis && <div className="flex flex-col items-start gap-1.5 sm:items-end">

@@ -29,9 +29,9 @@ export function TalkPanel({ session, counterpart, busy, error, asking, onSend, o
   return (
     <section
       aria-labelledby="practice-thread-heading"
-      className="flex min-h-0 flex-col gap-3 rounded-xl border border-border-default bg-surface p-4"
+      className="flex min-h-0 flex-col gap-3 rounded-xl border border-border-subtle bg-surface p-4"
     >
-      <h2 id="practice-thread-heading" className="m-0 font-serif text-lg font-semibold text-text-primary">
+      <h2 id="practice-thread-heading" className="m-0 font-sans text-base font-semibold tracking-tight text-text-primary">
         {counterpart}
       </h2>
       <PracticeThread
@@ -51,12 +51,12 @@ export function TalkPanel({ session, counterpart, busy, error, asking, onSend, o
             type="button"
             onClick={onAsk}
             disabled={asking}
-            className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-border-default bg-surface px-4 text-sm font-semibold text-text-primary hover:bg-surface-raised disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <HelpCircle className="h-4 w-4" aria-hidden="true" />
+            <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
             <span>I&apos;m stuck</span>
           </button>
-          <span className="text-sm text-text-secondary">
+          <span className="text-xs text-text-secondary">
             The interviewer answers in the conversation. Hints are noted in your debrief.
           </span>
         </div>

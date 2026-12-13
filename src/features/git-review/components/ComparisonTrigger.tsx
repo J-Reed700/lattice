@@ -55,14 +55,14 @@ export function ComparisonTrigger({ review }: { review: Wire.GitReviewDto }) {
           disabled={!editable}
           aria-label={`${review.title}. Change what is compared`}
           title={review.title}
-          className="min-w-0 max-w-[360px]"
+          className="min-w-0 max-w-[240px] shrink px-2 @6xl:max-w-[340px]"
         >
           <GitCompareArrows aria-hidden="true" />
           <span className="truncate font-medium">{review.title}</span>
           <ChevronDown aria-hidden="true" className="text-text-muted" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" aria-label="What to compare" className="w-[420px]">
+      <PopoverContent align="start" aria-label="What to compare" className="w-[min(32rem,calc(100vw-2rem))]">
         {repository.data && (
           <ComparisonPicker
             repository={repository.data}

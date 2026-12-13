@@ -50,21 +50,33 @@ export function ReviewFooter({ review, files, zoom, onZoom, codePx, onCodeSize }
       >
         <span className={cn('review-footer__fill', progress.complete && 'review-footer__fill--done')} style={{ transform: `scaleX(${progress.fraction})` }} />
       </div>
-      <p className={cn('review-footer__text', progress.complete && 'text-success-fg')}>
-        {progress.complete && <Check aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={2.25} />}
-        {describeProgress(progress)}
-        {progress.changedSince > 0 && <span className="text-warning-fg"> · {progress.changedSince} changed since viewed</span>}
-      </p>
-      {waiting > 0 && <p className="review-footer__text">{plural(waiting, 'comment', 'comments')} waiting</p>}
-      <span className="flex-1" aria-hidden="true" />
-      {!publishing && chat && review.unsentComments > 0 && (
-        <Button type="button" variant="outline" size="sm" disabled={chat.busy} onClick={() => void chat.sendToChat(UNSENT_COMMENTS)}>
-          <MessageSquarePlus aria-hidden="true" />
-          Send {plural(review.unsentComments, 'comment', 'comments')} to chat
-        </Button>
-      )}
-      <SubmitReviewButton reviewId={review.id} />
-      <ZoomControls zoom={zoom} onZoom={onZoom} codePx={codePx} onCodeSize={onCodeSize} />
+      <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
+        <p className={cn('review-footer__text min-w-0 truncate', progress.complete && 'text-success-fg')}>
+          {progress.complete && <Check aria-hidden="true" className="h-3.5 w-3.5 shrink-0" strokeWidth={2.25} />}
+          <span className="truncate">
+            {describeProgress(progress)}
+            {progress.changedSince > 0 && <span className="text-warning-fg"> · {progress.changedSince} changed since viewed</span>}
+          </span>
+        </p>
+        {waiting > 0 && <p className="review-footer__text shrink-0">{plural(waiting, 'comment', 'comments')} waiting</p>}
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        {!publishing && chat && review.unsentComments > 0 && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-6 rounded-md px-2 text-xs"
+            disabled={chat.busy}
+            onClick={() => void chat.sendToChat(UNSENT_COMMENTS)}
+          >
+            <MessageSquarePlus aria-hidden="true" />
+            Send {plural(review.unsentComments, 'comment', 'comments')} to chat
+          </Button>
+        )}
+        <SubmitReviewButton reviewId={review.id} className="h-6 rounded-md px-2 text-xs" />
+        <ZoomControls zoom={zoom} onZoom={onZoom} codePx={codePx} onCodeSize={onCodeSize} className="shrink-0" />
+      </div>
     </footer>
   );
 }

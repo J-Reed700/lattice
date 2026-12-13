@@ -15,10 +15,10 @@ export function QuizFormView({ formId, program, overview, onBack, onOpenForm, co
   const query = useQuizForm(formId);
   const launcher = useQuizLauncher(program.summary.id, onOpenForm);
   const form = query.data;
-  if (query.isLoading) return <div role="status" className="flex items-center gap-2 rounded-2xl border border-border bg-surface p-8 text-sm text-text-muted"><LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> Opening your quiz…</div>;
+  if (query.isLoading) return <div role="status" className="flex items-center gap-2 rounded-xl border border-border-subtle bg-surface p-6 text-sm text-text-muted"><LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> Opening your quiz…</div>;
   if (query.isError || !form) return <div className="space-y-3"><BackLink label="Quizzes" onClick={onBack} />
-    <section role="alert" className="rounded-2xl border border-border bg-surface p-6">
-      <h3 className="font-serif text-xl text-text-primary">This quiz could not be opened</h3>
+    <section role="alert" className="rounded-xl border border-border-subtle bg-surface p-6">
+      <h3 className="font-sans text-lg font-semibold tracking-tight text-text-primary">This quiz could not be opened</h3>
       <p className="mt-2 text-sm text-text-secondary">{query.error?.message ?? 'It may have been removed by an import.'}</p>
       <button type="button" onClick={() => void query.refetch()} className={`${quietPill} mt-4`}>Try again</button>
     </section></div>;

@@ -9,6 +9,7 @@ import { useConversationTangentsQuery, useCreateTangentMutation } from '@/featur
 import { useRenameConversation } from '@/features/chat/hooks/useRenameConversation';
 import { conversationUiStore, useConversationUiStore } from '@/features/chat/stores/conversationUiStore';
 import { CitationVisibilityToggle } from '@/features/reading/components/CitationVisibilityToggle';
+import { cn } from '@/lib/utils';
 import { toast } from '@/stores/toastStore';
 import { quotedLines } from '@/utils/codeRange';
 
@@ -74,7 +75,7 @@ export function ConversationTangents({ conversationId, conversationTitle, chat, 
     <TangentSelectionContext.Provider value={context}>
       <div className="conversation-with-tangents">
         <div className="tangent-main">
-          <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3">
+          <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-surface/40 px-3">
             {conversationTitle !== undefined ? (
               <div className="group flex min-w-0 flex-1 items-center gap-1">
                 {renamingConversation ? (
@@ -108,14 +109,25 @@ export function ConversationTangents({ conversationId, conversationTitle, chat, 
                 )}
               </div>
             ) : (
-              <CitationVisibilityToggle />
+              <span className="flex-1" aria-hidden="true" />
             )}
-            <div className="flex shrink-0 items-center gap-1.5">
-              {conversationTitle !== undefined && <CitationVisibilityToggle />}
-              <button ref={toggleRef} type="button" aria-expanded={open} aria-controls={`tangents-${conversationId}`}
+            <div className="flex shrink-0 items-center gap-1">
+              <CitationVisibilityToggle />
+              <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border-subtle" />
+              <button
+                ref={toggleRef}
+                type="button"
+                aria-expanded={open}
+                aria-controls={`tangents-${conversationId}`}
                 title="Explore an idea alongside this conversation"
                 onClick={() => { if (open) close(); else setOpen(true); }}
-                className="inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs text-text-secondary hover:bg-surface focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">
+                className={cn(
+                  'pressable inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 text-xs font-medium transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                  open
+                    ? 'border-accent/30 bg-accent-muted text-accent'
+                    : 'border-transparent text-text-secondary hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary',
+                )}
+              >
                 {creating ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />}
                 Tangents{tangents.data?.length ? ` · ${tangents.data.length}` : ''}
               </button>
@@ -151,7 +163,7 @@ export function ConversationTangents({ conversationId, conversationTitle, chat, 
                 <Pencil />
               </IconButton>
             )}
-            <CitationVisibilityToggle compact className="h-8 min-h-8 w-8 justify-center px-0" />
+            <CitationVisibilityToggle compact />
             <TangentExpandButton />
             <IconButton label="Close tangents" onClick={close}><X /></IconButton>
           </header>

@@ -43,9 +43,22 @@ export function useApplyTheme() {
   const theme = useEffectiveTheme();
   useLayoutEffect(() => {
     const root = document.documentElement;
+    const isDark = theme === 'dark';
+    const themeChanged =
+      root.getAttribute('data-theme') !== theme ||
+      root.classList.contains('dark') !== isDark;
+    if (themeChanged) {
+      root.setAttribute('data-theme-switching', '');
+    }
     root.setAttribute('data-theme', theme);
-    root.classList.toggle('dark', theme === 'dark');
+    root.classList.toggle('dark', isDark);
     root.style.colorScheme = theme;
+    if (themeChanged) {
+      // Flush style recalculation while transitions are suppressed so theme
+      // colors snap synchronously without a mid-transition contrast inversion.
+      void root.offsetHeight;
+      root.removeAttribute('data-theme-switching');
+    }
     // Only cache settings confirmed by the backend, never a pending selection
     // or the temporary fallback while settings are still loading.
     if (data) {

@@ -1,5 +1,3 @@
-import { useState } from 'react';
-
 import { Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
 
 import { IconButton, Input } from '@/components/ui';
@@ -44,26 +42,22 @@ export function EntryListItem({
   onRenameDraftChange,
   onDelete,
 }: EntryListItemProps) {
-  const [isHovering, setIsHovering] = useState(false);
-
   return (
     <div
       role="button"
       tabIndex={0}
       aria-current={isActive ? 'page' : undefined}
-      onMouseEnter={() => setIsHovering(true)}
-      onMouseLeave={() => setIsHovering(false)}
       onClick={() => {
         if (!isRenaming) onSelect();
       }}
       onKeyDown={(e) => {
-        if (isRenaming) return;
+        if (e.target !== e.currentTarget || isRenaming) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onSelect();
         }
       }}
-      className={`group relative mx-2 flex h-8 w-[calc(100%-16px)] cursor-pointer items-center rounded-lg px-2.5 transition-[background-color,box-shadow,color] duration-fast ${
+      className={`group relative mx-2 flex h-8 w-[calc(100%-16px)] cursor-pointer items-center rounded-lg px-2.5 transition-[background-color,box-shadow,color] duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
         isActive
           ? 'bg-surface font-medium text-text-primary shadow-sm ring-1 ring-border-subtle dark:bg-surface-overlay'
           : 'row-hover'
@@ -94,7 +88,7 @@ export function EntryListItem({
                 }
               }}
               onBlur={onCommitRename}
-              className="h-6 px-1.5 text-ui"
+              className="h-7 rounded-md px-2 text-ui"
             />
           </div>
         ) : (
@@ -107,19 +101,17 @@ export function EntryListItem({
             >
               {entry.title}
             </span>
-            <time className="shrink-0 text-[11px] tabular-nums text-text-muted">
+            <time className="shrink-0 text-[11px] tabular-nums text-text-muted group-focus-within:opacity-0 group-hover:opacity-0">
               {formatTime(entry.updatedAt)}
             </time>
           </>
         )}
       </div>
 
-      {/* Hover-revealed actions — overlay, reserves no width */}
+      {/* Hover/focus-revealed actions — overlay, reserves no width */}
       {!isRenaming && (
         <div
-          className={`absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md bg-surface pl-1 shadow-sm ring-1 ring-border-subtle transition-opacity duration-fast ${
-            isHovering ? 'opacity-100' : 'pointer-events-none opacity-0'
-          }`}
+          className="pointer-events-none absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md bg-surface pl-1 opacity-0 shadow-sm ring-1 ring-border-subtle transition-opacity duration-fast group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
           onClick={(e) => e.stopPropagation()}
         >
           <IconButton label="Rename entry" onClick={onStartRename}>
@@ -133,7 +125,7 @@ export function EntryListItem({
           </IconButton>
           <IconButton
             label="Delete entry"
-            className="hover:text-[hsl(var(--danger-fg))]"
+            className="hover:text-danger-fg"
             onClick={onDelete}
           >
             <Trash2 />

@@ -17,6 +17,8 @@
 
 import React from 'react';
 
+import { cn } from '@/lib/utils';
+
 export interface SkeletonProps {
   /** Width of skeleton (CSS value or number for pixels) */
   width?: string | number;
@@ -48,13 +50,13 @@ export const Skeleton: React.FC<SkeletonProps> = ({
   const widthStyle = typeof width === 'number' ? `${width}px` : width;
   const heightStyle = typeof height === 'number' ? `${height}px` : height;
 
-  const skeletonClass = [
+  const skeletonClass = cn(
     'skeleton',
     circle ? 'rounded-full' : 'rounded',
-    'bg-[hsl(var(--surface-raised))]',
+    'bg-surface-raised',
     'animate-pulse',
     className,
-  ].filter(Boolean).join(' ');
+  );
 
   const style: React.CSSProperties = {
     width: widthStyle,

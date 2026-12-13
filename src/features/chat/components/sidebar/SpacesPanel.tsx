@@ -154,7 +154,7 @@ export function SpacesPanel({ anchorRef, onClose, editor, newSpace }: SpacesPane
               <button
                 type="button"
                 onClick={() => onClose()}
-                className="rounded-lg p-1.5 text-text-muted transition-colors duration-fast hover:bg-surface-sunken hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                className="rounded-lg p-1.5 text-text-muted transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label="Close spaces panel"
                 title="Close"
               >
@@ -370,7 +370,7 @@ export function SpacesPanel({ anchorRef, onClose, editor, newSpace }: SpacesPane
                                 title={`${swatch.name} (${swatch.hex})`}
                                 onClick={() => setSpaceAccentDraft(swatch.hex)}
                                 className={`flex h-6 w-6 items-center justify-center rounded-full border transition-transform duration-fast hover:scale-105 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-bg ${
-                                  selected ? 'border-text-primary ring-1 ring-text-primary/40' : 'border-black/10 dark:border-white/15'
+                                  selected ? 'border-text-primary ring-1 ring-text-primary/40' : 'border-[hsl(var(--text-primary)/0.15)]'
                                 }`}
                                 style={{ backgroundColor: swatch.hex }}
                               >

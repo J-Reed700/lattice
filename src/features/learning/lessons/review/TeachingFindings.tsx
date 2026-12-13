@@ -163,7 +163,7 @@ export function TeachingFindings({ programId, lessonId, findings, lessonAnchor =
     : reopen(finding));
 
   const header = waiting > 0 ? `${waiting} waiting for you` : findings.every((finding) => finding.state === 'kept') ? 'All kept as written' : 'Nothing is waiting for you';
-  const smallButton = 'min-h-9 rounded-full border px-3 text-xs font-medium disabled:opacity-50';
+  const smallButton = 'inline-flex h-8 items-center rounded-lg border px-3 text-xs font-medium transition-colors disabled:opacity-50';
 
   return (
     <section aria-label="Teaching review" className="mt-5">
@@ -173,15 +173,15 @@ export function TeachingFindings({ programId, lessonId, findings, lessonAnchor =
       </h4>
       {waiting >= 2 && <div className="mb-2">
         {chosen.length === waiting
-          ? <button type="button" disabled={acting !== null} onClick={selection.clear} className="min-h-9 px-1 text-xs font-medium text-accent disabled:opacity-50">Select none</button>
-          : <button type="button" disabled={acting !== null} onClick={() => selection.setMany(waitingKeys, true)} className="min-h-9 px-1 text-xs font-medium text-accent disabled:opacity-50">{`Select all ${waiting}`}</button>}
+          ? <button type="button" disabled={acting !== null} onClick={selection.clear} className="h-8 px-1 text-xs font-medium text-accent hover:underline disabled:opacity-50">Select none</button>
+          : <button type="button" disabled={acting !== null} onClick={() => selection.setMany(waitingKeys, true)} className="h-8 px-1 text-xs font-medium text-accent hover:underline disabled:opacity-50">{`Select all ${waiting}`}</button>}
       </div>}
       {last && <p role="status" className="mb-2 flex flex-wrap items-center gap-2 text-sm text-text-secondary">
         <span>{statusLine(last)}</span>
         {last.kind !== 'reopen' && <button type="button" disabled={acting !== null} onClick={() => void undoLast(last)}
-          className={`${smallButton} border-accent/50 text-accent`}>Undo</button>}
+          className={`${smallButton} border-border-default bg-surface text-text-primary hover:border-border-strong`}>Undo</button>}
       </p>}
-      {errors[BATCH] && <p role="alert" className="mb-2 text-xs leading-5 text-rose-700">{errors[BATCH]}</p>}
+      {errors[BATCH] && <p role="alert" className="mb-2 text-xs leading-5 text-danger-fg">{errors[BATCH]}</p>}
       <ul role="list" className="space-y-2">
         {findings.map((finding) => {
           const position = positions.get(finding.findingKey) ?? '';
@@ -190,20 +190,20 @@ export function TeachingFindings({ programId, lessonId, findings, lessonAnchor =
           return (
           <li key={finding.findingKey}>
             <article id={teachingNoteId(finding.findingKey)} tabIndex={-1} aria-label={`${finding.unitTitle}: ${KIND_LABELS[finding.kind]}${position}`}
-              className="flex gap-3 rounded-xl border border-border bg-bg p-4 focus-visible:outline-2 focus-visible:outline-accent">
+              className="flex gap-3 rounded-xl border border-border-subtle bg-bg p-4 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">
               {isTeachingWaiting(finding) && <ReviewCheckbox checked={selection.isSelected(finding.findingKey)} label={`Select the note on ${finding.unitTitle}${position}`}
                 disabled={acting !== null} onToggle={(shiftKey) => selection.toggle(finding.findingKey, { shiftKey })} />}
               <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-semibold uppercase tracking-[.12em] text-text-muted">{KIND_LABELS[finding.kind]}</p>
+                <p className="text-xxs font-semibold uppercase tracking-wider text-text-muted">{KIND_LABELS[finding.kind]}</p>
                 <p className="mt-1 text-sm font-medium text-text-primary">
                   {lessonAnchor && finding.site === 'section' && finding.unitIndex != null
-                    ? <a href={`#${lessonAnchor}${finding.unitIndex}`} className="underline decoration-border underline-offset-2 hover:decoration-accent">{finding.unitTitle}</a>
+                    ? <a href={`#${lessonAnchor}${finding.unitIndex}`} className="underline decoration-border-default underline-offset-2 hover:decoration-accent">{finding.unitTitle}</a>
                     : finding.unitTitle}
                 </p>
                 <p className="mt-2 text-sm leading-6 whitespace-pre-line text-text-secondary">{finding.summary}</p>
                 {finding.partChanged && <p className="mt-1 text-xs text-text-muted">You changed this part after this note was written.</p>}
                 {finding.passage && <>
-                  <p className="mt-2 text-[11px] font-semibold uppercase tracking-[.12em] text-text-muted">{passageLabel(finding)}</p>
+                  <p className="mt-2 text-xxs font-semibold uppercase tracking-wider text-text-muted">{passageLabel(finding)}</p>
                   <blockquote className="mt-1 border-l-2 border-accent pl-3 text-xs leading-5 whitespace-pre-wrap wrap-anywhere text-text-primary">{finding.passage}</blockquote>
                 </>}
                 <p className="mt-2 text-xs text-text-muted">{repairsLine(finding.repairs)}</p>
@@ -211,25 +211,25 @@ export function TeachingFindings({ programId, lessonId, findings, lessonAnchor =
                   {isTeachingWaiting(finding)
                     ? <>
                       <button type="button" disabled={acting !== null} onClick={() => void keep([finding.findingKey], finding.findingKey)}
-                        className={`${smallButton} border-accent/50 text-accent`}>Keep as written</button>
+                        className="inline-flex h-8 items-center rounded-lg bg-action px-3 text-xs font-medium text-action-fg shadow-action transition-colors hover:bg-action-hover disabled:opacity-50">Keep as written</button>
                       {canRemove(finding) && <button type="button" disabled={acting !== null} onClick={() => void removeSentences([finding.findingKey], finding.findingKey)}
-                        className={`${smallButton} border-border text-text-secondary`}>Remove this sentence</button>}
+                        className={`${smallButton} border-border-default bg-surface text-text-secondary hover:border-border-strong hover:text-text-primary`}>Remove this sentence</button>}
                       {canAddSource(finding) && <button type="button" disabled={acting !== null} onClick={() => onAddSource?.(finding.claimIds[0], finding.findingKey)}
-                        className={`${smallButton} border-border text-text-secondary`}>Add a source</button>}
+                        className={`${smallButton} border-border-default bg-surface text-text-secondary hover:border-border-strong hover:text-text-primary`}>Add a source</button>}
                     </>
                     : <>
-                      <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                      <span className="rounded-full bg-success-muted px-2.5 py-0.5 text-xs font-medium text-success-fg">
                         {finding.state === 'kept' ? 'Kept as written' : finding.resolution === 'source_added' ? 'Source added' : 'Removed from the lesson'}
                       </span>
                       {finding.resolution === 'removed' && finding.claimIds.length === 0 && <span className="text-xs text-text-muted">Edit the section to bring it back.</span>}
                       {(finding.resolution !== 'removed' || (revision !== undefined && finding.claimIds.length > 0)) && <button type="button"
-                        disabled={acting !== null} onClick={() => void undoResolved(finding)} className={`${smallButton} border-border text-text-secondary`}>Undo</button>}
+                        disabled={acting !== null} onClick={() => void undoResolved(finding)} className={`${smallButton} border-border-default bg-surface text-text-secondary hover:border-border-strong hover:text-text-primary`}>Undo</button>}
                     </>}
                   {openEditor && <Button type="button" variant="ghost" size="sm" disabled={acting !== null} onClick={openEditor}>Edit the section</Button>}
                   {openQuestionEditor && <Button type="button" variant="ghost" size="sm" disabled={acting !== null} onClick={openQuestionEditor}>Edit the question</Button>}
                   {acting === finding.findingKey && <span role="status" className="inline-flex items-center gap-1 text-xs text-text-muted"><LoaderCircle size={13} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />Saving…</span>}
                 </div>
-                {errors[finding.findingKey] && <p role="alert" className="mt-2 text-xs leading-5 text-rose-700">{errors[finding.findingKey]}</p>}
+                {errors[finding.findingKey] && <p role="alert" className="mt-2 text-xs leading-5 text-danger-fg">{errors[finding.findingKey]}</p>}
               </div>
             </article>
           </li>

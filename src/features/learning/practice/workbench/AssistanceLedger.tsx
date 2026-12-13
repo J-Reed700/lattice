@@ -19,13 +19,13 @@ export const dateLabel = (value: number) => {
 
 export function AssistanceLedger({ events }: { events: AssistanceEvent[] }) {
   return (
-    <section className="rounded-2xl border border-border-default bg-surface p-5">
-      <div className="text-xs font-semibold uppercase tracking-[.15em] text-text-muted">Assistance ledger</div>
-      <h4 className="mt-1 font-serif text-lg text-text-primary">Help used in this attempt</h4>
+    <section className="rounded-xl border border-border-subtle bg-surface p-4">
+      <div className="text-xxs font-semibold uppercase tracking-[.15em] text-text-muted">Assistance ledger</div>
+      <h4 className="mt-1 font-sans text-base font-semibold tracking-tight text-text-primary">Help used in this attempt</h4>
       {events.length ? (
-        <ol className="mt-3 space-y-3">
+        <ol className="mt-3 space-y-2.5">
           {events.map((event) => (
-            <li key={event.id} className="flex gap-2 border-t border-border-default pt-3 first:border-0 first:pt-0">
+            <li key={event.id} className="flex gap-2 border-t border-border-subtle pt-2.5 first:border-0 first:pt-0">
               <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-accent-muted text-accent">
                 <ArrowDownRight size={12} aria-hidden="true" />
               </span>

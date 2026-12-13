@@ -217,14 +217,14 @@ export function ProgramTangents({
               />
             ) : (
               <div className="flex h-full min-h-0 flex-1 flex-col bg-surface">
-                <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3.5">
+                <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3.5">
                   <div className="flex items-center gap-2">
                     <GitBranch className="h-4 w-4 text-accent" aria-hidden="true" />
-                    <h2 className="font-serif text-sm font-medium text-text-primary">
+                    <h2 className="font-sans text-sm font-semibold tracking-tight text-text-primary">
                       Course Tangents
                     </h2>
                     {tangents.length > 0 && (
-                      <span className="rounded-full bg-accent/10 px-2 py-0.5 text-xs font-semibold text-accent">
+                      <span className="rounded-md bg-accent-muted px-1.5 py-0.5 text-xxs font-semibold tabular-nums text-accent">
                         {tangents.length}
                       </span>
                     )}
@@ -237,14 +237,14 @@ export function ProgramTangents({
                   </div>
                 </header>
 
-                <div className="shrink-0 border-b border-border-subtle p-3 space-y-2.5">
-                  <div className="flex items-center gap-1 rounded-lg bg-bg p-0.5 text-xs">
+                <div className="shrink-0 space-y-2.5 border-b border-border-subtle p-3">
+                  <div className="flex items-center gap-0.5 rounded-lg border border-border-subtle bg-surface-sunken p-1 text-xs">
                     <button
                       type="button"
                       onClick={() => setScopeFilter('lesson')}
-                      className={`flex-1 rounded-md py-1.5 font-medium transition ${
+                      className={`flex-1 rounded-md py-1 font-medium transition-colors ${
                         scopeFilter === 'lesson'
-                          ? 'bg-surface text-accent shadow-xs'
+                          ? 'bg-surface text-text-primary shadow-2xs'
                           : 'text-text-muted hover:text-text-primary'
                       }`}
                     >
@@ -253,9 +253,9 @@ export function ProgramTangents({
                     <button
                       type="button"
                       onClick={() => setScopeFilter('all')}
-                      className={`flex-1 rounded-md py-1.5 font-medium transition ${
+                      className={`flex-1 rounded-md py-1 font-medium transition-colors ${
                         scopeFilter === 'all'
-                          ? 'bg-surface text-accent shadow-xs'
+                          ? 'bg-surface text-text-primary shadow-2xs'
                           : 'text-text-muted hover:text-text-primary'
                       }`}
                     >
@@ -275,7 +275,7 @@ export function ProgramTangents({
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder="Search tangents…"
                         aria-label="Search tangents"
-                        className="w-full rounded-md border border-border bg-bg py-1.5 pl-8 pr-3 text-xs outline-hidden focus:border-accent"
+                        className="h-8 w-full rounded-lg border border-border-default bg-surface pl-8 pr-3 text-xs text-text-primary outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                       />
                     </div>
                   )}
@@ -316,7 +316,7 @@ export function ProgramTangents({
                   <div className="space-y-4">
                     {groupedModules.map((mod) => (
                       <div key={mod.moduleId} className="space-y-2">
-                        <h3 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-accent">
+                        <h3 className="px-1 text-xxs font-semibold uppercase tracking-wider text-accent">
                           {mod.moduleTitle}
                         </h3>
 
@@ -382,16 +382,16 @@ function CourseTangentCard({
         if (!renaming) onOpen();
       }}
       onKeyDown={(event) => {
-        if (renaming) return;
+        if (event.target !== event.currentTarget || renaming) return;
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
           onOpen();
         }
       }}
-      className="group relative flex flex-col rounded-xl border border-border bg-surface p-3 text-left transition hover:border-accent/50 hover:shadow-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
+      className="group relative flex flex-col rounded-xl border border-border-subtle bg-surface p-3 text-left transition-colors hover:border-border-strong focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[10px] font-medium text-accent">
+        <span className="rounded-md bg-accent-muted px-2 py-0.5 text-xxs font-medium text-accent">
           {sectionLabel}
         </span>
         <div className="flex items-center gap-0.5">
@@ -404,16 +404,17 @@ function CourseTangentCard({
                 event.stopPropagation();
                 setRenaming(true);
               }}
-              className="rounded p-1 text-text-muted opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 hover:text-accent focus-visible:opacity-100 focus-visible:outline-hidden"
+              className="rounded p-1 text-text-muted opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Pencil className="h-3.5 w-3.5" />
             </button>
           )}
           <button
             type="button"
+            aria-label={`Open ${tangent.title} in Chat`}
             title="Open in Chat"
             onClick={handleOpenInChat}
-            className="rounded p-1 text-text-muted opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 hover:text-accent focus-visible:opacity-100 focus-visible:outline-hidden"
+            className="rounded p-1 text-text-muted opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ExternalLink className="h-3.5 w-3.5" />
           </button>
@@ -433,7 +434,7 @@ function CourseTangentCard({
           />
         </div>
       ) : (
-        <h5 className="mt-1.5 line-clamp-1 font-serif text-sm font-medium text-text-primary">
+        <h5 className="mt-1.5 line-clamp-1 font-sans text-sm font-medium text-text-primary">
           {tangent.title}
         </h5>
       )}
@@ -442,11 +443,11 @@ function CourseTangentCard({
         {tangent.selectedText}
       </p>
 
-      <div className="mt-2.5 flex items-center justify-between text-[11px] text-text-muted">
+      <div className="mt-2.5 flex items-center justify-between text-xxs text-text-muted">
         <span>
           {replies} {replies === 1 ? 'reply' : 'replies'}
         </span>
-        <span className="text-accent group-hover:underline">Open tangent →</span>
+        <span className="font-medium text-accent group-hover:underline">Open tangent →</span>
       </div>
     </div>
   );
@@ -480,7 +481,7 @@ export function ProgramTangentsTrigger() {
       <GitBranch className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
       <span>Tangents</span>
       {tangents.length > 0 && (
-        <span className="rounded-full bg-accent/15 px-1.5 text-[10px] font-semibold tabular-nums text-accent">
+        <span className="rounded-full bg-accent-muted px-1.5 text-xxs font-semibold tabular-nums text-accent">
           {tangents.length}
         </span>
       )}

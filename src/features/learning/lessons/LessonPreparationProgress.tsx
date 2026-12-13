@@ -53,7 +53,7 @@ function HeldLessonLine({ programId, lessonId, title, onReview }: { programId: s
       <ClipboardCheck size={16} className="shrink-0 text-accent" aria-hidden="true" />
       <span className="min-w-0 wrap-break-word"><span className="font-medium">{title}</span> <span className="text-text-secondary">— {state}</span></span>
     </p>
-    {onReview && <button type="button" onClick={() => onReview(programId, lessonId)} className="min-h-9 rounded-full bg-accent px-4 text-xs font-semibold text-accent-fg">Review</button>}
+    {onReview && <button type="button" onClick={() => onReview(programId, lessonId)} className="inline-flex h-8 items-center rounded-lg bg-action px-3 text-xs font-medium text-action-fg shadow-action transition-colors hover:bg-action-hover">Review</button>}
   </li>;
 }
 
@@ -240,12 +240,12 @@ export function LessonPreparationStatus({
       </div>
     </div>
     {!active && waitsForIndex && <p id={indexWaitId} className="mt-1 text-xs tabular-nums text-text-secondary">{waitsForIndex}</p>}
-    {currentChecks && bar && <div role="progressbar" aria-label={bar.label} aria-valuenow={bar.value} aria-valuemin={0} aria-valuemax={bar.max} aria-valuetext={`${bar.text}${calls ? `; ${calls}` : ''}; ${activity.checksReused} saved checks reused`} className="mt-2 h-1.5 overflow-hidden rounded-full bg-border"><div className="h-full rounded-full bg-accent transition-[width] motion-reduce:transition-none" style={{ width: `${Math.min(100, bar.value / bar.max * 100)}%` }} /></div>}
-    {actionError && <p role="alert" className="mt-1.5 text-xs text-rose-700">{actionError.message}</p>}
+    {currentChecks && bar && <div role="progressbar" aria-label={bar.label} aria-valuenow={bar.value} aria-valuemin={0} aria-valuemax={bar.max} aria-valuetext={`${bar.text}${calls ? `; ${calls}` : ''}; ${activity.checksReused} saved checks reused`} className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-sunken"><div className="h-full rounded-full bg-accent transition-[width] motion-reduce:transition-none" style={{ width: `${Math.min(100, bar.value / bar.max * 100)}%` }} /></div>}
+    {actionError && <p role="alert" className="mt-1.5 text-xs text-danger-fg">{actionError.message}</p>}
     {reconnecting && effectiveJob?.error && <WaitingNotice code={effectiveJob.errorCode} raw={effectiveJob.error} />}
     {!active && !paused && (effectiveJob?.error
-      ? <PlainError error={jobErrorToError(effectiveJob)} className="mt-1.5 text-xs leading-5 text-rose-700" />
-      : <p role="alert" className="mt-1.5 text-xs leading-5 text-rose-700">{error || 'Preparation stopped. Your draft and completed checkpoints remain saved.'}</p>)}
+      ? <PlainError error={jobErrorToError(effectiveJob)} className="mt-1.5 text-xs leading-5 text-danger-fg" />
+      : <p role="alert" className="mt-1.5 text-xs leading-5 text-danger-fg">{error || 'Preparation stopped. Your draft and completed checkpoints remain saved.'}</p>)}
     {showWorkflowDetails && expanded && <div id={detailsId} className="mt-3 space-y-4 border-t border-border-subtle pt-3">
       {showCurrentStep && effectiveJob ? <LessonPreparationCurrentStep job={effectiveJob} now={now} /> : <div>
         <h4 className="text-base font-semibold text-text-primary">{paused ? phase ? `Paused at: ${phase.title}` : 'Saved work is available' : reconnecting ? 'Preparation interrupted' : queued ? 'Waiting for a preparation slot' : phase?.title ?? (active ? 'Starting lesson preparation' : 'Saved work is available')}</h4>
@@ -256,9 +256,9 @@ export function LessonPreparationStatus({
       </div>}
       {effectiveJob && effectiveJob.progressTotal > 1 && <p className="text-xs text-text-muted">{effectiveJob.progressCompleted}/{effectiveJob.progressTotal} lessons staged · Publication follows verification.</p>}
       <ol aria-label="Preparation workflow" className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
-        {workflow.map((label, index) => <li key={label} aria-current={active && !queued && phase?.group === index ? 'step' : undefined} className={`rounded-lg border px-3 py-2 text-xs ${active && !queued && phase?.group === index ? 'border-accent/50 bg-accent/10 font-semibold text-text-primary' : 'border-border text-text-muted'}`}><span className="mr-1.5 tabular-nums opacity-60">{index + 1}</span>{label}</li>)}
+        {workflow.map((label, index) => <li key={label} aria-current={active && !queued && phase?.group === index ? 'step' : undefined} className={`rounded-lg border px-3 py-2 text-xs ${active && !queued && phase?.group === index ? 'border-accent/50 bg-accent-muted font-semibold text-text-primary' : 'border-border-subtle text-text-muted'}`}><span className="mr-1.5 tabular-nums opacity-60">{index + 1}</span>{label}</li>)}
       </ol>
-      {activity && (activity.statements || calls || hasChecks) && <div aria-label="Statement checks" className="rounded-xl border border-border bg-bg/70 p-4">
+      {activity && (activity.statements || calls || hasChecks) && <div aria-label="Statement checks" className="rounded-xl border border-border-subtle bg-bg/70 p-4">
         {hasChecks && <div className="flex flex-wrap justify-between gap-2 text-xs"><span className="font-semibold text-text-primary">{recheck ?? (currentChecks ? 'Statement checks this pass' : 'Last statement checks')}</span><span className="tabular-nums text-text-secondary">{activity.checksCompleted} / {activity.checksTotal} checked</span></div>}
         {activity.statements && <p className="mt-3 text-sm leading-6 text-text-primary">{statementsLine(activity.statements)}</p>}
         {calls && <p className="mt-1 text-sm tabular-nums text-text-secondary">{calls}</p>}
@@ -267,13 +267,13 @@ export function LessonPreparationStatus({
           <div><dt className="text-text-muted">Saved checks reused</dt><dd className="mt-1 text-lg tabular-nums text-text-primary">{activity.checksReused}</dd></div>
         </dl>}
       </div>}
-      {activity?.claims && <div className="rounded-xl border border-border bg-bg/70 p-4 text-xs leading-5">
+      {activity?.claims && <div className="rounded-xl border border-border-subtle bg-bg/70 p-4 text-xs leading-5">
         <h4 className="font-semibold text-text-primary">Statements</h4>
         <p className="mt-1 tabular-nums text-text-secondary">{jobTallyLine(activity.claims)}</p>
       </div>}
       <p className="flex flex-wrap items-center gap-2 text-xs leading-5 text-text-secondary"><Save size={14} className="shrink-0 text-accent" aria-hidden="true" /><span className="font-medium text-text-primary">{activity?.lastCheckpointAt ? `Checkpoint saved at ${new Date(activity.lastCheckpointAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Progress saves automatically'}.</span>
         <span>{active ? 'Preparation can take hours; quitting pauses it, and it resumes from saved checkpoints when you reopen the app.' : paused ? 'Resume uses your current model settings and reuses valid saved checkpoints.' : 'Retry continues from valid saved checkpoints.'}</span></p>
-      {activity && activity.recentSteps.length > 1 && <details className="rounded-xl border border-border px-4 py-3 text-xs">
+      {activity && activity.recentSteps.length > 1 && <details className="rounded-xl border border-border-subtle px-4 py-3 text-xs">
         <summary className="cursor-pointer font-medium text-text-primary">Recent activity</summary>
         <ol className="mt-3 space-y-2 text-text-secondary">{[...activity.recentSteps].reverse().map((entry, index) => <li key={`${entry.startedAt}-${index}`} className="flex flex-wrap justify-between gap-2"><span>{PREPARATION_PHASES[entry.phase].title}</span><time className="tabular-nums text-text-muted" dateTime={new Date(entry.startedAt).toISOString()}>{new Date(entry.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></li>)}</ol>
       </details>}
@@ -344,8 +344,8 @@ export function LessonPreparationStatus({
                           {`Lesson preparation failed${failedTitle ? ` · ${failedTitle}` : ''}`}
                         </p>
                         {failedJob.error
-                          ? <PlainError error={jobErrorToError(failedJob)} className="mt-1 text-xs leading-5 text-rose-700" />
-                          : <p role="alert" className="mt-1 text-xs leading-5 text-rose-700">Preparation stopped. Your draft and completed checkpoints remain saved.</p>}
+                          ? <PlainError error={jobErrorToError(failedJob)} className="mt-1 text-xs leading-5 text-danger-fg" />
+                          : <p role="alert" className="mt-1 text-xs leading-5 text-danger-fg">Preparation stopped. Your draft and completed checkpoints remain saved.</p>}
                       </div>
                       <div className="flex items-center gap-1.5">
                         <button
@@ -386,8 +386,8 @@ export function LessonPreparationStatus({
                     {`Lesson preparation failed${failedTitle ? ` · ${failedTitle}` : ''}`}
                   </p>
                   {failedJob.error
-                    ? <PlainError error={jobErrorToError(failedJob)} className="mt-1 text-xs leading-5 text-rose-700" />
-                    : <p role="alert" className="mt-1 text-xs leading-5 text-rose-700">Preparation stopped. Your draft and completed checkpoints remain saved.</p>}
+                    ? <PlainError error={jobErrorToError(failedJob)} className="mt-1 text-xs leading-5 text-danger-fg" />
+                    : <p role="alert" className="mt-1 text-xs leading-5 text-danger-fg">Preparation stopped. Your draft and completed checkpoints remain saved.</p>}
                 </div>
                 <div className="flex items-center gap-1.5">
                   {!showPrimary && onManageQueue && (

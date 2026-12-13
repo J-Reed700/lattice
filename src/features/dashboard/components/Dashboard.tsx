@@ -11,6 +11,7 @@ import {
   Search,
 } from 'lucide-react';
 
+import { PageHeader } from '@/components/ui';
 import { useApi } from '@/contexts/ApiContext';
 import { useCorpusShapeQuery } from '@/features/corpus-shape/hooks/useCorpusShapeQuery';
 import { useDashboardQuery } from '@/features/dashboard/hooks/useDashboardQuery';
@@ -221,17 +222,14 @@ export const Dashboard = () => {
 
   return (
     <main className="relative h-full overflow-y-auto bg-bg">
-      <div className="mx-auto w-full max-w-[1080px] px-8 pb-16 pt-9 lg:px-12">
-        <header className="mb-6">
-          <p className="mb-1.5 text-xs font-medium tracking-[0.01em] text-text-muted">{formatTodayLabel()}</p>
-          <h1 className="font-sans text-[32px] font-semibold leading-[1.12] tracking-[-0.025em] text-text-primary">{greeting()}</h1>
-        </header>
+      <div className="mx-auto w-full max-w-[1080px] px-8 pt-8 pb-16">
+        <PageHeader title={greeting()} meta={formatTodayLabel()} />
 
         {/* The palette is the universal front door. */}
         <button
           type="button"
           onClick={() => window.dispatchEvent(new Event(OPEN_PALETTE_EVENT))}
-          className="group mb-3.5 flex h-11 w-full items-center gap-3 rounded-xl border border-border-subtle bg-surface px-4 text-left shadow-sm transition-[transform,border-color,box-shadow] duration-base hover:-translate-y-px hover:border-border-default hover:shadow-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          className="group mb-3.5 flex h-11 w-full items-center gap-3 rounded-xl border border-border-subtle bg-surface px-4 text-left shadow-sm transition-[border-color,background-color] duration-fast hover:border-border-default hover:bg-surface-raised/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Search className="h-4 w-4 text-text-tertiary transition-colors duration-fast group-hover:text-accent" strokeWidth={1.7} />
           <span className="flex-1 text-sm text-text-muted">Find a document, an idea, a connection…</span>
@@ -244,9 +242,9 @@ export const Dashboard = () => {
               key={label}
               type="button"
               onClick={run}
-              className="pressable group flex items-center gap-2.5 rounded-xl border border-border-subtle bg-surface px-3.5 py-3 text-left shadow-sm transition-[transform,border-color,box-shadow,scale] duration-base hover:-translate-y-px hover:border-border-default hover:shadow-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              className="pressable group flex items-center gap-2.5 rounded-xl border border-border-subtle bg-surface px-3.5 py-3 text-left shadow-sm transition-[border-color,background-color,scale] duration-fast hover:border-border-default hover:bg-surface-raised/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-muted text-accent ring-1 ring-inset ring-accent/12">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-surface-sunken text-text-secondary ring-1 ring-inset ring-border-subtle transition-colors duration-fast group-hover:text-text-primary">
                 <Icon className="h-3.5 w-3.5" strokeWidth={1.65} />
               </span>
               <span className="min-w-0 flex-1">
@@ -279,7 +277,7 @@ export const Dashboard = () => {
                 <button
                   type="button"
                   onClick={goToJournal}
-                  className="pressable group w-full rounded-xl border border-border-subtle bg-surface p-5 text-left shadow-sm transition-[transform,border-color,box-shadow,scale] duration-base hover:-translate-y-px hover:border-border-default hover:shadow-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  className="pressable group w-full rounded-xl border border-border-subtle bg-surface p-5 text-left shadow-sm transition-[border-color,background-color,scale] duration-fast hover:border-border-default hover:bg-surface-raised/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <div className="flex items-baseline justify-between gap-3">
                     <div className="truncate font-sans text-[17px] font-semibold tracking-[-0.025em] text-text-primary">

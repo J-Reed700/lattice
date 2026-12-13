@@ -237,16 +237,16 @@ function BrainDump({
   return (
     <section
       aria-label="Active Recall Brain Dump"
-      className="rounded-2xl border border-border-default bg-surface p-5 shadow-xs sm:p-6"
+      className="rounded-xl border border-border-subtle bg-surface p-5 shadow-sm sm:p-6"
     >
       {/* Evidence-based Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <div className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[.14em] text-accent">
+          <div className="inline-flex items-center gap-1.5 text-xxs font-semibold uppercase tracking-[.14em] text-accent">
             <Brain size={13} />
             <span>Active Recall · Testing Yourself</span>
           </div>
-          <h3 className="mt-1 font-serif text-xl font-medium text-text-primary">
+          <h3 className="mt-1 font-sans text-lg font-semibold tracking-tight text-text-primary">
             Close your books &amp; write everything from memory
           </h3>
         </div>
@@ -255,10 +255,10 @@ function BrainDump({
           {/* Notes-closed Lock Indicator */}
           <span
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors',
+              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors',
               revealed
-                ? 'border border-warning-muted bg-warning-muted/40 text-warning-fg'
-                : 'border border-accent/40 bg-accent/10 text-accent',
+                ? 'bg-warning-muted text-warning-fg'
+                : 'bg-accent-muted text-accent',
             )}
           >
             {revealed ? <Unlock size={12} /> : <Lock size={12} />}
@@ -266,7 +266,7 @@ function BrainDump({
           </span>
 
           {/* Self-test Timer */}
-          <div className="flex items-center gap-1.5 rounded-full border border-border-default bg-surface-sunken px-3 py-1 text-xs font-mono text-text-secondary">
+          <div className="flex items-center gap-1.5 rounded-full border border-border-subtle bg-surface-sunken px-2.5 py-1 font-mono text-xs text-text-secondary">
             <span>{formatTimer(timerSeconds)}</span>
             <button
               type="button"
@@ -280,16 +280,16 @@ function BrainDump({
         </div>
       </div>
 
-      <p className="mt-3 text-xs leading-relaxed text-text-secondary">
+      <p className="mt-2.5 text-xs leading-relaxed text-text-secondary">
         Close your notes and write down or say everything you remember. Recalling from memory strengthens learning far more reliably than rereading, and what you cannot recall shows you what to revisit.
       </p>
 
       {/* Lock Notice */}
       {!revealed && (
-        <div className="mt-4 flex items-center gap-2 rounded-xl border border-accent/20 bg-accent/5 p-3 text-xs text-text-secondary">
+        <div className="mt-4 flex items-center gap-2 rounded-lg border border-accent/20 bg-accent-muted/35 p-3 text-xs text-text-secondary">
           <Lock size={14} className="shrink-0 text-accent" />
           <span>
-            <strong>Notes-Closed Lock:</strong> Lesson text and source notes are concealed so you must retrieve concepts purely from memory. Write as much as you can recall before comparing.
+            <strong className="font-semibold text-text-primary">Notes-Closed Lock:</strong> Lesson text and source notes are concealed so you must retrieve concepts purely from memory. Write as much as you can recall before comparing.
           </span>
         </div>
       )}
@@ -300,7 +300,7 @@ function BrainDump({
           <label htmlFor={textareaId} className="font-medium text-text-secondary">
             Your free-recall memory dump
           </label>
-          <span>
+          <span className="tabular-nums">
             {wordCount} {wordCount === 1 ? 'word' : 'words'}
           </span>
         </div>
@@ -313,7 +313,7 @@ function BrainDump({
           disabled={revealed}
           placeholder="Without checking notes, write down key concepts, definitions, formulas, or steps you learned..."
           className={cn(
-            'mt-2 block w-full rounded-xl border border-border-default bg-surface p-3.5 text-sm leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-hidden',
+            'mt-2 block w-full rounded-xl border border-border-default bg-surface p-3.5 text-sm leading-relaxed text-text-primary shadow-control placeholder:text-text-muted focus:border-accent focus:outline-hidden',
             revealed && 'bg-surface-sunken opacity-80',
           )}
         />
@@ -330,7 +330,7 @@ function BrainDump({
                 setRevealed(true);
                 setTimerRunning(false);
               }}
-              className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-accent-fg transition hover:opacity-90 disabled:opacity-50"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action transition-colors hover:bg-action-hover disabled:opacity-50"
             >
               <Sparkles size={13} /> Compare with Lesson &amp; Check Recall
             </button>
@@ -338,7 +338,7 @@ function BrainDump({
             <button
               type="button"
               onClick={() => setRevealed(false)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-border-default bg-surface px-4 py-2 text-xs font-medium text-text-secondary transition hover:bg-surface-raised"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-surface px-3.5 text-xs font-medium text-text-secondary shadow-control transition-colors hover:border-border-strong hover:bg-surface-raised hover:text-text-primary"
             >
               <Lock size={13} /> Continue writing dump
             </button>
@@ -348,35 +348,35 @@ function BrainDump({
             <button
               type="button"
               onClick={handleReset}
-              className="inline-flex items-center gap-1 text-xs text-text-muted transition hover:text-text-primary"
+              className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs text-text-muted transition-colors hover:bg-surface-raised hover:text-text-primary"
             >
               <RotateCcw size={12} /> Clear
             </button>
           )}
         </div>
 
-        <span className="text-[11px] text-text-muted">
+        <span className="text-xxs text-text-muted">
           Persisted locally for {lesson?.title ? `“${lesson.title}”` : 'this program'}
         </span>
       </div>
 
       {/* Revealed Comparison & Coverage */}
       {revealed && (
-        <div className="mt-6 border-t border-border-subtle pt-6">
+        <div className="mt-6 border-t border-border-subtle pt-5">
           {/* Coverage Summary */}
-          <div className="rounded-xl border border-border-default bg-surface-sunken/60 p-4">
+          <div className="rounded-xl border border-border-subtle bg-surface-sunken/60 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <span className="text-[10px] font-semibold uppercase tracking-[.14em] text-text-muted">
+                <span className="text-xxs font-semibold uppercase tracking-[.14em] text-text-muted">
                   Recall Coverage
                 </span>
-                <h4 className="font-serif text-lg text-text-primary">
+                <h4 className="mt-0.5 font-sans text-base font-semibold tracking-tight text-text-primary">
                   {evaluation.covered.length} of {checkpoints.length} key concepts recalled ({evaluation.percent}%)
                 </h4>
               </div>
               <span
                 className={cn(
-                  'rounded-full px-3 py-1 text-xs font-semibold',
+                  'rounded-full px-2.5 py-0.5 text-xs font-semibold',
                   evaluation.percent >= 70
                     ? 'bg-success-muted text-success-fg'
                     : evaluation.percent >= 40
@@ -389,7 +389,7 @@ function BrainDump({
             </div>
 
             {/* Coverage Progress Bar */}
-            <div className="mt-3 h-2 overflow-hidden rounded-full bg-surface-raised">
+            <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-sunken">
               <div
                 className="h-full bg-accent transition-all duration-500"
                 style={{ width: `${evaluation.percent}%` }}
@@ -400,14 +400,14 @@ function BrainDump({
           {/* Recalled vs Gaps Grid */}
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
             {/* Recalled Concepts */}
-            <div className="rounded-xl border border-success-muted/50 bg-success-muted/10 p-4">
+            <div className="rounded-xl border border-border-subtle bg-surface-sunken/30 p-4">
               <div className="flex items-center gap-2">
-                <CheckCircle2 size={16} className="text-success-fg" />
-                <h5 className="font-serif text-sm font-semibold text-text-primary">
+                <CheckCircle2 size={15} className="text-success-fg" />
+                <h5 className="font-sans text-sm font-semibold text-text-primary">
                   Recalled Concepts ({evaluation.covered.length})
                 </h5>
               </div>
-              <p className="mt-1 text-[11px] text-text-muted">
+              <p className="mt-1 text-xxs text-text-muted">
                 These concepts were detected in your free-recall memory dump.
               </p>
 
@@ -418,7 +418,7 @@ function BrainDump({
                       key={concept.id}
                       className="rounded-lg border border-border-subtle bg-surface p-2.5 text-xs"
                     >
-                      <div className="flex items-center justify-between gap-1 text-[10px] text-text-muted">
+                      <div className="flex items-center justify-between gap-1 text-xxs text-text-muted">
                         <span className="font-medium text-text-primary">{concept.title}</span>
                         <span className="rounded bg-surface-sunken px-1.5 py-0.5">{concept.sourceLabel}</span>
                       </div>
@@ -434,14 +434,14 @@ function BrainDump({
             </div>
 
             {/* Gaps to Revisit */}
-            <div className="rounded-xl border border-warning-muted/50 bg-warning-muted/10 p-4">
+            <div className="rounded-xl border border-border-subtle bg-surface-sunken/30 p-4">
               <div className="flex items-center gap-2">
-                <ExternalLink size={16} className="text-warning-fg" />
-                <h5 className="font-serif text-sm font-semibold text-text-primary">
+                <ExternalLink size={15} className="text-warning-fg" />
+                <h5 className="font-sans text-sm font-semibold text-text-primary">
                   Gaps to Revisit ({evaluation.missed.length})
                 </h5>
               </div>
-              <p className="mt-1 text-[11px] text-text-muted">
+              <p className="mt-1 text-xxs text-text-muted">
                 Concepts missing from your dump. Turn them into recall cards for high-retention practice.
               </p>
 
@@ -452,7 +452,7 @@ function BrainDump({
                       key={concept.id}
                       className="rounded-lg border border-border-subtle bg-surface p-2.5 text-xs"
                     >
-                      <div className="flex items-center justify-between gap-1 text-[10px] text-text-muted">
+                      <div className="flex items-center justify-between gap-1 text-xxs text-text-muted">
                         <span className="font-medium text-text-primary">{concept.title}</span>
                         <span className="rounded bg-surface-sunken px-1.5 py-0.5">{concept.sourceLabel}</span>
                       </div>
@@ -463,22 +463,22 @@ function BrainDump({
                           type="button"
                           disabled={savingConceptId === concept.id}
                           onClick={() => { void handleTurnIntoCard(concept); }}
-                          className="inline-flex items-center gap-1 rounded-full border border-border-default bg-surface-raised px-2.5 py-1 text-[11px] font-medium text-accent transition hover:bg-accent hover:text-accent-fg disabled:opacity-50"
+                          className="inline-flex h-7 items-center gap-1 rounded-md border border-border-default bg-surface px-2.5 text-xxs font-medium text-text-primary shadow-control transition-colors hover:border-border-strong hover:bg-surface-raised disabled:opacity-50"
                         >
                           {savingConceptId === concept.id ? (
                             <>Adding…</>
                           ) : copiedConceptId === concept.id ? (
                             <>
-                              <CheckCircle2 size={12} /> Added to cards
+                              <CheckCircle2 size={12} className="text-success-fg" /> Added to cards
                             </>
                           ) : (
                             <>
-                              <PlusCircle size={12} /> Turn missed concept into recall card
+                              <PlusCircle size={12} className="text-accent" /> Turn missed concept into recall card
                             </>
                           )}
                         </button>
                         {draftErrors[concept.id] && (
-                          <p role="alert" className="text-[11px] text-rose-700 dark:text-rose-300">
+                          <p role="alert" className="text-xxs text-danger-fg">
                             {draftErrors[concept.id]}
                           </p>
                         )}
@@ -487,10 +487,10 @@ function BrainDump({
                   ))}
                 </ul>
               ) : (
-                <div className="mt-3 rounded-lg border border-dashed border-success-muted bg-surface p-4 text-center">
+                <div className="mt-3 rounded-lg border border-dashed border-border-default bg-surface p-4 text-center">
                   <Sparkles size={16} className="mx-auto text-success-fg" />
                   <p className="mt-1 text-xs font-medium text-text-primary">Complete Recall!</p>
-                  <p className="text-[11px] text-text-muted">
+                  <p className="text-xxs text-text-muted">
                     You recalled every key concept from memory alone.
                   </p>
                 </div>

@@ -120,29 +120,29 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header and Feynman Technique Guidance */}
-      <section className="rounded-2xl border border-border-default bg-surface p-5 shadow-xs sm:p-6">
+      <section className="rounded-xl border border-border-subtle bg-surface p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-2xl">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-accent">
+            <div className="flex items-center gap-2 text-xxs font-semibold uppercase tracking-wider text-accent">
               <Sparkles size={14} aria-hidden="true" />
               <span>The Feynman Technique · Teach a Beginner</span>
             </div>
-            <h3 className="mt-1 font-serif text-2xl text-text-primary">
+            <h3 className="mt-1 font-sans text-xl font-semibold tracking-tight text-text-primary">
               Teach it from memory, then check it
             </h3>
-            <p className="mt-2 text-xs leading-5 text-text-secondary">
+            <p className="mt-1.5 text-xs leading-5 text-text-secondary">
               Explain the concept out loud or in writing, in everyday language, as if teaching a complete beginner, without
               looking at the lesson. Then compare with the lesson: what you left out or got wrong is what to study next, and
               explaining it again from memory after a day is what makes it last.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={handleAsyncEvent(handleCopyExplanation)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-border-default bg-surface-raised px-3.5 py-1.5 text-xs font-medium text-text-primary hover:bg-surface-sunken"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised"
             >
               {copied ? <Check size={13} className="text-accent" /> : <Copy size={13} />}
               <span>{copied ? 'Copied' : 'Copy explanation'}</span>
@@ -154,17 +154,17 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
         </div>
 
         {/* Step 1: Choose Concept to Teach */}
-        <div className="mt-6 rounded-xl border border-border-subtle bg-surface-sunken/40 p-4">
+        <div className="mt-5 border-t border-border-subtle pt-4">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-text-tertiary">
+            <span className="text-xxs font-semibold uppercase tracking-wider text-text-tertiary">
               Step 1: Choose what to explain
             </span>
-            <span className="rounded-full bg-accent-muted px-2.5 py-0.5 text-xs font-medium text-accent">
+            <span className="rounded-md bg-accent-muted px-2 py-0.5 text-xxs font-medium text-accent">
               Target Concept
             </span>
           </div>
 
-          <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <div className="mt-2.5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
             <div>
               <label htmlFor="feynman-concept-select" className="sr-only">
                 Choose concept to teach
@@ -181,7 +181,7 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
                   }
                   setComparison(null);
                 }}
-                className="w-full rounded-lg border border-border-default bg-surface px-3 py-2 text-xs text-text-primary outline-hidden focus:border-accent focus:ring-1 focus:ring-ring"
+                className="h-8 w-full rounded-lg border border-border-default bg-surface px-3 text-xs text-text-primary outline-hidden focus:border-accent focus:ring-1 focus:ring-ring"
               >
                 {conceptOptions.map((opt) => (
                   <option key={opt.id} value={opt.id}>
@@ -201,7 +201,7 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
                   setComparison(null);
                 }}
                 placeholder="Enter specific concept or idea to explain"
-                className="w-full rounded-lg border border-border-default bg-surface px-3 py-2 text-xs text-text-primary placeholder:text-text-muted outline-hidden focus:border-accent focus:ring-1 focus:ring-ring sm:w-64"
+                className="h-8 w-full rounded-lg border border-border-default bg-surface px-3 text-xs text-text-primary placeholder:text-text-muted outline-hidden focus:border-accent focus:ring-1 focus:ring-ring sm:w-64"
               />
             )}
           </div>
@@ -213,19 +213,19 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
       </section>
 
       {/* Step 2: The Plain-Language Explanation */}
-      <section className="rounded-2xl border border-border-default bg-surface p-5 shadow-xs sm:p-6">
+      <section className="rounded-xl border border-border-subtle bg-surface p-5 sm:p-6">
         <div className="flex items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-accent">
+            <div className="flex items-center gap-2 text-xxs font-semibold uppercase tracking-wider text-accent">
               <Lightbulb size={14} aria-hidden="true" />
               <span>Step 2: Explain to a complete beginner</span>
             </div>
-            <h4 className="mt-1 font-serif text-lg text-text-primary">
+            <h4 className="mt-1 font-sans text-base font-semibold tracking-tight text-text-primary">
               Use your own words, everyday terms, and zero unexplained jargon
             </h4>
           </div>
           <div className="text-right">
-            <span className="text-xs text-text-muted">{analysis.wordCount} words</span>
+            <span className="text-xs tabular-nums text-text-muted">{analysis.wordCount} words</span>
           </div>
         </div>
 
@@ -290,14 +290,14 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
       </section>
 
       {/* Step 3: Check it against the lesson, only after explaining from memory */}
-      <section aria-labelledby="feynman-compare-heading" className="rounded-2xl border border-border-default bg-surface p-5 shadow-xs sm:p-6">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-accent">
+      <section aria-labelledby="feynman-compare-heading" className="rounded-xl border border-border-subtle bg-surface p-5 sm:p-6">
+        <div className="flex items-center gap-2 text-xxs font-semibold uppercase tracking-wider text-accent">
           {compared ? <Unlock size={14} aria-hidden="true" /> : <Lock size={14} aria-hidden="true" />}
           <span id="feynman-compare-heading">Step 3: Check it against the lesson</span>
         </div>
         {!compared ? (
           <>
-            <p className="mt-1 text-xs text-text-muted">
+            <p className="mt-1.5 text-xs text-text-muted">
               Once you have explained it, open what the lesson says and tick each point your explanation got right. The rest
               are your gaps.
             </p>
@@ -306,7 +306,7 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
                 type="button"
                 disabled={!explanation.trim()}
                 onClick={() => setComparison({ concept: activeConcept, covered: [], drafted: [] })}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-fg hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
+                className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Unlock size={13} aria-hidden="true" /> Compare with the lesson
               </button>
@@ -316,7 +316,7 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
           </>
         ) : (
           <>
-            <p className="mt-1 text-xs text-text-muted" role="status">
+            <p className="mt-1.5 text-xs text-text-muted" role="status">
               Tick each point your explanation got right, in plain words: {coveredCount} of {points.length} covered.
             </p>
             <ul className="mt-3 space-y-2">
@@ -351,15 +351,15 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
                               type="button"
                               disabled={drafted}
                               onClick={() => draftCard(index)}
-                              className="inline-flex items-center gap-1 rounded-full border border-border-default bg-surface-raised px-2.5 py-1 text-xs font-medium text-accent hover:bg-accent hover:text-accent-fg disabled:cursor-default disabled:opacity-70"
+                              className="inline-flex h-7 items-center gap-1 rounded-md border border-border-default bg-surface px-2.5 text-xs font-medium text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised disabled:cursor-default disabled:opacity-70"
                             >
                               {drafted ? (
                                 <>
-                                  <CheckCircle2 size={12} aria-hidden="true" /> Added to recall cards
+                                  <CheckCircle2 size={12} className="text-success-fg" aria-hidden="true" /> Added to recall cards
                                 </>
                               ) : (
                                 <>
-                                  <PlusCircle size={12} aria-hidden="true" /> Make a recall card
+                                  <PlusCircle size={12} className="text-accent" aria-hidden="true" /> Make a recall card
                                 </>
                               )}
                             </button>
@@ -378,7 +378,7 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
                   setComparison(null);
                   setReviewCardPointIndex(null);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-full border border-border-default bg-surface-sunken px-3.5 py-1.5 text-xs font-medium text-text-primary hover:border-accent/40"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-primary shadow-control hover:border-border-strong hover:bg-surface-raised"
               >
                 <RotateCcw size={13} aria-hidden="true" /> Explain it again from memory
               </button>
@@ -391,20 +391,20 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
       </section>
 
       {/* Real-time Clarity & Jargon Diagnostics */}
-      <section className="rounded-2xl border border-border-default bg-surface p-5 shadow-xs sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
+      <section className="rounded-xl border border-border-subtle bg-surface p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3.5">
           <div>
-            <h4 className="font-serif text-lg text-text-primary">Diagnostic Checks</h4>
+            <h4 className="font-sans text-base font-semibold tracking-tight text-text-primary">Diagnostic Checks</h4>
             <p className="text-xs text-text-muted">Real-time heuristics testing clarity, density, and jargon.</p>
           </div>
           <div>
             <span
               className={
                 analysis.rating === 'Simple & Clear'
-                  ? 'rounded-full bg-success-muted px-3 py-1 text-xs font-semibold text-success-fg'
+                  ? 'rounded-md bg-success-muted px-2.5 py-1 text-xs font-semibold text-success-fg'
                   : analysis.rating === 'Has Unexplained Jargon'
-                    ? 'rounded-full bg-warning-muted px-3 py-1 text-xs font-semibold text-warning-fg'
-                    : 'rounded-full bg-danger-muted px-3 py-1 text-xs font-semibold text-danger-fg'
+                    ? 'rounded-md bg-warning-muted px-2.5 py-1 text-xs font-semibold text-warning-fg'
+                    : 'rounded-md bg-danger-muted px-2.5 py-1 text-xs font-semibold text-danger-fg'
               }
             >
               {analysis.rating}
@@ -493,7 +493,7 @@ function FeynmanWorkbench({ program, lesson, module }: FeynmanTechniquePanelProp
                     key={q}
                     className="flex items-start gap-2.5 rounded-lg border border-border-subtle bg-surface p-2.5 text-xs text-text-primary"
                   >
-                    <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full bg-accent/15 text-xs font-bold text-accent">
+                    <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full bg-accent-muted text-xxs font-semibold text-accent">
                       ?
                     </span>
                     <span className="leading-5">{q}</span>

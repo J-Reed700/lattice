@@ -1,3 +1,5 @@
+import { Fragment } from 'react';
+
 import { FolderOpen, GitBranch, Link2, MessageSquarePlus, Pencil, type LucideIcon } from 'lucide-react';
 
 import { describeLines } from '../model/chatFocus';
@@ -34,17 +36,19 @@ export function SelectionBar({ selection, state, onAction }: SelectionBarProps) 
         const { enabled, reason } = state[action];
         const shortcut = shortcutFor(key);
         return (
-          <button
-            key={action}
-            type="button"
-            disabled={!enabled}
-            title={enabled ? `${label}${shortcut ? ` (${shortcut})` : ''}` : `${label}: ${reason}`}
-            className="review-selection-bar__button"
-            onClick={() => onAction(action)}
-          >
-            <Icon aria-hidden="true" />
-            <span>{label}</span>
-          </button>
+          <Fragment key={action}>
+            {action === 'copyLink' && <span aria-hidden="true" className="review-selection-bar__divider" />}
+            <button
+              type="button"
+              disabled={!enabled}
+              title={enabled ? `${label}${shortcut ? ` (${shortcut})` : ''}` : `${label}: ${reason}`}
+              className="review-selection-bar__button"
+              onClick={() => onAction(action)}
+            >
+              <Icon aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          </Fragment>
         );
       })}
     </div>

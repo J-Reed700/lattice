@@ -73,8 +73,9 @@ export const SourceViewer = ({
           This file is {formatFileSize(source.fileSizeBytes)}. Preview limit is {formatFileSize(maxPreviewSize)}.
         </p>
         <button
+          type="button"
           onClick={onOpenPrimary}
-          className="rounded-md bg-[hsl(var(--accent))] px-4 py-2 text-sm font-medium text-[hsl(var(--accent-fg))] transition-colors duration-fast hover:bg-[hsl(var(--accent-hover))]"
+          className="inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-ui font-medium text-action-fg shadow-action transition-colors duration-fast hover:bg-action-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           Open externally
         </button>
@@ -143,7 +144,7 @@ export const SourceViewer = ({
     mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
     previewFilePath.toLowerCase().endsWith('.docx')
   ) {
-    return <DocxViewer filePath={previewFilePath} title={source.fileName} />;
+    return <DocxViewer filePath={previewFilePath} />;
   }
 
   if (

@@ -94,7 +94,7 @@ export const IngestHub: FC<IngestHubProps> = ({
 
   return (
     <main className="h-full overflow-y-auto bg-bg">
-      <div className="mx-auto w-full max-w-[760px] px-6 pt-10 pb-16">
+      <div className="mx-auto w-full max-w-[820px] px-8 pt-8 pb-16">
         <PageHeader
           title="Import"
           description="Bring web articles, PDFs, notes, and local files into your searchable library."
@@ -114,7 +114,7 @@ export const IngestHub: FC<IngestHubProps> = ({
             ))}
           </TabsList>
 
-          <div className="mt-5 rounded-xl border border-border-subtle bg-surface p-6 shadow-sm">
+          <div className="mt-6">
             <TabsContent value="single-url" className="mt-0 outline-hidden">
               <UrlImport
                 onImport={() => {}}

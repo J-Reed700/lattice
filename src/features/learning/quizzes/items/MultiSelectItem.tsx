@@ -14,8 +14,8 @@ export function MultiSelectEditor({ item, draft, disabled, promptId, onChange }:
     <div className="space-y-2.5">{item.options.map((option, index) => {
       const checked = draft.selectedIndices.includes(index);
       return <button key={`${index}-${option}`} type="button" role="checkbox" aria-checked={checked} disabled={disabled} onClick={() => toggle(index)}
-        className={`flex min-h-11 w-full items-start gap-3 rounded-xl border px-4 py-3 text-left text-sm leading-6 transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60 ${checked ? 'border-accent bg-accent/5 text-text-primary ring-1 ring-accent/30' : 'border-border text-text-secondary hover:bg-bg'}`}>
-        <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border ${checked ? 'border-accent bg-accent text-accent-fg' : 'border-border'}`}>{checked && <Check size={13} />}</span>
+        className={`flex min-h-10 w-full items-start gap-3 rounded-xl border px-3.5 py-2.5 text-left text-sm leading-6 transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 ${checked ? 'border-accent bg-accent-muted/35 text-text-primary ring-1 ring-accent/25' : 'border-border-subtle bg-surface text-text-secondary hover:border-border-default hover:bg-surface-raised'}`}>
+        <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border ${checked ? 'border-accent bg-accent text-accent-fg' : 'border-border-default'}`}>{checked && <Check size={13} />}</span>
         <span className="min-w-0"><span aria-hidden="true" className="mr-1.5 font-semibold text-text-muted">{optionLetter(index)}.</span>{option}</span>
       </button>;
     })}</div>
@@ -37,7 +37,7 @@ export function MultiSelectReview({ item, draft, reveal, result }: ReviewProps) 
       // The grader's reason for this option first; the option's own rationale when it gives none.
       const part = partAt(result, index);
       const why = part && !part.correct ? part.detail || reveal.distractorRationales[index] : mark?.state === 'wrong' ? reveal.distractorRationales[index] : '';
-      return <li key={`${index}-${option}`} className="rounded-xl border border-border px-4 py-2.5 text-sm leading-6">
+      return <li key={`${index}-${option}`} className="rounded-xl border border-border-subtle px-3.5 py-2.5 text-sm leading-6">
         <div className="flex flex-wrap items-start gap-3">
           <span className="min-w-0 flex-1 text-text-secondary"><span className="mr-1.5 font-semibold text-text-muted">{optionLetter(index)}.</span>{option}</span>
           {mark && <PartMark state={mark.state}>{mark.words}</PartMark>}

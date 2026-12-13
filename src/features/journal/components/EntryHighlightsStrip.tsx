@@ -259,7 +259,7 @@ function FloatingToolbar({ state, onAdd, toolbarRef, prefersReducedMotion }: Flo
             transform: 'translateX(-50%)',
             zIndex: 60,
           }}
-          className="pointer-events-auto rounded-sm border border-[hsl(var(--border-subtle))] bg-[hsl(var(--surface-raised))] px-2 py-1 shadow-md"
+          className="pointer-events-auto rounded-lg border border-border-default bg-surface-overlay p-1 shadow-lg"
         >
           <button
             type="button"
@@ -268,9 +268,9 @@ function FloatingToolbar({ state, onAdd, toolbarRef, prefersReducedMotion }: Flo
               e.preventDefault();
             }}
             onClick={onAdd}
-            className="inline-flex items-center gap-1 text-xs text-[hsl(var(--text-primary))] hover:text-[hsl(var(--accent))] transition-colors duration-fast"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-text-primary transition-colors duration-fast hover:bg-surface-raised hover:text-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <Highlighter className="h-3 w-3" strokeWidth={1.75} />
+            <Highlighter className="h-3.5 w-3.5" strokeWidth={1.75} />
             Highlight
           </button>
         </motion.div>

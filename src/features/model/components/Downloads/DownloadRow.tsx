@@ -62,12 +62,12 @@ function ActionButton({ onClick, disabled, label, children, danger }: ActionButt
       aria-label={label}
       className={`
         flex h-7 w-7 items-center justify-center rounded-md
-        transition-colors duration-fast
+        transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring
         disabled:cursor-not-allowed disabled:opacity-40
         ${
           danger
-            ? 'text-[hsl(var(--text-muted))] hover:bg-[hsl(var(--surface-raised))] hover:text-[hsl(var(--danger,0_70%_50%))]'
-            : 'text-[hsl(var(--text-muted))] hover:bg-[hsl(var(--surface-raised))] hover:text-[hsl(var(--text-primary))]'
+            ? 'text-text-muted hover:bg-danger-muted hover:text-danger-fg'
+            : 'text-text-muted hover:bg-surface-raised hover:text-text-primary'
         }
       `}
     >
@@ -113,19 +113,21 @@ export function DownloadRow({ storeKey, download, actions, nested = false }: Dow
 
   return (
     <div
-      className={`
-        ${nested ? 'py-2 pl-3' : 'rounded-lg border border-[hsl(var(--border-subtle))] bg-[hsl(var(--surface))] p-3'}
-      `}
+      className={
+        nested
+          ? 'py-2 pl-3'
+          : 'rounded-lg border border-border-subtle bg-surface p-3'
+      }
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <p
-            className="truncate text-sm text-[hsl(var(--text-primary))]"
+            className="truncate text-sm font-medium text-text-primary"
             title={download.destination}
           >
             {name}
           </p>
-          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-[hsl(var(--text-muted))]">
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-text-muted">
             <span className={STATE_TEXT_CLASS[state]}>{STATE_LABELS[state]}</span>
             <span aria-hidden="true">·</span>
             <span>{formatProgressBytes(download.bytes_downloaded, download.total_bytes)}</span>
@@ -202,7 +204,7 @@ export function DownloadRow({ storeKey, download, actions, nested = false }: Dow
       )}
 
       {download.error_message && (
-        <p className="mt-1.5 wrap-break-word text-xs text-[hsl(var(--danger,0_70%_50%))]">
+        <p className="mt-1.5 wrap-break-word text-xs text-danger-fg">
           {download.error_message}
         </p>
       )}

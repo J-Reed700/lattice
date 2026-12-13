@@ -1,112 +1,30 @@
 /**
- * Skeleton Component Animations
+ * Skeleton Component Styles
  *
- * Purpose: GPU-accelerated shimmer animation for skeleton loaders
- * Performance: 60fps, will-change for optimization, prefers-reduced-motion support
+ * Flat tonal blocks per AESTHETIC-GUIDE.md §3 ("No shimmer loading ... Skeletons are flat blocks").
  */
 
-/* Shimmer keyframe animation */
-@keyframes shimmer {
-  0% {
-    background-position: -1000px 0;
-  }
-  100% {
-    background-position: 1000px 0;
-  }
-}
-
-/* Skeleton base class with shimmer effect */
 .skeleton {
-  background: linear-gradient(
-    90deg,
-    hsl(var(--surface)) 0%,
-    hsl(var(--surface-raised)) 20%,
-    hsl(var(--surface)) 40%,
-    hsl(var(--surface)) 100%
-  );
-  background-size: 1000px 100%;
-  animation: shimmer 2s infinite linear;
-  will-change: background-position;
+  background: hsl(var(--surface-raised));
 }
 
-/* Reduced motion support - disable shimmer animation */
-@media (prefers-reduced-motion: reduce) {
-  .skeleton {
-    animation: none;
-    background: hsl(var(--surface-raised));
-  }
-}
-
-/* Tailwind animation utility (add to tailwind.config if not present) */
-.animate-shimmer {
-  animation: shimmer 2s infinite linear;
-}
-
-/* Pulse animation as fallback/alternative */
 @keyframes skeleton-pulse {
   0%,
   100% {
     opacity: 1;
   }
   50% {
-    opacity: 0.5;
+    opacity: 0.55;
   }
 }
 
 .skeleton-pulse {
-  animation: skeleton-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  animation: skeleton-pulse 2s var(--ease-in-out) infinite;
 }
 
-/* Subtle fade-in for skeleton appearance */
-@keyframes skeleton-fade-in {
-  from {
-    opacity: 0;
+@media (prefers-reduced-motion: reduce) {
+  .skeleton,
+  .skeleton-pulse {
+    animation: none;
   }
-  to {
-    opacity: 1;
-  }
-}
-
-.skeleton-fade-in {
-  animation: skeleton-fade-in 0.3s ease-in;
-}
-
-/* Wave animation for staggered loading effect */
-@keyframes skeleton-wave {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(100%);
-  }
-}
-
-.skeleton-wave {
-  position: relative;
-  overflow: hidden;
-}
-
-.skeleton-wave::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(255, 255, 255, 0.3),
-    transparent
-  );
-  animation: skeleton-wave 1.5s infinite;
-}
-
-.dark .skeleton-wave::after {
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(255, 255, 255, 0.1),
-    transparent
-  );
 }

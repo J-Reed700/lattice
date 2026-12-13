@@ -53,7 +53,7 @@ export function ModelSearchBar() {
         onChange={(event) => setLocalQuery(event.target.value)}
         placeholder="Search by model name or publisher…"
         aria-label="Search models"
-        className={cn(settingsFieldClass, 'h-11 pl-10 text-sm', localQuery && 'pr-9')}
+        className={cn(settingsFieldClass, 'h-9 pl-9 text-ui', localQuery && 'pr-9')}
       />
       {localQuery ? (
         <button

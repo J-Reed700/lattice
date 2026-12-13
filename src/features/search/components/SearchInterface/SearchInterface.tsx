@@ -314,15 +314,10 @@ function SearchInterfaceBody({
   return (
     <TooltipProvider delayDuration={180}>
       <main className="h-full overflow-y-auto bg-bg">
-        <div
-          className={cn(
-            'mx-auto w-full px-6 pt-10 pb-16 transition-[max-width] duration-base',
-            showTwoPane ? 'max-w-[1140px]' : 'max-w-[760px]',
-          )}
-        >
+        <div className="mx-auto w-full max-w-[1100px] px-8 pt-8 pb-16">
           <PageHeader title="Search" meta={resultMetaLabel} />
 
-          <div className="max-w-[760px]">
+          <div>
             <SearchInput
               value={query}
               onChange={handleQueryChange}
@@ -366,17 +361,17 @@ function SearchInterfaceBody({
                         aria-pressed={active}
                         onClick={() => setActiveType(active ? null : facet.value)}
                         className={cn(
-                          'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                          'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                           active
-                            ? 'border-action bg-action text-action-fg'
-                            : 'border-border-default bg-surface text-text-secondary hover:border-border-strong hover:text-text-primary',
+                            ? 'border-accent/35 bg-accent-muted font-medium text-accent'
+                            : 'border-border-subtle bg-surface text-text-secondary hover:border-border-default hover:text-text-primary',
                         )}
                       >
                         <span>{facet.value}</span>
                         <span
                           className={cn(
                             'tabular-nums text-[11px]',
-                            active ? 'text-action-fg/75' : 'text-text-muted',
+                            active ? 'text-accent/80' : 'text-text-muted',
                           )}
                         >
                           {facet.count}
@@ -399,14 +394,19 @@ function SearchInterfaceBody({
                         aria-pressed={active}
                         onClick={() => setActiveSource(active ? null : facet.value)}
                         className={cn(
-                          'inline-flex h-7 max-w-[180px] items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                          'inline-flex h-7 max-w-[200px] items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                           active
-                            ? 'border-accent/50 bg-accent-muted text-text-primary'
-                            : 'border-border-subtle bg-transparent text-text-secondary hover:border-border-default hover:bg-surface hover:text-text-primary',
+                            ? 'border-accent/35 bg-accent-muted font-medium text-accent'
+                            : 'border-border-subtle bg-surface text-text-secondary hover:border-border-default hover:text-text-primary',
                         )}
                       >
                         <span className="truncate">{facet.value}</span>
-                        <span className="shrink-0 tabular-nums text-[11px] text-text-muted">
+                        <span
+                          className={cn(
+                            'shrink-0 tabular-nums text-[11px]',
+                            active ? 'text-accent/80' : 'text-text-muted',
+                          )}
+                        >
                           {facet.count}
                         </span>
                       </button>
@@ -431,7 +431,7 @@ function SearchInterfaceBody({
           </div>
 
           {error && (
-            <p className="mt-4 max-w-[760px] text-sm text-danger-fg">
+            <p className="mt-4 text-sm text-danger-fg">
               <span>Couldn&apos;t search. {error.message}</span>{' '}
               <button
                 type="button"
@@ -443,7 +443,7 @@ function SearchInterfaceBody({
               </button>
             </p>
           )}
-          {openError && <p className="mt-4 max-w-[760px] text-sm text-danger-fg">{openError}</p>}
+          {openError && <p className="mt-4 text-sm text-danger-fg">{openError}</p>}
 
           <div className="mt-6">
             {groupedResults.length === 0 ? (
@@ -458,7 +458,7 @@ function SearchInterfaceBody({
                 />
               )
             ) : filteredResults.length === 0 ? (
-              <div className="flex max-w-[760px] items-center justify-between gap-4 rounded-xl border border-border-subtle bg-surface px-5 py-4 shadow-sm">
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-border-subtle bg-surface px-5 py-4">
                 <div>
                   <p className="font-sans text-sm font-semibold tracking-[-0.01em] text-text-primary">
                     No results match the selected filters.
@@ -481,9 +481,7 @@ function SearchInterfaceBody({
             ) : (
               <div
                 className={cn(
-                  showTwoPane
-                    ? 'grid grid-cols-[minmax(0,1fr)_360px] items-start gap-7'
-                    : 'max-w-[760px]',
+                  showTwoPane && 'grid grid-cols-[minmax(0,1fr)_360px] items-start gap-7',
                 )}
               >
                 <VirtualizedSearchResults

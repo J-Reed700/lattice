@@ -78,8 +78,8 @@ export const ImageViewer: FC<ImageViewerProps> = ({ filePath }) => {
   if (isLoading) {
     return (
       <div className="flex items-center justify-center p-8">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-(--text-primary)" />
-        <span className="ml-2 text-(--text-secondary)">Loading image...</span>
+        <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-accent" />
+        <span className="ml-2.5 text-sm text-text-secondary">Loading image...</span>
       </div>
     );
   }

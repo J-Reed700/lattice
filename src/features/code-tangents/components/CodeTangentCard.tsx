@@ -7,6 +7,7 @@ import { CodeExcerpt } from '@/components/CodeExcerpt';
 import { IconButton } from '@/components/ui/IconButton';
 import { InlineTitleEditor } from '@/components/ui/InlineTitleEditor';
 import { ChatPanel, conversationUiStore, TangentConversation, useRenameConversation } from '@/features/chat';
+import { cn } from '@/lib/utils';
 import { describeLineRange, quotedLines, shortRevision } from '@/utils/codeRange';
 
 import { refreshCodeTangent } from '../api/queries';
@@ -20,11 +21,14 @@ const STARTERS_NOTE = 'Ask a follow-up about these lines.';
  * and a box for the next question. "Open in panel" moves it to the tangents
  * panel of the chat it hangs from, which has more room.
  */
-export function CodeTangentCard({ tangent, onClose, autoFocus = false }: {
+export function CodeTangentCard({ tangent, onClose, autoFocus = false, embedded = false, className }: {
   tangent: CodeTangent;
   /** Puts the card away. The tangent stays, and so does its mark in the gutter. */
   onClose: () => void;
   autoFocus?: boolean;
+  /** Flush inside a pre-indented review block instead of adding Explorer's gutter margins. */
+  embedded?: boolean;
+  className?: string;
 }) {
   const queryClient = useQueryClient();
   const [collapsed, setCollapsed] = useState(false);
@@ -43,7 +47,11 @@ export function CodeTangentCard({ tangent, onClose, autoFocus = false }: {
           onClose();
         }
       }}
-      className="my-2 ml-10 mr-4 overflow-hidden rounded-lg border border-border-subtle border-l-2 border-l-accent bg-surface shadow-sm"
+      className={cn(
+        'box-border overflow-hidden rounded-lg border border-border-default border-l-2 border-l-accent bg-surface',
+        embedded ? 'w-full min-w-0 max-w-full' : 'my-2 ml-10 mr-4',
+        className,
+      )}
     >
       <header className="flex h-9 items-center gap-1 border-b border-border-subtle px-2.5">
         <GitBranch className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
@@ -79,6 +87,7 @@ export function CodeTangentCard({ tangent, onClose, autoFocus = false }: {
         <IconButton label={collapsed ? 'Show the conversation' : 'Hide the conversation'} onClick={() => setCollapsed((value) => !value)}>
           {collapsed ? <ChevronDown /> : <ChevronUp />}
         </IconButton>
+        <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle" />
         <IconButton label="Close tangent" onClick={onClose}><X /></IconButton>
       </header>
       <CodeExcerpt
@@ -90,7 +99,7 @@ export function CodeTangentCard({ tangent, onClose, autoFocus = false }: {
       {collapsed ? (
         <p className="px-3 py-2 text-xs text-text-muted">{describeLineRange(anchor.startLine, anchor.lineCount)} · conversation hidden</p>
       ) : (
-        <div className="flex h-[22rem] min-h-0 flex-col">
+        <div className="flex max-h-[22rem] min-h-[12rem] flex-col">
           <TangentConversation conversationId={tangent.id} inheritedCount={tangent.inherited} onTurnEnd={refresh}>
             <ChatPanel embedded showErrorBanner autoFocus={autoFocus} startersNote={STARTERS_NOTE} />
           </TangentConversation>

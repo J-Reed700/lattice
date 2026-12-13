@@ -94,7 +94,7 @@ export function DiscussionWidget({
       data-discussion={discussion.id}
       aria-label={`Discussion on ${place}, ${hasDrafts(discussion) ? 'draft' : resolved ? 'resolved' : 'open'}`}
       className={cn(
-        'flex flex-col gap-2 rounded-md border bg-surface p-2 text-left shadow-sm',
+        'review-discussion flex flex-col gap-2 rounded-lg border bg-surface p-2.5 text-left',
         'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
         focused ? 'border-accent' : 'border-border-default',
         resolved && 'opacity-80',

@@ -47,7 +47,7 @@ function Row({ item, active, opened, settled, tabIndex, onSelect, selection }: {
           {item.presentation.statement}
           <span className="sr-only">{settled ? ` · ${resolvedChip(item)}` : opened ? '' : ' · not opened yet'}</span>
         </span>
-        <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] leading-4 text-text-muted">{shortPlace(item)}</span>
+        <span className="shrink-0 rounded-full border border-border-subtle px-1.5 text-xxs leading-4 text-text-muted">{shortPlace(item)}</span>
       </button>
     </li>
   );
@@ -130,7 +130,7 @@ export function ClaimQueue({
         <label htmlFor={`${id}-mode`} className="flex items-center gap-2 text-xs text-text-secondary">
           Group by
           <select id={`${id}-mode`} value={mode} onChange={(event) => onModeChange(event.target.value as GroupMode)}
-            className="min-h-8 rounded-md border border-border bg-surface px-2 text-xs text-text-primary">
+            className="h-8 rounded-lg border border-border-default bg-surface pl-2.5 pr-8 text-xs text-text-primary">
             {(Object.keys(GROUP_MODE_LABELS) as GroupMode[]).map((key) => <option key={key} value={key}>{GROUP_MODE_LABELS[key]}</option>)}
           </select>
         </label>
@@ -147,7 +147,7 @@ export function ClaimQueue({
           const open = !collapsed.has(group.key);
           const bodyId = `${id}-${group.key}`;
           return (
-            <section key={group.key} aria-label={`${group.label} · ${claimsCount(group.claims.length)}`} className="rounded-xl border border-border bg-surface">
+            <section key={group.key} aria-label={`${group.label} · ${claimsCount(group.claims.length)}`} className="rounded-xl border border-border-subtle bg-surface">
               <button type="button" aria-expanded={open} aria-controls={bodyId} onClick={() => toggle(group.key)}
                 className="flex w-full items-start gap-2 px-3 py-2.5 text-left">
                 <ChevronRight size={14} aria-hidden="true" className={`mt-0.5 shrink-0 text-text-muted transition-transform ${open ? 'rotate-90' : ''}`} />
@@ -179,25 +179,25 @@ export function ClaimQueue({
           );
         })}
 
-        {teachingWaiting > 0 && <section aria-label="Teaching notes" className="rounded-xl border border-border bg-surface">
+        {teachingWaiting > 0 && <section aria-label="Teaching notes" className="rounded-xl border border-border-subtle bg-surface">
           <button type="button" data-queue-row="" tabIndex={-1} aria-current={teachingActive ? 'true' : undefined} onClick={onOpenTeaching}
-            className={`row-hover flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm ${teachingActive ? 'bg-accent/10' : ''}`}>
+            className={`row-hover flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm ${teachingActive ? 'bg-accent-muted/50' : ''}`}>
             <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-text-muted" />
             <span className="font-medium text-text-primary">Teaching notes</span>
             <span className="text-xs text-text-muted">· {teachingNotesForYou(teachingWaiting)}</span>
           </button>
         </section>}
 
-        {removedCount > 0 && <section aria-label="Taken out of the lesson" className="rounded-xl border border-border bg-surface">
+        {removedCount > 0 && <section aria-label="Taken out of the lesson" className="rounded-xl border border-border-subtle bg-surface">
           <button type="button" data-queue-row="" tabIndex={-1} aria-current={removedActive ? 'true' : undefined} onClick={onOpenRemoved}
-            className={`row-hover flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm ${removedActive ? 'bg-accent/10' : ''}`}>
+            className={`row-hover flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm ${removedActive ? 'bg-accent-muted/50' : ''}`}>
             <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-text-muted" />
             <span className="font-medium text-text-primary">Taken out of the lesson</span>
             <span className="text-xs text-text-muted">· {statementsCount(removedCount)}</span>
           </button>
         </section>}
 
-        {rewrittenCount > 0 && <section aria-label="Rewritten in the lesson" className="rounded-xl border border-border bg-surface">
+        {rewrittenCount > 0 && <section aria-label="Rewritten in the lesson" className="rounded-xl border border-border-subtle bg-surface">
           <button type="button" data-queue-row="" tabIndex={-1} onClick={onOpenRemoved}
             className="row-hover flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm">
             <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-text-muted" />
@@ -214,10 +214,10 @@ export function ClaimQueue({
             {resolved.map((item) => (
               <li key={item.claimId}>
                 <button type="button" data-queue-row="" tabIndex={-1} id={queueRowId(item.claimId)} aria-current={item.claimId === activeId ? 'true' : undefined} onClick={() => onSelect(item.claimId)}
-                  className={`row-hover flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left text-sm ${item.claimId === activeId ? 'bg-accent/10' : ''}`}>
+                  className={`row-hover flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left text-sm ${item.claimId === activeId ? 'bg-accent-muted/50' : ''}`}>
                   <Check size={12} aria-hidden="true" className="mt-1 shrink-0 text-success-fg" />
                   <span className="min-w-0 flex-1 line-clamp-2 leading-5 text-text-secondary">{item.presentation.statement}</span>
-                  <span className="shrink-0 text-[10px] leading-5 text-text-muted">{resolvedChip(item)}</span>
+                  <span className="shrink-0 text-xxs leading-5 text-text-muted">{resolvedChip(item)}</span>
                 </button>
               </li>
             ))}

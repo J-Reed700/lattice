@@ -43,44 +43,45 @@ export function ScopeBar({
 }: ScopeBarProps) {
   const openPath = useExplorerStore((state) => state.openPath);
   const line = useExplorerStore((state) => state.selection?.startLine ?? null);
+  const divider = <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border-subtle" />;
   return (
     // A container, so a narrow bar keeps its controls in reach: the folder's name gives way, and the
     // switch and Close folder show only their icons.
-    <div className="@container flex h-11 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface px-3">
+    <div className="@container flex h-11 shrink-0 items-center gap-1.5 border-b border-border-subtle bg-surface px-3">
       {onToggleTree && (
         <button
           type="button"
           onClick={onToggleTree}
           aria-label={treeHidden ? 'Show folder tree' : 'Hide folder tree'}
-          aria-pressed={treeHidden}
+          aria-pressed={!treeHidden}
           title={`${treeHidden ? 'Show' : 'Hide'} folder tree (⌘\\)`}
-          className="-ml-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          className="-ml-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-tertiary transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.07)] hover:text-text-primary aria-pressed:bg-accent-muted aria-pressed:text-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <PanelLeft className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+          <PanelLeft className="h-[15px] w-[15px]" strokeWidth={1.75} aria-hidden="true" />
         </button>
       )}
+      {onToggleTree && divider}
       <Folder className="h-3.5 w-3.5 shrink-0 text-text-muted @max-xl:hidden" strokeWidth={1.75} aria-hidden="true" />
-      <p className="flex min-w-0 items-baseline gap-2 text-ui" title={root.root}>
-        <span className="min-w-0 truncate font-medium text-text-primary">{root.name}</span>
-        <span className="min-w-0 flex-1 truncate text-xs text-text-muted">{root.root}</span>
+      <p className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden text-ui" title={root.root}>
+        <span className="min-w-0 truncate font-medium text-text-primary @2xl:max-w-[16rem] @2xl:shrink-0">{root.name}</span>
+        <span className="hidden min-w-0 flex-1 truncate text-xs text-text-muted @2xl:inline">{root.root}</span>
       </p>
       {indexStatus && (
-        <IndexStatusPill status={indexStatus} onRebuild={() => onRebuildIndex?.()} onRetry={() => onRetryIndex?.()} />
+        <>
+          <IndexStatusPill status={indexStatus} onRebuild={() => onRebuildIndex?.()} onRetry={() => onRetryIndex?.()} />
+          {divider}
+        </>
       )}
-      <span className="flex-1" aria-hidden="true" />
-      <SurfaceSwitch current="explorer" target={{ root: root.root, path: openPath, line }} />
       {onSettings && (
-        <Button
+        <button
           type="button"
-          variant="outline"
-          size="sm"
           onClick={onSettings}
           aria-label="Folder settings"
           title="Folder settings: space and system prompt"
-          className="w-7 px-0 text-text-secondary hover:text-text-primary"
+          className="pressable inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-tertiary transition-[background-color,color,scale] duration-fast hover:bg-[hsl(var(--text-primary)/0.07)] hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-        </Button>
+          <SlidersHorizontal className="h-[15px] w-[15px]" strokeWidth={1.75} aria-hidden="true" />
+        </button>
       )}
       <Button
         type="button"
@@ -89,11 +90,13 @@ export function ScopeBar({
         onClick={onClose}
         disabled={closing}
         aria-busy={closing || undefined}
-        className="@max-xl:w-7 @max-xl:px-0"
+        className="@max-2xl:w-7 @max-2xl:px-0"
       >
         <X className="h-3.5 w-3.5 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
-        <span className="@max-xl:sr-only">{closing ? 'Closing…' : 'Close folder'}</span>
+        <span className="@max-2xl:sr-only">{closing ? 'Closing…' : 'Close folder'}</span>
       </Button>
+      {divider}
+      <SurfaceSwitch current="explorer" target={{ root: root.root, path: openPath, line }} />
     </div>
   );
 }

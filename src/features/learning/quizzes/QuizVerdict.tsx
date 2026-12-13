@@ -8,11 +8,11 @@ const toneStyle: Record<Tone, { icon: ReactNode; chip: string; text: string }> =
   passed: { icon: <Check size={14} strokeWidth={2.5} />, chip: 'bg-success-muted text-success-fg', text: 'text-success-fg' },
   notPassed: { icon: <X size={14} strokeWidth={2.5} />, chip: 'bg-danger-muted text-danger-fg', text: 'text-danger-fg' },
   partial: { icon: <CircleDot size={14} />, chip: 'bg-warning-muted text-warning-fg', text: 'text-warning-fg' },
-  provisional: { icon: <Sparkles size={14} />, chip: 'bg-sky-500/12 text-sky-700 dark:text-sky-300', text: 'text-sky-700 dark:text-sky-300' },
+  provisional: { icon: <Sparkles size={14} />, chip: 'bg-accent-muted text-accent', text: 'text-accent' },
   pending: { icon: <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" />, chip: 'bg-accent-muted text-accent', text: 'text-accent' },
   paused: { icon: <CirclePause size={14} />, chip: 'bg-accent-muted text-accent', text: 'text-accent' },
   warning: { icon: <TriangleAlert size={14} />, chip: 'bg-warning-muted text-warning-fg', text: 'text-warning-fg' },
-  override: { icon: <UserCheck size={14} />, chip: 'bg-violet-500/12 text-violet-700 dark:text-violet-300', text: 'text-violet-700 dark:text-violet-300' },
+  override: { icon: <UserCheck size={14} />, chip: 'bg-surface-raised text-text-primary', text: 'text-text-primary' },
   neutral: { icon: <Circle size={14} />, chip: 'bg-surface-sunken text-text-secondary', text: 'text-text-secondary' },
 };
 

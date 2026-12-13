@@ -114,7 +114,7 @@ export function JournalFormattingPill({ editor }: JournalFormattingPillProps) {
         onRun={() => {
           live?.chain().focus().toggleBold().run();
         }}
-        className="min-w-6 font-bold"
+        className="min-w-6 font-semibold"
       >
         B
       </PillButton>

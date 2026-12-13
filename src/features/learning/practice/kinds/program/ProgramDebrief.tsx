@@ -6,8 +6,8 @@ import { caseResultViews } from './caseViews';
 import { programDebriefWork } from './work';
 import { CaseResults } from '../../shared/CaseResults';
 
-const CARD = 'rounded-xl border border-border-default bg-surface p-4';
-const HEADING = 'm-0 mb-3 font-serif text-lg font-semibold text-text-primary';
+const CARD = 'rounded-xl border border-border-subtle bg-surface p-4';
+const HEADING = 'm-0 mb-3 font-sans text-base font-semibold tracking-tight text-text-primary';
 
 export function ProgramDebrief({ debrief }: { session: Wire.PracticeSessionDto; debrief: Wire.PracticeDebriefDto }) {
   const { strongAnswer, cases } = programDebriefWork(debrief);

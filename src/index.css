@@ -400,13 +400,29 @@
     -webkit-appearance: none;
     appearance: none;
     padding-right: 26px !important;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2378736e' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 8px center;
     cursor: pointer;
   }
   :is(.dark, [data-theme="dark"]) select:not([multiple]) {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a09a93' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+  progress {
+    -webkit-appearance: none;
+    appearance: none;
+    overflow: hidden;
+    border-radius: 9999px;
+    background-color: hsl(var(--surface-sunken));
+  }
+  progress::-webkit-progress-bar {
+    background-color: hsl(var(--surface-sunken));
+    border-radius: 9999px;
+  }
+  progress::-webkit-progress-value {
+    background-color: hsl(var(--accent));
+    border-radius: 9999px;
+    transition: width var(--duration-base) var(--ease-out);
   }
   input[type='number']::-webkit-inner-spin-button,
   input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -797,4 +813,14 @@
 @media (prefers-reduced-motion: reduce) {
   .source-reader,
   .reader-pane { animation: none !important; transition: none !important; }
+}
+
+/* Theme switches snap synchronously so opposing foreground/background token
+   pairs (like --action / --action-fg) never pass through a low-contrast
+   mid-transition state. */
+[data-theme-switching],
+[data-theme-switching] *,
+[data-theme-switching] *::before,
+[data-theme-switching] *::after {
+  transition: none !important;
 }

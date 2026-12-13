@@ -106,7 +106,7 @@ export function ReferenceColumn({ request, reviewId, root, onClose }: ReferenceC
       aria-label={title}
       className="flex h-full w-[min(44%,560px)] min-w-[320px] shrink-0 flex-col border-l border-border-subtle bg-bg"
     >
-      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-border-subtle bg-chrome pl-3 pr-1.5">
+      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface pl-3 pr-1.5">
         <FileText className="h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={1.75} aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate text-[13px] text-text-primary" title={request.source.path}>
           {title}

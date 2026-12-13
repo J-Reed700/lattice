@@ -27,7 +27,7 @@ export function SelectionBar({ count, noun, actions, onClear, busy = false }: {
   const line = `${count} ${count === 1 ? noun[0] : noun[1]} selected`;
   const hints = [...new Set(actions.flatMap((action) => (action.disabled && action.hint ? [action.hint] : [])))];
   return (
-    <div role="toolbar" aria-label={line} className="sticky bottom-0 z-10 rounded-xl border border-border bg-surface px-3 py-2 shadow-control">
+    <div role="toolbar" aria-label={line} className="sticky bottom-0 z-10 rounded-xl border border-border-subtle bg-surface px-3 py-2 shadow-sm">
       <div className="flex flex-wrap items-center gap-2">
         <span className="mr-auto text-sm font-medium tabular-nums text-text-primary">{line}</span>
         {actions.map((action) => (

@@ -118,7 +118,7 @@ export const FilePreviewModal: FC<FilePreviewModalProps> = ({
           // underneath, and the pill is the only thing left of the reader.
           <div className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2">
             <DialogTitle asChild>
-              <h2 className="min-w-0 flex-1 truncate font-serif text-sm text-[hsl(var(--text-primary))]">
+              <h2 className="min-w-0 flex-1 truncate font-sans text-ui font-semibold text-text-primary">
                 {source.fileName}
               </h2>
             </DialogTitle>

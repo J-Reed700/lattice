@@ -70,14 +70,15 @@ export function RepositoryRow({ repository, expanded = false }: RepositoryRowPro
             {describeHead(repository.head)} · {repository.root}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" disabled={starting} onClick={() => void begin({ mode: 'uncommitted', untracked: true })}>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button type="button" size="sm" disabled={starting} onClick={() => void begin({ mode: 'uncommitted', untracked: true })}>
             <GitCompareArrows aria-hidden="true" />
             Review uncommitted changes
           </Button>
           <Button
             type="button"
             variant="outline"
+            size="sm"
             disabled={starting || head === null}
             title={head === null ? 'There is no branch to review yet: the repository has no commits.' : undefined}
             onClick={reviewBranch}
@@ -85,9 +86,11 @@ export function RepositoryRow({ repository, expanded = false }: RepositoryRowPro
             <GitBranch aria-hidden="true" />
             Review this branch
           </Button>
+          <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle" />
           <Button
             type="button"
             variant="ghost"
+            size="sm"
             aria-expanded={picking}
             aria-label={`Compare something else in ${repository.name}`}
             onClick={() => setPicking((open) => !open)}
@@ -103,7 +106,7 @@ export function RepositoryRow({ repository, expanded = false }: RepositoryRowPro
         </p>
       )}
       {picking && (
-        <div className="max-w-[420px] rounded-xl border border-border-subtle bg-surface p-4 shadow-sm">
+        <div className="max-w-[32rem] rounded-xl border border-border-subtle bg-surface p-4">
           <ComparisonPicker
             repository={repository}
             submitLabel="Start review"

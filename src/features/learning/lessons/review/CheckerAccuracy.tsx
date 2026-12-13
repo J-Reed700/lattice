@@ -46,15 +46,15 @@ export function CheckerAccuracy({ programId }: { programId: string }) {
       <summary className="cursor-pointer font-medium text-text-secondary">Checker accuracy on your lessons</summary>
       <div className="mt-2 space-y-1.5 leading-5 text-text-secondary">
         {accuracy.isFetching && <p role="status" className="text-text-muted">Loading…</p>}
-        {accuracy.error && <p role="alert" className="text-rose-700">{accuracy.error.message}</p>}
+        {accuracy.error && <p role="alert" className="text-danger-fg">{accuracy.error.message}</p>}
         {accuracy.data?.length === 0 && <p>No labelled statements yet. Each confirmation, removal, edit or added source labels one.</p>}
         {accuracy.data?.map((row) => <p key={row.checkerModel}><span className="font-medium text-text-primary">{row.checkerModel}: </span>{accuracyLine(row)}</p>)}
-        <button type="button" disabled={exported.isPending} onClick={() => exported.mutate()} className="min-h-8 rounded-full border border-border px-3 font-medium text-text-primary disabled:opacity-50">
+        <button type="button" disabled={exported.isPending} onClick={() => exported.mutate()} className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium text-text-primary transition-colors hover:border-border-strong hover:bg-surface-raised disabled:opacity-50">
           {exported.isPending ? 'Exporting…' : 'Export this course’s examples for evaluation'}
         </button>
         {exported.data && <p role="status">Saved {exported.data.pairs} statement {exported.data.pairs === 1 ? 'pair' : 'pairs'} to {exported.data.path}.</p>}
         {exported.isSuccess && exported.data === null && <p role="status">Export cancelled.</p>}
-        {exported.error && <p role="alert" className="text-rose-700">{exported.error.message}</p>}
+        {exported.error && <p role="alert" className="text-danger-fg">{exported.error.message}</p>}
       </div>
     </details>
   );

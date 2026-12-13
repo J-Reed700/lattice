@@ -174,17 +174,17 @@ export function PracticeArea({ program, currentLesson, currentModule, view }: Pr
   return (
     <div className="space-y-4">
       {kind !== 'home' && (
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={view.openHome}
-            className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-border-default bg-surface px-3 text-sm font-semibold text-text-secondary hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border-default bg-surface px-2.5 text-xs font-medium text-text-secondary shadow-control hover:border-border-strong hover:bg-surface-raised hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Back to Practice</span>
           </button>
           {subView && (
-            <div role="tablist" aria-label="Practice activities" onKeyDown={onTabKeyDown} className="flex flex-wrap gap-1 rounded-lg border border-border-default bg-surface-sunken p-1">
+            <div role="tablist" aria-label="Practice activities" onKeyDown={onTabKeyDown} className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border-subtle bg-surface-sunken p-0.5">
               {SUB_TABS.map((tab) => (
                 <button
                   key={tab.id}
@@ -198,11 +198,28 @@ export function PracticeArea({ program, currentLesson, currentModule, view }: Pr
                   aria-controls={panelId(tab.id)}
                   tabIndex={kind === tab.id ? 0 : -1}
                   onClick={() => openSubTab(tab.id)}
-                  className={`min-h-11 rounded-md px-3 text-sm font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
-                    kind === tab.id ? 'bg-surface text-text-primary shadow-xs' : 'text-text-secondary hover:text-text-primary'
+                  className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
+                    kind === tab.id ? 'bg-surface text-text-primary shadow-control' : 'text-text-secondary hover:text-text-primary'
                   }`}
                 >
                   {tab.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {kind === 'attempt' && view.visited.has('attempt') && (
+            <div role="group" aria-label="Written practice mode" className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border-subtle bg-surface-sunken p-0.5 lg:ml-auto">
+              {(['practice', 'feynman'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={view.attemptMode === mode}
+                  onClick={() => view.openAttempt(mode, view.attempt)}
+                  className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
+                    view.attemptMode === mode ? 'bg-surface text-text-primary shadow-control' : 'text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  {mode === 'practice' ? 'Grounded practice' : 'Feynman technique (Teach a beginner)'}
                 </button>
               ))}
             </div>
@@ -243,21 +260,6 @@ export function PracticeArea({ program, currentLesson, currentModule, view }: Pr
       <div role="tabpanel" id={panelId('attempt')} aria-labelledby={tabId('attempt')} hidden={kind !== 'attempt'} className="space-y-4">
         {view.visited.has('attempt') && (
           <>
-            <div role="group" aria-label="Written practice mode" className="flex flex-wrap gap-1 rounded-lg border border-border-default bg-surface-sunken p-1">
-              {(['practice', 'feynman'] as const).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={view.attemptMode === mode}
-                  onClick={() => view.openAttempt(mode, view.attempt)}
-                  className={`min-h-11 rounded-md px-3 text-sm font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
-                    view.attemptMode === mode ? 'bg-surface text-text-primary shadow-xs' : 'text-text-secondary hover:text-text-primary'
-                  }`}
-                >
-                  {mode === 'practice' ? 'Grounded practice' : 'Feynman technique (Teach a beginner)'}
-                </button>
-              ))}
-            </div>
             <div hidden={view.attemptMode !== 'practice'}>
               <PracticeWorkbenchPanel
                 key={`${attemptLesson?.id ?? ''}:${view.attempt?.sessionId ?? ''}`}

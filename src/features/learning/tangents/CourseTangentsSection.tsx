@@ -66,10 +66,10 @@ export function CourseTangentsSection({ onOpenDestination }: CourseTangentsSecti
   };
 
   return (
-    <section aria-label="Course tangents" className="mt-8 space-y-6">
+    <section aria-label="Course tangents" className="mt-8 space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="text-[10px] font-semibold uppercase tracking-[.16em] text-accent">
+          <div className="text-xxs font-semibold uppercase tracking-[.16em] text-accent">
             Side conversations & deep dives
           </div>
           <h2 className="mt-1 font-sans text-xl font-semibold tracking-[-0.025em] text-text-primary">Course Tangents</h2>
@@ -83,29 +83,29 @@ export function CourseTangentsSection({ onOpenDestination }: CourseTangentsSecti
         {courseGroups.map((group) => (
           <div
             key={group.programId}
-            className="rounded-xl border border-border-subtle bg-surface p-5 shadow-sm"
+            className="space-y-3"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-2.5">
               <div className="flex items-center gap-2">
                 <GitBranch className="h-4 w-4 text-accent" aria-hidden="true" />
-                <h3 className="font-sans text-base font-semibold tracking-[-0.02em] text-text-primary">
+                <h3 className="font-sans text-sm font-semibold tracking-[-0.015em] text-text-primary">
                   {group.programTitle}
                 </h3>
-                <span className="rounded-full bg-accent-muted px-2 py-0.5 text-xs font-semibold text-accent">
+                <span className="rounded-md bg-accent-muted px-2 py-0.5 text-xxs font-semibold text-accent">
                   {group.tangents.length}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => handleOpenSpaceInChat(group.spaceId)}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-accent hover:underline"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-text-secondary hover:text-text-primary"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 Open Course Space in Chat
               </button>
             </div>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {group.tangents.map((t) => {
                 const replies = Math.max(0, t.messageCount - t.contextMessageCount);
                 const breadcrumb = `${t.moduleTitle} › ${t.lessonTitle}${
@@ -115,18 +115,18 @@ export function CourseTangentsSection({ onOpenDestination }: CourseTangentsSecti
                 return (
                   <div
                     key={t.conversationId}
-                    className="group flex flex-col justify-between rounded-xl border border-border-subtle bg-bg p-4 text-left transition hover:border-border-default"
+                    className="group flex flex-col justify-between rounded-xl border border-border-subtle bg-surface p-4 text-left transition-colors hover:border-border-default"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <div className="truncate text-[10px] font-medium text-text-muted">
+                        <div className="min-w-0 truncate text-xxs font-medium text-text-muted">
                           {breadcrumb}
                         </div>
                         {renamingId !== t.conversationId && (
                           <IconButton
                             label={`Rename ${t.title}`}
                             onClick={() => setRenamingId(t.conversationId)}
-                            className="h-6 w-6 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                            className="h-6 w-6 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                           >
                             <Pencil />
                           </IconButton>
@@ -157,11 +157,11 @@ export function CourseTangentsSection({ onOpenDestination }: CourseTangentsSecti
                       </p>
                     </div>
 
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2.5 text-xs">
-                      <span className="text-[11px] text-text-muted">
+                    <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2.5 text-xs">
+                      <span className="text-xxs text-text-muted">
                         {replies} {replies === 1 ? 'reply' : 'replies'}
                       </span>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2.5">
                         <button
                           type="button"
                           onClick={() =>
@@ -181,7 +181,7 @@ export function CourseTangentsSection({ onOpenDestination }: CourseTangentsSecti
                         <button
                           type="button"
                           onClick={() => handleOpenTangentInChat(t.spaceId, t.conversationId)}
-                          className="inline-flex items-center gap-1 text-text-secondary hover:text-accent"
+                          className="inline-flex items-center gap-1 text-text-secondary hover:text-text-primary"
                         >
                           <ExternalLink className="h-3 w-3" />
                           Chat

@@ -83,7 +83,7 @@ export function ColumnEditor({ value, onChange, onSubmit, isRunning }: ColumnEdi
   };
 
   return (
-    <div className="mb-6 rounded-xl border border-border-subtle bg-surface p-5 shadow-sm">
+    <div className="mb-6 border-b border-border-subtle pb-5">
       <div className="flex items-baseline justify-between gap-2">
         <label
           htmlFor="compare-columns"
@@ -99,7 +99,7 @@ export function ColumnEditor({ value, onChange, onSubmit, isRunning }: ColumnEdi
       <div className="mt-2 flex flex-wrap items-start gap-2.5 sm:flex-nowrap">
         <div
           onClick={() => inputRef.current?.focus()}
-          className="flex min-h-9 min-w-0 flex-1 cursor-text flex-wrap items-center gap-1.5 rounded-lg border border-border-default bg-surface px-2 py-1.5 shadow-control transition-[border-color,box-shadow] duration-fast hover:border-border-strong focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-ring"
+          className="flex min-h-8 min-w-0 flex-1 cursor-text flex-wrap items-center gap-1.5 rounded-lg border border-border-default bg-surface px-2 py-0.5 shadow-control transition-[border-color,box-shadow] duration-fast hover:border-border-strong focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-ring"
         >
           {columns.map((col) => (
             <span
@@ -182,7 +182,7 @@ export function ColumnEditor({ value, onChange, onSubmit, isRunning }: ColumnEdi
           type="button"
           onClick={submit}
           disabled={isRunning || effectiveColumns.length === 0}
-          className="h-9 shrink-0 px-4"
+          className="h-8 shrink-0 px-3.5"
         >
           Compare
         </Button>

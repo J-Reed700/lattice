@@ -67,7 +67,7 @@ export function ClaimEvidence({ programId, heading, support, also = [], sufficie
   const others = all.filter((entry) => entry !== shown);
   return (
     <section aria-label={heading.toLowerCase()} className="space-y-2">
-      <h3 className="text-[11px] font-semibold uppercase tracking-[.12em] text-text-muted">{heading}</h3>
+      <h3 className="text-xxs font-semibold uppercase tracking-wider text-text-muted">{heading}</h3>
       <p className="text-sm font-medium text-text-primary">{sourceLine(shown)}</p>
       <Excerpt support={shown} />
       {heading !== 'CLOSEST PASSAGE IN WHAT YOU ADDED' && <p className="text-xs leading-5 text-text-secondary"><span className="font-medium text-text-primary">Counts as: </span>{countsAs(shown, sufficiency)}</p>}

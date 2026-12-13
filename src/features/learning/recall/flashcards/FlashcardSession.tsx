@@ -69,9 +69,9 @@ function Summary({ queue, mode, total, title, savedDue, targetAt, onClose }: {
   return <>
     <PageHeader title={mode === 'quiz' ? 'Practice complete' : 'Review complete'} meta={`${total} ${unit} · ${summary.recalledFirstTry} ${mode === 'quiz' ? 'correct' : 'recalled'} first try`} />
     <dl className="grid grid-cols-3 gap-3 text-center">
-      <div className="rounded-xl border border-border-subtle p-4"><dt className="text-xs text-text-muted">First try</dt><dd className="mt-1 font-serif text-2xl text-text-primary">{summary.recalledFirstTry}</dd></div>
-      <div className="rounded-xl border border-border-subtle p-4"><dt className="text-xs text-text-muted">Relearned</dt><dd className="mt-1 font-serif text-2xl text-text-primary">{summary.relearned}</dd></div>
-      <div className="rounded-xl border border-border-subtle p-4"><dt className="text-xs text-text-muted">Still shaky</dt><dd className="mt-1 font-serif text-2xl text-text-primary">{summary.stillMissed.length}</dd></div>
+      <div className="rounded-xl border border-border-subtle p-4"><dt className="text-xs text-text-muted">First try</dt><dd className="mt-1 font-sans text-2xl font-semibold tabular-nums text-text-primary">{summary.recalledFirstTry}</dd></div>
+      <div className="rounded-xl border border-border-subtle p-4"><dt className="text-xs text-text-muted">Relearned</dt><dd className="mt-1 font-sans text-2xl font-semibold tabular-nums text-text-primary">{summary.relearned}</dd></div>
+      <div className="rounded-xl border border-border-subtle p-4"><dt className="text-xs text-text-muted">Still shaky</dt><dd className="mt-1 font-sans text-2xl font-semibold tabular-nums text-text-primary">{summary.stillMissed.length}</dd></div>
     </dl>
     {summary.relearned > 0 && <p className="mt-4 text-sm leading-relaxed text-text-secondary">Each missed card came back until you recalled it. Recalling it again in a later session is what makes it last.</p>}
     {summary.confidentErrors.length > 0 && <section className="mt-8 rounded-xl border border-accent/40 bg-accent/5 p-5">
@@ -218,7 +218,7 @@ export function FlashcardSession({ cards, mode, title, onClose, targetAt }: { ca
       {!revealed && <>
         <span className="mr-auto text-xs text-text-muted">{mode === 'quiz' && selected === null ? 'Choose an answer, then say how sure you are.' : 'How sure are you? Choose one to see the answer.'}</span>
         {CONFIDENCES.map((level, index) => <Button key={level} variant={level === 'unsure' ? 'default' : 'secondary'} disabled={review.isPending || (mode === 'quiz' && selected === null)} onClick={() => reveal(level)} aria-label={`${mode === 'quiz' ? 'Check answer' : 'Reveal answer'}: ${CONFIDENCE_LABEL[level]}`}>
-          <span className="mr-1.5 text-[10px] opacity-60">{index + 1}</span>{CONFIDENCE_LABEL[level]}
+          <span className="mr-1.5 text-xxs opacity-60">{index + 1}</span>{CONFIDENCE_LABEL[level]}
         </Button>)}
       </>}
       {mode === 'flashcard' && revealed && !result && <>

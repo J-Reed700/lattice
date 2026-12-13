@@ -40,7 +40,7 @@ function VerdictBadge({ verdict }: { verdict: LessonCritiqueVerdict }) {
 function CritiqueList({ heading, items }: { heading: string; items: string[] }) {
   return (
     <div className="rounded-md bg-surface-sunken/50 p-2.5">
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-text-secondary">{heading}</p>
+      <p className="text-xxs font-semibold uppercase tracking-wide text-text-secondary">{heading}</p>
       <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-5 text-text-primary">
         {items.map((item, index) => (
           <li key={`${index}-${item}`}>
@@ -81,8 +81,8 @@ export function LessonCritiqueCard({ critique, isPending, checking, error }: Cri
             </div>
           )}
           {critique.followUpQuestion && (
-            <div className="border-l-2 border-accent/60 bg-accent-muted/35 py-2 pl-3 pr-2.5 rounded-r-md">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-accent">Push further</p>
+            <div className="rounded-r-md border-l-2 border-accent/60 bg-accent-muted/35 py-2 pl-3 pr-2.5">
+              <p className="text-xxs font-semibold uppercase tracking-wide text-accent">Push further</p>
               <div className="mt-0.5 text-xs leading-5 text-text-primary">
                 <MarkdownViewer content={critique.followUpQuestion} />
               </div>

@@ -27,17 +27,17 @@ const LISTS: { key: ListKey; singular: string }[] = [
   { key: 'actions', singular: 'action' },
 ];
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
-const INPUT = 'w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm';
+const INPUT = 'w-full rounded-lg border border-border-default bg-surface px-3 py-2 text-sm text-text-primary';
 
 function AskForChange({ busy, error, onSend, onCancel }: { busy: boolean; error: unknown; onSend: (instruction: string) => Promise<boolean>; onCancel: () => void }) {
   const [text, setText] = useState('');
   return (
     <form
-      className="mt-3 space-y-2 rounded-xl border border-border bg-bg p-3"
+      className="mt-3 space-y-2 rounded-xl border border-border-subtle bg-bg p-3"
       onSubmit={(event) => { event.preventDefault(); void onSend(text.trim()); }}
     >
       <textarea aria-label="What should change?" rows={2} autoFocus value={text} onChange={(event) => setText(event.target.value)} className={INPUT} />
-      {error ? <PlainError error={error} className="rounded-xl bg-danger-muted p-3 text-sm text-text-primary" /> : null}
+      {error ? <PlainError error={error} className="rounded-xl border border-danger/25 bg-danger-muted p-3 text-sm text-danger-fg" /> : null}
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={busy || !text.trim()}>Send</Button>
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
@@ -101,10 +101,10 @@ function TopicCard({ title, written, error, onDismissError, entry, form, busy, s
 }) {
   const { topics, previous, editable } = entry;
   return (
-    <article aria-label={title} className="rounded-xl border border-border bg-surface p-4 text-sm">
+    <article aria-label={title} className="rounded-xl border border-border-subtle bg-surface p-4 text-sm">
       <div className="flex items-start gap-2">
         {editable && <ReviewCheckbox label={`Select ${title}`} checked={selected} onToggle={onToggle} />}
-        <h3 className="font-serif text-lg leading-snug text-text-primary">{title}</h3>
+        <h3 className="font-sans text-base font-semibold leading-snug tracking-tight text-text-primary">{title}</h3>
       </div>
       {form === 'edit'
         ? <EditForm topics={topics} busy={busy} onSave={onEdit} onCancel={() => onForm(null)} />
@@ -120,7 +120,7 @@ function TopicCard({ title, written, error, onDismissError, entry, form, busy, s
       )}
       {editable && form === 'ask' && <AskForChange busy={busy} error={error} onSend={onChange} onCancel={() => { onDismissError?.(); onForm(null); }} />}
       {error && form !== 'ask' ? (
-        <div className="mt-3 flex flex-wrap items-start justify-between gap-2 rounded-xl bg-danger-muted p-3 text-sm text-text-primary">
+        <div className="mt-3 flex flex-wrap items-start justify-between gap-2 rounded-xl border border-danger/25 bg-danger-muted p-3 text-sm text-danger-fg">
           <PlainError error={error} className="min-w-0 flex-1" />
           {onDismissError && (
             <button type="button" onClick={onDismissError} className="shrink-0 text-xs font-semibold underline">
@@ -177,12 +177,12 @@ export function TopicsReviewScreen({ program, onBack }: { program: LearningProgr
     <div className="mx-auto max-w-3xl space-y-6 px-5 py-6 sm:px-8">
       <div className="flex items-center gap-3">
         <Button type="button" variant="ghost" size="sm" onClick={() => { clearFailure(programId); onBack(); }}><ArrowLeft size={15} /> Back</Button>
-        <h1 className="font-serif text-2xl text-text-primary">Review topics</h1>
+        <h1 className="font-sans text-xl font-semibold tracking-tight text-text-primary">Review topics</h1>
       </div>
-      {shownError ? <PlainError error={shownError} className="rounded-xl bg-danger-muted p-4 text-sm text-text-primary" /> : null}
-      {runState?.pendingAt ? <p role="status" className="rounded-xl border border-border bg-surface px-4 py-3 text-sm text-text-secondary">Applying your topic change…</p> : null}
+      {shownError ? <PlainError error={shownError} className="rounded-xl border border-danger/25 bg-danger-muted p-4 text-sm text-danger-fg" /> : null}
+      {runState?.pendingAt ? <p role="status" className="rounded-xl border border-border-subtle bg-surface px-4 py-3 text-sm text-text-secondary">Applying your topic change…</p> : null}
       {failure?.at === SELECTION && !bulkOpen ? (
-        <div className="flex flex-wrap items-start justify-between gap-2 rounded-xl bg-danger-muted p-4 text-sm text-text-primary">
+        <div className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-danger/25 bg-danger-muted p-4 text-sm text-danger-fg">
           <PlainError error={failure.error} className="min-w-0 flex-1" />
           <button type="button" onClick={() => clearFailure(programId)} className="shrink-0 text-xs font-semibold underline">
             Dismiss

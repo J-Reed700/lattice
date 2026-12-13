@@ -56,13 +56,13 @@ export function ArtifactEditor({
           : null;
 
   return (
-    <section className="rounded-2xl border border-border-default bg-surface p-4 sm:p-6">
+    <section className="rounded-xl border border-border-subtle bg-surface p-4 sm:p-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <div className="text-xs font-semibold uppercase tracking-[.15em] text-accent">
+          <div className="text-xxs font-semibold uppercase tracking-[.15em] text-accent">
             Artifact editor
           </div>
-          <h3 className="mt-1 font-serif text-xl text-text-primary">
+          <h3 className="mt-1 font-sans text-lg font-semibold tracking-tight text-text-primary">
             Change the starter work
           </h3>
         </div>
@@ -72,7 +72,7 @@ export function ArtifactEditor({
             type="button"
             disabled={Boolean(runDisabledReason)}
             onClick={() => void beginRun()}
-            className="inline-flex items-center gap-2 rounded-full bg-accent px-4 py-2.5 text-xs font-semibold text-accent-fg disabled:opacity-40"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action hover:bg-action-hover disabled:opacity-40"
           >
             {startingRun || runPending || activeRun ? (
               <LoaderCircle size={13} className="animate-spin" aria-hidden="true" />
