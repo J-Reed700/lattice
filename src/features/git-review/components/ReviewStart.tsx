@@ -90,7 +90,7 @@ export function ReviewStart({ root }: ReviewStartProps) {
               </span>
               <span className="mt-3.5 font-sans text-[15px] font-semibold tracking-[-0.015em] text-text-primary">
                 Document or Draft
-              </span>
+              </span>{' '}
               <span className="mt-1 text-xs leading-relaxed text-text-secondary">
                 Read and annotate a single document, or redline two versions from disk or your Library.
               </span>
@@ -106,7 +106,7 @@ export function ReviewStart({ root }: ReviewStartProps) {
               </span>
               <span className="mt-3.5 font-sans text-[15px] font-semibold tracking-[-0.015em] text-text-primary">
                 Folder
-              </span>
+              </span>{' '}
               <span className="mt-1 text-xs leading-relaxed text-text-secondary">
                 Snapshot a folder to track edits across rounds without Git, or compare two folders.
               </span>
@@ -123,7 +123,7 @@ export function ReviewStart({ root }: ReviewStartProps) {
               </span>
               <span className="mt-3.5 font-sans text-[15px] font-semibold tracking-[-0.015em] text-text-primary">
                 {choosing ? 'Opening…' : 'Choose a repository…'}
-              </span>
+              </span>{' '}
               <span className="mt-1 text-xs leading-relaxed text-text-secondary">
                 Review uncommitted changes, branches, commits, or linked change requests in a Git repo.
               </span>

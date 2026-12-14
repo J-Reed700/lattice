@@ -38,8 +38,8 @@ describe('diffWords', () => {
 
   it('diffs very long single-line paragraphs cleanly without truncating', () => {
     const shared = Array.from({ length: 600 }, (_, i) => `word${i}`).join(' ');
-    const oldText = `${shared} legacy_clause tail`;
-    const newText = `${shared} updated_clause tail`;
+    const oldText = `opening ${shared} legacyclause tail`;
+    const newText = `revised ${shared} updatedclause tail`;
     const runs = diffWords(oldText, newText);
     const reconstructedOld = runs
       .filter((run) => run.kind !== 'insert')
@@ -51,8 +51,8 @@ describe('diffWords', () => {
       .join('');
     expect(reconstructedOld).toBe(oldText);
     expect(reconstructedNew).toBe(newText);
-    expect(runs.some((run) => run.kind === 'delete' && run.text.includes('legacy_clause'))).toBe(true);
-    expect(runs.some((run) => run.kind === 'insert' && run.text.includes('updated_clause'))).toBe(true);
+    expect(runs.some((run) => run.kind === 'delete' && run.text.includes('legacyclause'))).toBe(true);
+    expect(runs.some((run) => run.kind === 'insert' && run.text.includes('updatedclause'))).toBe(true);
   });
 });
 

@@ -10,7 +10,6 @@ use async_trait::async_trait;
 use lattice_core::application::ports::content_extraction_port::ContentExtractionPort;
 use lattice_core::application::ports::credentials_port::CredentialsPort;
 use lattice_core::application::ports::document_repository_port::DocumentRepositoryPort;
-use lattice_core::application::ports::repository_port::RepositoryPort;
 use lattice_core::application::ports::forge::{
     token_service, ForgeHostSettings, ForgeRegistryFactory, ForgeRegistryPort,
 };

@@ -136,19 +136,18 @@ function RasterImagePreview({
  * stay out of the initial JS entry chain.
  */
 export function ExplorerDocumentPreview(props: ExplorerDocumentPreviewProps) {
-  if (props.kind === 'markdown') {
-    return (
-      <div className="h-full overflow-y-auto px-6 py-5" aria-label={`Preview of ${props.fileName}`}>
-        <div className="mx-auto max-w-3xl">
-          <Suspense fallback={<p className="text-xs text-text-muted">Loading preview…</p>}>
-            <MarkdownViewer content={props.text} />
-          </Suspense>
+  if ('text' in props) {
+    if (props.kind === 'markdown') {
+      return (
+        <div className="h-full overflow-y-auto px-6 py-5" aria-label={`Preview of ${props.fileName}`}>
+          <div className="mx-auto max-w-3xl">
+            <Suspense fallback={<p className="text-xs text-text-muted">Loading preview…</p>}>
+              <MarkdownViewer content={props.text} />
+            </Suspense>
+          </div>
         </div>
-      </div>
-    );
-  }
-
-  if (props.kind === 'svg') {
+      );
+    }
     return <SvgPreview text={props.text} fileName={props.fileName} />;
   }
 

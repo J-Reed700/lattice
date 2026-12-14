@@ -133,7 +133,9 @@ describe('the page', () => {
   it('is the start screen without a review', async () => {
     renderPage({}, '/review');
     expect(await screen.findByRole('heading', { name: 'Review' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Choose a folder…' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Document or Draft\b/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Folder\b/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Choose a repository…/ })).toBeInTheDocument();
     expect(screen.queryByRole('banner', { name: 'Review toolbar' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('strip')).not.toBeInTheDocument();
   });

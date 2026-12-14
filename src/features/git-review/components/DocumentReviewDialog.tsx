@@ -32,7 +32,8 @@ const DOCUMENT_MODES: ReadonlyArray<{ id: DocumentMode; label: string }> = [
 ];
 
 const sameSource = (a: DocumentSourceDto | null, b: DocumentSourceDto | null): boolean => {
-  if (!a || !b || a.kind !== b.kind) return false;
+  if (!a || !b) return false;
+  if (a.kind !== b.kind) return false;
   return a.kind === 'file' && b.kind === 'file'
     ? a.path.trim() === b.path.trim()
     : a.kind === 'library' && b.kind === 'library'

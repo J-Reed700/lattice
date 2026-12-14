@@ -58,9 +58,6 @@ export const reviewFixture = (overrides: ReviewFixtureOverrides = {}): Wire.GitR
     id: 'r1',
     root: ROOT,
     title: 'Uncommitted changes',
-    comparison: comparison as Wire.ComparisonSpecDto,
-    lens,
-    sourceKind,
     state: 'open',
     latestSequence: 1,
     filesChanged: 2,
@@ -86,10 +83,10 @@ export const reviewFixture = (overrides: ReviewFixtureOverrides = {}): Wire.GitR
     source: 'local',
     ...overrides,
     // Keep derived comparison/lens/sourceKind consistent when overrides omitted them.
-    ...(overrides.comparison ? { comparison: overrides.comparison as Wire.ComparisonSpecDto } : {}),
-    ...(overrides.lens ? { lens: overrides.lens } : { lens }),
-    ...(overrides.sourceKind ? { sourceKind: overrides.sourceKind } : { sourceKind }),
-  } as Wire.GitReviewDto;
+    comparison,
+    lens,
+    sourceKind,
+  };
 };
 
 export type SummaryFixtureOverrides = Omit<Partial<Wire.GitReviewSummaryDto>, 'comparison'> & {
