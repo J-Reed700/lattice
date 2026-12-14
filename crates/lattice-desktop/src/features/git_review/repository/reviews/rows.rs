@@ -3,7 +3,7 @@
 
 use super::{ReviewRecord, SnapshotRecord};
 use crate::features::git_review::errors::unreadable;
-use crate::features::git_review::repository::records::comparison_from_json;
+use crate::features::git_review::repository::records::{comparison_from_json, lens_from_json};
 use crate::features::git_review::repository::{
     count, flag, integer, optional_count, optional_integer, optional_text, text,
 };
@@ -20,7 +20,8 @@ use sqlx::sqlite::SqliteRow;
 macro_rules! review_select {
     () => {
         "SELECT id AS r_id, root AS r_root, title AS r_title, comparison_json AS r_comparison, \
-         state AS r_state, created_at AS r_created_at, updated_at AS r_updated_at \
+         lens_json AS r_lens_json, state AS r_state, created_at AS r_created_at, \
+         updated_at AS r_updated_at \
          FROM git_reviews"
     };
 }
@@ -66,6 +67,7 @@ pub(super) fn review_from_row(row: &SqliteRow) -> Result<ReviewRecord> {
         root: optional_text(row, "r_root")?,
         title: text(row, "r_title")?,
         comparison: comparison_from_json(&text(row, "r_comparison")?)?,
+        lens: lens_from_json(optional_text(row, "r_lens_json")?.as_deref())?,
         state: ReviewState::parse(&text(row, "r_state")?).map_err(bad_review)?,
         created_at: integer(row, "r_created_at")?,
         updated_at: integer(row, "r_updated_at")?,

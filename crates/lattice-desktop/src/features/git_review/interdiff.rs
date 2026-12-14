@@ -23,13 +23,14 @@ use super::kept::{BLOB_MAX_BYTES, REVIEW_MAX_BYTES};
 use super::repository;
 use super::service::{blocking, GitReviewService};
 use super::session::ReviewSession;
+use super::sources;
 use lattice_core::application::contracts::git_review::{FileDiffDto, FileSideDto, TextDiffDto};
 use lattice_core::application::ports::git_repository::{
     ChangeOptions, FileChangeRecord, GitDiffPort, ReadLimits, RenameOptions, TreeSource,
 };
 use lattice_core::domain::git_review::{
-    BlobId, BlobRef, ChangeKind, ChangeStatus, CommitId, DiffOptions, FileChange, HeadKind,
-    RepoPath, ReviewId, Side,
+    BlobId, BlobRef, ChangeKind, ChangeStatus, CommitId, ComparisonSpec, DiffOptions, FileChange,
+    HeadKind, RepoPath, ReviewId, Side,
 };
 use lattice_core::shared::{AppError, Result};
 use tracing::debug;
@@ -78,11 +79,30 @@ impl GitReviewService {
             .ok_or_else(|| {
                 AppError::NotFound(format!("This review has no round {from_sequence}."))
             })?;
-        let before = sources_of(&from.fingerprint)?;
-        let after = sources_of(&latest.fingerprint)?;
         let file = repository::snapshot_file(&self.database, &latest.id, path)
             .await?
             .ok_or_else(|| file_not_in_round(path))?;
+        let limits = if extended {
+            ReadLimits::EXTENDED
+        } else {
+            ReadLimits::DEFAULT
+        };
+        if !record.comparison.is_git() {
+            return self
+                .interdiff_non_git(
+                    review,
+                    &record.comparison,
+                    &from.snapshot,
+                    from_sequence,
+                    &file,
+                    path,
+                    options,
+                    limits,
+                )
+                .await;
+        }
+        let before = sources_of(&from.fingerprint)?;
+        let after = sources_of(&latest.fingerprint)?;
         // A round made from the staged files or the files on disk lists the
         // versions it read, and that list is where its version of this file is
         // found. A commit says for itself.
@@ -105,11 +125,6 @@ impl GitReviewService {
         .collect();
         let session = self.session_for(&record).await?;
         let session = self.session_keeping(&session, review, &wanted).await?;
-        let limits = if extended {
-            ReadLimits::EXTENDED
-        } else {
-            ReadLimits::DEFAULT
-        };
         let path = path.clone();
         let (path, diff) = blocking(move || {
             let earlier = match from.head_kind {
@@ -164,6 +179,75 @@ impl GitReviewService {
         .await?;
         Ok(FileDiffDto {
             path: path.as_str().to_owned(),
+            base: diff
+                .base
+                .as_ref()
+                .map(|side| FileSideDto::new(side, diff.lfs)),
+            head: diff
+                .head
+                .as_ref()
+                .map(|side| FileSideDto::new(side, diff.lfs)),
+            diff: TextDiffDto::from(&diff.diff),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn interdiff_non_git(
+        &self,
+        review: &ReviewId,
+        comparison: &ComparisonSpec,
+        from_snapshot: &lattice_core::domain::git_review::SnapshotId,
+        from_sequence: u32,
+        file: &FileChange,
+        path: &RepoPath,
+        options: DiffOptions,
+        limits: ReadLimits,
+    ) -> Result<FileDiffDto> {
+        let mut earlier = repository::snapshot_file(&self.database, from_snapshot, path).await?;
+        if earlier.is_none()
+            && from_sequence > 1
+            && matches!(comparison, ComparisonSpec::FolderBaseline { .. })
+        {
+            if let Some(baseline) =
+                repository::snapshot_files_by_sequence(&self.database, review, 1).await?
+            {
+                earlier = baseline
+                    .into_iter()
+                    .find(|candidate| &candidate.path == path);
+            }
+        }
+        let earlier_blob = earlier.as_ref().and_then(|row| row.new.clone());
+        let earlier_binary = earlier.as_ref().is_some_and(|row| row.binary);
+        let wanted: Vec<BlobId> = [earlier_blob.as_ref(), file.new.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(|blob| blob.id.clone())
+            .collect();
+        let kept = repository::kept_texts(&self.database, review, &wanted).await?;
+        let session = self.kept_only_session(kept);
+        let between = FileChange {
+            status: match (&earlier_blob, &file.new) {
+                (None, Some(_)) => ChangeStatus::Added,
+                (Some(_), None) => ChangeStatus::Deleted,
+                _ => ChangeStatus::Modified,
+            },
+            old_path: None,
+            old: earlier_blob,
+            new: file.new.clone(),
+            path: path.clone(),
+            stats: None,
+            whitespace_only: None,
+            binary: earlier_binary || file.binary,
+            generated: file.generated,
+            language: file.language.clone(),
+        };
+        let path_owned = path.clone();
+        let diff = blocking(move || {
+            session.file_diff(&sources::non_git_sources(), &between, &options, &limits)
+        })
+        .await?;
+        Ok(FileDiffDto {
+            path: path_owned.as_str().to_owned(),
             base: diff
                 .base
                 .as_ref()

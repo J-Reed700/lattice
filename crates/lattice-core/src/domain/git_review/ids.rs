@@ -274,6 +274,11 @@ record_id!(
     PresetId,
     "preset"
 );
+record_id!(
+    /// A saved review lens.
+    ReviewLensId,
+    "review lens"
+);
 
 #[cfg(test)]
 mod tests {

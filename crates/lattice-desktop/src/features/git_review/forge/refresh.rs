@@ -141,6 +141,7 @@ impl GitReviewService {
                 snapshot: &snapshot,
                 files: &round.files,
                 comparison: None,
+                root: None,
                 title: None,
                 anchors: &reanchoring.updates,
                 discussions_read: &read,

@@ -40,6 +40,7 @@ fn record(id: &str) -> ReviewRecord {
         root: Some("/work/lattice".to_owned()),
         title: "Uncommitted changes".to_owned(),
         comparison: ComparisonSpec::Uncommitted { untracked: true },
+        lens: lattice_core::domain::git_review::ReviewLens::default(),
         state: ReviewState::Open,
         created_at: 10,
         updated_at: 10,
@@ -262,6 +263,7 @@ async fn an_appended_round_brings_its_files_and_the_anchors_it_moved_in_one_writ
             snapshot: &round("r1-2", "r1", 2),
             files: &[modified("b.rs")],
             comparison: Some(&ComparisonSpec::Staged),
+            root: None,
             title: Some("Staged changes"),
             anchors: std::slice::from_ref(&moved),
             discussions_read: &[DiscussionId::parse("d1").unwrap()],
@@ -310,6 +312,7 @@ async fn a_round_that_is_not_the_next_one_is_refused_and_nothing_is_written() {
             snapshot: &round("r1-3", "r1", 3),
             files: &[modified("b.rs")],
             comparison: None,
+            root: None,
             title: None,
             anchors: &[],
             discussions_read: &[],
@@ -325,6 +328,7 @@ async fn a_round_that_is_not_the_next_one_is_refused_and_nothing_is_written() {
             snapshot: &round("r1-again", "r1", 1),
             files: &[],
             comparison: None,
+            root: None,
             title: None,
             anchors: &[],
             discussions_read: &[],
@@ -365,6 +369,7 @@ async fn a_refresh_that_never_saw_a_discussion_cannot_be_written() {
             snapshot: &round("r1-2", "r1", 2),
             files: &[modified("b.rs")],
             comparison: None,
+            root: None,
             title: None,
             anchors: &[],
             discussions_read: &[],
@@ -703,6 +708,7 @@ async fn a_round_that_is_refused_takes_the_versions_it_kept_with_it() {
             snapshot: &round("r2-3", "r2", 3),
             files: &[modified("a.rs")],
             comparison: None,
+            root: None,
             title: None,
             anchors: &[],
             discussions_read: &[],
@@ -726,13 +732,14 @@ async fn the_reviews_room_is_made_in_the_write_that_needs_it() {
         &[modified("a.rs")],
         &Keep {
             blobs: &first,
-            review_bytes: 5,
+            review_bytes: 3,
         },
     )
     .await
     .unwrap();
     assert_eq!(kept_ids(&pool).await, [blob('2').as_str()]);
-    // The second round's a.rs is another version; five bytes hold one of the two.
+    // The second round's a.rs is another version (latest, protected); 3 bytes
+    // leave no room for the 4-byte earlier unanchored version.
     let second = [kept('5', "bbbb")];
     let newer = FileChange {
         new: side('5', FileMode::Regular, Some(4)),
@@ -746,12 +753,13 @@ async fn the_reviews_room_is_made_in_the_write_that_needs_it() {
             snapshot: &round("r1-2", "r1", 2),
             files: &[newer],
             comparison: None,
+            root: None,
             title: None,
             anchors: &[],
             discussions_read: &[],
             keep: &Keep {
                 blobs: &second,
-                review_bytes: 5,
+                review_bytes: 3,
             },
             now: 99,
         },

@@ -113,6 +113,7 @@ impl GitReviewService {
                 title
             },
             comparison,
+            lens: lattice_core::domain::git_review::ReviewLens::default(),
             state: ReviewState::Open,
             created_at: now,
             updated_at: now,

@@ -23,7 +23,7 @@ mod activity;
 mod draft;
 pub mod job;
 pub mod plan;
-mod prompt;
+pub(in crate::features::git_review) mod prompt;
 mod reply;
 pub mod run;
 mod start;

@@ -6,8 +6,9 @@ mod rows;
 mod writes;
 
 pub use reads::{
-    list_reviews, review_conversations, review_record, review_summary, review_with_latest,
-    snapshot_context, snapshot_file, snapshot_file_on, snapshot_files, snapshot_listing,
+    latest_folder_baseline_files, list_reviews, review_conversations, review_record,
+    review_summary, review_with_latest, snapshot_context, snapshot_file, snapshot_file_on,
+    snapshot_files, snapshot_files_by_sequence, snapshot_listing,
 };
 pub use writes::{
     append_snapshot, create_review, delete_review, rename_review, set_review_state, set_viewed,
@@ -22,19 +23,21 @@ use crate::features::git_review::kept::Keep;
 use lattice_core::domain::git_review::viewed::Mark;
 use lattice_core::domain::git_review::{
     CommitId, ComparisonSpec, DiscussionId, FileChange, HeadKind, LineStats, RepoPath, ReviewId,
-    ReviewState, SnapshotId,
+    ReviewLens, ReviewState, SnapshotId,
 };
 use std::collections::HashMap;
 
-/// A review: one repository's comparison, as the user asked it.
+/// A review: one repository's comparison or non-Git document/folder review, as
+/// the user asked it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReviewRecord {
     pub id: ReviewId,
-    /// The canonical worktree root; `None` for a change request reviewed
-    /// without a clone.
+    /// The canonical worktree or folder root; `None` for a change request
+    /// reviewed without a clone or a standalone document review.
     pub root: Option<String>,
     pub title: String,
     pub comparison: ComparisonSpec,
+    pub lens: ReviewLens,
     pub state: ReviewState,
     pub created_at: i64,
     pub updated_at: i64,
@@ -97,6 +100,9 @@ pub struct SnapshotAppend<'a> {
     pub files: &'a [FileChange],
     /// The review's new comparison, when the round comes from changing it.
     pub comparison: Option<&'a ComparisonSpec>,
+    /// The review's new canonical root, when a comparison change moves or clears
+    /// the folder root (`None` keeps the existing `git_reviews.root`).
+    pub root: Option<Option<&'a str>>,
     /// The review's new title, with a new comparison: for a review still named
     /// after its old one.
     pub title: Option<&'a str>,

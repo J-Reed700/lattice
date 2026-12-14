@@ -9,6 +9,9 @@ use super::dto::{
     ExplorerEntryDto, ExplorerEntryKind, ExplorerFileDto, ExplorerListingDto,
     ExplorerSearchMatchDto, ExplorerSearchResultDto,
 };
+use crate::infrastructure::services::memory_admission::{
+    check_read_bytes_admission, MemoryOperation, MemoryProbe, SysinfoMemoryProbe,
+};
 use ignore::WalkBuilder;
 use lattice_core::domain::file_edit::{self, split_bom, DiskText, Fingerprint};
 use lattice_core::shared::fs::language::language_for;
@@ -335,6 +338,42 @@ pub fn read_file(scope: &Scope, path: &str) -> Result<ExplorerFileDto> {
         too_large,
         fingerprint,
     })
+}
+
+/// Reads the raw bytes of a file inside `scope` (for binary previews such as
+/// images, PDFs, and DOCX) using Explorer's root-containment/symlink checks
+/// and available-memory admission guard.
+pub fn read_file_bytes(scope: &Scope, path: &str) -> Result<Vec<u8>> {
+    read_file_bytes_with_available_memory(scope, path, SysinfoMemoryProbe.available_memory_bytes())
+}
+
+fn read_file_bytes_with_available_memory(
+    scope: &Scope,
+    path: &str,
+    available_memory_bytes: Option<u64>,
+) -> Result<Vec<u8>> {
+    let file = scope.resolve_exact(path)?;
+    let read_error = |error: std::io::Error| AppError::FileRead {
+        path: file.relative.clone(),
+        reason: error.to_string(),
+    };
+    let mut handle = file.open_file().map_err(read_error)?;
+    let metadata = handle.metadata().map_err(read_error)?;
+    if !metadata.is_file() {
+        return Err(AppError::InvalidInput(format!(
+            "Not a file: {}",
+            file.relative
+        )));
+    }
+    let size = metadata.len();
+    check_read_bytes_admission(size, available_memory_bytes).into_result(
+        MemoryOperation::Preview,
+        &file.canonical,
+        size,
+    )?;
+    let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+    handle.read_to_end(&mut bytes).map_err(read_error)?;
+    Ok(bytes)
 }
 
 /// The fingerprint of a file's bytes: the name of that version of the file,
@@ -736,4 +775,44 @@ fn glob_regex(pattern: &str) -> Result<Regex> {
     }
     out.push('$');
     Regex::new(&out).map_err(|error| AppError::InvalidInput(format!("Invalid pattern: {error}")))
+}
+
+#[cfg(test)]
+mod read_bytes_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn read_file_bytes_reads_binary_inside_scope_and_rejects_escapes() {
+        let dir = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        let png_bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        std::fs::write(dir.path().join("diagram.png"), &png_bytes).unwrap();
+        std::fs::create_dir(dir.path().join("subdir")).unwrap();
+        let secret = outside.path().join("secret.bin");
+        std::fs::write(&secret, b"top-secret").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&secret, dir.path().join("escape.bin")).unwrap();
+
+        let scope = Scope::open(dir.path().to_str().unwrap()).unwrap();
+        assert_eq!(read_file_bytes(&scope, "diagram.png").unwrap(), png_bytes);
+        assert!(read_file_bytes(&scope, "../secret.bin").is_err());
+        assert!(read_file_bytes(&scope, "subdir").is_err());
+        #[cfg(unix)]
+        assert!(
+            read_file_bytes(&scope, "escape.bin").is_err(),
+            "symlink escaping explorer root must be refused"
+        );
+    }
+
+    #[test]
+    fn read_file_bytes_enforces_memory_admission_guard() {
+        let dir = TempDir::new().unwrap();
+        let payload = vec![0u8; 4096];
+        std::fs::write(dir.path().join("big.bin"), &payload).unwrap();
+        let scope = Scope::open(dir.path().to_str().unwrap()).unwrap();
+
+        let err = read_file_bytes_with_available_memory(&scope, "big.bin", Some(1024)).unwrap_err();
+        assert!(matches!(err, AppError::InsufficientMemory { .. }), "{err}");
+    }
 }

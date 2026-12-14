@@ -231,6 +231,7 @@ async fn review_set(llm: Arc<dyn LLMPort>, set: &ChangeSet, verify: bool) -> Res
             conversation_id: "eval".to_owned(),
             paths,
             verify,
+            lens: None,
         },
         CancellationToken::new(),
         PassSummary::default(),

@@ -35,6 +35,8 @@ export const gitReviewKeys = {
     [...ALL, 'diff', reviewId, snapshotId, path, options, extended] as const,
   presetsAll: [...ALL, 'presets'] as const,
   presets: (root: string | null) => [...ALL, 'presets', root] as const,
+  lenses: [...ALL, 'lenses'] as const,
+  libraryDocuments: [...ALL, 'library-documents'] as const,
   repositorySettingsAll: [...ALL, 'repository-settings'] as const,
   repositorySettings: (root: string) => [...ALL, 'repository-settings', root] as const,
 };

@@ -14,14 +14,15 @@ use lattice_core::application::contracts::git_review::{
     AiPassDto, AnchorDto, ChangeRequestDto, ChangeRequestQueryDto, ChangeRequestSummaryDto,
     CommentDto, DiscussionDto, FileChangeListDto, FileDiffDto, FileSideDto, ForgeHostDto,
     ForgeProjectDto, ForgeUserDto, GitReviewDto, HandoffDto, PresetDto, RefreshOutcomeDto,
-    RepositorySettingsDto, SubmitOutcomeDto, SyncOutcomeDto, TimelineDto, TimelineItemDto,
+    RepositorySettingsDto, SaveReviewLensInputDto, SavedReviewLensDto, SubmitOutcomeDto,
+    SyncOutcomeDto, TimelineDto, TimelineItemDto,
 };
 use lattice_core::domain::git_review::filter::Filter;
 use lattice_core::domain::git_review::forge::ReviewVerdict;
 use lattice_core::domain::git_review::{
     CommentBody, CommentId, CommentKind, ComparisonSpec, DiffOptions, DiscussionId,
-    DiscussionState, ForgeKind, PresetId, PublishState, RepoPath, RevSpec, ReviewId, SnapshotId,
-    Suggestion,
+    DiscussionState, ForgeKind, PresetId, PublishState, RepoPath, RevSpec, ReviewId, ReviewLens,
+    ReviewLensId, SnapshotId, Suggestion,
 };
 use lattice_core::shared::Result;
 use std::sync::Arc;
@@ -66,6 +67,11 @@ impl GitReviewService {
     pub fn forge(&self) -> ForgeFacade<'_> {
         ForgeFacade(self)
     }
+
+    /// Review lenses attached to reviews and saved reusable lenses.
+    pub fn lenses(&self) -> LensesFacade<'_> {
+        LensesFacade(self)
+    }
 }
 
 /// Typed facade for creating reviews and managing snapshot rounds.
@@ -75,11 +81,12 @@ pub struct SnapshotsFacade<'a>(&'a Arc<GitReviewService>);
 impl SnapshotsFacade<'_> {
     pub async fn create(
         &self,
-        root: &str,
+        root: Option<&str>,
         asked: ComparisonSpec,
         title: Option<String>,
+        lens: Option<ReviewLens>,
     ) -> Result<GitReviewDto> {
-        self.0.create(root, asked, title).await
+        self.0.create_with_lens(root, asked, title, lens).await
     }
 
     pub async fn set_comparison(
@@ -92,6 +99,32 @@ impl SnapshotsFacade<'_> {
 
     pub async fn refresh(&self, id: &ReviewId) -> Result<RefreshOutcomeDto> {
         self.0.refresh(id).await
+    }
+}
+
+/// Typed facade for per-review lenses and saved reusable lenses.
+#[derive(Clone, Copy)]
+pub struct LensesFacade<'a>(&'a GitReviewService);
+
+impl LensesFacade<'_> {
+    pub async fn set_lens(&self, id: &ReviewId, lens: ReviewLens) -> Result<GitReviewDto> {
+        self.0.set_lens(id, lens).await
+    }
+
+    pub async fn list(&self) -> Result<Vec<SavedReviewLensDto>> {
+        self.0.list_lenses().await
+    }
+
+    pub async fn save(&self, input: SaveReviewLensInputDto) -> Result<SavedReviewLensDto> {
+        self.0.save_lens(input).await
+    }
+
+    pub async fn delete(&self, id: &ReviewLensId) -> Result<()> {
+        self.0.delete_lens(id).await
+    }
+
+    pub async fn read_rubric_file(&self, path: &str) -> Result<String> {
+        self.0.read_rubric_file(path).await
     }
 }
 

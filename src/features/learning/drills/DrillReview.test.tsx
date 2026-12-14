@@ -105,6 +105,7 @@ describe('DrillReview', () => {
   it('says the error, with no number, of an explanation with one', () => {
     render(<DrillReview drill={drillOf(sessionOf({ drill: { ...PASSAGE_DRILL, issues: 1 } }))} back={back} />);
     expect(screen.getByText('Find the error in this explanation, and say what is wrong and how to fix it.')).toBeVisible();
+    expect(screen.getByText('Put what you would fix first at the top: leading with the most severe error counts.')).toBeVisible();
   });
 
   it('shows the clock with its time limit as the soft limit when timed, and none when practising', () => {

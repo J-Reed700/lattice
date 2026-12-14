@@ -202,7 +202,9 @@ export function DrillReview({ drill, back }: { drill: CodeReviewDrill; back: Rea
       <ConfirmDialog
         isOpen={confirmEmpty}
         title="Submit with no comments?"
-        message="You have not left a comment. A review with none finds none of the issues."
+        message={passage
+          ? 'You have not left a comment. A review with none finds none of the errors.'
+          : 'You have not left a comment. A review with none finds none of the issues.'}
         confirmLabel="Submit anyway"
         cancelLabel="Keep reviewing"
         onConfirm={() => review.submit()}

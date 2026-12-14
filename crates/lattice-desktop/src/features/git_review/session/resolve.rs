@@ -110,6 +110,14 @@ impl ReviewSession {
                 RefNames::default(),
             ),
             ComparisonSpec::ChangeRequest(_) => return Err(needs_code_host()),
+            ComparisonSpec::Document { .. }
+            | ComparisonSpec::DocumentComparison { .. }
+            | ComparisonSpec::FolderBaseline { .. }
+            | ComparisonSpec::FolderComparison { .. } => {
+                return Err(AppError::InvalidInput(
+                    "This review source does not use a Git repository.".to_owned(),
+                ));
+            }
         };
         comparison::check_resolved(
             &spec,

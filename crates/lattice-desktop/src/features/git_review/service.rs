@@ -18,30 +18,35 @@ mod facades;
 
 pub use facades::{
     DiffsFacade, DiscussionsFacade, FiltersFacade, ForgeFacade, ForgePublishFacade, HandoffFacade,
-    PassFacade, SnapshotsFacade, WatcherFacade,
+    LensesFacade, PassFacade, SnapshotsFacade, WatcherFacade,
 };
 
 use super::diff_cache::DiffCache;
 use super::errors::{no_folder, review_not_found};
 use super::events::{NoEvents, ReviewEvents};
 use super::forge::{ForgeHub, RemoteVersions};
-use super::kept::KeptLimits;
+use super::kept::{KeptLimits, KeptTexts};
 use super::pass::PassSlot;
-use super::repository::{self, RepositorySettings, ReviewRecord, ReviewSummary, SnapshotRecord};
+use super::repository::{
+    self, RepositorySettings, ReviewRecord, ReviewSummary, SavedReviewLensRecord, SnapshotRecord,
+};
 use super::session::ReviewSession;
 use super::watcher::Watches;
 use lattice_core::application::contracts::git_review::{
     CommitSummaryDto, GitRepositoryDto, GitReviewDto, GitReviewSummaryDto, HeadStateDto,
-    RefSummaryDto, ReviewStateDto, SnapshotDto, StalenessDto,
+    RefSummaryDto, ReviewLensDto, ReviewSourceKindDto, ReviewStateDto, SaveReviewLensInputDto,
+    SavedReviewLensDto, SnapshotDto, StalenessDto,
 };
 use lattice_core::application::ports::credentials_port::CredentialsPort;
 use lattice_core::application::ports::forge::ForgeRegistryFactory;
 use lattice_core::application::ports::git_repository::{
     CommitRange, GitOpenerPort, RefFilter, RefKind,
 };
+use lattice_core::application::ports::review_document::ReviewDocumentPort;
 use lattice_core::application::ports::text_diff::TextDiffPort;
 use lattice_core::domain::git_review::{
-    CommitId, ComparisonSpec, DomainResult, RepoPath, RevSpec, ReviewId, ReviewState,
+    CommitId, ComparisonSpec, DomainResult, RepoPath, RevSpec, ReviewId, ReviewLens, ReviewLensId,
+    ReviewState,
 };
 use lattice_core::shared::fs::CanonicalRoot;
 use lattice_core::shared::persistence::Database;
@@ -100,6 +105,9 @@ pub struct GitReviewService {
     /// The code hosts and the registry built from them (`forge`), once the
     /// composition root has handed the service its factory.
     pub(super) forge: RwLock<Option<Arc<ForgeHub>>>,
+    /// Document and disk-file reader for non-Git review sources, set by the
+    /// composition root via [`Self::set_documents`].
+    documents: RwLock<Option<Arc<dyn ReviewDocumentPort>>>,
 }
 
 impl GitReviewService {
@@ -123,6 +131,7 @@ impl GitReviewService {
             kept_limits: KeptLimits::default(),
             pass: PassSlot::default(),
             forge: RwLock::new(None),
+            documents: RwLock::new(None),
         }
     }
 
@@ -153,9 +162,44 @@ impl GitReviewService {
         *self.forge.write() = Some(Arc::new(ForgeHub::new(factory, credentials)));
     }
 
+    /// Hands the service its document reader for non-Git review sources
+    /// (single documents, document comparisons, and Git-less folders).
+    pub fn set_documents(&self, documents: Arc<dyn ReviewDocumentPort>) {
+        *self.documents.write() = Some(documents);
+    }
+
+    /// Builder-style variant of [`Self::set_documents`].
+    #[cfg(test)]
+    pub fn with_documents(self, documents: Arc<dyn ReviewDocumentPort>) -> Self {
+        self.set_documents(documents);
+        self
+    }
+
+    pub(super) fn documents_port(&self) -> Result<Arc<dyn ReviewDocumentPort>> {
+        self.documents
+            .read()
+            .as_ref()
+            .map(Arc::clone)
+            .ok_or_else(|| {
+                AppError::InvalidState(
+                    "Document reading is not available for this review service.".to_owned(),
+                )
+            })
+    }
+
+    pub(super) fn diff_port(&self) -> &Arc<dyn TextDiffPort> {
+        &self.diff
+    }
+
     /// A session with no repository, which reads through `remote` alone.
     pub(super) fn remote_only_session(&self, remote: Arc<dyn RemoteVersions>) -> ReviewSession {
         ReviewSession::remote_only(Arc::clone(&self.diff), Arc::clone(&self.cache), remote)
+    }
+
+    /// A session with no repository and no remote, backed solely by `kept`
+    /// texts (for non-Git document and folder reviews).
+    pub(super) fn kept_only_session(&self, kept: KeptTexts) -> ReviewSession {
+        ReviewSession::kept_only(Arc::clone(&self.diff), Arc::clone(&self.cache), kept)
     }
 
     #[cfg(test)]
@@ -379,6 +423,89 @@ impl GitReviewService {
         repository::set_review_state(&self.database, id, state, self.now()).await
     }
 
+    /// Updates the lens attached to `id` and returns the updated review.
+    pub async fn set_lens(&self, id: &ReviewId, lens: ReviewLens) -> Result<GitReviewDto> {
+        lens.validate()?;
+        repository::update_review_lens(&self.database, id, &lens, self.now()).await?;
+        self.get(id).await
+    }
+
+    /// Every saved reusable review lens, in display order.
+    pub async fn list_lenses(&self) -> Result<Vec<SavedReviewLensDto>> {
+        Ok(repository::list_lenses(&self.database)
+            .await?
+            .iter()
+            .map(saved_lens_dto)
+            .collect())
+    }
+
+    /// Creates or updates a saved reusable review lens.
+    pub async fn save_lens(&self, input: SaveReviewLensInputDto) -> Result<SavedReviewLensDto> {
+        let (name, lens) = input.to_domain_lens()?;
+        let id = match input
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            Some(existing) => ReviewLensId::parse(existing)?,
+            None => fresh_id(ReviewLensId::parse)?,
+        };
+        let rubric = lens.rubric.unwrap_or_default();
+        let saved = repository::save_lens(
+            &self.database,
+            &id,
+            &name,
+            lens.kind,
+            &rubric,
+            input.position,
+            self.now(),
+        )
+        .await?;
+        Ok(saved_lens_dto(&saved))
+    }
+
+    /// Deletes a saved reusable review lens.
+    pub async fn delete_lens(&self, id: &ReviewLensId) -> Result<()> {
+        repository::delete_lens(&self.database, id).await
+    }
+
+    /// Reads a user-selected rubric file from disk (`.md`, `.txt`, `.docx`,
+    /// `.pdf`, etc.) via [`ReviewDocumentPort`], refusing binary files and
+    /// enforcing [`lattice_core::domain::git_review::MAX_LENS_RUBRIC_BYTES`].
+    pub async fn read_rubric_file(&self, path: &str) -> Result<String> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Choose a rubric file to load.".to_owned(),
+            ));
+        }
+        let documents = self.documents_port()?;
+        let doc = documents
+            .read_disk_file(std::path::Path::new(trimmed))
+            .await?;
+        if doc.binary {
+            return Err(AppError::InvalidInput(
+                "That file appears to be binary and cannot be used as a review rubric.".to_owned(),
+            ));
+        }
+        let max_bytes = lattice_core::domain::git_review::MAX_LENS_RUBRIC_BYTES;
+        if doc.text.len() > max_bytes {
+            return Err(AppError::InvalidInput(format!(
+                "Rubric file is too large ({} bytes; maximum is {} KiB).",
+                doc.text.len(),
+                max_bytes / 1024,
+            )));
+        }
+        let content = doc.text.trim().to_owned();
+        if content.is_empty() {
+            return Err(AppError::InvalidInput(
+                "That file contains no readable rubric text.".to_owned(),
+            ));
+        }
+        Ok(content)
+    }
+
     /// Deletes a review with its rounds, discussions and marks. Its
     /// conversations are deleted too when asked; otherwise they stay as
     /// ordinary threads of the folder.
@@ -480,6 +607,8 @@ pub(super) fn summary_dto(summary: &ReviewSummary) -> GitReviewSummaryDto {
         root: review.root.clone(),
         title: review.title.clone(),
         comparison: (&review.comparison).into(),
+        lens: ReviewLensDto::from(&review.lens),
+        source_kind: ReviewSourceKindDto::from(review.comparison.source_kind()),
         state: state_dto(review.state),
         latest_sequence: summary.snapshot.sequence,
         files_changed: summary.files_changed,
@@ -490,6 +619,18 @@ pub(super) fn summary_dto(summary: &ReviewSummary) -> GitReviewSummaryDto {
         draft_comments: summary.draft_comments,
         unsent_comments: summary.unsent_comments,
         updated_at: review.updated_at,
+    }
+}
+
+fn saved_lens_dto(record: &SavedReviewLensRecord) -> SavedReviewLensDto {
+    SavedReviewLensDto {
+        id: record.id.as_str().to_owned(),
+        name: record.name.clone(),
+        kind: record.kind.into(),
+        rubric: record.rubric.clone(),
+        position: record.position,
+        created_at: record.created_at,
+        updated_at: record.updated_at,
     }
 }
 

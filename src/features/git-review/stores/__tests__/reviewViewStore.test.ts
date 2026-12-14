@@ -70,6 +70,25 @@ describe('the toolbar and the layout switches', () => {
     });
   });
 
+  it('toggles per-review override alongside global diffMode and never persists redline globally', () => {
+    state().setReviewMode('r1', 'redline');
+    expect(state().diffMode).toBe('unified');
+    expect(stored()?.state?.diffMode).toBe('unified');
+    expect(stored()?.state).not.toHaveProperty('reviewModes');
+
+    // Toggling from a redline override flips out of redline into split, then unified.
+    state().toggleDiffMode('r1', 'redline');
+    expect(state().diffMode).toBe('split');
+    expect(state().reviewModes.r1).toBe('split');
+
+    state().toggleDiffMode('r1', 'split');
+    expect(state().diffMode).toBe('unified');
+    expect(state().reviewModes.r1).toBe('unified');
+
+    // Legacy persisted redline values sanitize back to unified.
+    expect(sanitizePersisted({ diffMode: 'redline' }).diffMode).toBe('unified');
+  });
+
   it('keeps a fixed default width within the allowed range, and a fit as it is', () => {
     state().setDefaultWidth({ kind: 'px', px: 10 });
     expect(state().defaultWidth).toEqual({ kind: 'px', px: MIN_COLUMN_PX });

@@ -19,6 +19,8 @@ mod forge_support;
 mod handoff;
 mod interdiff;
 mod kept;
+mod non_git;
+mod non_git_hardening;
 mod pass;
 mod pass_eval;
 mod pass_steps;

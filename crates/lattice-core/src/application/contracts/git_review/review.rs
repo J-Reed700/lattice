@@ -3,6 +3,7 @@
 
 use super::comparison::ComparisonSpecDto;
 use super::forge::{ChangeRequestSummaryDto, ReviewSourceDto};
+use super::lens::{ReviewLensDto, ReviewSourceKindDto};
 use crate::domain::git_review::HeadKind;
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +46,12 @@ pub struct GitReviewSummaryDto {
     pub root: Option<String>,
     pub title: String,
     pub comparison: ComparisonSpecDto,
+    /// Review lens framing AI passes and checklists for this review.
+    #[serde(default)]
+    pub lens: ReviewLensDto,
+    /// The high-level source family this review reads from.
+    #[serde(default)]
+    pub source_kind: ReviewSourceKindDto,
     pub state: ReviewStateDto,
     /// The latest round's number; rounds count from 1.
     pub latest_sequence: u32,
@@ -125,6 +132,12 @@ pub struct GitReviewDto {
     pub root: Option<String>,
     pub title: String,
     pub comparison: ComparisonSpecDto,
+    /// Review lens framing AI passes and checklists for this review.
+    #[serde(default)]
+    pub lens: ReviewLensDto,
+    /// The high-level source family this review reads from.
+    #[serde(default)]
+    pub source_kind: ReviewSourceKindDto,
     pub state: ReviewStateDto,
     pub latest_sequence: u32,
     pub files_changed: u32,
@@ -156,6 +169,8 @@ impl GitReviewDto {
             root,
             title,
             comparison,
+            lens,
+            source_kind,
             state,
             latest_sequence,
             files_changed,
@@ -172,6 +187,8 @@ impl GitReviewDto {
             root,
             title,
             comparison,
+            lens,
+            source_kind,
             state,
             latest_sequence,
             files_changed,
@@ -225,6 +242,8 @@ mod tests {
             root: Some("/work/lattice".to_owned()),
             title: "Uncommitted changes".to_owned(),
             comparison: ComparisonSpecDto::Uncommitted { untracked: true },
+            lens: ReviewLensDto::default(),
+            source_kind: ReviewSourceKindDto::Git,
             state: ReviewStateDto::Open,
             latest_sequence: 2,
             files_changed: 14,
@@ -271,6 +290,8 @@ mod tests {
     fn the_wire_names_follow_the_design() {
         let json = serde_json::to_value(summary()).unwrap();
         for key in [
+            "lens",
+            "sourceKind",
             "latestSequence",
             "filesChanged",
             "statsComplete",
@@ -281,7 +302,21 @@ mod tests {
         ] {
             assert!(json.get(key).is_some(), "{key} is on the wire");
         }
+        assert_eq!(json["lens"]["kind"], "auto");
+        assert_eq!(json["sourceKind"], "git");
         assert_eq!(json["state"], "open");
         assert_eq!(json["comparison"]["mode"], "uncommitted");
+    }
+
+    #[test]
+    fn legacy_summary_json_without_lens_or_source_kind_uses_defaults() {
+        let mut value = serde_json::to_value(summary()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("lens");
+        object.remove("sourceKind");
+
+        let decoded: GitReviewSummaryDto = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded.lens, ReviewLensDto::default());
+        assert_eq!(decoded.source_kind, ReviewSourceKindDto::Git);
     }
 }

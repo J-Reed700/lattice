@@ -4,7 +4,8 @@ use super::{ReviewTurn, NAMED_LISTED};
 use crate::features::git_review::binding_repository;
 use crate::features::git_review::notes::{self, one_line, NAME_CHARS};
 use crate::features::git_review::prompt::{
-    self, CommitLabel, DiscussionNote, Ends, FilterNote, Focus, FocusBody, Header, Sections,
+    self, CommitLabel, DiscussionNote, Ends, FilterNote, Focus, FocusBody, Header, LensPrompt,
+    Sections,
 };
 use crate::features::git_review::references::ReviewNames;
 use crate::features::git_review::service::blocking;
@@ -15,7 +16,8 @@ use lattice_core::application::ports::git_repository::CommitRange;
 use lattice_core::application::services::tool_handles::{RevisionFileRef, RevisionSide};
 use lattice_core::domain::git_review::filter::Filter;
 use lattice_core::domain::git_review::{
-    ChangeKind, CommitId, DiffOptions, HeadKind, HeadState, RepoPath, Side, SnapshotId,
+    classify_paths, ChangeKind, CommitId, DiffOptions, HeadKind, HeadState, RepoPath, Side,
+    SnapshotId,
 };
 use lattice_core::shared::fs::CanonicalRoot;
 use lattice_core::shared::Result;
@@ -80,8 +82,16 @@ impl ReviewTurn {
                 header.text()
             }
         };
+        let content_kind = classify_paths(everything.files.iter().map(|file| file.path.as_str()));
+        let lens = Some(LensPrompt {
+            lens: self.review.lens.clone(),
+            content_kind,
+            is_git: self.review.comparison.is_git(),
+            is_single_document: self.review.comparison.is_single_document(),
+        });
         Ok(Sections {
             header: header_text,
+            lens,
             working_tree,
             files: shown.files.iter().map(prompt::file_line).collect(),
             focus: self.focus_section(&everything).await,
@@ -93,12 +103,18 @@ impl ReviewTurn {
         })
     }
 
-    /// The name of the folder the repository is in.
+    /// The name of the folder the repository is in, or a neutral label for
+    /// standalone non-Git reviews without a folder root.
     fn repository_name(&self) -> String {
+        let fallback = if self.review.comparison.is_git() {
+            "the repository"
+        } else {
+            "this review"
+        };
         Path::new(self.review.root.as_deref().unwrap_or_default())
             .file_name()
             .map_or_else(
-                || "the repository".to_owned(),
+                || fallback.to_owned(),
                 |name| name.to_string_lossy().into_owned(),
             )
     }
