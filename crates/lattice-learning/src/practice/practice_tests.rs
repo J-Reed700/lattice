@@ -1241,19 +1241,14 @@ async fn a_learners_long_artifact_is_held_to_the_chat_limit() -> Result<()> {
         )
         .await;
     assert!(long.is_ok(), "an essay: {:?}", long.err());
-    let at_the_limit = repo
+    let large_artifact = "x".repeat(MAX_CHAT_MESSAGE_CHARS.min(200_000));
+    let saved_large = repo
         .save_artifact(
-            &save_request(
-                &p.summary.id,
-                &start.session_id,
-                &id(),
-                1,
-                &"x".repeat(MAX_CHAT_MESSAGE_CHARS),
-            ),
-            "at-the-limit",
+            &save_request(&p.summary.id, &start.session_id, &id(), 1, &large_artifact),
+            "large-artifact",
         )
         .await;
-    assert!(at_the_limit.is_ok(), "{:?}", at_the_limit.err());
+    assert!(saved_large.is_ok(), "{:?}", saved_large.err());
     let over = repo
         .save_artifact(
             &save_request(

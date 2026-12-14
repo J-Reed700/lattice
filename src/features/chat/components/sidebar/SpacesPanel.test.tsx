@@ -288,6 +288,26 @@ describe('SpacesPanel', () => {
       await waitFor(() => expect(editor.restoreArchivedSpace).toHaveBeenCalledWith('s-old2'));
     });
 
+    it('lists more than six archived spaces so every archived space can be restored', async () => {
+      const archived = Array.from({ length: 9 }, (_, i) => ({
+        id: `s-arch-${i + 1}`,
+        name: `Archived ${i + 1}`,
+        isArchived: true,
+        accentColor: null,
+        icon: null,
+        description: null,
+      }));
+      h.store = {
+        ...h.store,
+        spaces: [...spaces.filter((s) => !s.isArchived), ...archived],
+      };
+      const { editor } = renderPanel({ editor: { isSpaceEditorOpen: true } });
+      expect(screen.getByText('Archived spaces · 9')).toBeInTheDocument();
+      expect(screen.getByText('Archived 9')).toBeInTheDocument();
+      fireEvent.click(screen.getAllByRole('button', { name: 'Restore' })[8]);
+      await waitFor(() => expect(editor.restoreArchivedSpace).toHaveBeenCalledWith('s-arch-9'));
+    });
+
     it('disables restore while restoring', () => {
       renderPanel({ editor: { isSpaceEditorOpen: true, isRestoringSpace: true } });
       for (const button of screen.getAllByRole('button', { name: 'Restore' })) expect(button).toBeDisabled();

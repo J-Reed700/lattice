@@ -180,7 +180,14 @@ describe('ChatPanel', () => {
       navigateToLatest: vi.fn(),
       freshMessageKeys: new Set<string>(),
     };
-    h.compaction = { compactionRun: null, dismissCompaction: vi.fn(), isCompacting: false, compactionRecord: null, handleCompact: vi.fn() };
+    h.compaction = {
+      compactionRun: null,
+      dismissCompaction: vi.fn(),
+      handleCancelCompaction: vi.fn(),
+      isCompacting: false,
+      compactionRecord: null,
+      handleCompact: vi.fn(),
+    };
     h.attachments = { isDragging: false, chooseFiles: vi.fn() };
     h.composer = { applyFocusDocuments: vi.fn(), resolveEffectiveToolPreferences: vi.fn(), toolPreferences: { web: true }, fill: vi.fn() };
     h.switchActions = { handleChangeSpace: vi.fn(), handleSearchGeneral: vi.fn(), handleChooseChatModel: vi.fn(), handleUseDefault: vi.fn() };

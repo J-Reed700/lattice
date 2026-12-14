@@ -119,6 +119,23 @@ fn rejects_every_portable_path_escape_shape() {
         validate_lab_path("src/lib/answer.py").unwrap(),
         PathBuf::from("src/lib/answer.py")
     );
+    let deep_path = (0..12)
+        .map(|index| format!("nested_module_{index:02}_subdir"))
+        .collect::<Vec<_>>()
+        .join("/")
+        + "/answer.py";
+    assert!(deep_path.len() > 240);
+    assert_eq!(
+        validate_lab_path(&deep_path).unwrap(),
+        PathBuf::from(&deep_path)
+    );
+    assert!(validate_lab_path(&format!("{}.py", "a".repeat(253))).is_err());
+    let over_path_max = (0..45)
+        .map(|index| format!("{index:02}_{}", "a".repeat(95)))
+        .collect::<Vec<_>>()
+        .join("/");
+    assert!(over_path_max.len() > 4_096);
+    assert!(validate_lab_path(&over_path_max).is_err());
 }
 
 #[test]
@@ -222,8 +239,20 @@ fn requires_an_immutable_local_image_and_bounded_payload() {
     let mut value = spec();
     value.command.push("x".repeat(MAX_ARG_CHARS + 1));
     assert!(validate_execution_spec(&value).is_err());
+    let mut large_fixture = spec();
+    large_fixture.files[0].content = "x".repeat(512 * 1024);
+    assert!(validate_execution_spec(&large_fixture).is_ok());
+    let mut many_files = spec();
+    many_files.files = (0..80)
+        .map(|index| LearningLabFile {
+            path: format!("src/module_{index}.py"),
+            content: format!("VALUE = {index}\n"),
+        })
+        .collect();
+    many_files.read_only_paths = vec!["src/module_0.py".into()];
+    assert!(validate_execution_spec(&many_files).is_ok());
     let mut value = spec();
-    value.files[0].content = "x".repeat(MAX_FILE_BYTES + 1);
+    value.files[0].content = "x".repeat(MAX_TOTAL_BYTES + 1);
     assert!(validate_execution_spec(&value).is_err());
     let mut value = spec();
     value.read_only_paths = vec!["missing.py".into()];

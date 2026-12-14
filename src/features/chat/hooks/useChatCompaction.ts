@@ -19,6 +19,7 @@ export function useChatCompaction({
 }) {
 
   const compactConversation = useConversationsStore((state) => state.compactConversation);
+  const cancelCompaction = useConversationsStore((state) => state.cancelCompaction);
   // A /compact outlives this panel (it carries on across a switch to
   // Explorer and back), so where it stands lives in a store.
   const compactionRun = useCompactionStore((state) =>
@@ -52,14 +53,25 @@ export function useChatCompaction({
       try {
         const outcome = await compactConversation(conversationId);
         if (outcome.ok) {
-          useCompactionStore.getState().finish(conversationId, outcome.record);
-          // No "lossless"/"complete" framing: compaction summarizes, and the
-          // only thing it actually guarantees is that active requirements
-          // survive and the raw messages are still searchable.
-          toast.success('Context compacted', {
-            message:
-              'Older context compacted. Active requirements preserved; original messages remain searchable.',
-          });
+          const currentRun = useCompactionStore.getState().runs[conversationId];
+          const wasCancelling = currentRun?.state === 'running' && currentRun.cancelling === true;
+          useCompactionStore.getState().finish(conversationId, outcome.record, outcome.moreSourceRemains);
+          if (wasCancelling && outcome.moreSourceRemains) {
+            toast.success('Compaction stopped', {
+              message:
+                'Completed pages were saved. Remaining older messages were left untouched.',
+            });
+          } else {
+            // No "lossless"/"complete" framing: compaction summarizes, and the
+            // only thing it actually guarantees is that active requirements
+            // survive and the raw messages are still searchable.
+            toast.success('Context compacted', {
+              message:
+                'Older context compacted. Active requirements preserved; original messages remain searchable.',
+            });
+          }
+        } else if ('cancelled' in outcome && outcome.cancelled) {
+          useCompactionStore.getState().cancel(conversationId);
         } else {
           useCompactionStore.getState().fail(conversationId, outcome.error);
         }
@@ -72,5 +84,26 @@ export function useChatCompaction({
     [compactConversation, scrollContainerRef, shouldAutoScrollRef]
   );
 
-  return { compactionRun, dismissCompaction, isCompacting, compactionRecord, handleCompact };
+  const handleCancelCompaction = useCallback(
+    async (conversationId: string) => {
+      const current = useCompactionStore.getState().runs[conversationId];
+      if (current?.state !== 'running' || current.cancelling) return;
+      useCompactionStore.getState().markCancelling(conversationId);
+      try {
+        await cancelCompaction(conversationId);
+      } catch {
+        // The in-flight compactConversation call owns the terminal state.
+      }
+    },
+    [cancelCompaction]
+  );
+
+  return {
+    compactionRun,
+    dismissCompaction,
+    handleCancelCompaction,
+    isCompacting,
+    compactionRecord,
+    handleCompact,
+  };
 }

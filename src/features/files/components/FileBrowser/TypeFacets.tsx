@@ -7,8 +7,6 @@ interface TypeFacetsProps {
   onSelect: (_type: string | null) => void;
 }
 
-const MAX_FACETS = 6;
-
 /**
  * What the vault is made of, as one muted line you can click.
  *
@@ -16,8 +14,7 @@ const MAX_FACETS = 6;
  * facet is active — the line stays a readout of the whole library.
  */
 export function TypeFacets({ buckets, activeType, onSelect }: TypeFacetsProps) {
-  const visible = buckets.slice(0, MAX_FACETS);
-  if (visible.length === 0) return null;
+  if (buckets.length === 0) return null;
 
   return (
     <div
@@ -25,7 +22,7 @@ export function TypeFacets({ buckets, activeType, onSelect }: TypeFacetsProps) {
       aria-label="Filter by type"
       className="-mt-1 flex flex-wrap items-center gap-x-3 pb-3"
     >
-      {visible.map((bucket, index) => {
+      {buckets.map((bucket, index) => {
         const isActive = activeType === bucket.label;
         return (
           // `role="presentation"` keeps the tab a direct child of the tablist in

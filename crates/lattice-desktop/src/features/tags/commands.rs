@@ -140,7 +140,9 @@ pub async fn remove_tag_from_document(
 
 /// Legacy: Auto-tag all documents (compatibility wrapper)
 pub async fn auto_tag_all_documents(container: State<'_, Container>) -> Result<usize> {
-    let request = AutoTagRequestDto { max_documents: 100 };
+    let request = AutoTagRequestDto {
+        max_documents: usize::MAX,
+    };
 
     let response = auto_tag_all_documents_ddd(container, request).await?;
     Ok(response.tagged_count)

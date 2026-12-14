@@ -822,20 +822,22 @@ mod cut_short {
         .unwrap()
     }
 
-    /// Discussions that never end: every page holds one and names the next.
+    /// Discussions that never end, each carrying a 17 MiB body so the client's
+    /// 64 MiB paginated-body OOM guard (`PAGES_BODY_LIMIT`) bounds the read.
     async fn endless_discussions(server: &MockServer) {
+        let big = "x".repeat(17 * 1024 * 1024);
         Mock::given(method("GET"))
             .and(path(
                 "/api/v4/projects/acme%2Fwidgets/merge_requests/12/discussions",
             ))
-            .respond_with(|request: &Request| {
+            .respond_with(move |request: &Request| {
                 let page: u32 = request
                     .url
                     .query_pairs()
                     .find(|(name, _)| name == "page")
                     .and_then(|(_, value)| value.parse().ok())
                     .unwrap_or(1);
-                let note = plain_note(u64::from(page), "A remark");
+                let note = plain_note(u64::from(page), &big);
                 ResponseTemplate::new(200)
                     .insert_header("x-next-page", (page + 1).to_string().as_str())
                     .set_body_json(json!([
@@ -856,8 +858,49 @@ mod cut_short {
         else {
             panic!("a first read is fresh");
         };
-        assert!(listing.truncated, "the discussions never ended");
-        assert_eq!(server.received_requests().await.unwrap().len(), 50);
+        assert!(listing.truncated, "the discussions hit the 64 MiB guard");
+        assert_eq!(server.received_requests().await.unwrap().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn discussions_across_more_than_fifty_pages_are_all_read() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(
+                "/api/v4/projects/acme%2Fwidgets/merge_requests/12/discussions",
+            ))
+            .respond_with(|request: &Request| {
+                let page: u32 = request
+                    .url
+                    .query_pairs()
+                    .find(|(name, _)| name == "page")
+                    .and_then(|(_, value)| value.parse().ok())
+                    .unwrap_or(1);
+                let note = code_note(
+                    u64::from(page),
+                    "A remark",
+                    text_position(Value::Null, json!(7)),
+                    false,
+                );
+                let mut response = ResponseTemplate::new(200).set_body_json(json!([
+                    { "id": format!("d{page}"), "individual_note": false, "notes": [note] }
+                ]));
+                if page < 55 {
+                    response =
+                        response.insert_header("x-next-page", (page + 1).to_string().as_str());
+                }
+                response
+            })
+            .mount(&server)
+            .await;
+        let (forge, _dir) = gitlab_for(&server);
+        let Fetched::Fresh(listing, _) =
+            forge.read_threads(&cr(), &Validators::new()).await.unwrap()
+        else {
+            panic!("a first read is fresh");
+        };
+        assert!(!listing.truncated);
+        assert_eq!(listing.items.len(), 55);
     }
 
     #[tokio::test]
@@ -899,7 +942,7 @@ mod cut_short {
     }
 
     #[tokio::test]
-    async fn a_merge_request_with_more_commits_than_are_read_says_so() {
+    async fn a_merge_request_with_more_than_three_pages_of_commits_reads_all_of_them() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path(
@@ -925,16 +968,20 @@ mod cut_short {
                         })
                     })
                     .collect();
-                ResponseTemplate::new(200)
-                    .insert_header("x-next-page", (page + 1).to_string().as_str())
-                    .insert_header("x-total", "950")
-                    .set_body_json(commits)
+                let mut response = ResponseTemplate::new(200)
+                    .insert_header("x-total", "500")
+                    .set_body_json(commits);
+                if page < 5 {
+                    response =
+                        response.insert_header("x-next-page", (page + 1).to_string().as_str());
+                }
+                response
             })
             .mount(&server)
             .await;
         let (forge, _dir) = gitlab_for(&server);
         let listing = forge.list_commits(&cr()).await.unwrap();
-        assert!(listing.truncated);
-        assert_eq!(listing.items.len(), 300);
+        assert!(!listing.truncated);
+        assert_eq!(listing.items.len(), 500);
     }
 }

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { useSectionDeepDive } from '@/features/learning/lessons/LessonDeepDiveScope';
 import { SourceLine } from '@/features/learning/sources/SourceLine';
 import { MarkdownViewer } from '@/features/reading/components/viewers/MarkdownViewer';
-import { MAX_DEEP_DIVE_FOCUS_CHARS, type LearningDeepDiveDto, type LearningSourceDto } from '@/lib/bindings';
+import type { LearningDeepDiveDto, LearningSourceDto } from '@/lib/bindings';
 
 /** Asks for a deep dive centred on what the learner names. */
 function FocusForm() {
@@ -31,7 +31,6 @@ function FocusForm() {
         // The form opens only when the learner asks to name a focus, below the
         // toggle they pressed, so the field takes focus as it appears.
         autoFocus
-        maxLength={MAX_DEEP_DIVE_FOCUS_CHARS}
         value={focus}
         onChange={(event) => setFocus(event.target.value)}
         placeholder="e.g. why it works, a harder case, or where it stops applying…"

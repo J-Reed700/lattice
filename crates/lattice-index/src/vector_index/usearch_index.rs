@@ -56,8 +56,9 @@ const HNSW_EXPANSION_SEARCH: usize = 256;
 /// compressed candidate selection can still differ from full-vector cosine.
 /// The graph is still built and saved, so crossing the line needs no rebuild.
 const EXACT_SEARCH_MAX_VECTORS: usize = 20_000;
-/// Limit an approximate scoped walk even when the eligible scope is huge.
-const MAX_SCOPED_CANDIDATES: usize = 8_192;
+/// Widest HNSW candidate window attempted during scoped graph widening before
+/// falling back to an exact SIMD scan over only the in-scope vectors.
+const MAX_HNSW_SCOPED_CANDIDATES: usize = 32_768;
 
 /// When to write the index to disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +171,11 @@ pub struct USearchVectorIndex {
     /// Always [`EXACT_SEARCH_MAX_VECTORS`] outside tests, which lower it to
     /// reach the graph path without building twenty thousand vectors.
     exact_search_max: usize,
+
+    /// Widest HNSW candidate window attempted during scoped graph widening
+    /// before falling back to an exact scan over in-scope vectors. Always
+    /// [`MAX_HNSW_SCOPED_CANDIDATES`] outside tests.
+    max_hnsw_scoped_candidates: usize,
 
     #[cfg(test)]
     exact_scope_scored: AtomicUsize,
@@ -303,6 +309,7 @@ impl USearchVectorIndex {
             compression,
             rescore,
             exact_search_max: EXACT_SEARCH_MAX_VECTORS,
+            max_hnsw_scoped_candidates: MAX_HNSW_SCOPED_CANDIDATES,
             #[cfg(test)]
             exact_scope_scored: AtomicUsize::new(0),
             index_path,

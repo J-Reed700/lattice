@@ -15,11 +15,8 @@ use lattice_core::domain::git_review::CommitId;
 
 use super::wire::{CheckRun, CheckRuns, CombinedStatus, StatusItem};
 use super::GithubForge;
-use crate::client::{with_page, Conditional};
+use crate::client::{with_page, Conditional, PAGES_BODY_LIMIT};
 use crate::common::PER_PAGE;
-
-/// Pages of 100 read of either list.
-const CHECK_PAGES: u32 = 10;
 
 /// Checks counted by how they stand.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -135,29 +132,41 @@ impl GithubForge {
         ) else {
             return Source::Unavailable;
         };
-        let (page, etag) = match self
+        let page = match self
             .client
-            .get_json_etag::<CheckRuns>(url.clone(), seen)
+            .get_json_page_etag::<CheckRuns>(url.clone(), seen)
             .await
         {
             Ok(Conditional::NotModified) => return Source::NotModified,
-            Ok(Conditional::Modified { value, etag }) => (value, etag),
+            Ok(Conditional::Modified { value, .. }) => value,
             Err(error) => {
                 tracing::debug!(%error, "check runs could not be read");
                 return Source::Unavailable;
             }
         };
-        let total = usize::try_from(page.total_count).unwrap_or(usize::MAX);
-        let mut runs: Vec<CheckRun> = page.check_runs;
-        let mut number = 1;
-        while runs.len() < total && number < CHECK_PAGES {
-            number += 1;
+        let etag = page.etag;
+        let total = usize::try_from(page.value.total_count).unwrap_or(usize::MAX);
+        let mut runs: Vec<CheckRun> = page.value.check_runs;
+        let mut next = page.next;
+        let mut read = page.size;
+        let mut seen_pages = std::collections::HashSet::from([1u32]);
+        while runs.len() < total {
+            let Some(next_page) = next.filter(|p| seen_pages.insert(*p)) else {
+                break;
+            };
+            if read >= PAGES_BODY_LIMIT {
+                break;
+            }
             match self
                 .client
-                .get_json::<CheckRuns>(with_page(&url, number))
+                .get_json_page::<CheckRuns>(with_page(&url, next_page))
                 .await
             {
-                Ok(more) if !more.check_runs.is_empty() => runs.extend(more.check_runs),
+                Ok(more) if !more.value.check_runs.is_empty() => {
+                    runs.extend(more.value.check_runs);
+                    read = read.saturating_add(more.size);
+                    next = more.next;
+                }
                 _ => break,
             }
         }
@@ -180,29 +189,41 @@ impl GithubForge {
         ) else {
             return Source::Unavailable;
         };
-        let (page, etag) = match self
+        let page = match self
             .client
-            .get_json_etag::<CombinedStatus>(url.clone(), seen)
+            .get_json_page_etag::<CombinedStatus>(url.clone(), seen)
             .await
         {
             Ok(Conditional::NotModified) => return Source::NotModified,
-            Ok(Conditional::Modified { value, etag }) => (value, etag),
+            Ok(Conditional::Modified { value, .. }) => value,
             Err(error) => {
                 tracing::debug!(%error, "commit statuses could not be read");
                 return Source::Unavailable;
             }
         };
-        let total = usize::try_from(page.total_count).unwrap_or(usize::MAX);
-        let mut statuses: Vec<StatusItem> = page.statuses;
-        let mut number = 1;
-        while statuses.len() < total && number < CHECK_PAGES {
-            number += 1;
+        let etag = page.etag;
+        let total = usize::try_from(page.value.total_count).unwrap_or(usize::MAX);
+        let mut statuses: Vec<StatusItem> = page.value.statuses;
+        let mut next = page.next;
+        let mut read = page.size;
+        let mut seen_pages = std::collections::HashSet::from([1u32]);
+        while statuses.len() < total {
+            let Some(next_page) = next.filter(|p| seen_pages.insert(*p)) else {
+                break;
+            };
+            if read >= PAGES_BODY_LIMIT {
+                break;
+            }
             match self
                 .client
-                .get_json::<CombinedStatus>(with_page(&url, number))
+                .get_json_page::<CombinedStatus>(with_page(&url, next_page))
                 .await
             {
-                Ok(more) if !more.statuses.is_empty() => statuses.extend(more.statuses),
+                Ok(more) if !more.value.statuses.is_empty() => {
+                    statuses.extend(more.value.statuses);
+                    read = read.saturating_add(more.size);
+                    next = more.next;
+                }
                 _ => break,
             }
         }

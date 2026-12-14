@@ -137,8 +137,13 @@ impl LearningPracticalRepository {
             (&request.learner_role, "Learner role"),
             (&request.counterpart_role, "Counterpart role"),
         ] {
-            if value.trim().is_empty() || value.chars().count() > 100 {
-                return Err(invalid(format!("{label} must contain 1–100 characters.")));
+            if value.trim().is_empty() {
+                return Err(invalid(format!("{label} must not be empty.")));
+            }
+            if value.chars().count() > lattice_core::shared::constants::MAX_CHAT_MESSAGE_CHARS {
+                return Err(invalid(format!(
+                    "{label} exceeds the maximum IPC payload size."
+                )));
             }
         }
         let mut tx = self.db.begin_write().await?;

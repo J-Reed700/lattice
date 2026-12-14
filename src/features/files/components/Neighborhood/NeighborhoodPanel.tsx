@@ -1,8 +1,12 @@
+import { useState } from 'react';
+
 import { PanelRight } from 'lucide-react';
 
 import { IconButton } from '@/components/ui/IconButton';
 import { useNeighborhoodQuery } from '@/features/files/hooks/useNeighborhoodQuery';
 import type { DocumentMetadata } from '@/types/fileBrowser';
+
+const INITIAL_SECTION_ITEMS = 10;
 
 
 
@@ -30,6 +34,11 @@ interface NeighborhoodListProps {
 }
 
 function NeighborhoodList({ heading, items, emptyLabel, isLoading, onSelect }: NeighborhoodListProps) {
+  const [expanded, setExpanded] = useState(false);
+  const hasOverflow = items.length > INITIAL_SECTION_ITEMS;
+  const isExpanded = expanded && hasOverflow;
+  const visibleItems = isExpanded ? items : items.slice(0, INITIAL_SECTION_ITEMS);
+
   return (
     <section>
       <h4 className="pb-1 text-xs font-medium text-text-secondary">{heading}</h4>
@@ -39,16 +48,27 @@ function NeighborhoodList({ heading, items, emptyLabel, isLoading, onSelect }: N
         ) : items.length === 0 ? (
           <p className="border-b border-border-subtle py-2 text-xs text-text-muted">{emptyLabel}</p>
         ) : (
-          items.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSelect(item.id)}
-              className="flex w-full items-center border-b border-border-subtle py-2 text-left text-sm text-text-secondary transition-colors duration-fast hover:text-text-primary"
-            >
-              <span className="truncate">{item.title}</span>
-            </button>
-          ))
+          <>
+            {visibleItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelect(item.id)}
+                className="flex w-full items-center border-b border-border-subtle py-2 text-left text-sm text-text-secondary transition-colors duration-fast hover:text-text-primary"
+              >
+                <span className="truncate">{item.title}</span>
+              </button>
+            ))}
+            {hasOverflow && (
+              <button
+                type="button"
+                onClick={() => setExpanded((prev) => !prev)}
+                className="pt-2 text-xs font-medium text-text-secondary transition-colors duration-fast hover:text-text-primary"
+              >
+                {isExpanded ? 'Show fewer' : `Show all (${items.length})`}
+              </button>
+            )}
+          </>
         )}
       </div>
     </section>
@@ -84,6 +104,7 @@ export function NeighborhoodPanel({
       </div>
 
       <NeighborhoodList
+        key={`${documentId}-links`}
         heading="Links here"
         items={(data?.links ?? []).map((link) => ({ id: link.documentId, title: link.title }))}
         emptyLabel="Nothing links here yet."
@@ -91,6 +112,7 @@ export function NeighborhoodPanel({
         onSelect={onOpenDocument}
       />
       <NeighborhoodList
+        key={`${documentId}-similar`}
         heading="Similar"
         items={(data?.similar ?? []).map((hit) => ({ id: hit.documentId, title: hit.title }))}
         emptyLabel="Nothing similar yet."
@@ -98,6 +120,7 @@ export function NeighborhoodPanel({
         onSelect={onOpenDocument}
       />
       <NeighborhoodList
+        key={`${documentId}-cited`}
         heading="Cited in"
         items={(data?.citedIn ?? []).map((row) => ({ id: row.conversationId, title: row.title }))}
         emptyLabel="Not cited in a conversation yet."

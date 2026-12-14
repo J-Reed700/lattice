@@ -7,7 +7,7 @@ use super::{
     Reply, FRAMING_CHARS, REVIEW_HISTORY, SHOW_COMMIT,
 };
 use crate::features::git_review::fingerprint::Sources;
-use crate::features::git_review::notes::{clipped, one_line, NAME_CHARS};
+use crate::features::git_review::notes::{clipped_bytes, one_line, NAME_CHARS};
 use crate::features::git_review::service::blocking;
 use crate::features::git_review::session::ReviewSession;
 use crate::features::git_review::turn::ReviewTurn;
@@ -29,12 +29,7 @@ use std::time::{Duration, Instant};
 const HISTORY_DEFAULT: u32 = 20;
 const HISTORY_MOST: u32 = 100;
 
-/// The longest part of a commit's message `show_commit` gives.
-const COMMIT_MESSAGE_CHARS: usize = 2_000;
-
-/// Files `show_commit` names in one call, and how many of them it counts lines
-/// for, within what time.
-const COMMIT_FILES_LISTED: usize = 40;
+/// How many changed files `show_commit` counts lines for per call, within what time.
 const COMMIT_FILES_COUNTED: usize = 25;
 const COMMIT_COUNT_BUDGET: Duration = Duration::from_secs(2);
 
@@ -147,11 +142,15 @@ impl ReviewTurn {
         );
         // The message is said once; a call that reads on carries on from it.
         if skip == 0 && first_block == 0 {
+            const BODY_RESERVE_CHARS: usize = 320;
             let message = view.message.trim_end();
-            out.push_str(&clipped(message, COMMIT_MESSAGE_CHARS));
+            let message_budget = room
+                .saturating_sub(out.len() + FRAMING_CHARS + BODY_RESERVE_CHARS)
+                .max(200);
+            out.push_str(&clipped_bytes(message, message_budget));
             out.push('\n');
-            if message.chars().count() > COMMIT_MESSAGE_CHARS {
-                out.push_str("[The rest of the message is not shown.]\n");
+            if message.len() > message_budget {
+                out.push_str("[The rest of the message is not shown for length.]\n");
             }
         }
         let Some((path, diff)) = path.as_ref().zip(view.diff.as_ref()) else {
@@ -232,7 +231,6 @@ fn commit_files(
         .files
         .iter()
         .skip(skip)
-        .take(COMMIT_FILES_LISTED)
         .map(|(record, stats)| commit_file_line(record, *stats))
         .collect();
     let (body, taken) = rows_within(&rows, room.saturating_sub(out.len() + FRAMING_CHARS));

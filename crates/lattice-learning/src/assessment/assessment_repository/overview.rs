@@ -548,7 +548,7 @@ impl LearningAssessmentRepository {
         connection: &mut SqliteConnection,
         program_id: &str,
     ) -> Result<Vec<LearningEvidenceEventDto>> {
-        sqlx::query("SELECT * FROM learning_evidence_events WHERE program_id=? ORDER BY observed_at DESC,id LIMIT 1000")
+        sqlx::query("SELECT * FROM learning_evidence_events WHERE program_id=? ORDER BY observed_at DESC,id")
             .bind(program_id)
             .fetch_all(&mut *connection)
             .await?
@@ -575,7 +575,7 @@ impl LearningAssessmentRepository {
         connection: &mut SqliteConnection,
         program_id: &str,
     ) -> Result<Vec<LearningFollowUpRecommendationDto>> {
-        sqlx::query("SELECT * FROM learning_follow_up_recommendations WHERE program_id=? ORDER BY created_at DESC,id LIMIT 500")
+        sqlx::query("SELECT * FROM learning_follow_up_recommendations WHERE program_id=? ORDER BY created_at DESC,id")
             .bind(program_id)
             .fetch_all(&mut *connection)
             .await?

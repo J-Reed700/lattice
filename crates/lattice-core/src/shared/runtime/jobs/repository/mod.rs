@@ -21,7 +21,10 @@ const SUSPENDED: &str = "Saved; resumes when the app opens";
 const RESUMING: &str = "Resuming saved work";
 const STOPPED_BY_RESTART: &str = "The app closed before this job finished.";
 const STILL_RUNNING: &str = "Cancel this job before deleting it.";
-const ERROR_LIMIT: usize = 2000;
+/// Runaway-stderr SQLite `jobs.error_message` column guard (`64 Ki` characters):
+/// large enough to preserve full multi-line compiler errors and stack traces
+/// while preventing an infinite stderr stream from bloating the SQLite row.
+const ERROR_LIMIT: usize = 64 * 1024;
 /// The error code of a job that stopped the app on two launches with nothing saved between.
 pub const STOPPED_THE_APP: &str = "stopped_the_app";
 const STOPPED_THE_APP_MESSAGE: &str =

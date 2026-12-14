@@ -6,7 +6,6 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { learningSourcesKey } from "@/features/learning/api/learningQueryKeys";
-import { LEARNER_TEXT_MAX_CHARS } from "@/features/learning/model/learnerTextLimit";
 import { resetPracticalGenerationStore, usePracticalGenerationStore } from "@/features/learning/practice/practical/practicalGenerationStore";
 import { type ComposerRequest, PracticalWorkbenchPanel } from "@/features/learning/practice/practical/PracticalWorkbenchPanel";
 import type { LearningLessonDto, LearningProgramDto } from "@/lib/bindings";
@@ -626,16 +625,15 @@ describe("Learning Studio Labs & simulations", () => {
     expect(editor).toHaveValue("important existing work");
   });
 
-  it("lets a learner's focus and company notes run as long as a chat message may", async () => {
+  it("leaves a learner's focus and company notes free of arbitrary maxlength caps", async () => {
     const user = userEvent.setup();
     renderPractical();
 
     await user.click(await screen.findByRole("button", { name: "New activity" }));
     const dialog = screen.getByRole("dialog");
-    const limit = String(LEARNER_TEXT_MAX_CHARS);
-    expect(within(dialog).getByLabelText("Your focus for this activity")).toHaveAttribute("maxlength", limit);
+    expect(within(dialog).getByLabelText("Your focus for this activity")).not.toHaveAttribute("maxlength");
     await user.selectOptions(within(dialog).getByLabelText("Activity type"), "interview");
-    expect(within(dialog).getByLabelText("Job description or company notes")).toHaveAttribute("maxlength", limit);
+    expect(within(dialog).getByLabelText("Job description or company notes")).not.toHaveAttribute("maxlength");
   });
 
   it("reveals company research fields when choosing interview and submits interviewTarget", async () => {

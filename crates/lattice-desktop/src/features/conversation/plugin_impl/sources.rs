@@ -46,12 +46,17 @@ pub async fn list_space_documents_impl(
     limit: Option<u32>,
     container: &Container,
 ) -> Result<Vec<SpaceDocumentDto>, ApiError> {
+    const DEFAULT_SPACE_DOCUMENT_LIMIT: usize = 100;
+    let limit = match limit {
+        Some(limit) => (limit as usize).max(1),
+        None => DEFAULT_SPACE_DOCUMENT_LIMIT,
+    };
     ConversationRepository::new(container.database().clone())
         .space_documents(
             space_id.as_deref(),
             conversation_id.as_deref(),
             query.as_deref().unwrap_or_default(),
-            limit.unwrap_or(8) as usize,
+            limit,
         )
         .await
         .map_err(ApiError::from)

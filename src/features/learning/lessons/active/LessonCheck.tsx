@@ -7,7 +7,7 @@ import { checkCardName } from '@/features/learning/lessons/active/checkReveal';
 import { CheckScheduling } from '@/features/learning/lessons/active/CheckScheduling';
 import { useLessonAnswerText } from '@/features/learning/lessons/active/LessonAnswer';
 import { MarkdownViewer } from '@/features/reading/components/viewers/MarkdownViewer';
-import { MAX_LEARNER_RESPONSE_CHARS, type LearningCheckDto } from '@/lib/bindings';
+import type { LearningCheckDto } from '@/lib/bindings';
 import { Editable } from '@/shared/edits/Editable';
 
 /**
@@ -61,7 +61,6 @@ export function LessonCheck({ programId, lessonId, lessonTitle, section, section
           value={answer}
           onChange={(event) => setAnswer(event.target.value)}
           rows={4}
-          maxLength={MAX_LEARNER_RESPONSE_CHARS}
           placeholder="What happens, and why?"
           className="mt-3 block w-full min-w-0 rounded-lg border border-border-default bg-surface px-3 py-2 text-sm leading-6 text-text-primary outline-hidden focus:border-accent"
         />

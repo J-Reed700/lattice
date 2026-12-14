@@ -38,6 +38,7 @@ export const COMMAND_PLUGINS = {
   batch_search: 'search',
   bookmark_conversation_message: 'conversation',
   cancel_batch: 'batch',
+  cancel_conversation_compaction: 'conversation',
   cancel_download: 'download',
   cancel_indexing: 'file',
   cancel_learning_generation_job: 'learning',

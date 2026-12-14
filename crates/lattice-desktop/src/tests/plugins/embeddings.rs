@@ -199,37 +199,63 @@ async fn smoke_test_generate_embeddings_batch_empty() {
     }
 }
 
-/// Test that generate_embeddings_batch handles large batch gracefully
-///
-/// Error Path: Batch size exceeding limit (100 texts)
-/// Expected: Graceful Err (DoS protection)
+/// Test that generate_embeddings_batch handles batches >100 via internal chunking
 #[tokio::test]
 async fn smoke_test_generate_embeddings_batch_too_large() {
-    let state = empty_state();
+    use lattice_core::application::ports::{EmbeddingPort, LoadedEmbeddingModelPort};
+    use lattice_core::shared::error::Result;
 
-    let large_batch: Vec<String> = (0..150).map(|i| format!("text {}", i)).collect();
+    struct RecordingEmbedding {
+        chunk_sizes: parking_lot::Mutex<Vec<usize>>,
+    }
 
-    let result = generate_embeddings_batch_impl(large_batch, &state).await;
-
-    match result {
-        Ok(embeddings) => {
-            println!(
-                "✅ generate_embeddings_batch handled large batch, returned {} embeddings",
-                embeddings.len()
-            );
+    #[async_trait::async_trait]
+    impl EmbeddingPort for RecordingEmbedding {
+        async fn embed_single(&self, text: &str) -> Result<Vec<f32>> {
+            Ok(vec![text.len() as f32; 4])
         }
-        Err(e) => {
-            println!(
-                "✅ generate_embeddings_batch rejected large batch gracefully: {:?}",
-                e
-            );
-            let err_msg = format!("{:?}", e);
-            assert!(
-                !err_msg.contains("panic") && !err_msg.contains("unwrap"),
-                "Error should not indicate panic or unwrap failure"
-            );
+
+        async fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+            self.chunk_sizes.lock().push(texts.len());
+            Ok(texts
+                .iter()
+                .map(|text| vec![text.len() as f32; 4])
+                .collect())
+        }
+
+        fn dimension(&self) -> usize {
+            4
+        }
+
+        async fn is_ready(&self) -> Result<bool> {
+            Ok(true)
         }
     }
+
+    struct Loaded(Arc<dyn EmbeddingPort>);
+
+    impl LoadedEmbeddingModelPort for Loaded {
+        fn current_model(&self) -> Option<Arc<dyn EmbeddingPort>> {
+            Some(self.0.clone())
+        }
+    }
+
+    let model = Arc::new(RecordingEmbedding {
+        chunk_sizes: parking_lot::Mutex::new(Vec::new()),
+    });
+    let state = EmbeddingState::new(Arc::new(Loaded(model.clone())));
+
+    let large_batch: Vec<String> = (0..150)
+        .map(|i| format!("text {}", "x".repeat(i + 1)))
+        .collect();
+
+    let embeddings = generate_embeddings_batch_impl(large_batch, &state)
+        .await
+        .expect("large batch >100 should succeed via internal chunking");
+
+    assert_eq!(embeddings.len(), 150);
+    assert_eq!(*model.chunk_sizes.lock(), vec![64, 64, 22]);
+    assert!(embeddings[0][0] < embeddings[149][0]);
 }
 
 /// Test that get_embedding_model_info doesn't panic

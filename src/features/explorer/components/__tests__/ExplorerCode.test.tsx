@@ -238,14 +238,21 @@ describe('ExplorerCode: asking about the lines picked', () => {
     expect(screen.queryByRole('toolbar')).not.toBeInTheDocument();
   });
 
-  it('refuses more lines than a tangent holds, and says so', () => {
+  it('allows tangents on selections longer than 500 lines, and disables asking on blank lines', () => {
     const long = Array.from({ length: 600 }, (_, index) => `line ${index + 1}`).join('\n');
-    showCode({ text: long });
+    const { unmount } = showCode({ text: long });
 
-    pick(1, 501);
+    pick(1, 550);
+
+    expect(screen.getByRole('button', { name: /Ask a tangent/ })).toBeEnabled();
+    unmount();
+
+    useExplorerStore.setState({ openPath: PATH, selection: null, highlight: null });
+    showCode({ text: '   \n\t\n' });
+    pick(1, 2);
 
     const ask = screen.getByRole('button', { name: /Ask a tangent/ });
     expect(ask).toBeDisabled();
-    expect(ask).toHaveAttribute('title', 'Select 500 lines or fewer for a tangent.');
+    expect(ask).toHaveAttribute('title', 'The selected lines are blank.');
   });
 });

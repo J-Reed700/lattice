@@ -162,6 +162,7 @@ impl LearningPracticeRepository {
         req: &SaveLearningPracticeArtifactRequestDto,
         payload_hash: &str,
     ) -> Result<LearningPracticeWorkspaceDto> {
+        // Physical IPC / in-memory OOM guard on persisted practice artifacts.
         if req.text.chars().count() > MAX_CHAT_MESSAGE_CHARS {
             return Err(invalid(format!(
                 "A practice artifact is at most {MAX_CHAT_MESSAGE_CHARS} characters."

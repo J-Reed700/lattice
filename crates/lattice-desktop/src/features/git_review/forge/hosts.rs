@@ -23,9 +23,6 @@ const KNOWN: [(&str, ForgeKind); 2] = [
     ("gitlab.com", ForgeKind::GitLab),
 ];
 
-/// The most other names one host is kept under.
-const MOST_ALIASES: usize = 16;
-
 impl GitReviewService {
     /// Every host the person added, and github.com and gitlab.com when they
     /// haven't: those two are always listed, ready to connect.
@@ -244,7 +241,7 @@ fn addresses(
 }
 
 /// The names a host goes by besides its own: lowercase, one word each, each
-/// once, a few.
+/// once.
 fn aliases_of(aliases: Vec<String>) -> Vec<String> {
     let mut kept: Vec<String> = Vec::new();
     for alias in aliases {
@@ -254,7 +251,7 @@ fn aliases_of(aliases: Vec<String>) -> Vec<String> {
             && !alias
                 .chars()
                 .any(|character| character.is_whitespace() || character == '/');
-        if usable && !kept.contains(&alias) && kept.len() < MOST_ALIASES {
+        if usable && !kept.contains(&alias) {
             kept.push(alias);
         }
     }
@@ -321,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    fn aliases_are_lowercase_single_words_once_each_and_not_many() {
+    fn aliases_are_lowercase_single_words_once_each_without_truncation() {
         let many: Vec<String> = (0..40).map(|number| format!("alias-{number}")).collect();
         assert_eq!(
             aliases_of(vec![
@@ -333,7 +330,7 @@ mod tests {
             ]),
             vec!["github-work".to_owned()]
         );
-        assert_eq!(aliases_of(many).len(), MOST_ALIASES);
+        assert_eq!(aliases_of(many).len(), 40);
     }
 
     #[test]

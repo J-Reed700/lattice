@@ -4,8 +4,6 @@ use super::*;
 use lattice_core::domain::models::downloaded::StoredDownloadedModel;
 
 const EXTERNAL_MODEL_SOURCE: &str = "external_directory";
-const MAX_EXTERNAL_MODEL_FILES: usize = 5000;
-const MAX_EXTERNAL_SCAN_DEPTH: usize = 8;
 
 #[derive(Debug, Clone)]
 struct DiscoveredExternalModel {
@@ -96,65 +94,59 @@ fn derive_external_model_type(path: &Path) -> ModelType {
     }
 }
 
-fn scan_directory_recursive(
+fn scan_directory_tree(
     root_dir: &Path,
-    current: &Path,
-    depth: usize,
     discovered: &mut Vec<DiscoveredExternalModel>,
     seen_files: &mut HashSet<String>,
 ) {
-    if depth > MAX_EXTERNAL_SCAN_DEPTH || discovered.len() >= MAX_EXTERNAL_MODEL_FILES {
-        return;
-    }
+    let mut stack = vec![root_dir.to_path_buf()];
 
-    // repository-barrier-allow: external-model discovery walks user-configured model resources.
-    let Ok(entries) = std::fs::read_dir(current) else {
-        return;
-    };
-
-    for entry in entries.flatten() {
-        if discovered.len() >= MAX_EXTERNAL_MODEL_FILES {
-            return;
-        }
-
-        let Ok(file_type) = entry.file_type() else {
+    while let Some(current) = stack.pop() {
+        // repository-barrier-allow: external-model discovery walks user-configured model resources.
+        let Ok(entries) = std::fs::read_dir(&current) else {
             continue;
         };
-        if file_type.is_symlink() {
-            continue;
-        }
 
-        let path = entry.path();
-        // repository-barrier-allow: classify entries in the external-model resource tree.
-        if file_type.is_dir() {
-            scan_directory_recursive(root_dir, &path, depth + 1, discovered, seen_files);
-            continue;
-        }
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
 
-        // repository-barrier-allow: only regular model artifact files are importable.
-        if !file_type.is_file() || !is_supported_external_model_file(&path) {
-            continue;
-        }
+            let path = entry.path();
+            // repository-barrier-allow: classify entries in the external-model resource tree.
+            if file_type.is_dir() {
+                stack.push(path);
+                continue;
+            }
 
-        // repository-barrier-allow: record size from the discovered model artifact itself.
-        let Ok(metadata) = std::fs::metadata(&path) else {
-            continue;
-        };
-        if metadata.len() == 0 {
-            continue;
-        }
+            // repository-barrier-allow: only regular model artifact files are importable.
+            if !file_type.is_file() || !is_supported_external_model_file(&path) {
+                continue;
+            }
 
-        let canonical = std::fs::canonicalize(&path).unwrap_or(path);
-        let canonical_str = canonical.to_string_lossy().to_string();
-        if !seen_files.insert(canonical_str.clone()) {
-            continue;
-        }
+            // repository-barrier-allow: record size from the discovered model artifact itself.
+            let Ok(metadata) = std::fs::metadata(&path) else {
+                continue;
+            };
+            if metadata.len() == 0 {
+                continue;
+            }
 
-        discovered.push(DiscoveredExternalModel {
-            file_path: PathBuf::from(canonical_str),
-            file_size_bytes: metadata.len() as i64,
-            source_directory: root_dir.to_string_lossy().to_string(),
-        });
+            let canonical = std::fs::canonicalize(&path).unwrap_or(path);
+            let canonical_str = canonical.to_string_lossy().to_string();
+            if !seen_files.insert(canonical_str.clone()) {
+                continue;
+            }
+
+            discovered.push(DiscoveredExternalModel {
+                file_path: PathBuf::from(canonical_str),
+                file_size_bytes: metadata.len() as i64,
+                source_directory: root_dir.to_string_lossy().to_string(),
+            });
+        }
     }
 }
 
@@ -163,17 +155,13 @@ fn scan_external_models_sync(directories: &[String]) -> Vec<DiscoveredExternalMo
     let mut seen_files = HashSet::new();
 
     for dir in directories {
-        if discovered.len() >= MAX_EXTERNAL_MODEL_FILES {
-            break;
-        }
-
         let root = PathBuf::from(dir);
         // repository-barrier-allow: validate each user-configured external-model directory resource.
         if !root.is_dir() {
             continue;
         }
 
-        scan_directory_recursive(&root, &root, 0, &mut discovered, &mut seen_files);
+        scan_directory_tree(&root, &mut discovered, &mut seen_files);
     }
 
     discovered
@@ -325,4 +313,40 @@ pub(super) async fn sync_external_model_directories(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_discovers_models_beyond_depth_eight_and_above_five_thousand_files() {
+        let temp = tempfile::tempdir().expect("tempdir");
+
+        // Deeply nested directory tree (depth 12 > old 8 cap).
+        let mut deep_dir = temp.path().to_path_buf();
+        for level in 0..12 {
+            deep_dir = deep_dir.join(format!("d{level}"));
+        }
+        std::fs::create_dir_all(&deep_dir).expect("create deep dir");
+        std::fs::write(deep_dir.join("deep.gguf"), b"GGUF").expect("write deep model");
+
+        // >5,000 model files across subdirectories without truncation.
+        let bulk_dir = temp.path().join("bulk");
+        std::fs::create_dir_all(&bulk_dir).expect("create bulk dir");
+        for idx in 0..5_005 {
+            std::fs::write(bulk_dir.join(format!("m-{idx}.gguf")), b"GGUF")
+                .expect("write bulk model");
+        }
+
+        #[cfg(unix)]
+        {
+            // Symlink loops must still be skipped cleanly.
+            std::os::unix::fs::symlink(temp.path(), temp.path().join("loop_link"))
+                .expect("create symlink loop");
+        }
+
+        let discovered = scan_external_models_sync(&[temp.path().to_string_lossy().to_string()]);
+        assert_eq!(discovered.len(), 5_006);
+    }
 }

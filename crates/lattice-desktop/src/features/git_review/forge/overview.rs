@@ -26,8 +26,8 @@ use std::sync::Arc;
 /// The largest picture the page may ask for in a description: 5 MiB.
 const IMAGE_LIMIT: u64 = 5 * 1024 * 1024;
 
-/// The most distinct pictures fetched for one answer.
-const MOST_AVATARS: usize = 24;
+/// Maximum concurrent avatar requests in flight against a forge host.
+const AVATAR_FETCH_CONCURRENCY: usize = 8;
 
 impl GitReviewService {
     /// The change request as the last sync read it, with what it lets a
@@ -194,7 +194,7 @@ impl GitReviewService {
     }
 
     /// The pictures of `people` by the address each is served from, as data
-    /// URLs, fetched together; at most [`MOST_AVATARS`] distinct ones.
+    /// URLs, fetched with bounded concurrency across all distinct addresses.
     pub(super) async fn pictures(
         &self,
         forge: &dyn ForgeImagePort,
@@ -202,26 +202,34 @@ impl GitReviewService {
         host: &ForgeHost,
         people: &[&ForgeUser],
     ) -> HashMap<String, String> {
+        use futures::stream::{self, StreamExt};
+
         let Ok(hub) = self.forge_hub() else {
             return HashMap::new();
         };
-        let mut urls: Vec<&str> = Vec::new();
+        let mut urls: Vec<String> = Vec::new();
         for url in people
             .iter()
             .filter_map(|person| person.avatar_url.as_deref())
         {
-            if !urls.contains(&url) && urls.len() < MOST_AVATARS {
-                urls.push(url);
+            if !urls.iter().any(|seen| seen == url) {
+                urls.push(url.to_owned());
             }
         }
-        let fetched = futures::future::join_all(urls.iter().map(|url| async {
-            hub.avatars()
-                .data_url(forge, kind, host, url)
-                .await
-                .map(|data| ((*url).to_owned(), data))
-        }))
-        .await;
-        fetched.into_iter().flatten().collect()
+        stream::iter(urls)
+            .map(|url| {
+                let hub = Arc::clone(&hub);
+                async move {
+                    hub.avatars()
+                        .data_url(forge, kind, host, &url)
+                        .await
+                        .map(|data| (url, data))
+                }
+            })
+            .buffer_unordered(AVATAR_FETCH_CONCURRENCY)
+            .filter_map(|item| async move { item })
+            .collect()
+            .await
     }
 }
 

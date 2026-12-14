@@ -14,13 +14,32 @@ use lattice_core::shared::runtime::jobs::JobStatus;
 use sqlx::{Row, SqliteConnection};
 use std::collections::HashMap;
 
-/// What a saved answer looks like for one item.
+/// What a saved answer looks like for one item (bounded by the physical IPC / in-memory OOM
+/// guard `MAX_CHAT_MESSAGE_CHARS`).
 fn validate_response(
     response: &engine::LearningAssessmentResponse,
     format: engine::LearningItemFormat,
     options: usize,
     left: usize,
     blanks: usize,
+) -> Result<()> {
+    validate_response_with_limit(
+        response,
+        format,
+        options,
+        left,
+        blanks,
+        MAX_CHAT_MESSAGE_CHARS,
+    )
+}
+
+fn validate_response_with_limit(
+    response: &engine::LearningAssessmentResponse,
+    format: engine::LearningItemFormat,
+    options: usize,
+    left: usize,
+    blanks: usize,
+    max_chars: usize,
 ) -> Result<()> {
     use engine::LearningItemFormat as F;
     let total_text = response.text.as_deref().map_or(0, |t| t.chars().count())
@@ -29,11 +48,11 @@ fn validate_response(
             .iter()
             .map(|b| b.chars().count())
             .sum::<usize>();
-    if total_text > MAX_CHAT_MESSAGE_CHARS
+    if total_text > max_chars
         || response
             .artifact_json
             .as_ref()
-            .is_some_and(|v| v.to_string().chars().count() > MAX_CHAT_MESSAGE_CHARS)
+            .is_some_and(|v| v.to_string().chars().count() > max_chars)
     {
         return Err(invalid("This answer is longer than a quiz answer may be."));
     }
@@ -771,26 +790,30 @@ mod tests {
 
     #[test]
     fn the_blanks_of_a_cloze_answer_share_the_chat_limit() {
+        let limit = 4_096;
         let blanks = |count: usize| {
             let mut response = engine::LearningAssessmentResponse::empty("item");
-            response.blank_responses = vec!["x".repeat(MAX_CHAT_MESSAGE_CHARS / 4); count];
+            response.blank_responses = vec!["x".repeat(limit / 4); count];
             response
         };
-        assert!(validate_response(&blanks(4), Format::Cloze, 0, 0, 5).is_ok());
-        assert!(validate_response(&blanks(5), Format::Cloze, 0, 0, 5).is_err());
+        assert!(validate_response_with_limit(&blanks(4), Format::Cloze, 0, 0, 5, limit).is_ok());
+        assert!(validate_response_with_limit(&blanks(5), Format::Cloze, 0, 0, 5, limit).is_err());
     }
 
     #[test]
     fn an_artifact_answer_is_measured_in_characters_not_bytes() {
+        let limit = 4_096;
         let artifact = |letters: usize| {
             let mut response = engine::LearningAssessmentResponse::empty("item");
             response.artifact_json = Some(serde_json::json!({"notes": "é".repeat(letters)}));
             response
         };
-        let half = MAX_CHAT_MESSAGE_CHARS / 2;
-        assert!(validate_response(&artifact(half), Format::Artifact, 0, 0, 0).is_ok());
+        let half = limit / 2;
         assert!(
-            validate_response(&artifact(MAX_CHAT_MESSAGE_CHARS), Format::Artifact, 0, 0, 0)
+            validate_response_with_limit(&artifact(half), Format::Artifact, 0, 0, 0, limit).is_ok()
+        );
+        assert!(
+            validate_response_with_limit(&artifact(limit), Format::Artifact, 0, 0, 0, limit)
                 .is_err()
         );
     }

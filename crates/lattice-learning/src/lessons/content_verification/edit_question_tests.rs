@@ -760,10 +760,6 @@ async fn each_content_refusal_gives_its_text_and_writes_nothing() -> Result<()> 
             vec![replace("/choices/0/correct", false)],
             "Mark a choice as the right answer.",
         ),
-        (
-            (4..9).map(add_choice).collect(),
-            "Choices can have at most 8.",
-        ),
     ];
 
     for (ops, text) in cases {
@@ -771,6 +767,11 @@ async fn each_content_refusal_gives_its_text_and_writes_nothing() -> Result<()> 
         assert_eq!(refused(result), text);
         assert_eq!(snapshot(&course).await?, seen);
     }
+
+    // Expanding past 8 choices is permitted without an arbitrary upper ceiling.
+    edit(&course, 0, (4..10).map(add_choice).collect()).await?;
+    let expanded: Vec<String> = serde_json::from_str(&rows(&course).await?[0].1)?;
+    assert_eq!(expanded.len(), 10);
     Ok(())
 }
 

@@ -1,8 +1,9 @@
 //! Every read and write of `batch_import_items`.
 use super::items::{BatchItem, ItemCounts, ItemState};
 use lattice_core::shared::error::Result;
+use lattice_core::shared::persistence::bind_limit::rows_per_statement;
 use lattice_core::shared::persistence::{Database, WriteTx};
-use sqlx::{sqlite::SqliteRow, Row, SqliteConnection};
+use sqlx::{sqlite::SqliteRow, QueryBuilder, Row, Sqlite, SqliteConnection};
 use std::collections::HashMap;
 
 fn now() -> i64 {
@@ -35,16 +36,29 @@ impl BatchItems {
     }
 
     /// Saves a new import's items, pending, in the order given.
+    ///
+    /// Multi-row `INSERT` statements are chunked via `rows_per_statement(5, 0)`
+    /// (5 bound columns per item) so batches of 10,000+ files or URLs stay
+    /// within SQLite's 32,766 host-parameter limit in a single transaction.
     pub async fn insert_in(tx: &mut WriteTx, job_id: &str, targets: &[String]) -> Result<()> {
-        for (position, target) in targets.iter().enumerate() {
-            sqlx::query("INSERT INTO batch_import_items(id,job_id,position,target,status) VALUES(?,?,?,?,'pending')")
-                .bind(uuid::Uuid::new_v4().to_string())
-                .bind(job_id)
-                .bind(i64::try_from(position).unwrap_or(i64::MAX))
-                .bind(target)
-                .execute(&mut **tx)
-                .await
-                ?;
+        if targets.is_empty() {
+            return Ok(());
+        }
+        const ROWS_PER_STATEMENT: usize = rows_per_statement(5, 0);
+        for (chunk_idx, chunk) in targets.chunks(ROWS_PER_STATEMENT).enumerate() {
+            let base_position = chunk_idx * ROWS_PER_STATEMENT;
+            let mut query_builder: QueryBuilder<Sqlite> = QueryBuilder::new(
+                "INSERT INTO batch_import_items(id, job_id, position, target, status) ",
+            );
+            query_builder.push_values(chunk.iter().enumerate(), |mut b, (offset, target)| {
+                let position = i64::try_from(base_position + offset).unwrap_or(i64::MAX);
+                b.push_bind(uuid::Uuid::new_v4().to_string())
+                    .push_bind(job_id)
+                    .push_bind(position)
+                    .push_bind(target)
+                    .push_bind("pending");
+            });
+            query_builder.build().execute(&mut **tx).await?;
         }
         Ok(())
     }

@@ -240,6 +240,7 @@ fn main() {
                     "release_message_images",
                     "restage_message_image",
                     "compact_conversation",
+                    "cancel_conversation_compaction",
                     "get_conversation_memory",
                     "manage_knowledge",
                     "add_documents_to_library",

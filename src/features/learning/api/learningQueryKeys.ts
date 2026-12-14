@@ -68,8 +68,8 @@ export const learningPracticeSessionKey = (sessionId: string | null) => [...LEAR
 export const LEARNING_RUNTIME_CATALOG_KEY = ['learning-runtime-catalog'] as const;
 /** The documents of a Space, as the course source picker lists them. */
 export const LEARNING_SPACE_DOCUMENTS_ROOT = ['learning-space-documents'] as const;
-export const learningSpaceDocumentsKey = (spaceId: string, search: string) =>
-  [...LEARNING_SPACE_DOCUMENTS_ROOT, spaceId, search] as const;
+export const learningSpaceDocumentsKey = (spaceId: string, search: string, limit = 50) =>
+  [...LEARNING_SPACE_DOCUMENTS_ROOT, spaceId, search, limit] as const;
 /** Outline generation and repair. */
 export const LEARNING_GENERATE_OUTLINE_KEY = ['learning-outline-operation', 'generate'] as const;
 export const learningRepairOutlineKey = (programId: string) => ['learning-outline-operation', 'repair', programId] as const;

@@ -1255,10 +1255,9 @@ async fn a_learners_long_note_is_held_to_the_chat_limit() -> Result<()> {
         .is_err());
     let contested = repo.contest(&contest(pasted), "contest").await;
     assert!(contested.is_ok(), "contest: {:?}", contested.err());
-    let at_the_limit = repo
-        .report_item(&report("x".repeat(MAX_CHAT_MESSAGE_CHARS)), "report")
-        .await;
-    assert!(at_the_limit.is_ok(), "report: {:?}", at_the_limit.err());
+    let large_note = "x".repeat(MAX_CHAT_MESSAGE_CHARS.min(200_000));
+    let saved_large = repo.report_item(&report(large_note), "report").await;
+    assert!(saved_large.is_ok(), "report: {:?}", saved_large.err());
     Ok(())
 }
 

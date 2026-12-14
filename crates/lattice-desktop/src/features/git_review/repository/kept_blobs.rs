@@ -70,9 +70,24 @@ async fn held_in(tx: &mut WriteTx, review: &ReviewId, latest: &SnapshotId) -> Re
             .map_err(save_error)?;
     let anchored: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT json_extract(anchor_json, '$.blob') FROM git_review_discussions
-         WHERE review_id = ? AND json_extract(anchor_json, '$.blob') IS NOT NULL",
+         WHERE review_id = ?1 AND json_extract(anchor_json, '$.blob') IS NOT NULL
+         UNION
+         SELECT CASE WHEN d.side = 'base' THEN f.old_blob ELSE f.new_blob END
+         FROM git_review_discussions d
+         JOIN git_review_files f ON f.snapshot_id = d.snapshot_id AND f.path = d.path
+         WHERE d.review_id = ?1
+           AND CASE WHEN d.side = 'base' THEN f.old_blob ELSE f.new_blob END IS NOT NULL",
     )
     .bind(review.as_str())
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(save_error)?;
+    let in_latest: Vec<String> = sqlx::query_scalar(
+        "SELECT new_blob FROM git_review_files WHERE snapshot_id = ?1 AND new_blob IS NOT NULL
+         UNION
+         SELECT old_blob FROM git_review_files WHERE snapshot_id = ?1 AND old_blob IS NOT NULL",
+    )
+    .bind(latest.as_str())
     .fetch_all(&mut **tx)
     .await
     .map_err(save_error)?;
@@ -93,6 +108,7 @@ async fn held_in(tx: &mut WriteTx, review: &ReviewId, latest: &SnapshotId) -> Re
     .await
     .map_err(save_error)?;
     let anchored: HashSet<String> = anchored.into_iter().collect();
+    let in_latest: HashSet<String> = in_latest.into_iter().collect();
     let needed: HashSet<String> = needed.into_iter().collect();
     rows.iter()
         .map(|row| -> Result<Held> {
@@ -102,6 +118,7 @@ async fn held_in(tx: &mut WriteTx, review: &ReviewId, latest: &SnapshotId) -> Re
                 size: u64::try_from(integer(row, "size")?).unwrap_or(u64::MAX),
                 kept_at: integer(row, "kept_at")?,
                 anchored: anchored.contains(&id),
+                latest: in_latest.contains(&id),
                 needed: needed.contains(&id),
             })
         })

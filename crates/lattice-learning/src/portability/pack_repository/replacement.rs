@@ -6,7 +6,7 @@ use super::{
     records::BackupExportRecord,
 };
 use crate::{
-    pack::{decode_learning_pack, encode_learning_pack},
+    pack::encode_learning_pack_with_manifest,
     portability_dto::{ExportLearningPackRequestDto, LearningPackExportOptionsDto},
 };
 use lattice_core::shared::error::Result;
@@ -293,17 +293,14 @@ async fn backup_if_present(
         },
     };
     let snapshot = export::snapshot_on(connection, program_id, &request.options).await?;
-    let (bytes, decoded) = tokio::task::spawn_blocking(move || -> Result<_> {
-        let bytes = encode_learning_pack(snapshot)?;
-        let decoded = decode_learning_pack(&bytes)?;
-        Ok((bytes, decoded))
-    })
-    .await
-    .map_err(|error| {
-        lattice_core::shared::error::AppError::InternalError(format!(
-            "Learning pack backup compression task failed: {error}"
-        ))
-    })??;
+    let (bytes, manifest) =
+        tokio::task::spawn_blocking(move || encode_learning_pack_with_manifest(snapshot))
+            .await
+            .map_err(|error| {
+                lattice_core::shared::error::AppError::InternalError(format!(
+                    "Learning pack backup compression task failed: {error}"
+                ))
+            })??;
     let path = managed_path(managed_dir, &format!("backup-{id}")).await?;
     atomic_write(&path, &bytes).await?;
     Ok(Some(BackupExportRecord {
@@ -311,12 +308,12 @@ async fn backup_if_present(
         program_id: program_id.into(),
         payload_hash: hash(&request)?,
         operation_id: request.operation_id,
-        format_version: i64::from(decoded.manifest.version),
-        root_sha256: decoded.manifest.root_sha256.clone(),
+        format_version: i64::from(manifest.version),
+        root_sha256: manifest.root_sha256.clone(),
         destination_path: path.to_string_lossy().into_owned(),
-        privacy_manifest_json: json_string(&decoded.manifest.privacy)?,
-        entry_manifest_json: json_string(&decoded.manifest.entries)?,
-        manifest_json: json_string(&decoded.manifest)?,
+        privacy_manifest_json: json_string(&manifest.privacy)?,
+        entry_manifest_json: json_string(&manifest.entries)?,
+        manifest_json: json_string(&manifest)?,
         created_at: now(),
     }))
 }

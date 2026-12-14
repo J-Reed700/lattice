@@ -170,9 +170,9 @@ function ReadingPage({ readPath, load, title, showTitle = false, originalUrl, li
           </div>
           {showLinks && links.length > 0 && (
             <div className="mt-2.5 flex max-h-36 flex-col gap-1.5 overflow-auto rounded-xl border border-border-subtle bg-surface p-3">
-              {links.slice(0, 20).map((link) => (
+              {links.map((link, index) => (
                 <button
-                  key={link}
+                  key={`${link}-${index}`}
                   type="button"
                   className="break-all text-left text-xs text-accent hover:underline"
                   onClick={handleAsyncEvent(() => openExternalUrl(link))}
@@ -180,11 +180,6 @@ function ReadingPage({ readPath, load, title, showTitle = false, originalUrl, li
                   {link}
                 </button>
               ))}
-              {links.length > 20 && (
-                <p className="text-xs text-text-secondary">
-                  Showing 20 of {links.length} links
-                </p>
-              )}
             </div>
           )}
         </div>

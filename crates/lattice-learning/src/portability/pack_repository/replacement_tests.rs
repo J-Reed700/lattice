@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     dto::LearningProgramDto,
+    pack::decode_learning_pack,
     pack_repository::LearningPackRepository,
     portability_dto::{LearningPackConflictPolicy, PreviewLearningPackImportRequestDto},
     repository::LearningRepository,

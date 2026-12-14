@@ -64,9 +64,6 @@ impl RecentDocumentsRepositoryPort for RecentDocumentsRepository {
         .execute(&mut *tx)
         .await?;
 
-        // Tracking and bounded-history eviction succeed or roll back together.
-        sqlx::query("DELETE FROM recent_documents WHERE document_id NOT IN (SELECT document_id FROM recent_documents ORDER BY last_accessed_at DESC, rowid DESC LIMIT 50)")
-            .execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -185,40 +182,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tracking_and_eviction_roll_back_together() {
+    async fn tracking_above_fifty_documents_retains_full_history_and_honors_limit() {
         let pool = create_test_pool().await;
         setup_schema(&pool).await;
-        sqlx::raw_sql("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<51)
-            INSERT INTO documents (id, file_path, file_name, size_bytes, modified_at, checksum) SELECT 'old-'||x, '/test/old-'||x, 'old', 0, '2020-01-01T00:00:00Z', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' FROM n;
-            INSERT INTO recent_documents (id, document_id, last_accessed_at, access_count)
-                SELECT id, id, '2020-01-01', 1 FROM documents WHERE id LIKE 'old-%';
-            CREATE TRIGGER reject_eviction BEFORE DELETE ON recent_documents BEGIN SELECT RAISE(ABORT, 'eviction failure'); END;")
+        sqlx::raw_sql("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<55)
+            INSERT INTO documents (id, file_path, file_name, size_bytes, modified_at, checksum) SELECT 'old-'||x, '/test/old-'||x, 'old', 0, '2020-01-01T00:00:00Z', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' FROM n;")
             .execute(&pool).await.unwrap();
         let repo = RecentDocumentsRepository::new(Database::new(pool.clone()));
-        assert!(repo.track_access("doc1").await.is_err());
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM recent_documents")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(count, 51);
-        let tracked: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM recent_documents WHERE document_id='doc1'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(tracked, 0);
-        sqlx::query("DROP TRIGGER reject_eviction")
-            .execute(&pool)
-            .await
-            .unwrap();
+        for x in 1..=55 {
+            repo.track_access(&format!("old-{x}")).await.unwrap();
+        }
         repo.track_access("doc1").await.unwrap();
-        let records = repo.get_recent_documents(usize::MAX).await.unwrap();
-        assert_eq!(records.len(), 50);
-        assert_eq!(records[0].document_id, "doc1");
-        assert!(!records[0].id.is_empty());
-        repo.track_access("doc1").await.unwrap();
+        repo.track_access("doc2").await.unwrap();
+
+        let all_records = repo.get_recent_documents(usize::MAX).await.unwrap();
+        assert_eq!(all_records.len(), 57);
+        assert_eq!(all_records[0].document_id, "doc2");
+        assert_eq!(all_records[1].document_id, "doc1");
+        assert!(!all_records[0].id.is_empty());
+
+        let limited = repo.get_recent_documents(10).await.unwrap();
+        assert_eq!(limited.len(), 10);
+        assert_eq!(limited[0].document_id, "doc2");
+
+        repo.track_access("doc2").await.unwrap();
         let tracked = repo.get_recent_documents(1).await.unwrap();
-        assert_eq!(tracked[0].id, records[0].id);
+        assert_eq!(tracked[0].id, all_records[0].id);
         assert_eq!(tracked[0].access_count, 2);
     }
 

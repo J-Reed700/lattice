@@ -1,5 +1,8 @@
 //! The search implementations behind the commands: fast, semantic, hybrid, full and similar-document.
 
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::features::search::query_cache::{CachedSearchResult, QueryCacheKey};
@@ -12,6 +15,185 @@ use lattice_core::application::ports::DocumentRepository;
 use lattice_core::shared::error::AppError;
 
 use super::enrichment::{enrich_hybrid_results, enrich_vector_results, LibraryMode};
+
+/// Parsed representation of `SearchOptions.filter`.
+#[derive(Debug, Default)]
+pub(super) struct ParsedSearchFilter {
+    pub space_id: Option<String>,
+    pub tags: Vec<String>,
+    pub document_id: Option<String>,
+    pub metadata: HashMap<String, String>,
+}
+
+impl ParsedSearchFilter {
+    pub(super) fn from_options(raw: Option<&HashMap<String, String>>) -> Self {
+        let Some(raw) = raw else {
+            return Self::default();
+        };
+        let mut parsed = Self::default();
+        for (raw_key, raw_val) in raw {
+            let key = raw_key.trim();
+            let val = raw_val.trim();
+            if key.is_empty() || val.is_empty() {
+                continue;
+            }
+            match key {
+                "space_id" | "spaceId" => parsed.space_id = Some(val.to_string()),
+                "document_id" | "documentId" => parsed.document_id = Some(val.to_string()),
+                "tag" | "tags" => {
+                    for item in val.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                        parsed.tags.push(item.to_string());
+                    }
+                }
+                _ => {
+                    parsed.metadata.insert(key.to_string(), val.to_string());
+                }
+            }
+        }
+        parsed
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_active(&self) -> bool {
+        self.space_id.is_some()
+            || !self.tags.is_empty()
+            || self.document_id.is_some()
+            || !self.metadata.is_empty()
+    }
+}
+
+fn intersect_allowlist(current: &mut Option<HashSet<String>>, next: HashSet<String>) {
+    match current {
+        Some(existing) => existing.retain(|id| next.contains(id)),
+        None => *current = Some(next),
+    }
+}
+
+pub(super) fn matches_metadata_filter(
+    result: &SearchResultDto,
+    metadata_filter: &HashMap<String, String>,
+    allowed_document_ids: Option<&HashSet<String>>,
+) -> bool {
+    if let Some(allowed) = allowed_document_ids {
+        let Some(doc_id) = result.document_id.as_deref() else {
+            return false;
+        };
+        if !allowed.contains(doc_id) {
+            return false;
+        }
+    }
+
+    metadata_filter
+        .iter()
+        .all(|(key, expected)| matches_single_metadata_entry(result, key, expected))
+}
+
+fn matches_single_metadata_entry(result: &SearchResultDto, key: &str, expected: &str) -> bool {
+    match key {
+        "id" | "chunk_id" | "chunkId" => result.id == expected,
+        "title" | "filename" | "file_name" | "fileName" => {
+            result.title.eq_ignore_ascii_case(expected)
+                || result
+                    .metadata
+                    .get("filename")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(expected))
+        }
+        "path" | "file_path" | "filePath" => {
+            result.path.as_deref() == Some(expected)
+                || result.metadata.get("path").and_then(|v| v.as_str()) == Some(expected)
+        }
+        "path_prefix" | "pathPrefix" => result
+            .path
+            .as_deref()
+            .or_else(|| result.metadata.get("path").and_then(|v| v.as_str()))
+            .is_some_and(|p| p.starts_with(expected)),
+        "file_type" | "fileType" | "mime_type" | "mimeType" | "extension" => {
+            let expected_ext = expected.trim_start_matches('.');
+            let meta_match = result
+                .metadata
+                .get("file_type")
+                .or_else(|| result.metadata.get("mime_type"))
+                .and_then(|v| v.as_str())
+                .is_some_and(|actual| {
+                    actual.eq_ignore_ascii_case(expected)
+                        || actual
+                            .trim_start_matches('.')
+                            .eq_ignore_ascii_case(expected_ext)
+                });
+            if meta_match {
+                return true;
+            }
+            result
+                .path
+                .as_deref()
+                .or(Some(result.title.as_str()))
+                .and_then(|p| Path::new(p).extension())
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(expected_ext))
+        }
+        _ => match result.metadata.get(key) {
+            Some(serde_json::Value::String(actual)) => actual.eq_ignore_ascii_case(expected),
+            Some(serde_json::Value::Number(num)) => num.to_string() == expected,
+            Some(serde_json::Value::Bool(flag)) => flag.to_string().eq_ignore_ascii_case(expected),
+            Some(serde_json::Value::Array(items)) => items.iter().any(|item| {
+                item.as_str()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(expected))
+            }),
+            _ => false,
+        },
+    }
+}
+
+/// Iteratively widens `fetch_limit` (`limit * 4 -> limit * 16 -> limit * 64 -> ...`)
+/// whenever post-retrieval filtering is active, unfiltered candidates saturate
+/// `fetch_limit`, and fewer than `limit` matching results have been collected.
+pub(super) async fn collect_filtered_search_results<F, Fut>(
+    limit: usize,
+    needs_post_filter: bool,
+    metadata_filter: &HashMap<String, String>,
+    allowed_document_ids: Option<&HashSet<String>>,
+    mut fetch_batch: F,
+) -> Result<Vec<SearchResultDto>, AppError>
+where
+    F: FnMut(usize) -> Fut,
+    Fut: Future<Output = Result<(usize, Vec<SearchResultDto>), AppError>>,
+{
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    if !needs_post_filter {
+        let (_, mut results) = fetch_batch(limit).await?;
+        results.truncate(limit);
+        return Ok(results);
+    }
+
+    let mut fetch_limit = limit.saturating_mul(4);
+    let mut prev_raw_count: Option<usize> = None;
+
+    loop {
+        let (raw_count, enriched) = fetch_batch(fetch_limit).await?;
+        let mut filtered: Vec<SearchResultDto> = enriched
+            .into_iter()
+            .filter(|r| matches_metadata_filter(r, metadata_filter, allowed_document_ids))
+            .collect();
+
+        let saturated = raw_count >= fetch_limit;
+        let made_progress = prev_raw_count != Some(raw_count);
+        if filtered.len() >= limit || !saturated || !made_progress || fetch_limit == usize::MAX {
+            filtered.truncate(limit);
+            return Ok(filtered);
+        }
+
+        prev_raw_count = Some(raw_count);
+        let next_limit = fetch_limit.saturating_mul(4);
+        if next_limit <= fetch_limit {
+            filtered.truncate(limit);
+            return Ok(filtered);
+        }
+        fetch_limit = next_limit;
+    }
+}
 
 /// Implementation: Fast lightweight search returning minimal data (IDs and scores only).
 ///
@@ -283,29 +465,67 @@ pub async fn search_documents_impl(
 
     container.metrics().record_cache_miss();
 
-    let embedding_service = container.get_or_load_embedding().await?;
+    let parsed_filter = ParsedSearchFilter::from_options(options.filter.as_ref());
+    let mut allowed_docs: Option<HashSet<String>> = None;
+    if let Some(ref doc_id) = parsed_filter.document_id {
+        intersect_allowlist(&mut allowed_docs, HashSet::from([doc_id.clone()]));
+    }
+    if !parsed_filter.tags.is_empty() {
+        let tag_service = container.library.tag_service();
+        for tag in &parsed_filter.tags {
+            let tagged_ids = tag_service.search_documents_by_tag(tag).await?;
+            intersect_allowlist(&mut allowed_docs, tagged_ids.into_iter().collect());
+        }
+    }
+    if search_mode != LibraryMode::Keyword {
+        if let Some(ref space_id) = parsed_filter.space_id {
+            let space_ids = crate::features::search::repository::document_ids_in_space(
+                container.database(),
+                space_id,
+            )
+            .await?;
+            intersect_allowlist(&mut allowed_docs, space_ids);
+        }
+    }
 
-    let enrichment_service = container.search_enrichment_service();
-
-    let search_results: Vec<SearchResultDto> = match search_mode {
-        LibraryMode::Vector => {
-            let query_embedding = embedding_service.embed_query(&options.query).await?;
-            let search_service = container.search_service();
-            let results = search_service.search_with_threshold(
-                &query_embedding,
+    let search_results: Vec<SearchResultDto> =
+        if allowed_docs.as_ref().is_some_and(HashSet::is_empty) {
+            Vec::new()
+        } else {
+            if search_mode != LibraryMode::Keyword {
+                let _ = container.get_or_load_embedding().await?;
+            }
+            let enrichment_service = container.search_enrichment_service();
+            let hybrid_use_case = container.hybrid_search_use_case();
+            let needs_post_filter = !parsed_filter.metadata.is_empty();
+            let space_id = parsed_filter.space_id.as_deref();
+            let allowed_ref = allowed_docs.as_ref();
+            let query = &options.query;
+            collect_filtered_search_results(
                 limit,
-                lattice_core::shared::constants::MIN_SIMILARITY_SCORE,
-            )?;
-            enrich_vector_results(results, enrichment_service).await?
-        }
-        LibraryMode::Keyword | LibraryMode::Hybrid => {
-            let response = container
-                .hybrid_search_use_case()
-                .execute(search_mode.request(&options.query, limit))
-                .await?;
-            enrich_hybrid_results(response.results, enrichment_service).await?
-        }
-    };
+                needs_post_filter,
+                &parsed_filter.metadata,
+                allowed_ref,
+                |fetch_limit| {
+                    let hybrid_use_case = Arc::clone(&hybrid_use_case);
+                    let enrichment_service = Arc::clone(&enrichment_service);
+                    async move {
+                        let response = hybrid_use_case
+                            .execute_scoped(
+                                search_mode.request(query, fetch_limit),
+                                space_id,
+                                allowed_ref,
+                            )
+                            .await?;
+                        let raw_count = response.results.len();
+                        let enriched =
+                            enrich_hybrid_results(response.results, enrichment_service).await?;
+                        Ok((raw_count, enriched))
+                    }
+                },
+            )
+            .await?
+        };
 
     let execution_time_ms = start_time.elapsed().as_millis() as u64;
     container.metrics().record_search(execution_time_ms);

@@ -3,9 +3,9 @@
 //! Generates vector embeddings for multiple text inputs efficiently.
 //!
 //! This use case orchestrates:
-//! 1. Batch validation (size limits)
-//! 2. Individual text validation (non-empty, length limits)
-//! 3. Batch embedding generation (optimized for GPU/remote APIs)
+//! 1. Batch validation (non-empty)
+//! 2. Individual text validation (non-empty)
+//! 3. Chunked batch embedding generation (internal sub-batches of 64)
 //! 4. Order preservation (output matches input order)
 
 use std::sync::Arc;
@@ -16,18 +16,20 @@ use crate::features::embedding::dto::{
 use lattice_core::application::ports::EmbeddingPort;
 use lattice_core::shared::error::{AppError, Result};
 
-/// Maximum batch size (100 items)
-const MAX_BATCH_SIZE: usize = 100;
-
 /// Minimum batch size (1 item)
 const MIN_BATCH_SIZE: usize = 1;
 
+/// Internal sub-batch size sent to `EmbeddingPort::embed_batch` per call so
+/// arbitrarily large batches scale cleanly without overwhelming a single
+/// inference request.
+const EMBEDDING_CHUNK_SIZE: usize = 64;
+
 /// Generate batch embeddings use case.
 ///
-/// Generates embeddings for multiple texts in a single batch:
+/// Generates embeddings for multiple texts in bounded internal sub-batches:
 /// - More efficient than repeated single calls
 /// - Optimized for GPU/remote API batching
-/// - Preserves input order
+/// - Preserves input order across arbitrary batch sizes
 ///
 /// ## Dependencies
 ///
@@ -48,25 +50,17 @@ impl GenerateBatchEmbeddingsUseCase {
     ///
     /// Returns error if:
     /// - Batch is empty
-    /// - Batch exceeds max size (100 items)
     /// - Any text is empty
     /// - Embedding generation fails
     pub async fn execute(
         &self,
         request: GenerateBatchEmbeddingsRequestDto,
     ) -> Result<GenerateBatchEmbeddingsResponseDto> {
-        // 1. Validate batch size
+        // 1. Validate batch is non-empty
         let batch_size = request.texts.len();
 
         if batch_size < MIN_BATCH_SIZE {
             return Err(AppError::InvalidInput("Batch cannot be empty".to_string()));
-        }
-
-        if batch_size > MAX_BATCH_SIZE {
-            return Err(AppError::InvalidInput(format!(
-                "Batch size exceeds maximum of {} items (got {} items)",
-                MAX_BATCH_SIZE, batch_size
-            )));
         }
 
         // 2. Validate each text
@@ -83,24 +77,23 @@ impl GenerateBatchEmbeddingsUseCase {
         let normalized_texts: Vec<String> =
             request.texts.iter().map(|t| t.trim().to_string()).collect();
 
-        // 4. Generate embeddings via port
-        let embeddings = self
-            .embedding_service
-            .embed_batch(&normalized_texts)
-            .await?;
-
-        // 5. Validate response
-        if embeddings.len() != batch_size {
-            return Err(AppError::EmbeddingFailed {
-                reason: format!(
-                    "Batch embedding response size mismatch: expected {}, got {}",
-                    batch_size,
-                    embeddings.len()
-                ),
-            });
+        // 4. Generate embeddings via port in internal chunks of 64, preserving order
+        let mut embeddings = Vec::with_capacity(batch_size);
+        for chunk in normalized_texts.chunks(EMBEDDING_CHUNK_SIZE) {
+            let chunk_embeddings = self.embedding_service.embed_batch(chunk).await?;
+            if chunk_embeddings.len() != chunk.len() {
+                return Err(AppError::EmbeddingFailed {
+                    reason: format!(
+                        "Batch embedding response size mismatch: expected {}, got {}",
+                        chunk.len(),
+                        chunk_embeddings.len()
+                    ),
+                });
+            }
+            embeddings.extend(chunk_embeddings);
         }
 
-        // 6. Return response
+        // 5. Return response
         Ok(GenerateBatchEmbeddingsResponseDto { embeddings })
     }
 }
@@ -114,6 +107,7 @@ mod tests {
     struct MockEmbeddingService {
         dimension: usize,
         should_fail: bool,
+        chunk_sizes: parking_lot::Mutex<Vec<usize>>,
     }
 
     impl MockEmbeddingService {
@@ -121,6 +115,7 @@ mod tests {
             Self {
                 dimension,
                 should_fail: false,
+                chunk_sizes: parking_lot::Mutex::new(Vec::new()),
             }
         }
 
@@ -128,6 +123,7 @@ mod tests {
             Self {
                 dimension: 384,
                 should_fail: true,
+                chunk_sizes: parking_lot::Mutex::new(Vec::new()),
             }
         }
     }
@@ -139,6 +135,7 @@ mod tests {
         }
 
         async fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+            self.chunk_sizes.lock().push(texts.len());
             if self.should_fail {
                 return Err(AppError::EmbeddingFailed {
                     reason: "Batch model error".to_string(),
@@ -191,11 +188,9 @@ mod tests {
     #[tokio::test]
     async fn test_generate_batch_embeddings_large_batch() {
         let mock_service = Arc::new(MockEmbeddingService::new(384));
-        let use_case = GenerateBatchEmbeddingsUseCase::new(mock_service);
+        let use_case = GenerateBatchEmbeddingsUseCase::new(mock_service.clone());
 
-        let texts: Vec<String> = (0..MAX_BATCH_SIZE)
-            .map(|i| format!("Document number {}", i))
-            .collect();
+        let texts: Vec<String> = (0..100).map(|i| format!("Document number {}", i)).collect();
 
         let result = use_case
             .execute(GenerateBatchEmbeddingsRequestDto { texts })
@@ -203,31 +198,32 @@ mod tests {
 
         assert!(result.is_ok());
         let response = result.unwrap();
-        assert_eq!(response.embeddings.len(), MAX_BATCH_SIZE);
+        assert_eq!(response.embeddings.len(), 100);
+        assert_eq!(*mock_service.chunk_sizes.lock(), vec![64, 36]);
     }
 
     #[tokio::test]
     async fn test_generate_batch_embeddings_too_large() {
         let mock_service = Arc::new(MockEmbeddingService::new(384));
-        let use_case = GenerateBatchEmbeddingsUseCase::new(mock_service);
+        let use_case = GenerateBatchEmbeddingsUseCase::new(mock_service.clone());
 
-        // Exceed max batch size
-        let texts: Vec<String> = (0..MAX_BATCH_SIZE + 1)
-            .map(|i| format!("Document {}", i))
+        // Batches exceeding the legacy 100-item ceiling succeed via internal 64-item chunking
+        let texts: Vec<String> = (0..150)
+            .map(|i| format!("Document {}", "x".repeat(i + 1)))
             .collect();
 
         let result = use_case
-            .execute(GenerateBatchEmbeddingsRequestDto { texts })
+            .execute(GenerateBatchEmbeddingsRequestDto {
+                texts: texts.clone(),
+            })
             .await;
 
-        assert!(result.is_err());
-        match result.unwrap_err() {
-            AppError::InvalidInput(msg) => {
-                assert!(msg.contains("exceeds maximum"));
-                assert!(msg.contains(&MAX_BATCH_SIZE.to_string()));
-            }
-            _ => panic!("Expected InvalidInput error"),
-        }
+        assert!(result.is_ok());
+        let response = result.unwrap();
+        assert_eq!(response.embeddings.len(), 150);
+        assert_eq!(*mock_service.chunk_sizes.lock(), vec![64, 64, 22]);
+        assert!(response.embeddings[0][0] < response.embeddings[75][0]);
+        assert!(response.embeddings[75][0] < response.embeddings[149][0]);
     }
 
     #[tokio::test]

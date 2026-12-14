@@ -272,3 +272,34 @@ describe('a repository with more refs than one read returns', () => {
     expect(onApply).toHaveBeenLastCalledWith({ mode: 'branch', head: 'main', base: 'HEAD~3' });
   });
 });
+
+describe('a repository with more commits than one read returns', () => {
+  const manyCommits = Array.from({ length: 240 }, (_, at) =>
+    commitFixture(`c${String(at).padStart(6, '0')}`, `Commit ${at}`),
+  );
+
+  it('loads older commits past the initial 200 limit when requested', async () => {
+    const onApply = vi.fn<(comparison: Comparison) => void>();
+    const gitReviewListRefs = vi.fn().mockResolvedValue(ok(refs));
+    const gitReviewListCommits = vi.fn((_root: string, _head: string, options?: { limit?: number | null }) =>
+      Promise.resolve(ok(manyCommits.slice(0, options?.limit ?? 200))),
+    );
+    renderWithApi(<ComparisonPicker repository={repositoryFixture()} submitLabel="Compare" onApply={onApply} />, {
+      gitReviewListRefs,
+      gitReviewListCommits,
+    });
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('tab', { name: 'Commit' }));
+    await waitFor(() => expect(gitReviewListCommits).toHaveBeenCalledWith(ROOT, 'feat/review', { limit: 200 }));
+
+    const loadOlder = await screen.findByRole('button', { name: 'Load older commits' });
+    await user.click(loadOlder);
+    await waitFor(() => expect(gitReviewListCommits).toHaveBeenLastCalledWith(ROOT, 'feat/review', { limit: 400 }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Load older commits' })).not.toBeInTheDocument());
+
+    await choose(user, 'Commit', /^Commit 235/);
+    await apply(user);
+    expect(onApply).toHaveBeenCalledWith({ mode: 'commit', commit: 'c000235'.padEnd(40, '0') });
+  });
+});

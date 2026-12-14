@@ -657,7 +657,7 @@ fn blame_follows_a_renamed_file_and_says_where_the_lines_came_from() {
 }
 
 #[test]
-fn blame_is_clipped_to_two_thousand_lines_and_an_empty_span_has_none() {
+fn blame_covers_full_spans_past_two_thousand_lines_and_an_empty_span_has_none() {
     let Some(repo) = Repo::init(false) else {
         return;
     };
@@ -673,8 +673,9 @@ fn blame_is_clipped_to_two_thousand_lines_and_an_empty_span_has_none() {
         )
         .unwrap();
     let covered: u32 = spans.iter().map(|span| span.lines.count()).sum();
-    assert_eq!(covered, 2_000);
+    assert_eq!(covered, 2_500);
     assert_eq!(spans[0].lines.start(), 1);
+    assert_eq!(spans.last().unwrap().lines.last(), Some(2_500));
     assert!(port
         .blame(
             &commit_id(&head),

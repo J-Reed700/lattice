@@ -77,6 +77,7 @@ const cases: Case[] = [
   ['regenerateResponse without a model sends null', () => chatApi.regenerateResponse('c1'), 'regenerate_response', { conversationId: 'c1', toolPreferences: undefined, requestId: undefined, model: null }],
   ['compactConversation with a count', () => chatApi.compactConversation('c1', 6), 'compact_conversation', { request: { conversationId: 'c1', keepRecentMessages: 6 } }],
   ['compactConversation without a count sends null', () => chatApi.compactConversation('c1'), 'compact_conversation', { request: { conversationId: 'c1', keepRecentMessages: null } }],
+  ['cancelConversationCompaction', () => chatApi.cancelConversationCompaction('c1'), 'cancel_conversation_compaction', { conversationId: 'c1' }],
   ['manageKnowledge', () => chatApi.manageKnowledge({ action: 'list' } as never), 'manage_knowledge', { request: { action: 'list' } }],
   ['getConversationMemory with history', () => chatApi.getConversationMemory('c1', true), 'get_conversation_memory', { request: { conversationId: 'c1', includeHistory: true } }],
   ['getConversationMemory without history sends null', () => chatApi.getConversationMemory('c1'), 'get_conversation_memory', { request: { conversationId: 'c1', includeHistory: null } }],

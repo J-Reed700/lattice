@@ -127,13 +127,76 @@ it('counts assistant citations but records each conversation once', async () => 
   expect(result.current.summaries[0]).toMatchObject({ referenceCount: 3, conversationIds: ['a', 'b'], conversationTitles: ['First', 'Second'], score: 0.9, excerpt: 'Saved evidence', mimeType: 'text/markdown' });
 });
 
-it('caps scans at 24 while including an older pinned entry', () => {
+it('scans all entries progressively in batches of 12 with pinned entries first, and stops advancing on cleanup', async () => {
   const props = options();
-  props.entries = Array.from({ length: 30 }, (_, i) => ({ id: `c-${i}`, title: `Entry ${i}`, updatedAt: new Date(Date.UTC(2026, 9, 30 - i)).toISOString(), messageCount: 1 }));
+  props.entries = Array.from({ length: 30 }, (_, i) => ({
+    id: `c-${i}`,
+    title: `Entry ${i}`,
+    updatedAt: new Date(Date.UTC(2026, 9, 30 - i)).toISOString(),
+    messageCount: 1,
+  }));
   props.pinnedIds.add('c-29');
+  stored['c-28'] = [message([{ ...source, documentId: 'doc-old', fileName: 'archive.md', filePath: '/docs/archive.md' }])];
+
   const { result } = renderHook(useJournalSources, { initialProps: props });
-  expect(result.current.scannedConversationCount).toBe(24);
-  expect(VaultAPI.getConversationMessages).toHaveBeenCalledTimes(24);
+  expect(result.current.scannedConversationCount).toBe(12);
+  expect(VaultAPI.getConversationMessages).toHaveBeenCalledTimes(12);
   expect(VaultAPI.getConversationMessages).toHaveBeenNthCalledWith(1, 'c-29');
-  expect(VaultAPI.getConversationMessages).not.toHaveBeenCalledWith('c-28');
+
+  await waitFor(() => expect(result.current.isLoading).toBe(false));
+  expect(result.current.scannedConversationCount).toBe(30);
+  expect(VaultAPI.getConversationMessages).toHaveBeenCalledTimes(30);
+  expect(VaultAPI.getConversationMessages).toHaveBeenCalledWith('c-28');
+  expect(result.current.summaries).toHaveLength(1);
+  expect(result.current.summaries[0]).toMatchObject({
+    documentId: 'doc-old',
+    fileName: 'archive.md',
+    conversationIds: ['c-28'],
+  });
+});
+
+it('aborts remaining batches when unmounted while the first batch is still in flight', () => {
+  const props = options();
+  props.entries = Array.from({ length: 30 }, (_, i) => ({
+    id: `u-${i}`,
+    title: `Entry ${i}`,
+    updatedAt: new Date(Date.UTC(2026, 9, 30 - i)).toISOString(),
+    messageCount: 1,
+  }));
+  const pending = deferred<MessagesResult>();
+  vi.mocked(VaultAPI.getConversationMessages).mockReturnValue(pending.promise);
+
+  const { unmount } = renderHook(useJournalSources, { initialProps: props });
+  expect(VaultAPI.getConversationMessages).toHaveBeenCalledTimes(12);
+  unmount();
+  expect(VaultAPI.getConversationMessages).not.toHaveBeenCalledWith('u-12');
+});
+
+it('finishes scanning all batches when reopened with warm cached queries', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const props = options();
+  props.entries = Array.from({ length: 30 }, (_, i) => ({
+    id: `warm-${i}`,
+    title: `Warm ${i}`,
+    updatedAt: new Date(Date.UTC(2026, 9, 30 - i)).toISOString(),
+    messageCount: 1,
+  }));
+  stored['warm-29'] = [message([{ ...source, documentId: 'doc-warm', fileName: 'warm.md', filePath: '/docs/warm.md' }])];
+
+  // First mount populates the React Query cache across all 3 batches (12 + 12 + 6).
+  const first = renderBareHook(useJournalSources, { initialProps: props, wrapper });
+  await waitFor(() => expect(first.result.current.isLoading).toBe(false));
+  expect(first.result.current.scannedConversationCount).toBe(30);
+  first.unmount();
+
+  // Reopening with every batch already cached must still advance batchCount to 30
+  // and clear isLoading rather than stalling after batch 2.
+  const second = renderBareHook(useJournalSources, { initialProps: props, wrapper });
+  await waitFor(() => expect(second.result.current.isLoading).toBe(false));
+  expect(second.result.current.scannedConversationCount).toBe(30);
+  expect(second.result.current.summaries).toHaveLength(1);
+  expect(second.result.current.summaries[0].documentId).toBe('doc-warm');
 });

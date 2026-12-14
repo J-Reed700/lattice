@@ -128,4 +128,28 @@ describe('Learning Studio source continuity', () => {
     await waitFor(() => expect(mocks.version).toHaveBeenCalledWith({ programId: 'program-1', sourceId: 'source-1', versionId: 'version-1' }));
     expect(screen.getByText(/identifies whether retrieval used hybrid search or a keyword fallback/)).toBeVisible();
   });
+
+  it('grows the semantic search limit when Show more is clicked after 20 matches return', async () => {
+    const user = userEvent.setup();
+    mocks.semantic.mockImplementation(async ({ limit }: { limit: number }) =>
+      ok(
+        Array.from({ length: Math.min(limit, 25) }, (_, i) => ({
+          sourceId: 'source-1',
+          version: source().versions[1],
+          excerpt: `Saved match ${i + 1}.`,
+          score: 0.9 - i * 0.01,
+          retrievalKind: 'semantic',
+          selector: { exact: `Saved match ${i + 1}.`, prefix: '', suffix: '' },
+        })),
+      ),
+    );
+    renderPanel();
+    await user.type(await screen.findByRole('textbox', { name: 'Search related saved material' }), 'ownership');
+    await user.click(screen.getByRole('button', { name: 'Search program source versions' }));
+    await waitFor(() => expect(mocks.semantic).toHaveBeenCalledWith({ programId: 'program-1', query: 'ownership', limit: 20 }));
+
+    await user.click(await screen.findByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(mocks.semantic).toHaveBeenCalledWith({ programId: 'program-1', query: 'ownership', limit: 40 }));
+    expect(await screen.findByText('Saved match 25.')).toBeVisible();
+  });
 });

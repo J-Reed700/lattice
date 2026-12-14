@@ -9,9 +9,8 @@
 //! open folder going first and the folder's own states stay here.
 
 use super::dto::{FolderIndexState, FolderIndexStatusDto};
-use super::manager::{relative_below, root_string, too_large_message, FolderIndexManager};
+use super::manager::{relative_below, root_string, FolderIndexManager};
 use super::run::{Indexer, Outcome, StatusCell};
-use super::store::TooLarge;
 use crate::infrastructure::passage_index::job::ProgressSaver;
 use crate::infrastructure::passage_index::{Counts, LiveIndex};
 use async_trait::async_trait;
@@ -74,7 +73,6 @@ fn progress_message(state: FolderIndexState) -> &'static str {
         FolderIndexState::Scanning => "Scanning the folder",
         FolderIndexState::Indexing => "Embedding passages",
         FolderIndexState::Ready => "Ready",
-        FolderIndexState::TooLarge => "Partly indexed",
         FolderIndexState::Refused => "Not indexed",
         FolderIndexState::Unavailable => "No embedding model",
         FolderIndexState::Error => "Failed",
@@ -249,7 +247,6 @@ impl Build<'_> {
             status: Arc::clone(status),
             cancel: context.cancellation().clone(),
             limits: self.manager.config().limits,
-            files_found: None,
             turns: Arc::clone(&self.manager.turns),
         };
         let run = indexer.run();
@@ -278,22 +275,6 @@ impl Build<'_> {
                 Ok(JobOutcome::Completed {
                     result_ref: root_string(&self.index.dir),
                     message: progress_message(FolderIndexState::Ready).into(),
-                })
-            }
-            Ok(Outcome::TooLarge { count }) => {
-                let message =
-                    too_large_message(TooLarge { count }, self.manager.config().limits.max_files);
-                status.update(|status| {
-                    status.state = FolderIndexState::TooLarge;
-                    status.files_total = u32::try_from(count).unwrap_or(u32::MAX);
-                    status.message = Some(message);
-                    status.passages_per_second = None;
-                    status.eta_seconds = None;
-                });
-                progress.save(&status.get(), true).await?;
-                Ok(JobOutcome::Completed {
-                    result_ref: root_string(&self.index.dir),
-                    message: progress_message(FolderIndexState::TooLarge).into(),
                 })
             }
             Ok(Outcome::Cancelled) => {

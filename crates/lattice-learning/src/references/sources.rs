@@ -10,10 +10,11 @@ use lattice_core::shared::persistence::Database;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-/// The most characters a source's excerpt holds, wherever a source is saved.
+/// UI preview snippet length for `LearningSourceDto.excerpt` (full source text is stored
+/// un-truncated in `CapturedLearningSource.text` / `learning_source_versions.full_text`).
 pub(crate) const MAX_EXCERPT_CHARS: usize = 2_400;
 
-/// A source's excerpt: the opening of its text, as long as an excerpt may be.
+/// A source's preview excerpt: the opening of its text, clipped to the UI preview length.
 pub(crate) fn excerpt_of(text: &str) -> String {
     text.chars().take(MAX_EXCERPT_CHARS).collect()
 }
@@ -66,7 +67,6 @@ pub fn preview(
     let headings = cleaned
         .lines()
         .filter(|line| line.trim_start().starts_with('#'))
-        .take(35)
         .collect::<Vec<_>>()
         .join("\n");
     let text = if headings.is_empty() {
@@ -74,7 +74,10 @@ pub fn preview(
     } else {
         format!(
             "{}\n\n{}",
-            headings.chars().take(1200).collect::<String>(),
+            headings
+                .chars()
+                .take(MAX_EXCERPT_CHARS / 2)
+                .collect::<String>(),
             cleaned
         )
     };

@@ -22,9 +22,6 @@ pub const FILE_IMPORT: &str = "batch.file_import";
 pub const URL_IMPORT: &str = "batch.url_import";
 const KINDS: [&str; 2] = [FILE_IMPORT, URL_IMPORT];
 
-const MAX_FILES: usize = 100;
-const MAX_URLS: usize = 50;
-
 /// The import's type as the renderer names it.
 fn job_type(kind: &str) -> &str {
     kind.strip_prefix("batch.").unwrap_or(kind)
@@ -149,11 +146,6 @@ impl BatchImports {
         if count == 0 {
             return Err(AppError::InvalidInput("No files provided".into()));
         }
-        if count > MAX_FILES {
-            return Err(AppError::InvalidInput(format!(
-                "Too many files: {count} (max {MAX_FILES})"
-            )));
-        }
         for path in &import.file_paths {
             ValidatedFilePath::new(PathBuf::from(path))?;
         }
@@ -206,12 +198,6 @@ impl BatchImports {
             return Err(AppError::InvalidInput(
                 "Batch must contain at least 1 URL".into(),
             ));
-        }
-        if urls.len() > MAX_URLS {
-            return Err(AppError::InvalidInput(format!(
-                "Batch size {} exceeds maximum of {MAX_URLS}",
-                urls.len()
-            )));
         }
         for url in urls {
             validate_url(url)?;

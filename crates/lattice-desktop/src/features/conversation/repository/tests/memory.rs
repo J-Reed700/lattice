@@ -1648,7 +1648,7 @@ async fn a_recorded_error_leaves_the_last_good_ledger_exactly_as_it_was() {
 }
 
 #[tokio::test]
-async fn event_retention_is_bounded_and_never_removes_item_evidence() {
+async fn event_audit_log_retains_full_conversation_history_and_loads_above_five_hundred_items() {
     let pool = create_test_pool().await;
     setup_schema(&pool).await;
     let conversation_id = seed_memory_thread(&pool).await;
@@ -1698,11 +1698,30 @@ async fn event_retention_is_bounded_and_never_removes_item_evidence() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(events, 100, "the log is bounded at 100 per conversation");
+    assert_eq!(
+        events, 105,
+        "every committed event is retained for the conversation"
+    );
 
-    // Pruning the log did not touch the ledger it describes.
+    for extra in 0..520 {
+        let extra_id = format!("mem_extra_{extra:04}");
+        sqlx::query(
+            "INSERT INTO conversation_memory_items \
+                (id, conversation_id, kind, state, label, created_at_sequence, changed_at_sequence, \
+                 revision, review, related_item_ids, created_at, updated_at) \
+             VALUES (?, ?, 'user_fact', 'active', ?, 1, 1, 0, 'supported', '[]', \
+                     '2026-09-19T12:00:00Z', '2026-09-19T12:00:00Z')",
+        )
+        .bind(&extra_id)
+        .bind(&conversation_id)
+        .bind(format!("Fact {extra}"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
     let after = repo.load_memory_snapshot(&conversation_id).await.unwrap();
-    assert_eq!(after.active_items.len(), 1);
+    assert_eq!(after.active_items.len(), 521);
     assert_eq!(after.active_items[0].evidence.len(), 1);
 }
 

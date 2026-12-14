@@ -41,6 +41,17 @@ describe('compaction store', () => {
     // A finished run can start again.
     expect(start('conv-2')).toBe(true);
   });
+
+  it('tracks cancelling and cancelled states cleanly', () => {
+    const { start, markCancelling, cancel, dismiss } = useCompactionStore.getState();
+    expect(start('conv-1')).toBe(true);
+    markCancelling('conv-1');
+    expect(useCompactionStore.getState().runs['conv-1']).toMatchObject({ state: 'running', cancelling: true });
+    cancel('conv-1');
+    expect(useCompactionStore.getState().runs['conv-1']).toMatchObject({ state: 'cancelled' });
+    dismiss('conv-1');
+    expect(useCompactionStore.getState().runs['conv-1']).toBeUndefined();
+  });
 });
 
 describe('CompactionStatus', () => {
@@ -60,6 +71,40 @@ describe('CompactionStatus', () => {
     expect(screen.getByText('1m 05s')).toBeInTheDocument();
     // Nothing to dismiss while it runs.
     expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
+  });
+
+  it('exposes a Cancel button while running and disables it while cancelling', async () => {
+    const user = userEvent.setup();
+    const onCancel = vi.fn();
+    const { rerender } = render(
+      <CompactionStatus run={{ state: 'running', startedAt: Date.now() }} onDismiss={() => {}} onCancel={onCancel} />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onCancel).toHaveBeenCalledOnce();
+
+    rerender(
+      <CompactionStatus
+        run={{ state: 'running', startedAt: Date.now(), cancelling: true }}
+        onDismiss={() => {}}
+        onCancel={onCancel}
+      />
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Cancelling compaction…');
+    expect(screen.getByRole('button', { name: 'Cancelling…' })).toBeDisabled();
+  });
+
+  it('shows a dismissible status when compaction was cancelled', async () => {
+    const user = userEvent.setup();
+    const onDismiss = vi.fn();
+    render(
+      <CompactionStatus run={{ state: 'cancelled', startedAt: 0, finishedAt: 12_000 }} onDismiss={onDismiss} />
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('Compaction cancelled');
+    expect(screen.getByRole('status')).toHaveTextContent('Stopped after 12s');
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(onDismiss).toHaveBeenCalledOnce();
   });
 
   it('says what it did, shows the summary on request, and can be dismissed', async () => {

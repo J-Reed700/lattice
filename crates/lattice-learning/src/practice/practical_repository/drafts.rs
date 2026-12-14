@@ -83,33 +83,27 @@ impl LearningPracticalRepository {
         if request.activity_revision < 0 || request.expected_draft_revision < 0 {
             return Err(invalid("Invalid practical draft revision."));
         }
-        if request.files.len() > 64 {
-            return Err(invalid(
-                "A practical draft cannot contain more than 64 starter files.",
-            ));
-        }
+        // POSIX `PATH_MAX` (4,096 bytes) and `NAME_MAX` (255 bytes per component) guard
+        // sandboxed guest workspace paths; total size is bounded by the physical 2 MiB
+        // guest tmpfs / WASM memory budget (`lab_runtime::MAX_TOTAL_BYTES`).
         let mut seen = HashSet::new();
         let mut total_bytes = 0usize;
         for file in &request.files {
-            if file
-                .path
-                .split('/')
-                .any(|part| single_file_name(part).is_err())
+            if file.path.len() > 4_096
+                || file
+                    .path
+                    .split('/')
+                    .any(|part| part.len() > 255 || single_file_name(part).is_err())
             {
                 return Err(invalid("Practical draft contains an invalid file path."));
             }
             if !seen.insert(file.path.as_str()) {
                 return Err(invalid("Practical draft contains a duplicate file path."));
             }
-            if file.content.len() > 256 * 1024 {
-                return Err(invalid(
-                    "A practical starter file exceeds the 256 KiB limit.",
-                ));
-            }
             total_bytes = total_bytes.saturating_add(file.content.len());
-        }
-        if total_bytes > 2 * 1024 * 1024 {
-            return Err(invalid("Practical draft exceeds the 2 MiB total limit."));
+            if total_bytes > crate::lab_runtime::MAX_TOTAL_BYTES {
+                return Err(invalid("Practical draft exceeds the 2 MiB total limit."));
+            }
         }
 
         let mut tx = self.db.begin_write().await?;
