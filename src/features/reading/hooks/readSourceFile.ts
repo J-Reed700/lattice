@@ -22,6 +22,7 @@ export interface CorpusTextReadOutcome {
   binary: boolean;
   tooLarge: boolean;
   sizeBytes: number;
+  maxTextBytes: number | null;
   mimeType: string;
 }
 
@@ -109,6 +110,7 @@ export const corpusTextQueryOptions = (corpusRef: CorpusSourceRef, api: ApiClien
         binary: result.data.binary,
         tooLarge: result.data.tooLarge,
         sizeBytes: result.data.sizeBytes,
+        maxTextBytes: result.data.maxTextBytes ?? null,
         mimeType: result.data.mimeType,
       };
     },

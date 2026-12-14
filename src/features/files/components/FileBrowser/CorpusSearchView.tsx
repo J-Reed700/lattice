@@ -196,7 +196,7 @@ export function CorpusSearchView({
         })}
       </ul>
 
-      {query.isFetchNextPageError ? (
+      {query.isFetchNextPageError && !query.isFetchingNextPage ? (
         <div
           role="alert"
           className="flex items-center justify-center gap-2 border-t border-border-subtle p-2.5 text-xs text-text-muted"

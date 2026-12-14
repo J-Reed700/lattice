@@ -138,8 +138,9 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
   const [resolvedLabel, setResolvedLabel] = useState<string | undefined>(undefined);
   const activeConversationId = useConversationsStore((state) => state.activeConversationId);
 
-  // File size limits (matches 100MB backend IPC preview limit)
+  // File size limits (matches 100MB backend IPC preview limit; corpus text entries default to 2MB)
   const MAX_PREVIEW_SIZE = 100 * 1024 * 1024; // 100MB
+  const CORPUS_DEFAULT_MAX_TEXT_PREVIEW_SIZE = 2 * 1024 * 1024; // 2MB
   const WARN_SIZE = 5 * 1024 * 1024; // 5MB
 
   const isFileTooLarge = source.fileSizeBytes > MAX_PREVIEW_SIZE;
@@ -292,7 +293,9 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
     corpusRef,
   );
   const effectiveMaxPreviewSize =
-    isCorpusEntry && contentMaxTextBytes != null ? contentMaxTextBytes : MAX_PREVIEW_SIZE;
+    isCorpusEntry && !isBinaryPreview
+      ? (contentMaxTextBytes ?? CORPUS_DEFAULT_MAX_TEXT_PREVIEW_SIZE)
+      : MAX_PREVIEW_SIZE;
   const savedCitationText = source.excerpt?.trim() || source.content.trim();
   const showingSavedCitationText = Boolean(error && savedCitationText);
   const previewFilePath = resolvedPreviewPath ?? source.filePath;

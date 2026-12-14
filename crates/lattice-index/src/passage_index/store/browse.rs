@@ -97,6 +97,50 @@ pub(super) async fn query_documents_page(
     cursor: Option<&str>,
     page_size: u32,
 ) -> std::result::Result<DocumentPage, sqlx::Error> {
+    query_documents_page_inner(
+        connection,
+        prefix,
+        query_substring,
+        extension,
+        None,
+        cursor,
+        page_size,
+    )
+    .await
+}
+
+/// Keyset-paginated filename/path matches under `prefix`, excluding any
+/// document that already has a full-text passage match for `query` so 2-phase
+/// content -> path search never duplicates a file across or within pages.
+pub(super) async fn query_path_matches_excluding_fts(
+    connection: &mut SqliteConnection,
+    prefix: &str,
+    query: &str,
+    cursor: Option<&str>,
+    page_size: u32,
+) -> std::result::Result<DocumentPage, sqlx::Error> {
+    let exclude_fts_expr = match_expression(query);
+    query_documents_page_inner(
+        connection,
+        prefix,
+        Some(query),
+        None,
+        exclude_fts_expr.as_deref(),
+        cursor,
+        page_size,
+    )
+    .await
+}
+
+async fn query_documents_page_inner(
+    connection: &mut SqliteConnection,
+    prefix: &str,
+    query_substring: Option<&str>,
+    extension: Option<&str>,
+    exclude_fts_expr: Option<&str>,
+    cursor: Option<&str>,
+    page_size: u32,
+) -> std::result::Result<DocumentPage, sqlx::Error> {
     let page_size = page_size.clamp(1, MAX_PAGE_SIZE) as usize;
     let limit = i64::try_from(page_size.saturating_add(1)).unwrap_or(i64::MAX);
     let (lo, hi, rest_offset) = prefix_range(prefix);
@@ -128,6 +172,12 @@ pub(super) async fn query_documents_page(
                AND substr(key, length(key) - length(?4), 1) != '/'
            ))
            AND (?5 IS NULL OR key > ?5)
+           AND (?8 IS NULL OR key NOT IN (
+               SELECT p.document
+               FROM passages_fts
+               JOIN passages p ON p.id = passages_fts.rowid
+               WHERE passages_fts MATCH ?8
+           ))
          ORDER BY key ASC
          LIMIT ?6",
     )
@@ -138,6 +188,7 @@ pub(super) async fn query_documents_page(
     .bind(cursor)
     .bind(limit)
     .bind(rest_offset)
+    .bind(exclude_fts_expr)
     .fetch_all(&mut *connection)
     .await?;
 

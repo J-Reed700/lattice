@@ -646,11 +646,10 @@ impl CorpusSearchPort for ExplorerCorpusAdapter {
         let offset = match phase {
             SearchCursor::Path(rel_cursor) => {
                 let mapped_cursor = map_path_cursor_in(&index_offset, rel_cursor);
-                let Some(path_page) = registry::list_documents_page(
+                let Some(path_page) = registry::list_path_matches_excluding_fts(
                     &index_dir,
                     &full_prefix,
-                    Some(query),
-                    None,
+                    query,
                     mapped_cursor.as_deref(),
                     page_size,
                 )
@@ -683,12 +682,18 @@ impl CorpusSearchPort for ExplorerCorpusAdapter {
             SearchCursor::Content(offset) => offset,
         };
 
-        let (mut hits, has_more_content, truncated) =
+        let (mut hits, has_more_content, truncated, raw_consumed, hybrid_seen_paths) =
             if let Some(folder_search) = self.manager.search_for(&root_path).await {
                 let offset_usize = offset as usize;
                 let max_top_k = self.max_search_top_k;
                 if offset_usize >= max_top_k {
-                    (Vec::new(), false, true)
+                    (
+                        Vec::new(),
+                        false,
+                        true,
+                        0usize,
+                        std::collections::HashSet::new(),
+                    )
                 } else {
                     let end = offset_usize
                         .saturating_add(page_size as usize)
@@ -723,18 +728,25 @@ impl CorpusSearchPort for ExplorerCorpusAdapter {
                     let truncated = end >= max_top_k && more_beyond_end;
                     let has_more = end < max_top_k && more_beyond_end;
                     mapped.sort_by(cmp_search_hits);
+                    let seen_paths: std::collections::HashSet<String> = if !has_more && !truncated {
+                        mapped.iter().map(|hit| hit.path.clone()).collect()
+                    } else {
+                        std::collections::HashSet::new()
+                    };
                     let take_count = end.saturating_sub(offset_usize);
                     let page_hits: Vec<CorpusSearchHitDto> = mapped
                         .into_iter()
                         .skip(offset_usize)
                         .take(take_count)
                         .collect();
-                    (page_hits, has_more, truncated)
+                    let consumed = page_hits.len();
+                    (page_hits, has_more, truncated, consumed, seen_paths)
                 }
             } else if let Some(fts_page) =
                 registry::search_passages_fts(&index_dir, &full_prefix, query, offset, page_size)
                     .await?
             {
+                let raw_fts_len = fts_page.hits.len();
                 let mut page_hits: Vec<CorpusSearchHitDto> = fts_page
                     .hits
                     .into_iter()
@@ -758,13 +770,26 @@ impl CorpusSearchPort for ExplorerCorpusAdapter {
                     })
                     .collect();
                 page_hits.sort_by(cmp_search_hits);
-                (page_hits, fts_page.has_more, false)
+                (
+                    page_hits,
+                    fts_page.has_more,
+                    false,
+                    raw_fts_len,
+                    std::collections::HashSet::new(),
+                )
             } else {
-                (Vec::new(), false, false)
+                (
+                    Vec::new(),
+                    false,
+                    false,
+                    0usize,
+                    std::collections::HashSet::new(),
+                )
             };
 
         if has_more_content {
-            let next_offset = offset.saturating_add(u32::try_from(hits.len()).unwrap_or(page_size));
+            let next_offset =
+                offset.saturating_add(u32::try_from(raw_consumed).unwrap_or(page_size));
             return Ok(CorpusSearchPageDto {
                 source_id: req.source_id.clone(),
                 hits,
@@ -774,6 +799,9 @@ impl CorpusSearchPort for ExplorerCorpusAdapter {
             });
         }
 
+        // When hybrid content search hits `max_search_top_k`, stop explicitly
+        // with `truncated: true` rather than jumping over unreturned content
+        // matches into filename-only hits.
         if truncated {
             return Ok(CorpusSearchPageDto {
                 source_id: req.source_id.clone(),
@@ -785,26 +813,20 @@ impl CorpusSearchPort for ExplorerCorpusAdapter {
         }
 
         // Content hits are exhausted without truncation: transition cleanly to
-        // keyset-paginated filename/path matches so no path hit is ever dropped
-        // or duplicated across pages.
+        // keyset-paginated filename/path matches excluding documents that
+        // already matched in FTS so no file is ever duplicated within or across
+        // pages.
         let remaining = (page_size as usize).saturating_sub(hits.len());
         let next_cursor = if remaining == 0 {
-            let has_path_hits = registry::list_documents_page(
-                &index_dir,
-                &full_prefix,
-                Some(query),
-                None,
-                None,
-                1,
-            )
-            .await?
-            .is_some_and(|page| !page.items.is_empty());
+            let has_path_hits =
+                registry::list_path_matches_excluding_fts(&index_dir, &full_prefix, query, None, 1)
+                    .await?
+                    .is_some_and(|page| !page.items.is_empty());
             has_path_hits.then(|| "p:".to_string())
-        } else if let Some(path_page) = registry::list_documents_page(
+        } else if let Some(path_page) = registry::list_path_matches_excluding_fts(
             &index_dir,
             &full_prefix,
-            Some(query),
-            None,
+            query,
             None,
             u32::try_from(remaining).unwrap_or(page_size),
         )
@@ -812,7 +834,9 @@ impl CorpusSearchPort for ExplorerCorpusAdapter {
         {
             for item in path_page.items {
                 if let Some(path) = strip_offset(&index_offset, &item.key) {
-                    hits.push(path_hit(&req.source_id, path));
+                    if !hybrid_seen_paths.contains(&path) {
+                        hits.push(path_hit(&req.source_id, path));
+                    }
                 }
             }
             map_path_cursor_out(&index_offset, path_page.next_cursor)

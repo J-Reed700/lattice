@@ -6,6 +6,7 @@ use crate::features::explorer::index::store as explorer_store;
 use crate::features::explorer::repository as explorer_repo;
 use crate::features::search::trait_def::HybridSearchUseCaseFactory;
 use crate::infrastructure::passage_index::chunking::NewPassage;
+use crate::infrastructure::passage_index::testing::FakeEmbedder;
 use crate::infrastructure::passage_index::{EmbedderSource, PassageStore};
 use crate::infrastructure::services::memory_admission::FixedMemoryProbe;
 use async_trait::async_trait;
@@ -755,7 +756,8 @@ async fn explorer_adapter_search_keeps_stable_scores_and_paginates_path_hits_wit
         .set_meta(explorer_store::META_COMPLETE, "1")
         .await
         .unwrap();
-    // Three content hits with different term densities + two filename-only matches.
+    // Three content hits with different term densities (including one whose
+    // filename ALSO contains "needle") + two filename-only matches.
     store
         .replace(
             "a_high.rs",
@@ -771,13 +773,13 @@ async fn explorer_adapter_search_keeps_stable_scores_and_paginates_path_hits_wit
         .unwrap();
     store
         .replace(
-            "b_mid.rs",
+            "b_needle_both.rs",
             "10:1700000000000000000",
             "h2",
             &[NewPassage {
                 start: 1,
                 end: 2,
-                text: "b_mid.rs:1-2\nneedle other filler words here".into(),
+                text: "b_needle_both.rs:1-2\nneedle other filler words here".into(),
             }],
         )
         .await
@@ -894,7 +896,16 @@ async fn explorer_adapter_search_keeps_stable_scores_and_paginates_path_hits_wit
     assert_eq!(path_hits, vec!["needle_one.txt", "needle_two.txt"]);
 }
 
-#[tokio::test]
+struct FixedEmbedderSource(Arc<FakeEmbedder>);
+
+#[async_trait]
+impl EmbedderSource for FixedEmbedderSource {
+    async fn embedder(&self) -> Option<Arc<dyn EmbeddingPort>> {
+        Some(Arc::clone(&self.0) as Arc<dyn EmbeddingPort>)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn explorer_adapter_search_sets_truncated_only_when_hitting_max_search_top_k() {
     let temp = tempfile::tempdir().unwrap();
     let canonical_temp = std::fs::canonicalize(temp.path()).unwrap();
@@ -914,6 +925,8 @@ async fn explorer_adapter_search_sets_truncated_only_when_hitting_max_search_top
         .await
         .unwrap();
 
+    let jobs = JobRuntime::with_poll_interval(db.clone(), Duration::from_millis(25));
+    let embedder = FakeEmbedder::new("test-model");
     let manager = FolderIndexManager::new(
         ManagerConfig {
             base_dir: base_index_dir,
@@ -924,14 +937,17 @@ async fn explorer_adapter_search_sets_truncated_only_when_hitting_max_search_top
             },
             debounce: Duration::from_millis(50),
         },
-        Arc::new(NoopEmbedderSource),
+        Arc::new(FixedEmbedderSource(embedder)),
         Arc::new(HybridSearchUseCaseFactory),
-        JobRuntime::with_poll_interval(db.clone(), Duration::from_millis(25)),
+        Arc::clone(&jobs),
         Arc::default(),
         Arc::default(),
     );
+    let failures = jobs.register_all(vec![manager.job_kind()]).await;
+    assert!(failures.is_empty(), "{failures:?}");
     manager.open(&root_str).await.unwrap();
     manager.settled().await;
+    assert!(manager.search_for(&repo_dir).await.is_some());
 
     let adapter = ExplorerCorpusAdapter::new(
         db,

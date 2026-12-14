@@ -198,7 +198,7 @@ export function CorpusListView({
                   className="flex items-center justify-center gap-2 text-xs text-text-muted"
                   style={{ height: ROW_HEIGHT }}
                 >
-                  {isFetchNextPageError ? (
+                  {isFetchNextPageError && !isFetchingNextPage ? (
                     <>
                       <span>Could not load more files.</span>
                       <button

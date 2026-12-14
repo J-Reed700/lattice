@@ -14,7 +14,7 @@ const isWindowsPath = (slashedPath: string): boolean =>
   /^\/\/[^/]/.test(slashedPath);
 
 const stripWindowsVerbatimPrefix = (slashedPath: string): string => {
-  if (slashedPath.startsWith('//?/UNC/') || slashedPath.startsWith('//?/unc/')) {
+  if (/^\/\/\?\/unc\//i.test(slashedPath)) {
     return `//${slashedPath.slice('//?/UNC/'.length)}`;
   }
   if (slashedPath.startsWith('//?/')) {

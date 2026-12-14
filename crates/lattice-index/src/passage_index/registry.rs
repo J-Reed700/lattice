@@ -7,7 +7,7 @@
 
 use super::store::{
     read_counts_and_meta_of, read_directory_page_of, read_document_keys_of, read_documents_page_of,
-    read_meta_of, search_passages_fts_of, Counts, DB_FILE,
+    read_meta_of, read_path_matches_excluding_fts_of, search_passages_fts_of, Counts, DB_FILE,
 };
 pub use super::store::{
     DirectoryChildRow, DirectoryPage, DocumentPage, FtsPassageHit, FtsPassagePage,
@@ -83,6 +83,24 @@ pub async fn list_documents_page(
         return Ok(None);
     }
     read_documents_page_of(dir, prefix, query_substring, extension, cursor, page_size)
+        .await
+        .map(Some)
+}
+
+/// Keyset-paginated filename/path matches under `prefix`, excluding documents
+/// that already match `query` in `passages_fts`. `Ok(None)` when the directory
+/// has no `passages.db`.
+pub async fn list_path_matches_excluding_fts(
+    dir: &Path,
+    prefix: &str,
+    query: &str,
+    cursor: Option<&str>,
+    page_size: u32,
+) -> Result<Option<DocumentPage>> {
+    if !dir.join(DB_FILE).exists() {
+        return Ok(None);
+    }
+    read_path_matches_excluding_fts_of(dir, prefix, query, cursor, page_size)
         .await
         .map(Some)
 }

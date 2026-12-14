@@ -318,6 +318,9 @@ mod tests {
         assert!(!missing.capabilities.open_in_explorer);
         assert!(missing.capabilities.in_vault_search);
         assert_eq!(missing.index_status.state, CorpusIndexState::NotIndexed);
-        assert_eq!(missing.last_activity_at.as_deref(), Some("2026-04-01T00:00:00Z"));
+        assert_eq!(
+            missing.last_activity_at.as_deref(),
+            Some("2026-04-01T00:00:00Z")
+        );
     }
 }

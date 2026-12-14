@@ -945,4 +945,45 @@ mod browse {
         assert!(empty.hits.is_empty());
         assert!(!empty.has_more);
     }
+
+    #[tokio::test]
+    async fn path_matches_excluding_fts_drops_content_matched_documents_across_pages() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = store_with(
+            temp.path(),
+            &[
+                ("src/retry.rs", &["fn retry_policy() {}"]),
+                ("src/retry_notes.md", &["unrelated text only"]),
+                ("docs/retry_guide.txt", &[]),
+            ],
+        )
+        .await;
+        store.close().await;
+
+        let p1 = registry::list_path_matches_excluding_fts(temp.path(), "", "retry", None, 1)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            p1.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
+            vec!["docs/retry_guide.txt"]
+        );
+        assert_eq!(p1.next_cursor.as_deref(), Some("docs/retry_guide.txt"));
+
+        let p2 = registry::list_path_matches_excluding_fts(
+            temp.path(),
+            "",
+            "retry",
+            p1.next_cursor.as_deref(),
+            10,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            p2.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
+            vec!["src/retry_notes.md"]
+        );
+        assert!(p2.next_cursor.is_none());
+    }
 }

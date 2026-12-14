@@ -163,6 +163,17 @@ function flattenDirectory(
     return;
   }
 
+  if (parentPath !== '' && state.error && !state.isFetchNextPageError) {
+    rows.push({
+      key: `refresh-error:${parentPath}`,
+      kind: 'error',
+      parentPath,
+      message: state.error,
+      depth,
+      onRetry: state.refetch,
+    });
+  }
+
   for (const entry of state.entries) {
     if (entry.kind === 'directory') {
       const isExpanded = expanded.has(entry.path);
@@ -518,7 +529,7 @@ export function CorpusTreeView({
                       Retry
                     </button>
                   </div>
-                ) : row.hasError ? (
+                ) : row.hasError && !row.isFetching ? (
                   <div
                     role="alert"
                     className="flex items-center gap-2 text-xs text-text-muted"

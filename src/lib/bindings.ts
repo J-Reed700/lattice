@@ -7570,7 +7570,12 @@ deletable: boolean }
 /**
  * Text/metadata payload returned from `read_entry`.
  */
-export type CorpusEntryContentDto = { sourceId: CorpusSourceId; path: string; name: string; mimeType: string; language: string | null; sizeBytes: number; modifiedAt: string | null; text: string | null; lineCount: number | null; binary: boolean; tooLarge: boolean; rootPath: string | null }
+export type CorpusEntryContentDto = { sourceId: CorpusSourceId; path: string; name: string; mimeType: string; language: string | null; sizeBytes: number; modifiedAt: string | null; text: string | null; lineCount: number | null; binary: boolean; tooLarge: boolean;
+/**
+ * Maximum inline text size in bytes enforced by the provider before
+ * returning `too_large = true` (e.g. 2 MiB for Explorer).
+ */
+maxTextBytes: number | null; rootPath: string | null }
 /**
  * One file or directory row returned from `list_entries`.
  */
@@ -7617,7 +7622,7 @@ export type CorpusListMode = "flat" | "directory"
  * `page_size` is a per-page batch size (default `200`, never a total-item
  * ceiling); callers follow `next_cursor` to traverse arbitrarily large corpora.
  */
-export type CorpusListRequestDto = { sourceId: CorpusSourceId; parentPath: string; mode: CorpusListMode; query: string | null; extension: string | null; sortField: CorpusSortField | null; sortOrder: CorpusSortOrder | null; cursor: string | null; pageSize: number | null }
+export type CorpusListRequestDto = { sourceId: CorpusSourceId; parentPath: string; mode: CorpusListMode; query: string | null; extension: string | null; cursor: string | null; pageSize: number | null }
 /**
  * One ranked match returned from `search_source`.
  */
@@ -7629,7 +7634,12 @@ export type CorpusSearchMatchKind = "hybrid" | "lexical" | "path"
 /**
  * One page of search hits returned from `search_source`.
  */
-export type CorpusSearchPageDto = { sourceId: CorpusSourceId; hits: CorpusSearchHitDto[]; nextCursor: string | null; indexState: CorpusIndexState }
+export type CorpusSearchPageDto = { sourceId: CorpusSourceId; hits: CorpusSearchHitDto[]; nextCursor: string | null; indexState: CorpusIndexState;
+/**
+ * True only when ranked search stopped at the physical candidate buffer
+ * guard (`MAX_SEARCH_TOP_K`) while additional matches remained.
+ */
+truncated: boolean }
 /**
  * Request parameters for searching inside one corpus source.
  */
@@ -7638,14 +7648,6 @@ export type CorpusSearchRequestDto = { sourceId: CorpusSourceId; query: string; 
  * Library-wide type mix, recent growth and the newest indexing time.
  */
 export type CorpusShapeDto = { total: number; byType: CorpusTypeCountDto[]; grownLast7Days: number; grownToday: number; lastIndexedAt: string | null }
-/**
- * Sort field for corpus entry listings.
- */
-export type CorpusSortField = "path" | "name" | "modified" | "size"
-/**
- * Sort direction for corpus entry listings.
- */
-export type CorpusSortOrder = "asc" | "desc"
 /**
  * A browsable, readable, searchable corpus source exposed by a provider.
  */
