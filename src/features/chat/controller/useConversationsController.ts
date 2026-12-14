@@ -185,7 +185,7 @@ export function useConversationsController(): ConversationsState {
     moveConversationToSpace, loadConversationLinkedDocuments, loadConversationWebSources,
     addConversationWebSource, removeConversationWebSource, removeConversationLinkedDocument,
     loadDocumentSpaceMemberships, setDocumentSpaceMembership, selectConversation,
-    truncateAfter, forkConversation, continueInNewConversation, compactConversation,
+    truncateAfter, forkConversation, continueInNewConversation, compactConversation, cancelCompaction,
     deleteMessage, deleteConversation, dismissFailedMessage, setComposerDraft, clearError,
   } = actions;
   const { sendMessage, retryFailedMessage, regenerateResponse, cancelGeneration } = useConversationTurnLifecycle({
@@ -258,6 +258,7 @@ export function useConversationsController(): ConversationsState {
     forkConversation,
     continueInNewConversation,
     compactConversation,
+    cancelCompaction,
     setComposerDraft,
     cancelGeneration,
     deleteMessage,
@@ -265,7 +266,7 @@ export function useConversationsController(): ConversationsState {
     dismissFailedMessage,
     clearError: clearVisibleError,
   }), [
-    addConversationWebSource, bookmarkMessage, bookmarksQuery.isLoading, cancelGeneration,
+    addConversationWebSource, bookmarkMessage, bookmarksQuery.isLoading, cancelCompaction, cancelGeneration,
     clearVisibleError, compactConversation, continueInNewConversation, conversations, conversationsQuery.isLoading,
     createConversation, deleteConversation, dismissFailedMessage, setConversationModelChoice,
     deleteMessage, documentSpaceMembershipsByDocumentId, linkedDocumentsByConversationId,

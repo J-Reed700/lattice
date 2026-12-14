@@ -8,7 +8,6 @@ use lattice_core::shared::fs::scope::Scope;
 use lattice_core::shared::hash::sha256_hex;
 use lattice_core::shared::Result;
 use sha2::{Digest, Sha256};
-use std::collections::{BinaryHeap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use tokio_util::sync::CancellationToken;
@@ -26,12 +25,8 @@ pub(super) struct Candidate {
 }
 
 pub(super) enum Walked {
-    /// The files to index, the first the walk found up to the bound, and how
-    /// many more it found past it.
-    Files {
-        files: Vec<Candidate>,
-        skipped: usize,
-    },
+    /// Every indexable file the walk found, ordered by relative path.
+    Files(Vec<Candidate>),
     Cancelled,
 }
 
@@ -57,9 +52,9 @@ fn mtime_of(metadata: &std::fs::Metadata) -> i64 {
         })
 }
 
-/// Whether the walk should consider a file at all: decided by name alone, so
-/// counting a too-large folder reads nothing. Size decides nothing: a large
-/// text file is indexed like any other, in passages.
+/// Whether the walk should consider a file at all: decided by name and regular
+/// file metadata alone. Size decides nothing: a large text file is indexed
+/// like any other, in passages.
 pub(super) fn candidate(scope: &Scope, path: &Path) -> Option<Candidate> {
     let relative = scope.relative_of(path)?;
     if chunker::skipped_by_name(&relative) {
@@ -77,55 +72,20 @@ pub(super) fn candidate(scope: &Scope, path: &Path) -> Option<Candidate> {
     })
 }
 
-/// A candidate ordered by its path, so the walk keeps the same files
-/// whatever order the disk lists them in.
-struct ByPath(Candidate);
-
-impl PartialEq for ByPath {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.relative == other.0.relative
-    }
-}
-
-impl Eq for ByPath {}
-
-impl PartialOrd for ByPath {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for ByPath {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.0.relative.cmp(&other.0.relative)
-    }
-}
-
 /// Every indexable file under `prefix`, the way `search_files` walks:
 /// `.gitignore` honoured, `.git` skipped, symlinks not followed. Stops early
 /// when `cancel` fires, so closing a folder does not wait out a large walk.
 /// With `progress`, the count found so far shows as the status's total once
 /// it passes what the total already says, so a rescan does not count down
 /// from the last run's number to zero and back.
-///
-/// Past `max_files`, which files are kept does not depend on the order the
-/// disk lists them: files already `indexed` come first, then the rest by
-/// path. Kept by first-found, a folder past the bound indexed a different
-/// set each run, re-embedding what it had just dropped.
 pub(super) fn walk(
     scope: &Scope,
     prefix: &str,
-    max_files: usize,
-    indexed: &HashSet<String>,
     cancel: &CancellationToken,
     progress: Option<&StatusCell>,
 ) -> Result<Walked> {
     let start = fs::walk_start(scope, Some(prefix))?;
-    let mut kept = Vec::new();
-    // The first `max_files` new files by path: a max-heap, so the last by
-    // path is the one a better file pushes out.
-    let mut others: BinaryHeap<ByPath> = BinaryHeap::new();
-    let mut count = 0usize;
+    let mut files = Vec::new();
     let mut cancelled = false;
     fs::walk_files(scope, start.as_ref(), |path| {
         if cancel.is_cancelled() {
@@ -135,36 +95,19 @@ pub(super) fn walk(
         let Some(found) = candidate(scope, path) else {
             return true;
         };
-        count += 1;
+        files.push(found);
+        let count = files.len();
         if let Some(status) = progress.filter(|_| count.is_multiple_of(SCAN_REPORT_EVERY)) {
             let found = u32::try_from(count).unwrap_or(u32::MAX);
             status.update(|status| status.files_total = status.files_total.max(found));
-        }
-        if indexed.contains(&found.relative) {
-            kept.push(ByPath(found));
-        } else {
-            others.push(ByPath(found));
-            if others.len() > max_files {
-                others.pop();
-            }
         }
         true
     });
     if cancelled {
         return Ok(Walked::Cancelled);
     }
-    kept.sort();
-    kept.truncate(max_files);
-    let room = max_files - kept.len();
-    let files: Vec<Candidate> = kept
-        .into_iter()
-        .chain(others.into_sorted_vec().into_iter().take(room))
-        .map(|ByPath(found)| found)
-        .collect();
-    Ok(Walked::Files {
-        skipped: count - files.len(),
-        files,
-    })
+    files.sort_by(|a, b| a.relative.cmp(&b.relative));
+    Ok(Walked::Files(files))
 }
 
 /// The SHA-256 of everything `reader` yields, read in fixed-size blocks.

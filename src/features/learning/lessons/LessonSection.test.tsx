@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LessonSection, type LessonSectionProps } from '@/features/learning/lessons/LessonSection';
 import { StudyTangentsContext } from '@/features/learning/tangents/StudyTangentSelection';
-import { MAX_LEARNER_RESPONSE_CHARS, type LearningPracticeCriterionDto } from '@/lib/bindings';
+import type { LearningPracticeCriterionDto } from '@/lib/bindings';
 import { block } from '@/tests/learningStudioFixtures';
 import { renderWithApi } from '@/tests/renderWithApi';
 
@@ -92,7 +92,7 @@ describe('LessonSection', () => {
   });
 
   describe('a check', () => {
-    it('holds its reasoning back, bounds the answer by the backend limit, and offers the AI check in the footer once revealed', async () => {
+    it('holds its reasoning back, does not cap the answer length arbitrarily, and offers the AI check in the footer once revealed', async () => {
       const user = userEvent.setup();
       renderWithApi(sectionElement({ block: DOUGH_CHECK }));
 
@@ -100,7 +100,7 @@ describe('LessonSection', () => {
       expect(screen.getByText(DOUGH_QUESTION)).toBeVisible();
       expect(screen.queryByText(DOUGH_REVEAL)).toBeNull();
       const answer = screen.getByRole('textbox', { name: 'Your answer' });
-      expect(answer).toHaveAttribute('maxlength', String(MAX_LEARNER_RESPONSE_CHARS));
+      expect(answer).not.toHaveAttribute('maxlength');
       expect(within(footer()).queryByRole('button', { name: aiCheck })).toBeNull();
 
       await user.type(answer, 'The yeast works slowly in the cold.');
@@ -127,7 +127,7 @@ describe('LessonSection', () => {
       const view = renderWithApi(sectionElement({ block: RECALL_PROMPT, recall: { compared: false, onCompare } }));
 
       const field = screen.getByRole('textbox', { name: 'Explain it from memory' });
-      expect(field).toHaveAttribute('maxlength', String(MAX_LEARNER_RESPONSE_CHARS));
+      expect(field).not.toHaveAttribute('maxlength');
       expect(within(footer()).queryByRole('button', { name: aiCheck })).toBeNull();
 
       view.rerender(sectionElement({ block: RECALL_PROMPT, recall: { compared: true, onCompare } }));

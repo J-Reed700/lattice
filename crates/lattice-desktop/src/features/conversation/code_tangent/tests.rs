@@ -66,20 +66,18 @@ fn a_path_that_could_end_the_quotation_early_is_refused() {
 }
 
 #[test]
-fn lines_are_counted_from_one_and_bounded() {
+fn lines_are_counted_from_one_with_no_arbitrary_line_cap() {
     assert_eq!(refused(|p| p.start_line = 0), CodeAnchorError::NoLines);
     assert_eq!(refused(|p| p.line_count = 0), CodeAnchorError::NoLines);
-    assert_eq!(
-        refused(|p| p.line_count = MAX_LINES + 1),
-        CodeAnchorError::TooManyLines {
-            lines: MAX_LINES + 1
-        }
-    );
-    CodeAnchor::new(CodeAnchorParts {
-        line_count: MAX_LINES,
+    let many_lines: String = (1..=1_500).map(|n| format!("let x_{n} = {n};\n")).collect();
+    let anchor = CodeAnchor::new(CodeAnchorParts {
+        line_count: 1_500,
+        excerpt: many_lines,
         ..parts()
     })
     .unwrap();
+    assert_eq!(anchor.line_count(), 1_500);
+    assert_eq!(anchor.end_line(), 1_539);
 }
 
 #[test]
@@ -121,11 +119,21 @@ fn a_revision_is_a_full_commit_id_or_nothing() {
 }
 
 #[test]
-fn the_excerpt_must_hold_code_and_stay_small() {
+fn the_excerpt_accepts_large_openable_selections_and_bounds_at_editor_text_ceiling() {
     assert_eq!(
         refused(|p| p.excerpt = " \n\t\n".into()),
         CodeAnchorError::EmptyExcerpt
     );
+    // Selections well over 64 KiB from openable files succeed.
+    let large = "fn work() {}\n".repeat(10_000);
+    assert!(large.len() > 100 * 1024);
+    let anchor = CodeAnchor::new(CodeAnchorParts {
+        line_count: 10_000,
+        excerpt: large,
+        ..parts()
+    })
+    .unwrap();
+    assert_eq!(anchor.line_count(), 10_000);
     assert_eq!(
         refused(|p| p.excerpt = "x".repeat(MAX_EXCERPT_BYTES + 1)),
         CodeAnchorError::ExcerptTooLarge
@@ -201,4 +209,29 @@ fn the_fence_is_longer_than_any_run_of_backticks_in_the_code() {
     .unwrap()
     .quotation();
     assert!(quoted.contains("\n````\n```sh\nls\n```\n````"), "{quoted}");
+}
+
+#[test]
+fn a_huge_quotation_fits_within_a_prompt_budget_and_closes_its_fence() {
+    let excerpt: String = (1..=800)
+        .map(|n| format!("let line_{n} = {n};\n"))
+        .collect();
+    let quotation = CodeAnchor::new(CodeAnchorParts {
+        start_line: 1,
+        line_count: 800,
+        excerpt,
+        ..parts()
+    })
+    .unwrap()
+    .quotation();
+    assert_eq!(fit_quotation(&quotation, quotation.len() + 100), None);
+    let fitted = fit_quotation(&quotation, 1_200).expect("cut to fit");
+    assert!(
+        fitted.chars().count() <= 1_200,
+        "{}",
+        fitted.chars().count()
+    );
+    assert!(fitted.contains("```rs\nlet line_1 = 1;\n"));
+    assert!(fitted.contains("\n```\n\n[…"));
+    assert!(fitted.contains("lines of the selected code omitted"));
 }

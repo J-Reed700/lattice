@@ -26,6 +26,7 @@ export {
 } from './presetQueries';
 
 export {
+  COMMIT_LIMIT,
   repositoryQueryOptions,
   useCommits,
   useCreateReview,

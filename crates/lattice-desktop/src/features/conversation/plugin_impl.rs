@@ -43,7 +43,10 @@ mod model_choice;
 mod sources;
 mod spaces;
 
-pub use memory::{compact_conversation_impl, get_conversation_memory_impl, manage_knowledge_impl};
+pub use memory::{
+    cancel_conversation_compaction_impl, compact_conversation_impl, get_conversation_memory_impl,
+    manage_knowledge_impl,
+};
 pub use model_choice::set_conversation_model_choice_impl;
 pub use sources::{
     add_conversation_web_source_impl, add_documents_to_library_impl,

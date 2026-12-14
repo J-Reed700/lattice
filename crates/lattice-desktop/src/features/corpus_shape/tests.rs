@@ -315,3 +315,80 @@ async fn sqlite_round_trip_preserves_clusters() {
         assert_eq!(reloaded.label_source, original.label_source);
     }
 }
+
+#[tokio::test]
+async fn vault_exceeding_core_sample_size_paginates_and_assigns_every_remaining_document() {
+    use lattice_core::application::ports::EmbeddingRepositoryPort;
+
+    let db = Database::new(fresh_sqlite_pool().await);
+    let doc_repo = Arc::new(MockDocumentRepository::new());
+    let emb_repo = Arc::new(MockEmbeddingRepository::new());
+
+    // Three orthogonal directional clusters so cosine similarity cleanly
+    // separates them.
+    let centers = [
+        vec![10.0_f32, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0],
+        vec![0.0_f32, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0],
+        vec![0.0_f32, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0],
+    ];
+    let per_blob = 40; // 120 docs total, interleaved across paginated batches.
+
+    for pi in 0..per_blob {
+        for (bi, center) in centers.iter().enumerate() {
+            let doc_id = format!("doc-{bi}-{pi}");
+            let file_name = format!("file-{pi:04}-blob-{bi}.txt");
+            doc_repo.add_document(make_document(&doc_id, &file_name));
+
+            let chunk_id = format!("chunk-{doc_id}");
+            emb_repo.register_chunk_document(&chunk_id, &doc_id);
+            let vector = jittered(center, 0.15, (bi * 10_000 + pi) as u64);
+            let embedding = EmbeddingEntity::new(
+                ChunkId::from(chunk_id),
+                DEFAULT_EMBEDDING_MODEL_NAME.to_string(),
+                vector.len(),
+            );
+            emb_repo.save(&embedding, vector).await.unwrap();
+        }
+    }
+
+    let llm: Arc<dyn LLMPort> = Arc::new(CountingMockLlm::new());
+    // Core sample = 45 (15 per blob), remaining 75 documents fetched across
+    // subsequent paginated `Page` batches and assigned by cosine similarity.
+    let uc = build_use_case(db.clone(), doc_repo, emb_repo, llm).with_core_sample_size(45);
+    let outcome = uc.execute().await.unwrap();
+
+    assert_eq!(outcome.run.doc_count, 120);
+    assert_eq!(outcome.clusters.len(), 3);
+
+    let total_assigned: usize = outcome
+        .clusters
+        .iter()
+        .map(|c| c.member_doc_ids.len())
+        .sum::<usize>()
+        + outcome.noise_doc_ids.len();
+    assert_eq!(
+        total_assigned, 120,
+        "every document in the vault must be included"
+    );
+
+    for cluster in &outcome.clusters {
+        assert_eq!(cluster.member_doc_ids.len(), 40);
+        // Every member in a cluster belongs to the same synthetic blob prefix.
+        let prefix = cluster.member_doc_ids[0]
+            .split('-')
+            .take(2)
+            .collect::<Vec<_>>()
+            .join("-");
+        assert!(cluster
+            .member_doc_ids
+            .iter()
+            .all(|id| id.starts_with(&format!("{prefix}-"))));
+    }
+
+    let persisted = SqliteClusterRepository::new(db)
+        .get_clusters_for_run(&outcome.run.id)
+        .await
+        .unwrap();
+    let persisted_total: usize = persisted.iter().map(|c| c.member_doc_ids.len()).sum();
+    assert_eq!(persisted_total, 120);
+}

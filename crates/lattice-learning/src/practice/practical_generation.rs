@@ -158,7 +158,8 @@ pub(super) fn present(value: &str, label: &str) -> Result<()> {
     Ok(())
 }
 
-/// What a learner may write to ask for an activity: the bound a chat message has.
+/// What a learner may write to ask for an activity: non-empty, bounded by the physical IPC /
+/// in-memory OOM guard (`MAX_CHAT_MESSAGE_CHARS`).
 pub fn validate_request(learner_brief: &str) -> Result<()> {
     bounded(learner_brief, "Practical request", MAX_CHAT_MESSAGE_CHARS)
 }

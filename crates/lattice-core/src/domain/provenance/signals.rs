@@ -307,6 +307,24 @@ impl ProvenanceSignals {
         sha256_hex(canonical_json(&self.judged_form()))
     }
 
+    /// Whether optional large signal lists (currently `DocumentSignals::heading_lines`)
+    /// can still be shrunk to fit a smaller model context window during standing
+    /// judgement without discarding the full captured metadata in storage.
+    pub fn can_shrink(&self) -> bool {
+        matches!(self, Self::Document(document) if !document.heading_lines.is_empty())
+    }
+
+    /// Halves optional signal lists from the end so a long document's heading
+    /// outline fits the active model's context window instead of triggering a
+    /// false `OversizedMetadata` fallback.
+    pub fn shrink(&mut self) {
+        if let Self::Document(document) = self {
+            document
+                .heading_lines
+                .truncate(document.heading_lines.len() / 2);
+        }
+    }
+
     /// The metadata fields whose text addresses a reader or a model, by
     /// field name. Non-empty means an injection attempt.
     pub fn reader_addressed_fields(&self) -> Vec<&'static str> {

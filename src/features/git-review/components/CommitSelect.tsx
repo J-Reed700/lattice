@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { SearchableSelect, type SearchableOption } from '@/components/ui/SearchableSelect';
 
 import { typedRevision } from './RefSelect';
-import { useCommits } from '../api/queries';
+import { COMMIT_LIMIT, useCommits } from '../api/queries';
 import { whenAgo } from '../model/format';
 
 export interface CommitSelectProps {
@@ -23,7 +23,14 @@ export interface CommitSelectProps {
  */
 export function CommitSelect({ root, on, value, onValueChange }: CommitSelectProps) {
   const [search, setSearch] = useState('');
-  const commits = useCommits(root, on);
+  const scopeKey = `${root}\0${on}`;
+  const [limitState, setLimitState] = useState<{ key: string; limit: number }>({
+    key: scopeKey,
+    limit: COMMIT_LIMIT,
+  });
+  const limit = limitState.key === scopeKey ? limitState.limit : COMMIT_LIMIT;
+  const commits = useCommits(root, on, limit);
+  const hasOlderCommits = (commits.data?.length ?? 0) >= limit;
   const options = useMemo(() => {
     const listed = new Map<string, SearchableOption>();
     for (const commit of commits.data ?? []) {
@@ -55,6 +62,16 @@ export function CommitSelect({ root, on, value, onValueChange }: CommitSelectPro
         searchPlaceholder="Search by message or author, or type any revision…"
         emptyMessage={commits.isError ? `The commits couldn't be listed: ${commits.error.message}` : 'No commit matches.'}
       />
+      {hasOlderCommits && (
+        <button
+          type="button"
+          disabled={commits.isFetching}
+          onClick={() => setLimitState({ key: scopeKey, limit: limit + COMMIT_LIMIT })}
+          className="self-start text-xs font-medium text-text-secondary transition-colors hover:text-text-primary disabled:opacity-50"
+        >
+          Load older commits
+        </button>
+      )}
     </div>
   );
 }

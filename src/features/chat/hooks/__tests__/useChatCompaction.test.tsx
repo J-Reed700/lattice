@@ -5,9 +5,14 @@ import { useChatCompaction } from '@/features/chat/hooks/useChatCompaction';
 import { useCompactionStore } from '@/features/chat/stores/compactionStore';
 import { deferred } from '@/tests/deferred';
 
-const h = vi.hoisted(() => ({ compactConversation: vi.fn(), toast: { success: vi.fn() } }));
+const h = vi.hoisted(() => ({
+  compactConversation: vi.fn(),
+  cancelCompaction: vi.fn().mockResolvedValue(undefined),
+  toast: { success: vi.fn() },
+}));
 vi.mock('@/shared/conversations/conversationsStore', () => ({
-  useConversationsStore: (select: (state: unknown) => unknown) => select({ compactConversation: h.compactConversation }),
+  useConversationsStore: (select: (state: unknown) => unknown) =>
+    select({ compactConversation: h.compactConversation, cancelCompaction: h.cancelCompaction }),
 }));
 vi.mock('@/stores/toastStore', () => ({ toast: h.toast }));
 
@@ -94,5 +99,19 @@ describe('useChatCompaction', () => {
     await act(() => result.current.handleCompact('c1'));
     act(() => result.current.dismissCompaction('c1'));
     expect(result.current.compactionRun).toBeUndefined();
+  });
+
+  it('cancels an in-flight compaction and records cancelled without a toast or error', async () => {
+    const pending = deferred<{ ok: false; cancelled: true }>();
+    h.compactConversation.mockReturnValueOnce(pending.promise);
+    const { result } = setup();
+    let run!: Promise<void>;
+    act(() => { run = result.current.handleCompact('c1'); });
+    await act(async () => { await result.current.handleCancelCompaction('c1'); });
+    expect(h.cancelCompaction).toHaveBeenCalledWith('c1');
+    expect(result.current.compactionRun).toMatchObject({ state: 'running', cancelling: true });
+    await act(async () => { pending.resolve({ ok: false, cancelled: true }); await run; });
+    expect(result.current.compactionRun?.state).toBe('cancelled');
+    expect(h.toast.success).not.toHaveBeenCalled();
   });
 });

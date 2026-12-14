@@ -21,8 +21,7 @@
 //!   folder holding Lattice's data, whose index would watch its own writes.
 //! - A folder with an index of its own uses it. One without reuses the
 //!   deepest enclosing folder's index, if any: the walk and the watcher cover
-//!   only the sub-tree, and search keeps to its prefix. An enclosing index
-//!   that was too large holds nothing, so it is never reused.
+//!   only the sub-tree, and search keeps to its prefix.
 //! - Nothing deletes an index unless the user asks: "Delete index" and
 //!   "Remove" in the folders list, or a rebuild.
 //! - The vectors file is keyed by the embedding identity. A different model
@@ -34,7 +33,7 @@
 
 use super::build::{self, BuildRequest};
 use super::run::{Limits, StatusCell, StatusSink};
-use super::store::{self, IndexEntry, OpenStamps, TooLarge};
+use super::store::{self, IndexEntry, OpenStamps};
 use crate::infrastructure::passage_index::job::build_job_config;
 use crate::infrastructure::passage_index::{
     Claim, EmbedTurns, EmbedderSource, LiveIndex, LiveIndexes,
@@ -45,7 +44,6 @@ use lattice_core::shared::{
         background::BackgroundTasks,
         jobs::{JobKindRegistration, JobRecord, JobRuntime, JobStatus, NewJob},
     },
-    text::group_digits,
     Result,
 };
 use std::path::{Path, PathBuf};
@@ -145,18 +143,6 @@ pub(super) async fn remove_dir(dir: &Path) {
     }
 }
 
-/// The words for a walk that found more files than the bound.
-pub(super) fn too_large_message(found: TooLarge, cap: usize) -> String {
-    let indexed = cap.min(found.count);
-    format!(
-        "{} of {} files are indexed; the other {} are past the limit of {} and are found by text matching only.",
-        group_digits(indexed as u64),
-        group_digits(found.count as u64),
-        group_digits((found.count - indexed) as u64),
-        group_digits(cap as u64)
-    )
-}
-
 impl FolderIndexManager {
     pub fn new(
         config: ManagerConfig,
@@ -249,7 +235,6 @@ impl FolderIndexManager {
         }
         let parent = indexes
             .iter()
-            .filter(|entry| !entry.too_large)
             .filter_map(|entry| {
                 let parent = entry.root.as_deref()?;
                 (parent != root && root.starts_with(parent) && parent.is_dir())

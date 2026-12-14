@@ -115,11 +115,14 @@ describe('SidebarReferences', () => {
     expect(screen.getByText('3 references')).toBeInTheDocument();
   });
 
-  it('shows no more than twenty references', () => {
+  it('shows twenty references initially and reveals remaining items with Show more', () => {
     h.bookmarks = { data: Array.from({ length: 25 }, (_v, i) => bookmark(String(i), 'assistant')), isLoading: false };
     renderRefs();
     expect(screen.getAllByRole('button', { name: 'Open in chat' })).toHaveLength(20);
     expect(screen.getByText('25 references')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show more (5 remaining)' }));
+    expect(screen.getAllByRole('button', { name: 'Open in chat' })).toHaveLength(25);
+    expect(screen.queryByRole('button', { name: /Show more/ })).not.toBeInTheDocument();
   });
 
   it('opens a reference in its chat at its message', async () => {

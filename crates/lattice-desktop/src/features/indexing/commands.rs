@@ -457,9 +457,15 @@ pub struct IndexProgress {
     pub status: String,
     /// True while a run is paused; drives Pause vs Resume in the UI.
     pub paused: bool,
-    /// Newest first, capped at `MAX_TRACKED_FAILURES`, cleared on each new run.
+    /// All failed files recorded for the active run, newest first, cleared on each new run.
     pub failures: Vec<crate::features::indexing::engine::state::IndexingFailure>,
 }
+
+/// Maximum failure entries serialized into each 2-second `get_index_progress`
+/// IPC poll payload. `IndexingState` retains all failures for the active run in
+/// memory (so dismissing one reveals earlier entries) and `IndexProgress.failed`
+/// reports the exact total count, while this window keeps periodic polling O(1).
+const MAX_PROGRESS_POLL_FAILURES: usize = 100;
 
 /// Core implementation - Retrieves current indexing progress
 ///
@@ -483,7 +489,7 @@ pub async fn get_index_progress_impl(container: &Container) -> ApiResult<IndexPr
             .and_then(|v| v.as_str().map(str::to_string))
             .unwrap_or_else(|| "idle".to_string()),
         paused: state.is_paused(),
-        failures: state.failures(),
+        failures: state.recent_failures(MAX_PROGRESS_POLL_FAILURES),
     })
 }
 
@@ -516,8 +522,7 @@ pub async fn resume_indexing_impl(container: &Container) -> ApiResult<()> {
 /// `IndexingState` and read by `get_index_progress`. Dismissing a failed file
 /// in one view has to reach that state or the row reappears the moment another
 /// view reads the snapshot. Unknown paths are a no-op, not an error — the entry
-/// may already have aged out past `MAX_TRACKED_FAILURES` or been cleared by a
-/// new run's `reset()`.
+/// may already have been dismissed or cleared by a new run's `reset()`.
 pub async fn clear_indexing_failure_impl(container: &Container, path: String) -> ApiResult<()> {
     container.indexing.indexing_state().clear_failure(&path);
     ApiResult::success(())

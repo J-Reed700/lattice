@@ -30,6 +30,7 @@ const h = vi.hoisted(() => ({
     forkConversation: vi.fn(),
     continueInNewConversation: vi.fn(),
     compactConversation: vi.fn(),
+    cancelConversationCompaction: vi.fn(),
     deleteConversation: vi.fn(),
   },
 }));
@@ -249,15 +250,23 @@ describe('useConversationActions', () => {
   });
 
   describe('compactConversation', () => {
-    it('returns the record, or the refusal', async () => {
-      h.api.compactConversation.mockResolvedValueOnce(ok({ compaction: { upToMessageId: 'm4' } })).mockResolvedValueOnce(refused('nothing to compact'));
+    it('returns the record, cancellation, or the refusal', async () => {
+      h.api.compactConversation
+        .mockResolvedValueOnce(ok({ compaction: { upToMessageId: 'm4' } }))
+        .mockResolvedValueOnce({ ok: false as const, error: 'compaction was cancelled', details: { code: 'CANCELLED' } })
+        .mockResolvedValueOnce(refused('nothing to compact'));
+      h.api.cancelConversationCompaction.mockResolvedValueOnce(ok(true));
       const actions = setup();
       let outcome!: unknown;
       await act(async () => { outcome = await actions.compactConversation('c1', 4); });
       expect(outcome).toEqual({ ok: true, record: { upToMessageId: 'm4' } });
       expect(h.api.compactConversation).toHaveBeenCalledWith('c1', 4);
       await act(async () => { outcome = await actions.compactConversation('c1'); });
+      expect(outcome).toEqual({ ok: false, cancelled: true });
+      await act(async () => { outcome = await actions.compactConversation('c1'); });
       expect(outcome).toEqual({ ok: false, error: 'nothing to compact' });
+      await act(async () => { await actions.cancelCompaction('c1'); });
+      expect(h.api.cancelConversationCompaction).toHaveBeenCalledWith('c1');
     });
   });
 

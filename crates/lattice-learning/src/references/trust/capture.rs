@@ -35,18 +35,6 @@ pub const PASTED_SIGNALS_VERSION: &str = "pasted-signals-v1";
 /// the saved text was read (links and shingles).
 pub const TEXT_ONLY_EXTRACTION: &str = "text-only-v1";
 
-/// What the source library keeps of a publisher (it cuts a longer name to
-/// this at capture). A longer declared name is not shown as the publisher
-/// here; the signals keep it whole for the standing judgement, which flags
-/// oversized metadata.
-pub const PUBLISHER_MAX_CHARS: usize = 180;
-
-/// How many heading lines of a document its signals keep. A document names
-/// itself and its issuer in its first headings (title page, issuing body,
-/// document number); further headings are its outline, which is content,
-/// and the standing judgement must not read content (§14).
-pub const DOCUMENT_HEADING_LINES: usize = 8;
-
 /// The library clock is unix milliseconds; the trust tables keep seconds.
 const MILLIS_PER_SECOND: i64 = 1_000;
 
@@ -63,15 +51,10 @@ pub fn publisher(signals: &ProvenanceSignals) -> Option<String> {
     let ProvenanceSignals::Web(page) = signals else {
         return None;
     };
-    [
+    pick_non_empty([
         page.publisher.as_ref().map(|entity| entity.name.as_str()),
         page.site_name.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .map(str::trim)
-    .find(|name| !name.is_empty() && name.chars().count() <= PUBLISHER_MAX_CHARS)
-    .map(str::to_owned)
+    ])
 }
 
 /// First non-empty trimmed candidate, or `None` when every candidate is blank.
@@ -110,8 +93,9 @@ pub fn web_capture(
     }
 }
 
-/// A library document's signals: its file name, type and title, and its
-/// first heading lines (headings only, never body text).
+/// A library document's signals: its file name, type and title, and all of its
+/// heading lines (headings only, never body text; prompt assembly dynamically
+/// shrinks evidence to fit the active model's token window).
 pub fn document_signals(document: &LibraryDocumentText, text: &str) -> ProvenanceSignals {
     let file_name = std::path::Path::new(&document.file_path)
         .file_name()
@@ -124,7 +108,6 @@ pub fn document_signals(document: &LibraryDocumentText, text: &str) -> Provenanc
         .filter(|line| line.starts_with('#'))
         .map(|line| line.trim_start_matches('#').trim())
         .filter(|line| !line.is_empty())
-        .take(DOCUMENT_HEADING_LINES)
         .map(str::to_owned)
         .collect();
     ProvenanceSignals::Document(DocumentSignals {

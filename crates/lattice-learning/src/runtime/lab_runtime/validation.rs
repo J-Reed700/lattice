@@ -17,18 +17,26 @@ fn validate_image_id(value: &str) -> Result<()> {
     Ok(())
 }
 
+/// POSIX per-component filename ceiling (`NAME_MAX = 255` bytes) across host
+/// and container filesystems.
+const POSIX_NAME_MAX_BYTES: usize = 255;
+/// POSIX relative path ceiling (`PATH_MAX = 4096` bytes) across host and
+/// container filesystems.
+const POSIX_PATH_MAX_BYTES: usize = 4_096;
+
 /// Return a normalized relative path containing only ordinary components.
 /// Windows prefixes, roots, `.` and `..` are rejected on every host so a pack
 /// cannot become dangerous merely by being imported on another OS.
 pub fn validate_lab_path(value: &str) -> Result<PathBuf> {
-    if value.is_empty() || value.chars().count() > 240 || value.contains('\0') {
+    if value.is_empty() || value.len() > POSIX_PATH_MAX_BYTES || value.contains('\0') {
         return Err(AppError::InvalidInput(
-            "Lab file paths must contain 1–240 safe characters.".into(),
+            "Lab file paths must be non-empty, free of NUL bytes, and within POSIX PATH_MAX (4096 bytes).".into(),
         ));
     }
     if value.contains('\\')
         || value.contains("//")
         || value.starts_with('/')
+        || value.ends_with('/')
         || value.contains(':')
         || value.contains(',')
     {
@@ -49,7 +57,14 @@ pub fn validate_lab_path(value: &str) -> Result<PathBuf> {
     let mut normal = 0;
     for component in path.components() {
         match component {
-            Component::Normal(part) if part != OsStr::new("") => normal += 1,
+            Component::Normal(part) if part != OsStr::new("") => {
+                if part.len() > POSIX_NAME_MAX_BYTES {
+                    return Err(AppError::InvalidInput(
+                        "Lab file path components cannot exceed 255 bytes.".into(),
+                    ));
+                }
+                normal += 1;
+            }
             _ => {
                 return Err(AppError::InvalidInput(
                     "Lab file paths cannot escape the run workspace.".into(),
@@ -101,22 +116,16 @@ pub fn validate_lab_files(
 ) -> Result<()> {
     uuid(run_id, "lab run")?;
     limits.validate()?;
-    if files.is_empty() || files.len() > MAX_FILES {
-        return Err(AppError::InvalidInput(format!(
-            "A lab run must contain 1–{MAX_FILES} files."
-        )));
+    if files.is_empty() {
+        return Err(AppError::InvalidInput(
+            "A lab run must contain at least 1 file.".into(),
+        ));
     }
     let mut seen = HashSet::new();
     let mut total = 0usize;
     for file in files {
         let path = validate_lab_path(&file.path)?;
         let size = file.content.len();
-        if size > MAX_FILE_BYTES {
-            return Err(AppError::InvalidInput(format!(
-                "Lab file '{}' exceeds 256 KiB.",
-                file.path
-            )));
-        }
         total = total.saturating_add(size);
         if total > MAX_TOTAL_BYTES {
             return Err(AppError::InvalidInput(

@@ -958,26 +958,59 @@ fn an_incomplete_coverage_report_is_detected() {
 }
 
 #[test]
-fn limits_are_enforced_before_anything_is_allocated() {
-    let messages = vec![message("m1", 1, SourceRole::User, "Do not deploy.")];
+fn large_quotes_many_operations_and_many_active_items_scale_without_arbitrary_caps() {
+    let dense_code_quote = format!(
+        "fn policy() {{\n{}\n}}",
+        "    check_invariant();\n".repeat(400)
+    );
+    assert!(dense_code_quote.len() > 8 * 1024 && dense_code_quote.len() <= MAX_QUOTE_BYTES);
+
+    let messages = vec![
+        message("m1", 1, SourceRole::User, &dense_code_quote),
+        message("m2", 2, SourceRole::User, "Do not deploy."),
+        message("m3", 3, SourceRole::User, "Approved to deploy now."),
+    ];
     let sources = SourceIndex::new(&messages);
 
-    let many: Vec<_> = (0..MAX_OPERATIONS_PER_RESPONSE + 1)
+    // Rich transcript batches with more operations than MAX_OPERATIONS_PER_RESPONSE
+    // validate cleanly as long as each item is distinct and source-backed.
+    let many: Vec<_> = (0..MAX_OPERATIONS_PER_RESPONSE + 8)
         .map(|i| {
             constraint(
                 &format!("c{i}"),
-                "x",
-                vec![evidence("m1", "Do not deploy.", "assertion")],
+                &format!("Do not deploy service {i}."),
+                vec![evidence("m2", "Do not deploy.", "assertion")],
             )
         })
         .collect();
+    let validated_many = validate_patch(&patch(many, vec![]), &sources, &[], &[])
+        .expect("rich transcript batches should not fail on operation count");
     assert_eq!(
-        validate_patch(&patch(many, vec![]), &sources, &[], &[])
-            .unwrap_err()
-            .code(),
-        "too_many_operations"
+        validated_many.additions.len(),
+        MAX_OPERATIONS_PER_RESPONSE + 8
     );
 
+    // Dense code/table quotes above 2 KiB validate cleanly up to MAX_QUOTE_BYTES (64 KiB).
+    let validated_quote = validate_patch(
+        &patch(
+            vec![constraint(
+                "code1",
+                "Enforce policy invariants",
+                vec![evidence("m1", &dense_code_quote, "assertion")],
+            )],
+            vec![],
+        ),
+        &sources,
+        &[],
+        &[],
+    )
+    .expect("dense code block quote within 64 KiB bound must validate");
+    assert_eq!(
+        validated_quote.additions[0].evidence[0].byte_len(),
+        dense_code_quote.len()
+    );
+
+    // Single-quote OOM bound (> 64 KiB) is still rejected explicitly.
     let long = "x".repeat(MAX_QUOTE_BYTES + 1);
     assert_eq!(
         validate_patch(
@@ -985,7 +1018,7 @@ fn limits_are_enforced_before_anything_is_allocated() {
                 vec![constraint(
                     "c1",
                     "x",
-                    vec![evidence("m1", &long, "assertion")]
+                    vec![evidence("m2", &long, "assertion")]
                 )],
                 vec![]
             ),
@@ -996,6 +1029,56 @@ fn limits_are_enforced_before_anything_is_allocated() {
         .unwrap_err()
         .code(),
         "quote_too_long"
+    );
+
+    // Conversations with > 512 active items never refuse commits, and transition
+    // evidence is never silently truncated at MAX_EVIDENCE_PER_ITEM * 2.
+    let mut active: Vec<MemoryItem> = (0..600)
+        .map(|i| {
+            item(
+                &format!("item-{i}"),
+                MemoryKind::Constraint,
+                1,
+                &format!("Rule {i}"),
+            )
+        })
+        .collect();
+    let pre_existing_spans = MAX_EVIDENCE_PER_ITEM * 2;
+    active[0].evidence = (0..pre_existing_spans)
+        .map(|_| active[0].evidence[0].clone())
+        .collect();
+
+    let transition_patch = validate_patch(
+        &patch(
+            vec![],
+            vec![ProposedTransition {
+                item_id: "item-0".into(),
+                state: "resolved".into(),
+                replacement_candidate_id: None,
+                evidence: vec![evidence("m3", "Approved to deploy now.", "transition")],
+            }],
+        ),
+        &sources,
+        &active,
+        &[],
+    )
+    .expect("> 512 active items must validate");
+    let mut verdicts = HashMap::new();
+    verdicts.insert("item-0".to_string(), SemanticVerdict::Supported);
+    let commit = apply_patch(
+        "c1",
+        &transition_patch,
+        &active,
+        &HashMap::new(),
+        &verdicts,
+        2,
+        3,
+    );
+    assert_eq!(commit.updates.len(), 1);
+    assert_eq!(
+        commit.updates[0].evidence.len(),
+        pre_existing_spans + 1,
+        "transition evidence must not be silently truncated"
     );
 }
 

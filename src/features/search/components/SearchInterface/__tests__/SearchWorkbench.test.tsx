@@ -189,4 +189,24 @@ describe('SearchInterface workbench facets and quick preview', () => {
     fireEvent.click(within(preview).getByRole('button', { name: 'Ask in Chat' }));
     expect(screen.getByTestId('location-echo')).toHaveTextContent('/chat?new=1&documentId=doc-botany');
   });
+
+  it('preserves all matched highlights past 3 in the Quick Preview pane', async () => {
+    mockWideScreen(true);
+    h.searchHybrid.mockResolvedValue({
+      ok: true,
+      data: Array.from({ length: 5 }, (_, i) => ({
+        ...FIXTURE_RESULTS[0],
+        id: `chunk-plants-${i + 1}`,
+        documentId: 'doc-plants',
+        content: `Distinct chloroplast passage number ${i + 1}.`,
+        score: 0.9 - i * 0.05,
+      })),
+    });
+
+    renderWorkbench();
+
+    const preview = await screen.findByRole('complementary', { name: 'Quick preview' });
+    expect(within(preview).getByText('5 excerpts')).toBeInTheDocument();
+    expect(preview).toHaveTextContent('Distinct chloroplast passage number 5.');
+  });
 });

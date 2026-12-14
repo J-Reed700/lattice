@@ -91,6 +91,7 @@ export function AddSourceSheet({ programId, lessonId, revision, target, initial,
   const [formError, setFormError] = useState('');
   const [failed, setFailed] = useState<{ report: ClaimAttachReportDto; host: string | null } | null>(null);
   const [last, setLast] = useState<AttachEvidenceDto | null>(null);
+  const [batchSubmitting, setBatchSubmitting] = useState(false);
 
   const ids = target.level === 'claim' && withOthers ? [...target.claimIds, ...(target.others ?? [])] : target.claimIds;
   const scope: AttachScopeDto = ids.length > 1 ? { scope: 'claims', claimIds: ids } : { scope: 'claim' };
@@ -116,7 +117,7 @@ export function AddSourceSheet({ programId, lessonId, revision, target, initial,
   };
 
   const backendPending = add.backendPending;
-  const busy = add.isPending || backendPending;
+  const busy = add.isPending || backendPending || batchSubmitting;
   const progress = add.progress;
 
   const run = async (evidence: AttachEvidenceDto) => {
@@ -144,6 +145,76 @@ export function AddSourceSheet({ programId, lessonId, revision, target, initial,
 
   const submit = () => {
     if (busy) return;
+    if (mode === 'file' && documents.length > 1) {
+      void (async () => {
+        if (add.isPending || add.backendPending || batchSubmitting) return;
+        setBatchSubmitting(true);
+        setFormError('');
+        setFailed(null);
+        let currentRevision = revision;
+        let latestReport: ClaimAttachReportDto | null = null;
+        let bestReport: ClaimAttachReportDto | null = null;
+        const remainingDocs = [...documents];
+        try {
+          while (remainingDocs.length > 0) {
+            const doc = remainingDocs[0];
+            const evidence: AttachEvidenceDto = { kind: 'attach_document', documentId: doc.id };
+            setLast(evidence);
+            try {
+              const report = await add.mutateAsync(
+                lesson
+                  ? { lesson: true, expectedRevision: currentRevision, evidence }
+                  : { claimId: ids[0], expectedRevision: currentRevision, evidence, scope },
+              );
+              if (!report || !mountedRef.current) return;
+              if (report.failure || !report.source) {
+                clearLessonAttachBanner(programId, lessonId);
+                setDocuments(remainingDocs);
+                setFailed({ report, host: null });
+                return;
+              }
+              if (typeof report.revision === 'number') {
+                currentRevision = report.revision;
+              }
+              latestReport = report;
+              const reportSummary = lesson
+                ? lessonSourceSummary(report)
+                : attachSummary(report, ids.length, Math.max(0, remaining));
+              if (
+                reportSummary.stated ||
+                report.putBack === 'back' ||
+                report.others.verified > 0
+              ) {
+                bestReport = report;
+              }
+              remainingDocs.shift();
+            } catch (error) {
+              if (mountedRef.current) {
+                setDocuments(remainingDocs);
+                setFormError(error instanceof Error ? error.message : 'The source could not be added.');
+              }
+              return;
+            }
+          }
+          const finalReport = bestReport
+            ? { ...bestReport, revision: currentRevision }
+            : latestReport;
+          if (finalReport && mountedRef.current) {
+            clearLessonAttachBanner(programId, lessonId);
+            onAdded(
+              finalReport,
+              lesson ? lessonSourceSummary(finalReport) : attachSummary(finalReport, ids.length, Math.max(0, remaining)),
+              ids,
+            );
+          }
+        } finally {
+          if (mountedRef.current) {
+            setBatchSubmitting(false);
+          }
+        }
+      })();
+      return;
+    }
     const evidence = evidenceFor(mode);
     if (typeof evidence === 'string') { setFormError(evidence); return; }
     void run(evidence);
@@ -193,9 +264,10 @@ export function AddSourceSheet({ programId, lessonId, revision, target, initial,
           <textarea id={`${id}-text`} value={text} disabled={busy} onChange={(event) => setText(event.target.value)} rows={5} className="w-full rounded-lg border border-border-default bg-bg px-3 py-2 text-sm text-text-primary" />
         </div>}
         {mode === 'file' && (picking
-          ? <LearningDocumentPicker selected={documents} onChange={setDocuments} limit={1} />
+          ? <LearningDocumentPicker selected={documents} onChange={setDocuments} />
           : <p className="flex flex-wrap items-center gap-2 text-sm text-text-primary">
-            <FileText size={14} aria-hidden="true" />{documents[0]?.title}
+            <FileText size={14} aria-hidden="true" />
+            <span>{documents[0]?.title}{documents.length > 1 ? ` (+${documents.length - 1} more)` : ''}</span>
             <button type="button" disabled={busy} onClick={() => setPicking(true)} className="text-xs text-accent underline underline-offset-2">Choose another</button>
           </p>)}
         {mode === 'saved' && <SavedSourcePicker programId={programId} onPick={setSaved} />}

@@ -88,7 +88,6 @@ impl Rig {
             base_dir: self.base.clone(),
             home: Some(self.home.clone()),
             limits: Limits {
-                max_files: 50,
                 batch_size: 4,
                 save_every: 8,
             },
@@ -382,14 +381,12 @@ mod rules {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_folder_over_the_bound_is_indexed_up_to_it_and_says_how_many_more() {
+    async fn a_multi_batch_folder_indexes_every_file_without_a_cap() {
         let rig = Rig::new();
         let embedder = FakeEmbedder::new("model-a");
-        let mut config = rig.config();
-        config.limits.max_files = 5;
-        let manager = rig.manager_with(config, Some(Arc::clone(&embedder))).await;
-        let files: Vec<(String, String)> = (0..8)
-            .map(|n| (format!("src/file_{n}.rs"), format!("fn f{n}() {{}}\n")))
+        let manager = rig.manager(&embedder).await;
+        let files: Vec<(String, String)> = (0..25)
+            .map(|n| (format!("src/file_{n:02}.rs"), format!("fn f{n}() {{}}\n")))
             .collect();
         let refs: Vec<(&str, &str)> = files
             .iter()
@@ -397,17 +394,11 @@ mod rules {
             .collect();
         let root = rig.project("big", &refs);
         let status = open_settled(&manager, &root).await;
-        assert_eq!(status.state, FolderIndexState::TooLarge);
-        assert_eq!(status.files_total, 8);
-        let message = status.message.unwrap();
-        // Indexed up to the bound, with the rest counted.
-        assert!(
-            message.contains("5 of 8 files are indexed")
-                && message.contains("other 3")
-                && message.contains("limit of 5"),
-            "{message}"
-        );
-        assert!(!embedder.embedded().is_empty());
+        assert_eq!(status.state, FolderIndexState::Ready);
+        assert_eq!(status.files_total, 25);
+        assert_eq!(status.files_indexed, 25);
+        assert_eq!(status.message, None);
+        assert_eq!(embedder.embedded().len(), 25);
         assert!(manager.search_for(&root).await.is_some());
         manager.close().await;
     }
@@ -537,7 +528,6 @@ mod incremental {
             status,
             cancel: CancellationToken::new(),
             limits: Limits::default(),
-            files_found: None,
             turns: Arc::default(),
         };
         // The store's own directory is inside this folder; ignore it the way
@@ -645,11 +635,9 @@ mod progress {
             status: Arc::clone(&status),
             cancel: CancellationToken::new(),
             limits: Limits {
-                max_files: 50,
                 batch_size: 4,
                 save_every: 8,
             },
-            files_found: None,
             turns: Arc::default(),
         };
         assert_eq!(indexer.run().await.unwrap(), Outcome::Done);
@@ -943,12 +931,10 @@ mod registry {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_save_leaves_a_folder_over_the_bound_saying_so() {
+    async fn a_save_updates_the_open_folder_and_announces_counts() {
         let rig = Rig::new();
         let embedder = FakeEmbedder::new("model-a");
-        let mut config = rig.config();
-        config.limits.max_files = 2;
-        let manager = rig.manager_with(config, Some(Arc::clone(&embedder))).await;
+        let manager = rig.manager(&embedder).await;
         let announced = Arc::new(Mutex::new(Vec::<u32>::new()));
         let sink = Arc::clone(&announced);
         manager.on_folder_changed(Arc::new(move |status: &FolderIndexStatusDto| {
@@ -963,7 +949,7 @@ mod registry {
             ],
         );
         let opened = open_settled(&manager, &root).await;
-        assert_eq!(opened.state, FolderIndexState::TooLarge);
+        assert_eq!(opened.state, FolderIndexState::Ready);
         embedder.forget_calls();
 
         write(&root, "a.rs", "fn a() { saved(); }\n");
@@ -976,9 +962,9 @@ mod registry {
         .expect("the save was never embedded");
 
         let saved = manager.settled().await;
-        assert_eq!(saved.state, FolderIndexState::TooLarge);
+        assert_eq!(saved.state, FolderIndexState::Ready);
         assert_eq!(saved.files_total, 3);
-        assert_eq!(saved.message, opened.message);
+        assert_eq!(saved.files_indexed, 3);
         assert!(!announced.lock().is_empty());
         assert!(announced.lock().iter().all(|total| *total == 3));
         manager.close().await;
@@ -1067,64 +1053,66 @@ mod registry {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn too_large_is_remembered_after_the_folder_closes() {
+    async fn a_legacy_capped_index_reports_partial_then_heals_when_reopened() {
         let rig = Rig::new();
         let embedder = FakeEmbedder::new("model-a");
-        let mut config = rig.config();
-        config.limits.max_files = 3;
-        let manager = rig.manager_with(config, Some(Arc::clone(&embedder))).await;
+        let manager = rig.manager(&embedder).await;
         let root = rig.project(
             "big",
             &[
                 ("a/one.rs", "fn one() {}\n"),
                 ("a/two.rs", "fn two() {}\n"),
                 ("b/three.rs", "fn three() {}\n"),
-                ("b/four.rs", "fn four() {}\n"),
-                ("b/five.rs", "fn five() {}\n"),
             ],
         );
         assert_eq!(
             open_settled(&manager, &root).await.state,
-            FolderIndexState::TooLarge
+            FolderIndexState::Ready
         );
         manager.close().await;
+
+        // Simulate a legacy index left behind by an older capped build, with
+        // new unindexed files added on disk and `too_large` still in `meta`.
+        write(&root, "b/four.rs", "fn four() {}\n");
+        write(&root, "b/five.rs", "fn five() {}\n");
+        let dir = store::index_dir(&rig.base, &root);
+        let legacy = PassageStore::open(&dir).await.unwrap();
+        legacy
+            .set_meta(store::LEGACY_META_TOO_LARGE, "5")
+            .await
+            .unwrap();
+        legacy.close().await;
 
         let indexes = manager.index_dirs().await;
         let summary = manager
             .summaries(std::slice::from_ref(&root), &indexes)
             .await
             .remove(0);
-        assert_eq!(summary.state, FolderIndexSummaryState::TooLarge);
+        assert_eq!(summary.state, FolderIndexSummaryState::Partial);
         assert_eq!(summary.files_total, 5);
         assert_eq!(summary.files_indexed, 3);
-        let message = summary.message.unwrap();
-        assert!(
-            message.contains("3 of 5 files are indexed") && message.contains("limit of 3"),
-            "{message}"
-        );
 
-        // A folder inside it gets an index of its own rather than reuse one
-        // that holds nothing.
-        let inside = root.join("b");
-        let status = open_settled(&manager, &inside).await;
-        assert_eq!(status.state, FolderIndexState::Ready);
-        assert_eq!(status.index_root, text(&inside));
+        // Reopening indexes the remaining files, clears the legacy marker, and
+        // settles as Ready / Indexed.
+        embedder.forget_calls();
+        let healed = open_settled(&manager, &root).await;
+        assert_eq!(healed.state, FolderIndexState::Ready);
+        assert_eq!(healed.files_total, 5);
+        assert_eq!(healed.files_indexed, 5);
+        assert_eq!(embedder.embedded().len(), 2);
         manager.close().await;
 
-        // Once the folder fits, the mark goes.
-        std::fs::remove_dir_all(root.join("a")).unwrap();
-        assert_eq!(
-            open_settled(&manager, &root).await.state,
-            FolderIndexState::Ready
-        );
-        manager.close().await;
+        let inspected = store::inspect(&dir, "").await.unwrap().unwrap();
+        assert_eq!(inspected.legacy_capped_total, None);
         let indexes = manager.index_dirs().await;
         let summary = manager
             .summaries(std::slice::from_ref(&root), &indexes)
             .await
             .remove(0);
         assert_eq!(summary.state, FolderIndexSummaryState::Indexed);
-        assert_eq!(summary.passages_embedded, 3);
+        assert_eq!(summary.files_total, 5);
+        assert_eq!(summary.files_indexed, 5);
+        assert_eq!(summary.passages_embedded, 5);
     }
 
     #[tokio::test(flavor = "multi_thread")]

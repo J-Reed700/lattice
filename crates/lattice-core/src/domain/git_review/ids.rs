@@ -190,17 +190,11 @@ impl fmt::Display for RefName {
 pub struct RevSpec(String);
 
 impl RevSpec {
-    pub const MAX_LEN: usize = 256;
-
-    /// Trimmed, non-empty, at most [`Self::MAX_LEN`] bytes, no control
-    /// character, and not starting with `-` (never mistaken for an option).
+    /// Trimmed, non-empty, no control character, and not starting with `-`
+    /// (never mistaken for an option).
     pub fn parse(value: &str) -> DomainResult<Self> {
         let value = value.trim();
-        if value.is_empty()
-            || value.len() > Self::MAX_LEN
-            || value.starts_with('-')
-            || value.chars().any(char::is_control)
-        {
+        if value.is_empty() || value.starts_with('-') || value.chars().any(char::is_control) {
             return Err(GitReviewError::InvalidRevSpec(value.to_owned()));
         }
         Ok(Self(value.to_owned()))
@@ -328,10 +322,12 @@ mod tests {
     #[test]
     fn rev_specs_refuse_options_and_control_characters() {
         assert_eq!(RevSpec::parse("  HEAD~2 ").unwrap().as_str(), "HEAD~2");
+        let deep_branch = format!("refs/heads/{}", "segment/".repeat(60));
+        assert_eq!(RevSpec::parse(&deep_branch).unwrap().as_str(), deep_branch);
         assert!(RevSpec::parse("").is_err());
         assert!(RevSpec::parse("--output=x").is_err());
         assert!(RevSpec::parse("a\nb").is_err());
-        assert!(RevSpec::parse(&"a".repeat(257)).is_err());
+        assert!(RevSpec::parse("a\0b").is_err());
     }
 
     #[test]

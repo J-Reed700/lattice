@@ -381,4 +381,94 @@ describe('batchUrlImportRunner (real runner)', () => {
     expect(api.fetchUrlPreview).toHaveBeenCalledExactlyOnceWith('https://example.org/quick');
     expect(useBatchUrlImportStore.getState().items).toHaveLength(1);
   });
+
+  it('bounds concurrent fetchUrlPreview calls to 6 while resolving all pasted URLs', async () => {
+    let activeCount = 0;
+    let peakActive = 0;
+    const resolvers: Array<() => void> = [];
+
+    const api = createFakeApi({
+      fetchUrlPreview: vi.fn((url: string) => {
+        activeCount += 1;
+        peakActive = Math.max(peakActive, activeCount);
+        return new Promise<Awaited<ReturnType<ApiClient['fetchUrlPreview']>>>((resolve) => {
+          resolvers.push(() => {
+            activeCount -= 1;
+            resolve({
+              ok: true as const,
+              data: {
+                url,
+                title: `Title ${url}`,
+                siteName: 'Example',
+                readingTimeMinutes: 1,
+                wordCount: 100,
+              } as UrlPreview,
+            });
+          });
+        });
+      }),
+    });
+
+    const urls = Array.from({ length: 18 }, (_, i) => `https://example.org/page-${i}`);
+    setBatchUrlText(urls.join('\n'), api);
+    await vi.advanceTimersByTimeAsync(500);
+    await Promise.resolve();
+
+    expect(useBatchUrlImportStore.getState().items).toHaveLength(18);
+    expect(activeCount).toBe(6);
+    expect(peakActive).toBe(6);
+
+    while (resolvers.length > 0) {
+      const next = resolvers.shift();
+      next?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+
+    expect(peakActive).toBe(6);
+    expect(api.fetchUrlPreview).toHaveBeenCalledTimes(18);
+    expect(
+      useBatchUrlImportStore.getState().items.every((item) => item.status === 'ready'),
+    ).toBe(true);
+  });
+
+  it('skips already-succeeded and currently-importing items when starting a new batch run', async () => {
+    const startBatchUrlImport = vi.fn(async () => ({ ok: true as const, data: 'retry-job' }));
+    const api = createFakeApi({
+      startBatchUrlImport,
+      getBatchJobStatus: vi.fn(async () => ({
+        ok: true as const,
+        data: makeStatus({
+          id: 'retry-job',
+          jobId: 'retry-job',
+          status: 'completed',
+          totalItems: 2,
+          total_items: 2,
+          completedItems: 2,
+          failedItems: 0,
+          items: [
+            { itemId: 'b', target: 'https://example.org/failed', status: 'completed', documentId: 'doc-b' },
+            { itemId: 'c', target: 'https://example.org/fetching', status: 'completed', documentId: 'doc-c' },
+          ],
+        }),
+      })),
+    });
+
+    useBatchUrlImportStore.setState({
+      items: [
+        { id: '1', url: 'https://example.org/done', selected: true, status: 'success' },
+        { id: '2', url: 'https://example.org/failed', selected: true, status: 'error', error: 'Timeout' },
+        { id: '3', url: 'https://example.org/fetching', selected: true, status: 'fetching' },
+        { id: '4', url: 'https://example.org/unselected', selected: false, status: 'ready' },
+      ],
+    });
+
+    await startBatchUrlImportRun(api);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(startBatchUrlImport).toHaveBeenCalledExactlyOnceWith(
+      ['https://example.org/failed', 'https://example.org/fetching'],
+      { extractArticle: true },
+    );
+  });
 });

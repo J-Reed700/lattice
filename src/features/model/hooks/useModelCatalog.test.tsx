@@ -90,7 +90,7 @@ describe('useModelCatalog', () => {
     expect(result.current.searchQuery).toBe('  qwen ');
     expect(result.current.searchLoading).toBe(true);
     await waitFor(() => expect(result.current.searchResults).toEqual([{ id: 'qwen' }]));
-    expect(api.searchModelCatalog).toHaveBeenCalledWith({ query: 'qwen', category: 'chat', max_size_gb: 8, required_capabilities: [], limit: 20 });
+    expect(api.searchModelCatalog).toHaveBeenCalledWith({ query: 'qwen', category: 'chat', max_size_gb: 8, required_capabilities: [], limit: 200 });
     expect(result.current.searchLoading).toBe(false);
 
     api.searchModelCatalog.mockResolvedValue({ ok: false, error: 'hub offline' });

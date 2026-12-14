@@ -54,4 +54,26 @@ describe('NeighborhoodPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Hide related' }));
     expect(props.onClose).toHaveBeenCalled();
   });
+
+  it('expands full links and citing conversations lists past the initial preview', () => {
+    h.query = {
+      isLoading: false,
+      data: {
+        links: Array.from({ length: 14 }, (_, i) => ({ documentId: `d-${i + 1}`, title: `Link ${i + 1}` })),
+        similar: [],
+        citedIn: Array.from({ length: 12 }, (_, i) => ({ conversationId: `c-${i + 1}`, title: `Chat ${i + 1}` })),
+      },
+    };
+    const props = renderPanel();
+    expect(screen.queryByRole('button', { name: 'Link 14' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Chat 12' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all (14)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Link 14' }));
+    expect(props.onOpenDocument).toHaveBeenCalledWith('d-14');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all (12)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chat 12' }));
+    expect(props.onOpenConversation).toHaveBeenCalledWith('c-12');
+  });
 });

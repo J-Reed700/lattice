@@ -28,17 +28,6 @@ pub const ONE_TURN_MAX_CHANGED_LINES: u32 = 800;
 /// What a file whose stats are not computed yet counts for: a page of changes.
 pub const UNKNOWN_CHANGED_LINES: u32 = 100;
 
-/// The most files one pass reads. A pass is a model call or two for each, so
-/// this is a few hundred calls; past it, the filter is the way to say which
-/// files matter most, and the pass says how many it left out.
-pub const PASS_MAX_FILES: usize = 200;
-
-/// The most model calls one pass makes, the checks of its drafts included.
-/// Each file or group of files takes one call to read and, with the check on,
-/// one to check what that read drafted, so [`PASS_MAX_FILES`] files stay within
-/// it with room for the calls a long file's extra pieces take.
-pub const PASS_MAX_CALLS: u32 = 400;
-
 /// The characters of diff one call is given to read, at most. Reading a few
 /// thousand lines at once is where a model starts to skim; a call this size is
 /// about 6,000 tokens of changes.
@@ -70,21 +59,19 @@ pub fn fits_one_turn(files: &[FileChangeDto]) -> bool {
         }) <= ONE_TURN_MAX_CHANGED_LINES
 }
 
-/// Which of the files a pass reads, and how many it leaves out.
+/// Which of the files a pass reads, and how many non-text files it leaves out.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Coverage {
     /// The files to read, in tree order.
     pub paths: Vec<String>,
     /// Files that are not text a person wrote: binary, generated, submodules.
     pub not_text: u32,
-    /// Files past [`PASS_MAX_FILES`].
-    pub past_the_cap: u32,
 }
 
 impl Coverage {
     /// Files the filter showed that the pass does not read.
     pub fn left_out(&self) -> u32 {
-        self.not_text.saturating_add(self.past_the_cap)
+        self.not_text
     }
 }
 
@@ -96,8 +83,6 @@ pub fn coverage(files: &[FileChangeDto]) -> Coverage {
     for file in files {
         if file.binary || file.generated.is_some() || file.status == ChangeKindDto::Submodule {
             covered.not_text = covered.not_text.saturating_add(1);
-        } else if covered.paths.len() >= PASS_MAX_FILES {
-            covered.past_the_cap = covered.past_the_cap.saturating_add(1);
         } else {
             covered.paths.push(file.path.clone());
         }

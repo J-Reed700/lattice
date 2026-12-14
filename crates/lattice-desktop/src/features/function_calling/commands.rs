@@ -99,7 +99,7 @@ async fn execute_function_impl(
     let validated_name = container
         .security_context()
         .input_validator()
-        .validate_search_query(&call.name)?; // Reuse search validator for function names
+        .validate_function_name(&call.name)?;
 
     let executor = container.function_executor();
 

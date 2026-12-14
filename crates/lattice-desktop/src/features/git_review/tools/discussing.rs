@@ -10,9 +10,7 @@ use super::{
 };
 use crate::features::git_review::discussions::Writer;
 use crate::features::git_review::errors::file_not_in_round;
-use crate::features::git_review::notes::{
-    author_label, clipped, comment_text, fenced, kind_word, place,
-};
+use crate::features::git_review::notes::{author_label, clipped_bytes, fenced, kind_word, place};
 use crate::features::git_review::references::ReviewNames;
 use crate::features::git_review::repository;
 use crate::features::git_review::turn::ReviewTurn;
@@ -30,12 +28,6 @@ use std::sync::atomic::Ordering;
 
 /// The most lines one comment may be anchored to.
 const COMMENT_LINES_MOST: u32 = 200;
-
-/// The longest a suggestion is in a list the model reads, in characters.
-const SUGGESTION_CHARS: usize = 1_200;
-
-/// The most comments of one discussion a list shows.
-const COMMENTS_LISTED: usize = 12;
 
 impl ReviewTurn {
     /// `list_discussions`: the review's discussions with their handles.
@@ -62,13 +54,16 @@ impl ReviewTurn {
         if found.is_empty() {
             return Ok(Reply::text("No discussions match."));
         }
+        let row_budget = room.saturating_sub(FRAMING_CHARS);
+        // `rows_within` appends a trailing `\n` to every row (`row.len() + 1 <= row_budget`).
+        let single_row_limit = row_budget.saturating_sub(1);
         let rows = found
             .iter()
-            .map(|discussion| self.discussion_text(discussion))
+            .map(|discussion| self.discussion_text(discussion, single_row_limit))
             .collect::<Result<Vec<String>>>()?;
         let start = offset_of(arguments).min(rows.len());
         let rest: Vec<String> = rows.iter().skip(start).cloned().collect();
-        let (body, taken) = rows_within(&rest, room.saturating_sub(FRAMING_CHARS));
+        let (body, taken) = rows_within(&rest, row_budget);
         let next = start.saturating_add(taken);
         let noun = if rows.len() == 1 {
             "discussion"
@@ -88,36 +83,61 @@ impl ReviewTurn {
         Ok(Reply::text(out))
     }
 
-    /// One discussion as the model reads it: its name, where it is, and every
-    /// comment with who wrote it.
-    fn discussion_text(&self, discussion: &DiscussionDto) -> Result<String> {
+    /// One discussion as the model reads it: its name, where it is, and as many
+    /// full comments as fit within `row_budget` characters.
+    fn discussion_text(&self, discussion: &DiscussionDto, row_budget: usize) -> Result<String> {
         let handle = self
             .names
             .discussion(&DiscussionId::parse(&discussion.id)?)?;
         let place = place(&self.names, &self.snapshot.id, discussion)?;
         let state = DiscussionState::from(discussion.state).as_str();
         let mut out = format!("{handle} {place} · {state}");
-        for comment in discussion.comments.iter().take(COMMENTS_LISTED) {
-            out.push_str(&format!(
+        let total_comments = discussion.comments.len();
+        let omit_note = |n: usize| format!("\n  […{n} more comments not shown for length]");
+        for (idx, comment) in discussion.comments.iter().enumerate() {
+            let mut entry = format!(
                 "\n  {}, {}: {}",
                 author_label(comment),
                 kind_word(comment.kind),
-                comment_text(comment)
-            ));
+                comment.body.trim()
+            );
             if let Some(suggestion) = &comment.suggestion {
-                out.push_str("\n  suggested replacement:\n");
-                out.push_str(
-                    &fenced(&clipped(suggestion, SUGGESTION_CHARS), "")
+                entry.push_str("\n  suggested replacement:\n");
+                entry.push_str(
+                    &fenced(suggestion, "")
                         .lines()
                         .map(|line| format!("    {line}"))
                         .collect::<Vec<_>>()
                         .join("\n"),
                 );
             }
-        }
-        let unlisted = discussion.comments.len().saturating_sub(COMMENTS_LISTED);
-        if unlisted > 0 {
-            out.push_str(&format!("\n  [{unlisted} more comments not shown.]"));
+            let remaining_after = total_comments.saturating_sub(idx + 1);
+            let reserve = if remaining_after > 0 {
+                omit_note(remaining_after).len()
+            } else {
+                0
+            };
+            if out
+                .len()
+                .saturating_add(entry.len())
+                .saturating_add(reserve)
+                <= row_budget
+            {
+                out.push_str(&entry);
+            } else {
+                if idx == 0 {
+                    let room_for_first = row_budget
+                        .saturating_sub(out.len().saturating_add(reserve))
+                        .max(40);
+                    out.push_str(&clipped_bytes(&entry, room_for_first));
+                    if remaining_after > 0 {
+                        out.push_str(&omit_note(remaining_after));
+                    }
+                } else {
+                    out.push_str(&omit_note(total_comments - idx));
+                }
+                break;
+            }
         }
         Ok(out)
     }

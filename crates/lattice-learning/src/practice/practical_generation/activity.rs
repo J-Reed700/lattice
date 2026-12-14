@@ -76,11 +76,8 @@ pub(in crate::practice) fn validate_files(
                 "Generated practical files contain a duplicate path.",
             ));
         }
-        if file.content.len() > 256 * 1024 {
-            return Err(invalid("A generated practical file exceeds 256 KiB."));
-        }
         total = total.saturating_add(file.content.len());
-        if total > 2 * 1024 * 1024 {
+        if total > crate::lab_runtime::MAX_TOTAL_BYTES {
             return Err(invalid("Generated practical files exceed 2 MiB."));
         }
         if file.path.ends_with(".py") {
@@ -438,6 +435,12 @@ pub async fn generate_activity_with_plan(
     if let Some(runtime) = runtime {
         let checks = practical_evaluator::generate(llm, &parsed.brief, &files, runtime).await?;
         files.extend(checks);
+        let total_bytes = files
+            .iter()
+            .fold(0usize, |acc, file| acc.saturating_add(file.content.len()));
+        if total_bytes > crate::lab_runtime::MAX_TOTAL_BYTES {
+            return Err(invalid("Generated practical files exceed 2 MiB."));
+        }
     }
     if files.iter().any(|file| {
         file.path == INTERVIEW_PLAN_FILE_PATH || file.path == INTERVIEW_ANSWERS_FILE_PATH

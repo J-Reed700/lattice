@@ -6,11 +6,12 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use sqlx::Row;
+use sqlx::{QueryBuilder, Row, Sqlite};
 use std::collections::HashMap;
 
 use crate::features::corpus_shape::entity::{Cluster, ClusterMember, ClusterRun, LabelSource};
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::persistence::bind_limit::rows_per_statement;
 use lattice_core::shared::persistence::Database;
 
 /// Port for persisting cluster runs + clusters. Kept narrow — `corpus_shape`
@@ -122,25 +123,26 @@ impl ClusterRepositoryPort for SqliteClusterRepository {
             .await
             .map_err(|e| AppError::Database(format!("insert cluster: {}", e)))?;
 
-            for member in members {
-                let is_rep = if member.is_representative {
-                    1_i64
-                } else {
-                    0_i64
-                };
-                sqlx::query(
-                    r#"
-                    INSERT INTO cluster_members (cluster_id, document_id, membership_probability, is_representative)
-                    VALUES (?, ?, ?, ?)
-                    "#,
-                )
-                .bind(&cluster.id)
-                .bind(&member.document_id)
-                .bind(member.membership_probability as f64)
-                .bind(is_rep)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| AppError::Database(format!("insert cluster_member: {}", e)))?;
+            const MEMBERS_PER_INSERT: usize = rows_per_statement(4, 0);
+            for member_chunk in members.chunks(MEMBERS_PER_INSERT) {
+                let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
+                    "INSERT INTO cluster_members (cluster_id, document_id, membership_probability, is_representative) ",
+                );
+                qb.push_values(member_chunk, |mut b, member| {
+                    let is_rep = if member.is_representative {
+                        1_i64
+                    } else {
+                        0_i64
+                    };
+                    b.push_bind(&cluster.id)
+                        .push_bind(&member.document_id)
+                        .push_bind(f64::from(member.membership_probability))
+                        .push_bind(is_rep);
+                });
+                qb.build()
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| AppError::Database(format!("insert cluster_members: {}", e)))?;
             }
         }
 

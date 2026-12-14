@@ -21,6 +21,7 @@ mod interdiff;
 mod kept;
 mod pass;
 mod pass_eval;
+mod pass_steps;
 mod presets;
 mod prompt;
 mod refresh;

@@ -4,6 +4,8 @@
 //! resolved or outdated; its GraphQL `reviewThreads` do. A thread's id here
 //! is GraphQL's own node id, which is also what resolving needs.
 
+use std::collections::HashSet;
+
 use lattice_core::application::ports::forge::{
     Fetched, ForgeComment, ForgeThread, ForgeThreadId, ForgeUser, Listing, TimelineItem, Validators,
 };
@@ -16,20 +18,16 @@ use serde_json::json;
 
 use super::wire::{
     self, author, state_after, verdict_of, Event, GqlComment, GqlThread, IssueComment, Review,
-    ThreadsData,
+    ThreadCommentsData, ThreadsData,
 };
 use super::{owner_and_repo, GithubForge};
+use crate::client::PAGES_BODY_LIMIT;
 use crate::common::{commit_id, digest_of, millis, same_host, sort_timeline, PER_PAGE};
 use crate::markers::strip_markers;
 use crate::positions::split_suggestion;
 
 /// What a sync keeps of the threads, to tell whether the next read differs.
 const THREADS: &str = "threads";
-/// Pages of 100 threads read at most.
-const THREAD_PAGES: u32 = 20;
-/// Pages of 100 of a conversation's lists (comments, reviews, events) read at
-/// most.
-const CONVERSATION_PAGES: u32 = 30;
 /// A pull request's `closed` and `merged` events are made in one moment; this
 /// is how far apart two may be and still be one.
 const SAME_MOMENT_MS: i64 = 1_000;
@@ -55,6 +53,7 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
           subjectType
           comments(first: 100) {
             totalCount
+            pageInfo { hasNextPage endCursor }
             nodes {
               state
               databaseId
@@ -67,6 +66,29 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
               originalCommit { oid }
             }
           }
+        }
+      }
+    }
+  }
+}";
+
+pub(super) const THREAD_COMMENTS_QUERY: &str = "
+query($id: ID!, $after: String) {
+  node(id: $id) {
+    ... on PullRequestReviewThread {
+      comments(first: 100, after: $after) {
+        totalCount
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          state
+          databaseId
+          url
+          body
+          createdAt
+          updatedAt
+          author { login avatarUrl url ... on User { name } }
+          commit { oid }
+          originalCommit { oid }
         }
       }
     }
@@ -100,9 +122,9 @@ impl GithubForge {
         ))
     }
 
-    /// Every code thread of the pull request, and whether that is all of
-    /// them: more threads than were read, or a thread with more comments than
-    /// came, makes the list `truncated`.
+    /// Every code thread of the pull request, paginating both `reviewThreads`
+    /// and each thread's nested `comments` up to [`PAGES_BODY_LIMIT`] physical
+    /// OOM protection.
     pub(super) async fn fetch_threads(
         &self,
         cr: &ChangeRequestRef,
@@ -112,41 +134,114 @@ impl GithubForge {
         let mut threads = Vec::new();
         let mut truncated = false;
         let mut cursor: Option<String> = None;
-        for _ in 0..THREAD_PAGES {
+        let mut seen_thread_cursors: HashSet<String> = HashSet::new();
+        let mut read_bytes = 0u64;
+        loop {
             let variables = json!({
                 "owner": owner,
                 "name": repo,
                 "number": cr.number,
                 "after": cursor,
             });
-            let data: ThreadsData = self.client.graphql_query(THREADS_QUERY, &variables).await?;
+            let (data, size): (ThreadsData, u64) = self
+                .client
+                .graphql_query_counted(THREADS_QUERY, &variables)
+                .await?;
+            read_bytes = read_bytes.saturating_add(size);
             let pull = data
                 .repository
                 .and_then(|repository| repository.pull_request)
                 .ok_or_else(|| self.client.status_error(StatusCode::NOT_FOUND, None, false))?;
             let head = commit_id(ForgeKind::GitHub, &pull.head_ref_oid)?;
-            for node in pull.review_threads.nodes.into_iter().flatten() {
+            let page_had_threads = !pull.review_threads.nodes.is_empty();
+            for mut node in pull.review_threads.nodes.into_iter().flatten() {
+                if node.comments.page_info.has_next_page {
+                    self.fetch_remaining_thread_comments(
+                        &mut node,
+                        &mut read_bytes,
+                        &mut truncated,
+                    )
+                    .await?;
+                }
                 truncated |= has_unread_comments(&node);
                 if let Some(thread) = thread_from(node, &head) {
                     threads.push(thread);
                 }
             }
             let page = pull.review_threads.page_info;
-            match (page.has_next_page, page.end_cursor) {
-                (true, Some(next)) => cursor = Some(next),
-                _ => {
-                    return Ok(Listing {
-                        items: threads,
-                        truncated,
-                    })
-                }
+            if !page.has_next_page {
+                return Ok(Listing {
+                    items: threads,
+                    truncated,
+                });
             }
+            if !page_had_threads || read_bytes >= PAGES_BODY_LIMIT {
+                return Ok(Listing {
+                    items: threads,
+                    truncated: true,
+                });
+            }
+            let Some(next) = page
+                .end_cursor
+                .filter(|c| !c.is_empty() && seen_thread_cursors.insert(c.clone()))
+            else {
+                return Ok(Listing {
+                    items: threads,
+                    truncated: true,
+                });
+            };
+            cursor = Some(next);
         }
-        // The last page asked for had a next one.
-        Ok(Listing {
-            items: threads,
-            truncated: true,
-        })
+    }
+
+    async fn fetch_remaining_thread_comments(
+        &self,
+        node: &mut GqlThread,
+        read_bytes: &mut u64,
+        truncated: &mut bool,
+    ) -> Result<()> {
+        let mut seen_cursors: HashSet<String> = HashSet::new();
+        while node.comments.page_info.has_next_page {
+            if *read_bytes >= PAGES_BODY_LIMIT {
+                *truncated = true;
+                break;
+            }
+            let Some(after) = node
+                .comments
+                .page_info
+                .end_cursor
+                .clone()
+                .filter(|c| !c.is_empty() && seen_cursors.insert(c.clone()))
+            else {
+                *truncated = true;
+                break;
+            };
+            let variables = json!({
+                "id": node.id,
+                "after": after,
+            });
+            let (data, size): (ThreadCommentsData, u64) = self
+                .client
+                .graphql_query_counted(THREAD_COMMENTS_QUERY, &variables)
+                .await?;
+            *read_bytes = read_bytes.saturating_add(size);
+            let Some(more) = data.node.and_then(|n| n.comments) else {
+                *truncated = true;
+                break;
+            };
+            if more.nodes.is_empty() {
+                if more.page_info.has_next_page {
+                    *truncated = true;
+                } else {
+                    node.comments.page_info = more.page_info;
+                }
+                break;
+            }
+            node.comments.total_count = node.comments.total_count.max(more.total_count);
+            node.comments.nodes.extend(more.nodes);
+            node.comments.page_info = more.page_info;
+        }
+        Ok(())
     }
 
     // --- The conversation ---------------------------------------------
@@ -166,7 +261,7 @@ impl GithubForge {
         )?;
         let comments = self
             .client
-            .get_pages::<IssueComment>(comments_url, CONVERSATION_PAGES)
+            .get_pages::<IssueComment>(comments_url, usize::MAX)
             .await?;
         let reviews_url = self.client.url_with(
             &["repos", owner, repo, "pulls", &number, "reviews"],
@@ -174,7 +269,7 @@ impl GithubForge {
         )?;
         let reviews = self
             .client
-            .get_pages::<Review>(reviews_url, CONVERSATION_PAGES)
+            .get_pages::<Review>(reviews_url, usize::MAX)
             .await?;
         let events_url = self.client.url_with(
             &["repos", owner, repo, "issues", &number, "events"],
@@ -182,7 +277,7 @@ impl GithubForge {
         )?;
         let events = self
             .client
-            .get_pages::<Event>(events_url, CONVERSATION_PAGES)
+            .get_pages::<Event>(events_url, usize::MAX)
             .await?;
         let commits = self.list_commits(cr).await?;
         let truncated = comments.more || reviews.more || events.more || commits.truncated;
@@ -325,7 +420,9 @@ fn is_pending(comment: &GqlComment) -> bool {
 
 /// Whether GitHub holds more comments of the thread than it sent.
 fn has_unread_comments(node: &GqlThread) -> bool {
-    usize::try_from(node.comments.total_count).is_ok_and(|total| total > node.comments.nodes.len())
+    node.comments.page_info.has_next_page
+        || usize::try_from(node.comments.total_count)
+            .is_ok_and(|total| total > node.comments.nodes.len())
 }
 
 /// A pull request's `closed` and `merged` events are made together when it

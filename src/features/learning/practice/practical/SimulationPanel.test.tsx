@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import '@/tests/interactionDom';
 
-import { LEARNER_TEXT_MAX_CHARS } from '@/features/learning/model/learnerTextLimit';
 import { ReaderPane } from '@/features/reading/components/ReaderPane';
 import { citationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
 import { useReaderStore } from '@/features/reading/stores/readerStore';
@@ -152,9 +151,9 @@ describe('SimulationPanel', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('lets a response run as long as a chat message may', () => {
+  it('leaves the simulation response textarea free of arbitrary maxlength caps', () => {
     renderPanel(session());
-    expect(screen.getByLabelText('Your response')).toHaveAttribute('maxlength', String(LEARNER_TEXT_MAX_CHARS));
+    expect(screen.getByLabelText('Your response')).not.toHaveAttribute('maxlength');
   });
 
   it('finishes a simulation, retrying the same request after a failure', async () => {

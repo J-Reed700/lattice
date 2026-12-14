@@ -3,7 +3,6 @@ import { useRef, useState, type RefObject } from "react";
 import { LoaderCircle, Plus } from "lucide-react";
 
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { LEARNER_TEXT_MAX_CHARS } from "@/features/learning/model/learnerTextLimit";
 import { newId } from '@/lib/api';
 import type {
   GenerateLearningPracticalActivityRequestDto,
@@ -329,7 +328,6 @@ export function ActivityComposer({
                 value={companyContext}
                 onChange={(event) => setCompanyContext(event.target.value)}
                 placeholder="Paste the job description, domain context, or specific areas you want the interviewer to probe…"
-                maxLength={LEARNER_TEXT_MAX_CHARS}
                 rows={3}
                 className="mt-1.5 w-full rounded-lg border border-border-default bg-surface px-3 py-2 text-sm leading-6 text-text-primary placeholder:text-text-muted outline-hidden focus:border-accent"
               />
@@ -403,7 +401,6 @@ export function ActivityComposer({
           <textarea
             value={brief}
             onChange={(event) => setBrief(event.target.value)}
-            maxLength={LEARNER_TEXT_MAX_CHARS}
             rows={3}
             placeholder="What would you like to practice or demonstrate?"
             className="mt-1.5 w-full rounded-lg border border-border-default bg-surface-sunken px-3 py-2.5 text-sm leading-6 text-text-primary placeholder:text-text-muted outline-hidden focus:border-accent"

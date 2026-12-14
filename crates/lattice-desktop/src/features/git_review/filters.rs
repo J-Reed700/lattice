@@ -23,9 +23,6 @@ use lattice_core::shared::fs::CanonicalRoot;
 use lattice_core::shared::{AppError, Result};
 use std::collections::HashMap;
 
-/// The longest preset name, in characters.
-const MAX_PRESET_NAME_CHARS: usize = 80;
-
 impl GitReviewService {
     /// A round's files through `filter`, with what it hid.
     pub async fn files(
@@ -214,11 +211,6 @@ fn validated_preset_name(name: &str) -> Result<String> {
     let name = name.trim();
     if name.is_empty() {
         return Err(AppError::InvalidInput("A preset needs a name.".to_owned()));
-    }
-    if name.chars().count() > MAX_PRESET_NAME_CHARS {
-        return Err(AppError::InvalidInput(format!(
-            "A preset's name is limited to {MAX_PRESET_NAME_CHARS} characters."
-        )));
     }
     Ok(name.to_owned())
 }

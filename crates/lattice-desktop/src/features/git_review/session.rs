@@ -35,9 +35,6 @@ use std::time::{Duration, Instant};
 mod content;
 mod resolve;
 
-/// Commits counted when saying how many are new.
-pub const NEW_COMMIT_COUNT_LIMIT: usize = 1_000;
-
 /// A comparison resolved against the repository as it is now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolved {
@@ -384,14 +381,13 @@ impl ReviewSession {
         })
     }
 
-    /// How many commits are reachable from `now` and not from `before`, up to
-    /// [`NEW_COMMIT_COUNT_LIMIT`].
+    /// How many commits are reachable from `now` and not from `before`.
     pub fn commits_since(&self, before: &CommitId, now: &CommitId) -> Result<u32> {
         let range = CommitRange {
             head: now.clone(),
             exclude: vec![before.clone()],
         };
-        let commits = self.git()?.commits(&range, None, NEW_COMMIT_COUNT_LIMIT)?;
+        let commits = self.git()?.commits(&range, None, usize::MAX)?;
         Ok(u32::try_from(commits.len()).unwrap_or(u32::MAX))
     }
 }

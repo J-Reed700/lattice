@@ -17,28 +17,20 @@ use evidence::{cited_source_ids, Evidence, Lookup};
 use lattice_core::application::ports::{LLMPort, WebServiceTrait};
 use lattice_core::application::services::model_contract::ask::{self, ask, Settled};
 use lattice_core::application::services::model_contract::shown::Scope;
-use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::Database;
 use std::sync::Arc;
 
 pub(crate) const DEEPEN_OUTPUT_TOKENS: usize = 2_400;
-/// The most characters of focus a learner may ask a deep dive to centre on.
-/// Exported to the frontend, whose focus field stops at it.
-pub const MAX_DEEP_DIVE_FOCUS_CHARS: usize = 500;
 
 /// The focus the learner named, trimmed; `None` when they named none.
-fn focus_of(request: &DeepenLearningSectionRequestDto) -> Result<Option<&str>> {
-    let focus = request
+/// Model context-window capacity (`ask::room`) governs how long a focus fits.
+fn focus_of(request: &DeepenLearningSectionRequestDto) -> Option<&str> {
+    request
         .focus
         .as_deref()
         .map(str::trim)
-        .filter(|focus| !focus.is_empty());
-    if focus.is_some_and(|focus| focus.chars().count() > MAX_DEEP_DIVE_FOCUS_CHARS) {
-        return Err(AppError::InvalidInput(format!(
-            "Shorten your focus question to {MAX_DEEP_DIVE_FOCUS_CHARS} characters or fewer."
-        )));
-    }
-    Ok(focus)
+        .filter(|focus| !focus.is_empty())
 }
 
 /// Generates and persists a deep dive into one section of a prepared lesson
@@ -54,7 +46,7 @@ pub async fn deepen_section(
     web: Arc<dyn WebServiceTrait>,
     request: &DeepenLearningSectionRequestDto,
 ) -> Result<DeepenLearningSectionResultDto> {
-    let focus = focus_of(request)?;
+    let focus = focus_of(request);
     let repo = LearningRepository::new(database.clone());
     let lesson = repo
         .ready_lesson(&request.program_id, &request.lesson_id, DEEPENING)

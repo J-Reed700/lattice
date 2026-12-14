@@ -337,11 +337,13 @@ export function useExplorerLocateQuery(root: string, path: string) {
 }
 
 /** Text matches in the folder; idle until `enabled`. */
-export function useExplorerSearchQuery(root: string, query: string, enabled: boolean) {
+export function useExplorerSearchQuery(root: string, query: string, enabled: boolean, maxResults = 200) {
   const api = useApi();
   return useQuery({
-    queryKey: ['explorer', 'search', root, query],
-    queryFn: async () => unwrapApiResult(await api.explorerSearch(root, query, { maxResults: 200 })),
+    queryKey: ['explorer', 'search', root, query, maxResults],
+    queryFn: async () => unwrapApiResult(await api.explorerSearch(root, query, { maxResults })),
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[2] === root && previousQuery?.queryKey[3] === query ? previousData : undefined,
     enabled,
     staleTime: 5_000,
   });

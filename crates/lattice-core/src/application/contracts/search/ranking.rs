@@ -36,9 +36,6 @@ pub struct QueryBranches {
 /// How much wider than the results wanted a reranked search's fused pool is.
 const POOL_MULTIPLIER: usize = 3;
 
-/// The most fused candidates a reranked search ever retrieves.
-const POOL_MAX: usize = 64;
-
 /// What the cross-encoder judges a fused list against, and how much of it.
 #[derive(Debug, Clone)]
 pub struct RerankOptions {
@@ -53,15 +50,11 @@ pub struct RerankOptions {
 
 impl RerankOptions {
     /// The fused pool to retrieve when a search will be reranked and then cut
-    /// to `limit`: wider, so the cross-encoder can promote a passage fusion
-    /// left just outside the cut. The widening is bounded, because the
-    /// cross-encoder costs a forward pass a candidate; the pool is never
-    /// narrower than `limit` itself, which is what the caller can use.
+    /// to `limit`: `3x` wider so the cross-encoder can promote a passage fusion
+    /// left outside `limit`. Actual cross-encoder forward passes remain bounded
+    /// by [`Self::max_candidates`].
     pub fn candidate_pool(limit: usize) -> usize {
-        limit
-            .saturating_mul(POOL_MULTIPLIER)
-            .min(POOL_MAX)
-            .max(limit)
+        limit.saturating_mul(POOL_MULTIPLIER)
     }
 }
 
@@ -77,4 +70,19 @@ impl RerankOptions {
 pub struct Reranked {
     pub response: SearchResponseDto,
     pub applied: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RerankOptions;
+
+    #[test]
+    fn candidate_pool_scales_threefold_without_arbitrary_ceiling() {
+        assert_eq!(RerankOptions::candidate_pool(0), 0);
+        assert_eq!(RerankOptions::candidate_pool(10), 30);
+        assert_eq!(RerankOptions::candidate_pool(22), 66);
+        assert_eq!(RerankOptions::candidate_pool(30), 90);
+        assert_eq!(RerankOptions::candidate_pool(200), 600);
+        assert_eq!(RerankOptions::candidate_pool(usize::MAX), usize::MAX);
+    }
 }

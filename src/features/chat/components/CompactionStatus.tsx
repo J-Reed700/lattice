@@ -32,7 +32,15 @@ const DISMISS =
  * more, so it is shown running for as long as it runs, then what it did, or
  * why it could not, until the reader dismisses it.
  */
-export function CompactionStatus({ run, onDismiss }: { run: CompactionRun; onDismiss: () => void }) {
+export function CompactionStatus({
+  run,
+  onDismiss,
+  onCancel,
+}: {
+  run: CompactionRun;
+  onDismiss: () => void;
+  onCancel?: () => void;
+}) {
   const [showSummary, setShowSummary] = useState(false);
   const elapsed = useElapsed(run.state === 'running' ? run.startedAt : null);
 
@@ -42,18 +50,49 @@ export function CompactionStatus({ run, onDismiss }: { run: CompactionRun; onDis
         <div className="flex items-center gap-3 rounded-lg border border-[hsl(var(--accent)/0.3)] bg-[hsl(var(--accent)/0.06)] px-3.5 py-2.5">
           <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[hsl(var(--accent))]" strokeWidth={2} aria-hidden="true" />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-[hsl(var(--text-primary))]">Compacting context…</p>
+            <p className="text-sm font-medium text-[hsl(var(--text-primary))]">
+              {run.cancelling ? 'Cancelling compaction…' : 'Compacting context…'}
+            </p>
             <p className="text-xs text-[hsl(var(--text-muted))]">
               Summarizing the older messages with the utility model. Sending waits until it’s done.
             </p>
           </div>
           <span className="shrink-0 text-xs tabular-nums text-[hsl(var(--text-muted))]">{formatElapsed(elapsed)}</span>
+          {onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              disabled={run.cancelling}
+              className="inline-flex h-7 shrink-0 items-center rounded-md border border-[hsl(var(--border-default))] bg-[hsl(var(--surface))] px-2.5 text-xs font-medium text-[hsl(var(--text-secondary))] transition-colors duration-fast hover:border-[hsl(var(--border-strong))] hover:bg-[hsl(var(--surface-raised))] hover:text-[hsl(var(--text-primary))] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {run.cancelling ? 'Cancelling…' : 'Cancel'}
+            </button>
+          )}
         </div>
       </div>
     );
   }
 
   const took = formatElapsed(run.finishedAt - run.startedAt);
+
+  if (run.state === 'cancelled') {
+    return (
+      <div className="chat-beside-margin px-3.5 py-3 @md:px-6" role="status" aria-live="polite">
+        <div className="flex items-start gap-3 rounded-lg border border-[hsl(var(--border-default))] bg-[hsl(var(--surface-raised))] px-3.5 py-2.5">
+          <X className="mt-0.5 h-4 w-4 shrink-0 text-[hsl(var(--text-muted))]" strokeWidth={2} aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium text-[hsl(var(--text-primary))]">Compaction cancelled</p>
+            <p className="text-xs text-[hsl(var(--text-muted))]">
+              Stopped after {took}. Previously committed memory is unchanged.
+            </p>
+          </div>
+          <button type="button" onClick={onDismiss} aria-label="Dismiss" title="Dismiss" className={DISMISS}>
+            <X className="h-3.5 w-3.5" strokeWidth={2} />
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (run.state === 'failed') {
     return (
@@ -82,8 +121,10 @@ export function CompactionStatus({ run, onDismiss }: { run: CompactionRun; onDis
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-[hsl(var(--text-primary))]">Context compacted</p>
             <p className="text-xs text-[hsl(var(--text-muted))]">
-              {count} older {count === 1 ? 'message' : 'messages'} summarized in {took}. Later turns read the
-              summary; the messages stay here and stay searchable.
+              {count} older {count === 1 ? 'message' : 'messages'} summarized in {took}.
+              {run.partial
+                ? ' Completed pages were saved; run /compact again to summarize the remaining older messages.'
+                : ' Later turns read the summary; the messages stay here and stay searchable.'}
             </p>
             {record.summaryText.trim() && (
               <button

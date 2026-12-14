@@ -4,11 +4,13 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
 use parking_lot::Mutex as SyncMutex;
 use tokio::sync::Mutex as AsyncMutex;
+use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use lattice_core::application::ports::conversation_memory::ConversationMemoryPort;
@@ -96,9 +98,80 @@ pub struct CompactionSlots {
     /// One async mutex per conversation. Different conversations never wait on
     /// each other; the same conversation never compacts twice at once.
     slots: SyncMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    /// Active manual `/compact` cancellation tokens keyed by conversation id.
+    /// Monotonic ids ensure dropping one run's guard never removes another run's
+    /// token.
+    manual_tokens: SyncMutex<HashMap<String, Vec<(u64, CancellationToken)>>>,
+    next_token_id: AtomicU64,
+}
+
+/// RAII registration for a manual `/compact` cancellation token. Dropping it
+/// removes only this run's token from [`CompactionSlots`].
+pub struct ManualCompactionCancelGuard {
+    slots: Arc<CompactionSlots>,
+    conversation_id: String,
+    token_id: u64,
+    token: CancellationToken,
+}
+
+impl ManualCompactionCancelGuard {
+    pub fn token(&self) -> CancellationToken {
+        self.token.clone()
+    }
+}
+
+impl Drop for ManualCompactionCancelGuard {
+    fn drop(&mut self) {
+        let mut tokens = self.slots.manual_tokens.lock();
+        if let Some(entries) = tokens.get_mut(&self.conversation_id) {
+            entries.retain(|(id, _)| *id != self.token_id);
+            if entries.is_empty() {
+                tokens.remove(&self.conversation_id);
+            }
+        }
+    }
 }
 
 impl CompactionSlots {
+    /// Register a child cancellation token for a manual `/compact` run so the
+    /// UI Cancel button can signal it immediately without affecting automatic
+    /// or other conversations' compactions.
+    pub fn register_manual_cancel(
+        self: &Arc<Self>,
+        conversation_id: &str,
+        parent: &CancellationToken,
+    ) -> ManualCompactionCancelGuard {
+        let token = parent.child_token();
+        let token_id = self.next_token_id.fetch_add(1, Ordering::Relaxed);
+        self.manual_tokens
+            .lock()
+            .entry(conversation_id.to_string())
+            .or_default()
+            .push((token_id, token.clone()));
+        ManualCompactionCancelGuard {
+            slots: Arc::clone(self),
+            conversation_id: conversation_id.to_string(),
+            token_id,
+            token,
+        }
+    }
+
+    /// Cancel all in-flight or queued manual `/compact` runs for
+    /// `conversation_id`. Returns `true` if at least one active run was
+    /// signalled.
+    pub fn cancel_manual(&self, conversation_id: &str) -> bool {
+        let tokens = self.manual_tokens.lock();
+        let Some(entries) = tokens.get(conversation_id) else {
+            return false;
+        };
+        let mut cancelled = false;
+        for (_, token) in entries {
+            token.cancel();
+            cancelled = true;
+        }
+        cancelled
+    }
+
     /// Drop the slot when the releasing call was the last holder.
     ///
     /// A strong count of two means only the map and this guard hold it, so no
@@ -271,9 +344,10 @@ impl CompactionJob {
         }
     }
 
-    /// [`Self::run_with_retry`], again for each further page of a fold below the
-    /// watermark while a run with a deadline has room. Only consolidation keeps
-    /// going; each page commits on its own, so stopping early loses nothing.
+    /// [`Self::run_with_retry`], continuing across pages for background
+    /// consolidation refolds and for manual `/compact` runs on multi-page
+    /// transcripts until caught up or cancelled. Each page commits on its own,
+    /// so stopping early loses nothing.
     async fn run_pages(
         &self,
         conversation_id: &str,
@@ -287,18 +361,27 @@ impl CompactionJob {
             .await?;
         let mut last_page = started.elapsed();
         let mut page = 1usize;
-        while request.trigger == CompactionTrigger::Maintenance
-            && outcome.refold_pending
+        let more_pages = |outcome: &CompactionOutcome| match request.trigger {
+            CompactionTrigger::Maintenance => outcome.refold_pending,
+            CompactionTrigger::Manual => {
+                outcome.status == CompactionStatus::Partial && outcome.rejection_code.is_none()
+            }
+            CompactionTrigger::Automatic => false,
+        };
+        while more_pages(&outcome)
             && deadline
                 .left()
                 .is_none_or(|left| left >= last_page.saturating_mul(2))
         {
+            if deadline.check().is_err() {
+                break;
+            }
             page += 1;
             let started = Instant::now();
             // Its own idempotency key: under the run's, the commit would be
             // taken for a retry of the first page and not applied.
             let page_operation = format!("{operation_id}/refold-{page}");
-            let next = match self
+            let mut next = match self
                 .run_with_retry(conversation_id, request, &page_operation, deadline)
                 .await
             {
@@ -306,13 +389,27 @@ impl CompactionJob {
                 Err(CompactionError::DeadlineExceeded(_) | CompactionError::Cancelled) => break,
                 Err(other) => return Err(other),
             };
-            // A page that ends where the last one did made no progress, and
-            // asking again would only repeat it.
-            if next.status == CompactionStatus::NothingToCompact
-                || next.boundary_message_id == outcome.boundary_message_id
-            {
+            // A page that neither advanced the watermark nor moved the summary
+            // boundary made no progress, and asking again would only repeat it.
+            let progressed = next.processed_through_sequence > outcome.processed_through_sequence
+                || next.boundary_message_id != outcome.boundary_message_id;
+            if next.status == CompactionStatus::NothingToCompact {
+                if outcome.status == CompactionStatus::Partial && outcome.rejection_code.is_none() {
+                    outcome.status = CompactionStatus::Committed;
+                    outcome.resume_after_sequence = None;
+                }
                 break;
             }
+            if !progressed {
+                break;
+            }
+            next.review_degraded |= outcome.review_degraded;
+            next.segments_submitted += outcome.segments_submitted;
+            next.extraction_calls += outcome.extraction_calls;
+            next.repaired_batches += outcome.repaired_batches;
+            next.review_calls += outcome.review_calls;
+            next.conflicts_recorded += outcome.conflicts_recorded;
+            next.commit_conflict_retries += outcome.commit_conflict_retries;
             outcome = next;
             last_page = started.elapsed();
         }

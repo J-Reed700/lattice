@@ -318,6 +318,7 @@ export function createVaultAPIMock() {
         },
       },
     }),
+    cancelConversationCompaction: vi.fn().mockResolvedValue({ ok: true, data: true }),
     getConversationMemory: vi.fn().mockResolvedValue({
       ok: true,
       data: {

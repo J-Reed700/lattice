@@ -410,6 +410,33 @@ async fn a_request_the_window_cannot_hold_is_refused_and_recorded() {
     assert!(judged.value.flags.contains(&RiskFlag::OversizedMetadata));
 }
 
+#[tokio::test]
+async fn document_with_many_heading_lines_shrinks_instead_of_flagging_oversized_metadata() {
+    use crate::domain::provenance::{DocumentSignals, SourceDates};
+    let llm = Scripted::new(WINDOW, &[PSF]);
+    let signals = ProvenanceSignals::Document(DocumentSignals {
+        file_name: "textbook.md".into(),
+        mime_type: "text/markdown".into(),
+        page_count: None,
+        title: Some("Systems Textbook".into()),
+        heading_lines: (0..2_000)
+            .map(|i| format!("Chapter {i}: Detailed Architecture and Distributed Consensus Notes"))
+            .collect(),
+        declared_origin: None,
+        dates: SourceDates::default(),
+    });
+    let judged = judge_standing(
+        &llm,
+        &signals,
+        &ContentEvidence::default(),
+        TrackRecord::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(llm.calls(), 1);
+    assert!(!judged.value.flags.contains(&RiskFlag::OversizedMetadata));
+}
+
 fn python() -> ClaimSubject {
     ClaimSubject::new(
         "Python",

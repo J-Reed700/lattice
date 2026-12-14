@@ -132,8 +132,6 @@ impl WebArchiveService {
     }
 
     pub(super) fn extract_links(html: &str, base_url: &str) -> Vec<String> {
-        const MAX_LINKS: usize = 200;
-
         let document = Html::parse_fragment(html);
         let selector = match Selector::parse("a[href]") {
             Ok(selector) => selector,
@@ -148,9 +146,6 @@ impl WebArchiveService {
                 if let Some(resolved) = Self::normalize_link(base_url, href) {
                     if seen.insert(resolved.clone()) {
                         links.push(resolved);
-                        if links.len() >= MAX_LINKS {
-                            break;
-                        }
                     }
                 }
             }

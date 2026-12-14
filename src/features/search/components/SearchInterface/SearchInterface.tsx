@@ -99,6 +99,7 @@ function SearchInterfaceBody({
   }, [syncedUrlQuery, locationKey]);
 
   const [searchMode, setSearchMode] = useState<SearchMode>('hybrid');
+  const [pageCount, setPageCount] = useState(1);
   const [activeType, setActiveType] = useState<string | null>(null);
   const [activeSource, setActiveSource] = useState<string | null>(null);
   const [selectedResultId, setSelectedResultId] = useState<string | null>(null);
@@ -107,17 +108,27 @@ function SearchInterfaceBody({
 
   const debouncedQuery = useDebounce(query, 300);
 
+  useEffect(() => {
+    setPageCount(1);
+  }, [debouncedQuery, searchMode]);
+
+  const searchQueryResult = useSearchQuery({
+    query: debouncedQuery,
+    mode: searchMode,
+    pageCount,
+  });
   const {
     data: results = [],
     isLoading: isSearching,
     isFetching,
     error,
     refetch,
-  } = useSearchQuery({
-    query: debouncedQuery,
-    mode: searchMode,
-    limit: 20,
-  });
+  } = searchQueryResult;
+  const baseLimit = searchQueryResult.baseLimit ?? 20;
+  const effectiveLimit = searchQueryResult.effectiveLimit ?? baseLimit * pageCount;
+  const canLoadMore =
+    results.length >= effectiveLimit ||
+    (isFetching && pageCount > 1 && results.length >= baseLimit * (pageCount - 1));
 
   const hasSearched = debouncedQuery.trim().length > 0;
 
@@ -193,7 +204,7 @@ function SearchInterfaceBody({
     const deduplicated = Array.from(grouped.values())
       .map((result) => ({
         ...result,
-        highlights: (result.highlights || []).slice(0, 3),
+        highlights: result.highlights || [],
       }))
       .sort((a, b) => b.score - a.score);
 
@@ -484,14 +495,29 @@ function SearchInterfaceBody({
                   showTwoPane && 'grid grid-cols-[minmax(0,1fr)_360px] items-start gap-7',
                 )}
               >
-                <VirtualizedSearchResults
-                  results={filteredResults}
-                  query={debouncedQuery}
-                  selectedId={showTwoPane ? selectedResult?.id ?? null : null}
-                  showQuickPreviewAction={showTwoPane}
-                  onResultSelect={handleResultSelect}
-                  onResultOpen={handleAsyncEvent(handleResultOpen)}
-                />
+                <div className="min-w-0">
+                  <VirtualizedSearchResults
+                    results={filteredResults}
+                    query={debouncedQuery}
+                    selectedId={showTwoPane ? selectedResult?.id ?? null : null}
+                    showQuickPreviewAction={showTwoPane}
+                    onResultSelect={handleResultSelect}
+                    onResultOpen={handleAsyncEvent(handleResultOpen)}
+                  />
+                  {canLoadMore && (
+                    <div className="mt-4 flex justify-center">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={isFetching}
+                        onClick={() => setPageCount((prev) => prev + 1)}
+                      >
+                        {isFetching ? 'Loading…' : 'Load more results'}
+                      </Button>
+                    </div>
+                  )}
+                </div>
 
                 {showTwoPane && selectedResult && (
                   <SearchPreviewPane

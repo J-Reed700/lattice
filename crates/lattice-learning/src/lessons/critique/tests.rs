@@ -228,9 +228,9 @@ async fn recall_from_memory_leaves_out_sections_without_verified_text_and_refuse
 }
 
 #[tokio::test]
-async fn an_empty_or_oversized_answer_is_refused_before_anything_is_read() -> Result<()> {
+async fn an_empty_answer_is_refused_and_a_long_answer_is_bounded_by_model_window() -> Result<()> {
     let seeded = bread().await?;
-    let model = ScriptedModel::new();
+    let model = on_critique("solid", "  ");
     let empty = critique_response(
         &seeded.db,
         &model,
@@ -239,17 +239,28 @@ async fn an_empty_or_oversized_answer_is_refused_before_anything_is_read() -> Re
     .await
     .unwrap_err();
     assert!(empty.to_string().contains("Write your answer first"));
-    let long = "x".repeat(12_001);
-    let too_long = critique_response(
+
+    let long = "Gluten traps the gas that yeast makes. ".repeat(350);
+    assert!(long.chars().count() > 12_000);
+    let checked = critique_response(
         &seeded.db,
         &model,
+        &critique_request(&seeded, from_memory(&long)),
+    )
+    .await?;
+    assert_eq!(checked.verdict, LessonCritiqueVerdict::Solid);
+
+    let tiny = on_critique("solid", "  ").window(2_048);
+    let overflowed = critique_response(
+        &seeded.db,
+        &tiny,
         &critique_request(&seeded, from_memory(&long)),
     )
     .await
     .unwrap_err();
     assert!(
-        too_long.to_string().contains("12,000 characters"),
-        "{too_long}"
+        matches!(overflowed, AppError::WindowTooSmall(_)),
+        "{overflowed:?}"
     );
     Ok(())
 }

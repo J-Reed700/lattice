@@ -894,3 +894,40 @@ async fn a_chat_is_shown_the_shared_items_that_bear_on_what_it_read() {
     assert_eq!(items[0].evidence.len(), 1);
     assert_eq!(items[0].changed_at_sequence, 0);
 }
+
+#[tokio::test]
+async fn search_knowledge_scans_past_one_thousand_items_and_fits_to_byte_budget() {
+    let (pool, repo) = setup().await;
+    let oldest = said_in(
+        &pool,
+        "one",
+        "user_fact",
+        "Crucial legacy migration token alpha.",
+    )
+    .await;
+    for index in 0..1_015 {
+        let text = if index < 15 {
+            format!("Migration follow-up step {index}.")
+        } else {
+            format!("Unrelated note {index}.")
+        };
+        said_in(&pool, "one", "user_fact", &text).await;
+    }
+
+    let result = repo
+        .search_knowledge("two", "migration alpha", false, 64_000)
+        .await
+        .unwrap();
+    let items = result["items"].as_array().unwrap();
+    assert_eq!(
+        items.len(),
+        16,
+        "all 16 matching items fit within max_bytes"
+    );
+    assert_eq!(result["truncated"], false);
+    assert_eq!(
+        items[0]["id"].as_str(),
+        Some(oldest.as_str()),
+        "highest-scoring oldest item past #1,000 is ranked first"
+    );
+}

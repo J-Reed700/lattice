@@ -66,6 +66,17 @@ it("shows a saved article's address and links from the archive, reading only its
   expect(mocks.readFileContent).toHaveBeenCalledWith(ARTICLE.pagePath);
 });
 
+it('renders every extracted link past 20 inside the scrollable links panel', async () => {
+  const manyLinks = Array.from({ length: 25 }, (_, i) => `https://example.com/link-${i + 1}`);
+  mocks.readFileContent.mockResolvedValue({ ok: true, data: '<p>Saved page</p>' });
+  renderWithClient(<HTMLViewer article={{ ...ARTICLE, links: manyLinks }} />);
+
+  fireEvent.click(await screen.findByRole('button', { name: /Show links \(25\)/ }));
+  expect(screen.getByText('https://example.com/link-1')).toBeTruthy();
+  expect(screen.getByText('https://example.com/link-25')).toBeTruthy();
+  expect(screen.queryByText(/Showing 20 of/)).toBeNull();
+});
+
 it('shows the text of a saved article whose page is gone, with the notice', async () => {
   mocks.readFileContent.mockResolvedValue({ ok: true, data: '# Snapshot <b>text</b>' });
   renderWithClient(<HTMLViewer article={{ ...ARTICLE, pagePath: null }} />);
