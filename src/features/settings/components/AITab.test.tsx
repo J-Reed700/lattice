@@ -138,8 +138,12 @@ describe('Connections (ChatTab)', () => {
     });
   });
 
-  it('auto-detects Ollama when an Ollama URL is probed and saves into the Ollama slot without leaving Auto', async () => {
+  it('auto-detects Ollama when OpenAI-compatible fails on an Ollama URL and saves into the Ollama slot without leaving Auto', async () => {
     const user = userEvent.setup();
+    vi.spyOn(VaultAPI, 'testLlamaCppConnection').mockResolvedValueOnce({
+      ok: false,
+      error: 'HTTP 404 on /v1/models',
+    });
     vi.spyOn(VaultAPI, 'testOllamaConnection').mockResolvedValueOnce({
       ok: true,
       data: {
@@ -155,6 +159,7 @@ describe('Connections (ChatTab)', () => {
     await user.clear(screen.getByLabelText('Model'));
 
     await user.click(screen.getByRole('button', { name: 'Test connection' }));
+    expect(VaultAPI.testLlamaCppConnection).toHaveBeenCalled();
     expect(VaultAPI.testOllamaConnection).toHaveBeenCalled();
     await waitFor(() => expect(screen.getByLabelText('Model')).toHaveValue('llama3.2:latest'));
 

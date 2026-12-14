@@ -8,8 +8,9 @@ import {
   DEFAULT_OPENAI_COMPAT_URL,
   encodeBasicAuthHeader,
   isOllamaConnectionSaved,
+  isOllamaModelSharedWithCloud,
   isOpenAiCompatConnectionSaved,
-  likelyProtocolForUrl,
+  isServerDraftDirty,
   preferredServerProtocol,
   providerUpdatesForChatSource,
   readServerDraft,
@@ -122,7 +123,7 @@ describe('selfHostedServer domain adapter', () => {
     ).toBe(true);
   });
 
-  it('builds minimal save updates and aligns self-hosted provider when protocol switches', () => {
+  it('builds minimal save updates without hijacking a configured self-hosted server or overwriting a cloud model', () => {
     const base = makeAppSettings().llm;
 
     // Under Auto, saving OpenAI-compatible updates llamaCpp without switching out of Auto
@@ -142,10 +143,10 @@ describe('selfHostedServer domain adapter', () => {
       },
     });
 
-    // When provider is 'ollama' (Self-hosted server) and user switches protocol to OpenAI-compatible
+    // Fresh Self-hosted setup (active ollama slot has no saved details yet): saving OpenAI-compatible aligns provider
     expect(
       buildServerSaveUpdates(
-        { ...base, provider: 'ollama' },
+        { ...base, provider: 'ollama', ollamaConfigured: false, ollamaUrl: DEFAULT_OLLAMA_URL },
         {
           protocol: 'openai_compat',
           url: 'http://localhost:8080',
@@ -163,12 +164,83 @@ describe('selfHostedServer domain adapter', () => {
       },
       utilityModel: { kind: 'llama_cpp', model: 'qwen-small.gguf' },
     });
+
+    // Already-configured self-hosted server: saving the sibling protocol does NOT hijack provider
+    expect(
+      buildServerSaveUpdates(
+        { ...base, provider: 'ollama', ollamaConfigured: true, ollamaUrl: 'http://nas:11434' },
+        {
+          protocol: 'openai_compat',
+          url: 'https://vllm.example.org',
+          model: 'qwen.gguf',
+          utilityModel: '',
+          authHeaderName: '',
+        },
+      ),
+    ).toEqual({
+      llamaCpp: {
+        url: 'https://vllm.example.org',
+        model: 'qwen.gguf',
+        authHeaderName: '',
+      },
+    });
+
+    // Explicit activateForChat switches provider
+    expect(
+      buildServerSaveUpdates(
+        { ...base, provider: 'ollama', ollamaConfigured: true, ollamaUrl: 'http://nas:11434' },
+        {
+          protocol: 'openai_compat',
+          url: 'https://vllm.example.org',
+          model: 'qwen.gguf',
+          utilityModel: '',
+          authHeaderName: '',
+        },
+        { activateForChat: true },
+      ),
+    ).toEqual({
+      provider: 'llamacpp',
+      llamaCpp: {
+        url: 'https://vllm.example.org',
+        model: 'qwen.gguf',
+        authHeaderName: '',
+      },
+    });
+
+    // Active cloud provider: saving Ollama NEVER overwrites `llm.model`
+    const cloudPatch = buildServerSaveUpdates(
+      { ...base, provider: 'openai', model: 'gpt-4o', ollamaConfigured: true },
+      {
+        protocol: 'ollama',
+        url: 'http://nas.local:11434',
+        model: 'qwen3:8b',
+        utilityModel: 'qwen3:1.7b',
+        authHeaderName: '',
+      },
+    );
+    expect(isOllamaModelSharedWithCloud({ ...base, provider: 'openai', model: 'gpt-4o' })).toBe(
+      true,
+    );
+    expect(cloudPatch).toEqual({
+      ollamaConfigured: true,
+      ollamaUrl: 'http://nas.local:11434',
+      ollamaUtilityModel: 'qwen3:1.7b',
+      ollamaAuthHeaderName: '',
+    });
+    expect('model' in cloudPatch).toBe(false);
   });
 
-  it('infers likely protocol from port or /v1 path and encodes UTF-8 Basic Auth', () => {
-    expect(likelyProtocolForUrl('http://localhost:11434', 'openai_compat')).toBe('ollama');
-    expect(likelyProtocolForUrl('http://localhost:8000/v1', 'ollama')).toBe('openai_compat');
-    expect(likelyProtocolForUrl('https://llm.internal', 'ollama')).toBe('ollama');
+  it('tracks dirty drafts accurately and encodes UTF-8 Basic Auth', () => {
+    const saved = {
+      protocol: 'openai_compat' as const,
+      url: 'http://localhost:8080',
+      model: 'qwen',
+      utilityModel: '',
+      authHeaderName: '',
+    };
+    expect(isServerDraftDirty(saved, { ...saved }, '')).toBe(false);
+    expect(isServerDraftDirty(saved, { ...saved, url: 'http://localhost:9090' }, '')).toBe(true);
+    expect(isServerDraftDirty(saved, { ...saved }, 'Bearer tok')).toBe(true);
     expect(encodeBasicAuthHeader('ada', 'lovelace')).toBe(`Basic ${btoa('ada:lovelace')}`);
   });
 });

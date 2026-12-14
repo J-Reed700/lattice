@@ -129,7 +129,7 @@ export function ModelsTab() {
       />
 
       <div ref={catalogSectionRef}>
-        <SettingsSection title="Catalog" className="model-catalog-section">
+        <SettingsSection title="Browse models" className="model-catalog-section">
           <ModelCatalogBrowser
             routerModelId={llmSettings?.router?.model}
             onSetRouterModel={async (modelId) => {

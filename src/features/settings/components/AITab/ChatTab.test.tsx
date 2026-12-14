@@ -224,7 +224,7 @@ describe('ChatTab (Connections)', () => {
       expect(h.toast.success).toHaveBeenCalledWith('Server connection saved');
     });
 
-    it('switches between OpenAI-compatible and Ollama slots cleanly and aligns provider when Self-hosted server is active', async () => {
+    it('switches between OpenAI-compatible and Ollama tabs without mutating provider until Use for chat is clicked', async () => {
       const user = userEvent.setup();
       h.llm.llmSettings = settings({
         provider: 'ollama',
@@ -237,12 +237,15 @@ describe('ChatTab (Connections)', () => {
       render(<ChatTab />);
 
       await user.click(screen.getByRole('tab', { name: 'OpenAI-compatible' }));
-      expect(h.llm.saveLlmUpdates).toHaveBeenCalledWith({ provider: 'llamacpp' });
+      expect(h.llm.saveLlmUpdates).not.toHaveBeenCalled();
       expect(screen.getByLabelText('Server URL')).toHaveValue('https://vllm.example.org');
       expect(screen.getByLabelText('Model')).toHaveValue('Qwen/Qwen3-32B');
+
+      await user.click(screen.getByRole('button', { name: 'Use for chat' }));
+      expect(h.llm.saveLlmUpdates).toHaveBeenCalledWith({ provider: 'llamacpp' });
     });
 
-    it('never mutates persisted settings during Test connection even when protocol auto-switches under Self-hosted server', async () => {
+    it('never mutates persisted settings during Test connection and preserves active provider on Save connection', async () => {
       h.llm.llmSettings = settings({
         provider: 'llamacpp',
         ollamaConfigured: false,
@@ -275,7 +278,6 @@ describe('ChatTab (Connections)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save connection' }));
       await waitFor(() =>
         expect(h.llm.saveLlmUpdates).toHaveBeenCalledWith({
-          provider: 'ollama',
           ollamaConfigured: true,
           ollamaUrl: 'http://localhost:11434',
           model: 'qwen3:8b',

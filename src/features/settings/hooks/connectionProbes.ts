@@ -1,7 +1,7 @@
 import { VaultAPI, type ApiClient } from '@/lib/api';
 import type { ApiResult, TestOllamaConnectionResponse } from '@/types';
 
-import { likelyProtocolForUrl, type ServerProtocol } from '../model/selfHostedServer';
+import type { ServerProtocol } from '../model/selfHostedServer';
 
 export interface SelfHostedProbeInput {
   protocol: ServerProtocol;
@@ -68,31 +68,30 @@ async function probeProtocol(
 }
 
 /**
- * Probes a self-hosted model server using the selected protocol, with optional
- * automatic protocol detection across OpenAI-compatible (`/v1`) and Ollama (`/api/tags`).
+ * Probes a self-hosted model server using the user's selected protocol first.
+ * Only when that probe fails and `allowProtocolFallback` is enabled does it
+ * try the sibling protocol so a pasted Ollama URL on OpenAI-compatible (or
+ * vice versa) can recover without ever overriding a working chosen protocol.
  */
 export async function probeSelfHostedServer(
   input: SelfHostedProbeInput,
   api: ApiClient = VaultAPI,
 ): Promise<ApiResult<SelfHostedProbeResult>> {
-  const firstProtocol = input.allowProtocolFallback
-    ? likelyProtocolForUrl(input.url, input.protocol)
-    : input.protocol;
-  const primary = await probeProtocol(firstProtocol, input, api);
+  const primary = await probeProtocol(input.protocol, input, api);
   if (primary.ok) {
     return {
       ok: true,
       data: {
         ...primary.data,
-        protocol: firstProtocol,
-        autoDetected: firstProtocol !== input.protocol,
+        protocol: input.protocol,
+        autoDetected: false,
       },
     };
   }
 
   if (input.allowProtocolFallback) {
     const fallbackProtocol: ServerProtocol =
-      firstProtocol === 'openai_compat' ? 'ollama' : 'openai_compat';
+      input.protocol === 'openai_compat' ? 'ollama' : 'openai_compat';
     const secondary = await probeProtocol(fallbackProtocol, input, api);
     if (secondary.ok) {
       return {
@@ -100,14 +99,9 @@ export async function probeSelfHostedServer(
         data: {
           ...secondary.data,
           protocol: fallbackProtocol,
-          autoDetected: fallbackProtocol !== input.protocol,
+          autoDetected: true,
         },
       };
-    }
-    // If we guessed a different protocol from the URL port and both failed,
-    // return the failure for the user's currently selected protocol.
-    if (firstProtocol !== input.protocol) {
-      return secondary;
     }
   }
 

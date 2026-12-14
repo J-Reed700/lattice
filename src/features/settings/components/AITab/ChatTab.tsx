@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 
 import { Button, PageHeader, SettingsRow, SettingsSection } from '@/components/ui';
+import type { LLMSettings } from '@/types/api/settings';
 import { isCloudProvider } from '@/utils/chatModelSelection';
 
 import { CloudConnection } from './CloudConnection';
@@ -19,7 +20,6 @@ import { SelfHostedServerSection } from './SelfHostedServerSection';
 import { useLlmSettings } from './useLlmSettings';
 import {
   DEFAULT_CHAT_SOURCE_OPTIONS,
-  isOllamaConnectionSaved,
   preferredServerProtocol,
   providerUpdatesForChatSource,
   shouldShowSelfHostedServer,
@@ -36,18 +36,23 @@ export function ChatTab() {
     preferredServerProtocol(llmSettings, authValueSet),
   );
   const initializedFromSettingsRef = useRef(Boolean(llmSettings));
+  const prevProviderRef = useRef<LLMSettings['provider'] | undefined>(llmSettings?.provider);
 
   useEffect(() => {
     if (!llmSettings) return;
     if (!initializedFromSettingsRef.current) {
       initializedFromSettingsRef.current = true;
+      prevProviderRef.current = llmSettings.provider;
       setProtocol(preferredServerProtocol(llmSettings, authValueSet));
       return;
     }
-    if (llmSettings.provider === 'ollama') {
-      setProtocol('ollama');
-    } else if (llmSettings.provider === 'llamacpp') {
-      setProtocol('openai_compat');
+    if (llmSettings.provider !== prevProviderRef.current) {
+      prevProviderRef.current = llmSettings.provider;
+      if (llmSettings.provider === 'ollama') {
+        setProtocol('ollama');
+      } else if (llmSettings.provider === 'llamacpp') {
+        setProtocol('openai_compat');
+      }
     }
   }, [llmSettings, authValueSet]);
 
@@ -61,22 +66,9 @@ export function ChatTab() {
     );
   };
 
-  const handleProtocolChange = (
-    nextProtocol: ServerProtocol,
-    options?: { fromAutoDetect?: boolean },
-  ) => {
+  // Switching API-format tabs is pure UI navigation — never mutates persisted settings.
+  const handleProtocolChange = (nextProtocol: ServerProtocol) => {
     setProtocol(nextProtocol);
-    if (options?.fromAutoDetect || !llmSettings) return;
-    if (chatSource === 'self_hosted') {
-      const targetHasSavedModel =
-        nextProtocol === 'ollama'
-          ? isOllamaConnectionSaved(llmSettings) && Boolean(llmSettings.model.trim())
-          : Boolean(llmSettings.llamaCpp?.url.trim() && llmSettings.llamaCpp?.model.trim());
-      const targetProvider = nextProtocol === 'ollama' ? 'ollama' : 'llamacpp';
-      if (targetHasSavedModel && provider !== targetProvider) {
-        void saveLlmUpdates({ provider: targetProvider });
-      }
-    }
   };
 
   return (

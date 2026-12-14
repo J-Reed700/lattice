@@ -133,10 +133,17 @@ describe('Settings', () => {
     expect(resolveSettingsTab('voice')).toBe('read-aloud');
     expect(resolveSettingsTab('retrieval')).toBe('search');
     expect(resolveSettingsTab('web-sources')).toBe('sources');
+    // Legacy domain IDs preserve their historical default targets
+    expect(resolveSettingsTab('general')).toBe('display');
+    expect(resolveSettingsTab('models-ai')).toBe('models');
+    expect(resolveSettingsTab('search-indexing')).toBe('search');
+    expect(resolveSettingsTab('storage-sync')).toBe('vault');
     expect(resolveSettingsTab('learning-studio')).toBe('source-trust');
     expect(resolveSettingsTab('review')).toBe('code-hosts');
-    expect(resolveSettingsTab('general')).toBe('display');
-    expect(resolveSettingsTab('system-diagnostics')).toBe('privacy');
+    expect(resolveSettingsTab('system-diagnostics')).toBe('tuning');
+    // Friendly aliases for new domain/tab names
+    expect(resolveSettingsTab('studio-review')).toBe('source-trust');
+    expect(resolveSettingsTab('system')).toBe('privacy');
     expect(resolveSettingsTab('nonexistent')).toBeNull();
   });
 

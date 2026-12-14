@@ -248,6 +248,9 @@ const TAB_DOMAIN_BY_ID = new Map<SettingsTab, SettingsDomain>(
  * so historical `?tab=` deep links and `settings:navigate-tab` dispatches never break.
  */
 const TAB_ALIASES: Readonly<Record<string, SettingsTab>> = {
+  // Preserve historical `?tab=<domainId>` targets where the first tab moved
+  'models-ai': 'models',
+  'system-diagnostics': 'tuning',
   spaces: 'display',
   prompts: 'tuning',
   'models-roles': 'downloaded-models',

@@ -71,36 +71,58 @@ export function remoteServerForProtocol(protocol: ServerProtocol): RemoteServer 
   return protocol === 'openai_compat' ? 'llamaCpp' : 'ollama';
 }
 
+export function providerForProtocol(protocol: ServerProtocol): 'llamacpp' | 'ollama' {
+  return protocol === 'ollama' ? 'ollama' : 'llamacpp';
+}
+
 export function protocolDefaultUrl(protocol: ServerProtocol): string {
   return protocol === 'openai_compat' ? DEFAULT_OPENAI_COMPAT_URL : DEFAULT_OLLAMA_URL;
 }
 
-export function isOllamaConnectionSaved(llm: LLMSettings | null | undefined): boolean {
+/**
+ * Ollama's default chat model shares `llm.model` with active cloud providers
+ * (`openai`, `anthropic`, `google`). When a cloud provider is active, Ollama
+ * saves must never overwrite `llm.model`.
+ */
+export function isOllamaModelSharedWithCloud(llm: LLMSettings | null | undefined): boolean {
+  return Boolean(llm && isCloudProvider(llm.provider));
+}
+
+export function hasSavedConnectionDetails(
+  llm: LLMSettings | null | undefined,
+  protocol: ServerProtocol,
+): boolean {
   if (!llm) return false;
+  if (protocol === 'openai_compat') {
+    const url = (llm.llamaCpp?.url ?? '').trim().replace(/\/+$/, '');
+    const model = llm.llamaCpp?.model?.trim() ?? '';
+    const header = llm.llamaCpp?.authHeaderName?.trim() ?? '';
+    return (
+      (Boolean(url) && (Boolean(model) || url !== DEFAULT_OPENAI_COMPAT_URL)) ||
+      Boolean(header) ||
+      llm.learningModel?.kind === 'llama_cpp' ||
+      llm.utilityModel?.kind === 'llama_cpp' ||
+      llm.verifierModel?.kind === 'llama_cpp'
+    );
+  }
   const url = (llm.ollamaUrl ?? '').trim().replace(/\/+$/, '');
   if (!url) return false;
   return (
     Boolean(llm.ollamaConfigured) ||
-    llm.provider === 'ollama' ||
     url !== DEFAULT_OLLAMA_URL ||
     Boolean(llm.ollamaUtilityModel?.trim()) ||
     Boolean(llm.ollamaAuthHeaderName?.trim())
   );
 }
 
+export function isOllamaConnectionSaved(llm: LLMSettings | null | undefined): boolean {
+  if (!llm) return false;
+  return llm.provider === 'ollama' || hasSavedConnectionDetails(llm, 'ollama');
+}
+
 export function isOpenAiCompatConnectionSaved(llm: LLMSettings | null | undefined): boolean {
   if (!llm) return false;
-  const url = llm.llamaCpp?.url?.trim() ?? '';
-  const model = llm.llamaCpp?.model?.trim() ?? '';
-  const header = llm.llamaCpp?.authHeaderName?.trim() ?? '';
-  return (
-    llm.provider === 'llamacpp' ||
-    (Boolean(url) && (Boolean(model) || url !== DEFAULT_OPENAI_COMPAT_URL)) ||
-    Boolean(header) ||
-    llm.learningModel?.kind === 'llama_cpp' ||
-    llm.utilityModel?.kind === 'llama_cpp' ||
-    llm.verifierModel?.kind === 'llama_cpp'
-  );
+  return llm.provider === 'llamacpp' || hasSavedConnectionDetails(llm, 'openai_compat');
 }
 
 /**
@@ -195,28 +217,68 @@ export function shouldShowSelfHostedServer(
   );
 }
 
+export function isServerDraftDirty(
+  saved: SelfHostedServerDraft,
+  draft: SelfHostedServerDraft,
+  headerValueDraft: string,
+): boolean {
+  return (
+    saved.url.trim() !== draft.url.trim() ||
+    saved.model.trim() !== draft.model.trim() ||
+    saved.utilityModel.trim() !== draft.utilityModel.trim() ||
+    saved.authHeaderName.trim() !== draft.authHeaderName.trim() ||
+    headerValueDraft.trim().length > 0
+  );
+}
+
+export interface BuildServerSaveOptions {
+  /**
+   * Explicitly switch `llm.provider` to this protocol when the user clicks
+   * "Use for chat". Without this flag, saving a sibling self-hosted protocol
+   * never hijacks an already-configured active self-hosted chat server.
+   */
+  activateForChat?: boolean;
+}
+
 /**
  * Build the `LLMSettings` patch to persist a `SelfHostedServerDraft`.
- * When `Default chat source` is currently `Self-hosted server`, saving also
- * aligns `llm.provider` with the saved protocol so the user's active server
- * protocol takes effect immediately.
+ *
+ * Safeguards:
+ * - Never overwrites `llm.model` when saving Ollama while a cloud provider is
+ *   active (since Ollama and cloud providers share `llm.model`).
+ * - Never switches `llm.provider` away from an already-configured self-hosted
+ *   server unless `activateForChat` is explicitly requested; only auto-aligns
+ *   on initial setup when the currently active self-hosted slot has no saved
+ *   connection details yet.
  */
 export function buildServerSaveUpdates(
   current: LLMSettings,
   draft: SelfHostedServerDraft,
+  options?: BuildServerSaveOptions,
 ): Partial<LLMSettings> {
   const url = draft.url.trim();
   const model = draft.model.trim();
   const utilityModel = draft.utilityModel.trim();
   const authHeaderName = draft.authHeaderName.trim();
+  const targetProvider = providerForProtocol(draft.protocol);
   const isSelfHostedProvider = current.provider === 'llamacpp' || current.provider === 'ollama';
+  const currentActiveProtocol: ServerProtocol | null =
+    current.provider === 'ollama'
+      ? 'ollama'
+      : current.provider === 'llamacpp'
+        ? 'openai_compat'
+        : null;
+  const shouldSwitchProvider =
+    Boolean(options?.activateForChat) ||
+    (isSelfHostedProvider &&
+      current.provider !== targetProvider &&
+      currentActiveProtocol !== null &&
+      !hasSavedConnectionDetails(current, currentActiveProtocol));
 
   if (draft.protocol === 'openai_compat') {
     const updates: Partial<LLMSettings> = {
       llamaCpp: { url, model, authHeaderName },
-      ...(isSelfHostedProvider && current.provider !== 'llamacpp'
-        ? { provider: 'llamacpp' }
-        : {}),
+      ...(shouldSwitchProvider && current.provider !== 'llamacpp' ? { provider: 'llamacpp' } : {}),
     };
     if (utilityModel) {
       updates.utilityModel = { kind: 'llama_cpp', model: utilityModel };
@@ -226,26 +288,17 @@ export function buildServerSaveUpdates(
     return updates;
   }
 
-  return {
+  const updates: Partial<LLMSettings> = {
     ollamaConfigured: true,
     ollamaUrl: url,
-    model,
     ollamaUtilityModel: utilityModel,
     ollamaAuthHeaderName: authHeaderName,
-    ...(isSelfHostedProvider && current.provider !== 'ollama' ? { provider: 'ollama' } : {}),
+    ...(shouldSwitchProvider && current.provider !== 'ollama' ? { provider: 'ollama' } : {}),
   };
-}
-
-/**
- * Guess which protocol to probe first from the URL when auto-detecting.
- */
-export function likelyProtocolForUrl(url: string, current: ServerProtocol): ServerProtocol {
-  const trimmed = url.trim().toLowerCase();
-  if (/:11434(\/|$)/.test(trimmed)) return 'ollama';
-  if (/\/v1(\/|$)/.test(trimmed) || /:(8000|8080|1234)(\/|$)/.test(trimmed)) {
-    return 'openai_compat';
+  if (!isOllamaModelSharedWithCloud(current)) {
+    updates.model = model;
   }
-  return current;
+  return updates;
 }
 
 /**

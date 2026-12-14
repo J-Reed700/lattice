@@ -37,12 +37,48 @@ describe('probeSelfHostedServer', () => {
     expect(testOllamaConnection).not.toHaveBeenCalled();
   });
 
-  it('auto-detects Ollama when an Ollama URL is tested while OpenAI-compatible is selected', async () => {
+  it('honors the selected protocol first even when the port matches another server default', async () => {
+    const testLlamaCppConnection = vi.fn().mockResolvedValue({
+      ok: true,
+      data: { endpoint: '/v1/models', models: ['llama3.2:latest'] },
+    });
+    const testOllamaConnection = vi.fn();
+    const api = createTestApi({ testLlamaCppConnection, testOllamaConnection } as never);
+
+    const result = await probeSelfHostedServer(
+      {
+        protocol: 'openai_compat',
+        url: 'http://localhost:11434/v1',
+        model: '',
+        authHeaderName: '',
+        authHeaderValue: '',
+        allowProtocolFallback: true,
+      },
+      api,
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      data: {
+        endpoint: '/v1/models',
+        models: ['llama3.2:latest'],
+        protocol: 'openai_compat',
+        autoDetected: false,
+      },
+    });
+    expect(testLlamaCppConnection).toHaveBeenCalledOnce();
+    expect(testOllamaConnection).not.toHaveBeenCalled();
+  });
+
+  it('falls back to Ollama only after OpenAI-compatible fails on an Ollama URL', async () => {
+    const testLlamaCppConnection = vi.fn().mockResolvedValue({
+      ok: false,
+      error: 'HTTP 404 on /v1/models',
+    });
     const testOllamaConnection = vi.fn().mockResolvedValue({
       ok: true,
       data: { endpoint: '/api/tags', models: ['llama3.2:latest'] },
     });
-    const testLlamaCppConnection = vi.fn();
     const api = createTestApi({ testLlamaCppConnection, testOllamaConnection } as never);
 
     const result = await probeSelfHostedServer(
@@ -57,6 +93,8 @@ describe('probeSelfHostedServer', () => {
       api,
     );
 
+    expect(testLlamaCppConnection).toHaveBeenCalledOnce();
+    expect(testOllamaConnection).toHaveBeenCalledOnce();
     expect(result).toEqual({
       ok: true,
       data: {
@@ -66,7 +104,6 @@ describe('probeSelfHostedServer', () => {
         autoDetected: true,
       },
     });
-    expect(testLlamaCppConnection).not.toHaveBeenCalled();
   });
 
   it('falls back to the sibling protocol when the primary probe fails on a custom domain', async () => {
