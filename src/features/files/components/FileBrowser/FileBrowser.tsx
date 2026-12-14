@@ -9,6 +9,7 @@
 import { useState, useCallback, useEffect, useMemo } from 'react';
 
 import { EmptyState } from '@/components/EmptyState/EmptyState';
+import { FileBrowserSkeleton } from '@/components/Skeleton';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { useApi } from '@/contexts/ApiContext';
@@ -39,6 +40,7 @@ import { isHttpUrl } from '@/utils/sourcePreview';
 
 import { ContextMenu } from './ContextMenu';
 import { CorpusBrowserView } from './CorpusBrowserView';
+import { ErrorState } from './EmptyStates';
 import { isAbsolutePath } from './fileBrowserHelpers';
 import { GridView } from './GridView';
 import { LibraryCollectionDialogs } from './LibraryCollectionDialogs';
@@ -188,7 +190,11 @@ export function FileBrowser() {
     themes,
   });
 
-  const { activeFilter } = useLibraryContentSearch(documents, searchQuery, filterByType);
+  const { activeFilter } = useLibraryContentSearch(
+    documents,
+    isCorpusScope ? '' : searchQuery,
+    filterByType,
+  );
 
   const handleOpenInExplorer = useCallback(
     (rootPath: string, entryPath?: string, line?: number | null) => {
@@ -413,9 +419,7 @@ export function FileBrowser() {
             onToggleGroupByDate={toggleGroupByDate}
             showSearch={activeCorpusSource ? activeCorpusSource.capabilities.searchable : true}
             showSourceTabs={activeCorpusSource ? activeCorpusSource.capabilities.hasWebItems : !isCorpusScope}
-            showSort={
-              !isCorpusScope || (viewMode !== 'tree' && searchQuery.trim().length === 0)
-            }
+            showSort={!isCorpusScope}
             showGroupByDate={!isCorpusScope}
             searchPlaceholder={activeCorpusSource ? `Search ${activeCorpusSource.name}` : 'Search files'}
           />
@@ -430,6 +434,7 @@ export function FileBrowser() {
           {isCorpusScope ? (
             activeCorpusSource ? (
               <CorpusBrowserView
+                key={activeCorpusSource.id}
                 source={activeCorpusSource}
                 viewMode={viewMode}
                 searchQuery={searchQuery}
@@ -437,6 +442,16 @@ export function FileBrowser() {
                 sortOrder={sortOrder}
                 onEntryOpen={handleCorpusEntryOpen}
                 onOpenInExplorer={handleOpenInExplorer}
+              />
+            ) : corpusSourcesQuery.isPending ? (
+              <FileBrowserSkeleton view="list" count={8} />
+            ) : corpusSourcesQuery.isError ? (
+              <ErrorState
+                message={
+                  corpusSourcesQuery.error instanceof Error
+                    ? corpusSourcesQuery.error.message
+                    : 'Failed to load workspaces.'
+                }
               />
             ) : null
           ) : (

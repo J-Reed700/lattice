@@ -52,6 +52,15 @@ const DEFAULT_LIST_PAGE_SIZE: u32 = 200;
 /// Default batch size for search result pages (never a total cap).
 const DEFAULT_SEARCH_PAGE_SIZE: u32 = 50;
 
+/// Upper bound on a single IPC page request to guard against OOM/DoS from
+/// unbounded `page_size` values (e.g. `u32::MAX`). Callers still traverse
+/// arbitrarily large corpora by following `next_cursor`.
+const MAX_PAGE_SIZE: u32 = 1_000;
+
+/// Upper bound on the in-memory ranked `top_k` candidate buffer requested from
+/// hybrid search so crafted search cursors cannot exhaust process memory.
+const MAX_SEARCH_TOP_K: usize = 10_000;
+
 /// Corpus source adapter backed by Library watched folders and indexed documents.
 pub struct LibraryCorpusAdapter {
     file_library: Arc<dyn FileLibraryPort>,
@@ -88,27 +97,6 @@ impl LibraryCorpusAdapter {
         }
     }
 
-    fn is_internal_app_folder(&self, raw: &Path, canonical: &Path) -> bool {
-        if self.web_archive.owns(raw) || self.web_archive.owns(canonical) {
-            return true;
-        }
-        let internal_roots = [
-            roots::library_root().ok(),
-            roots::web_archive_root().ok(),
-            roots::web_snapshots_root().ok(),
-        ];
-        for root in internal_roots.into_iter().flatten() {
-            let root_canonical = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
-            if raw.starts_with(&root)
-                || canonical.starts_with(&root_canonical)
-                || canonical.starts_with(&root)
-            {
-                return true;
-            }
-        }
-        has_internal_lattice_segment(raw) || has_internal_lattice_segment(canonical)
-    }
-
     async fn resolve_folder(&self, source_id: &CorpusSourceId) -> Result<(IndexedFolder, PathBuf)> {
         if source_id.provider() != PROVIDER_ID {
             return Err(AppError::NotFound(format!(
@@ -116,16 +104,24 @@ impl LibraryCorpusAdapter {
             )));
         }
         let folders = self.file_library.indexed_folders().await?;
-        for folder in folders {
-            let canonical = canonicalize_or_self(Path::new(&folder.path));
-            let canonical_str = canonical.to_string_lossy();
-            if CorpusSourceId::from_canonical_root(PROVIDER_ID, &canonical_str) == *source_id {
-                return Ok((folder, canonical));
+        let target_id = source_id.clone();
+        let matched = tokio::task::spawn_blocking(move || {
+            for folder in folders {
+                let canonical = canonicalize_or_self(Path::new(&folder.path));
+                let canonical_str = canonical.to_string_lossy();
+                if CorpusSourceId::from_canonical_root(PROVIDER_ID, &canonical_str) == target_id {
+                    return Some((folder, canonical));
+                }
             }
-        }
-        Err(AppError::NotFound(format!(
-            "Library corpus source not found: {source_id}"
-        )))
+            None
+        })
+        .await
+        .map_err(|error| {
+            AppError::InternalError(format!("Failed to resolve library corpus folder: {error}"))
+        })?;
+        matched.ok_or_else(|| {
+            AppError::NotFound(format!("Library corpus source not found: {source_id}"))
+        })
     }
 
     fn resolve_contained_file(
@@ -162,18 +158,46 @@ impl LibraryCorpusAdapter {
         folder: &IndexedFolder,
         canonical_root: &Path,
     ) -> Result<Vec<(String, Document)>> {
-        let raw_root = Path::new(&folder.path);
+        let raw_root = PathBuf::from(&folder.path);
+        let canonical_root = canonical_root.to_path_buf();
         let docs = self.document_repo.list_metadata().await?;
-        let mut scoped: Vec<(String, Document)> = docs
-            .into_iter()
-            .filter_map(|doc| {
-                let rel = relative_under_roots(doc.file_path(), raw_root, canonical_root)?;
-                Some((rel, doc))
-            })
-            .collect();
-        scoped.sort_by(|(a, _), (b, _)| a.cmp(b));
-        Ok(scoped)
+        tokio::task::spawn_blocking(move || {
+            let mut scoped: Vec<(String, Document)> = docs
+                .into_iter()
+                .filter_map(|doc| {
+                    let rel = relative_under_roots(doc.file_path(), &raw_root, &canonical_root)?;
+                    Some((rel, doc))
+                })
+                .collect();
+            scoped.sort_by(|(a, _), (b, _)| a.cmp(b));
+            scoped
+        })
+        .await
+        .map_err(|error| {
+            AppError::InternalError(format!("Failed to scope library documents: {error}"))
+        })
     }
+}
+
+fn is_internal_app_folder(web_archive: &dyn ArticleArchive, raw: &Path, canonical: &Path) -> bool {
+    if web_archive.owns(raw) || web_archive.owns(canonical) {
+        return true;
+    }
+    let internal_roots = [
+        roots::library_root().ok(),
+        roots::web_archive_root().ok(),
+        roots::web_snapshots_root().ok(),
+    ];
+    for root in internal_roots.into_iter().flatten() {
+        let root_canonical = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+        if raw.starts_with(&root)
+            || canonical.starts_with(&root_canonical)
+            || canonical.starts_with(&root)
+        {
+            return true;
+        }
+    }
+    has_internal_lattice_segment(raw) || has_internal_lattice_segment(canonical)
 }
 
 fn canonicalize_or_self(path: &Path) -> PathBuf {
@@ -225,11 +249,7 @@ fn normalize_relative_path(raw: &str) -> Result<String> {
     Ok(parts.join("/"))
 }
 
-fn relative_under_roots(
-    doc_path: &Path,
-    raw_root: &Path,
-    canonical_root: &Path,
-) -> Option<String> {
+fn relative_under_roots(doc_path: &Path, raw_root: &Path, canonical_root: &Path) -> Option<String> {
     let rel_buf = if let Ok(rel) = doc_path.strip_prefix(canonical_root) {
         rel.to_path_buf()
     } else if let Ok(rel) = doc_path.strip_prefix(raw_root) {
@@ -329,42 +349,50 @@ impl CorpusCatalogPort for LibraryCorpusAdapter {
 
     async fn list_sources(&self) -> Result<Vec<CorpusSourceDto>> {
         let folders = self.file_library.indexed_folders().await?;
-        let mut sources = Vec::with_capacity(folders.len());
-        for folder in folders {
-            let raw_path = Path::new(&folder.path);
-            let canonical = canonicalize_or_self(raw_path);
-            let canonical_str = canonical.to_string_lossy().into_owned();
-            let exists = canonical.is_dir();
-            let is_user_local_folder = !self.is_internal_app_folder(raw_path, &canonical);
-            let capabilities = CorpusCapabilities::library_folder(is_user_local_folder, exists);
-            let id = CorpusSourceId::from_canonical_root(PROVIDER_ID, &canonical_str);
-            let entry_count = u64::try_from(folder.document_count).unwrap_or(0);
-            let files_total = u32::try_from(folder.document_count).unwrap_or(u32::MAX);
-            let state = folder_index_state(&folder);
+        let web_archive = Arc::clone(&self.web_archive);
+        tokio::task::spawn_blocking(move || {
+            let mut sources = Vec::with_capacity(folders.len());
+            for folder in folders {
+                let raw_path = Path::new(&folder.path);
+                let canonical = canonicalize_or_self(raw_path);
+                let canonical_str = canonical.to_string_lossy().into_owned();
+                let exists = canonical.is_dir();
+                let is_user_local_folder =
+                    !is_internal_app_folder(web_archive.as_ref(), raw_path, &canonical);
+                let capabilities = CorpusCapabilities::library_folder(is_user_local_folder, exists);
+                let id = CorpusSourceId::from_canonical_root(PROVIDER_ID, &canonical_str);
+                let entry_count = u64::try_from(folder.document_count).unwrap_or(0);
+                let files_total = u32::try_from(folder.document_count).unwrap_or(u32::MAX);
+                let state = folder_index_state(&folder);
 
-            sources.push(CorpusSourceDto {
-                id,
-                provider: PROVIDER_ID.to_string(),
-                name: folder_display_name(raw_path),
-                display_path: folder.path.clone(),
-                root_path: (is_user_local_folder && exists).then_some(canonical_str),
-                exists,
-                pinned: false,
-                entry_count,
-                last_activity_at: folder.last_scan.or(Some(folder.created_at)),
-                index_status: CorpusIndexSummaryDto {
-                    state,
-                    files_total,
-                    files_indexed: files_total,
-                    passages_total: 0,
-                    passages_embedded: 0,
-                    eta_seconds: None,
-                    message: None,
-                },
-                capabilities,
-            });
-        }
-        Ok(sources)
+                sources.push(CorpusSourceDto {
+                    id,
+                    provider: PROVIDER_ID.to_string(),
+                    name: folder_display_name(raw_path),
+                    display_path: folder.path.clone(),
+                    root_path: (is_user_local_folder && exists).then_some(canonical_str),
+                    exists,
+                    pinned: false,
+                    entry_count,
+                    last_activity_at: folder.last_scan.or(Some(folder.created_at)),
+                    index_status: CorpusIndexSummaryDto {
+                        state,
+                        files_total,
+                        files_indexed: files_total,
+                        passages_total: 0,
+                        passages_embedded: 0,
+                        eta_seconds: None,
+                        message: None,
+                    },
+                    capabilities,
+                });
+            }
+            sources
+        })
+        .await
+        .map_err(|error| {
+            AppError::InternalError(format!("Failed to list library corpus sources: {error}"))
+        })
     }
 }
 
@@ -377,7 +405,10 @@ impl CorpusBrowserPort for LibraryCorpusAdapter {
     async fn list_entries(&self, req: &CorpusListRequestDto) -> Result<CorpusEntryPageDto> {
         let (folder, canonical_root) = self.resolve_folder(&req.source_id).await?;
         let parent_path = normalize_relative_path(&req.parent_path)?;
-        let page_size = req.page_size.unwrap_or(DEFAULT_LIST_PAGE_SIZE).max(1) as usize;
+        let page_size = req
+            .page_size
+            .unwrap_or(DEFAULT_LIST_PAGE_SIZE)
+            .clamp(1, MAX_PAGE_SIZE) as usize;
         let scoped_docs = self.folder_documents(&folder, &canonical_root).await?;
 
         match req.mode {
@@ -410,7 +441,9 @@ impl CorpusBrowserPort for LibraryCorpusAdapter {
                     }
                 };
 
-                let mut entries = Vec::with_capacity(page_size);
+                let capacity =
+                    page_size.min(dir_counts.len().saturating_add(immediate_files.len()));
+                let mut entries = Vec::with_capacity(capacity);
                 if !in_files_phase {
                     let mut matching_dirs: Vec<(String, u64)> = dir_counts
                         .into_iter()
@@ -568,10 +601,17 @@ impl CorpusBrowserPort for LibraryCorpusAdapter {
         let language = language_for(&relative);
         let mime_type = FileFormat::mime_type_of(&validated).to_string();
         let name = basename(&relative);
-        let is_user_local_folder =
-            !self.is_internal_app_folder(Path::new(&folder.path), &canonical_root);
-        let root_path =
-            is_user_local_folder.then(|| canonical_root.to_string_lossy().into_owned());
+        let raw_folder_path = PathBuf::from(&folder.path);
+        let canonical_for_check = canonical_root.clone();
+        let web_archive = Arc::clone(&self.web_archive);
+        let is_user_local_folder = tokio::task::spawn_blocking(move || {
+            !is_internal_app_folder(web_archive.as_ref(), &raw_folder_path, &canonical_for_check)
+        })
+        .await
+        .map_err(|error| {
+            AppError::InternalError(format!("Failed to classify library corpus folder: {error}"))
+        })?;
+        let root_path = is_user_local_folder.then(|| canonical_root.to_string_lossy().into_owned());
 
         match self
             .read_content
@@ -597,20 +637,24 @@ impl CorpusBrowserPort for LibraryCorpusAdapter {
                     root_path,
                 })
             }
-            Err(AppError::FileRead { .. }) => Ok(CorpusEntryContentDto {
-                source_id: source_id.clone(),
-                path: relative,
-                name,
-                mime_type,
-                language,
-                size_bytes,
-                modified_at,
-                text: None,
-                line_count: None,
-                binary: true,
-                too_large: false,
-                root_path,
-            }),
+            Err(AppError::FileRead { ref reason, .. })
+                if reason.contains("UTF-8") || reason.contains("utf-8") =>
+            {
+                Ok(CorpusEntryContentDto {
+                    source_id: source_id.clone(),
+                    path: relative,
+                    name,
+                    mime_type,
+                    language,
+                    size_bytes,
+                    modified_at,
+                    text: None,
+                    line_count: None,
+                    binary: true,
+                    too_large: false,
+                    root_path,
+                })
+            }
             Err(AppError::InsufficientMemory(_)) => Ok(CorpusEntryContentDto {
                 source_id: source_id.clone(),
                 path: relative,
@@ -663,13 +707,25 @@ impl CorpusSearchPort for LibraryCorpusAdapter {
             });
         }
 
-        let page_size = req.page_size.unwrap_or(DEFAULT_SEARCH_PAGE_SIZE).max(1);
+        let page_size = req
+            .page_size
+            .unwrap_or(DEFAULT_SEARCH_PAGE_SIZE)
+            .clamp(1, MAX_PAGE_SIZE);
         let offset: u32 = match req.cursor.as_deref() {
             None => 0,
             Some(raw) => raw
                 .parse::<u32>()
                 .map_err(|_| AppError::InvalidInput(format!("Invalid search cursor: {raw}")))?,
         };
+        let offset_usize = offset as usize;
+        if offset_usize >= MAX_SEARCH_TOP_K {
+            return Ok(CorpusSearchPageDto {
+                source_id: req.source_id.clone(),
+                hits: Vec::new(),
+                next_cursor: None,
+                index_state,
+            });
+        }
         let path_prefix = normalize_relative_path(req.path_prefix.as_deref().unwrap_or(""))?;
         let scoped_docs: Vec<(String, Document)> = self
             .folder_documents(&folder, &canonical_root)
@@ -692,12 +748,19 @@ impl CorpusSearchPort for LibraryCorpusAdapter {
             .collect();
         let allowed_ids: HashSet<String> = by_id.keys().cloned().collect();
 
-        let top_k = (offset as usize)
+        let end = offset_usize
             .saturating_add(page_size as usize)
-            .saturating_add(1);
+            .min(MAX_SEARCH_TOP_K);
+        let top_k = end
+            .saturating_add(1)
+            .min(MAX_SEARCH_TOP_K.saturating_add(1));
         let response = self
             .hybrid_search
-            .execute_scoped(SearchRequestDto::hybrid(query, top_k), None, Some(&allowed_ids))
+            .execute_scoped(
+                SearchRequestDto::hybrid(query, top_k),
+                None,
+                Some(&allowed_ids),
+            )
             .await?;
 
         let raw_hits: Vec<CorpusSearchHitDto> = response
@@ -727,17 +790,21 @@ impl CorpusSearchPort for LibraryCorpusAdapter {
             })
             .collect();
 
-        let has_more = raw_hits.len() > (offset as usize).saturating_add(page_size as usize);
+        let has_more = end < MAX_SEARCH_TOP_K && raw_hits.len() > end;
         let mut hits: Vec<CorpusSearchHitDto> = raw_hits
             .into_iter()
-            .skip(offset as usize)
+            .skip(offset_usize)
             .take(page_size as usize)
             .collect();
 
         if offset == 0 {
             let query_lower = query.to_lowercase();
             let seen: HashSet<String> = hits.iter().map(|hit| hit.path.clone()).collect();
+            let mut path_hits_added = 0usize;
             for (path, _) in &scoped_docs {
+                if path_hits_added >= page_size as usize {
+                    break;
+                }
                 if seen.contains(path) || !path.to_lowercase().contains(&query_lower) {
                     continue;
                 }
@@ -754,6 +821,7 @@ impl CorpusSearchPort for LibraryCorpusAdapter {
                     score: 0.5,
                     match_kind: CorpusSearchMatchKind::Path,
                 });
+                path_hits_added += 1;
             }
         }
 

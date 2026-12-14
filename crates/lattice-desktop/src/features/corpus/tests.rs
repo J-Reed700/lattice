@@ -184,7 +184,9 @@ fn stub_source(
         provider: provider.into(),
         name: name.into(),
         display_path: format!("/tmp/{name}"),
-        root_path: capabilities.open_in_explorer.then(|| format!("/tmp/{name}")),
+        root_path: capabilities
+            .open_in_explorer
+            .then(|| format!("/tmp/{name}")),
         exists: true,
         pinned,
         entry_count: 3,
@@ -299,10 +301,7 @@ async fn composite_service_aggregates_orders_and_dispatches_by_provider() {
     let exp_id = CorpusSourceId::new("explorer", "pinned").unwrap();
     let content = service.read_entry(&exp_id, "src/lib.rs").await.unwrap();
     assert_eq!(content.text.as_deref(), Some("from:explorer"));
-    let bytes = service
-        .read_entry_bytes(&lib_id, "a.md")
-        .await
-        .unwrap();
+    let bytes = service.read_entry_bytes(&lib_id, "a.md").await.unwrap();
     assert_eq!(bytes, b"library:a.md");
     let search_page = service
         .search(&CorpusSearchRequestDto {
@@ -414,7 +413,8 @@ impl FileSystemPort for RecordingFileSystem {
 }
 
 #[tokio::test]
-async fn explorer_adapter_enforces_registry_trust_boundary_pagination_fts_and_symlink_containment() {
+async fn explorer_adapter_enforces_registry_trust_boundary_pagination_fts_and_symlink_containment()
+{
     let temp = tempfile::tempdir().unwrap();
     let canonical_temp = std::fs::canonicalize(temp.path()).unwrap();
     let repo_dir = canonical_temp.join("project");
@@ -624,12 +624,9 @@ async fn explorer_adapter_enforces_registry_trust_boundary_pagination_fts_and_sy
     ));
 
     // 6. Memory admission rejects raw byte reads that exceed available headroom.
-    let tight_adapter = ExplorerCorpusAdapter::new(
-        db,
-        manager,
-        Arc::clone(&fs) as Arc<dyn FileSystemPort>,
-    )
-    .with_memory_probe(Arc::new(FixedMemoryProbe(Some(1))));
+    let tight_adapter =
+        ExplorerCorpusAdapter::new(db, manager, Arc::clone(&fs) as Arc<dyn FileSystemPort>)
+            .with_memory_probe(Arc::new(FixedMemoryProbe(Some(1))));
     assert!(matches!(
         tight_adapter
             .read_entry_bytes(&source.id, "README.md")
@@ -650,7 +647,10 @@ async fn explorer_adapter_enforces_registry_trust_boundary_pagination_fts_and_sy
         .unwrap();
     assert_eq!(search_page.hits.len(), 1);
     assert_eq!(search_page.hits[0].path, "src/retry.rs");
-    assert_eq!(search_page.hits[0].match_kind, CorpusSearchMatchKind::Lexical);
+    assert_eq!(
+        search_page.hits[0].match_kind,
+        CorpusSearchMatchKind::Lexical
+    );
     assert_eq!(search_page.hits[0].start_line, Some(1));
     assert_eq!(search_page.hits[0].end_line, Some(3));
 

@@ -8,6 +8,30 @@
 
 const normalizeSlashes = (value: string): string => value.replace(/\\/g, '/');
 
+const stripWindowsVerbatimPrefix = (slashedPath: string): string => {
+  if (slashedPath.startsWith('//?/UNC/') || slashedPath.startsWith('//?/unc/')) {
+    return `//${slashedPath.slice('//?/UNC/'.length)}`;
+  }
+  if (slashedPath.startsWith('//?/')) {
+    return slashedPath.slice('//?/'.length);
+  }
+  return slashedPath;
+};
+
+/**
+ * Normalize a filesystem path for cross-platform equality/deduplication
+ * (strips Windows `\\?\` verbatim prefixes, normalizes separators, drops
+ * trailing slashes except root `/`, and folds case).
+ */
+export function normalizePathForCompare(value: string): string {
+  const cleaned = stripWindowsVerbatimPrefix(normalizeSlashes(value).trim());
+  if (!cleaned) {
+    return '';
+  }
+  const withoutTrailing = cleaned === '/' ? '/' : cleaned.replace(/\/+$/, '');
+  return withoutTrailing.toLowerCase();
+}
+
 /**
  * Build a route URL that opens `rootPath` in Folder Explorer, optionally
  * focusing a relative `path` and 1-based `line`.
@@ -33,8 +57,11 @@ export function buildExplorerUrl(
  * path relative to `rootPath`; otherwise `null`.
  */
 export function relativePathUnderRoot(filePath: string, rootPath: string): string | null {
-  const normalizedFile = normalizeSlashes(filePath).trim();
-  const normalizedRoot = normalizeSlashes(rootPath).trim().replace(/\/+$/, '');
+  const normalizedFile = stripWindowsVerbatimPrefix(normalizeSlashes(filePath).trim());
+  const normalizedRoot = stripWindowsVerbatimPrefix(normalizeSlashes(rootPath).trim()).replace(
+    /\/+$/,
+    '',
+  );
   if (!normalizedFile || !normalizedRoot) {
     return null;
   }

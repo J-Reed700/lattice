@@ -1,1 +1,5 @@
-export { buildExplorerUrl, relativePathUnderRoot } from '@/shared/sources/explorerUrl';
+export {
+  buildExplorerUrl,
+  normalizePathForCompare,
+  relativePathUnderRoot,
+} from '@/shared/sources/explorerUrl';

@@ -13,7 +13,11 @@ export {
   useRevealCorpusEntryMutation,
   type CorpusEntriesParams,
 } from './api/queries';
-export { buildExplorerUrl, relativePathUnderRoot } from './model/navigation';
+export {
+  buildExplorerUrl,
+  normalizePathForCompare,
+  relativePathUnderRoot,
+} from './model/navigation';
 export type {
   CorpusCapabilities,
   CorpusEntryContentDto,

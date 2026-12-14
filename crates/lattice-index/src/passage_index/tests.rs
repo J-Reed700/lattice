@@ -670,18 +670,22 @@ mod browse {
     #[tokio::test]
     async fn missing_store_returns_none_for_all_browse_and_fts_queries() {
         let temp = tempfile::tempdir().unwrap();
-        assert!(registry::list_documents_page(temp.path(), "", None, None, None, 10)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            registry::list_documents_page(temp.path(), "", None, None, None, 10)
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert!(registry::list_directory_page(temp.path(), "", None, 10)
             .await
             .unwrap()
             .is_none());
-        assert!(registry::search_passages_fts(temp.path(), "", "retry", 0, 10)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            registry::search_passages_fts(temp.path(), "", "retry", 0, 10)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -711,17 +715,11 @@ mod browse {
         let mut seen = Vec::new();
         let mut cursor: Option<String> = None;
         loop {
-            let page = registry::list_documents_page(
-                temp.path(),
-                "",
-                None,
-                None,
-                cursor.as_deref(),
-                3,
-            )
-            .await
-            .unwrap()
-            .unwrap();
+            let page =
+                registry::list_documents_page(temp.path(), "", None, None, cursor.as_deref(), 3)
+                    .await
+                    .unwrap()
+                    .unwrap();
             seen.extend(page.items.into_iter().map(|row| row.key));
             cursor = page.next_cursor;
             if cursor.is_none() {
@@ -768,10 +766,11 @@ mod browse {
         );
 
         // Substring filter treats `%` and `_` literally (case-insensitive).
-        let literal = registry::list_documents_page(temp.path(), "src", Some("A_100%"), None, None, 20)
-            .await
-            .unwrap()
-            .unwrap();
+        let literal =
+            registry::list_documents_page(temp.path(), "src", Some("A_100%"), None, None, 20)
+                .await
+                .unwrap()
+                .unwrap();
         assert_eq!(literal.items.len(), 1);
         assert_eq!(literal.items[0].key, "src/a_100%.rs");
     }
@@ -867,7 +866,13 @@ mod browse {
         let store = store_with(
             temp.path(),
             &[
-                ("app/retry.rs", &["fn retry_policy() { backoff(); }", "retry_policy retry_policy"]),
+                (
+                    "app/retry.rs",
+                    &[
+                        "fn retry_policy() { backoff(); }",
+                        "retry_policy retry_policy",
+                    ],
+                ),
                 ("app/other.rs", &["fn unrelated() {}"]),
                 ("docs/retry.md", &["How retry_policy works in production"]),
             ],

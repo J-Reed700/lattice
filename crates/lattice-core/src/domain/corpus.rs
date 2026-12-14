@@ -129,9 +129,7 @@ impl CorpusSourceId {
 
     /// The provider segment before `:`.
     pub fn provider(&self) -> &str {
-        self.0
-            .split_once(':')
-            .map_or("", |(provider, _)| provider)
+        self.0.split_once(':').map_or("", |(provider, _)| provider)
     }
 
     /// The opaque key segment after `:`.
@@ -320,10 +318,7 @@ mod tests {
         assert_eq!(id.provider(), "explorer");
         assert_eq!(id.key(), "9f86d081884c7d659a2feaa0c55ad015");
         assert_eq!(id.as_str(), "explorer:9f86d081884c7d659a2feaa0c55ad015");
-        assert_eq!(
-            CorpusSourceId::parse(id.as_str()).unwrap(),
-            id
-        );
+        assert_eq!(CorpusSourceId::parse(id.as_str()).unwrap(), id);
 
         let hyphenated = CorpusSourceId::new("git-repo", "abc_123-xyz").unwrap();
         assert_eq!(hyphenated.provider(), "git-repo");

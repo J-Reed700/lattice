@@ -10,6 +10,11 @@ use crate::passage_index::text_search::match_expression;
 use lattice_core::shared::{AppError, Result};
 use sqlx::{Row, SqliteConnection};
 
+/// Upper bound on a single read-only page query to guard against OOM/DoS from
+/// unbounded `page_size` arguments (e.g. `u32::MAX`). Callers still traverse
+/// arbitrarily large indexes by following `next_cursor` or `offset`.
+const MAX_PAGE_SIZE: u32 = 1_000;
+
 /// One document row read from `index_documents`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexedDocumentRow {
@@ -92,23 +97,29 @@ pub(super) async fn query_documents_page(
     cursor: Option<&str>,
     page_size: u32,
 ) -> std::result::Result<DocumentPage, sqlx::Error> {
-    let page_size = page_size.max(1) as usize;
+    let page_size = page_size.clamp(1, MAX_PAGE_SIZE) as usize;
     let limit = i64::try_from(page_size.saturating_add(1)).unwrap_or(i64::MAX);
-    let (lo, hi, _) = prefix_range(prefix);
+    let (lo, hi, rest_offset) = prefix_range(prefix);
     let query_lower = query_substring
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_lowercase);
-    let ext_suffix = extension
+    let ext_cleaned = extension
         .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
-        .filter(|e| !e.is_empty() && !e.contains('/'))
-        .map(|e| format!(".{e}"));
+        .filter(|e| !e.is_empty());
+    if ext_cleaned
+        .as_deref()
+        .is_some_and(|e| e.contains('/') || e.contains('\\'))
+    {
+        return Ok(DocumentPage::default());
+    }
+    let ext_suffix = ext_cleaned.map(|e| format!(".{e}"));
 
     let rows = sqlx::query(
         "SELECT key, stamp, embedded
          FROM index_documents
          WHERE (?1 IS NULL OR (key >= ?1 AND key < ?2))
-           AND (?3 IS NULL OR instr(lower(key), ?3) > 0)
+           AND (?3 IS NULL OR instr(lower(substr(key, ?7)), ?3) > 0)
            AND (?4 IS NULL OR (
                length(key) > length(?4)
                AND lower(substr(key, -length(?4))) = ?4
@@ -124,6 +135,7 @@ pub(super) async fn query_documents_page(
     .bind(ext_suffix)
     .bind(cursor)
     .bind(limit)
+    .bind(rest_offset)
     .fetch_all(&mut *connection)
     .await?;
 
@@ -195,7 +207,7 @@ pub(super) async fn query_directory_page(
     page_size: u32,
 ) -> Result<DirectoryPage> {
     let phase = parse_directory_cursor(cursor)?;
-    let page_size = page_size.max(1) as usize;
+    let page_size = page_size.clamp(1, MAX_PAGE_SIZE) as usize;
     let (lo, hi, rest_offset) = prefix_range(prefix);
 
     let (dirs, file_cursor, remaining) = match phase {
@@ -304,7 +316,7 @@ pub(super) async fn query_passages_fts(
     let Some(expression) = match_expression(query) else {
         return Ok(FtsPassagePage::default());
     };
-    let page_size = page_size.max(1) as usize;
+    let page_size = page_size.clamp(1, MAX_PAGE_SIZE) as usize;
     let limit = i64::try_from(page_size.saturating_add(1)).unwrap_or(i64::MAX);
     let clean_prefix = prefix.trim_matches('/');
 

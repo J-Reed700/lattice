@@ -5161,6 +5161,72 @@ async getVersionInfo() : Promise<Result<VersionInfoDto, ApiError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * List all corpus sources across registered providers.
+ */
+async corpusListSources() : Promise<Result<CorpusSourceDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:corpus|corpus_list_sources") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * List entries (flat or directory mode, keyset-paginated) within a corpus source.
+ */
+async corpusListEntries(request: CorpusListRequestDto) : Promise<Result<CorpusEntryPageDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:corpus|corpus_list_entries", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Read text/metadata content for an entry inside a corpus source.
+ */
+async corpusReadEntry(sourceId: CorpusSourceId, path: string) : Promise<Result<CorpusEntryContentDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:corpus|corpus_read_entry", { sourceId, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Read raw binary bytes for an entry inside a corpus source over binary IPC.
+ */
+async corpusReadEntryBytes(sourceId: CorpusSourceId, path: string) : Promise<Result<ArrayBuffer, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:corpus|corpus_read_entry_bytes", { sourceId, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Search passages and paths inside a single corpus source.
+ */
+async corpusSearchSource(request: CorpusSearchRequestDto) : Promise<Result<CorpusSearchPageDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:corpus|corpus_search_source", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Reveal an entry in the host operating system's file manager.
+ */
+async corpusRevealEntry(sourceId: CorpusSourceId, path: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:corpus|corpus_reveal_entry", { sourceId, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getCorpusShape() : Promise<Result<CorpusShapeDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:file|get_corpus_shape") };
@@ -7447,9 +7513,171 @@ replyCount: number;
 code: CodeAnchorDto | null }
 export type ConversationWebSourceDto = { id: string; url: string; normalizedUrl: string; title: string | null; excerpt: string | null; relevanceScore: number | null; addedAt: string }
 /**
+ * Capability flags honestly advertising what operations a corpus source supports.
+ *
+ * Consumers gate UI actions and retrieval inclusion strictly off these flags
+ * rather than branching on provider names.
+ */
+export type CorpusCapabilities = {
+/**
+ * Supports `list_entries` (Flat & Directory).
+ */
+browseable: boolean;
+/**
+ * Supports `read_entry` / `read_entry_bytes`.
+ */
+readable: boolean;
+/**
+ * Supports `search_source`.
+ */
+searchable: boolean;
+/**
+ * True ONLY for Library sources; false for Explorer (enforces vault isolation).
+ */
+inVaultSearch: boolean;
+/**
+ * True for real local directories (both Library local folders & Explorer folders).
+ */
+openInExplorer: boolean;
+/**
+ * True when `reveal_entry` is supported.
+ */
+revealInFileManager: boolean;
+/**
+ * True for Library sources, false for Explorer.
+ */
+supportsCollections: boolean;
+/**
+ * True for Library sources, false for Explorer.
+ */
+supportsSpaces: boolean;
+/**
+ * True for Library sources, false for Explorer.
+ */
+supportsNeighborhood: boolean;
+/**
+ * True for Library vault sources carrying web items, false for Explorer.
+ */
+hasWebItems: boolean;
+/**
+ * False for Explorer (edit/rename stays in Explorer).
+ */
+renamable: boolean;
+/**
+ * False for Explorer (destructive ops stay in Explorer).
+ */
+deletable: boolean }
+/**
+ * Text/metadata payload returned from `read_entry`.
+ */
+export type CorpusEntryContentDto = { sourceId: CorpusSourceId; path: string; name: string; mimeType: string; language: string | null; sizeBytes: number; modifiedAt: string | null; text: string | null; lineCount: number | null; binary: boolean; tooLarge: boolean; rootPath: string | null }
+/**
+ * One file or directory row returned from `list_entries`.
+ */
+export type CorpusEntryDto = { sourceId: CorpusSourceId;
+/**
+ * Relative `/`-separated path under the source root.
+ */
+path: string; name: string; kind: CorpusEntryKind; sizeBytes: number | null;
+/**
+ * RFC 3339 last-modified timestamp.
+ */
+modifiedAt: string | null; language: string | null; extension: string | null;
+/**
+ * For directory rows: recursive indexed file count.
+ */
+childCount: number | null;
+/**
+ * Index embedding coverage hint.
+ */
+embedded: boolean | null }
+/**
+ * Kind of entry within a corpus source.
+ */
+export type CorpusEntryKind = "directory" | "file"
+/**
+ * One page of entries returned from `list_entries`.
+ */
+export type CorpusEntryPageDto = { sourceId: CorpusSourceId; parentPath: string; entries: CorpusEntryDto[]; nextCursor: string | null; totalEstimate: number | null }
+/**
+ * Indexing readiness state of a corpus source.
+ */
+export type CorpusIndexState = "indexed" | "indexing" | "partial" | "notIndexed" | "refused" | "error"
+/**
+ * Indexing status summary for a corpus source.
+ */
+export type CorpusIndexSummaryDto = { state: CorpusIndexState; filesTotal: number; filesIndexed: number; passagesTotal: number; passagesEmbedded: number; etaSeconds: number | null; message: string | null }
+/**
+ * Listing presentation mode for `list_entries`.
+ */
+export type CorpusListMode = "flat" | "directory"
+/**
+ * Request parameters for keyset-paginated entry listing.
+ *
+ * `page_size` is a per-page batch size (default `200`, never a total-item
+ * ceiling); callers follow `next_cursor` to traverse arbitrarily large corpora.
+ */
+export type CorpusListRequestDto = { sourceId: CorpusSourceId; parentPath: string; mode: CorpusListMode; query: string | null; extension: string | null; sortField: CorpusSortField | null; sortOrder: CorpusSortOrder | null; cursor: string | null; pageSize: number | null }
+/**
+ * One ranked match returned from `search_source`.
+ */
+export type CorpusSearchHitDto = { sourceId: CorpusSourceId; path: string; name: string; language: string | null; startLine: number | null; endLine: number | null; snippet: string; score: number; matchKind: CorpusSearchMatchKind }
+/**
+ * How a search hit was matched within a corpus source.
+ */
+export type CorpusSearchMatchKind = "hybrid" | "lexical" | "path"
+/**
+ * One page of search hits returned from `search_source`.
+ */
+export type CorpusSearchPageDto = { sourceId: CorpusSourceId; hits: CorpusSearchHitDto[]; nextCursor: string | null; indexState: CorpusIndexState }
+/**
+ * Request parameters for searching inside one corpus source.
+ */
+export type CorpusSearchRequestDto = { sourceId: CorpusSourceId; query: string; pathPrefix: string | null; cursor: string | null; pageSize: number | null }
+/**
  * Library-wide type mix, recent growth and the newest indexing time.
  */
 export type CorpusShapeDto = { total: number; byType: CorpusTypeCountDto[]; grownLast7Days: number; grownToday: number; lastIndexedAt: string | null }
+/**
+ * Sort field for corpus entry listings.
+ */
+export type CorpusSortField = "path" | "name" | "modified" | "size"
+/**
+ * Sort direction for corpus entry listings.
+ */
+export type CorpusSortOrder = "asc" | "desc"
+/**
+ * A browsable, readable, searchable corpus source exposed by a provider.
+ */
+export type CorpusSourceDto = { id: CorpusSourceId;
+/**
+ * Open provider identifier (e.g. `"library"`, `"explorer"`).
+ */
+provider: string;
+/**
+ * Display name (custom Explorer rename or folder basename).
+ */
+name: string;
+/**
+ * Human-readable path for subtitles and tooltips.
+ */
+displayPath: string;
+/**
+ * Canonical filesystem path ONLY when `open_in_explorer` or
+ * `reveal_in_file_manager` is true; `None` for virtual/internal sources.
+ */
+rootPath: string | null; exists: boolean; pinned: boolean; entryCount: number;
+/**
+ * RFC 3339 timestamp of the latest activity (open, scan, or index).
+ */
+lastActivityAt: string | null; indexStatus: CorpusIndexSummaryDto; capabilities: CorpusCapabilities }
+/**
+ * Stable, opaque identifier for a corpus source: `<provider>:<opaque_key>`.
+ *
+ * Frontends never parse filesystem paths from this ID; providers resolve keys
+ * exclusively against their authoritative registries.
+ */
+export type CorpusSourceId = string
 /**
  * One row of the vault's type mix.
  */
@@ -14767,6 +14995,12 @@ export type CommandArgs = {
 	complete_learning_lesson: { request: CompleteLearningLessonRequestDto };
 	contest_learning_quiz_grade: { request: ContestLearningQuizGradeRequestDto };
 	continue_in_new_conversation: { request: ContinueInNewConversationRequestDto };
+	corpus_list_entries: { request: CorpusListRequestDto };
+	corpus_list_sources: void;
+	corpus_read_entry: { sourceId: CorpusSourceId; path: string };
+	corpus_read_entry_bytes: { sourceId: CorpusSourceId; path: string };
+	corpus_reveal_entry: { sourceId: CorpusSourceId; path: string };
+	corpus_search_source: { request: CorpusSearchRequestDto };
 	course_drills: { programId: string; language?: string | null };
 	course_index_close: { programId: string };
 	course_index_open: { programId: string };
@@ -15315,6 +15549,12 @@ export type CommandResults = {
 	complete_learning_lesson: LearningProgramDto;
 	contest_learning_quiz_grade: LearningAssessmentFormDto;
 	continue_in_new_conversation: ContinueInNewConversationResponseDto;
+	corpus_list_entries: CorpusEntryPageDto;
+	corpus_list_sources: CorpusSourceDto[];
+	corpus_read_entry: CorpusEntryContentDto;
+	corpus_read_entry_bytes: ArrayBuffer;
+	corpus_reveal_entry: null;
+	corpus_search_source: CorpusSearchPageDto;
 	course_drills: CourseDrillsDto;
 	course_index_close: null;
 	course_index_open: null;

@@ -3,7 +3,11 @@ import { useMemo } from 'react';
 import { Folder, FolderOpen, FolderTree } from 'lucide-react';
 
 import { Button, PageHeader } from '@/components/ui';
-import { useCorpusSourcesQuery, type CorpusSourceDto } from '@/features/corpus';
+import {
+  normalizePathForCompare,
+  useCorpusSourcesQuery,
+  type CorpusSourceDto,
+} from '@/features/corpus';
 import { cn } from '@/lib/utils';
 
 import { YourFolders } from './ExplorerFolders';
@@ -34,7 +38,7 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
   const busy = opening !== null;
 
   const explorerRoots = useMemo(
-    () => new Set((list.folders ?? []).map((folder) => folder.root)),
+    () => new Set((list.folders ?? []).map((folder) => normalizePathForCompare(folder.root))),
     [list.folders],
   );
 
@@ -45,8 +49,9 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
           source.capabilities.openInExplorer &&
           source.capabilities.inVaultSearch &&
           source.exists &&
-          Boolean(source.rootPath) &&
-          !explorerRoots.has(source.rootPath),
+          typeof source.rootPath === 'string' &&
+          source.rootPath.length > 0 &&
+          !explorerRoots.has(normalizePathForCompare(source.rootPath)),
       ),
     [corpusSourcesQuery.data, explorerRoots],
   );

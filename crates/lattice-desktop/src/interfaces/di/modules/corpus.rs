@@ -26,7 +26,8 @@ pub(crate) fn corpus_service(
 ) -> Arc<CompositeCorpusService> {
     let mut service = CompositeCorpusService::new();
 
-    let hybrid_search: Arc<dyn HybridSearchTrait> = Arc::clone(search.hybrid_search_use_case());
+    let hybrid_search: Arc<dyn HybridSearchTrait> =
+        Arc::clone(search.hybrid_search_use_case()) as Arc<dyn HybridSearchTrait>;
     let library_adapter = Arc::new(LibraryCorpusAdapter::new(
         Arc::clone(file_ops.library()),
         Arc::clone(search.document_repo()),

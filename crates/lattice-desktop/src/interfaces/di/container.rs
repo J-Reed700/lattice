@@ -519,7 +519,8 @@ impl Container {
             &core,
             &file_ops,
             &search,
-            Arc::clone(indexing.web_archive()),
+            Arc::clone(indexing.web_archive())
+                as Arc<dyn lattice_core::domain::ports::article_archive::ArticleArchive>,
             None,
         );
 
@@ -676,7 +677,8 @@ impl Container {
             &self.core,
             &self.file_ops,
             &self.search,
-            Arc::clone(self.indexing.web_archive()),
+            Arc::clone(self.indexing.web_archive())
+                as Arc<dyn lattice_core::domain::ports::article_archive::ArticleArchive>,
             Some(Arc::clone(&folder_index)),
         );
         self.folder_index = Some(folder_index);

@@ -82,7 +82,7 @@ export function CorpusListView({
     sortField,
     sortOrder,
   });
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = query;
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
 
   const entries = useMemo(
     () => query.data?.pages.flatMap((page) => page.entries) ?? [],
@@ -105,12 +105,21 @@ export function CorpusListView({
     if (
       hasNextPage &&
       !isFetchingNextPage &&
+      !isFetchNextPageError &&
       entries.length > 0 &&
+      lastVisibleIndex >= 0 &&
       lastVisibleIndex >= entries.length - PREFETCH_THRESHOLD
     ) {
       void fetchNextPage();
     }
-  }, [entries.length, fetchNextPage, hasNextPage, isFetchingNextPage, lastVisibleIndex]);
+  }, [
+    entries.length,
+    fetchNextPage,
+    hasNextPage,
+    isFetchNextPageError,
+    isFetchingNextPage,
+    lastVisibleIndex,
+  ]);
 
   if (query.isPending) {
     return <FileBrowserSkeleton view="list" count={10} />;
@@ -172,8 +181,25 @@ export function CorpusListView({
                   className="flex items-center justify-center gap-2 text-xs text-text-muted"
                   style={{ height: ROW_HEIGHT }}
                 >
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  <span>Loading more files…</span>
+                  {isFetchNextPageError ? (
+                    <>
+                      <span>Could not load more files.</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void fetchNextPage();
+                        }}
+                        className="font-medium text-accent underline underline-offset-2 hover:text-accent/80"
+                      >
+                        Retry
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <span>Loading more files…</span>
+                    </>
+                  )}
                 </div>
               ) : entry ? (
                 <div

@@ -111,21 +111,20 @@ impl CompositeCorpusService {
     }
 
     pub async fn search(&self, req: &CorpusSearchRequestDto) -> Result<CorpusSearchPageDto> {
-        let searcher = self.searchers.get(req.source_id.provider()).ok_or_else(|| {
-            AppError::NotFound(format!(
-                "Unknown corpus search provider '{}' for source '{}'",
-                req.source_id.provider(),
-                req.source_id
-            ))
-        })?;
+        let searcher = self
+            .searchers
+            .get(req.source_id.provider())
+            .ok_or_else(|| {
+                AppError::NotFound(format!(
+                    "Unknown corpus search provider '{}' for source '{}'",
+                    req.source_id.provider(),
+                    req.source_id
+                ))
+            })?;
         searcher.search(req).await
     }
 
-    pub async fn reveal_entry(
-        &self,
-        source_id: &CorpusSourceId,
-        entry_path: &str,
-    ) -> Result<()> {
+    pub async fn reveal_entry(&self, source_id: &CorpusSourceId, entry_path: &str) -> Result<()> {
         let action = self.actions.get(source_id.provider()).ok_or_else(|| {
             AppError::NotFound(format!(
                 "Unknown corpus action provider '{}' for source '{}'",

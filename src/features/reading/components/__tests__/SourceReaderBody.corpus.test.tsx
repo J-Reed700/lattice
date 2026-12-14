@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { Dialog } from '@/components/ui/dialog';
 import { ApiProvider, type ApiClient } from '@/contexts/ApiContext';
 import { SourceReaderBody } from '@/features/reading/components/SourceReaderBody';
 import { ImageViewer } from '@/features/reading/components/viewers/ImageViewer';
@@ -83,7 +84,9 @@ function renderReader(source: SourceWithMetadata) {
   render(
     <ApiProvider client={makeApi()}>
       <QueryClientProvider client={client}>
-        <SourceReaderBody presentation="dialog" source={source} onClose={onClose} />
+        <Dialog open>
+          <SourceReaderBody presentation="dialog" source={source} onClose={onClose} />
+        </Dialog>
       </QueryClientProvider>
     </ApiProvider>,
   );
