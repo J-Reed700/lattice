@@ -265,3 +265,71 @@ fn a_user_without_a_name_has_none_and_a_deleted_one_is_the_ghost() {
     assert_eq!(user.web_url.as_deref(), Some("https://github.com/ana"));
     assert_eq!(super::super::wire::author(None).login, "ghost");
 }
+
+#[tokio::test]
+async fn list_requests_fetches_single_search_page_to_protect_github_rate_limit() {
+    use lattice_core::domain::git_review::{ForgeHost, ProjectPath};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    let uri = server.uri();
+    Mock::given(method("GET"))
+        .and(path("/search/issues"))
+        .respond_with(move |request: &Request| {
+            let page: u64 = request
+                .url
+                .query_pairs()
+                .find(|(name, _)| name == "page")
+                .and_then(|(_, value)| value.parse().ok())
+                .unwrap_or(1);
+            let items: Vec<Value> = (0..100u64)
+                .map(|idx| {
+                    let number = (page - 1) * 100 + idx + 1;
+                    json!({
+                        "number": number,
+                        "title": format!("PR {number}"),
+                        "state": "open",
+                        "draft": false,
+                        "updated_at": "2026-12-01T10:00:00Z",
+                        "user": { "login": "alice" },
+                        "pull_request": { "merged_at": null },
+                    })
+                })
+                .collect();
+            let mut response = ResponseTemplate::new(200).set_body_json(json!({
+                "items": items,
+            }));
+            if page < 12 {
+                response = response.insert_header(
+                    "link",
+                    format!(
+                        "<{uri}/search/issues?per_page=100&page={}>; rel=\"next\"",
+                        page + 1
+                    )
+                    .as_str(),
+                );
+            }
+            response
+        })
+        .mount(&server)
+        .await;
+
+    let (forge, _dir) = crate::test_support::github_for(&server);
+    let project = ForgeProject {
+        host: ForgeHost::parse("github.test").unwrap(),
+        kind: ForgeKind::GitHub,
+        path: ProjectPath::parse("acme/widgets").unwrap(),
+        web_url: "https://github.test/acme/widgets".to_owned(),
+    };
+    let query = ChangeRequestQuery {
+        review_requested: true,
+        open: true,
+        ..ChangeRequestQuery::default()
+    };
+    let listed = forge.list_requests(&project, &query).await.unwrap();
+    assert_eq!(listed.len(), 100);
+    assert_eq!(listed[0].cr.number, 1);
+    assert_eq!(listed[99].cr.number, 100);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}

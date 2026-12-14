@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from '@/contexts/ApiContext';
 import { LessonCard } from '@/features/learning/lessons/LessonCard';
 import { StudyTangentsContext } from '@/features/learning/tangents/StudyTangentSelection';
-import { MAX_LEARNER_RESPONSE_CHARS, type CourseIndexStatusDto, type LearningLessonDto, type LearningPlanDto, type LearningProgramDto } from '@/lib/bindings';
+import type { CourseIndexStatusDto, LearningLessonDto, LearningPlanDto, LearningProgramDto } from '@/lib/bindings';
 import { block, lesson as lessonFixture, ok, program as programFixture } from '@/tests/learningStudioFixtures';
 import { apiFailure } from '@/tests/plainErrors';
 import { renderWithApi } from '@/tests/renderWithApi';
@@ -108,19 +108,18 @@ describe('the sections of a prepared lesson', () => {
     expect(within(footerOf(0)).queryByRole('button', { name: /with AI$/ })).toBeNull();
   });
 
-  it('bounds both answer fields by the limit the backend enforces', async () => {
+  it('leaves both answer fields uncapped by an arbitrary character attribute', async () => {
     show(lesson, active);
 
-    expect(await screen.findByRole('textbox', { name: 'Your answer' })).toHaveAttribute('maxlength', String(MAX_LEARNER_RESPONSE_CHARS));
-    expect(screen.getByRole('textbox', { name: 'Explain it from memory' })).toHaveAttribute('maxlength', String(MAX_LEARNER_RESPONSE_CHARS));
+    expect(await screen.findByRole('textbox', { name: 'Your answer' })).not.toHaveAttribute('maxlength');
+    expect(screen.getByRole('textbox', { name: 'Explain it from memory' })).not.toHaveAttribute('maxlength');
   });
 
-  it('leaves it to the backend to refuse an answer over the limit, and shows why under the answer', async () => {
+  it('surfaces a backend critique refusal directly under the answer', async () => {
     const user = userEvent.setup();
-    const refusal = 'Shorten your response to 12,000 characters or fewer before checking it.';
+    const refusal = 'Your response exceeds the active model context window.';
     const critique = vi.fn<ApiClient['critiqueLessonResponse']>().mockResolvedValue(apiFailure('INVALID_INPUT', `Invalid input: ${refusal}`, null));
-    // A draft from before the field had a limit: the field shows it whole.
-    localStorage.setItem('lattice.lesson-draft.lesson-1.from-memory', 'x'.repeat(MAX_LEARNER_RESPONSE_CHARS + 1));
+    localStorage.setItem('lattice.lesson-draft.lesson-1.from-memory', 'x'.repeat(200));
     localStorage.setItem('lattice.lesson-draft.lesson-1.compared', '1');
     show(lesson, active, { api: { critiqueLessonResponse: critique } });
 

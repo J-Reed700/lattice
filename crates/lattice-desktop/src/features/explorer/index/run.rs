@@ -10,7 +10,7 @@
 //! Progress is told in passages, after every batch, with a time left from a
 //! smoothed rate; files move when a save marks them. The rows, the vectors
 //! file and the embedding loop are the shared passage index's; the walk, the
-//! file bound, the stamps and the status are the folder's own. A full run logs one line
+//! stamps and the status are the folder's own. A full run logs one line
 //! when its scan ends, one per tenth of the passages, and one when it is
 //! ready or paused.
 
@@ -110,11 +110,9 @@ impl StatusCell {
     }
 }
 
-/// Bounds on one folder's work.
+/// Batching cadence for one folder's embedding work.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
-    /// More indexable files than this and nothing is embedded.
-    pub max_files: usize,
     /// Chunks per `embed_batch` call. Small, so a chat turn's query embedding
     /// waits behind at most one batch.
     pub batch_size: usize,
@@ -125,7 +123,6 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            max_files: 20_000,
             batch_size: passage_index::build::BATCH_SIZE,
             save_every: passage_index::build::SAVE_EVERY,
         }
@@ -201,11 +198,6 @@ impl Pace {
 pub enum Outcome {
     Done,
     Cancelled,
-    /// The walk found `count` indexable files, more than the bound: the first
-    /// up to it are indexed, and the rest are found by text search only.
-    TooLarge {
-        count: usize,
-    },
 }
 
 pub struct Indexer {
@@ -220,8 +212,6 @@ pub struct Indexer {
     pub status: Arc<StatusCell>,
     pub cancel: CancellationToken,
     pub limits: Limits,
-    /// The files a walk past the bound found, which the rows cannot count.
-    pub files_found: Option<u32>,
     /// The turn order the folder's embedding takes its place in.
     pub turns: Arc<EmbedTurns>,
 }
@@ -255,7 +245,7 @@ impl Indexer {
     async fn refresh_counts(&self) -> Result<Counts> {
         let counts = self.store.counts(&self.prefix).await?;
         self.status.update(|status| {
-            status.files_total = self.files_found.unwrap_or(counts.documents_total);
+            status.files_total = counts.documents_total;
             status.files_indexed = counts.documents_embedded;
             status.passages_total = counts.passages_total;
             status.passages_embedded = counts.passages_embedded;

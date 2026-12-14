@@ -19,10 +19,6 @@ pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 /// number.
 pub const DEFAULT_IMAGE_LIMIT: usize = 3;
 
-/// The most pictures one `find_image` call stores. Each one is a download,
-/// a file and a row held for the life of the message.
-pub const MAX_IMAGE_LIMIT: usize = 6;
-
 fn default_image_limit() -> usize {
     DEFAULT_IMAGE_LIMIT
 }
@@ -36,15 +32,15 @@ pub struct FindImageInput {
     /// instead of searching Wikimedia Commons.
     #[serde(default)]
     pub from_page_url: Option<String>,
-    /// How many pictures to store; clamp 1..=6, default 3.
+    /// How many pictures to store (at least 1; defaults to 3 when omitted).
     #[serde(default = "default_image_limit")]
     pub limit: usize,
 }
 
 impl FindImageInput {
-    /// `limit` clamped to `1..=MAX_IMAGE_LIMIT`.
+    /// Positive image limit (`>= 1`), preserving explicit caller requests.
     pub fn clamped_limit(&self) -> usize {
-        self.limit.clamp(1, MAX_IMAGE_LIMIT)
+        self.limit.max(1)
     }
 }
 
@@ -186,11 +182,11 @@ mod tests {
     }
 
     #[test]
-    fn find_image_input_clamps_limit_to_one_through_six() {
+    fn find_image_input_enforces_positive_limit_without_upper_cap() {
         let zero: FindImageInput = serde_json::from_str(r#"{"query":"heron","limit":0}"#).unwrap();
         assert_eq!(zero.clamped_limit(), 1);
         let many: FindImageInput = serde_json::from_str(r#"{"query":"heron","limit":40}"#).unwrap();
-        assert_eq!(many.clamped_limit(), MAX_IMAGE_LIMIT);
+        assert_eq!(many.clamped_limit(), 40);
         let four: FindImageInput = serde_json::from_str(r#"{"query":"heron","limit":4}"#).unwrap();
         assert_eq!(four.clamped_limit(), 4);
     }

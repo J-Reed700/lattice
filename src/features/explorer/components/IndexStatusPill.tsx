@@ -20,8 +20,6 @@ export function describeIndexStatus(status: FolderIndexStatus): string {
     }
     case 'ready':
       return `Indexed · ${count(status.filesTotal)} files`;
-    case 'tooLarge':
-      return `Partly indexed · ${count(status.filesIndexed)} of ${count(status.filesTotal)} files`;
     case 'refused':
       return 'Not indexed (home folder)';
     case 'unavailable':

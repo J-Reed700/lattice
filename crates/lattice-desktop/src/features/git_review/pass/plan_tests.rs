@@ -109,20 +109,19 @@ fn a_pass_reads_text_a_person_wrote() {
 
     assert_eq!(covered.paths, ["a.rs", "b.rs"]);
     assert_eq!(covered.not_text, 3);
-    assert_eq!(covered.past_the_cap, 0);
     assert_eq!(covered.left_out(), 3);
 }
 
 #[test]
-fn a_pass_reads_at_most_its_cap_and_counts_the_rest() {
-    let files = small(PASS_MAX_FILES + 3);
+fn a_pass_covers_all_reviewable_files_above_two_hundred() {
+    let files = small(250);
 
     let covered = coverage(&files);
 
-    assert_eq!(covered.paths.len(), PASS_MAX_FILES);
+    assert_eq!(covered.paths.len(), 250);
     assert_eq!(covered.paths[0], "src/f0.rs");
-    assert_eq!(covered.past_the_cap, 3);
-    assert_eq!(covered.left_out(), 3);
+    assert_eq!(covered.paths[249], "src/f249.rs");
+    assert_eq!(covered.left_out(), 0);
 }
 
 #[test]

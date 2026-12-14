@@ -163,11 +163,14 @@ describe('BatchFileImport flows', () => {
       expect(mocks.startBatchImport).toHaveBeenCalledWith(['/a/two.pdf', '/a/one.pdf'], undefined);
     });
 
-    it('refuses more than 100 files in one import', async () => {
+    it('allows importing more than 100 files in one batch', async () => {
       renderImport();
-      await choose(Array.from({ length: 101 }, (_v, i) => `/a/page-${i}.pdf`));
-      expect(screen.getByRole('alert')).toHaveTextContent('Select up to 100 files per import.');
-      expect(screen.getByRole('button', { name: 'Import 101 files' })).toBeDisabled();
+      const paths = Array.from({ length: 120 }, (_v, i) => `/a/page-${i}.pdf`);
+      await choose(paths);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Import 120 files' })).toBeEnabled();
+      await press('Import 120 files');
+      expect(mocks.startBatchImport).toHaveBeenCalledWith(paths, undefined);
     });
   });
 

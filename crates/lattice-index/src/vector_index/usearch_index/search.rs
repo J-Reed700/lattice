@@ -101,8 +101,8 @@ impl USearchVectorIndex {
         Ok((matches.keys, matches.distances, false))
     }
 
-    /// Exact-score only vectors in a small scope and retain at most `count`.
-    fn exact_scoped(
+    /// Exact-score only vectors in scope and retain at most `count`.
+    pub(super) fn exact_scoped(
         &self,
         state: &KeyState,
         query: &[f32],

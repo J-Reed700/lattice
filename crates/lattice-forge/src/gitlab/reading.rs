@@ -26,25 +26,12 @@ use crate::cache::ContentKey;
 use crate::client::Pages;
 use crate::common::{
     commit_id, digest_of, millis, repo_path, reviewer_statuses, same_host, signature, subject_of,
-    unusable, LOOKUP_CONCURRENCY, PER_PAGE,
+    unusable, LIST_PAGES, LOOKUP_CONCURRENCY, PER_PAGE,
 };
 use crate::content::read_text;
 
 /// A file's bytes as they are, not a JSON wrapper.
 const RAW: &str = "application/octet-stream";
-/// Files read of a merge request: 50 pages of 100. A request with more is
-/// marked `truncated` (design §11.4).
-const FILE_LIMIT: usize = 5_000;
-const DIFF_PAGES: u32 = 50;
-/// Pages of 100 entries read of one directory.
-const TREE_PAGES: u32 = 20;
-/// Pages of 100 commits read of a merge request. GitLab has no cap of its
-/// own; this is the one GitHub has, and a request with more is marked
-/// truncated.
-const COMMIT_PAGES: u32 = 3;
-/// Pages of 100 jobs read of a pipeline; one with more is counted by its own
-/// status instead.
-const JOB_PAGES: u32 = 20;
 
 /// One directory's entries by file name.
 type DirListing = HashMap<String, TreeEntry>;
@@ -108,8 +95,13 @@ impl GitlabForge {
             &["projects", project.path.as_str(), "merge_requests"],
             &params,
         )?;
-        // One page: the newest hundred are what a list can usefully show.
-        let pages = self.client.get_pages::<MergeRequest>(url, 1).await?;
+        // External API rate-limit & picker latency guard: fetch up to `LIST_PAGES`
+        // (200 most recently updated MRs); users narrow larger repos via server-side
+        // `search`, `author_id`, and `reviewer_id` query parameters.
+        let pages = self
+            .client
+            .get_pages::<MergeRequest>(url, LIST_PAGES)
+            .await?;
         pages
             .items
             .iter()
@@ -221,7 +213,7 @@ impl GitlabForge {
             &["projects", project, "pipelines", &id, "jobs"],
             &[("per_page", PER_PAGE)],
         )?;
-        self.client.get_pages::<Job>(url, JOB_PAGES).await
+        self.client.get_pages::<Job>(url, usize::MAX).await
     }
 
     // --- Files ----------------------------------------------------------
@@ -288,18 +280,14 @@ impl GitlabForge {
             &["projects", project, "merge_requests", number, "diffs"],
             &[("per_page", PER_PAGE)],
         )?;
-        match self.client.get_pages::<DiffEntry>(url, DIFF_PAGES).await {
-            Ok(pages) => {
-                let truncated = pages.more || pages.items.len() >= FILE_LIMIT;
-                Ok((pages.items, truncated))
-            }
+        match self.client.get_pages::<DiffEntry>(url, usize::MAX).await {
+            Ok(pages) => Ok((pages.items, pages.more)),
             Err(AppError::HttpStatus { status: 404, .. }) => {
                 let url =
                     self.client
                         .url(&["projects", project, "merge_requests", number, "changes"])?;
                 let reply: ChangesReply = self.client.get_json(url).await?;
-                let truncated = reply.overflow || reply.changes.len() >= FILE_LIMIT;
-                Ok((reply.changes, truncated))
+                Ok((reply.changes, reply.overflow))
             }
             Err(error) => Err(error),
         }
@@ -437,7 +425,7 @@ impl GitlabForge {
         let url = self
             .client
             .url_with(&["projects", project, "repository", "tree"], &query)?;
-        match self.client.get_pages::<TreeEntry>(url, TREE_PAGES).await {
+        match self.client.get_pages::<TreeEntry>(url, usize::MAX).await {
             Ok(pages) => Ok(pages
                 .items
                 .into_iter()
@@ -457,7 +445,7 @@ impl GitlabForge {
     ) -> Result<Listing<CommitSummary>> {
         // GitLab lists a merge request's commits newest first, as a
         // repository does.
-        let pages = self.fetch_commits(cr, COMMIT_PAGES).await?;
+        let pages = self.fetch_commits(cr, usize::MAX).await?;
         let truncated = pages.more;
         let items = pages
             .items
@@ -467,21 +455,25 @@ impl GitlabForge {
         Ok(Listing { items, truncated })
     }
 
-    /// How many commits the merge request has: GitLab's own total when it
-    /// gives one, else how many were in the first hundred (at least that
-    /// many).
+    /// How many commits the merge request has: GitLab's own `X-Total` header
+    /// when it gives one, else the count across all pages.
     async fn count_commits(&self, cr: &ChangeRequestRef) -> Result<u32> {
         let pages = self.fetch_commits(cr, 1).await?;
-        let counted = pages
-            .total
-            .unwrap_or_else(|| u64::try_from(pages.items.len()).unwrap_or(u64::MAX));
+        let counted = match pages.total {
+            Some(total) => total,
+            None if pages.more => {
+                let all = self.fetch_commits(cr, usize::MAX).await?;
+                u64::try_from(all.items.len()).unwrap_or(u64::MAX)
+            }
+            None => u64::try_from(pages.items.len()).unwrap_or(u64::MAX),
+        };
         Ok(u32::try_from(counted).unwrap_or(u32::MAX))
     }
 
     async fn fetch_commits(
         &self,
         cr: &ChangeRequestRef,
-        max_pages: u32,
+        max_pages: usize,
     ) -> Result<Pages<CommitItem>> {
         same_host(self.client.host(), cr)?;
         let number = cr.number.to_string();

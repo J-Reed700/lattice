@@ -1,7 +1,7 @@
 //! What a folder's index holds, as its status and as the folders list shows
 //! it: live for the open folder and running builds, read from disk otherwise.
 
-use super::{relative_below, root_string, too_large_message, FolderIndexManager};
+use super::{relative_below, root_string, FolderIndexManager};
 use crate::features::explorer::index::build::{self, BuildRequest};
 use crate::features::explorer::index::dto::{
     FolderIndexState, FolderIndexStatusDto, FolderIndexSummaryDto, FolderIndexSummaryState,
@@ -42,7 +42,6 @@ fn live_summary(status: &FolderIndexStatusDto, own_dir: Option<&Path>) -> Folder
             FolderIndexSummaryState::Indexing
         }
         FolderIndexState::Ready => FolderIndexSummaryState::Indexed,
-        FolderIndexState::TooLarge => FolderIndexSummaryState::TooLarge,
         FolderIndexState::Refused => FolderIndexSummaryState::Refused,
         FolderIndexState::Error => FolderIndexSummaryState::Error,
         // No model to embed with: what is on disk is all there is.
@@ -182,13 +181,12 @@ impl FolderIndexManager {
                 summary.files_indexed = counts.documents_embedded;
                 summary.passages_total = counts.passages_total;
                 summary.passages_embedded = counts.passages_embedded;
-                match snapshot.too_large.filter(|_| prefix.is_empty()) {
-                    // Indexed up to the bound; the count is everything found.
-                    Some(found) => {
-                        summary.state = FolderIndexSummaryState::TooLarge;
-                        summary.files_total = u32::try_from(found.count).unwrap_or(u32::MAX);
-                        summary.message =
-                            Some(too_large_message(found, self.config.limits.max_files));
+                match snapshot.legacy_capped_total.filter(|_| prefix.is_empty()) {
+                    // Legacy database from an older build that stopped at a file cap:
+                    // treat as Partial until reopened, when the remaining files index.
+                    Some(found_total) => {
+                        summary.state = FolderIndexSummaryState::Partial;
+                        summary.files_total = found_total.max(counts.documents_total);
                     }
                     None => summary.state = settled_state(&counts, snapshot.complete),
                 }

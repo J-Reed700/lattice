@@ -402,13 +402,12 @@ impl ConversationRepository {
     ) -> Result<Vec<SpaceDocumentDto>, AppError> {
         /// Ids bound per statement, beside the needle and the limit.
         const ID_BIND_BATCH: usize = rows_per_statement(1, 2);
-        const MAX_RESULTS: usize = 50;
 
         let space_id = space_id
             .map(str::trim)
             .filter(|id| !id.is_empty())
             .unwrap_or(DEFAULT_SPACE_ID);
-        let limit = limit.clamp(1, MAX_RESULTS);
+        let limit = limit.max(1);
         let conversation_id = conversation_id.map(str::trim).filter(|id| !id.is_empty());
         let mut tx = self.db.begin_read().await?;
         let allowed = match conversation_id {
@@ -448,7 +447,7 @@ impl ConversationRepository {
             // Newest first, then by name so an unset or shared timestamp still
             // gives a stable order rather than whatever SQLite happens to emit.
             qb.push(" ORDER BY d.modified_at DESC, d.file_name ASC LIMIT ")
-                .push_bind(limit as i64);
+                .push_bind(i64::try_from(limit).unwrap_or(i64::MAX));
             rows.extend(qb.build_query_as().fetch_all(&mut *tx).await?);
         }
         tx.commit().await?;

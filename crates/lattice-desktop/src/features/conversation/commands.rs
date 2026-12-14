@@ -24,7 +24,7 @@ pub fn conversation_title(container: &Container, title: &str) -> Result<String> 
     container
         .security_context()
         .input_validator()
-        .validate_search_query(title)
+        .validate_conversation_title(title)
         .map_err(|e| AppError::Other(format!("Invalid title: {}", e)))
 }
 

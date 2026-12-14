@@ -16,11 +16,10 @@ use super::viewed::Viewed;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-/// A path pattern in `.gitignore` syntax: trimmed, not empty, at most
-/// [`Self::MAX_CHARS`] characters, without a NUL, and not starting with `#`
-/// (`.gitignore` reads that as a comment, so the pattern would match nothing;
-/// `\#` is a literal `#`). Whether the rest of the syntax is valid is for
-/// whoever compiles it.
+/// A path pattern in `.gitignore` syntax: trimmed, not empty, without a NUL,
+/// and not starting with `#` (`.gitignore` reads that as a comment, so the
+/// pattern would match nothing; `\#` is a literal `#`). Whether the rest of
+/// the syntax is valid is for whoever compiles it.
 ///
 /// A pattern starting with `!` takes files back out of what the patterns
 /// before it matched. A list of patterns needs one that doesn't: see
@@ -29,12 +28,10 @@ use std::fmt;
 pub struct GlobPattern(String);
 
 impl GlobPattern {
-    pub const MAX_CHARS: usize = 512;
-
     pub fn parse(value: &str) -> DomainResult<Self> {
         let pattern = value.trim();
         let refuse = |reason: &'static str| GitReviewError::InvalidGlob {
-            // A pattern far over the limit isn't worth echoing whole.
+            // A long invalid pattern isn't worth echoing whole.
             pattern: pattern.chars().take(80).collect(),
             reason,
         };
@@ -43,9 +40,6 @@ impl GlobPattern {
         }
         if pattern.contains('\0') {
             return Err(refuse("it contains a null byte"));
-        }
-        if pattern.chars().count() > Self::MAX_CHARS {
-            return Err(refuse("it is longer than 512 characters"));
         }
         if pattern.starts_with('#') {
             return Err(refuse(

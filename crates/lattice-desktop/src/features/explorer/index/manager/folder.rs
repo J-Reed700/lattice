@@ -238,7 +238,7 @@ impl FolderIndexManager {
     }
 
     /// Search over the open folder, when it is `root` and has anything
-    /// indexed. `None` otherwise: refused, too large, no model, or empty.
+    /// indexed. `None` otherwise: refused, no model, or empty.
     pub async fn search_for(&self, root: &Path) -> Option<Arc<FolderSearch>> {
         let search = {
             let open = self.open.lock().await;
@@ -246,8 +246,6 @@ impl FolderIndexManager {
             if current.root != root {
                 return None;
             }
-            // A folder past the file bound is indexed up to it, so its index
-            // is searched for what it holds.
             if matches!(
                 current.status.get().state,
                 FolderIndexState::Refused | FolderIndexState::Unavailable
@@ -380,9 +378,6 @@ impl WatchTask {
             let Some(engine) = self.index.engine() else {
                 continue;
             };
-            // What a walk past the file bound counted stands until the next walk.
-            let over_bound =
-                Some(self.status.get()).filter(|status| status.state == FolderIndexState::TooLarge);
             let indexer = Indexer {
                 store: Arc::clone(&self.index.store),
                 vectors: engine.vectors,
@@ -392,28 +387,18 @@ impl WatchTask {
                 status: Arc::clone(&self.status),
                 cancel: self.cancel.clone(),
                 limits: self.limits,
-                files_found: over_bound.as_ref().map(|status| status.files_total),
                 turns: Arc::clone(&self.turns),
             };
             let outcome = indexer.sync_paths(relative).await;
             drop(writing);
             match outcome {
                 Ok(Outcome::Done) => self.status.update(|status| {
-                    match over_bound {
-                        Some(over_bound) => {
-                            status.state = over_bound.state;
-                            status.message = over_bound.message;
-                        }
-                        None => {
-                            status.state = FolderIndexState::Ready;
-                            status.message = None;
-                        }
-                    }
+                    status.state = FolderIndexState::Ready;
+                    status.message = None;
                     status.passages_per_second = None;
                     status.eta_seconds = None;
                 }),
                 Ok(Outcome::Cancelled) => return,
-                Ok(Outcome::TooLarge { .. }) => {}
                 Err(error) => {
                     warn!(%error, root = %self.walk_root.display(), "Folder index update failed");
                     self.status.update(|status| {

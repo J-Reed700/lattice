@@ -173,7 +173,8 @@ describe('FailedItemsList', () => {
     expect(screen.queryByText('q3-summary.pdf')).not.toBeInTheDocument();
   });
 
-  it('collapses everything past the limit into one muted line', () => {
+  it('expands items past the initial limit with Show all and folds back with Show fewer', async () => {
+    const user = userEvent.setup();
     const failures = Array.from({ length: 12 }, (_, i) =>
       failure({ path: `/vault/${i}.pdf`, fileName: `${i}.pdf` }),
     );
@@ -181,7 +182,12 @@ describe('FailedItemsList', () => {
       wrapper: wrapperFor(makeClient()),
     });
 
-    expect(screen.getByText('and 7 more')).toBeInTheDocument();
+    expect(screen.queryByText('11.pdf')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show all (12)' }));
+    expect(screen.getByText('11.pdf')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Show fewer' }));
+    expect(screen.queryByText('11.pdf')).not.toBeInTheDocument();
   });
 
   it('hides dismissed rows without calling the backend', () => {

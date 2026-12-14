@@ -72,10 +72,12 @@ pub fn validate_target(target: &LearningInterviewTargetDto) -> Result<LearningIn
             Ok(checked)
         })
         .transpose()?;
+    // Physical IPC / in-memory OOM guard (`MAX_CHAT_MESSAGE_CHARS`) bounds free-form target text
+    // without imposing arbitrary 160-character UI ceilings on company or role titles.
     Ok(LearningInterviewTargetDto {
-        company_name: field(&target.company_name, "Company name", 160)?,
+        company_name: field(&target.company_name, "Company name", MAX_CHAT_MESSAGE_CHARS)?,
         company_url,
-        target_role: field(&target.target_role, "Target role", 160)?,
+        target_role: field(&target.target_role, "Target role", MAX_CHAT_MESSAGE_CHARS)?,
         company_context: field(
             &target.company_context,
             "Company context",
@@ -716,11 +718,18 @@ mod tests {
             };
             assert!(validate_target(&target).is_err());
         }
-        assert!(validate_target(&LearningInterviewTargetDto {
-            company_name: Some("x".repeat(161)),
+        let long_company = "Acme Global Distributed Financial Infrastructure Holdings ".repeat(4);
+        let long_role =
+            "Principal Distributed Storage & Consensus Systems Staff Engineer ".repeat(4);
+        assert!(long_company.chars().count() > 160);
+        assert!(long_role.chars().count() > 160);
+        let validated = validate_target(&LearningInterviewTargetDto {
+            company_name: Some(long_company.clone()),
+            target_role: Some(long_role.clone()),
             ..Default::default()
-        })
-        .is_err());
+        })?;
+        assert_eq!(validated.company_name.as_deref(), Some(long_company.trim()));
+        assert_eq!(validated.target_role.as_deref(), Some(long_role.trim()));
         Ok(())
     }
 

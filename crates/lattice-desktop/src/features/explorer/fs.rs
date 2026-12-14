@@ -34,9 +34,11 @@ const BINARY_SNIFF_BYTES: usize = 8 * 1024;
 
 const PREVIEW_CHARS: usize = 200;
 
-/// How far one search or find may walk before it stops and says `truncated`.
-/// A walk bound, not a content one: every file a search reaches is read to
-/// its last line.
+/// How far one interactive search or find walks before stopping and setting
+/// `truncated`. Bounded by `time_budget` so a synchronous query over a slow or
+/// network-mounted volume stays responsive without imposing an arbitrary file
+/// count ceiling (`max_files` defaults to `usize::MAX` and is only lowered in
+/// unit tests).
 #[derive(Debug, Clone, Copy)]
 pub struct WalkBounds {
     pub max_files: usize,
@@ -46,7 +48,7 @@ pub struct WalkBounds {
 impl Default for WalkBounds {
     fn default() -> Self {
         Self {
-            max_files: 20_000,
+            max_files: usize::MAX,
             time_budget: Duration::from_secs(2),
         }
     }
@@ -599,9 +601,6 @@ pub fn find_files_with_bounds(
     Ok(found)
 }
 
-/// Most files a reference that names no exact path is matched to.
-const MAX_LOCATED: usize = 20;
-
 /// The files a path written in an answer most likely means.
 ///
 /// A model that has read `contracts/effect_api.hpp` often cites it as
@@ -690,7 +689,6 @@ pub(super) fn locate_file_with_bounds(
         by_path
     };
     matches.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
-    matches.truncate(MAX_LOCATED);
     Ok(matches)
 }
 

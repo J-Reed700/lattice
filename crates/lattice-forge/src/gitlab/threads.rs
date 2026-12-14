@@ -21,10 +21,6 @@ use crate::client::Pages;
 use crate::common::{digest_of, millis, pushes, same_host, sort_timeline, PER_PAGE};
 use crate::positions::{split_suggestion_spanned, ParsedSuggestion};
 
-/// Pages of 100 discussions read of a merge request. They come oldest first,
-/// so a merge request with more has its newest cut: it is marked truncated.
-const DISCUSSION_PAGES: u32 = 50;
-
 impl GitlabForge {
     pub(super) async fn read_threads(
         &self,
@@ -76,9 +72,7 @@ impl GitlabForge {
             ],
             &[("per_page", PER_PAGE)],
         )?;
-        self.client
-            .get_pages::<Discussion>(url, DISCUSSION_PAGES)
-            .await
+        self.client.get_pages::<Discussion>(url, usize::MAX).await
     }
 }
 

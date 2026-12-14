@@ -3,8 +3,7 @@
 
 use super::capture::{
     compare, document_signals, not_extracted, pasted_signals, publisher, record, CapturedVersion,
-    VersionText, DOCUMENT_HEADING_LINES, NO_PRIOR_PROVENANCE, PUBLISHER_MAX_CHARS,
-    SEED_WITHOUT_CAPTURE,
+    VersionText, NO_PRIOR_PROVENANCE, SEED_WITHOUT_CAPTURE,
 };
 use super::test_support::{
     add, add_page, article, course, course_on_file, id, page_signals, text_capture, Course,
@@ -361,7 +360,7 @@ async fn sources_saved_together_are_compared_with_each_other() -> Result<()> {
 }
 
 #[test]
-fn the_publisher_is_the_declared_publisher_else_the_site_name_and_never_an_oversized_name() {
+fn the_publisher_is_the_declared_publisher_else_the_site_name_preserving_long_names() {
     let url = "https://docs.python.org/3/library/asyncio.html";
     let declared = page_signals(
         url,
@@ -373,12 +372,13 @@ fn the_publisher_is_the_declared_publisher_else_the_site_name_and_never_an_overs
     );
     let site_only = page_signals(url, json!({ "site_name": "Python docs" }));
     assert_eq!(publisher(&site_only).as_deref(), Some("Python docs"));
-    let oversized = "x".repeat(PUBLISHER_MAX_CHARS + 1);
+    let long_name = "International Federation of Distributed Systems & Standards ".repeat(4);
+    assert!(long_name.chars().count() > 180);
     let long = page_signals(
         url,
-        json!({ "publisher": { "name": oversized }, "site_name": "Python docs" }),
+        json!({ "publisher": { "name": long_name }, "site_name": "Python docs" }),
     );
-    assert_eq!(publisher(&long).as_deref(), Some("Python docs"));
+    assert_eq!(publisher(&long).as_deref(), Some(long_name.trim()));
     assert_eq!(publisher(&page_signals(url, json!({}))), None);
     assert_eq!(publisher(&pasted_signals(Some("Acme"), "text")), None);
 }
@@ -541,7 +541,8 @@ async fn an_archived_copy_and_a_canonical_elsewhere_become_relations() -> Result
 #[tokio::test]
 async fn documents_and_pasted_text_get_their_own_signals_and_origins() -> Result<()> {
     let course = course().await?;
-    let mut text = (0..DOCUMENT_HEADING_LINES + 3)
+    let heading_count = 20usize;
+    let mut text = (0..heading_count)
         .map(|n| format!("# Heading {n}\nBody paragraph {n} that is never a signal."))
         .collect::<Vec<_>>()
         .join("\n");
@@ -570,7 +571,7 @@ async fn documents_and_pasted_text_get_their_own_signals_and_origins() -> Result
         panic!("document signals");
     };
     assert_eq!(signals.mime_type, "application/pdf");
-    assert_eq!(signals.heading_lines.len(), DOCUMENT_HEADING_LINES);
+    assert_eq!(signals.heading_lines.len(), heading_count);
     assert!(signals
         .heading_lines
         .iter()

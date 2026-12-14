@@ -7,11 +7,11 @@ use serde::{Deserialize, Serialize};
 
 /// Request to start a batch file import job.
 ///
-/// Accepts 1-100 file paths for batch processing.
+/// Accepts one or more file paths for batch processing.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StartBatchFileImportRequestDto {
-    /// List of file paths to import (1-100 files).
+    /// List of file paths to import.
     pub file_paths: Vec<String>,
     #[serde(default)]
     pub indexing: Option<FileIndexingOptionsDto>,
@@ -40,7 +40,7 @@ pub struct StartBatchFileImportResponseDto {
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StartBatchUrlImportRequestDto {
-    /// List of URLs to import (1-50 URLs)
+    /// List of URLs to import
     pub urls: Vec<String>,
 
     /// Optional import options

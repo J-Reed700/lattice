@@ -4,7 +4,7 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { Bookmark, Loader2, MessageSquare, Search } from 'lucide-react';
 
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
-import { useSpotlightSearch } from '@/features/chat/hooks/useSpotlightSearch';
+import { SPOTLIGHT_PAGE_SIZE, useSpotlightSearch } from '@/features/chat/hooks/useSpotlightSearch';
 import { normalizeHexColor } from '@/features/spaces/model/spaces';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
@@ -26,8 +26,13 @@ export function ConversationSpotlight({ isOpen, onClose }: ConversationSpotlight
   const prefersReducedMotion = useReducedMotion();
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [limit, setLimit] = useState(SPOTLIGHT_PAGE_SIZE);
   const debouncedQuery = useDebounce(query, 180);
-  const { isLoading, conversations, bookmarks } = useSpotlightSearch(debouncedQuery, isOpen);
+  const { isLoading, isFetchingMore, hasMore, conversations, bookmarks } = useSpotlightSearch(
+    debouncedQuery,
+    isOpen,
+    limit,
+  );
   const selectConversation = useConversationsStore((state) => state.selectConversation);
   const spaces = useConversationsStore((state) => state.spaces);
   const spaceAccentById = useMemo(() => {
@@ -64,6 +69,7 @@ export function ConversationSpotlight({ isOpen, onClose }: ConversationSpotlight
   useEffect(() => {
     if (!isOpen) return;
     setSelectedIndex(0);
+    setLimit(SPOTLIGHT_PAGE_SIZE);
   }, [isOpen, debouncedQuery]);
 
   const activateResult = useCallback(async (item: SpotlightItem) => {
@@ -243,6 +249,18 @@ export function ConversationSpotlight({ isOpen, onClose }: ConversationSpotlight
                 );
               })}
             </ul>
+          )}
+          {hasMore && !isLoading && (
+            <div className="border-t border-border-subtle px-4 py-2.5 text-center">
+              <button
+                type="button"
+                disabled={isFetchingMore}
+                onClick={() => setLimit((prev) => prev + SPOTLIGHT_PAGE_SIZE)}
+                className="text-xs font-medium text-[hsl(var(--text-secondary))] transition-colors duration-fast hover:text-[hsl(var(--text-primary))] disabled:opacity-50"
+              >
+                {isFetchingMore ? 'Loading…' : 'Show more'}
+              </button>
+            </div>
           )}
         </div>
       </DialogContent>

@@ -2,7 +2,6 @@
 
 use crate::error::{no_file, read_failed, unrepresentable};
 use crate::ids::{commit_id, object_id, path_bytes, repo_path, signature, subject};
-use crate::limits::BLAME_SPAN_LINES;
 use crate::lookup;
 use crate::repo::GixRepository;
 use gix::diff::blob::Algorithm;
@@ -14,8 +13,8 @@ use std::collections::HashMap;
 
 /// Blame of `lines` of `path` as of `at`, following the file through renames.
 ///
-/// A span longer than [`BLAME_SPAN_LINES`] is clipped to its first lines; the
-/// spans returned say how far it got. An empty span has no one to blame.
+/// Covers the full requested [`LineSpan`] (`first..=last`). An empty span has
+/// no one to blame.
 pub(crate) fn blame(
     repo: &GixRepository,
     at: &CommitId,
@@ -26,7 +25,6 @@ pub(crate) fn blame(
         return Ok(Vec::new());
     };
     let first = lines.start();
-    let last = last.min(first.saturating_add(BLAME_SPAN_LINES - 1));
     let handle = repo.handle();
     let tip = object_id(at.as_str())?;
     if lookup::entry_at(&handle, tip, path)?.is_none() {

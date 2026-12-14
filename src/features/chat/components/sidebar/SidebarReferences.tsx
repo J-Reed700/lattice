@@ -19,6 +19,9 @@ import {
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
 
+const INITIAL_VISIBLE_REFERENCES = 20;
+const REFERENCES_PAGE_STEP = 20;
+
 export function SidebarReferences({ query, active }: { query: string; active: boolean }) {
   const navigate = useAppNavigate();
   const selectedSpaceId = useConversationsStore((state) => state.selectedSpaceId);
@@ -32,6 +35,11 @@ export function SidebarReferences({ query, active }: { query: string; active: bo
   const isLoadingCaptureIndex = captures.isFetching;
   const [selectedSnippetId, setSelectedSnippetId] = useState<string | null>(null);
   const [snippetRoleFilter, setSnippetRoleFilter] = useState<'all' | 'assistant' | 'user' | 'system'>('all');
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_REFERENCES);
+
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_REFERENCES);
+  }, [query, selectedSpaceId, snippetRoleFilter]);
   const roleFilteredSnippets = useMemo(() => {
     if (snippetRoleFilter === 'all') return snippetResults;
     return snippetResults.filter((snippet) => snippet.messageRole === snippetRoleFilter);
@@ -131,7 +139,7 @@ export function SidebarReferences({ query, active }: { query: string; active: bo
         </p>
       ) : (
         <div>
-          {filteredSnippets.slice(0, 20).map((bookmark) => {
+          {filteredSnippets.slice(0, visibleCount).map((bookmark) => {
             const isSelected = bookmark.id === selectedSnippetId;
             const capturedReference = referenceInboxEnabled
               ? getCapturedSnippetReference(bookmark)
@@ -173,6 +181,17 @@ export function SidebarReferences({ query, active }: { query: string; active: bo
               </div>
             );
           })}
+          {filteredSnippets.length > visibleCount && (
+            <div className="px-4 pt-1.5">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((prev) => prev + REFERENCES_PAGE_STEP)}
+                className="text-xs font-medium text-text-secondary transition-colors duration-fast hover:text-text-primary"
+              >
+                Show more ({filteredSnippets.length - visibleCount} remaining)
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

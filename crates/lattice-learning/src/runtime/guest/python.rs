@@ -32,7 +32,8 @@ use wasmtime_wasi::{FsPerms, WasiCtxBuilder, WasiCtxView, WasiView};
 const EPOCH_INTERVAL: Duration = Duration::from_millis(10);
 const WASM_FUEL_PER_CPU_MILLISECOND: u64 = 2_000_000;
 const FUEL_EXHAUSTED_MARKER: &str = "__LATTICE_PYTHON_FUEL_EXHAUSTED__";
-const MAX_TEMP_INPUT_BYTES: usize = 2 * 1024 * 1024;
+/// Physical sandboxed WASI guest workspace budget (matches `lab_runtime::MAX_TOTAL_BYTES`).
+const MAX_TEMP_INPUT_BYTES: usize = lab_runtime::MAX_TOTAL_BYTES;
 const COMPILED_EXTENSION: &str = "cwasm";
 
 /// Execute a protected `checks.py` entry point under Wasmtime. `ready` is
@@ -237,11 +238,11 @@ fn materialize_lab_files(workspace: &Path, spec: &BuiltinLabExecutionSpec) -> Re
     for file in &spec.files {
         let relative = lab_runtime::validate_lab_path(&file.path)?;
         let bytes = file.content.as_bytes();
-        if bytes.len() > 256 * 1024 {
+        if bytes.len() > MAX_TEMP_INPUT_BYTES {
             return Err(AppError::FileTooLarge {
                 path: file.path.clone(),
                 size_bytes: bytes.len() as u64,
-                max_size_bytes: 256 * 1024,
+                max_size_bytes: MAX_TEMP_INPUT_BYTES as u64,
             });
         }
         total_bytes = total_bytes.saturating_add(bytes.len());

@@ -4,17 +4,15 @@
 //! failed, is answered from memory, and the dead list is stated each round.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
-/// Enough room for a turn's worth of dead links without letting a model that
-/// invents URLs grow the map without bound.
-const MAX_REMEMBERED_FAILURES: usize = 64;
-
-/// Pages held at once. A page is whole extracted text, bounded by the
-/// fetcher's decoded-body limit, so this bounds a turn's memory however many
-/// pages it reads. A page past it is not lost: it is in the conversation's
-/// archive, and a request for it reads it from there.
-const MAX_REMEMBERED_PAGES: usize = 32;
+/// Maximum full extracted page bodies cached in RAM simultaneously during a
+/// turn. Lightweight delivery metadata (`chars`, `words`, `delivered`) and dead
+/// link failures are retained for every URL in the turn without limit; only the
+/// raw `text` string of the least-recently-used page is cleared once more than
+/// this many bodies are held in memory, falling back to [`Recall::Reread`] from
+/// the conversation's archive if a remainder is asked for later.
+const MAX_CACHED_BODIES: usize = 32;
 
 /// What part of a page one result gave the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,8 +71,10 @@ impl RememberedPage {
     fn hold(&mut self, text: &str) {
         if self.text.is_empty() && !text.is_empty() {
             self.text = text.to_string();
-            self.chars = text.chars().count();
-            self.words = text.split_whitespace().count();
+            if self.chars == 0 {
+                self.chars = text.chars().count();
+                self.words = text.split_whitespace().count();
+            }
         }
     }
 
@@ -118,9 +118,25 @@ impl RememberedPage {
 pub(in crate::features::conversation::chat) struct FetchMemory {
     failures: BTreeMap<String, String>,
     pages: BTreeMap<String, RememberedPage>,
+    #[serde(skip)]
+    body_order: VecDeque<String>,
 }
 
 impl FetchMemory {
+    fn touch_body(&mut self, key: &str) {
+        if let Some(pos) = self.body_order.iter().position(|existing| existing == key) {
+            self.body_order.remove(pos);
+        }
+        self.body_order.push_back(key.to_string());
+        while self.body_order.len() > MAX_CACHED_BODIES {
+            if let Some(evicted) = self.body_order.pop_front() {
+                if let Some(page) = self.pages.get_mut(&evicted) {
+                    page.text = String::new();
+                }
+            }
+        }
+    }
+
     /// Note that `url` could not be read. The first reason recorded for a URL
     /// wins: it is the one that actually cost a request.
     pub(in crate::features::conversation::chat) fn record_failure(
@@ -129,7 +145,7 @@ impl FetchMemory {
         reason: &str,
     ) {
         let key = normalize(url);
-        if key.is_empty() || self.failures.len() >= MAX_REMEMBERED_FAILURES {
+        if key.is_empty() {
             return;
         }
         self.failures
@@ -158,12 +174,15 @@ impl FetchMemory {
         if key.is_empty() {
             return;
         }
-        if !self.pages.contains_key(&key) && self.pages.len() >= MAX_REMEMBERED_PAGES {
-            return;
+        let has_body = {
+            let page = self.pages.entry(key.clone()).or_default();
+            page.hold(text);
+            page.deliver(delivery);
+            !page.text.is_empty()
+        };
+        if has_body {
+            self.touch_body(&key);
         }
-        let page = self.pages.entry(key).or_default();
-        page.hold(text);
-        page.deliver(delivery);
     }
 
     /// Answers a repeat request for `url` from memory, if this turn read it. A
@@ -176,42 +195,47 @@ impl FetchMemory {
         offset: Option<usize>,
         room: usize,
     ) -> Option<Recall> {
-        let page = self.pages.get_mut(&normalize(url))?;
-        let start = match offset {
-            Some(offset) => offset,
-            None => match page.unread_from(0) {
-                Some(gap) => gap,
-                None => {
-                    return Some(Recall::AlreadyWhole {
-                        word_count: page.words,
-                    })
-                }
-            },
-        };
-        if page.text.is_empty() {
-            return Some(Recall::Reread { offset: start });
-        }
-        if start >= page.chars {
-            return Some(Recall::PastTheEnd {
-                offset: start,
-                chars: page.chars,
+        let key = normalize(url);
+        let outcome = {
+            let page = self.pages.get_mut(&key)?;
+            let start = match offset {
+                Some(offset) => offset,
+                None => match page.unread_from(0) {
+                    Some(gap) => gap,
+                    None => {
+                        return Some(Recall::AlreadyWhole {
+                            word_count: page.words,
+                        })
+                    }
+                },
+            };
+            if page.text.is_empty() {
+                return Some(Recall::Reread { offset: start });
+            }
+            if start >= page.chars {
+                return Some(Recall::PastTheEnd {
+                    offset: start,
+                    chars: page.chars,
+                    unread: page.unread_from(0),
+                });
+            }
+            let end = start.saturating_add(room.max(1)).min(page.chars);
+            let text: String = page
+                .text
+                .chars()
+                .skip(start)
+                .take(end.saturating_sub(start))
+                .collect();
+            page.deliver(Delivery::Part { start, end });
+            Recall::Remainder {
+                text,
+                shown_chars: start,
+                next: (end < page.chars).then_some(end),
                 unread: page.unread_from(0),
-            });
-        }
-        let end = start.saturating_add(room.max(1)).min(page.chars);
-        let text: String = page
-            .text
-            .chars()
-            .skip(start)
-            .take(end.saturating_sub(start))
-            .collect();
-        page.deliver(Delivery::Part { start, end });
-        Some(Recall::Remainder {
-            text,
-            shown_chars: start,
-            next: (end < page.chars).then_some(end),
-            unread: page.unread_from(0),
-        })
+            }
+        };
+        self.touch_body(&key);
+        Some(outcome)
     }
 
     /// Forget what the model was given of `url`: the prompt that carried it
@@ -227,23 +251,23 @@ impl FetchMemory {
     /// Fold what another part of the turn learned into this record.
     pub(in crate::features::conversation::chat) fn absorb(&mut self, other: FetchMemory) {
         for (url, reason) in other.failures {
-            if self.failures.len() >= MAX_REMEMBERED_FAILURES {
-                break;
-            }
             self.failures.entry(url).or_insert(reason);
         }
         for (url, page) in other.pages {
-            if !self.pages.contains_key(&url) && self.pages.len() >= MAX_REMEMBERED_PAGES {
-                continue;
-            }
-            let held = self.pages.entry(url).or_default();
-            held.hold(&page.text);
-            if held.chars == 0 {
-                held.chars = page.chars;
-                held.words = page.words;
-            }
-            for (start, end) in page.delivered {
-                held.deliver(Delivery::Part { start, end });
+            let has_body = {
+                let held = self.pages.entry(url.clone()).or_default();
+                held.hold(&page.text);
+                if held.chars == 0 {
+                    held.chars = page.chars;
+                    held.words = page.words;
+                }
+                for (start, end) in page.delivered {
+                    held.deliver(Delivery::Part { start, end });
+                }
+                !held.text.is_empty()
+            };
+            if has_body {
+                self.touch_body(&url);
             }
         }
     }
@@ -346,17 +370,20 @@ mod tests {
         );
     }
 
-    /// A model that invents URLs must not be able to grow the map forever.
     #[test]
-    fn the_memory_stops_growing_at_the_cap() {
+    fn all_failures_in_a_turn_are_remembered_beyond_sixty_four() {
         let mut memory = FetchMemory::default();
-        for index in 0..(MAX_REMEMBERED_FAILURES + 50) {
+        for index in 0..120 {
             memory.record_failure(
                 &format!("https://example.com/{index}"),
                 "HTTP 403 Forbidden",
             );
         }
-        assert_eq!(memory.failures.len(), MAX_REMEMBERED_FAILURES);
+        assert_eq!(memory.failures.len(), 120);
+        assert_eq!(
+            memory.previous_failure("https://example.com/119"),
+            Some("HTTP 403 Forbidden")
+        );
     }
 
     #[test]
@@ -632,16 +659,35 @@ mod tests {
     }
 
     #[test]
-    fn the_page_memory_stops_growing_at_the_cap() {
+    fn delivery_ranges_survive_for_all_pages_while_cached_bodies_lru_evict() {
         let mut memory = FetchMemory::default();
-        for index in 0..(MAX_REMEMBERED_PAGES + 20) {
+        memory.record_page("https://example.com/whole-0", "alpha beta", Delivery::Whole);
+        memory.record_page("https://example.com/part-1", "0123456789", first(4));
+        for index in 2..(MAX_CACHED_BODIES + 20) {
             memory.record_page(
                 &format!("https://example.com/{index}"),
-                "text",
-                Delivery::Whole,
+                "0123456789",
+                first(3),
             );
         }
-        assert_eq!(memory.pages.len(), MAX_REMEMBERED_PAGES);
+        assert_eq!(memory.pages.len(), MAX_CACHED_BODIES + 20);
+        assert_eq!(
+            memory.pages.values().filter(|p| !p.text.is_empty()).count(),
+            MAX_CACHED_BODIES
+        );
+        assert_eq!(
+            memory.recall("https://example.com/whole-0", None, 100),
+            Some(Recall::AlreadyWhole { word_count: 2 })
+        );
+        assert_eq!(
+            memory.recall("https://example.com/part-1", None, 100),
+            Some(Recall::Reread { offset: 4 })
+        );
+        let newest = format!("https://example.com/{}", MAX_CACHED_BODIES + 19);
+        assert!(matches!(
+            memory.recall(&newest, None, 100),
+            Some(Recall::Remainder { shown_chars: 3, .. })
+        ));
     }
 
     #[test]

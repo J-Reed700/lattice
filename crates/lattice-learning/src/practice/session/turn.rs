@@ -3,7 +3,7 @@
 use lattice_core::shared::constants::MAX_CHAT_MESSAGE_CHARS;
 use lattice_core::shared::error::{AppError, Result};
 
-/// The bound a chat message has: one to `MAX_CHAT_MESSAGE_CHARS` characters, not all space.
+/// Non-empty learner turn bounded by the physical IPC / in-memory OOM guard (`MAX_CHAT_MESSAGE_CHARS`).
 pub fn validate_learner_turn(content: &str) -> Result<()> {
     if content.trim().is_empty() || content.chars().count() > MAX_CHAT_MESSAGE_CHARS {
         return Err(AppError::InvalidInput(format!(

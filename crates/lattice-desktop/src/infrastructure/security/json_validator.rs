@@ -52,11 +52,16 @@ impl JsonValidator {
         Self::check_value_recursive(value, 0)
     }
 
+    /// Physical recursion-depth ceiling matching `serde_json`'s 128-frame parser
+    /// stack guard so recursive `Value` inspection cannot overflow the thread stack.
+    const MAX_RECURSION_FRAMES: usize = 128;
+
     fn check_value_recursive(value: &Value, depth: usize) -> Result<()> {
-        // Prevent stack overflow from recursion
-        if depth > 100 {
+        // Physical guard against thread call-stack overflow during recursive AST walk;
+        // overall payload byte volume is bounded by the caller's `max_size` parameter.
+        if depth > Self::MAX_RECURSION_FRAMES {
             return Err(AppError::InvalidInput(
-                "JSON structure too complex".to_string(),
+                "JSON structure exceeds physical recursion stack limit".to_string(),
             ));
         }
 
@@ -73,28 +78,14 @@ impl JsonValidator {
                 }
             }
             Value::Array(arr) => {
-                if arr.len() > 10000 {
-                    return Err(AppError::InvalidInput(format!(
-                        "Array too large: {} elements",
-                        arr.len()
-                    )));
-                }
                 for val in arr {
                     Self::check_value_recursive(val, depth + 1)?;
                 }
             }
-            Value::String(s) => {
-                if s.len() > 1_000_000 {
-                    return Err(AppError::InvalidInput(format!(
-                        "String value too large: {} bytes",
-                        s.len()
-                    )));
-                }
-                if Self::contains_code_pattern(s) {
-                    return Err(AppError::InvalidInput(
-                        "Potentially dangerous string content".to_string(),
-                    ));
-                }
+            Value::String(s) if Self::contains_code_pattern(s) => {
+                return Err(AppError::InvalidInput(
+                    "Potentially dangerous string content".to_string(),
+                ));
             }
             _ => {}
         }

@@ -525,10 +525,11 @@ enum Attempt {
 async fn attempt(
     llm: &dyn LLMPort,
     judging: &Judging<'_>,
+    shown_signals: &ProvenanceSignals,
     shown: &ContentEvidence,
     call: &CallOptions,
 ) -> Result<Attempt> {
-    let facts = standing_input(judging.signals, shown, judging.track_record);
+    let facts = standing_input(shown_signals, shown, judging.track_record);
     let input = Input::of(facts, judging.signals);
     let plain = Plain;
     let metered = Metered::new(&plain);
@@ -599,10 +600,12 @@ pub async fn judge_standing(
     }
     let call = call_options();
     let mut shown = content.clone();
+    let mut shown_signals = signals.clone();
     loop {
-        match attempt(llm, &judging, &shown, &call).await? {
+        match attempt(llm, &judging, &shown_signals, &shown, &call).await? {
             Attempt::Judged(judged) => return Ok(*judged),
             Attempt::TooLarge(_) if shown.can_shrink() => shown.shrink(),
+            Attempt::TooLarge(_) if shown_signals.can_shrink() => shown_signals.shrink(),
             Attempt::TooLarge(cause) => {
                 return Ok(Judged {
                     value: fallback(

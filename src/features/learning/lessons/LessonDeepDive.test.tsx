@@ -10,7 +10,7 @@ import { learningProgramKey, learningSourcesKey } from '@/features/learning/api/
 import { DeepenActions, LessonDeepDive } from '@/features/learning/lessons/LessonDeepDive';
 import { LessonDeepDiveScope, useSectionDeepDive } from '@/features/learning/lessons/LessonDeepDiveScope';
 import { SectionFooter } from '@/features/learning/lessons/SectionFooter';
-import { MAX_DEEP_DIVE_FOCUS_CHARS, type LearningDeepDiveDto } from '@/lib/bindings';
+import type { LearningDeepDiveDto } from '@/lib/bindings';
 import { deferred } from '@/tests/deferred';
 import { apiWrapper, renderWithApi } from '@/tests/renderWithApi';
 
@@ -231,7 +231,7 @@ describe('a section’s deep dive', () => {
   });
 
   describe('naming a focus', () => {
-    it('asks for a focus bounded by the backend limit, trims it on submit, and closes the form once the deep dive is written', async () => {
+    it('asks for an uncapped focus, trims it on submit, and closes the form once the deep dive is written', async () => {
       const user = userEvent.setup();
       const deepen = vi.fn<Deepen>().mockResolvedValue({ ok: true, data: written });
       renderWithApi(section(null), { deepenLearningSection: deepen });
@@ -239,7 +239,7 @@ describe('a section’s deep dive', () => {
       await user.click(screen.getByRole('button', { name: 'Specific focus' }));
       const focus = screen.getByLabelText('Specific focus for deeper breakdown');
       expect(focus).toHaveFocus();
-      expect(focus).toHaveAttribute('maxlength', String(MAX_DEEP_DIVE_FOCUS_CHARS));
+      expect(focus).not.toHaveAttribute('maxlength');
       expect(screen.getByRole('button', { name: 'Deepen' })).toBeDisabled();
 
       await user.type(focus, '  why it lags  ');

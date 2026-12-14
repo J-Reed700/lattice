@@ -1135,6 +1135,7 @@ async fn source_refresh_and_reimport_continue_past_one_hundred_versions() -> Res
         .find(|source| source.id == source_id)
         .expect("source");
     assert_eq!(source.versions.len(), 103);
+    assert_eq!(source.checks.len(), 101);
     assert!(
         !source
             .active_version
@@ -1199,21 +1200,6 @@ async fn test_learning_tangents_lifecycle() -> Result<()> {
     let empty_err = repo.create_tangent(&empty_req).await;
     assert!(matches!(
         empty_err,
-        Err(lattice_core::shared::error::AppError::InvalidInput(_))
-    ));
-
-    // Test 2: Validation error on selection > 8000 chars
-    let huge_req = CreateLearningTangentRequestDto {
-        program_id: p1_id.clone(),
-        module_id: m1_id.clone(),
-        lesson_id: l1_id.clone(),
-        section_index: Some(0),
-        section_title: None,
-        selected_text: "x".repeat(8001),
-    };
-    let huge_err = repo.create_tangent(&huge_req).await;
-    assert!(matches!(
-        huge_err,
         Err(lattice_core::shared::error::AppError::InvalidInput(_))
     ));
 
@@ -1385,6 +1371,22 @@ async fn test_learning_tangents_lifecycle() -> Result<()> {
     let all_ids: Vec<String> = all_list.iter().map(|t| t.conversation_id.clone()).collect();
     assert!(all_ids.contains(&tangent1.conversation_id));
     assert!(all_ids.contains(&tangent2.conversation_id));
+
+    // Selections longer than 8,000 characters succeed without arbitrary cap.
+    let long_selection = "Long selected passage text. ".repeat(400);
+    assert!(long_selection.chars().count() > 8_000);
+    let long_tangent = repo
+        .create_tangent(&CreateLearningTangentRequestDto {
+            program_id: p1_id.clone(),
+            module_id: m1_id.clone(),
+            lesson_id: l1_id.clone(),
+            section_index: Some(0),
+            section_title: None,
+            selected_text: long_selection,
+        })
+        .await?;
+    assert_eq!(long_tangent.program_id, p1_id);
+    assert_eq!(repo.list_tangents(Some(&p1_id)).await?.len(), 2);
 
     Ok(())
 }

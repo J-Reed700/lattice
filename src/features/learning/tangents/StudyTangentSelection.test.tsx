@@ -7,7 +7,6 @@ import type { LearningTangentDto } from '@/lib/bindings';
 import { toast } from '@/stores/toastStore';
 
 import {
-  MAX_STUDY_TANGENT_PASSAGE_LENGTH,
   SectionTangentBar,
   StudyTangentSelection,
   StudyTangentsContext,
@@ -172,12 +171,14 @@ describe('StudyTangentSelection', () => {
     }
   });
 
-  it('refuses a passage longer than a tangent can start from', () => {
-    const { context } = renderSelection(contextValue(), 'a'.repeat(MAX_STUDY_TANGENT_PASSAGE_LENGTH + 1));
+  it('starts a tangent on a long passage without an arbitrary character cap', () => {
+    const longPassage = 'a'.repeat(12_000);
+    const { context } = renderSelection(contextValue(), longPassage);
     select(passageText());
-    expect(screen.getByText('Select a shorter passage (up to 8,000 characters)')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Ask in a tangent' })).toBeDisabled();
-    expect(context!.startTangent).not.toHaveBeenCalled();
+    const button = screen.getByRole('button', { name: 'Ask in a tangent' });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(context!.startTangent).toHaveBeenCalledWith(expect.objectContaining({ selectedText: longPassage }));
   });
 
   it('opens a menu on right-click with tangent and copy, moving focus with the arrows', async () => {
@@ -284,30 +285,12 @@ describe('SectionTangentBar', () => {
     expect(idle.startTangent).not.toHaveBeenCalled();
   });
 
-  it('asks for a shorter passage from a long section', () => {
+  it('starts a tangent directly from a long section without truncation dialog', () => {
     const context = contextValue();
-    const long = 'x'.repeat(MAX_STUDY_TANGENT_PASSAGE_LENGTH + 10);
-    renderBar(context, { sectionText: long });
+    const long = 'x'.repeat(12_000);
+    renderBar(context, { sectionText: `  ${long}  ` });
     fireEvent.click(screen.getByTestId('section-tangent-btn-2'));
-    const field = screen.getByRole('textbox', { name: 'Passage to explore' });
-    expect(field).toHaveValue(long);
-    expect(screen.getByText(`${(MAX_STUDY_TANGENT_PASSAGE_LENGTH + 10).toLocaleString()} / 8,000 characters`)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Start tangent' })).toBeDisabled();
-
-    fireEvent.change(field, { target: { value: '   ' } });
-    expect(screen.getByRole('button', { name: 'Start tangent' })).toBeDisabled();
-    fireEvent.change(field, { target: { value: '  The delta  ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Start tangent' }));
-    expect(context.startTangent).toHaveBeenCalledWith(expect.objectContaining({ selectedText: 'The delta' }));
-    expect(screen.queryByRole('textbox', { name: 'Passage to explore' })).not.toBeInTheDocument();
-  });
-
-  it('closes the passage chooser without starting anything', () => {
-    const context = contextValue();
-    renderBar(context, { sectionText: 'y'.repeat(MAX_STUDY_TANGENT_PASSAGE_LENGTH + 1) });
-    fireEvent.click(screen.getByTestId('section-tangent-btn-2'));
-    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(context.startTangent).not.toHaveBeenCalled();
+    expect(context.startTangent).toHaveBeenCalledWith(expect.objectContaining({ selectedText: long }));
   });
 });

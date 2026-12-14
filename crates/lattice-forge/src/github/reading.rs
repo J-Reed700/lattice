@@ -28,19 +28,20 @@ use crate::cache::ContentKey;
 use crate::client::Conditional;
 use crate::common::{
     commit_id, ghost, millis, repo_path, reviewer_statuses, same_host, signature, subject_of,
-    unusable, web_address, LIST_PAGES, LOOKUP_CONCURRENCY, PER_PAGE,
+    unusable, web_address, LOOKUP_CONCURRENCY, PER_PAGE,
 };
 use crate::content::read_text;
 
 /// GitHub's raw media type: a file's bytes, not a JSON wrapper.
 const RAW: &str = "application/vnd.github.raw+json";
-/// GitHub lists at most 3,000 files of a pull request, 100 to a page.
+/// External protocol ceiling: GitHub's `/pulls/{number}/files` REST endpoint
+/// lists at most 3,000 files (`30` pages at `per_page=100`) on GitHub's servers.
 const FILE_LIMIT: usize = 3_000;
-const FILE_PAGES: u32 = 30;
-/// GitHub lists at most 250 commits of a pull request, and says nothing when
-/// it stops there.
+const FILE_PAGES: usize = 30;
+/// External protocol ceiling: GitHub's `/pulls/{number}/commits` REST endpoint
+/// lists at most 250 commits on GitHub's servers without reporting truncation.
 const COMMIT_LIMIT: usize = 250;
-const COMMIT_PAGES: u32 = 3;
+const COMMIT_PAGES: usize = 3;
 
 /// A folder on one side of the change request.
 type DirectoryKey = (Side, String);
@@ -151,6 +152,12 @@ impl GithubForge {
                 ("per_page", PER_PAGE),
             ],
         )?;
+        // External API rate-limit guard: GitHub's `/search/issues` endpoint is
+        // rate-limited to 30 requests/minute authenticated, and `list_requests`
+        // issues up to 2 search queries per picker open (all PRs +
+        // `review-requested:@me`). Fetching one page (`per_page=100`) of the
+        // most recently updated PRs avoids exhausting the user's Search quota;
+        // typing in the picker refines the server-side `q` query across all PRs.
         let result: SearchResult = self.client.get_json(url).await?;
         Ok(result.items)
     }
@@ -184,7 +191,7 @@ impl GithubForge {
             .await?;
         let reviews_probe = self
             .client
-            .get_pages_etag::<Review>(reviews_url.clone(), seen.get(REVIEWS), LIST_PAGES)
+            .get_pages_etag::<Review>(reviews_url.clone(), seen.get(REVIEWS), usize::MAX)
             .await?;
         let head = match (&pull_probe, &known_head) {
             (Conditional::Modified { value, .. }, _) => {
@@ -221,7 +228,7 @@ impl GithubForge {
             Conditional::Modified { value, etag } => (value.items, etag),
             Conditional::NotModified => match self
                 .client
-                .get_pages_etag::<Review>(reviews_url, None, LIST_PAGES)
+                .get_pages_etag::<Review>(reviews_url, None, usize::MAX)
                 .await?
             {
                 Conditional::Modified { value, etag } => (value.items, etag),

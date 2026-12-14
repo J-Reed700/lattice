@@ -4,7 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConversationSpotlight } from '@/features/chat/components/ConversationSpotlight';
 
 const h = vi.hoisted(() => ({
-  search: { isLoading: false, conversations: [] as unknown[], bookmarks: [] as unknown[] },
+  search: {
+    isLoading: false,
+    isFetchingMore: false,
+    hasMore: false,
+    conversations: [] as unknown[],
+    bookmarks: [] as unknown[],
+  },
   searchArgs: [] as unknown[],
   selectConversation: vi.fn(),
   scrollToMessage: vi.fn(),
@@ -12,6 +18,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('@/features/chat/hooks/useSpotlightSearch', () => ({
+  SPOTLIGHT_PAGE_SIZE: 50,
   useSpotlightSearch: (...args: unknown[]) => { h.searchArgs = args; return h.search; },
 }));
 vi.mock('@/hooks/useDebounce', () => ({ useDebounce: (value: unknown) => value }));
@@ -42,17 +49,22 @@ describe('ConversationSpotlight', () => {
     h.selectConversation.mockResolvedValue(undefined);
     h.search = {
       isLoading: false,
+      isFetchingMore: false,
+      hasMore: false,
       conversations: [conversation('c1', 'Roman roads', 's-hist'), conversation('c2', 'Bread', null), conversation('c3', 'Lost', 's-gone')],
       bookmarks: [bookmark('b1', { title: 'Fall of Constantinople' }), bookmark('b2', { spaceId: 's-unknown' })],
     };
   });
 
-  it('searches as you type, only while open', () => {
+  it('searches as you type, only while open, and loads more when available', () => {
     const { rerender } = render(<ConversationSpotlight isOpen={false} onClose={vi.fn()} />);
-    expect(h.searchArgs).toEqual(['', false]);
+    expect(h.searchArgs).toEqual(['', false, 50]);
+    h.search = { ...h.search, hasMore: true };
     rerender(<ConversationSpotlight isOpen onClose={vi.fn()} />);
     fireEvent.change(screen.getByPlaceholderText('Search conversations and references'), { target: { value: 'rome' } });
-    expect(h.searchArgs).toEqual(['rome', true]);
+    expect(h.searchArgs).toEqual(['rome', true, 50]);
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(h.searchArgs).toEqual(['rome', true, 100]);
   });
 
   it('lists conversations then references, first one selected', () => {
@@ -69,10 +81,10 @@ describe('ConversationSpotlight', () => {
   });
 
   it('shows a spinner while searching and says when nothing matches', () => {
-    h.search = { isLoading: true, conversations: [], bookmarks: [] };
+    h.search = { isLoading: true, isFetchingMore: false, hasMore: false, conversations: [], bookmarks: [] };
     const { rerender } = render(<ConversationSpotlight isOpen onClose={vi.fn()} />);
     expect(screen.queryByText('No matches.')).not.toBeInTheDocument();
-    h.search = { isLoading: false, conversations: [], bookmarks: [] };
+    h.search = { isLoading: false, isFetchingMore: false, hasMore: false, conversations: [], bookmarks: [] };
     rerender(<ConversationSpotlight isOpen onClose={vi.fn()} />);
     expect(screen.getByText('No matches.')).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'Enter' });

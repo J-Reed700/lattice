@@ -32,18 +32,17 @@ export function LibraryFilePicker({ onAdd, disabled }: { onAdd: (paths: string[]
       <p className="text-sm text-text-secondary">Update related-source settings for files already in your library. Existing documents and their spaces stay linked.</p>
       <input aria-label="Filter library files" placeholder="Find files by name" value={filter} onChange={event => setFilter(event.target.value)} className={`${settingsFieldClass} w-full`} />
       <div className="flex items-center justify-between text-xs text-text-muted">
-        <span className="tabular-nums">{visible.length} files · {selected.size} selected (up to 100)</span>
-        <button type="button" disabled={disabled || visible.length > 100} className="font-medium text-accent hover:underline disabled:opacity-50" onClick={() => setSelected(new Set(visible.map(doc => doc.filePath)))}>Select matching files</button>
+        <span className="tabular-nums">{visible.length} files · {selected.size} selected</span>
+        <button type="button" disabled={disabled || visible.length === 0} className="font-medium text-accent hover:underline disabled:opacity-50" onClick={() => setSelected(new Set(visible.map(doc => doc.filePath)))}>Select matching files</button>
       </div>
       <div className="max-h-60 divide-y divide-border-subtle overflow-y-auto border-y border-border-subtle">
         {visible.map((doc) => {
           const isChecked = selected.has(doc.filePath);
-          const isRowDisabled = disabled || (!isChecked && selected.size >= 100);
           return (
             <div key={doc.id} className="py-2" title={doc.filePath}>
               <Checkbox
                 checked={isChecked}
-                disabled={isRowDisabled}
+                disabled={disabled}
                 label={doc.fileName}
                 onCheckedChange={(checked) =>
                   setSelected((current) => {

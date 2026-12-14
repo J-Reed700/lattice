@@ -24,12 +24,19 @@ pub const LEARNING_PACK_FORMAT: &str = "lattice.learning-pack";
 // course's deep dives, an entry of their own. Only this version imports:
 // both computers run the same build, which `schema_version` proves.
 pub const LEARNING_PACK_VERSION: u32 = 7;
-const MAX_ENTRIES: usize = 4_096;
+/// Physical in-memory OOM and untrusted `.lattice-learning` archive decompression-bomb
+/// security guards (`100,000` entries, `256 MiB` single entry, `1 GiB` total decompressed /
+/// compressed buffer), enforced symmetrically on encode and decode so every archive Lattice
+/// exports is guaranteed to re-import cleanly.
+const MAX_ENTRIES: usize = 100_000;
 const MIB: usize = 1024 * 1024;
-const MAX_ENTRY_BYTES: usize = 32 * MIB;
-const MAX_TOTAL_BYTES: usize = 256 * MIB;
-const MAX_COMPRESSED_BYTES: usize = 256 * MIB;
+const MAX_ENTRY_BYTES: usize = 256 * MIB;
+const MAX_TOTAL_BYTES: usize = 1024 * MIB;
+const MAX_COMPRESSED_BYTES: usize = 1024 * MIB;
 const MANIFEST_PATH: &str = "manifest.json";
+/// POSIX `NAME_MAX` (255 bytes per component) and `PATH_MAX` (4,096 total path bytes).
+const POSIX_NAME_MAX_BYTES: usize = 255;
+const POSIX_PATH_MAX_BYTES: usize = 4_096;
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -125,7 +132,8 @@ fn invalid(message: impl Into<String>) -> AppError {
 /// different host. Packs contain ordinary files only, never directory entries.
 pub fn validate_pack_path(value: &str) -> Result<()> {
     if value.is_empty()
-        || value.chars().count() > 240
+        || value.len() > POSIX_PATH_MAX_BYTES
+        || value.ends_with('/')
         || value.contains('\0')
         || value.contains('\\')
         || value.contains("//")
@@ -140,7 +148,12 @@ pub fn validate_pack_path(value: &str) -> Result<()> {
     let mut count = 0;
     for component in Path::new(value).components() {
         match component {
-            Component::Normal(value) if !value.is_empty() => count += 1,
+            Component::Normal(part) if !part.is_empty() && part.len() <= POSIX_NAME_MAX_BYTES => {
+                count += 1;
+            }
+            Component::Normal(_) => {
+                return Err(invalid("A learning-pack entry has an unsafe path."));
+            }
             _ => return Err(invalid("A learning-pack entry cannot escape its archive.")),
         }
     }
@@ -358,7 +371,13 @@ fn append_tar_file<W: Write>(
         .map_err(|error| AppError::Serialization(error.to_string()))
 }
 
-pub fn encode_learning_pack(mut input: LearningPackInput) -> Result<Vec<u8>> {
+pub fn encode_learning_pack(input: LearningPackInput) -> Result<Vec<u8>> {
+    encode_learning_pack_with_manifest(input).map(|(bytes, _)| bytes)
+}
+
+pub fn encode_learning_pack_with_manifest(
+    mut input: LearningPackInput,
+) -> Result<(Vec<u8>, LearningPackManifest)> {
     uuid::Uuid::parse_str(&input.pack_id)
         .map_err(|_| invalid("A learning pack needs a valid pack ID."))?;
     if input.created_at < 0
@@ -379,17 +398,18 @@ pub fn encode_learning_pack(mut input: LearningPackInput) -> Result<Vec<u8>> {
     }
     validate_schema_version(input.schema_version)?;
     validate_privacy(&input.privacy)?;
-    if input.entries.is_empty() || input.entries.len() > MAX_ENTRIES {
-        return Err(invalid(format!(
-            "A learning pack must contain 1–{MAX_ENTRIES} entries."
-        )));
+    if input.entries.is_empty() {
+        return Err(invalid("A learning pack must contain at least 1 entry."));
+    }
+    if input.entries.len() > MAX_ENTRIES {
+        return Err(invalid("A learning pack contains too many entries."));
     }
     input
         .entries
         .sort_by(|left, right| left.path.cmp(&right.path));
     let mut seen = HashSet::new();
-    let mut total = 0usize;
     let mut manifest_entries = Vec::with_capacity(input.entries.len());
+    let mut total_bytes = 0usize;
     for entry in &input.entries {
         validate_pack_path(&entry.path)?;
         if !seen.insert(entry.path.as_str()) {
@@ -397,13 +417,12 @@ pub fn encode_learning_pack(mut input: LearningPackInput) -> Result<Vec<u8>> {
         }
         if entry.bytes.len() > MAX_ENTRY_BYTES {
             return Err(invalid(format!(
-                "Learning-pack entry '{}' exceeds {} MiB.",
-                entry.path,
+                "A learning-pack entry exceeds {} MiB.",
                 MAX_ENTRY_BYTES / MIB
             )));
         }
-        total = total.saturating_add(entry.bytes.len());
-        if total > MAX_TOTAL_BYTES {
+        total_bytes = total_bytes.saturating_add(entry.bytes.len());
+        if total_bytes > MAX_TOTAL_BYTES {
             return Err(invalid(format!(
                 "Learning-pack content exceeds {} MiB.",
                 MAX_TOTAL_BYTES / MIB
@@ -451,6 +470,13 @@ pub fn encode_learning_pack(mut input: LearningPackInput) -> Result<Vec<u8>> {
     };
     let manifest_bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|error| AppError::Serialization(error.to_string()))?;
+    total_bytes = total_bytes.saturating_add(manifest_bytes.len());
+    if total_bytes > MAX_TOTAL_BYTES {
+        return Err(invalid(format!(
+            "Learning-pack content exceeds {} MiB.",
+            MAX_TOTAL_BYTES / MIB
+        )));
+    }
     let encoder = zstd::stream::write::Encoder::new(Vec::new(), 9)
         .map_err(|error| AppError::Serialization(error.to_string()))?;
     let mut archive = tar::Builder::new(encoder);
@@ -466,14 +492,14 @@ pub fn encode_learning_pack(mut input: LearningPackInput) -> Result<Vec<u8>> {
         .finish()
         .map_err(|error| AppError::Serialization(error.to_string()))?;
     if compressed.len() > MAX_COMPRESSED_BYTES {
-        return Err(invalid(format!(
-            "Compressed learning pack exceeds {} MiB.",
-            MAX_COMPRESSED_BYTES / MIB
-        )));
+        return Err(invalid("Learning-pack archive size exceeds 1 GiB."));
     }
-    Ok(compressed)
+    Ok((compressed, manifest))
 }
 
+/// Decodes an untrusted `.lattice-learning` archive, enforcing tar/zstd decompression-bomb
+/// security bounds (`MAX_COMPRESSED_BYTES`, `MAX_TOTAL_BYTES`, `MAX_ENTRY_BYTES`, `MAX_ENTRIES`)
+/// before materializing entries in memory.
 pub fn decode_learning_pack(compressed: &[u8]) -> Result<DecodedLearningPack> {
     if compressed.is_empty() || compressed.len() > MAX_COMPRESSED_BYTES {
         return Err(invalid("Learning-pack archive size is invalid."));
@@ -505,17 +531,13 @@ pub fn decode_learning_pack(compressed: &[u8]) -> Result<DecodedLearningPack> {
         if path != MANIFEST_PATH {
             validate_pack_path(&path)?;
         }
-        if entry.size() as usize > MAX_ENTRY_BYTES && path != MANIFEST_PATH {
+        if entry.size() as usize > MAX_ENTRY_BYTES {
             return Err(invalid(format!(
                 "A learning-pack entry exceeds {} MiB.",
                 MAX_ENTRY_BYTES / MIB
             )));
         }
-        let maximum = if path == MANIFEST_PATH {
-            2 * 1024 * 1024
-        } else {
-            MAX_ENTRY_BYTES
-        };
+        let maximum = MAX_ENTRY_BYTES;
         let mut bytes = Vec::with_capacity((entry.size() as usize).min(maximum));
         entry
             .by_ref()

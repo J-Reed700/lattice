@@ -13,6 +13,7 @@ import { conversationKeys } from '@/shared/conversations/conversationKeys';
 import type { CompactionResult } from '@/shared/conversations/conversationsStore.types';
 import { patchRenamedConversationCaches } from '@/shared/conversations/renameCaches';
 import { clearDraft, conversationDraftKey } from '@/shared/drafts/drafts';
+import { ErrorCode } from '@/types/api/errorCodes';
 import type { Conversation } from '@/types/conversation';
 
 import {
@@ -216,7 +217,12 @@ export function useConversationActions({ queryClient, addRequestedId, lifecycle 
     keepRecentMessages?: number
   ): Promise<CompactionResult> => {
     const result = await api.compactConversation(conversationId, keepRecentMessages);
-    if (!result.ok) return { ok: false, error: result.error };
+    if (!result.ok) {
+      if (result.details?.code === ErrorCode.CANCELLED) {
+        return { ok: false, cancelled: true };
+      }
+      return { ok: false, error: result.error };
+    }
     await Promise.all([
       invalidateLists(),
       // The detail read is what carries the compaction back after a reload.
@@ -224,8 +230,16 @@ export function useConversationActions({ queryClient, addRequestedId, lifecycle 
         queryKey: conversationKeys.detail(conversationId),
       }),
     ]);
-    return { ok: true, record: result.data.compaction };
+    return {
+      ok: true,
+      record: result.data.compaction,
+      ...(result.data.memory?.moreSourceRemains ? { moreSourceRemains: true } : {}),
+    };
   }, [api, invalidateLists, queryClient]);
+
+  const cancelCompaction = useCallback(async (conversationId: string): Promise<void> => {
+    await api.cancelConversationCompaction(conversationId);
+  }, [api]);
 
   const deleteConversation = useCallback(async (id: string) => {
     // No list pre-check: the open conversation can be one the current filter
@@ -294,7 +308,7 @@ export function useConversationActions({ queryClient, addRequestedId, lifecycle 
     moveConversationToSpace, loadConversationLinkedDocuments, loadConversationWebSources,
     addConversationWebSource, removeConversationWebSource, removeConversationLinkedDocument,
     loadDocumentSpaceMemberships, setDocumentSpaceMembership, selectConversation,
-    truncateAfter, forkConversation, continueInNewConversation, compactConversation,
+    truncateAfter, forkConversation, continueInNewConversation, compactConversation, cancelCompaction,
     deleteMessage, deleteConversation, dismissFailedMessage, setComposerDraft, clearError,
   };
 }

@@ -3262,6 +3262,14 @@ async compactConversation(request: CompactConversationRequestDto) : Promise<Resu
     else return { status: "error", error: e  as any };
 }
 },
+async cancelConversationCompaction(conversationId: string) : Promise<Result<boolean, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:conversation|cancel_conversation_compaction", { conversationId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getConversationMemory(request: GetConversationMemoryRequestDto) : Promise<Result<ConversationMemoryDetailsDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:conversation|get_conversation_memory", { request }) };
@@ -5292,8 +5300,6 @@ async synthesizeSpeech(text: string, voice: string, speed: number) : Promise<Res
 export const COURSE_DEPTHS = [{"depth":"focused","modules":{"min":2,"max":3},"lessons":{"min":4,"max":9}},{"depth":"course","modules":{"min":4,"max":6},"lessons":{"min":12,"max":30}},{"depth":"deep_dive","modules":{"min":6,"max":10},"lessons":{"min":24,"max":60}}] as const;
 export const COURSE_TURN_EFFECTS = ["notebook","recall_cards","practice_due"] as const;
 export const FILE_TYPES = [{"extension":"txt","mimeType":"text/plain","category":"document","route":"plain_text"},{"extension":"md","mimeType":"text/markdown","category":"document","route":"plain_text"},{"extension":"markdown","mimeType":"text/markdown","category":"document","route":"plain_text"},{"extension":"pdf","mimeType":"application/pdf","category":"document","route":"pdf"},{"extension":"docx","mimeType":"application/vnd.openxmlformats-officedocument.wordprocessingml.document","category":"document","route":"docx"},{"extension":"doc","mimeType":"application/msword","category":"document","route":null},{"extension":"rtf","mimeType":"application/rtf","category":"document","route":"rtf"},{"extension":"odt","mimeType":"application/vnd.oasis.opendocument.text","category":"document","route":"odt"},{"extension":"xlsx","mimeType":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","category":"document","route":"xlsx"},{"extension":"xls","mimeType":"application/vnd.ms-excel","category":"document","route":null},{"extension":"pptx","mimeType":"application/vnd.openxmlformats-officedocument.presentationml.presentation","category":"document","route":"pptx"},{"extension":"ppt","mimeType":"application/vnd.ms-powerpoint","category":"document","route":null},{"extension":"rs","mimeType":"text/x-rust","category":"code","route":"code"},{"extension":"toml","mimeType":"text/x-toml","category":"code","route":"code"},{"extension":"js","mimeType":"text/javascript","category":"code","route":"code"},{"extension":"mjs","mimeType":"text/javascript","category":"code","route":"code"},{"extension":"cjs","mimeType":"text/javascript","category":"code","route":"code"},{"extension":"ts","mimeType":"text/typescript","category":"code","route":"code"},{"extension":"tsx","mimeType":"text/typescript-jsx","category":"code","route":"code"},{"extension":"jsx","mimeType":"text/javascript-jsx","category":"code","route":"code"},{"extension":"html","mimeType":"text/html","category":"document","route":"html"},{"extension":"htm","mimeType":"text/html","category":"document","route":"html"},{"extension":"css","mimeType":"text/css","category":"code","route":"code"},{"extension":"scss","mimeType":"text/x-scss","category":"code","route":"code"},{"extension":"sass","mimeType":"text/x-scss","category":"code","route":"code"},{"extension":"less","mimeType":"text/x-less","category":"code","route":"code"},{"extension":"py","mimeType":"text/x-python","category":"code","route":"code"},{"extension":"pyw","mimeType":"text/x-python","category":"code","route":"code"},{"extension":"pyi","mimeType":"text/x-python","category":"code","route":"code"},{"extension":"c","mimeType":"text/x-c","category":"code","route":"code"},{"extension":"h","mimeType":"text/x-c-header","category":"code","route":"code"},{"extension":"cpp","mimeType":"text/x-c++","category":"code","route":"code"},{"extension":"cxx","mimeType":"text/x-c++","category":"code","route":"code"},{"extension":"cc","mimeType":"text/x-c++","category":"code","route":"code"},{"extension":"hpp","mimeType":"text/x-c++-header","category":"code","route":"code"},{"extension":"hxx","mimeType":"text/x-c++-header","category":"code","route":"code"},{"extension":"hh","mimeType":"text/x-c++-header","category":"code","route":"code"},{"extension":"go","mimeType":"text/x-go","category":"code","route":"code"},{"extension":"java","mimeType":"text/x-java","category":"code","route":"code"},{"extension":"kt","mimeType":"text/x-kotlin","category":"code","route":"code"},{"extension":"kts","mimeType":"text/x-kotlin","category":"code","route":"code"},{"extension":"scala","mimeType":"text/x-scala","category":"code","route":"code"},{"extension":"clj","mimeType":"text/x-clojure","category":"code","route":"code"},{"extension":"cljs","mimeType":"text/x-clojure","category":"code","route":"code"},{"extension":"cljc","mimeType":"text/x-clojure","category":"code","route":"code"},{"extension":"rb","mimeType":"text/x-ruby","category":"code","route":"code"},{"extension":"rake","mimeType":"text/x-ruby","category":"code","route":"code"},{"extension":"php","mimeType":"text/x-php","category":"code","route":"code"},{"extension":"swift","mimeType":"text/x-swift","category":"code","route":"code"},{"extension":"r","mimeType":"text/x-r","category":"code","route":"code"},{"extension":"m","mimeType":"text/x-matlab","category":"code","route":"code"},{"extension":"mm","mimeType":"text/x-objective-c","category":"code","route":null},{"extension":"pl","mimeType":"text/x-perl","category":"code","route":null},{"extension":"pm","mimeType":"text/x-perl","category":"code","route":null},{"extension":"lua","mimeType":"text/x-lua","category":"code","route":null},{"extension":"hs","mimeType":"text/x-haskell","category":"code","route":null},{"extension":"lhs","mimeType":"text/x-haskell","category":"code","route":null},{"extension":"cs","mimeType":"text/x-csharp","category":"code","route":null},{"extension":"vb","mimeType":"text/x-vb","category":"code","route":null},{"extension":"fs","mimeType":"text/x-fsharp","category":"code","route":null},{"extension":"ex","mimeType":"text/x-elixir","category":"code","route":"code"},{"extension":"exs","mimeType":"text/x-elixir","category":"code","route":"code"},{"extension":"erl","mimeType":"text/x-erlang","category":"code","route":"code"},{"extension":"hrl","mimeType":"text/x-erlang","category":"code","route":"code"},{"extension":"sh","mimeType":"text/x-shellscript","category":"code","route":"code"},{"extension":"bash","mimeType":"text/x-bash","category":"code","route":"code"},{"extension":"zsh","mimeType":"text/x-zsh","category":"code","route":"code"},{"extension":"fish","mimeType":"text/x-fish","category":"code","route":"code"},{"extension":"ps1","mimeType":"text/x-powershell","category":"code","route":"code"},{"extension":"psm1","mimeType":"text/x-powershell","category":"code","route":"code"},{"extension":"bat","mimeType":"text/x-batch","category":"code","route":"code"},{"extension":"cmd","mimeType":"text/x-batch","category":"code","route":"code"},{"extension":"json","mimeType":"application/json","category":"code","route":"code"},{"extension":"xml","mimeType":"application/xml","category":"code","route":"code"},{"extension":"yaml","mimeType":"text/x-yaml","category":"code","route":"code"},{"extension":"yml","mimeType":"text/x-yaml","category":"code","route":"code"},{"extension":"ini","mimeType":"text/x-ini","category":"code","route":"code"},{"extension":"conf","mimeType":"text/plain","category":"code","route":"plain_text"},{"extension":"config","mimeType":"text/plain","category":"code","route":"plain_text"},{"extension":"sql","mimeType":"text/x-sql","category":"code","route":"code"},{"extension":"graphql","mimeType":"application/graphql","category":"code","route":"code"},{"extension":"gql","mimeType":"application/graphql","category":"code","route":"code"},{"extension":"csv","mimeType":"text/csv","category":"data","route":"csv"},{"extension":"tsv","mimeType":"text/tab-separated-values","category":"data","route":"csv"},{"extension":"parquet","mimeType":"application/octet-stream","category":"data","route":null},{"extension":"arrow","mimeType":"application/octet-stream","category":"data","route":null},{"extension":"jpg","mimeType":"image/jpeg","category":"image","route":null},{"extension":"jpeg","mimeType":"image/jpeg","category":"image","route":null},{"extension":"png","mimeType":"image/png","category":"image","route":null},{"extension":"gif","mimeType":"image/gif","category":"image","route":null},{"extension":"bmp","mimeType":"image/bmp","category":"image","route":null},{"extension":"svg","mimeType":"image/svg+xml","category":"image","route":null},{"extension":"webp","mimeType":"image/webp","category":"image","route":null},{"extension":"ico","mimeType":"image/x-icon","category":"image","route":null},{"extension":"tiff","mimeType":"image/tiff","category":"image","route":null},{"extension":"tif","mimeType":"image/tiff","category":"image","route":null},{"extension":"heic","mimeType":"image/heic","category":"image","route":null},{"extension":"heif","mimeType":"image/heif","category":"image","route":null},{"extension":"mp4","mimeType":"video/mp4","category":"video","route":null},{"extension":"mov","mimeType":"video/quicktime","category":"video","route":null},{"extension":"avi","mimeType":"video/x-msvideo","category":"video","route":null},{"extension":"mkv","mimeType":"video/x-matroska","category":"video","route":null},{"extension":"webm","mimeType":"video/webm","category":"video","route":null},{"extension":"flv","mimeType":"video/x-flv","category":"video","route":null},{"extension":"wmv","mimeType":"video/x-ms-wmv","category":"video","route":null},{"extension":"m4v","mimeType":"video/x-m4v","category":"video","route":null},{"extension":"mp3","mimeType":"audio/mpeg","category":"audio","route":"audio"},{"extension":"wav","mimeType":"audio/wav","category":"audio","route":"audio"},{"extension":"ogg","mimeType":"audio/ogg","category":"audio","route":"audio"},{"extension":"flac","mimeType":"audio/flac","category":"audio","route":"audio"},{"extension":"aac","mimeType":"audio/aac","category":"audio","route":"audio"},{"extension":"m4a","mimeType":"audio/mp4","category":"audio","route":"audio"},{"extension":"wma","mimeType":"audio/x-ms-wma","category":"audio","route":"audio"},{"extension":"zip","mimeType":"application/zip","category":"archive","route":null},{"extension":"tar","mimeType":"application/x-tar","category":"archive","route":null},{"extension":"gz","mimeType":"application/gzip","category":"archive","route":null},{"extension":"tgz","mimeType":"application/gzip","category":"archive","route":null},{"extension":"bz2","mimeType":"application/x-bzip2","category":"archive","route":null},{"extension":"7z","mimeType":"application/x-7z-compressed","category":"archive","route":null},{"extension":"rar","mimeType":"application/vnd.rar","category":"archive","route":null},{"extension":"xz","mimeType":"application/x-xz","category":"archive","route":null},{"extension":"exe","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"dll","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"dylib","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"so","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"bin","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"msi","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"app","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"apk","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"deb","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"rpm","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"pkg","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"dmg","mimeType":"application/octet-stream","category":"binary","route":null},{"extension":"iso","mimeType":"application/octet-stream","category":"binary","route":null}] as const;
-export const MAX_DEEP_DIVE_FOCUS_CHARS = 500 as const;
-export const MAX_LEARNER_RESPONSE_CHARS = 12000 as const;
 
 /** user-defined types **/
 
@@ -8763,11 +8769,6 @@ export type FolderIndexState =
  */
 "indexing" | "ready" |
 /**
- * More indexable files than the bound: the first up to it are indexed,
- * and the message says how many more are found by text matching only.
- */
-"tooLarge" |
-/**
  * The filesystem root, the home folder or an ancestor of it, or a
  * folder that holds Lattice's own data.
  */
@@ -8835,7 +8836,7 @@ export type FolderIndexSummaryState =
 /**
  * No index yet.
  */
-"notIndexed" | "tooLarge" | "refused" | "error"
+"notIndexed" | "refused" | "error"
 /**
  * What a host lets a review do. A button reads one of these, never the
  * forge's kind.
@@ -9241,13 +9242,17 @@ status: string;
  */
 paused: boolean;
 /**
- * Newest first, capped at `MAX_TRACKED_FAILURES`, cleared on each new run.
+ * All failed files recorded for the active run, newest first, cleared on each new run.
  */
 failures: IndexingFailure[] }
 export type IndexedFolder = { path: string; recursive: boolean; enabled: boolean; lastScan: string | null; documentCount: number; createdAt: string }
 export type IndexingActivity = { id: string; action: string; filePath: string; status: string; timestamp: string; details: string | null }
 /**
  * One file that failed during the current indexing run.
+ *
+ * Failures live deliberately in memory, not in a table: this is the *in-flight*
+ * state of a run, owned by `IndexingState` and read by `get_index_progress`.
+ * It is cleared by `reset()` at the start of every run.
  */
 export type IndexingFailure = {
 /**
@@ -13435,11 +13440,11 @@ bar: string | null; supports: CountedSupportDto[]; reason: string; cause: TrustC
 /**
  * Request to start a batch file import job.
  *
- * Accepts 1-100 file paths for batch processing.
+ * Accepts one or more file paths for batch processing.
  */
 export type StartBatchFileImportRequestDto = {
 /**
- * List of file paths to import (1-100 files).
+ * List of file paths to import.
  */
 filePaths: string[]; indexing?: FileIndexingOptionsDto | null; spaceId?: string | null;
 /**
@@ -13465,7 +13470,7 @@ jobId: string }
  */
 export type StartBatchUrlImportRequestDto = {
 /**
- * List of URLs to import (1-50 URLs)
+ * List of URLs to import
  */
 urls: string[];
 /**
@@ -14724,6 +14729,7 @@ export type CommandArgs = {
 	batch_search: { queries: string[]; limit?: number | null; searchMode?: string | null };
 	bookmark_conversation_message: { request: BookmarkConversationMessageRequestDto };
 	cancel_batch: { request: CancelBatchJobRequestDto };
+	cancel_conversation_compaction: { conversationId: string };
 	cancel_download: { id: string };
 	cancel_indexing: void;
 	cancel_learning_generation_job: { request: LearningGenerationJobActionRequestDto };
@@ -15271,6 +15277,7 @@ export type CommandResults = {
 	batch_search: SearchResultDto[][];
 	bookmark_conversation_message: RenameConversationResponseDto;
 	cancel_batch: CancelBatchJobResponseDto;
+	cancel_conversation_compaction: boolean;
 	cancel_download: null;
 	cancel_indexing: null;
 	cancel_learning_generation_job: LearningGenerationJob;

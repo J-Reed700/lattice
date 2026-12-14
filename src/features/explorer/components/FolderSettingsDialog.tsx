@@ -97,7 +97,6 @@ export function FolderSettingsDialog({ folder, onCancel, onSave }: FolderSetting
             disabled={saving}
             onChange={(event) => setInstructions(event.target.value)}
             rows={7}
-            maxLength={20_000}
             placeholder="For example: This is a JUCE audio plugin in C++20. Explain at a senior level and point to files with line numbers."
           />
           <p className="text-xs text-text-muted">Used instead of the space’s prompt. Leave empty to use the space’s.</p>

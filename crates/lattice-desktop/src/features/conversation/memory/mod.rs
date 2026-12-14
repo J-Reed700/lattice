@@ -21,7 +21,7 @@ pub mod verify;
 mod job;
 mod selection;
 
-pub use job::{CompactionJob, CompactionSlots};
+pub use job::{CompactionJob, CompactionSlots, ManualCompactionCancelGuard};
 
 #[cfg(test)]
 mod tests;
@@ -160,6 +160,7 @@ impl From<CompactionError> for AppError {
     fn from(error: CompactionError) -> Self {
         let message = error.to_string();
         match error {
+            CompactionError::Cancelled => AppError::Cancelled(message),
             CompactionError::Port(inner) => inner,
             CompactionError::Model(_) => AppError::ServiceNotAvailable(message),
             CompactionError::Rejected(_) => AppError::InvalidData(message),

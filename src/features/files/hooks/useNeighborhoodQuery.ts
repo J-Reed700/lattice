@@ -21,9 +21,7 @@ export interface NeighborhoodData {
   citedIn: NeighborhoodConversation[];
 }
 
-const MAX_LINKS = 12;
 const MAX_SIMILAR = 6;
-const MAX_CITED_IN = 10;
 
 export const stripExtension = (fileName: string): string =>
   fileName.replace(/\.[^./\\]+$/, '');
@@ -48,7 +46,7 @@ export async function loadNeighborhood(
     api.getMentionsForDocument(documentId),
     api.getBacklinksForMention(stripExtension(documentTitle)),
     api.findSimilarDocuments(documentId, MAX_SIMILAR),
-    api.listConversationsCitingDocument(documentId, MAX_CITED_IN),
+    api.listConversationsCitingDocument(documentId),
   ]);
 
   // Title index for resolving outgoing mention names back to documents.
@@ -77,8 +75,7 @@ export async function loadNeighborhood(
   }
 
   const linkList = [...links.values()]
-    .sort((a, b) => a.title.localeCompare(b.title))
-    .slice(0, MAX_LINKS);
+    .sort((a, b) => a.title.localeCompare(b.title));
 
   const similarList = similar.ok
     ? similar.data

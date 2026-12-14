@@ -82,3 +82,19 @@ pub(super) async fn chunk_metadata(
         })
         .collect())
 }
+
+/// All vault document IDs filed in `space_id`.
+pub(super) async fn document_ids_in_space(
+    db: &Database,
+    space_id: &str,
+) -> Result<std::collections::HashSet<String>, AppError> {
+    let mut read = db.begin_read().await?;
+    let ids: Vec<String> =
+        sqlx::query_scalar("SELECT document_id FROM document_space_memberships WHERE space_id = ?")
+            .bind(space_id)
+            .fetch_all(&mut *read)
+            .await
+            .map_err(|e| AppError::Database(format!("Failed to query space documents: {e}")))?;
+    read.commit().await?;
+    Ok(ids.into_iter().collect())
+}

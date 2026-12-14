@@ -36,8 +36,11 @@ export interface RegenerateOptions {
   model?: ModelRef;
 }
 
-/** How a `/compact` ended: the record it applied, or why it did not run. */
-export type CompactionResult = { ok: true; record: CompactionRecord } | { ok: false; error: string };
+/** How a `/compact` ended: the record it applied, user cancellation, or why it did not run. */
+export type CompactionResult =
+  | { ok: true; record: CompactionRecord; moreSourceRemains?: boolean }
+  | { ok: false; cancelled: true }
+  | { ok: false; cancelled?: false; error: string };
 
 export type ConversationFilterMode =
   | 'all'
@@ -183,6 +186,7 @@ export interface ConversationsState {
     _conversationId: string,
     _keepRecentMessages?: number
   ) => Promise<CompactionResult>;
+  cancelCompaction: (_conversationId: string) => Promise<void>;
   setComposerDraft: (_draft: string | null) => void;
   cancelGeneration: (_conversationId?: string | null) => Promise<void>;
   deleteMessage: (_conversationId: string, _messageId: string) => Promise<void>;

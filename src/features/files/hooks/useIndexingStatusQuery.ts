@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { listen } from '@tauri-apps/api/event';
 
 import { useApi } from '@/contexts/ApiContext';
@@ -164,6 +164,7 @@ export function useIndexingActivitiesQuery(limit = 25, enabled = true) {
       return result.data;
     },
     enabled,
+    placeholderData: keepPreviousData,
     staleTime: 15_000,
   });
 }

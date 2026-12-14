@@ -35,9 +35,9 @@ use lattice_core::shared::error::{AppError, Result};
 use super::segment::{clip_chars, segment_message};
 use super::selection::select_boundary;
 use super::{
-    CompactionConfig, CompactionJob, CompactionRequest, CompactionStatus,
-    MAX_COMMIT_CONFLICT_RETRIES, MAX_REPAIR_ATTEMPTS, MAX_SOURCE_BYTES_PER_ATTEMPT,
-    MAX_SOURCE_MESSAGES_PER_ATTEMPT, MIN_RETAINED_TURNS,
+    CompactionConfig, CompactionJob, CompactionRequest, CompactionSlots, CompactionStatus,
+    CompactionTrigger, MAX_COMMIT_CONFLICT_RETRIES, MAX_REPAIR_ATTEMPTS,
+    MAX_SOURCE_BYTES_PER_ATTEMPT, MAX_SOURCE_MESSAGES_PER_ATTEMPT, MIN_RETAINED_TURNS,
 };
 
 const CONVERSATION: &str = "conv-memory";
@@ -1210,9 +1210,9 @@ fn the_enforced_limits_are_the_ones_the_design_documents() {
 
     // The payload caps are the domain's, reused rather than restated: two
     // numbers that must agree are one number that cannot disagree.
-    assert_eq!(MAX_OPERATIONS_PER_RESPONSE, 32);
+    assert_eq!(MAX_OPERATIONS_PER_RESPONSE, 256);
     assert_eq!(MAX_EVIDENCE_PER_ITEM, 4);
-    assert_eq!(MAX_QUOTE_BYTES, 2048);
+    assert_eq!(MAX_QUOTE_BYTES, 64 * 1024);
 
     let config = CompactionConfig::default();
     assert_eq!(
@@ -2143,7 +2143,13 @@ async fn the_work_cap_returns_resumable_progress_rather_than_skipping_source() {
     );
 
     let outcome = job
-        .run(CONVERSATION, CompactionRequest::default())
+        .run(
+            CONVERSATION,
+            CompactionRequest {
+                trigger: CompactionTrigger::Automatic,
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
 
@@ -2157,6 +2163,43 @@ async fn the_work_cap_returns_resumable_progress_rather_than_skipping_source() {
     );
     assert!(outcome.processed_through_sequence < latest);
     assert_eq!(port.watermark(), 2);
+}
+
+#[tokio::test]
+async fn manual_compact_loops_pages_across_a_multi_page_transcript_until_caught_up() {
+    let mut messages = four_turns();
+    messages.push(message("m9", 9, SourceRole::User, "One more check."));
+    messages.push(message("m10", 10, SourceRole::Assistant, "All set."));
+    let port = FakePort::new(messages, Vec::new(), 0);
+    let llm = FakeLlm::new(
+        vec![
+            Ok(extraction_response(vec![], vec![], &["m1:s0", "m2:s0"])),
+            Ok(extraction_response(vec![], vec![], &["m3:s0", "m4:s0"])),
+            Ok(extraction_response(vec![], vec![], &["m5:s0", "m6:s0"])),
+        ],
+        vec![],
+        summaries(3),
+    );
+    let job = job(
+        port.clone(),
+        llm.clone(),
+        CompactionConfig {
+            max_source_messages_per_attempt: 4,
+            ..small_config()
+        },
+    );
+
+    let outcome = job
+        .run(CONVERSATION, CompactionRequest::default())
+        .await
+        .unwrap();
+
+    assert_eq!(outcome.status, CompactionStatus::Committed);
+    assert_eq!(outcome.resume_after_sequence, None);
+    assert_eq!(outcome.processed_through_sequence, 6);
+    assert_eq!(outcome.extraction_calls, 3);
+    assert_eq!(port.watermark(), 6);
+    assert_eq!(port.summary_boundary(), Some(6));
 }
 
 #[tokio::test]
@@ -2595,8 +2638,8 @@ fn summaries(count: usize) -> Vec<Result<String>> {
         .collect()
 }
 
-/// A refold larger than one attempt's budget is caught up across runs when the
-/// run has someone waiting on it: a `/compact` takes one page. Each run ends the
+/// A refold larger than one attempt's budget is caught up across runs when an
+/// automatic pre-turn compaction takes one page per run. Each run ends the
 /// summary on the last message it folded, which is where the next one resumes,
 /// and the extracted ledger is never offered again.
 #[tokio::test]
@@ -2609,7 +2652,13 @@ async fn a_long_refold_resumes_from_the_summary_boundary_across_runs() {
     let mut statuses = Vec::new();
     for _ in 0..4 {
         let outcome = job
-            .run(CONVERSATION, CompactionRequest::default())
+            .run(
+                CONVERSATION,
+                CompactionRequest {
+                    trigger: CompactionTrigger::Automatic,
+                    ..Default::default()
+                },
+            )
             .await
             .unwrap();
         statuses.push(outcome.status);
@@ -4144,4 +4193,71 @@ async fn prompt_snapshot_memory_shrink() {
     .unwrap();
     assert!(outcome.summary_regenerated);
     assert_snapshot(&llm, "memory-shrink");
+}
+
+#[test]
+fn manual_compaction_cancel_signals_only_target_conversation_and_cleans_up_on_drop() {
+    let slots = Arc::new(CompactionSlots::default());
+    let parent = CancellationToken::new();
+
+    assert!(!slots.cancel_manual("conv-a"));
+
+    let guard_a = slots.register_manual_cancel("conv-a", &parent);
+    let guard_b = slots.register_manual_cancel("conv-b", &parent);
+    let token_a = guard_a.token();
+    let token_b = guard_b.token();
+
+    assert!(slots.cancel_manual("conv-a"));
+    assert!(token_a.is_cancelled());
+    assert!(!token_b.is_cancelled());
+
+    drop(guard_a);
+    assert!(!slots.cancel_manual("conv-a"));
+
+    // Parent shutdown cancellation still propagates to registered runs.
+    parent.cancel();
+    assert!(token_b.is_cancelled());
+    drop(guard_b);
+    assert!(!slots.cancel_manual("conv-b"));
+}
+
+#[tokio::test]
+async fn cancelled_manual_compaction_maps_to_app_error_cancelled_without_recording_memory_error() {
+    let port = FakePort::new(four_turns(), Vec::new(), 0);
+    let llm = FakeLlm::new(vec![], vec![], vec![]);
+    let slots = Arc::new(CompactionSlots::default());
+    let parent = CancellationToken::new();
+    let guard = slots.register_manual_cancel(CONVERSATION, &parent);
+    let token = guard.token();
+
+    // Cancel via CompactionSlots before the job starts a model call.
+    assert!(slots.cancel_manual(CONVERSATION));
+
+    let compaction_job = CompactionJob::with_slots(
+        port.clone(),
+        llm,
+        word_counter(),
+        small_config(),
+        Arc::clone(&slots),
+    );
+    let err = compaction_job
+        .run(
+            CONVERSATION,
+            CompactionRequest {
+                trigger: CompactionTrigger::Manual,
+                cancellation: Some(token),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("cancelled manual compaction must return Err");
+
+    assert!(
+        matches!(err, AppError::Cancelled(_)),
+        "expected AppError::Cancelled so frontend distinguishes user cancel from failure, got {err:?}"
+    );
+    assert!(
+        port.errors().is_empty(),
+        "user cancellation must not record a memory error on the conversation"
+    );
 }

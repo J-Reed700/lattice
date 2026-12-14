@@ -187,14 +187,32 @@ async fn deepening_refuses_what_has_no_verified_text_instead_of_using_the_raw_te
 }
 
 #[tokio::test]
-async fn deepening_refuses_an_oversized_focus_and_a_lesson_not_yet_prepared() -> Result<()> {
+async fn deepening_accepts_long_focus_within_window_and_refuses_unprepared_lesson() -> Result<()> {
     let seeded = bread().await?;
-    let model = ScriptedModel::new();
-    let long = "x".repeat(501);
-    let too_long = deepen_section(&seeded.db, &model, web(), &request(&seeded, 0, Some(&long)))
-        .await
-        .unwrap_err();
-    assert!(too_long.to_string().contains("500 characters"));
+    let model = deepening([
+        "### Gas production\n\nYeast respiration slows as the dough cools, so less carbon dioxide forms.",
+        "### Gluten structure\n\nThe network stretches until the cell walls thin and the gas escapes.",
+    ]);
+    let long = "a cold kitchen ".repeat(45);
+    assert!(long.chars().count() > 500);
+    let succeeded =
+        deepen_section(&seeded.db, &model, web(), &request(&seeded, 0, Some(&long))).await?;
+    assert!(succeeded.deep_dive.content.contains("Gas production"));
+
+    let tiny_window = ScriptedModel::new().window(2_048);
+    let huge = "a cold kitchen ".repeat(900);
+    let overflowed = deepen_section(
+        &seeded.db,
+        &tiny_window,
+        web(),
+        &request(&seeded, 0, Some(&huge)),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(overflowed, AppError::WindowTooSmall(_)),
+        "{overflowed:?}"
+    );
 
     let program = seeded.repo().get(&seeded.program_id).await?;
     let unprepared = DeepenLearningSectionRequestDto {

@@ -16,8 +16,12 @@ import type { SpaceDocument } from '@/types';
  * afterwards.
  */
 
-/** Eight rows is a menu; more is a file browser, and there is one of those. */
-const MENTION_LIMIT = 8;
+/**
+ * Autocomplete dropdown page size for `@` mentions; typing filters server-side
+ * across the entire Space without truncating matching documents, while keeping
+ * popup DOM and IPC payload size bounded.
+ */
+const MENTION_LIMIT = 200;
 /** Long enough that typing a file name is one search, not eight. */
 const DEBOUNCE_MS = 120;
 

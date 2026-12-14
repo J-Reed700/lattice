@@ -16,6 +16,8 @@ import { cancelBatchJob, getBatchJobStatus, startBatchUrlImport } from '@/utils/
 const BATCH_POLL_INTERVAL_MS = 800;
 const BATCH_POLL_TIMEOUT_MS = 180000;
 const MAX_CONSECUTIVE_POLL_ERRORS = 5;
+/** Bound concurrent IPC/HTTP preview fetches when pasting large URL lists. */
+const MAX_CONCURRENT_URL_PREVIEWS = 6;
 const ACTIVE_JOB_STATUSES = new Set(['pending', 'running', 'processing', 'in_progress']);
 
 function formatInvokeError(err: unknown): string {
@@ -188,14 +190,6 @@ function startPollingJob(
   let itemIdsByTarget = new Map(selected.map((item) => [item.url, item.id]));
   useBatchUrlImportStore.setState({ runError: initialRunError });
 
-  const updateItem = (itemId: string, updates: Partial<BatchImportItem>) => {
-    useBatchUrlImportStore.setState((state) => ({
-      items: state.items.map((item) =>
-        item.id === itemId ? { ...item, ...updates } : item,
-      ),
-    }));
-  };
-
   const pollJobStatus = async () => {
     if (runCounter !== run) return;
     try {
@@ -253,24 +247,42 @@ function startPollingJob(
       });
 
       if (Array.isArray(status.items) && status.items.length > 0) {
-        status.items.forEach((batchItem) => {
+        const updatesById = new Map<string, Partial<BatchImportItem>>();
+        for (const batchItem of status.items) {
           const targetId = itemIdsByTarget.get(batchItem.target ?? batchItem.url ?? '');
-          if (!targetId) return;
+          if (!targetId) continue;
           const mapped = mapBackendItemUpdate(batchItem);
           if (mapped) {
-            updateItem(targetId, mapped);
+            updatesById.set(targetId, mapped);
           }
-        });
-      } else {
+        }
+        if (updatesById.size > 0) {
+          useBatchUrlImportStore.setState((state) => ({
+            items: state.items.map((item) => {
+              const patch = updatesById.get(item.id);
+              return patch ? { ...item, ...patch } : item;
+            }),
+          }));
+        }
+      } else if (selected.length > 0) {
+        const updatesById = new Map<string, Partial<BatchImportItem>>();
         selected.forEach((item, index) => {
           if (index < completedCount) {
-            updateItem(item.id, { status: 'success', error: undefined });
+            updatesById.set(item.id, { status: 'success', error: undefined });
           } else if (index < processedCount) {
-            updateItem(item.id, { status: 'error', error: 'Import failed' });
+            updatesById.set(item.id, { status: 'error', error: 'Import failed' });
           } else if (normalizedStatus === 'running' || normalizedStatus === 'pending') {
-            updateItem(item.id, { status: 'importing' });
+            updatesById.set(item.id, { status: 'importing' });
           }
         });
+        if (updatesById.size > 0) {
+          useBatchUrlImportStore.setState((state) => ({
+            items: state.items.map((item) => {
+              const patch = updatesById.get(item.id);
+              return patch ? { ...item, ...patch } : item;
+            }),
+          }));
+        }
       }
 
       const reachedTerminalStatus = ['completed', 'failed', 'cancelled', 'canceled', 'interrupted'].includes(
@@ -420,9 +432,19 @@ function parseUrlsIntoStore(text: string, api: ApiClient): void {
 
   useBatchUrlImportStore.setState({ items: newItems });
 
-  newItems.forEach((item) => {
-    void fetchItemPreview(item.id, item.url, generation, api);
-  });
+  let nextIndex = 0;
+  const workerCount = Math.min(MAX_CONCURRENT_URL_PREVIEWS, newItems.length);
+  const runPreviewWorker = async (): Promise<void> => {
+    while (nextIndex < newItems.length && generation === parseGeneration) {
+      const item = newItems[nextIndex];
+      nextIndex += 1;
+      if (!item) break;
+      await fetchItemPreview(item.id, item.url, generation, api);
+    }
+  };
+  for (let i = 0; i < workerCount; i += 1) {
+    void runPreviewWorker();
+  }
 }
 
 async function findActiveBackendUrlJob(api: ApiClient): Promise<string | null> {
@@ -512,7 +534,7 @@ export async function startBatchUrlImportRun(api: ApiClient): Promise<void> {
   const initial = useBatchUrlImportStore.getState();
   if (busy || initial.isImporting || initial.activeJobId !== null) return;
   const selected = initial.items.filter(
-    (item) => item.selected && (item.status === 'ready' || item.status === 'error'),
+    (item) => item.selected && item.status !== 'success' && item.status !== 'importing',
   );
 
   if (selected.length === 0) {
@@ -520,6 +542,10 @@ export async function startBatchUrlImportRun(api: ApiClient): Promise<void> {
   }
 
   busy = true;
+  parseGeneration += 1;
+  parsePending = false;
+  clearTimeout(parseTimer);
+  parseTimer = undefined;
   const run = ++runCounter;
 
   useBatchUrlImportStore.setState({

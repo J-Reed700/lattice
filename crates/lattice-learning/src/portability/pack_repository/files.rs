@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 pub const PACK_EXTENSION: &str = "lattice-learning";
 const MAX_STEM_BYTES: usize = 80;
-const MAX_PACK_BYTES: u64 = 256 * 1024 * 1024;
+/// Physical 1 GiB compressed pack file OOM guard matching `pack::MAX_COMPRESSED_BYTES`.
+const MAX_PACK_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Asks the user where a pack goes. Destinations outside the app's folder
 /// come only from here, never from a path the renderer sends, so an export
@@ -248,7 +249,7 @@ pub(super) async fn read_untrusted(path: &Path) -> Result<Vec<u8>> {
         || metadata.len() > MAX_PACK_BYTES
     {
         return Err(invalid(
-            "Import must be a regular learning-pack file no larger than 256 MiB.",
+            "Import must be a regular learning-pack file no larger than 1 GiB.",
         ));
     }
     tokio::fs::read(path).await.map_err(io_error)

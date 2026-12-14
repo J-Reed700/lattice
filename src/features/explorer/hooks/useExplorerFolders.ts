@@ -9,7 +9,7 @@ import type { FolderIndexStatus } from '@/features/explorer/stores/explorerStore
 import { toast } from '@/stores/toastStore';
 
 /** What a folder's index holds, as the backend's `FolderIndexSummaryState`. */
-export type FolderIndexSummaryState = 'indexed' | 'partial' | 'indexing' | 'notIndexed' | 'tooLarge' | 'refused' | 'error';
+export type FolderIndexSummaryState = 'indexed' | 'partial' | 'indexing' | 'notIndexed' | 'refused' | 'error';
 
 /** As the backend's `FolderIndexSummaryDto`: live for the open folder, from disk for the rest. */
 export interface FolderIndexSummary {
@@ -51,7 +51,6 @@ export function summaryFromStatus(status: FolderIndexStatus, previous: FolderInd
     scanning: 'indexing',
     indexing: 'indexing',
     ready: 'indexed',
-    tooLarge: 'tooLarge',
     refused: 'refused',
     unavailable: previous.state === 'indexing' ? 'partial' : previous.state,
     error: 'error',

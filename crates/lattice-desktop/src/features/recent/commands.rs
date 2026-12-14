@@ -1,7 +1,7 @@
 //! Recent Documents Tracking Commands
 //!
-//! Thin command controllers for tracking document access patterns and maintaining a list of
-//! recently accessed documents with LRU (Least Recently Used) eviction strategy.
+//! Thin command controllers for tracking document access patterns and querying
+//! recently accessed documents ordered by last access time.
 //!
 //! # Commands (4 total)
 //!
@@ -15,18 +15,10 @@
 //!
 //! - **Access Tracking**: Record document access with timestamps
 //! - **Access Analytics**: Maintain cumulative access count per document
-//! - **LRU Eviction**: Automatically keeps only last 50 documents (configurable)
+//! - **Full History**: Retains complete access history without arbitrary count eviction;
+//!   read queries bound result volume via caller-supplied `limit`
 //! - **Metadata Enrichment**: Recent documents include name, path, type
 //! - **Idempotent Tracking**: Safe to track same document multiple times
-//!
-//! # LRU Eviction Strategy
-//!
-//! When tracking a new document that would exceed MAX_RECENT_DOCUMENTS (50):
-//! 1. Sort recent documents by `last_accessed_at` DESC
-//! 2. Keep top 50 documents
-//! 3. Delete all others (oldest accessed)
-//!
-//! This ensures the list contains only the most recently accessed documents.
 //!
 //! # Database Schema
 //!
@@ -74,7 +66,7 @@ pub enum RecentDocumentResponse {
 ///
 /// # Operation Types
 ///
-/// - **Track**: Record document access (updates timestamp, increments count, applies LRU)
+/// - **Track**: Record document access (updates timestamp, increments count)
 /// - **GetRecent**: Retrieve recent documents list (at most `limit`, which must be at least 1)
 /// - **Clear**: Delete all recent document history
 ///
@@ -105,17 +97,14 @@ pub async fn recent_document_operation(
 /// Track document access with timestamp and count update
 ///
 /// Records document access by updating timestamp and incrementing access count. If document
-/// is already tracked, updates existing record. If not tracked, creates new record. Automatically
-/// applies LRU eviction to maintain MAX_RECENT_DOCUMENTS (50) limit.
+/// is already tracked, updates existing record. If not tracked, creates new record.
 ///
 /// # Behavior
 ///
 /// 1. **Validation**: Check document exists in documents table
-/// 2. **Check Existing**: Query recent_documents for existing record
-/// 3. **Update or Insert**:
+/// 2. **Upsert**:
 ///    - If exists: UPDATE last_accessed_at, increment access_count
 ///    - If not exists: INSERT new record with access_count = 1
-/// 4. **LRU Eviction**: Delete oldest documents beyond MAX_RECENT_DOCUMENTS
 ///
 /// # Idempotency
 ///

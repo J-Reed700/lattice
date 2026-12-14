@@ -15,28 +15,18 @@ use lattice_core::application::services::model_contract::ask::{self, ask, Settle
 use lattice_core::application::services::model_contract::shown::Scope;
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::Database;
-use lattice_core::shared::text::group_digits;
 
 pub(crate) const CRITIQUE_OUTPUT_TOKENS: usize = 1_000;
-/// The most characters of a learner's own words a critique reads. Exported to
-/// the frontend, whose answer field stops at it.
-pub const MAX_LEARNER_RESPONSE_CHARS: usize = 12_000;
 /// Completes "Accept this course before {}." and "Prepare the lesson before {}.".
 const DOING: &str = "checking your reasoning";
 
-/// What the learner wrote, trimmed; refused when it is empty or too long to read.
+/// What the learner wrote, trimmed; refused when empty (model token-window capacity governs length).
 fn learner_response(request: &CritiqueLessonResponseRequestDto) -> Result<&str> {
     let written = request.response.learner_response().trim();
     if written.is_empty() {
         return Err(AppError::InvalidInput(
             "Write your answer first so it can be checked.".into(),
         ));
-    }
-    if written.chars().count() > MAX_LEARNER_RESPONSE_CHARS {
-        return Err(AppError::InvalidInput(format!(
-            "Shorten your response to {} characters or fewer before checking it.",
-            group_digits(MAX_LEARNER_RESPONSE_CHARS as u64)
-        )));
     }
     Ok(written)
 }

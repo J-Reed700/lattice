@@ -141,11 +141,13 @@ fn generated_number(page: u32, index: u32) -> u32 {
     page.saturating_sub(1) * 100 + index + 1
 }
 
-/// A list of added files that never ends, for the forge's cap.
+/// A list of added files that never ends, bounded by the client's 64 MiB
+/// paginated-body OOM guard (`PAGES_BODY_LIMIT`).
 pub async fn many_files(server: &MockServer) {
+    let diff = format!("@@ -0,0 +1 @@\n+{}\n", "x".repeat(12 * 1024));
     Mock::given(method("GET"))
         .and(path(format!("{MR}/diffs")))
-        .respond_with(|request: &Request| {
+        .respond_with(move |request: &Request| {
             let page = page_of(request);
             let files: Vec<Value> = (0..100u32)
                 .map(|index| {
@@ -156,7 +158,7 @@ pub async fn many_files(server: &MockServer) {
                         "new_path": name,
                         "a_mode": "0",
                         "b_mode": "100644",
-                        "diff": "@@ -0,0 +1 @@\n+x\n",
+                        "diff": diff,
                         "new_file": true,
                         "renamed_file": false,
                         "deleted_file": false,

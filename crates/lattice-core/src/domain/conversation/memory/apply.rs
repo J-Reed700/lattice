@@ -1,7 +1,7 @@
 //! Applying a validated patch to the memory ledger (§8).
 use super::{
     MemoryId, MemoryItem, MemoryKind, MemoryReview, MemoryState, ValidatedPatch,
-    ValidatedTransitionTarget, MAX_EVIDENCE_PER_ITEM, MAX_RELATED_ITEMS,
+    ValidatedTransitionTarget,
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -166,7 +166,6 @@ pub fn apply_patch(
             // The transition passage joins the item's own evidence, so the
             // history view can show what retired it without a second lookup.
             updated.evidence.extend(transition.evidence.iter().cloned());
-            updated.evidence.truncate(MAX_EVIDENCE_PER_ITEM * 2);
             updated.revision = next_revision;
             updated.updated_at = now;
             match transition.target {
@@ -196,7 +195,6 @@ pub fn apply_patch(
             Vec::new()
         };
         evidence.extend(transition.evidence.iter().cloned());
-        evidence.truncate(MAX_EVIDENCE_PER_ITEM * 2);
         let mut related = vec![existing.id.clone()];
         if let Some(replacement) = transition
             .replacement_candidate_id
@@ -205,7 +203,6 @@ pub fn apply_patch(
         {
             related.push(replacement);
         }
-        related.truncate(MAX_RELATED_ITEMS);
 
         let changed_at = evidence
             .iter()

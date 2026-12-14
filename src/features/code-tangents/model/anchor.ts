@@ -45,17 +45,16 @@ export interface CodeTangentSummary {
   count: number;
 }
 
-/** The most lines one tangent can quote; the backend refuses more. */
-export const MAX_ANCHOR_LINES = 500;
-
-/** The most bytes of text one tangent can quote, whatever the lines; the backend refuses more. */
-export const MAX_ANCHOR_BYTES = 64 * 1024;
+/**
+ * Physical upper bound on quoted text bytes matching the 2 MiB in-memory
+ * editor file buffer guard (`MAX_TEXT_BYTES` in `code_tangent.rs`).
+ */
+export const MAX_ANCHOR_BYTES = 2 * 1024 * 1024;
 
 const utf8Bytes = (text: string): number => new TextEncoder().encode(text).length;
 
 /** Why `anchor` cannot start a tangent, in words for the reader, or `null` when it can. */
 export function anchorProblem(anchor: Pick<CodeAnchor, 'lineCount' | 'excerpt'>): string | null {
-  if (anchor.lineCount > MAX_ANCHOR_LINES) return `Select ${MAX_ANCHOR_LINES} lines or fewer for a tangent.`;
   if (anchor.excerpt.trim() === '') return 'The selected lines are blank.';
   if (utf8Bytes(anchor.excerpt) > MAX_ANCHOR_BYTES) return 'The selected lines are too long for a tangent. Select a smaller part of the file.';
   return null;

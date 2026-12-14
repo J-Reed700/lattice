@@ -61,6 +61,23 @@ describe('ExplorerSearch', () => {
     expect(screen.getByText('More matches than shown. Narrow the search.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /breads\/rye\.md:12/ }));
     expect(reveal).toHaveBeenCalledWith('breads/rye.md', { startLine: 12, endLine: 12 });
+
+    api.explorerSearch.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        matches: [
+          { path: 'breads/rye.md', line: 12, column: 3, preview: '   Rye needs a longer proof. ' },
+          { path: 'breads/spelt.md', line: 8, column: 1, preview: 'Spelt proof check.' },
+        ],
+        filesScanned: 40,
+        truncated: false,
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Show more matches' }));
+    await settle();
+    expect(api.explorerSearch).toHaveBeenLastCalledWith('/recipes', 'proof', { maxResults: 700 });
+    expect(screen.getByText('breads/spelt.md:8')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show more matches' })).not.toBeInTheDocument();
   });
 
   it('waits for two characters before searching', async () => {

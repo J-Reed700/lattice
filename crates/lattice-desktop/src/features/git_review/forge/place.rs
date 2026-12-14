@@ -31,10 +31,6 @@ use lattice_core::domain::git_review::{
 };
 use std::sync::Arc;
 
-/// The most lines one imported thread is anchored to: what a person comments
-/// on is a few lines, and what a host sends is not trusted to say so.
-pub const MOST_LINES: u32 = 200;
-
 /// What placing reads.
 pub trait Reader {
     /// The round's file with both versions read and the exact diff between
@@ -130,19 +126,14 @@ fn file_for<'a>(files: &'a [FileChange], path: &RepoPath) -> Option<&'a FileChan
     })
 }
 
-/// The side and lines a position names, when it names lines (at most
-/// [`MOST_LINES`] of them).
+/// The side and lines a position names, when it names lines.
 fn lines_of(position: &DiffPosition) -> Option<(Side, LineSpan)> {
     let PositionTarget::Lines { start, end } = position.target else {
         return None;
     };
     let side = start.side;
     let span = LineSpan::lines(start.line_on(side)?, end.line_on(side)?).ok()?;
-    Some((side, clamped(span)))
-}
-
-fn clamped(span: LineSpan) -> LineSpan {
-    LineSpan::new(span.start(), span.count().min(MOST_LINES)).unwrap_or(span)
+    Some((side, span))
 }
 
 /// Whether the host made the thread on the commit the round shows. A host
@@ -282,7 +273,7 @@ fn on_head(
     // round's. A span the diff check doesn't vouch for is still taken when it
     // lies in the file: the check is stricter than the host.
     let (side, span) = match verified {
-        Some((side, span)) => (side, clamped(span)),
+        Some((side, span)) => (side, span),
         None if span.fits(lines(side)) => (side, span),
         None => return outdated(thread, round, reader, Some(file), Some((side, span))),
     };
@@ -360,4 +351,33 @@ fn from_older_commit(
     let outcome = anchor::reanchor(&made, Some(old_text), new, map.as_ref());
     let (anchor, status) = anchor::apply(&made, &outcome, round.snapshot, new);
     Placed { anchor, status }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lattice_core::domain::git_review::forge_position::LinePoint;
+
+    #[test]
+    fn imported_multiline_span_past_two_hundred_lines_preserves_its_exact_extent() {
+        let position = DiffPosition {
+            path: RepoPath::parse("src/big.rs").unwrap(),
+            old_path: None,
+            target: PositionTarget::Lines {
+                start: LinePoint {
+                    side: Side::Head,
+                    old_line: None,
+                    new_line: Some(10),
+                },
+                end: LinePoint {
+                    side: Side::Head,
+                    old_line: None,
+                    new_line: Some(359),
+                },
+            },
+        };
+        let (side, span) = lines_of(&position).expect("valid line span");
+        assert_eq!(side, Side::Head);
+        assert_eq!((span.start(), span.count()), (10, 350));
+    }
 }

@@ -117,9 +117,6 @@ pub async fn rename(database: &Database, root: &str, name: &str) -> Result<()> {
     repository::rename_folder(database, root, &name).await
 }
 
-/// Longest system prompt a folder keeps, in characters.
-const MAX_INSTRUCTIONS_CHARS: usize = 20_000;
-
 /// Sets a folder's instructions and space. Blank instructions are none, and
 /// General is stored as no space of its own. The folder's threads move into
 /// the space with it, so its library and memory change for them too. Returns
@@ -131,11 +128,6 @@ pub async fn set_settings(
     space_id: &str,
 ) -> Result<u64> {
     let instructions = instructions.trim();
-    if instructions.chars().count() > MAX_INSTRUCTIONS_CHARS {
-        return Err(AppError::InvalidInput(format!(
-            "Folder instructions are limited to {MAX_INSTRUCTIONS_CHARS} characters."
-        )));
-    }
     let space_id = space_id.trim();
     let own_space =
         (!space_id.is_empty() && space_id != repository::GENERAL_SPACE_ID).then_some(space_id);
