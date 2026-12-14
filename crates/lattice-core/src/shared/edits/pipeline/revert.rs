@@ -39,11 +39,37 @@ pub(super) fn standing_edits(rows: &[StoredEditRow]) -> Vec<usize> {
     stack
 }
 
-pub(super) fn unbroken_from(rows: &[StoredEditRow], index: usize, current_revision: &str) -> bool {
+pub(super) fn matches_revision(stored: &str, current: &str, compatible: &[String]) -> bool {
+    stored == current || compatible.iter().any(|rev| rev == stored)
+}
+
+/// The `before_revision` to record when appending an edit so a chain crossing a
+/// backwards-compatible `ContentKind` field addition stays unbroken.
+pub(super) fn chain_before_revision(
+    rows: &[StoredEditRow],
+    current_revision: &str,
+    compatible: &[String],
+) -> String {
+    if let Some(last) = rows.last() {
+        if last.after_revision != current_revision
+            && compatible.iter().any(|rev| rev == &last.after_revision)
+        {
+            return last.after_revision.clone();
+        }
+    }
+    current_revision.to_owned()
+}
+
+pub(super) fn unbroken_from(
+    rows: &[StoredEditRow],
+    index: usize,
+    current_revision: &str,
+    compatible: &[String],
+) -> bool {
     let Some(last) = rows.last() else {
         return false;
     };
-    if last.after_revision != current_revision {
+    if !matches_revision(&last.after_revision, current_revision, compatible) {
         return false;
     }
     let Some(tail) = rows.get(index..) else {
@@ -97,7 +123,8 @@ pub(in crate::shared::edits) async fn revert_in(
     {
         return Err(AppError::InvalidState(ALREADY_UNDONE_MESSAGE.into()));
     }
-    if !unbroken_from(&rows, target_idx, &current_rev) {
+    let compatible = kind.compatible_revisions(&loaded.document);
+    if !unbroken_from(&rows, target_idx, &current_rev, &compatible) {
         return Err(AppError::InvalidState(REPLACED_MESSAGE.into()));
     }
 
@@ -116,14 +143,15 @@ pub(in crate::shared::edits) async fn revert_in(
         order.push(target_idx);
         order
     } else {
-        if target.after_revision != current_rev {
+        if !matches_revision(&target.after_revision, &current_rev, &compatible) {
             return Err(AppError::InvalidState(CHANGED_AFTER_UNDO_MESSAGE.into()));
         }
         vec![target_idx]
     };
 
     let next_seq = rows.last().map_or(1, |row| row.seq + 1);
-    let mut state = StepState::new(loaded.document.clone(), current_rev, next_seq, &kind);
+    let chain_rev = chain_before_revision(&rows, &current_rev, &compatible);
+    let mut state = StepState::new(loaded.document.clone(), chain_rev, next_seq, &kind);
     let ctx = StepContext {
         registry,
         kind: &kind,

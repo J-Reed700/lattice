@@ -58,6 +58,8 @@ pub(super) struct NewCard<'a> {
 }
 
 const NOT_DUE: &str = "That card is not due: it was already reviewed, or it did not come from due_reviews or save_card. Nothing was recorded.";
+const PAUSED_CARD: &str =
+    "That card is currently paused and excluded from reviews. Nothing was recorded.";
 
 fn invalid(message: &str) -> AppError {
     AppError::InvalidInput(message.to_string())
@@ -88,6 +90,9 @@ impl CourseTurn {
     pub(super) async fn ask_card(&self, card_id: &str) -> Result<String> {
         let at = now();
         let card = self.card_in_deck(card_id).await?;
+        if card.suspended {
+            return Err(invalid(PAUSED_CARD));
+        }
         if card.due_at > at {
             return Err(invalid(NOT_DUE));
         }
@@ -127,6 +132,9 @@ impl CourseTurn {
     ) -> Result<String> {
         let at = now();
         let card = self.card_in_deck(card_id).await?;
+        if card.suspended {
+            return Err(invalid(PAUSED_CARD));
+        }
         if card.due_at > at {
             return Err(invalid(NOT_DUE));
         }

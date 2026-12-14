@@ -42,7 +42,7 @@ impl LearningRecallRepository {
                 scheduler_disclosure: SCHEDULER_DISCLOSURE.into(),
             });
         };
-        let rows = sqlx::query("SELECT p.*,c.deck_id,c.due_at,c.interval_days,c.review_count,c.stability,c.difficulty,c.last_reviewed_at FROM learning_recall_card_profiles p JOIN study_cards c ON c.id=p.card_id WHERE p.program_id=? AND c.deck_id=? ORDER BY p.created_at,c.id")
+        let rows = sqlx::query("SELECT p.*,c.deck_id,c.due_at,c.interval_days,c.review_count,c.stability,c.difficulty,c.last_reviewed_at,c.suspended FROM learning_recall_card_profiles p JOIN study_cards c ON c.id=p.card_id WHERE p.program_id=? AND c.deck_id=? ORDER BY p.created_at,c.id")
             .bind(program_id)
             .bind(&deck_id)
             .fetch_all(&mut *read)
@@ -64,6 +64,7 @@ impl LearningRecallRepository {
                 content_revision: row.get("content_revision"),
                 scheduler: scheduler_dto(row),
                 versions,
+                suspended: row.get::<i64, _>("suspended") != 0,
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
             });
@@ -72,7 +73,7 @@ impl LearningRecallRepository {
         read.commit().await?;
         let due_count = cards
             .iter()
-            .filter(|card| card.scheduler.due_at <= now())
+            .filter(|card| !card.suspended && card.scheduler.due_at <= now())
             .count() as i64;
         Ok(LearningRecallWorkspaceDto {
             program_id: program_id.into(),

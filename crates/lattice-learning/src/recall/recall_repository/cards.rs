@@ -178,6 +178,7 @@ impl LearningRecallRepository {
                     options: &req.content.options,
                     correct_index: req.content.correct_option_index.unwrap_or(0),
                     explanation: req.content.explanation.trim(),
+                    topic: None,
                     profile: Some((&req.content, req.change_reason.trim())),
                 },
                 timestamp,
