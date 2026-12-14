@@ -63,14 +63,14 @@ describe('PromptsTab', () => {
     it('turns it back on from defaults when nothing was saved', async () => {
       h.llm.llmSettings = { prompts, verification: { ...verification, enabled: false } };
       const first = render(<PromptsTab />);
-      expect(screen.getByLabelText('Temperature')).toBeDisabled();
+      expect(screen.getByLabelText('Verification temperature')).toBeDisabled();
       await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Verify responses' })); });
       expect(h.toast.success).toHaveBeenCalledWith('Response verification enabled');
       first.unmount();
       h.llm.llmSettings = { prompts, verification: undefined };
       render(<PromptsTab />);
       expect(screen.getByRole('switch', { name: 'Verify responses' })).toBeChecked();
-      expect(screen.getByLabelText('Top K')).toHaveValue('1');
+      expect(screen.getByLabelText('Verification top K')).toHaveValue('1');
     });
 
     it('stays quiet when the toggle is refused', async () => {
@@ -82,22 +82,22 @@ describe('PromptsTab', () => {
 
     it('saves the judge’s sampling, rounded and clamped', async () => {
       render(<PromptsTab />);
-      await act(async () => { edit('Top K', '12.7'); });
+      await act(async () => { edit('Verification top K', '12.7'); });
       expect(h.llm.saveLlmUpdates).toHaveBeenLastCalledWith({ verification: { ...verification, topK: 13 } });
       expect(h.toast.success).toHaveBeenCalledWith('Top K saved');
-      await act(async () => { edit('Top P', '0.456'); });
+      await act(async () => { edit('Verification top P', '0.456'); });
       expect(h.llm.saveLlmUpdates).toHaveBeenLastCalledWith({ verification: { ...verification, topP: 0.46 } });
     });
 
     it('saves nothing for an unchanged value, and from defaults when none were saved', async () => {
       const first = render(<PromptsTab />);
-      await act(async () => { fireEvent.blur(screen.getByLabelText('Temperature')); });
+      await act(async () => { fireEvent.blur(screen.getByLabelText('Verification temperature')); });
       expect(h.llm.saveLlmUpdates).not.toHaveBeenCalled();
       first.unmount();
       h.llm.llmSettings = { prompts, verification: undefined };
       h.llm.saveLlmUpdates.mockResolvedValueOnce(false);
       render(<PromptsTab />);
-      await act(async () => { edit('Temperature', '0.3'); });
+      await act(async () => { edit('Verification temperature', '0.3'); });
       expect(h.llm.saveLlmUpdates).toHaveBeenCalledWith({ verification: { ...verification, temperature: 0.3 } });
       expect(h.toast.success).not.toHaveBeenCalled();
     });

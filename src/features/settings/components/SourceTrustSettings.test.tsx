@@ -104,7 +104,7 @@ describe('SourceTrustSettings', () => {
     expect(screen.getByText('12 verdicts recorded · policy 3')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Primary' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Statement kind' })).toBeInTheDocument();
-    expect(screen.getByText('How often the local checker was wrong on statements you labelled, per checker model.')).toBeInTheDocument();
+    expect(screen.getByText('How often the local checker was wrong on statements you labeled, per checker model.')).toBeInTheDocument();
     expect(screen.getByText('Alone from authoritative')).toBeInTheDocument();
     expect(screen.getByText('Only corroboration')).toBeInTheDocument();
     expect(screen.getByText('4 verdicts, 100% held')).toBeInTheDocument();
@@ -144,13 +144,13 @@ describe('SourceTrustSettings', () => {
     ]);
   });
 
-  it('explains empty overrides and an unlabelled checker', () => {
+  it('explains empty overrides and an unlabeled checker', () => {
     h.overrides = { data: [] };
     h.calibration = { data: { ...calibrationData, kinds: [] } };
     h.checker = { data: [] };
     render(<SourceTrustSettings />);
     expect(screen.getByText('None yet. Set one from a source’s “Change trust…” menu.')).toBeInTheDocument();
-    expect(screen.getByText('No labelled statements yet. Each confirmation, removal, edit or added source labels one.')).toBeInTheDocument();
+    expect(screen.getByText('No labeled statements yet. Each confirmation, removal, edit, or added source labels one.')).toBeInTheDocument();
   });
 
   it('reports checker accuracy per model', () => {

@@ -97,14 +97,48 @@ export function SourcesTab() {
   return (
     <>
       <PageHeader
-        title="Sources"
-        description="Where Lattice looks for sources on the web, and what each service is sent."
+        title="Web Sources"
+        description="Choose where Lattice searches the web, how web pages are read, and what each service receives."
       />
 
       {statusError ? (
         <p role="alert" className="mb-6 text-sm text-danger-fg">
           Couldn&apos;t read the sources: {statusError.message}
         </p>
+      ) : null}
+
+      {settings?.search ? (
+        <SettingsSection title="Web page reading">
+          <SettingsRow
+            label="Read web pages"
+            hint="Open web search results and read full pages; when off, answers use search snippets only."
+            htmlFor="search-read-web-pages"
+          >
+            <Switch
+              id="search-read-web-pages"
+              checked={settings.search.retrievalTuning.readWebPages}
+              disabled={busy}
+              onCheckedChange={(checked) =>
+                updateMutation.mutate(
+                  {
+                    category: 'search',
+                    updates: {
+                      retrievalTuning: {
+                        ...settings.search.retrievalTuning,
+                        readWebPages: checked,
+                      },
+                    },
+                  },
+                  {
+                    onError: (error) =>
+                      toast.error("Couldn't save web reading setting", { message: error.message }),
+                  },
+                )
+              }
+              className={SWITCH_CLASS}
+            />
+          </SettingsRow>
+        </SettingsSection>
       ) : null}
 
       <SettingsSection

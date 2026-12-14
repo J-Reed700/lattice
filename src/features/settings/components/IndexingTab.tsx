@@ -15,7 +15,6 @@
 
 import { useEffect, useState } from 'react';
 
-import { open } from '@tauri-apps/plugin-dialog';
 import { X } from 'lucide-react';
 
 import { Button, Input, PageHeader, SettingsRow, SettingsSection, Switch } from '@/components/ui';
@@ -27,6 +26,7 @@ import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
 import { SettingsNumberField } from './SettingControls';
 import { ROW_ACTION_CLASS, SWITCH_CLASS } from './settingsStyles';
+import { usePickDirectoryDialog } from '../hooks/usePickDirectoryDialog';
 import { useSettingsQuery, useUpdateSettingsMutation } from '../hooks/useSettingsQuery';
 
 const DEFAULT_BATCH_SIZE = 32;
@@ -35,9 +35,9 @@ export function IndexingTab() {
   const { data: settings, isLoading } = useSettingsQuery();
   const updateSettingsMutation = useUpdateSettingsMutation();
   const { addFolder, removeFolder } = useIndexedFoldersActions();
+  const { isPicking: isAddingFolder, pickDirectory } = usePickDirectoryDialog();
 
   const [newPattern, setNewPattern] = useState('');
-  const [isAddingFolder, setIsAddingFolder] = useState(false);
 
   // Batch size keeps a draft so we commit once on blur/Enter/step, not per keystroke.
   const backendBatchSize = settings?.indexing.batchSize ?? DEFAULT_BATCH_SIZE;
@@ -66,15 +66,9 @@ export function IndexingTab() {
   };
 
   const handleAddFolder = async () => {
-    setIsAddingFolder(true);
     try {
-      const selected = await open({
-        directory: true,
-        multiple: false,
-        title: 'Select Folder to Watch',
-      });
-
-      if (selected && typeof selected === 'string') {
+      const selected = await pickDirectory('Select Folder to Watch');
+      if (selected) {
         if (watchFolders.includes(selected)) return;
 
         try {
@@ -85,8 +79,6 @@ export function IndexingTab() {
       }
     } catch (error) {
       console.error("Couldn't select folder:", error);
-    } finally {
-      setIsAddingFolder(false);
     }
   };
 

@@ -54,13 +54,13 @@ describe('ListeningModelSection', () => {
     h.settled = true;
   });
 
-  it('offers Whisper for voice conversations, with its size and licence', async () => {
+  it('offers Whisper for microphone dictation, with its size and license', async () => {
     const { user, queryClient } = setup(answers(false));
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
     const download = await screen.findByRole('button', { name: 'Download the listening model' });
     await waitFor(() => expect(download).toBeEnabled());
     expect(screen.getByText('Whisper Tiny')).toBeInTheDocument();
-    expect(screen.getByText(/^Hears you when you press the mic in a chat\. .* once, then it works offline\. MIT licence\.$/)).toBeInTheDocument();
+    expect(screen.getByText(/^Transcribes microphone input in chat locally on this device \(.* download, MIT license\)\.$/)).toBeInTheDocument();
 
     await user.click(download);
     expect(startModelDownload).toHaveBeenCalledWith(

@@ -723,14 +723,14 @@ test('switches themes, remembers the choice on reload, and follows system change
   }, makeAppSettings());
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto('/settings');
-  await openSettingsSection(page, 'General', 'Display');
+  await openSettingsSection(page, 'General');
   const dark = page.getByRole('radio', { name: 'Dark', exact: true });
   await dark.click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   expect(await page.evaluate(() => localStorage.getItem('lattice-theme'))).toBe('dark');
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await openSettingsSection(page, 'General', 'Display');
+  await openSettingsSection(page, 'General');
   await page.getByRole('radio', { name: 'Light', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.evaluate(() => localStorage.setItem('test:fail-save', 'true'));
@@ -981,72 +981,33 @@ test('chat sidebar renames a conversation and opens the spaces editor', async ({
   expect(errors).toEqual([]);
 });
 
-test('creates a space in Settings and opens it in Chat', async ({ page }) => {
-  await mockCommands(page, (settings) => {
-    const stamp = new Date().toISOString();
-    const general = { id: 'space_general', name: 'General', description: null, icon: null, accentColor: null, spacePrompt: null, toolPreferencesJson: null, isArchived: false, sortOrder: 0, createdAt: stamp, updatedAt: stamp };
-    let spaces = [general];
-    return {
-      get_settings: () => settings,
-      list_conversation_spaces: () => spaces,
-      create_conversation_space: (args) => {
-        if (document.documentElement.dataset.spaceCreationAllowed !== 'true') {
-          throw new Error('Disk full');
-        }
-        const request = (args as { request: { name: string } }).request;
-        const space = { ...general, ...request, id: 'space_research', sortOrder: 1 };
-        spaces = [...spaces, space];
-        return space;
-      },
-      list_conversations_explorer: () => ({ conversations: [] }),
-      list_conversations: () => ({ conversations: [] }),
-      list_message_bookmarks: () => ({ bookmarks: [] }),
-      list_journals: () => [],
-      list_downloaded_models: () => [],
-      list_downloads: () => [],
-      activity_snapshot: () => ({ items: [], running: 0 }),
-      get_indexed_folders: () => [],
-    };
-  }, makeAppSettings());
+test('resolves legacy ?tab=spaces deep link cleanly to General and keeps /settings URL clean', async ({ page }) => {
+  await mockCommands(page, (settings) => ({
+    get_settings: () => settings,
+    list_conversation_spaces: () => [],
+    list_conversations_explorer: () => ({ conversations: [] }),
+    list_conversations: () => ({ conversations: [] }),
+    list_message_bookmarks: () => ({ bookmarks: [] }),
+    list_journals: () => [],
+    list_downloaded_models: () => [],
+    list_downloads: () => [],
+    activity_snapshot: () => ({ items: [], running: 0 }),
+    get_indexed_folders: () => [],
+  }), makeAppSettings());
   const errors: Error[] = [];
   page.on('pageerror', error => errors.push(error));
 
-  await page.goto('/settings');
-  await openSettingsSection(page, 'General', 'Spaces');
-  await expect(page.getByRole('heading', { level: 1, name: 'Spaces', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Open General in Chat', exact: true })).toBeVisible();
-  const name = page.getByRole('textbox', { name: 'Space name', exact: true });
-  await name.fill('Research');
-  await name.press('Enter');
-  await expect(page.getByText("Couldn't create space", { exact: true })).toBeVisible();
-  await expect(name).toHaveValue('Research');
-  await expect(page.getByRole('button', { name: 'Open Research in Chat', exact: true })).toHaveCount(0);
-
-  await page.evaluate(() => { document.documentElement.dataset.spaceCreationAllowed = 'true'; });
-  await page.getByRole('button', { name: 'Create space', exact: true }).click();
-  await expect(page.getByText('Space created', { exact: true })).toBeVisible();
-  await expect(name).toHaveValue('');
+  await page.goto('/settings?tab=spaces');
+  await expect(page.getByRole('heading', { level: 1, name: 'General', exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/settings$/);
-  await expect(page.getByRole('button', { name: 'Open Research in Chat', exact: true })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await page.emulateMedia({ colorScheme: 'light' });
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await page.screenshot({ path: '/tmp/lattice-settings-spaces-light.png', animations: 'disabled' });
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await page.screenshot({ path: '/tmp/lattice-settings-spaces-dark.png', animations: 'disabled' });
-  await page.getByRole('button', { name: 'Open Research in Chat', exact: true }).click();
-  await expect(page).toHaveURL(/\/chat$/);
-  await expect(page.getByRole('button', { name: 'Change scope', exact: true })).toHaveText('Research');
-  await page.getByRole('button', { name: 'Change scope', exact: true }).click();
-  const panel = page.locator('aside').filter({ has: page.getByRole('heading', { name: 'Spaces', exact: true }) });
-  await expect(panel.getByText('Research', { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
-async function openSettingsSection(page: Page, domain: string, section: string) {
+async function openSettingsSection(page: Page, domain: string, section?: string) {
   await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: domain, exact: true }).click();
-  await page.getByRole('tablist', { name: `${domain} sections` }).getByRole('tab', { name: section, exact: true }).click();
+  if (section) {
+    await page.getByRole('tablist', { name: `${domain} sections` }).getByRole('tab', { name: section, exact: true }).click();
+  }
 }
 
 async function chooseOption(page: Page, label: string, option: string) {
@@ -1078,7 +1039,7 @@ function heldRole(row: Locator, role: string): Locator {
   return row.locator(`[data-active-role="${role}"]`);
 }
 
-test('Downloaded switches chat between llama.cpp and local while keeping the utility assignment', async ({ page }, testInfo) => {
+test('Models & Roles switches chat between OpenAI-compatible server and local while keeping the utility assignment', async ({ page }, testInfo) => {
   await mockCommands(page, defaults => {
     let settings = JSON.parse(localStorage.getItem('test:settings') ?? JSON.stringify(defaults));
     settings.llm.provider = 'llamacpp';
@@ -1117,9 +1078,9 @@ test('Downloaded switches chat between llama.cpp and local while keeping the uti
   const errors: Error[] = [];
   page.on('pageerror', error => errors.push(error));
   await page.goto('/settings');
-  await openSettingsSection(page, 'Models & AI', 'Downloaded');
+  await openSettingsSection(page, 'Models & AI', 'Models & Roles');
   const local = page.getByText('Local model', { exact: true }).locator('../..');
-  const remote = page.getByText('llama.cpp connection', { exact: true }).locator('../..');
+  const remote = page.getByText('OpenAI-compatible server', { exact: true }).locator('../..');
   await expect(heldRole(remote, 'chat')).toHaveCount(1);
   await expect(heldRole(local, 'chat')).toHaveCount(0);
   await expect(heldRole(local, 'utility')).toHaveCount(1);
@@ -1131,13 +1092,13 @@ test('Downloaded switches chat between llama.cpp and local while keeping the uti
   await closeRoles(localRoles);
   await expect(heldRole(remote, 'chat')).toHaveCount(0);
   await remote.getByRole('button', { name: 'Edit connection' }).click();
-  await expect(page.getByLabel('Chat provider')).toHaveText('Local only');
-  await expect(page.getByLabel('llama.cpp URL')).toHaveValue('https://llama.example.com');
+  await expect(page.getByLabel('Default chat source')).toHaveText('On this computer only');
+  await expect(page.getByLabel('Server URL')).toHaveValue('https://llama.example.com');
   await page.getByRole('button', { name: 'Save connection' }).click();
-  await expect(page.getByText('llama.cpp settings saved')).toBeVisible();
-  await expect(page.getByLabel('Chat provider')).toHaveText('Local only');
+  await expect(page.getByText('Server connection saved')).toBeVisible();
+  await expect(page.getByLabel('Default chat source')).toHaveText('On this computer only');
 
-  await openSettingsSection(page, 'Models & AI', 'Downloaded');
+  await openSettingsSection(page, 'Models & AI', 'Models & Roles');
   const remoteRoles = await openRoles(page, remote);
   await remoteRoles.getByRole('button', { name: 'Chat', exact: true }).click();
   await expect(heldRole(remote, 'chat')).toHaveCount(1);
@@ -1149,7 +1110,7 @@ test('Downloaded switches chat between llama.cpp and local while keeping the uti
   expect(errors).toEqual([]);
 });
 
-test('Downloaded assigns the Learning model in Settings without touching the chat model', async ({ page }) => {
+test('Models & Roles assigns the Learning model in Settings without touching the chat model', async ({ page }) => {
   await mockCommands(page, defaults => {
     let settings = JSON.parse(localStorage.getItem('test:settings') ?? JSON.stringify(defaults));
     const record = (command: string, args: unknown) => {
@@ -1192,7 +1153,7 @@ test('Downloaded assigns the Learning model in Settings without touching the cha
   const errors: Error[] = [];
   page.on('pageerror', error => errors.push(error));
   await page.goto('/settings');
-  await openSettingsSection(page, 'Models & AI', 'Downloaded');
+  await openSettingsSection(page, 'Models & AI', 'Models & Roles');
   await expect(page.getByText('Learning: not set — lessons, outlines and study decks will not run until you choose one')).toBeVisible();
 
   const local = page.getByText('Local model', { exact: true }).locator('../..');
@@ -1213,7 +1174,7 @@ test('Downloaded assigns the Learning model in Settings without touching the cha
   expect(errors).toEqual([]);
 });
 
-test('Downloaded only lists configured connections and remembers a saved localhost server', async ({ page }, testInfo) => {
+test('Models & Roles only lists configured connections and remembers a saved localhost server', async ({ page }, testInfo) => {
   await mockCommands(page, defaults => {
     defaults.llm.model = 'llama3.2:latest';
     return {
@@ -1246,33 +1207,34 @@ test('Downloaded only lists configured connections and remembers a saved localho
   const errors: Error[] = [];
   page.on('pageerror', error => errors.push(error));
   await page.goto('/settings');
-  await openSettingsSection(page, 'Models & AI', 'Downloaded');
-  await expect(page.getByText('No models downloaded.')).toBeVisible();
+  await openSettingsSection(page, 'Models & AI', 'Models & Roles');
+  await expect(page.getByText('No local models downloaded.')).toBeVisible();
   await expect(page.getByText('Ollama connection', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('llama.cpp connection', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('OpenAI-compatible server', { exact: true })).toHaveCount(0);
 
-  await openSettingsSection(page, 'Models & AI', 'Chat');
+  await openSettingsSection(page, 'Models & AI', 'Connections');
+  await page.getByRole('tablist', { name: 'Server API format' }).getByRole('tab', { name: 'Ollama' }).click();
   await page.getByRole('button', { name: 'Test connection', exact: true }).click();
-  await expect(page.getByLabel('Model', { exact: true })).toBeEnabled();
-  await page.getByRole('button', { name: 'Save Ollama connection' }).click();
-  await expect(page.getByText('Ollama settings saved')).toBeVisible();
-  await expect(page.getByLabel('Chat provider')).toHaveText('Auto — local, llama.cpp, then Ollama');
-  await chooseOption(page, 'Chat provider', 'Local only');
+  await expect(page.getByLabel('Model', { exact: true })).toHaveValue('llama3.2:latest');
+  await page.getByRole('button', { name: 'Save connection', exact: true }).click();
+  await expect(page.getByText('Server connection saved')).toBeVisible();
+  await expect(page.getByLabel('Default chat source')).toHaveText('Auto — local first, then self-hosted server');
+  await chooseOption(page, 'Default chat source', 'On this computer only');
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('test:settings')!).llm.provider)).toBe('local');
 
   // Reopen the settings surface from persisted settings, with a different
   // provider selected and the exact same URL/model as the untouched defaults.
   await page.reload();
-  await openSettingsSection(page, 'Models & AI', 'Downloaded');
+  await openSettingsSection(page, 'Models & AI', 'Models & Roles');
   const remote = page.getByText('Ollama connection', { exact: true }).locator('../..');
   await expect(remote).toBeVisible();
   await expect(heldRole(remote, 'chat')).toHaveCount(0);
-  await expect(page.getByText('llama.cpp connection', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('OpenAI-compatible server', { exact: true })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('configured-connections.png'), animations: 'disabled' });
   expect(errors).toEqual([]);
 });
 
-test('keeps Ollama and llama.cpp connections separate across provider changes', async ({ page }) => {
+test('unifies self-hosted servers in Connections while keeping OpenAI-compatible and Ollama slots independent', async ({ page }) => {
   await mockCommands(page, (defaults) => {
     return {
       activity_snapshot: () => ({ items: [], running: 0 }),
@@ -1294,19 +1256,18 @@ test('keeps Ollama and llama.cpp connections separate across provider changes', 
     };
   }, makeAppSettings());
   await page.goto('/settings');
-  await openSettingsSection(page, 'Models & AI', 'Chat');
-  await chooseOption(page, 'Chat provider', 'llama.cpp');
-  await expect(page.getByRole('heading', { name: 'llama.cpp server' })).toBeVisible();
-  await page.getByLabel('llama.cpp URL').fill('https://llama.example.com');
-  await page.getByRole('button', { name: 'Test llama.cpp connection', exact: true }).click();
-  await expect(page.getByLabel('llama.cpp model', { exact: true })).toHaveValue('test-model.gguf');
-  await page.getByRole('button', { name: 'Save connection' }).click();
-  await chooseOption(page, 'Chat provider', 'Ollama');
-  await expect(page.getByRole('heading', { name: 'Ollama server' })).toBeVisible();
+  await openSettingsSection(page, 'Models & AI', 'Connections');
+  await chooseOption(page, 'Default chat source', 'Self-hosted server');
+  await expect(page.getByRole('heading', { name: 'Self-hosted server' })).toBeVisible();
+  await page.getByLabel('Server URL').fill('https://llama.example.com');
+  await page.getByRole('button', { name: 'Test connection', exact: true }).click();
+  await expect(page.getByLabel('Model', { exact: true })).toHaveValue('test-model.gguf');
+  await page.getByRole('button', { name: 'Save connection', exact: true }).click();
+  await page.getByRole('tablist', { name: 'Server API format' }).getByRole('tab', { name: 'Ollama' }).click();
   await expect(page.getByLabel('Server URL')).toHaveValue('http://localhost:11434');
-  await chooseOption(page, 'Chat provider', 'llama.cpp');
-  await expect(page.getByLabel('llama.cpp URL')).toHaveValue('https://llama.example.com');
-  await expect(page.getByLabel('llama.cpp model', { exact: true })).toHaveValue('test-model.gguf');
+  await page.getByRole('tablist', { name: 'Server API format' }).getByRole('tab', { name: 'OpenAI-compatible' }).click();
+  await expect(page.getByLabel('Server URL')).toHaveValue('https://llama.example.com');
+  await expect(page.getByLabel('Model', { exact: true })).toHaveValue('test-model.gguf');
   await page.screenshot({ path: '/tmp/lattice-llamacpp-settings.png' });
 });
 
@@ -1374,7 +1335,7 @@ test('catalog offers category previews, bounded pages, and honest search results
     };
   }, makeAppSettings());
   await page.goto('/settings');
-  await openSettingsSection(page, 'Models & AI', 'Models');
+  await openSettingsSection(page, 'Models & AI', 'Catalog');
   await expect(page.getByRole('heading', { name: 'Explore by purpose' })).toBeVisible();
   await expect(page.getByRole('tablist', { name: 'Models & AI sections' }).getByRole('tab', { name: 'Tools', exact: true })).toBeInViewport({ ratio: 1 });
   const chat = page.getByRole('region', { name: 'Chat & writing' });
@@ -1738,15 +1699,15 @@ test('keeps both remote connections in Auto settings after saving and reloading'
     };
   }, makeAppSettings());
   await page.goto('/settings');
-  await openSettingsSection(page, 'Models & AI', 'Chat');
-  await page.getByLabel('llama.cpp model', { exact: true }).fill('qwen.gguf');
-  await page.getByRole('button', { name: 'Save connection' }).click();
-  await expect(page.getByLabel('Chat provider')).toHaveText('Auto — local, llama.cpp, then Ollama');
+  await openSettingsSection(page, 'Models & AI', 'Connections');
+  await page.getByLabel('Model', { exact: true }).fill('qwen.gguf');
+  await page.getByRole('button', { name: 'Save connection', exact: true }).click();
+  await expect(page.getByLabel('Default chat source')).toHaveText('Auto — local first, then self-hosted server');
   await page.reload();
-  await openSettingsSection(page, 'Models & AI', 'Chat');
-  await expect(page.getByLabel('Chat provider')).toHaveText('Auto — local, llama.cpp, then Ollama');
-  await expect(page.getByLabel('llama.cpp model', { exact: true })).toHaveValue('qwen.gguf');
-  await expect(page.getByText('Ollama server', { exact: true })).toBeVisible();
+  await openSettingsSection(page, 'Models & AI', 'Connections');
+  await expect(page.getByLabel('Default chat source')).toHaveText('Auto — local first, then self-hosted server');
+  await expect(page.getByLabel('Model', { exact: true })).toHaveValue('qwen.gguf');
+  await expect(page.getByRole('tablist', { name: 'Server API format' }).getByRole('tab', { name: 'Ollama' })).toBeVisible();
   await page.screenshot({ path: '/tmp/lattice-auto-connections.png', fullPage: true });
 });
 

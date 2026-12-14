@@ -72,7 +72,7 @@ function describeStatus(details: ConversationMemoryDetailsDto): {
       tone: 'off',
       heading: 'Bounded memory is off',
       body:
-        'Nothing below is being sent to the model. This is a record of what extraction found; none of it reaches a prompt. Turn it on in Settings → AI → Chat.',
+        'Nothing below is being sent to the model. This is a record of what extraction found; none of it reaches a prompt. Turn it on in Settings → Models & AI → Tuning.',
     };
   }
 
