@@ -352,3 +352,61 @@ fn an_item_of_another_outcome_is_never_a_fallback() {
         })
     );
 }
+
+#[test]
+fn single_choice_and_multi_select_accept_flexible_option_counts() -> Result<()> {
+    let nine_options: Vec<&str> = vec![
+        "Option A", "Option B", "Option C", "Option D", "Option E", "Option F", "Option G",
+        "Option H", "Option I",
+    ];
+    let single_nine = choice_item("Which option holds?", &nine_options, 7);
+    assert!(validate_candidate(&single_nine).is_ok());
+
+    let multi_three = LearningAssessmentCandidate {
+        id: id(91),
+        format: LearningItemFormat::MultiSelect,
+        key: LearningAssessmentKey::Choices([0, 2].into_iter().collect()),
+        ..choice_item(
+            "Select the true properties.",
+            &["Prop A", "Prop B", "Prop C"],
+            0,
+        )
+    };
+    assert!(validate_candidate(&multi_three).is_ok());
+
+    let multi_nine = LearningAssessmentCandidate {
+        id: id(92),
+        format: LearningItemFormat::MultiSelect,
+        key: LearningAssessmentKey::Choices([1, 4, 8].into_iter().collect()),
+        ..choice_item("Select every valid invariant.", &nine_options, 0)
+    };
+    assert!(validate_candidate(&multi_nine).is_ok());
+
+    let mut bp = blueprint();
+    bp.requirements = vec![
+        LearningBlueprintRequirement {
+            outcome_id: id(2),
+            format: LearningItemFormat::SingleChoice,
+            count: 1,
+            difficulty_min: 2,
+            difficulty_max: 4,
+        },
+        LearningBlueprintRequirement {
+            outcome_id: id(2),
+            format: LearningItemFormat::MultiSelect,
+            count: 2,
+            difficulty_min: 2,
+            difficulty_max: 4,
+        },
+    ];
+    let form = build_assessment_form(
+        &bp,
+        &[single_nine, multi_three, multi_nine],
+        &HashSet::new(),
+        id(99),
+        50,
+    )?;
+    assert_eq!(form.items.len(), 3);
+    assert_eq!(form.items[0].options.len(), 9);
+    Ok(())
+}

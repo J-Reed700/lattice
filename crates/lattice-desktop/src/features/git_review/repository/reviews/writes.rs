@@ -133,35 +133,46 @@ pub(in crate::features::git_review::repository) async fn insert_files_in(
     snapshot: &SnapshotId,
     files: &[FileChange],
 ) -> Result<()> {
-    for (position, file) in files.iter().enumerate() {
-        let (old, new) = (file.old.as_ref(), file.new.as_ref());
-        sqlx::query(
-            "INSERT INTO git_review_files
-                (snapshot_id, path, old_path, status, similarity, old_blob, new_blob, old_mode,
-                 new_mode, old_size, new_size, added, removed, binary, generated,
-                 whitespace_only, position)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(snapshot.as_str())
-        .bind(file.path.as_str())
-        .bind(file.old_path.as_ref().map(RepoPath::as_str))
-        .bind(file.status.kind().as_str())
-        .bind(file.status.similarity().map(i64::from))
-        .bind(old.map(|blob| blob.id.as_str()))
-        .bind(new.map(|blob| blob.id.as_str()))
-        .bind(old.map(|blob| blob.mode.as_octal()))
-        .bind(new.map(|blob| blob.mode.as_octal()))
-        .bind(old.and_then(|blob| blob.size).map(bind_size))
-        .bind(new.and_then(|blob| blob.size).map(bind_size))
-        .bind(file.stats.map(|stats| i64::from(stats.added)))
-        .bind(file.stats.map(|stats| i64::from(stats.removed)))
-        .bind(i64::from(file.binary))
-        .bind(file.generated.map(GeneratedReason::as_str))
-        .bind(file.whitespace_only.map(i64::from))
-        .bind(i64::try_from(position).unwrap_or(i64::MAX))
-        .execute(&mut **tx)
-        .await
-        .map_err(save_error)?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    // 17 bind parameters per row -> batch at SQLite's bind-parameter ceiling
+    // instead of executing one statement per file while holding the write lock.
+    let chunk_size = lattice_core::shared::persistence::bind_limit::rows_per_statement(17, 0);
+    for (chunk_idx, chunk) in files.chunks(chunk_size).enumerate() {
+        let base_position = chunk_idx * chunk_size;
+        let mut builder: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(
+            "INSERT INTO git_review_files \
+             (snapshot_id, path, old_path, status, similarity, old_blob, new_blob, old_mode, \
+              new_mode, old_size, new_size, added, removed, binary, generated, \
+              whitespace_only, position) ",
+        );
+        builder.push_values(chunk.iter().enumerate(), |mut b, (offset, file)| {
+            let (old, new) = (file.old.as_ref(), file.new.as_ref());
+            let position = base_position + offset;
+            b.push_bind(snapshot.as_str())
+                .push_bind(file.path.as_str())
+                .push_bind(file.old_path.as_ref().map(RepoPath::as_str))
+                .push_bind(file.status.kind().as_str())
+                .push_bind(file.status.similarity().map(i64::from))
+                .push_bind(old.map(|blob| blob.id.as_str()))
+                .push_bind(new.map(|blob| blob.id.as_str()))
+                .push_bind(old.map(|blob| blob.mode.as_octal()))
+                .push_bind(new.map(|blob| blob.mode.as_octal()))
+                .push_bind(old.and_then(|blob| blob.size).map(bind_size))
+                .push_bind(new.and_then(|blob| blob.size).map(bind_size))
+                .push_bind(file.stats.map(|stats| i64::from(stats.added)))
+                .push_bind(file.stats.map(|stats| i64::from(stats.removed)))
+                .push_bind(i64::from(file.binary))
+                .push_bind(file.generated.map(GeneratedReason::as_str))
+                .push_bind(file.whitespace_only.map(i64::from))
+                .push_bind(i64::try_from(position).unwrap_or(i64::MAX));
+        });
+        builder
+            .build()
+            .execute(&mut **tx)
+            .await
+            .map_err(save_error)?;
     }
     Ok(())
 }

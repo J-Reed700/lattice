@@ -111,7 +111,6 @@ export function KnowledgePanel({ conversationId, onOpenConversation }: { convers
           <Textarea
             aria-label="Memory text"
             value={text}
-            maxLength={8000}
             onChange={(e) => setText(e.target.value)}
             rows={3}
             resize="vertical"

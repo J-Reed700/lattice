@@ -330,7 +330,7 @@ pub(super) struct ThreadConnection {
     pub nodes: Vec<Option<GqlThread>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PageInfo {
     #[serde(default)]
@@ -373,7 +373,21 @@ pub(super) struct GqlComments {
     #[serde(default)]
     pub total_count: u32,
     #[serde(default)]
+    pub page_info: PageInfo,
+    #[serde(default)]
     pub nodes: Vec<Option<GqlComment>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ThreadCommentsData {
+    pub node: Option<ThreadCommentsNode>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ThreadCommentsNode {
+    pub comments: Option<GqlComments>,
 }
 
 #[derive(Debug, Deserialize)]

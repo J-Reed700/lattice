@@ -2,7 +2,7 @@ use lattice_core::domain::git_review::forge_position::{LinePoint, PositionTarget
 use lattice_core::domain::git_review::{CommitId, ForgeHost, ProjectPath, Side};
 use serde_json::{json, Value};
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::*;
 use crate::test_support::github_for;
@@ -306,21 +306,40 @@ fn cr() -> ChangeRequestRef {
     .unwrap()
 }
 
-fn threads_page(nodes: Vec<Value>, more: bool) -> Value {
+fn threads_page(nodes: Vec<Value>, next_cursor: Option<&str>) -> Value {
     json!({ "data": { "repository": { "pullRequest": {
         "headRefOid": "c".repeat(40),
         "reviewThreads": {
-            "pageInfo": { "hasNextPage": more, "endCursor": if more { json!("next") } else { Value::Null } },
+            "pageInfo": {
+                "hasNextPage": next_cursor.is_some(),
+                "endCursor": next_cursor.map_or(Value::Null, |c| json!(c)),
+            },
             "nodes": nodes,
         },
     } } } })
 }
 
 fn thread_json(id: &str, comments: Vec<Value>, total: usize) -> Value {
+    thread_json_paged(id, comments, total, None)
+}
+
+fn thread_json_paged(
+    id: &str,
+    comments: Vec<Value>,
+    total: usize,
+    next_comment_cursor: Option<&str>,
+) -> Value {
     json!({
         "id": id, "isResolved": false, "isOutdated": false, "path": "src/a.rs",
         "line": 7, "originalLine": 7, "diffSide": "RIGHT", "subjectType": "LINE",
-        "comments": { "totalCount": total, "nodes": comments },
+        "comments": {
+            "totalCount": total,
+            "pageInfo": {
+                "hasNextPage": next_comment_cursor.is_some(),
+                "endCursor": next_comment_cursor.map_or(Value::Null, |c| json!(c)),
+            },
+            "nodes": comments,
+        },
     })
 }
 
@@ -337,7 +356,7 @@ async fn threads_that_were_all_read_are_not_marked_cut() {
     let server = MockServer::start().await;
     serve_graphql(
         &server,
-        threads_page(vec![thread_json("T1", vec![comment(1, "a")], 1)], false),
+        threads_page(vec![thread_json("T1", vec![comment(1, "a")], 1)], None),
     )
     .await;
     let (forge, _dir) = github_for(&server);
@@ -347,18 +366,102 @@ async fn threads_that_were_all_read_are_not_marked_cut() {
 }
 
 #[tokio::test]
-async fn threads_the_forge_has_more_of_are_marked_cut_not_passed_off_as_all() {
+async fn threads_across_more_than_twenty_pages_are_all_read() {
     let server = MockServer::start().await;
-    // Every page says another follows: the twenty pages read are not all.
-    serve_graphql(
-        &server,
-        threads_page(vec![thread_json("T1", vec![comment(1, "a")], 1)], true),
-    )
-    .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .respond_with(|request: &Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let page: u32 = body["variables"]["after"]
+                .as_str()
+                .and_then(|c| c.strip_prefix('c'))
+                .and_then(|n| n.parse::<u32>().ok())
+                .map_or(1, |n| n + 1);
+            let next = (page < 25).then(|| format!("c{page}"));
+            ResponseTemplate::new(200).set_body_json(threads_page(
+                vec![thread_json(
+                    &format!("T{page}"),
+                    vec![comment(u64::from(page), "a")],
+                    1,
+                )],
+                next.as_deref(),
+            ))
+        })
+        .mount(&server)
+        .await;
+    let (forge, _dir) = github_for(&server);
+    let listing = forge.fetch_threads(&cr()).await.unwrap();
+    assert_eq!(listing.items.len(), 25);
+    assert!(!listing.truncated);
+    assert_eq!(server.received_requests().await.unwrap().len(), 25);
+}
+
+#[tokio::test]
+async fn a_thread_with_more_than_a_hundred_comments_fetches_its_remaining_pages() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .respond_with(|request: &Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let query = body["query"].as_str().unwrap_or_default();
+            if query.contains("node(id: $id)") {
+                assert_eq!(body["variables"]["id"], "T1");
+                assert_eq!(body["variables"]["after"], "cm100");
+                let rest: Vec<Value> = (101..=105u64).map(|id| comment(id, "reply")).collect();
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "data": { "node": { "comments": {
+                        "totalCount": 105,
+                        "pageInfo": { "hasNextPage": false, "endCursor": null },
+                        "nodes": rest,
+                    } } }
+                }))
+            } else {
+                let first_hundred: Vec<Value> =
+                    (1..=100u64).map(|id| comment(id, "reply")).collect();
+                ResponseTemplate::new(200).set_body_json(threads_page(
+                    vec![thread_json_paged("T1", first_hundred, 105, Some("cm100"))],
+                    None,
+                ))
+            }
+        })
+        .mount(&server)
+        .await;
+    let (forge, _dir) = github_for(&server);
+    let listing = forge.fetch_threads(&cr()).await.unwrap();
+    assert_eq!(listing.items.len(), 1);
+    assert_eq!(listing.items[0].comments.len(), 105);
+    assert!(!listing.truncated);
+}
+
+#[tokio::test]
+async fn threads_exceeding_paginated_body_limit_are_marked_cut_not_passed_off_as_all() {
+    let server = MockServer::start().await;
+    let big = "x".repeat(17 * 1024 * 1024);
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .respond_with(move |request: &Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let page: u32 = body["variables"]["after"]
+                .as_str()
+                .and_then(|c| c.strip_prefix('c'))
+                .and_then(|n| n.parse::<u32>().ok())
+                .map_or(1, |n| n + 1);
+            let next = format!("c{page}");
+            ResponseTemplate::new(200).set_body_json(threads_page(
+                vec![thread_json(
+                    &format!("T{page}"),
+                    vec![comment(u64::from(page), &big)],
+                    1,
+                )],
+                Some(next.as_str()),
+            ))
+        })
+        .mount(&server)
+        .await;
     let (forge, _dir) = github_for(&server);
     let listing = forge.fetch_threads(&cr()).await.unwrap();
     assert!(listing.truncated, "{} threads", listing.items.len());
-    assert_eq!(server.received_requests().await.unwrap().len(), 20);
+    assert_eq!(server.received_requests().await.unwrap().len(), 4);
 }
 
 #[tokio::test]
@@ -366,7 +469,7 @@ async fn a_thread_that_came_with_fewer_comments_than_it_has_makes_the_list_cut()
     let server = MockServer::start().await;
     serve_graphql(
         &server,
-        threads_page(vec![thread_json("T1", vec![comment(1, "a")], 101)], false),
+        threads_page(vec![thread_json("T1", vec![comment(1, "a")], 101)], None),
     )
     .await;
     let (forge, _dir) = github_for(&server);
@@ -378,25 +481,43 @@ async fn a_thread_that_came_with_fewer_comments_than_it_has_makes_the_list_cut()
 #[tokio::test]
 async fn a_conversation_with_more_than_was_read_is_marked_cut() {
     let server = MockServer::start().await;
-    let list = |at: &str, body: Value, next: bool| {
-        let mut response = ResponseTemplate::new(200).set_body_json(body);
-        if next {
-            response = response.insert_header(
-                "link",
-                format!("<{}{at}?per_page=100&page=2>; rel=\"next\"", server.uri()).as_str(),
-            );
-        }
-        (at.to_owned(), response)
-    };
-    for (at, response) in [
-        list("/repos/acme/widgets/issues/12/comments", json!([]), true),
-        list("/repos/acme/widgets/pulls/12/reviews", json!([]), false),
-        list("/repos/acme/widgets/issues/12/events", json!([]), false),
-        list("/repos/acme/widgets/pulls/12/commits", json!([]), false),
+    let uri = server.uri();
+    let big = "x".repeat(17 * 1024 * 1024);
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/widgets/issues/12/comments"))
+        .respond_with(move |request: &Request| {
+            let page: u32 = request
+                .url
+                .query_pairs()
+                .find(|(name, _)| name == "page")
+                .and_then(|(_, value)| value.parse().ok())
+                .unwrap_or(1);
+            let next = page + 1;
+            ResponseTemplate::new(200)
+                .insert_header(
+                    "link",
+                    format!(
+                        "<{uri}/repos/acme/widgets/issues/12/comments?per_page=100&page={next}>; rel=\"next\""
+                    )
+                    .as_str(),
+                )
+                .set_body_json(json!([{
+                    "id": page,
+                    "body": big,
+                    "created_at": "2026-12-01T10:00:00Z",
+                    "user": { "login": "bob" },
+                }]))
+        })
+        .mount(&server)
+        .await;
+    for at in [
+        "/repos/acme/widgets/pulls/12/reviews",
+        "/repos/acme/widgets/issues/12/events",
+        "/repos/acme/widgets/pulls/12/commits",
     ] {
         Mock::given(method("GET"))
             .and(path(at))
-            .respond_with(response)
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
             .mount(&server)
             .await;
     }
@@ -404,7 +525,7 @@ async fn a_conversation_with_more_than_was_read_is_marked_cut() {
     let timeline = forge.read_timeline(&cr()).await.unwrap();
     assert!(
         timeline.truncated,
-        "the comments went on past what was read"
+        "the comments went on past the 64 MiB paginated body guard"
     );
 }
 

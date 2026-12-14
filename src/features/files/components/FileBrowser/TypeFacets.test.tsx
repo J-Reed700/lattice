@@ -47,12 +47,12 @@ describe('TypeFacets', () => {
     expect(onSelect).toHaveBeenCalledWith(null);
   });
 
-  it('caps the line at six buckets', () => {
+  it('renders every non-empty type bucket past six', () => {
     const many = Array.from({ length: 9 }, (_, index) => ({
       label: `T${index}`,
       count: 9 - index,
     }));
     render(<TypeFacets buckets={many} activeType={null} onSelect={vi.fn()} />);
-    expect(screen.getAllByRole('tab')).toHaveLength(6);
+    expect(screen.getAllByRole('tab')).toHaveLength(9);
   });
 });

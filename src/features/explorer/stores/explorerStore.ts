@@ -34,7 +34,7 @@ export interface ExplorerRoot {
 }
 
 /** Where a folder's search index stands, as the backend's `FolderIndexState`. */
-export type FolderIndexState = 'scanning' | 'indexing' | 'ready' | 'tooLarge' | 'refused' | 'unavailable' | 'error';
+export type FolderIndexState = 'scanning' | 'indexing' | 'ready' | 'refused' | 'unavailable' | 'error';
 
 /**
  * The open folder's search index, as the backend's `FolderIndexStatusDto`.

@@ -12,8 +12,9 @@ import { create } from 'zustand';
 import type { CompactionRecord } from '@/types/conversation';
 
 export type CompactionRun =
-  | { state: 'running'; startedAt: number }
-  | { state: 'done'; startedAt: number; finishedAt: number; record: CompactionRecord }
+  | { state: 'running'; startedAt: number; cancelling?: boolean }
+  | { state: 'done'; startedAt: number; finishedAt: number; record: CompactionRecord; partial?: boolean }
+  | { state: 'cancelled'; startedAt: number; finishedAt: number }
   | { state: 'failed'; startedAt: number; finishedAt: number; error: string };
 
 interface CompactionStore {
@@ -21,7 +22,10 @@ interface CompactionStore {
   runs: Readonly<Record<string, CompactionRun>>;
   /** `false` when one is already running for that conversation. */
   start: (_conversationId: string) => boolean;
-  finish: (_conversationId: string, _record: CompactionRecord) => void;
+  /** Marks a running compaction as cancelling while the backend stops it. */
+  markCancelling: (_conversationId: string) => void;
+  finish: (_conversationId: string, _record: CompactionRecord, _partial?: boolean) => void;
+  cancel: (_conversationId: string) => void;
   fail: (_conversationId: string, _error: string) => void;
   dismiss: (_conversationId: string) => void;
 }
@@ -35,10 +39,32 @@ export const useCompactionStore = create<CompactionStore>((set, get) => ({
     return true;
   },
 
-  finish: (conversationId, record) => {
+  markCancelling: (conversationId) => {
+    const run = get().runs[conversationId];
+    if (run?.state !== 'running' || run.cancelling) return;
+    set({ runs: { ...get().runs, [conversationId]: { ...run, cancelling: true } } });
+  },
+
+  finish: (conversationId, record, partial) => {
     const startedAt = get().runs[conversationId]?.startedAt ?? Date.now();
     set({
-      runs: { ...get().runs, [conversationId]: { state: 'done', startedAt, finishedAt: Date.now(), record } },
+      runs: {
+        ...get().runs,
+        [conversationId]: {
+          state: 'done',
+          startedAt,
+          finishedAt: Date.now(),
+          record,
+          ...(partial ? { partial: true } : {}),
+        },
+      },
+    });
+  },
+
+  cancel: (conversationId) => {
+    const startedAt = get().runs[conversationId]?.startedAt ?? Date.now();
+    set({
+      runs: { ...get().runs, [conversationId]: { state: 'cancelled', startedAt, finishedAt: Date.now() } },
     });
   },
 

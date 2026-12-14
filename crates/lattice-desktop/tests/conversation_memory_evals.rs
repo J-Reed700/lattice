@@ -132,7 +132,7 @@ use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::model_contract::legacy;
 use lattice_core::domain::conversation::memory::{
     parse_patch, EvidencePurpose, MemoryItem, MemoryKind, MemoryState, SourceMessage, SourceRole,
-    MAX_ACTIVE_ITEMS, MAX_EVIDENCE_PER_ITEM, MAX_OPERATIONS_PER_RESPONSE, MAX_QUOTE_BYTES,
+    MAX_EVIDENCE_PER_ITEM, MAX_OPERATIONS_PER_RESPONSE, MAX_QUOTE_BYTES,
 };
 use lattice_core::domain::conversation::MessageRole;
 use lattice_core::shared::error::{AppError, Result};
@@ -2548,10 +2548,6 @@ async fn run_once(
             .load_snapshot(&conversation_id)
             .await
             .expect("snapshot");
-        assert!(
-            snapshot.active_items.len() <= MAX_ACTIVE_ITEMS,
-            "the ledger grew past MAX_ACTIVE_ITEMS without an explicit overflow"
-        );
         let mandatory: HashSet<String> = snapshot
             .mandatory_items()
             .iter()

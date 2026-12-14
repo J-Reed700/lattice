@@ -64,6 +64,34 @@ describe('Quizzes overview', () => {
     expect(screen.getByRole('region', { name: 'Four ways to observe learning' })).toBeVisible();
   });
 
+  it('expands all evidence signals in a dimension past the initial three', async () => {
+    const user = userEvent.setup();
+    const overview = quizOverview();
+    overview.evidence = Array.from({ length: 5 }, (_, i) => ({
+      id: `ev-${i + 1}`,
+      programId: 'program-1',
+      outcomeId: null,
+      dimension: 'recall' as const,
+      result: 'observed' as const,
+      sourceKind: 'quiz' as const,
+      sourceId: `quiz-${i + 1}`,
+      observation: `Recall signal ${i + 1}`,
+      evidenceQuote: null,
+      observedAt: 1_790_000_000_000 - i * 1000,
+    })) as unknown as LearningQuizOverviewDto['evidence'];
+    api.overview.mockResolvedValue(ok(overview));
+
+    wrap(<QuizzesOverview program={program} formId={null} onFormIdChange={vi.fn()} onOpenLesson={vi.fn()} />);
+    const timeline = await screen.findByRole('region', { name: 'Four ways to observe learning' });
+    expect(within(timeline).queryByText(/Recall signal 5/)).not.toBeInTheDocument();
+
+    await user.click(within(timeline).getByRole('button', { name: 'Show all 5 signals' }));
+    expect(within(timeline).getByText(/Recall signal 5/)).toBeVisible();
+
+    await user.click(within(timeline).getByRole('button', { name: 'Show fewer' }));
+    expect(within(timeline).queryByText(/Recall signal 5/)).not.toBeInTheDocument();
+  });
+
   it('starts a retake with fresh questions from the latest attempt', async () => {
     const user = userEvent.setup();
     api.overview.mockResolvedValue(ok(withLesson({ verdict: 'not_passed', best: attempt(0.63), latest: { ...attempt(0.5), formId: 'latest' }, attempts: 2 })));

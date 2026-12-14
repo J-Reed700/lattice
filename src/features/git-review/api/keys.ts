@@ -21,7 +21,7 @@ export const gitReviewKeys = {
   refsAll: [...ALL, 'refs'] as const,
   refs: (root: string, query: string) => [...ALL, 'refs', root, query] as const,
   commitsAll: [...ALL, 'commits'] as const,
-  commits: (root: string, head: string) => [...ALL, 'commits', root, head] as const,
+  commits: (root: string, head: string, limit = 200) => [...ALL, 'commits', root, head, limit] as const,
   reviewLists: [...ALL, 'reviews'] as const,
   reviews: (root: string | null) => [...ALL, 'reviews', root] as const,
   review: (reviewId: string) => [...ALL, 'review', reviewId] as const,

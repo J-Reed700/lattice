@@ -95,16 +95,19 @@ fn a_pattern_cannot_be_empty_or_hold_a_nul() {
 }
 
 #[test]
-fn a_pattern_may_be_512_characters_and_no_more() {
-    assert!(GlobPattern::parse(&"a".repeat(512)).is_ok());
-    let long = "a".repeat(513);
-    let err = GlobPattern::parse(&long).unwrap_err();
-    assert!(err.to_string().contains("512"), "{err}");
-    // The error does not echo the whole thing back.
-    assert!(err.to_string().len() < 200, "{}", err.to_string().len());
-    // Characters, not bytes: 512 two-byte characters are fine.
-    assert!(GlobPattern::parse(&"é".repeat(512)).is_ok());
-    assert!(GlobPattern::parse(&"é".repeat(513)).is_err());
+fn long_glob_patterns_are_accepted_without_arbitrary_character_cap() {
+    let long_ascii = format!("packages/{}/**/*.rs", "nested_module/".repeat(80));
+    assert!(long_ascii.chars().count() > 1_000);
+    assert_eq!(
+        GlobPattern::parse(&long_ascii).unwrap().as_str(),
+        long_ascii
+    );
+
+    let long_unicode = "é".repeat(1_024);
+    assert_eq!(
+        GlobPattern::parse(&long_unicode).unwrap().as_str(),
+        long_unicode
+    );
 }
 
 #[test]

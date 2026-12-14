@@ -34,9 +34,6 @@ use std::path::Path;
 /// The most lines of the anchored code a comment quotes.
 const QUOTED_LINES: usize = 12;
 
-/// The most files "Review with AI" names before it counts the rest.
-const AI_PASS_FILES: usize = 200;
-
 /// Which comments a handoff carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandoffScope {
@@ -149,16 +146,9 @@ impl GitReviewService {
         let rows: Vec<String> = list
             .files
             .iter()
-            .take(AI_PASS_FILES)
             .map(|file| format!("- {}", file_line(file)))
             .collect();
-        let mut files = rows.join("\n");
-        if list.files.len() > AI_PASS_FILES {
-            files.push_str(&format!(
-                "\n- and {} more (review_files lists them)",
-                list.files.len() - AI_PASS_FILES
-            ));
-        }
+        let files = rows.join("\n");
         let left_out = hidden_text(&hidden_counts(&list.hidden_by))
             .map(|hidden| format!("The filter leaves out {hidden}.\n\n"))
             .unwrap_or_default();

@@ -18,9 +18,6 @@
 //! - `job` — the job kind, its handler, and how it resumes after a restart
 //! - `start` — asking for a pass, and cancelling it
 //! - `activity` — the pass in the activity view
-//!
-//! The limits, all in `plan`: a pass reads at most `PASS_MAX_FILES` files and
-//! makes at most `PASS_MAX_CALLS` model calls, and says when it hit either.
 
 mod activity;
 mod draft;

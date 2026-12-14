@@ -21,12 +21,13 @@
 //!   lines are not what is being compared, and would spend the room). A
 //!   discussion on such a version is placed by the lines it quotes instead
 //!   (design §7.1, rule 5), and a comparison of it says it was not kept.
-//! - At most [`REVIEW_MAX_BYTES`] for a review. Past it the review drops, in
-//!   this order: versions no discussion is anchored to and no comparison of
-//!   the latest round's files can use, then the oldest unanchored versions,
-//!   then the oldest anchored ones. [`eviction`] is that rule.
-//! - Reading takes at most [`READ_BUDGET`] of wall-clock time for a round, as
-//!   the round's line stats do; what it did not reach is not kept.
+//! - At most [`REVIEW_MAX_BYTES`] of older, unanchored comparison history for a
+//!   review. Blobs belonging to the latest round, referenced by discussions, or
+//!   explicitly protected (such as non-Git baseline/active blobs) are never
+//!   evicted and do not count against the bound; past it the review drops
+//!   versions no discussion is anchored to and no comparison of the latest
+//!   round's files can use, then the oldest unanchored earlier-round versions.
+//!   [`eviction_protecting`] is that rule.
 //!
 //! Every bound that cuts a version says so where the version is asked for: the
 //! comparison of two rounds names the version it could not read and why.
@@ -42,18 +43,19 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// The largest version kept: 1 MiB. A source file that size is rare, and the
-/// text read limit (2 MiB) is for showing a file, not for holding a copy of it
-/// for every round.
-pub const BLOB_MAX_BYTES: u64 = 1024 * 1024;
+/// The largest version kept: aligned with the single-file editor/diff text
+/// ceiling (`lattice_core::domain::file_edit::MAX_TEXT_BYTES`, 2 MiB), so every
+/// diffable and commentable working-tree file is kept with its round.
+pub const BLOB_MAX_BYTES: u64 = lattice_core::domain::file_edit::MAX_TEXT_BYTES as u64;
 
-/// What a review keeps in all: 32 MiB (design §6.8). An agent's loop rewrites
-/// a few dozen files a round, and a text kept once serves every round that
-/// holds it, so this is hours of work on a large change; the number is a guess
-/// that real use should correct (design §18, question 4).
+/// What a review keeps of older unanchored comparison versions: 32 MiB (design
+/// §6.8). Also bounds the bytes collected in a single synchronous snapshot round
+/// so opening or refreshing a massive working tree cannot buffer hundreds of
+/// megabytes in memory or hold the SQLite write lock across huge blob inserts.
 pub const REVIEW_MAX_BYTES: u64 = 32 * 1024 * 1024;
 
-/// The wall-clock time a round spends reading versions to keep.
+/// Interactive latency guard: the wall-clock time a synchronous round spends
+/// reading working-tree versions to keep, matching the round's line-stats budget.
 pub const READ_BUDGET: Duration = Duration::from_secs(2);
 
 /// Physical RAM and SQLite write-transaction batch buffer for streaming
@@ -167,50 +169,48 @@ pub struct Held {
     pub kept_at: i64,
     /// A discussion is anchored to this version.
     pub anchored: bool,
+    /// Listed by the latest round itself.
+    pub latest: bool,
     /// Some round listed it as a version of a file the latest round lists, so
     /// comparing that file with the latest round can use it.
     pub needed: bool,
 }
 
-/// The versions a review drops, in the order it drops them, so that what it
-/// keeps fits in `cap` bytes (design §6.8, §8).
-///
-/// A version nothing needs goes first: no discussion is anchored to it and no
-/// comparison can use it, as when a file left the change set and its earlier
-/// versions with it. If the rest is still over the bound, the oldest go, those
-/// no discussion is anchored to before those one is, since an anchored version
-/// that goes only costs its discussion the exact line map (it is then placed by
-/// the lines it quotes), while an unanchored one costs a comparison.
+/// The versions a review drops, in the order it drops them, so that evictable
+/// unanchored earlier-round versions fit in `cap` bytes.
 #[cfg(test)]
 pub fn eviction(held: &[Held], cap: u64) -> Vec<BlobId> {
     eviction_protecting(held, &HashSet::new(), cap)
 }
 
-/// Drops versions in priority order so that non-protected versions kept by a
-/// review fit in `cap` bytes. Blobs in `protected` (such as the active round
-/// and Round 1 baseline of a non-Git review, whose content has no Git object
-/// database fallback) are never evicted and do not count against `cap`, so
-/// intermediate rounds retain their budget even on large folders.
+/// Drops versions in priority order so that evictable earlier-round versions
+/// kept by a review fit in `cap` bytes.
+///
+/// Versions belonging to the latest snapshot (`version.latest`), referenced by
+/// discussions (`version.anchored`), or listed in `protected` (such as the
+/// active round and Round 1 baseline of a non-Git review, whose content has no
+/// Git object database fallback) are never evicted and do not count against
+/// `cap`, so intermediate rounds retain their full `cap` budget even on large
+/// folders or reviews with many anchored discussions.
+///
+/// Unneeded non-protected versions go immediately; if evictable bytes still
+/// exceed `cap`, the oldest evictable versions go first.
 pub fn eviction_protecting(held: &[Held], protected: &HashSet<BlobId>, cap: u64) -> Vec<BlobId> {
+    let is_protected =
+        |version: &Held| version.latest || version.anchored || protected.contains(&version.blob);
     let mut dropped: Vec<BlobId> = held
         .iter()
-        .filter(|version| {
-            !version.anchored && !version.needed && !protected.contains(&version.blob)
-        })
+        .filter(|version| !is_protected(version) && !version.needed)
         .map(|version| version.blob.clone())
         .collect();
     let mut evictable: Vec<&Held> = held
         .iter()
-        .filter(|version| {
-            (version.anchored || version.needed) && !protected.contains(&version.blob)
-        })
+        .filter(|version| !is_protected(version) && version.needed)
         .collect();
     let mut total = evictable
         .iter()
         .fold(0u64, |total, version| total.saturating_add(version.size));
-    evictable.sort_by(|a, b| {
-        (a.anchored, a.kept_at, a.blob.as_str()).cmp(&(b.anchored, b.kept_at, b.blob.as_str()))
-    });
+    evictable.sort_by(|a, b| (a.kept_at, a.blob.as_str()).cmp(&(b.kept_at, b.blob.as_str())));
     for version in evictable {
         if total <= cap {
             break;
@@ -224,8 +224,9 @@ pub fn eviction_protecting(held: &[Held], protected: &HashSet<BlobId>, cap: u64)
 /// The versions of `files` that `sources` reads from the index or from disk,
 /// as texts to keep. Each is read the way the round reads it, so a version
 /// that has changed since the round listed its files is not kept as the
-/// round's. A readable version left out for want of room or time is counted
-/// in the log; the comparison that needs it says it was not kept.
+/// round's. Bounded by `limits.blob_bytes` per file, `limits.review_bytes`
+/// total bytes collected for the round, and `limits.read_budget` wall-clock
+/// time so opening or refreshing a large working tree stays responsive.
 pub fn collect(
     session: &ReviewSession,
     sources: &Sources,
@@ -234,9 +235,9 @@ pub fn collect(
 ) -> Vec<KeptBlob> {
     let started = Instant::now();
     let mut blobs: Vec<KeptBlob> = Vec::new();
+    let mut total: u64 = 0;
     let mut left_out: u32 = 0;
     let mut seen: HashSet<BlobId> = HashSet::new();
-    let mut total: u64 = 0;
     for file in files {
         if file.generated.is_some() || file.binary || is_submodule(file) {
             continue;

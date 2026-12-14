@@ -39,7 +39,7 @@ describe('what `@` is allowed to offer', () => {
     const { result } = renderWithClient(() => useSpaceDocuments('space-thesis', 'conv-1', 'halv'));
 
     await waitFor(() => expect(result.current.documents).toEqual([halvorsen]));
-    expect(listSpaceDocuments).toHaveBeenCalledWith('space-thesis', 'conv-1', 'halv', 8);
+    expect(listSpaceDocuments).toHaveBeenCalledWith('space-thesis', 'conv-1', 'halv', 200);
   });
 
   it('asks nothing at all while nothing is being looked up', async () => {
@@ -73,11 +73,11 @@ describe('what `@` is allowed to offer', () => {
     listSpaceDocuments.mockReturnValue(new Promise(() => {}));
     rerender({ spaceId: 'space-thesis', query: 'halvo' });
     expect(result.current.isLoading).toBe(true);
-    await waitFor(() => expect(listSpaceDocuments).toHaveBeenCalledWith('space-thesis', 'conv-1', 'halvo', 8));
+    await waitFor(() => expect(listSpaceDocuments).toHaveBeenCalledWith('space-thesis', 'conv-1', 'halvo', 200));
     expect(result.current.documents).toEqual([halvorsen]);
 
     rerender({ spaceId: 'space-other', query: 'halvo' });
-    await waitFor(() => expect(listSpaceDocuments).toHaveBeenCalledWith('space-other', 'conv-1', 'halvo', 8));
+    await waitFor(() => expect(listSpaceDocuments).toHaveBeenCalledWith('space-other', 'conv-1', 'halvo', 200));
     expect(result.current.documents).toEqual([]);
   });
 });

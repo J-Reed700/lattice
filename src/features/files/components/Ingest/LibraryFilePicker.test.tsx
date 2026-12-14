@@ -30,4 +30,22 @@ describe('reuse saved PDFs', () => {
     expect(add).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: /Use .* saved/ })).not.toBeInTheDocument();
   });
+
+  it('allows selecting more than 100 matching library files', async () => {
+    const user = userEvent.setup();
+    const add = vi.fn();
+    const docs = Array.from({ length: 120 }, (_, i) => ({
+      id: `doc-${i}`,
+      fileName: `chapter-${i}.pdf`,
+      filePath: `/library/chapter-${i}.pdf`,
+    }));
+    list.mockResolvedValue({ ok: true, data: docs });
+    render(<LibraryFilePicker onAdd={add} disabled={false} />);
+    await user.click(screen.getByRole('button', { name: 'Choose files already in library' }));
+    const selectMatching = await screen.findByRole('button', { name: 'Select matching files' });
+    expect(selectMatching).toBeEnabled();
+    await user.click(selectMatching);
+    await user.click(screen.getByRole('button', { name: 'Use 120 saved files' }));
+    expect(add).toHaveBeenCalledWith(docs.map((doc) => doc.filePath));
+  });
 });

@@ -713,13 +713,22 @@ export const chatApi = {
   compactConversation: async (
     conversationId: string,
     keepRecentMessages?: number,
-  ): Promise<ApiResult<{ compaction: Wire.CompactionRecordDto }>> =>
+  ): Promise<ApiResult<{ compaction: Wire.CompactionRecordDto; memory?: Wire.CompactionMemoryDto }>> =>
     apiCall('compact_conversation', {
       request: {
         conversationId,
         keepRecentMessages: keepRecentMessages ?? null,
       },
     }),
+
+  /**
+   * Cancels an in-flight manual `/compact` run for a conversation. Returns
+   * `true` when an active run was signalled to stop.
+   */
+  cancelConversationCompaction: async (
+    conversationId: string,
+  ): Promise<ApiResult<boolean>> =>
+    apiCall('cancel_conversation_compaction', { conversationId }),
 
   /**
    * Reads what the bounded memory layer currently holds for one conversation:

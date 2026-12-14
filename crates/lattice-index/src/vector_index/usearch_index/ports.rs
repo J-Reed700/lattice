@@ -1,5 +1,5 @@
 //! The index as a `VectorSearchPort` and a `SearchServiceTrait`.
-use super::{USearchVectorIndex, MAX_SCOPED_CANDIDATES};
+use super::{KeyState, USearchVectorIndex, HNSW_EXPANSION_SEARCH};
 use async_trait::async_trait;
 use lattice_core::application::contracts::search::engine::SearchResult;
 use lattice_core::application::contracts::search::SearchResultRecord;
@@ -16,6 +16,72 @@ use std::sync::Arc;
 /// rescore a little above or below its neighbours; the scoped search will not
 /// abandon a widening pass over a gap smaller than this.
 const RESCORE_ORDER_MARGIN: f32 = 0.05;
+
+impl USearchVectorIndex {
+    #[allow(clippy::too_many_arguments)]
+    fn collect_scoped_records(
+        &self,
+        state: &KeyState,
+        keys: &[u64],
+        distances: &[f32],
+        exact_scope: bool,
+        query_embedding: &[f32],
+        threshold: f32,
+        target_k: usize,
+        top_k: usize,
+        rescoring: bool,
+    ) -> (Vec<SearchResultRecord>, Option<f32>, Option<f32>) {
+        let mut results = Vec::new();
+        let mut best_seen: Option<f32> = None;
+        let mut worst_seen: Option<f32> = None;
+        for (&key, &distance) in keys.iter().zip(distances.iter()) {
+            let Some(id) = state.key_to_id.get(&key) else {
+                continue;
+            };
+            let (doc_id, chunk_id) = if let Some(m) = state.metadata.get(id) {
+                (&*m.document_id, m.chunk_id.as_str())
+            } else {
+                (id.as_str(), id.as_str())
+            };
+
+            // USearch cosine distance = 1.0 - cosine_similarity; rescoring
+            // replaces it with the exact full-precision cosine. Threshold
+            // is applied to the score we report, not to the lossy one.
+            let similarity = if exact_scope {
+                1.0 - distance
+            } else {
+                self.candidate_similarity(key, query_embedding, distance)
+            };
+            best_seen = Some(best_seen.map_or(similarity, |best: f32| best.max(similarity)));
+            worst_seen = Some(worst_seen.map_or(similarity, |worst: f32| worst.min(similarity)));
+            if similarity < threshold {
+                continue;
+            }
+
+            results.push(SearchResultRecord {
+                doc_id: doc_id.to_string(),
+                chunk_id: chunk_id.to_string(),
+                score: similarity,
+                content: String::new(),
+            });
+            // Rescoring reorders an approximate USearch window, so the first
+            // `top_k` matches USearch handed back are not necessarily the best
+            // `top_k`. `exact_scoped` already returns exact-scored matches in
+            // descending order.
+            if (!rescoring || exact_scope) && results.len() >= target_k {
+                break;
+            }
+        }
+
+        if rescoring && !exact_scope {
+            Self::sort_by_score_desc(&mut results, |r| r.score);
+        }
+        if results.len() > top_k {
+            results.truncate(top_k);
+        }
+        (results, best_seen, worst_seen)
+    }
+}
 
 impl VectorSearchPort for USearchVectorIndex {
     fn search(
@@ -76,18 +142,18 @@ impl VectorSearchPort for USearchVectorIndex {
             return Ok(Vec::new());
         }
         let rescoring = self.compression.is_active();
-        let mut candidate_k = self
-            .candidate_window(target_k, index_size)
-            .min(eligible_count);
+        let mut candidate_k = self.candidate_window(target_k, index_size);
         if allowed_document_ids.is_some() {
             // A predicate keeps out-of-scope neighbours out of the result set
             // but cannot conjure in-scope ones the traversal never reached, so
             // a scoped search still asks for a wider window than an open one.
-            let widened_start = target_k.saturating_mul(4).max(32).min(eligible_count);
+            let widened_start = target_k.saturating_mul(4).max(32).min(index_size);
             candidate_k = candidate_k.max(widened_start);
         }
         let maximum_candidate_k = if allowed_document_ids.is_some() {
-            target_k.max(MAX_SCOPED_CANDIDATES).min(eligible_count)
+            target_k
+                .max(self.max_hnsw_scoped_candidates)
+                .min(index_size)
         } else {
             candidate_k
         };
@@ -98,12 +164,11 @@ impl VectorSearchPort for USearchVectorIndex {
         // untouched `query_embedding` stays the reference for rescoring.
         let projected_query = self.compression.project(query_embedding)?;
 
-        // At most two bounded filtered traversals. Small scopes have already
-        // taken the exact path; large scopes do not turn an underfill into a
-        // full-index scan.
-        let mut passes = 0;
+        // Widen past `HNSW_EXPANSION_SEARCH` (`512 -> 2048 -> 8192 -> 32768`)
+        // when out-of-scope clusters starve the default HNSW beam, and fall
+        // back to `exact_scoped` over `state.document_to_keys` if filtered HNSW
+        // still underfills `target_k` without proving a score-threshold miss.
         loop {
-            passes += 1;
             let (keys, distances, exact_scope) = self.nearest(
                 &state,
                 projected_query.as_ref(),
@@ -112,87 +177,98 @@ impl VectorSearchPort for USearchVectorIndex {
                 query_embedding,
             )?;
 
-            let mut results = Vec::new();
-            // The best similarity any candidate reached. A second pass is
-            // worth doing when the scope is what emptied the window, and
-            // pointless when the threshold is: USearch returns neighbours
-            // nearest first, so a wider window can only add vectors that score
-            // lower than the ones already rejected.
-            let mut best_seen: Option<f32> = None;
-            for (&key, &distance) in keys.iter().zip(distances.iter()) {
-                let Some(id) = state.key_to_id.get(&key) else {
-                    continue;
-                };
-                let (doc_id, chunk_id) = if let Some(m) = state.metadata.get(id) {
-                    (&*m.document_id, m.chunk_id.as_str())
-                } else {
-                    (id.as_str(), id.as_str())
-                };
+            let (results, best_seen, worst_seen) = self.collect_scoped_records(
+                &state,
+                &keys,
+                &distances,
+                exact_scope,
+                query_embedding,
+                threshold,
+                target_k,
+                top_k,
+                rescoring,
+            );
 
-                // USearch cosine distance = 1.0 - cosine_similarity; rescoring
-                // replaces it with the exact full-precision cosine. Threshold
-                // is applied to the score we report, not to the lossy one.
-                let similarity = if exact_scope {
-                    1.0 - distance
-                } else {
-                    self.candidate_similarity(key, query_embedding, distance)
-                };
-                best_seen = Some(best_seen.map_or(similarity, |best: f32| best.max(similarity)));
-                if similarity < threshold {
-                    continue;
-                }
-
-                results.push(SearchResultRecord {
-                    doc_id: doc_id.to_string(),
-                    chunk_id: chunk_id.to_string(),
-                    score: similarity,
-                    content: String::new(),
-                });
-                // Rescoring reorders the window, so the first `top_k` matches
-                // USearch handed back are not necessarily the best `top_k`.
-                if !rescoring && results.len() >= target_k {
-                    break;
-                }
-            }
-
-            if rescoring {
-                Self::sort_by_score_desc(&mut results, |r| r.score);
-            }
-
-            if results.len() >= target_k || candidate_k >= eligible_count || passes >= 2 {
-                if results.len() > top_k {
-                    results.truncate(top_k);
-                }
+            if results.len() >= target_k || exact_scope || allowed_document_ids.is_none() {
                 return Ok(results);
             }
 
             // When rescoring is active the approximate order USearch returns
             // is not exactly the order of true cosine, so a vector further out
-            // can still rescore slightly higher. Give that reordering room:
-            // only stop when the nearest candidate misses by more than
-            // quantization could explain.
-            if let Some(best) = best_seen {
+            // can still rescore slightly higher. Give that reordering room, and
+            // never trust an underfilled beam (`keys.len() < candidate_k`) or a
+            // narrow scoped pass below `HNSW_EXPANSION_SEARCH` to prove that no
+            // further in-scope vector meets `threshold`.
+            //
+            // When the beam IS full (`keys.len() >= candidate_k`) and even its
+            // outermost returned neighbor (`worst_seen`) is strictly below
+            // `threshold` (with rescore margin), any remaining in-scope vectors
+            // further out are below `threshold` too — return the genuine hits
+            // collected so far without widening or falling back to `exact_scoped`.
+            let trusted_beam = keys.len() >= candidate_k
+                && (allowed_document_ids.is_none()
+                    || candidate_k >= HNSW_EXPANSION_SEARCH.min(maximum_candidate_k));
+            if trusted_beam {
                 let margin = if rescoring { RESCORE_ORDER_MARGIN } else { 0.0 };
-                if best + margin < threshold {
-                    tracing::debug!(
-                        candidate_k,
-                        best_similarity = best,
-                        threshold,
-                        "USearch search stopping: nearest candidate is below threshold"
-                    );
-                    return Ok(results);
+                let boundary = worst_seen.or(best_seen);
+                if let Some(edge) = boundary {
+                    if edge + margin < threshold {
+                        tracing::debug!(
+                            candidate_k,
+                            best_similarity = best_seen,
+                            worst_similarity = worst_seen,
+                            threshold,
+                            results_found = results.len(),
+                            "USearch search stopping: outer candidate boundary is below threshold"
+                        );
+                        return Ok(results);
+                    }
                 }
             }
 
-            tracing::debug!(
-                candidate_k,
-                target_k,
-                "USearch filtered search widening its bounded candidate window"
-            );
-            candidate_k = candidate_k
-                .saturating_mul(2)
+            if candidate_k >= maximum_candidate_k {
+                let Some(scope) = allowed_document_ids else {
+                    return Ok(results);
+                };
+                tracing::debug!(
+                    candidate_k,
+                    eligible_count,
+                    target_k,
+                    "USearch filtered HNSW underfilled target_k; falling back to exact_scoped"
+                );
+                let (exact_keys, exact_distances) = self.exact_scoped(
+                    &state,
+                    projected_query.as_ref(),
+                    query_embedding,
+                    target_k,
+                    scope,
+                )?;
+                let (exact_results, _, _) = self.collect_scoped_records(
+                    &state,
+                    &exact_keys,
+                    &exact_distances,
+                    true,
+                    query_embedding,
+                    threshold,
+                    target_k,
+                    top_k,
+                    rescoring,
+                );
+                return Ok(exact_results);
+            }
+
+            let next_k = candidate_k
+                .saturating_mul(4)
+                .max(HNSW_EXPANSION_SEARCH.saturating_mul(2))
                 .max(candidate_k.saturating_add(1))
                 .min(maximum_candidate_k);
+            tracing::debug!(
+                from_candidate_k = candidate_k,
+                to_candidate_k = next_k,
+                target_k,
+                "USearch filtered search widening candidate window past HNSW expansion"
+            );
+            candidate_k = next_k;
         }
     }
 

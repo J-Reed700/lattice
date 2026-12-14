@@ -5,16 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use tokio::sync::{broadcast, Notify};
 
-/// The last N files that failed to index in this session, newest first.
-///
-/// Deliberately in memory, not in a table: this is the *in-flight* state of a run,
-/// which `IndexingState` already owns and which `get_index_progress` already reads.
-/// Persisting it would create a second source of truth for "how is indexing going".
-/// It is cleared by `reset()` at the start of every run, and the UI says
-/// "since this run started" rather than implying a permanent record.
-pub const MAX_TRACKED_FAILURES: usize = 50;
-
 /// One file that failed during the current indexing run.
+///
+/// Failures live deliberately in memory, not in a table: this is the *in-flight*
+/// state of a run, owned by `IndexingState` and read by `get_index_progress`.
+/// It is cleared by `reset()` at the start of every run.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexingFailure {
@@ -43,8 +38,7 @@ pub struct IndexingState {
     /// If true, running indexing jobs should stop as soon as possible
     cancellation_requested: Arc<AtomicBool>,
 
-    /// Files that failed during the current run, newest first, bounded at
-    /// `MAX_TRACKED_FAILURES`.
+    /// Files that failed during the current run, newest first.
     failures: Arc<RwLock<VecDeque<IndexingFailure>>>,
 
     /// Pause flag for the directory-index loop. The indexing actor keeps its
@@ -96,7 +90,7 @@ impl IndexingState {
         self.resume();
     }
 
-    /// Record a file that failed. Oldest entries fall off at `MAX_TRACKED_FAILURES`.
+    /// Record a file that failed during the active indexing run (newest first).
     pub fn record_failure(&self, path: &std::path::Path, reason: String) {
         let failure = IndexingFailure {
             path: path.display().to_string(),
@@ -116,9 +110,6 @@ impl IndexingState {
 
         if let Ok(mut failures) = self.failures.write() {
             failures.push_front(failure);
-            while failures.len() > MAX_TRACKED_FAILURES {
-                failures.pop_back();
-            }
         }
     }
 
@@ -127,6 +118,15 @@ impl IndexingState {
         self.failures
             .read()
             .map(|f| f.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Up to `limit` most recent failures (newest first) for bounded IPC polling
+    /// snapshots, without discarding older failures held in memory.
+    pub fn recent_failures(&self, limit: usize) -> Vec<IndexingFailure> {
+        self.failures
+            .read()
+            .map(|f| f.iter().take(limit).cloned().collect())
             .unwrap_or_default()
     }
 
@@ -276,20 +276,17 @@ mod tests {
     }
 
     #[test]
-    fn record_failure_is_bounded_at_max_tracked_failures() {
+    fn record_failure_retains_all_failures_for_current_run() {
         let state = IndexingState::new();
-        for i in 0..(MAX_TRACKED_FAILURES + 10) {
+        for i in 0..60 {
             state.record_failure(Path::new(&format!("/vault/{}.pdf", i)), "boom".to_string());
         }
 
         let failures = state.failures();
-        assert_eq!(failures.len(), MAX_TRACKED_FAILURES);
-        // Newest first: the last file recorded is at the head, the oldest fell off.
-        assert_eq!(
-            failures[0].path,
-            format!("/vault/{}.pdf", MAX_TRACKED_FAILURES + 9)
-        );
-        assert!(failures.iter().all(|f| f.path != "/vault/0.pdf"));
+        assert_eq!(failures.len(), 60);
+        // Newest first, with all failures preserved until reset().
+        assert_eq!(failures[0].path, "/vault/59.pdf");
+        assert_eq!(failures[59].path, "/vault/0.pdf");
     }
 
     #[test]
@@ -333,8 +330,8 @@ mod tests {
 
     /// `clear_indexing_failure` is this call behind a command. Dismissing a row
     /// has to change what every later reader of the snapshot sees, and an
-    /// unknown path (aged out past `MAX_TRACKED_FAILURES`, or cleared by a new
-    /// run) must be a no-op rather than a failure the UI has to explain.
+    /// unknown path (already dismissed or cleared by a new run) must be a no-op
+    /// rather than a failure the UI has to explain.
     #[test]
     fn clearing_a_failure_changes_the_snapshot_every_view_reads() {
         let state = IndexingState::new();

@@ -8,8 +8,63 @@ use crate::references::course_index::write_version;
 use lattice_core::shared::constants::{
     DEFAULT_KEYWORD_FUSION_WEIGHT, DEFAULT_VECTOR_FUSION_WEIGHT,
 };
-use lattice_index::passage_index::text_search::{match_words, WordMatch};
+use lattice_index::passage_index::text_search::query_terms;
 use std::collections::HashMap;
+
+/// Query-cost batching ceiling: FTS5 uses its own query parser (`fts5ExprNew`) and
+/// opens an inverted posting-list cursor per `OR` term. Multi-subtopic lexical queries
+/// interleave terms across subtopics and execute disjoint 256-term FTS5 batches summed
+/// additively so every subtopic's terms contribute without blowing up single-query FTS5
+/// posting-list scan cost.
+const FTS_MAX_TERMS_PER_QUERY: usize = 256;
+
+fn subtopic_terms(query: &str) -> Vec<String> {
+    let tokens: Vec<&str> = query
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|raw| raw.chars().count() >= 2)
+        .collect();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for chunk in tokens.chunks(FTS_MAX_TERMS_PER_QUERY) {
+        for term in query_terms(&chunk.join(" ")) {
+            if seen.insert(term.clone()) {
+                out.push(term);
+            }
+        }
+    }
+    out
+}
+
+fn round_robin_unique(per_query: Vec<Vec<String>>) -> Vec<String> {
+    let max_len = per_query.iter().map(Vec::len).max().unwrap_or(0);
+    let mut seen = HashSet::new();
+    let mut interleaved = Vec::new();
+    for idx in 0..max_len {
+        for list in &per_query {
+            if let Some(term) = list.get(idx) {
+                if seen.insert(term.clone()) {
+                    interleaved.push(term.clone());
+                }
+            }
+        }
+    }
+    interleaved
+}
+
+fn interleaved_whole_word_batches(queries: &[&str]) -> Vec<String> {
+    let terms = round_robin_unique(queries.iter().map(|query| subtopic_terms(query)).collect());
+    terms
+        .chunks(FTS_MAX_TERMS_PER_QUERY)
+        .filter(|chunk| !chunk.is_empty())
+        .map(|chunk| {
+            chunk
+                .iter()
+                .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+                .collect::<Vec<_>>()
+                .join(" OR ")
+        })
+        .collect()
+}
 
 /// One passage as a search ranked it: its id, its score, and its best rank
 /// and score in a dense and in a full-text list.
@@ -148,19 +203,45 @@ impl<'a> ReferenceCollection<'a> {
                     .collect()
             }
             None => {
-                let Some(expression) = match_words(&queries.join(" "), WordMatch::Whole) else {
+                let batches = interleaved_whole_word_batches(queries);
+                if batches.is_empty() {
                     return Ok((Vec::new(), 0));
-                };
-                store
-                    .full_text(&expression, allowed, fetch)
-                    .await?
-                    .into_iter()
-                    .enumerate()
-                    .map(|(rank, (id, bm25))| {
-                        let relevance = (-bm25).max(0.0);
-                        (id, relevance, None, Some((rank, relevance as f32)))
-                    })
-                    .collect()
+                }
+                if let [single] = batches.as_slice() {
+                    store
+                        .full_text(single, allowed, fetch)
+                        .await?
+                        .into_iter()
+                        .enumerate()
+                        .map(|(rank, (id, bm25))| {
+                            let relevance = (-bm25).max(0.0);
+                            (id, relevance, None, Some((rank, relevance as f32)))
+                        })
+                        .collect()
+                } else {
+                    let per_batch_limit = fetch.saturating_mul(batches.len());
+                    let mut summed: HashMap<i64, f64> = HashMap::new();
+                    for expression in &batches {
+                        for (id, bm25) in store
+                            .full_text(expression, allowed, per_batch_limit)
+                            .await?
+                        {
+                            *summed.entry(id).or_default() += (-bm25).max(0.0);
+                        }
+                    }
+                    let mut merged: Vec<(i64, f64)> = summed.into_iter().collect();
+                    merged.sort_by(|(id_a, score_a), (id_b, score_b)| {
+                        score_b.total_cmp(score_a).then_with(|| id_a.cmp(id_b))
+                    });
+                    merged.truncate(fetch);
+                    merged
+                        .into_iter()
+                        .enumerate()
+                        .map(|(rank, (id, relevance))| {
+                            (id, relevance, None, Some((rank, relevance as f32)))
+                        })
+                        .collect()
+                }
             }
         };
         let found = ranked.len();

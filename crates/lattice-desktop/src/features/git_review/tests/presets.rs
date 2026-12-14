@@ -103,10 +103,9 @@ async fn saving_under_an_existing_id_changes_the_preset_and_keeps_its_place() {
 }
 
 #[tokio::test]
-async fn a_name_is_trimmed_and_kept_in_bounds() {
+async fn a_name_is_trimmed_and_requires_non_empty_text() {
     let h = Harness::new().await;
-    let too_long = "n".repeat(81);
-    for bad in ["", "   ", too_long.as_str()] {
+    for bad in ["", "   "] {
         let refused = h
             .service
             .save_preset(None, None, bad, &Filter::default())
@@ -114,6 +113,14 @@ async fn a_name_is_trimmed_and_kept_in_bounds() {
         assert!(matches!(refused, Err(AppError::InvalidInput(_))), "{bad:?}");
     }
     assert!(h.service.presets(None).await.unwrap().is_empty());
+
+    let long_name = "n".repeat(120);
+    let saved = h
+        .service
+        .save_preset(None, None, &long_name, &Filter::default())
+        .await
+        .unwrap();
+    assert_eq!(saved.name, long_name);
 }
 
 #[tokio::test]

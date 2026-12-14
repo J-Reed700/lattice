@@ -2,11 +2,9 @@
 //! where two commits meet, and walking commits.
 
 use crate::error::{
-    ambiguous_revision, bad_revision, history_too_long, no_revision, not_a_commit,
-    not_one_revision, read_failed,
+    ambiguous_revision, bad_revision, no_revision, not_a_commit, not_one_revision, read_failed,
 };
 use crate::ids::{commit_id, message_text, object_id, signature, subject, tree_id};
-use crate::limits::HISTORY_SCAN_COMMITS;
 use crate::lookup;
 use crate::repo::GixRepository;
 use gix::revision::walk::{CommitTimeOrder, Sorting};
@@ -85,8 +83,7 @@ pub(crate) fn merge_base(
 /// version of the path differs from at least one parent's, so a merge that
 /// brought the change in from a side branch counts, and one that is the same
 /// as all of its parents doesn't (`git log --full-history -- <path>`). A root
-/// commit counts when it has the path. At most [`HISTORY_SCAN_COMMITS`]
-/// commits are examined looking for them; more is an error.
+/// commit counts when it has the path.
 pub(crate) fn commits(
     repo: &GixRepository,
     range: &CommitRange,
@@ -111,17 +108,9 @@ pub(crate) fn commits(
         .all()
         .map_err(|err| read_failed("the repository's history", err))?;
     let mut found = Vec::new();
-    let mut scanned = 0usize;
     for item in walk {
         let info = item.map_err(|err| read_failed("the repository's history", err))?;
         if let Some(path) = path {
-            scanned += 1;
-            // Looking for a path's commits can mean going through every
-            // commit there is; past the bound the search says so, rather
-            // than hand back a list that only looks complete.
-            if scanned > HISTORY_SCAN_COMMITS {
-                return Err(history_too_long(path.as_str(), HISTORY_SCAN_COMMITS));
-            }
             let parents: Vec<ObjectId> = info.parent_ids.iter().copied().collect();
             if !touches(&handle, info.id, &parents, path)? {
                 continue;

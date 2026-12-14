@@ -46,7 +46,7 @@ pub struct PassRequest {
     pub snapshot_id: String,
     /// The chat the drafts are written for.
     pub conversation_id: String,
-    /// The files to read, in order: at most `PASS_MAX_FILES`.
+    /// The files to read, in order.
     pub files: Vec<String>,
     pub verify: bool,
     /// Files the filter showed that the pass does not read.

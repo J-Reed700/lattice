@@ -7,9 +7,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use crate::assessment_engine::checks::{
-    comparable, validate_candidate, MULTI_SELECT_OPTIONS, SINGLE_CHOICE_OPTIONS, TRUE_FALSE,
-};
+use crate::assessment_engine::checks::{comparable, validate_candidate, TRUE_FALSE};
 use crate::assessment_engine::{
     LearningAssessmentCandidate, LearningAssessmentKey, LearningItemFormat,
 };
@@ -461,22 +459,12 @@ fn question_form(format: LearningItemFormat) -> Vec<FieldSpec> {
     }];
     match format {
         LearningItemFormat::SingleChoice | LearningItemFormat::MultiSelect => {
-            let (min_items, max_items) = match format {
-                LearningItemFormat::SingleChoice => (
-                    u32::try_from(*SINGLE_CHOICE_OPTIONS.start()).unwrap_or(2),
-                    u32::try_from(*SINGLE_CHOICE_OPTIONS.end()).unwrap_or(8),
-                ),
-                _ => (
-                    u32::try_from(*MULTI_SELECT_OPTIONS.start()).unwrap_or(4),
-                    u32::try_from(*MULTI_SELECT_OPTIONS.end()).unwrap_or(6),
-                ),
-            };
             form.push(FieldSpec::List {
                 path: "/choices".into(),
                 label: "Choices".into(),
                 item_label: "Choice".into(),
-                min_items,
-                max_items: Some(max_items),
+                min_items: 2,
+                max_items: None,
                 item: vec![
                     FieldSpec::Text {
                         path: "/text".into(),

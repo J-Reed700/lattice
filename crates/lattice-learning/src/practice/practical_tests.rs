@@ -1579,7 +1579,8 @@ async fn a_long_practical_activity_is_read_not_refused() -> Result<()> {
     let long_brief = "Write up the result and why it holds. ".repeat(350);
     let long_name = "R".repeat(150);
     let long_description = "Explains the tradeoffs and checks them. ".repeat(30);
-    let big_file = serde_json::json!([{"path": "work/notes.txt", "content": "x".repeat(100_000)}]);
+    let big_file =
+        serde_json::json!([{"path": "work/notes.txt", "content": "x".repeat(300 * 1024)}]);
     for (what, reply) in [
         (
             "a short activity",
@@ -1827,6 +1828,12 @@ async fn a_learners_long_interview_turn_is_held_to_the_chat_limit() -> Result<()
     let repository = LearningPracticalRepository::new(database.clone());
     let (_, activity_id) = activity(&repository, &programs, &program_id, &lesson_id).await?;
     let session_id = id();
+    let long_learner_role =
+        "Principal Distributed Storage Systems Architect & Incident Commander ".repeat(3);
+    let long_counterpart_role =
+        "Staff Site Reliability Engineering Peer Reviewer & Escalation Lead ".repeat(3);
+    assert!(long_learner_role.chars().count() > 100);
+    assert!(long_counterpart_role.chars().count() > 100);
     repository
         .start_simulation(
             &StartLearningSimulationRequestDto {
@@ -1836,8 +1843,8 @@ async fn a_learners_long_interview_turn_is_held_to_the_chat_limit() -> Result<()
                 activity_id,
                 expected_activity_revision: 0,
                 practice_session_id: None,
-                learner_role: "Engineer".into(),
-                counterpart_role: "Reviewer".into(),
+                learner_role: long_learner_role,
+                counterpart_role: long_counterpart_role,
             },
             "start-payload",
         )
@@ -1860,18 +1867,11 @@ async fn a_learners_long_interview_turn_is_held_to_the_chat_limit() -> Result<()
         .append_simulation_turn(&turn(0, pasted_code), &reply, "pasted")
         .await;
     assert!(pasted.is_ok(), "pasted code: {:?}", pasted.err());
-    let at_the_limit = repository
-        .append_simulation_turn(
-            &turn(1, "x".repeat(MAX_CHAT_MESSAGE_CHARS)),
-            &reply,
-            "at-the-limit",
-        )
+    let large_turn_len = MAX_CHAT_MESSAGE_CHARS.min(200_000);
+    let large_turn = repository
+        .append_simulation_turn(&turn(1, "x".repeat(large_turn_len)), &reply, "large-turn")
         .await;
-    assert!(
-        at_the_limit.is_ok(),
-        "at the limit: {:?}",
-        at_the_limit.err()
-    );
+    assert!(large_turn.is_ok(), "large turn: {:?}", large_turn.err());
     let over = repository
         .append_simulation_turn(
             &turn(2, "x".repeat(MAX_CHAT_MESSAGE_CHARS + 1)),
@@ -1895,13 +1895,18 @@ async fn a_learners_long_practical_request_is_held_to_the_chat_limit() -> Result
         ("Reasoning", "Explains the relevant tradeoffs."),
         serde_json::json!([]),
     );
+    let within_model_window = MAX_CHAT_MESSAGE_CHARS.min(200_000);
     for (what, brief, accepted) in [
         (
             "pasted code",
             "def step(x):\n    return x + 1\n".repeat(1_000),
             true,
         ),
-        ("the chat limit", "x".repeat(MAX_CHAT_MESSAGE_CHARS), true),
+        (
+            "large request within model window",
+            "x".repeat(within_model_window),
+            true,
+        ),
         (
             "past the chat limit",
             "x".repeat(MAX_CHAT_MESSAGE_CHARS + 1),
@@ -1942,4 +1947,79 @@ fn the_boundary_and_the_checks_behind_it_share_one_limit() {
     assert!(validate_learner_turn(&at_the_limit).is_ok());
     assert!(validate_learner_turn(&over).is_err());
     assert!(validate_learner_turn("  ").is_err());
+}
+
+#[tokio::test]
+async fn practical_draft_scales_across_many_files_and_large_fixtures_within_two_mib() -> Result<()>
+{
+    use crate::lab_runtime::LearningLabFile;
+    let (_, database, program_id, lesson_id, _) = fixture().await?;
+    let programs = LearningRepository::new(database.clone());
+    let repository = LearningPracticalRepository::new(database.clone());
+    let activity_id = id();
+    let request = GenerateLearningPracticalActivityRequestDto {
+        operation_id: id(),
+        activity_id: activity_id.clone(),
+        program_id: program_id.clone(),
+        lesson_id,
+        expected_program_revision: programs.get(&program_id).await?.summary.revision,
+        kind: LearningPracticalActivityKind::Project,
+        learner_brief: "Refactor a multi-file package with a large fixture.".into(),
+        practice_mode: LearningPracticeMode::Practice,
+        allowed_aids: vec![],
+        runtime_profile_id: None,
+        builtin_runtime: None,
+        interview_target: None,
+    };
+    let mut act = generated();
+    act.files = (0..80)
+        .map(|idx| GeneratedPracticalFile {
+            path: format!("src/mod_{idx:03}/part.py"),
+            role: PracticalFileRole::Starter,
+            content: format!("VALUE = {idx}\n"),
+            editable: true,
+        })
+        .collect();
+    repository
+        .save_generated_activity(&request, &act, "fixture-model", "many-files-create")
+        .await?;
+
+    let mut draft_files: Vec<LearningLabFile> = act
+        .files
+        .iter()
+        .map(|file| LearningLabFile {
+            path: file.path.clone(),
+            content: file.content.clone(),
+        })
+        .collect();
+    // Over 256 KiB single starter file across 80 files succeeds within the 2 MiB budget.
+    draft_files[0].content = "x".repeat(300 * 1024);
+    let save_ok = SaveLearningPracticalDraftRequestDto {
+        operation_id: id(),
+        program_id: program_id.clone(),
+        activity_id: activity_id.clone(),
+        activity_revision: 0,
+        expected_draft_revision: 0,
+        files: draft_files.clone(),
+    };
+    let saved = repository.save_draft(&save_ok, "many-and-large-ok").await?;
+    assert_eq!(saved.draft_revision, 1);
+    assert_eq!(saved.files.len(), 80);
+    assert_eq!(saved.files[0].content.len(), 300 * 1024);
+
+    // Exceeding the physical 2 MiB sandbox budget is rejected.
+    draft_files[0].content = "x".repeat(2 * 1024 * 1024 + 1);
+    let save_too_large = SaveLearningPracticalDraftRequestDto {
+        operation_id: id(),
+        program_id,
+        activity_id,
+        activity_revision: 0,
+        expected_draft_revision: 1,
+        files: draft_files,
+    };
+    assert!(repository
+        .save_draft(&save_too_large, "over-two-mib")
+        .await
+        .is_err());
+    Ok(())
 }

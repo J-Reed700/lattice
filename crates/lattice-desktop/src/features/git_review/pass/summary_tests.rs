@@ -50,7 +50,7 @@ fn every_bound_a_pass_hit_is_said() {
         ..summary()
     };
 
-    let text = message(&hit, 4, Some(Stop::CallLimit));
+    let text = message(&hit, 4, None);
 
     assert!(text.contains("The second look dropped 2 drafts."), "{text}");
     assert!(
@@ -68,9 +68,8 @@ fn every_bound_a_pass_hit_is_said() {
         text.contains("1 change was too large for one call and was cut."),
         "{text}"
     );
-    assert!(text.contains("4 files not read: binary, generated or submodule files, and any past the limit of 200 files for one pass."), "{text}");
     assert!(
-        text.contains("Stopped early at the limit of 400 model calls for one pass."),
+        text.contains("4 files not read: binary, generated or submodule files."),
         "{text}"
     );
 }

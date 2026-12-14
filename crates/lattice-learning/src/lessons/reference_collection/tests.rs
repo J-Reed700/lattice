@@ -643,3 +643,50 @@ async fn additive_reopen_reuses_in_memory_store_while_edits_and_removals_rebuild
     assert_eq!(expanded.retrieve("ASCIIIdentifiers", 5).await?.len(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn multi_subtopic_ranking_never_starves_later_subtopics_behind_early_stopwords_or_filler(
+) -> Result<()> {
+    let target = LearningSourceDto {
+        id: "quorum-doc".into(),
+        title: "Quorum leases".into(),
+        url: None,
+        excerpt: "A zephyrmill_quorum_lease prevents split-brain writes across replicas.".into(),
+        acquired_at: 1,
+    };
+    let noise = LearningSourceDto {
+        id: "noise-doc".into(),
+        title: "General overview".into(),
+        url: None,
+        excerpt: "General background material without the target protocol.".into(),
+        acquired_at: 1,
+    };
+    let sources = [noise, target];
+    let collection = ReferenceCollection::lexical(&sources)?;
+
+    let early_stopwords =
+        "the and of to in for with on at by from about into through after over between under "
+            .repeat(30);
+    let early_filler = (0..320)
+        .map(|idx| format!("unmatched_filler_term_{idx}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let ranked = collection
+        .rank(
+            &[
+                early_stopwords.as_str(),
+                early_filler.as_str(),
+                "how does zephyrmill_quorum_lease prevent split brain",
+            ],
+            &super::Scope::All,
+            5,
+        )
+        .await?;
+    assert!(
+        ranked
+            .iter()
+            .any(|hit| hit.passage.source_id == "quorum-doc"),
+        "expected quorum-doc in {ranked:?}"
+    );
+    Ok(())
+}

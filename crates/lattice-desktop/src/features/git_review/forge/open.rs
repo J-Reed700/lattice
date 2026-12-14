@@ -13,9 +13,7 @@ use crate::features::git_review::globs::GlobSet;
 use crate::features::git_review::repository::{
     self, LinkState, ReviewRecord, SnapshotRecord, SnapshotSource, StoredValidators,
 };
-use crate::features::git_review::service::{
-    blocking, fresh_id, root_key, GitReviewService, MAX_TITLE_CHARS,
-};
+use crate::features::git_review::service::{blocking, fresh_id, root_key, GitReviewService};
 use crate::features::git_review::session::{BuiltSnapshot, Resolved, ReviewSession};
 use lattice_core::application::contracts::git_review::{GitReviewDto, StalenessDto};
 use lattice_core::application::ports::forge::{CrRevisions, Fetched, ForgeReadPort, Validators};
@@ -102,13 +100,7 @@ impl GitReviewService {
 
         let now = self.now();
         let comparison = ComparisonSpec::ChangeRequest(cr.clone());
-        let title = request
-            .summary
-            .title
-            .trim()
-            .chars()
-            .take(MAX_TITLE_CHARS)
-            .collect::<String>();
+        let title = request.summary.title.trim().to_owned();
         let review = ReviewRecord {
             id: fresh_id(ReviewId::parse)?,
             root: local

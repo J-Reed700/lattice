@@ -26,7 +26,7 @@ mod validation;
 
 use crate::{
     dto::LearningProgramDto,
-    pack::{decode_learning_pack, encode_learning_pack, DecodedLearningPack},
+    pack::{decode_learning_pack, encode_learning_pack_with_manifest, DecodedLearningPack},
     persistence::{hash, now},
     portability_dto::*,
 };
@@ -186,9 +186,8 @@ impl LearningPackRepository {
             },
         };
         let snapshot = export::snapshot(&self.db, &req.program_id, &req.options).await?;
-        let bytes = encode_learning_pack(snapshot)?;
+        let (bytes, manifest) = encode_learning_pack_with_manifest(snapshot)?;
         files::atomic_write(&path, &bytes).await?;
-        let manifest = decode_learning_pack(&bytes)?.manifest;
         let destination = path.to_string_lossy().into_owned();
         records::record_export(&self.db, req, &payload, destination, manifest)
             .await

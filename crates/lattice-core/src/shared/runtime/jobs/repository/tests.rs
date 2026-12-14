@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use super::super::{JobStatus, NewJob, StagedResult};
-use super::{JobStore, JOB_COLUMNS};
+use super::super::{Backoff, Deferral, JobStatus, NewJob, StagedResult};
+use super::{JobStore, ERROR_LIMIT, JOB_COLUMNS};
 use crate::shared::error::Result;
 use crate::shared::persistence::Database;
 use serde_json::json;
@@ -177,5 +177,53 @@ async fn rank_first_in_moves_job_strictly_first_without_drifting_when_already_fi
         .map(|j| j.id)
         .collect();
     assert_eq!(due, vec![third, first, second]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn fail_and_defer_preserve_multiline_diagnostics_past_2000_chars_up_to_64_kib_guard(
+) -> Result<()> {
+    let db = database().await;
+    let store = JobStore::new(db);
+
+    let stacktrace = "frame: compiler diagnostic line\n".repeat(400);
+    assert!(stacktrace.chars().count() > 10_000 && stacktrace.chars().count() < ERROR_LIMIT);
+
+    let id = store.submit(&job("diag-op", Some("course"))).await?.id;
+    let _ = store.claim(&id).await?.unwrap();
+    assert!(
+        store
+            .defer(
+                &id,
+                &Deferral {
+                    code: "transient".into(),
+                    message: stacktrace.clone(),
+                    progress_message: "Retrying".into(),
+                    activity: None,
+                },
+                Backoff {
+                    initial: std::time::Duration::ZERO,
+                    max: std::time::Duration::ZERO,
+                },
+            )
+            .await?
+    );
+    assert_eq!(
+        store.get(&id).await?.error_message.as_deref(),
+        Some(stacktrace.as_str())
+    );
+
+    let _ = store.claim(&id).await?.unwrap();
+    let runaway = "e".repeat(ERROR_LIMIT + 500);
+    assert!(store.fail(&id, "fatal", &runaway).await?);
+    assert_eq!(
+        store
+            .get(&id)
+            .await?
+            .error_message
+            .as_deref()
+            .map(|m| m.chars().count()),
+        Some(ERROR_LIMIT)
+    );
     Ok(())
 }

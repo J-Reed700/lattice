@@ -38,6 +38,36 @@ describe('ChatDropStaging', () => {
     expect(screen.queryByText('Add to this conversation')).not.toBeInTheDocument();
   });
 
+  it('expands all staged files past the initial 3 so any file can be inspected and removed', async () => {
+    const user = userEvent.setup();
+    const onRemove = vi.fn();
+    const staged = Array.from({ length: 5 }, (_, i) => ({
+      path: `/vault/doc-${i + 1}.pdf`,
+      name: `doc-${i + 1}.pdf`,
+    }));
+
+    render(
+      <TooltipProvider>
+        <ChatDropStaging staged={staged} isImporting={false} onRemove={onRemove} onClear={noop} />
+      </TooltipProvider>
+    );
+
+    expect(screen.getByText('doc-1.pdf')).toBeInTheDocument();
+    expect(screen.getByText('doc-3.pdf')).toBeInTheDocument();
+    expect(screen.queryByText('doc-4.pdf')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '+2 more' }));
+    expect(screen.getByText('doc-4.pdf')).toBeInTheDocument();
+    expect(screen.getByText('doc-5.pdf')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Remove doc-5.pdf' }));
+    expect(onRemove).toHaveBeenCalledWith('/vault/doc-5.pdf');
+
+    await user.click(screen.getByRole('button', { name: 'Show fewer' }));
+    expect(screen.queryByText('doc-5.pdf')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '+2 more' })).toBeInTheDocument();
+  });
+
   describe('pictures', () => {
     const picture = (n: number) => ({
       id: String(n).repeat(32), ref: `att-${n}`, fileName: `${String(n).repeat(32)}.jpg`, mime: 'image/jpeg',

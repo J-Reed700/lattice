@@ -39,7 +39,7 @@ pub struct GenerateSingleEmbeddingResponseDto {
 /// generation multiple times, especially for GPU-based models.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GenerateBatchEmbeddingsRequestDto {
-    /// The texts to generate embeddings for (1-100 items)
+    /// The texts to generate embeddings for
     pub texts: Vec<String>,
 }
 

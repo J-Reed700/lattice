@@ -42,7 +42,7 @@ use lattice_core::shared::http::{
     auth_header_map, loopback_client_builder, reqwest_client_builder,
 };
 use parking_lot::Mutex;
-use reqwest::header::{HeaderMap, ACCEPT, CONTENT_TYPE, ETAG, IF_NONE_MATCH, LOCATION};
+use reqwest::header::{HeaderMap, ACCEPT, CONTENT_TYPE, IF_NONE_MATCH, LOCATION};
 use reqwest::{Method, Response, StatusCode, Url};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -66,11 +66,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const ERROR_BODY_LIMIT: u64 = 16 * 1024;
 /// The most JSON read for one answer.
 const JSON_BODY_LIMIT: u64 = 64 * 1024 * 1024;
-/// The most JSON read across the pages of one list. A list is held whole, so
-/// a limit a page at a time (dozens of pages of up to 64 MiB) would be
-/// gigabytes: past this a list stops after the page that took it there, and
-/// says it has more, as it does at its page limit.
-const PAGES_BODY_LIMIT: u64 = 64 * 1024 * 1024;
+/// Physical OOM protection across the pages of one paginated list (`64 MiB`).
+/// A list is materialized in memory, so unbounded multi-page responses stop
+/// cleanly once total JSON bytes cross this bound and report `more = true`.
+pub(crate) const PAGES_BODY_LIMIT: u64 = 64 * 1024 * 1024;
 /// How many redirects a read follows.
 pub(crate) const MAX_REDIRECTS: u32 = 3;
 /// How many times a request goes again after a rate-limit reply.
@@ -98,6 +97,17 @@ impl Default for Pacing {
 pub(crate) enum Conditional<T> {
     NotModified,
     Modified { value: T, etag: Option<String> },
+}
+
+/// One JSON object page together with its ETag, `Link` / `X-Next-Page` cursor,
+/// and raw byte length (for envelope-paginated endpoints like GitHub Search
+/// and Check Runs).
+#[derive(Debug)]
+pub(crate) struct JsonPage<T> {
+    pub value: T,
+    pub etag: Option<String>,
+    pub next: Option<u32>,
+    pub size: u64,
 }
 
 /// Items from consecutive pages.
@@ -310,6 +320,32 @@ impl ApiClient {
         url: Url,
         seen: Option<&str>,
     ) -> Result<Conditional<T>> {
+        match self.get_json_page_etag(url, seen).await? {
+            Conditional::NotModified => Ok(Conditional::NotModified),
+            Conditional::Modified { value, etag } => Ok(Conditional::Modified {
+                value: value.value,
+                etag,
+            }),
+        }
+    }
+
+    /// One JSON object page plus its next-page header and byte size.
+    pub(crate) async fn get_json_page<T: DeserializeOwned>(&self, url: Url) -> Result<JsonPage<T>> {
+        match self.get_json_page_etag(url, None).await? {
+            Conditional::Modified { value, .. } => Ok(value),
+            Conditional::NotModified => Err(AppError::InternalError(
+                "A forge answered 'not modified' to a request that asked nothing of the kind"
+                    .into(),
+            )),
+        }
+    }
+
+    /// [`Self::get_json_page`], sending `seen` as `If-None-Match`.
+    pub(crate) async fn get_json_page_etag<T: DeserializeOwned>(
+        &self,
+        url: Url,
+        seen: Option<&str>,
+    ) -> Result<Conditional<JsonPage<T>>> {
         let response = self
             .execute(&self.get_call(url, self.accept(), seen))
             .await?;
@@ -317,15 +353,25 @@ impl ApiClient {
             return Ok(Conditional::NotModified);
         }
         let etag = etag_of(&response);
-        let value = self.read_json(response).await?;
-        Ok(Conditional::Modified { value, etag })
+        let next = self.next_page(response.headers());
+        let (value, size) = self.read_json_counted(response).await?;
+        Ok(Conditional::Modified {
+            value: JsonPage {
+                value,
+                etag: etag.clone(),
+                next,
+                size,
+            },
+            etag,
+        })
     }
 
-    /// Every item of a paginated list, up to `max_pages` pages.
+    /// Every item of a paginated list, up to `max_pages` pages (and bounded by
+    /// [`PAGES_BODY_LIMIT`] physical OOM protection).
     pub(crate) async fn get_pages<T: DeserializeOwned>(
         &self,
         url: Url,
-        max_pages: u32,
+        max_pages: usize,
     ) -> Result<Pages<T>> {
         match self.get_pages_etag(url, None, max_pages).await? {
             Conditional::Modified { value, .. } => Ok(value),
@@ -343,7 +389,7 @@ impl ApiClient {
         &self,
         url: Url,
         seen: Option<&str>,
-        max_pages: u32,
+        max_pages: usize,
     ) -> Result<Conditional<Pages<T>>> {
         self.get_pages_within(url, seen, max_pages, PAGES_BODY_LIMIT)
             .await
@@ -355,15 +401,16 @@ impl ApiClient {
         &self,
         url: Url,
         seen: Option<&str>,
-        max_pages: u32,
+        max_pages: usize,
         body_limit: u64,
     ) -> Result<Conditional<Pages<T>>> {
         let mut items: Vec<T> = Vec::new();
         let mut read = 0u64;
         let mut etag = None;
         let mut total = None;
-        let mut fetched = 0u32;
+        let mut fetched = 0usize;
         let mut page_url = url.clone();
+        let mut seen_pages = std::collections::HashSet::from([1u32]);
         loop {
             let first = fetched == 0;
             let call = self.get_call(
@@ -385,10 +432,11 @@ impl ApiClient {
             }
             let next = self.next_page(response.headers());
             let (mut batch, size): (Vec<T>, u64) = self.read_json_counted(response).await?;
+            let batch_empty = batch.is_empty();
             items.append(&mut batch);
             read = read.saturating_add(size);
             fetched += 1;
-            let Some(next) = next else {
+            let Some(next) = next.filter(|page| !batch_empty && seen_pages.insert(*page)) else {
                 return Ok(Conditional::Modified {
                     value: Pages {
                         items,
@@ -511,6 +559,18 @@ impl ApiClient {
         query: &str,
         variables: &serde_json::Value,
     ) -> Result<T> {
+        self.graphql(query, variables, false)
+            .await
+            .map(|(data, _)| data)
+    }
+
+    /// [`Self::graphql_query`] also returning raw response byte length so
+    /// multi-page GraphQL walks can enforce [`PAGES_BODY_LIMIT`].
+    pub(crate) async fn graphql_query_counted<T: DeserializeOwned>(
+        &self,
+        query: &str,
+        variables: &serde_json::Value,
+    ) -> Result<(T, u64)> {
         self.graphql(query, variables, false).await
     }
 
@@ -520,7 +580,9 @@ impl ApiClient {
         query: &str,
         variables: &serde_json::Value,
     ) -> Result<T> {
-        self.graphql(query, variables, true).await
+        self.graphql(query, variables, true)
+            .await
+            .map(|(data, _)| data)
     }
 
     async fn graphql<T: DeserializeOwned>(
@@ -528,7 +590,7 @@ impl ApiClient {
         query: &str,
         variables: &serde_json::Value,
         write: bool,
-    ) -> Result<T> {
+    ) -> Result<(T, u64)> {
         let url = self.graphql_url()?;
         let body = serde_json::json!({ "query": query, "variables": variables });
         let mut limited = 0u32;
@@ -537,7 +599,8 @@ impl ApiClient {
             call.write = write;
             let response = self.execute(&call).await?;
             let headers = response.headers().clone();
-            let envelope: GraphqlEnvelope<T> = self.read_json(response).await?;
+            let (envelope, size): (GraphqlEnvelope<T>, u64) =
+                self.read_json_counted(response).await?;
             if let Some(error) = envelope.errors.first() {
                 if error.kind.as_deref() == Some("RATE_LIMITED") {
                     // GraphQL says it with a 200 and an error, but sends the
@@ -563,12 +626,13 @@ impl ApiClient {
                 }
                 return Err(self.graphql_error(error));
             }
-            return envelope.data.ok_or_else(|| {
+            let data = envelope.data.ok_or_else(|| {
                 AppError::Parsing(format!(
                     "{} answered without the data Lattice asked for",
                     self.kind.display_name()
                 ))
-            });
+            })?;
+            return Ok((data, size));
         }
     }
 
@@ -856,110 +920,13 @@ impl ApiClient {
     }
 }
 
-// --- Free helpers -----------------------------------------------------
+#[path = "client_helpers.rs"]
+mod helpers;
 
-/// The API address of a host, checked: https (plain http only to this
-/// machine), no user name or password, no query.
-pub(crate) fn parse_api_base(host: &ForgeHost, api_base: &str) -> Result<Url> {
-    let refuse = |why: &str| AppError::InvalidConfig(format!("The API address for {host} {why}"));
-    let mut url = Url::parse(api_base.trim()).map_err(|_| refuse("isn't a web address"))?;
-    if url.cannot_be_a_base() || url.host_str().is_none() {
-        return Err(refuse("isn't a web address"));
-    }
-    match url.scheme() {
-        "https" => {}
-        "http" if is_loopback(&url) => {}
-        _ => return Err(refuse("must start with https://")),
-    }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(refuse("must not hold a user name or password"));
-    }
-    url.set_query(None);
-    url.set_fragment(None);
-    Ok(url)
-}
-
-/// An address on this machine, which no proxy reaches.
-pub(crate) fn is_loopback(url: &Url) -> bool {
-    match url.host() {
-        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
-        Some(url::Host::Ipv4(address)) => address.is_loopback(),
-        Some(url::Host::Ipv6(address)) => address.is_loopback(),
-        None => false,
-    }
-}
-
-fn etag_of(response: &Response) -> Option<String> {
-    response
-        .headers()
-        .get(ETAG)
-        .and_then(|etag| etag.to_str().ok())
-        .map(str::to_owned)
-}
-
-/// `url` with its `page` query parameter set to `page`.
-pub(crate) fn with_page(url: &Url, page: u32) -> Url {
-    let kept: Vec<(String, String)> = url
-        .query_pairs()
-        .filter(|(name, _)| name != "page")
-        .map(|(name, value)| (name.into_owned(), value.into_owned()))
-        .collect();
-    let mut next = url.clone();
-    next.set_query(None);
-    {
-        let mut pairs = next.query_pairs_mut();
-        pairs.extend_pairs(
-            kept.iter()
-                .map(|(name, value)| (name.as_str(), value.as_str())),
-        );
-        pairs.append_pair("page", &page.to_string());
-    }
-    next
-}
-
-/// The `page` number of the `rel="next"` link in a `Link` header.
-pub(crate) fn next_page_from_link(header: &str) -> Option<u32> {
-    let mut rest = header;
-    while let Some(start) = rest.find('<') {
-        let after = rest.get(start + 1..)?;
-        let end = after.find('>')?;
-        let target = after.get(..end)?;
-        let tail = after.get(end + 1..)?;
-        let params_end = tail.find('<').unwrap_or(tail.len());
-        let params = tail.get(..params_end)?.to_ascii_lowercase();
-        if params.contains("rel=\"next\"") || params.contains("rel=next") {
-            let target = Url::parse(target).ok()?;
-            return target
-                .query_pairs()
-                .find(|(name, _)| name == "page")
-                .and_then(|(_, page)| page.parse().ok());
-        }
-        rest = tail.get(params_end..)?;
-    }
-    None
-}
-
-/// The body of `response`, at most `limit` bytes of it, and whether it all
-/// fit.
-pub(crate) async fn read_capped(
-    mut response: Response,
-    limit: u64,
-) -> std::result::Result<(Vec<u8>, bool), reqwest::Error> {
-    let mut body: Vec<u8> = Vec::new();
-    loop {
-        let Some(chunk) = response.chunk().await? else {
-            return Ok((body, true));
-        };
-        let held = u64::try_from(body.len()).unwrap_or(u64::MAX);
-        let room = limit.saturating_sub(held);
-        let room = usize::try_from(room).unwrap_or(usize::MAX);
-        if chunk.len() > room {
-            body.extend_from_slice(chunk.get(..room).unwrap_or_default());
-            return Ok((body, false));
-        }
-        body.extend_from_slice(&chunk);
-    }
-}
+use helpers::etag_of;
+pub(crate) use helpers::{
+    is_loopback, next_page_from_link, parse_api_base, read_capped, with_page,
+};
 
 #[derive(Deserialize)]
 struct GraphqlEnvelope<T> {

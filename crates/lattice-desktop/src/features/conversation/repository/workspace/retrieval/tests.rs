@@ -320,21 +320,36 @@ async fn a_document_without_searchable_text_is_never_offered() {
 }
 
 #[tokio::test]
-async fn the_limit_is_honoured_and_clamped() {
-    let repo = picker_fixture().await;
+async fn the_limit_is_honoured_without_an_arbitrary_fifty_document_ceiling() {
+    let (pool, repo) = picker_fixture_with_pool().await;
+    for index in 0..60 {
+        let id = format!("extra_{index:03}");
+        let name = format!("Note {index:03}.md");
+        sqlx::query(
+            "INSERT INTO documents VALUES (?, ?, 'Markdown', '2025-01-01T00:00:00Z', NULL)",
+        )
+        .bind(&id)
+        .bind(&name)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO text_chunks VALUES (?)")
+            .bind(&id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
 
     assert_eq!(
         repo.space_documents(None, None, "", 1).await.unwrap().len(),
         1
     );
-    // 5,000 asked for, 50 the most the command will ever return, 3 that
-    // exist.
     assert_eq!(
-        repo.space_documents(None, None, "", 5_000)
+        repo.space_documents(None, None, "", 200)
             .await
             .unwrap()
             .len(),
-        3
+        63
     );
 }
 

@@ -23,6 +23,7 @@ mod non_git;
 mod non_git_hardening;
 mod pass;
 mod pass_eval;
+mod pass_steps;
 mod presets;
 mod prompt;
 mod refresh;

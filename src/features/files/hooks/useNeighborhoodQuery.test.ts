@@ -115,9 +115,20 @@ describe('loadNeighborhood', () => {
     expect(data.citedIn).toEqual([{ conversationId: 'conv-1', title: 'Where it came up' }]);
   });
 
-  it('asks for the ten conversations the panel shows', async () => {
-    await loadNeighborhood(subject.id, subject.fileName, documentsById);
-    expect(listConversationsCitingDocument).toHaveBeenCalledWith(subject.id, 10);
+  it('asks for every conversation citing the document and preserves all authored links past twelve', async () => {
+    const extraDocs = Array.from({ length: 15 }, (_, i) => doc(`doc-${i}`, `Note-${i}.md`));
+    const allDocs = new Map<string, DocumentMetadata>([
+      [subject.id, subject],
+      ...extraDocs.map((d) => [d.id, d] as const),
+    ]);
+    getBacklinksForMention.mockResolvedValue({
+      ok: true,
+      data: { documentIds: extraDocs.map((d) => d.id) },
+    });
+
+    const data = await loadNeighborhood(subject.id, subject.fileName, allDocs);
+    expect(listConversationsCitingDocument).toHaveBeenCalledWith(subject.id);
+    expect(data.links).toHaveLength(15);
   });
 
   it('looks backlinks up by the title, not the file name', async () => {

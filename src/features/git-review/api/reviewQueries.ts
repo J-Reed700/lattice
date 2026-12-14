@@ -20,7 +20,7 @@ import type { DomainComparisonSpecDto, ReviewLensDto } from './reviewTypes';
 
 /** Refs and commits a picker lists; the picker's own search narrows them from here. */
 const REF_LIMIT = 300;
-const COMMIT_LIMIT = 200;
+export const COMMIT_LIMIT = 200;
 
 /** The reads' error type: what `unwrapApiResult` throws, which has an `ApiError`'s fields. */
 type Failure = ApiError;
@@ -81,11 +81,15 @@ export function useRefs(root: string | null, query = '', enabled = true) {
 }
 
 /** The commits reachable from `head`, newest first. */
-export function useCommits(root: string | null, head: string, enabled = true) {
+export function useCommits(root: string | null, head: string, limit = COMMIT_LIMIT, enabled = true) {
   const api = useApi();
   return useQuery<Wire.CommitSummaryDto[], Failure>({
-    queryKey: gitReviewKeys.commits(root ?? '', head),
-    queryFn: async () => unwrapApiResult(await api.gitReviewListCommits(root ?? '', head, { limit: COMMIT_LIMIT })),
+    queryKey: gitReviewKeys.commits(root ?? '', head, limit),
+    queryFn: async () => unwrapApiResult(await api.gitReviewListCommits(root ?? '', head, { limit })),
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[2] === (root ?? '') && previousQuery?.queryKey[3] === head
+        ? previousData
+        : undefined,
     enabled: enabled && root !== null && head !== '',
     staleTime: 15_000,
     ...LOCAL_READ,

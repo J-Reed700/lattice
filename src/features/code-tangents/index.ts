@@ -10,7 +10,6 @@ export {
   linesOf,
   locateAnchor,
   MAX_ANCHOR_BYTES,
-  MAX_ANCHOR_LINES,
   type CodeAnchor,
   type CodeTangent,
   type CodeTangentSummary,

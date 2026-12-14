@@ -18,8 +18,8 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::features::corpus_shape::clustering::{
-    cluster as hdbscan_cluster, mean_pool, ClusteringInput, ClusteringParams, RawCluster,
-    MAX_CLUSTERING_DOCS,
+    assign_to_nearest_centroids, cluster as hdbscan_cluster, mean_pool, ClusteringInput,
+    ClusteringParams, RawCluster, MAX_CLUSTERING_DOCS,
 };
 use crate::features::corpus_shape::entity::{Cluster, ClusterMember, ClusterRun, LabelSource};
 use crate::features::corpus_shape::fingerprint::{
@@ -79,6 +79,7 @@ pub struct RunClusteringUseCase {
     content_preview: Arc<dyn DocumentContentPreviewPort>,
     llm: Option<Arc<dyn LLMPort>>,
     params: ClusteringParams,
+    core_sample_size: usize,
     progress: Option<ProgressSink>,
 }
 
@@ -97,8 +98,17 @@ impl RunClusteringUseCase {
             content_preview,
             llm,
             params: ClusteringParams::default(),
+            core_sample_size: MAX_CLUSTERING_DOCS,
             progress: None,
         }
+    }
+
+    /// Override the HDBSCAN core sample size (defaults to `MAX_CLUSTERING_DOCS`).
+    /// Documents beyond the core sample are paginated and assigned to their
+    /// nearest discovered cluster centroid by cosine similarity.
+    pub fn with_core_sample_size(mut self, core_sample_size: usize) -> Self {
+        self.core_sample_size = core_sample_size.max(1);
+        self
     }
 
     /// Attach a progress sink. Emission is decoration — a failure to deliver a
@@ -125,58 +135,132 @@ impl RunClusteringUseCase {
         self
     }
 
-    /// Execute the full pipeline: load → cluster → label (inheriting where
+    async fn pool_document_page(
+        &self,
+        documents: &[lattice_core::domain::entities::Document],
+        seen_doc_ids: &mut HashSet<String>,
+        visited_docs: &mut usize,
+        progress_total: usize,
+    ) -> Result<Vec<ClusteringInput>> {
+        let mut pooled = Vec::with_capacity(documents.len());
+        for batch in documents.chunks(32) {
+            let mut ids = Vec::with_capacity(batch.len());
+            for doc in batch {
+                let id = doc.id().as_str().to_owned();
+                if seen_doc_ids.insert(id.clone()) {
+                    ids.push(id);
+                }
+            }
+            if !ids.is_empty() {
+                let mut vectors = self.embedding_repo.vectors_by_document_ids(&ids).await?;
+                for doc_id in ids {
+                    if let Some(chunks) = vectors.remove(&doc_id) {
+                        if let Some(vector) = mean_pool(&chunks) {
+                            pooled.push(ClusteringInput { doc_id, vector });
+                        }
+                    }
+                }
+            }
+            *visited_docs += batch.len();
+            self.emit("loading", *visited_docs, progress_total.max(*visited_docs));
+        }
+        Ok(pooled)
+    }
+
+    /// Execute the full pipeline: load core sample → HDBSCAN → stream & assign
+    /// remaining vault pages by cosine similarity → label (inheriting where
     /// possible) → persist → return.
     pub async fn execute(&self) -> Result<RunClusteringOutcome> {
         let started = Instant::now();
 
-        // 1. Load document-level embeddings. Newest first, capped: the pure
-        //    stage is O(n²·d), so an unbounded vault would wedge the run.
-        let documents = self
-            .document_repo
-            .find_all_paginated(Page::first(MAX_CLUSTERING_DOCS)?)
-            .await
-            .map_err(|e| AppError::Database(format!("corpus_shape: list documents: {}", e)))?;
+        let core_sample_size = self.core_sample_size.max(1);
+        let page_size = core_sample_size.clamp(1, 500);
+        let total_hint = self.document_repo.count().await.unwrap_or(0);
+        self.emit("loading", 0, total_hint);
 
-        self.emit("loading", 0, documents.len());
-        let mut inputs: Vec<ClusteringInput> = Vec::new();
-        // Bound the number of documents whose chunk vectors are resident at
-        // once, and release them as each document is pooled.
-        for (index, batch) in documents.chunks(32).enumerate() {
-            let ids: Vec<_> = batch
-                .iter()
-                .map(|doc| doc.id().as_str().to_owned())
-                .collect();
-            let mut vectors = self.embedding_repo.vectors_by_document_ids(&ids).await?;
-            for doc_id in ids {
-                if let Some(chunks) = vectors.remove(&doc_id) {
-                    if let Some(vector) = mean_pool(&chunks) {
-                        inputs.push(ClusteringInput { doc_id, vector });
-                    }
+        let mut seen_doc_ids: HashSet<String> = HashSet::with_capacity(total_hint);
+        let mut visited_docs = 0usize;
+        let mut offset: i64 = 0;
+        let mut exhausted = false;
+
+        let mut core_inputs: Vec<ClusteringInput> = Vec::new();
+        let mut overflow_inputs: Vec<ClusteringInput> = Vec::new();
+
+        // 1. Paginate until `core_inputs` reaches `core_sample_size` (the
+        //    O(N²·d) HDBSCAN core sample) or the vault is exhausted.
+        while core_inputs.len() < core_sample_size && !exhausted {
+            let page = Page::new(Some(page_size as i64), Some(offset))?;
+            let page_docs = self
+                .document_repo
+                .find_all_paginated(page)
+                .await
+                .map_err(|e| AppError::Database(format!("corpus_shape: list documents: {}", e)))?;
+            if page_docs.is_empty() {
+                exhausted = true;
+                break;
+            }
+            offset += page_docs.len() as i64;
+            if page_docs.len() < page_size {
+                exhausted = true;
+            }
+
+            let pooled = self
+                .pool_document_page(&page_docs, &mut seen_doc_ids, &mut visited_docs, total_hint)
+                .await?;
+            for item in pooled {
+                if core_inputs.len() < core_sample_size {
+                    core_inputs.push(item);
+                } else {
+                    overflow_inputs.push(item);
                 }
             }
-            self.emit(
-                "loading",
-                ((index + 1) * 32).min(documents.len()),
-                documents.len(),
-            );
         }
 
-        let doc_count = inputs.len();
-        tracing::info!(
-            doc_count,
-            total_documents = documents.len(),
-            "corpus_shape: loaded per-doc embeddings"
-        );
+        let core_doc_count = core_inputs.len();
 
-        // 2. Cluster. The pure stage is CPU-bound, so it goes off the async
-        //    runtime rather than stalling every other task on the executor.
-        self.emit("clustering", 0, doc_count);
+        // 2. Cluster the core sample. The pure stage is CPU-bound, so it runs
+        //    off the async runtime rather than stalling executor workers.
+        self.emit("clustering", 0, core_doc_count);
         let params = self.params;
-        let clustering_output =
-            tokio::task::spawn_blocking(move || hdbscan_cluster(inputs, params))
+        let mut clustering_output =
+            tokio::task::spawn_blocking(move || hdbscan_cluster(core_inputs, params))
                 .await
                 .map_err(|e| AppError::InternalError(format!("clustering task: {}", e)))??;
+
+        let mut doc_count = core_doc_count;
+
+        // 3. Assign overflow documents from the boundary page and stream all
+        //    remaining vault pages, assigning every embedded document to its
+        //    nearest cluster centroid by cosine similarity.
+        if !overflow_inputs.is_empty() {
+            doc_count += assign_to_nearest_centroids(&mut clustering_output, overflow_inputs);
+        }
+        while !exhausted {
+            let page = Page::new(Some(page_size as i64), Some(offset))?;
+            let page_docs = self
+                .document_repo
+                .find_all_paginated(page)
+                .await
+                .map_err(|e| AppError::Database(format!("corpus_shape: list documents: {}", e)))?;
+            if page_docs.is_empty() {
+                break;
+            }
+            offset += page_docs.len() as i64;
+            if page_docs.len() < page_size {
+                exhausted = true;
+            }
+            let pooled = self
+                .pool_document_page(&page_docs, &mut seen_doc_ids, &mut visited_docs, total_hint)
+                .await?;
+            doc_count += assign_to_nearest_centroids(&mut clustering_output, pooled);
+        }
+
+        tracing::info!(
+            doc_count,
+            core_doc_count,
+            visited_documents = visited_docs,
+            "corpus_shape: clustered core sample and assigned full vault"
+        );
 
         // 3. Load previous run for label inheritance.
         let prev_run = self.cluster_repo.get_latest_run().await?;

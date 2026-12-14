@@ -782,11 +782,9 @@ async fn titles_and_states_are_kept_in_bounds() {
         h.service.rename(&id, "   ").await,
         Err(AppError::InvalidInput(_))
     ));
-    let too_long = "x".repeat(201);
-    assert!(matches!(
-        h.service.rename(&id, &too_long).await,
-        Err(AppError::InvalidInput(_))
-    ));
+    let long_title = "x".repeat(260);
+    h.service.rename(&id, &long_title).await.unwrap();
+    assert_eq!(h.service.get(&id).await.unwrap().title, long_title);
 
     h.service.set_state(&id, ReviewState::Done).await.unwrap();
     assert_eq!(

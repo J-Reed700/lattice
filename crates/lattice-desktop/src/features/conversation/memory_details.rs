@@ -16,8 +16,8 @@ use lattice_core::application::ports::conversation_memory::{
 use lattice_core::domain::conversation::memory::{MemoryItem, MemoryValidity};
 use lattice_core::shared::error::Result;
 
-/// How many superseded/resolved items the history view pages at once.
-const HISTORY_PAGE: i64 = 50;
+/// Batch size used when paging through superseded/resolved items in the history view.
+const HISTORY_BATCH: i64 = 128;
 
 /// Build the details view for one conversation.
 pub async fn load_memory_details(
@@ -56,11 +56,19 @@ pub async fn load_memory_details(
 
     let mut history = Vec::new();
     if include_history {
-        for item in memory
-            .page_inactive_items(conversation_id, 0, HISTORY_PAGE)
-            .await?
-        {
-            history.push(to_dto(memory, conversation_id, &item).await?);
+        let mut offset = 0i64;
+        loop {
+            let batch = memory
+                .page_inactive_items(conversation_id, offset, HISTORY_BATCH)
+                .await?;
+            let count = batch.len();
+            for item in &batch {
+                history.push(to_dto(memory, conversation_id, item).await?);
+            }
+            if (count as i64) < HISTORY_BATCH {
+                break;
+            }
+            offset += count as i64;
         }
     }
 
@@ -328,5 +336,33 @@ mod tests {
         );
         // The ledger is still readable — it simply is not in use.
         assert_eq!(details.active_mandatory_count, 1);
+    }
+
+    #[tokio::test]
+    async fn history_pages_through_all_inactive_items_past_fifty() {
+        let (pool, db) = database().await;
+        let (repository, id, _) = seeded(&db).await;
+        for index in 0..140 {
+            sqlx::query(
+                "INSERT INTO conversation_memory_items \
+                    (id, conversation_id, kind, state, label, created_at_sequence, \
+                     changed_at_sequence, revision, review, related_item_ids, \
+                     created_at, updated_at) \
+                 VALUES (?, ?, 'decision', 'superseded', ?, 1, ?, 1, 'supported', '[]', \
+                         '2026-09-19T12:00:00Z', '2026-09-19T12:00:00Z')",
+            )
+            .bind(format!("hist_{index:03}"))
+            .bind(&id)
+            .bind(format!("Old decision {index}"))
+            .bind(index as i64 + 1)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let details = load_memory_details(&repository, &id, true, true)
+            .await
+            .unwrap();
+        assert_eq!(details.history.len(), 140);
     }
 }

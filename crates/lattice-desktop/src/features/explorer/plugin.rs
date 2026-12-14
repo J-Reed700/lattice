@@ -17,9 +17,9 @@ use tauri::{
 /// updates move it. Builds report on `jobs://status`.
 pub const FOLDER_CHANGED_EVENT: &str = "explorer://folder-changed";
 
-/// Default and ceiling for a viewer search; the model's tool asks for fewer.
-const DEFAULT_SEARCH_RESULTS: u32 = 500;
-const MAX_SEARCH_RESULTS: u32 = 2_000;
+/// Default result page size when a viewer search omits `max_results`; callers
+/// may request larger batches without an arbitrary ceiling.
+const DEFAULT_SEARCH_RESULTS: u32 = 200;
 
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> lattice_core::shared::Result<T> + Send + 'static,
@@ -159,9 +159,7 @@ pub async fn explorer_search(
                 query: &query,
                 regex,
                 path_prefix: path_prefix.as_deref(),
-                max_results: max_results
-                    .unwrap_or(DEFAULT_SEARCH_RESULTS)
-                    .clamp(1, MAX_SEARCH_RESULTS) as usize,
+                max_results: max_results.unwrap_or(DEFAULT_SEARCH_RESULTS).max(1) as usize,
             },
         )
     })

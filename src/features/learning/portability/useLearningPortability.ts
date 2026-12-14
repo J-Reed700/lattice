@@ -115,6 +115,14 @@ export function useSearchLearningSourcesSemantically(request: SearchLearningSour
   return useQuery<LearningSourceSemanticSearchResultDto[]>({
     queryKey: learningSemanticSourcesKey(request),
     queryFn: async () => unwrap(await api.searchLearningSourcesSemantically(request!)),
-    enabled: Boolean(request?.programId && request.query.trim()), retry: false, staleTime: 5_000,
+    enabled: Boolean(request?.programId && request.query.trim()),
+    placeholderData: (previousData, previousQuery) =>
+      request != null &&
+      previousQuery?.queryKey[1] === request.programId &&
+      previousQuery?.queryKey[2] === request.query
+        ? previousData
+        : undefined,
+    retry: false,
+    staleTime: 5_000,
   });
 }

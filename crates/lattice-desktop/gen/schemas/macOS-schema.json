@@ -771,6 +771,12 @@
           "markdownDescription": "Enables the bookmark_conversation_message command without any pre-configured scope."
         },
         {
+          "description": "Enables the cancel_conversation_compaction command without any pre-configured scope.",
+          "type": "string",
+          "const": "conversation:allow-cancel-conversation-compaction",
+          "markdownDescription": "Enables the cancel_conversation_compaction command without any pre-configured scope."
+        },
+        {
           "description": "Enables the chat_with_conversation command without any pre-configured scope.",
           "type": "string",
           "const": "conversation:allow-chat-with-conversation",
@@ -1177,6 +1183,12 @@
           "type": "string",
           "const": "conversation:deny-bookmark-conversation-message",
           "markdownDescription": "Denies the bookmark_conversation_message command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cancel_conversation_compaction command without any pre-configured scope.",
+          "type": "string",
+          "const": "conversation:deny-cancel-conversation-compaction",
+          "markdownDescription": "Denies the cancel_conversation_compaction command without any pre-configured scope."
         },
         {
           "description": "Denies the chat_with_conversation command without any pre-configured scope.",

@@ -104,7 +104,7 @@ describe('Learning Studio versioned recall', () => {
     expect(screen.queryByRole('button', { name: 'Reload cards' })).not.toBeInTheDocument();
   });
 
-  it('does not cap the prompt, answer or explanation of a card', async () => {
+  it('does not cap the prompt, answer or explanation of a card, nor cap multiple-choice options at eight', async () => {
     const user = userEvent.setup();
     renderPanel();
     await user.click(await screen.findByRole('button', { name: 'Create a typed card' }));
@@ -112,6 +112,24 @@ describe('Learning Studio versioned recall', () => {
     for (const name of ['Card prompt', 'Card answer', 'Card explanation']) {
       expect(screen.getByRole('textbox', { name })).not.toHaveAttribute('maxlength');
     }
+
+    await user.selectOptions(screen.getByLabelText('Card format'), 'multiple_choice');
+    await user.type(screen.getByRole('textbox', { name: 'Card prompt' }), 'Which phylum includes mosses?');
+    const tenOptions = Array.from({ length: 10 }, (_, i) => `Phylum ${i + 1}`);
+    await user.click(screen.getByRole('textbox', { name: 'Card options' }));
+    await user.paste(tenOptions.join('\n'));
+    await user.selectOptions(screen.getByLabelText('Correct option'), '0');
+    const saveButton = screen.getByRole('button', { name: 'Save card version' });
+    expect(saveButton).toBeEnabled();
+    await user.click(saveButton);
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          format: 'multiple_choice',
+          content: expect.objectContaining({ options: tenOptions, correctOptionIndex: 0 }),
+        }),
+      ),
+    );
   });
 
   it('hides a due answer until reveal and retries the same review ID after failure', async () => {

@@ -330,12 +330,14 @@ fn an_address_that_is_not_a_web_address_is_left_out() {
 }
 
 #[test]
-fn a_very_long_name_is_cut_not_refused() {
+fn long_author_names_are_kept_in_full_while_control_characters_are_refused() {
     let person =
         ForgeAuthor::new(&"a".repeat(1_000), Some(&"b".repeat(1_000)), None, None).unwrap();
-    assert_eq!(person.login.chars().count(), ForgeAuthor::MAX_NAME_CHARS);
-    assert_eq!(
-        person.name.map(|name| name.chars().count()),
-        Some(ForgeAuthor::MAX_NAME_CHARS)
-    );
+    assert_eq!(person.login.chars().count(), 1_000);
+    assert_eq!(person.name.map(|name| name.chars().count()), Some(1_000));
+
+    assert!(ForgeAuthor::new("alice\0bob", None, None, None).is_err());
+    assert!(ForgeAuthor::new("alice\nbob", None, None, None).is_err());
+    let bad_display = ForgeAuthor::new("alice", Some("Alice\0Bob"), None, None).unwrap();
+    assert_eq!(bad_display.name, None);
 }

@@ -100,16 +100,17 @@ export const BatchUrlImport: FC<BatchUrlImportProps> = ({ onImportComplete }) =>
 
   useEffect(() => () => cancelPendingBatchUrlParse(), []);
 
-  const selectedItems = useMemo(
-    () => items.filter((item) => item.selected),
+  const importableItems = useMemo(
+    () =>
+      items.filter(
+        (item) => item.selected && item.status !== 'success' && item.status !== 'importing',
+      ),
     [items],
   );
 
   const hasActiveJob = isImporting || activeJobId !== null;
   const allSelected = items.length > 0 && items.every((item) => item.selected);
-  const readyCount = selectedItems.filter(
-    (item) => item.status === 'ready' || item.status === 'error',
-  ).length;
+  const readyCount = importableItems.length;
 
   return (
     <div>
@@ -165,7 +166,7 @@ export const BatchUrlImport: FC<BatchUrlImportProps> = ({ onImportComplete }) =>
         <div className="mt-4 flex items-center justify-between text-sm text-text-muted">
           <span className="tabular-nums">
             Importing… {importStats.success + importStats.error} of{' '}
-            {importStats.total ?? selectedItems.length} · {Math.round(progress)}%
+            {importStats.total ?? importableItems.length} · {Math.round(progress)}%
           </span>
           <button
             type="button"

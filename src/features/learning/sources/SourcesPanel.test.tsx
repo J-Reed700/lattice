@@ -275,18 +275,28 @@ describe('Learning Studio Sources workspace', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: LEARNING_PROGRAMS_KEY });
   });
 
-  it('adds an indexed Library document from the existing Library query', async () => {
+  it('adds indexed Library documents from the existing Library query, including multi-select', async () => {
     const user = userEvent.setup();
+    const doc2: DocumentMetadata = { ...doc, id: 'doc-2', fileName: 'Botany atlas.pdf', filePath: '/Botany atlas.pdf' };
+    mocks.documents.mockReturnValue([doc, doc2]);
     mocks.addDocument.mockResolvedValue(ok(workspace));
     renderSources({ programId: 'program-1', recheck: null, sources: [] });
     await user.click(await screen.findByRole('button', { name: 'Add material' }));
     await user.click(screen.getByRole('button', { name: 'Library document' }));
     await user.click(await screen.findByRole('checkbox', { name: 'Field guide.pdf' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Botany atlas.pdf' }));
     await user.click(screen.getByRole('button', { name: 'Save source' }));
-    await waitFor(() => expect(mocks.addDocument).toHaveBeenCalledWith(
+    await waitFor(() => expect(mocks.addDocument).toHaveBeenCalledTimes(2));
+    expect(mocks.addDocument).toHaveBeenNthCalledWith(
+      1,
       expect.objectContaining({ documentId: 'doc-1', programId: 'program-1' }),
       expect.objectContaining({ checkWaiting: true }),
-    ));
+    );
+    expect(mocks.addDocument).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ documentId: 'doc-2', programId: 'program-1' }),
+      expect.objectContaining({ checkWaiting: true }),
+    );
   });
 
   it('searches only stored text, opens the exact matching historical version, and changes freshness policy', async () => {
@@ -295,10 +305,10 @@ describe('Learning Studio Sources workspace', () => {
     mocks.policy.mockResolvedValue(ok(workspace));
     renderSources();
     await user.type(await screen.findByRole('textbox', { name: 'Search saved source text' }), 'observation');
-    await waitFor(() => expect(mocks.search).toHaveBeenCalledWith({ programId: 'program-1', query: 'observation', limit: 30 }));
+    await waitFor(() => expect(mocks.search).toHaveBeenCalledWith({ programId: 'program-1', query: 'observation', limit: 200 }));
     expect(await mocks.search.mock.results.at(-1)?.value).toEqual(ok([{ sourceId: 'source-1', versionId: 'version-1', title: 'Field notes', excerpt: '…careful observation…' }]));
     expect(await screen.findByText('Matches in saved text')).toBeVisible();
-    expect(mocks.search).toHaveBeenCalledWith({ programId: 'program-1', query: 'observation', limit: 30 });
+    expect(mocks.search).toHaveBeenCalledWith({ programId: 'program-1', query: 'observation', limit: 200 });
     await user.click(screen.getByRole('button', { name: /Field notes.*careful observation/ }));
     await user.selectOptions(screen.getByLabelText('Freshness policy'), 'fixed');
     await waitFor(() => expect(mocks.policy).toHaveBeenCalledWith(expect.objectContaining({ sourceId: 'source-1', freshnessPolicy: 'fixed', expectedRevision: 4 })));

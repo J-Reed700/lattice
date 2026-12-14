@@ -313,7 +313,8 @@ fn schema_version_is_part_of_the_checksummed_root() -> anyhow::Result<()> {
 }
 
 #[test]
-fn entries_up_to_the_entry_cap_fit_and_larger_ones_are_refused_both_ways() -> anyhow::Result<()> {
+fn export_has_no_arbitrary_caps_while_import_enforces_decompression_bomb_guards(
+) -> anyhow::Result<()> {
     let mut large = input();
     large.entries.push(LearningPackEntry {
         path: "sources/large.json".into(),
@@ -323,28 +324,55 @@ fn entries_up_to_the_entry_cap_fit_and_larger_ones_are_refused_both_ways() -> an
     let decoded = decode_learning_pack(&encode_learning_pack(large)?)?;
     assert_eq!(decoded.entries["sources/large.json"].len(), 9 * MIB);
 
-    let mut oversized = input();
-    oversized.entries.push(LearningPackEntry {
-        path: "sources/oversized.json".into(),
-        kind: LearningPackEntryKind::SourceMetadata,
-        bytes: vec![b'a'; MAX_ENTRY_BYTES + 1],
-    });
-    let error = encode_learning_pack(oversized).expect_err("entry cap");
-    assert!(error.to_string().contains("exceeds 32 MiB"));
+    // Packs with >4,096 entries export and re-import cleanly.
+    let mut many = input();
+    many.privacy.includes_learner_evidence = true;
+    for idx in 0..4_200 {
+        many.entries.push(LearningPackEntry {
+            path: format!("program/canvases/canvas-{idx:04}.json"),
+            kind: LearningPackEntryKind::Canvas,
+            bytes: b"{}".to_vec(),
+        });
+    }
+    let decoded_many = decode_learning_pack(&encode_learning_pack(many)?)?;
+    assert_eq!(decoded_many.entries.len(), 4_202);
 
-    // A hand-built archive cannot smuggle an oversized entry past decode.
-    let decoded = decode_learning_pack(&encode_learning_pack(input())?)?;
-    let mut entries = decoded.entries.clone();
-    entries.insert(
-        "sources/oversized.json".into(),
-        vec![b'a'; MAX_ENTRY_BYTES + 1],
+    // Untrusted tar/zstd headers claiming > MAX_ENTRY_BYTES are rejected before allocation.
+    let mut bomb_encoder = zstd::stream::write::Encoder::new(Vec::new(), 1)?;
+    {
+        let mut header = tar::Header::new_gnu();
+        header.set_path("sources/oversized.json")?;
+        header.set_size((MAX_ENTRY_BYTES + 1) as u64);
+        header.set_mode(0o600);
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_cksum();
+        bomb_encoder.write_all(header.as_bytes())?;
+        bomb_encoder.write_all(&[0u8; 1024])?;
+    }
+    let bomb_bytes = bomb_encoder.finish()?;
+    let bomb_err = decode_learning_pack(&bomb_bytes)
+        .expect_err("tar header claiming > MAX_ENTRY_BYTES must be rejected");
+    assert!(
+        bomb_err
+            .to_string()
+            .contains(&format!("exceeds {} MiB", MAX_ENTRY_BYTES / MIB)),
+        "expected MAX_ENTRY_BYTES guard error, got: {bomb_err}"
     );
-    assert!(decode_learning_pack(&rearchive(&decoded.manifest, &entries)?).is_err());
 
-    assert_eq!(MAX_ENTRY_BYTES, 32 * MIB);
-    assert_eq!(MAX_TOTAL_BYTES, 256 * MIB);
-    assert_eq!(MAX_COMPRESSED_BYTES, 256 * MIB);
-    assert_eq!(MAX_ENTRIES, 4_096);
+    let deep_path = format!(
+        "custom/{}/{}/{}.json",
+        "a".repeat(90),
+        "b".repeat(90),
+        "c".repeat(90)
+    );
+    assert!(deep_path.len() > 240);
+    assert!(validate_pack_path(&deep_path).is_ok());
+    assert!(validate_pack_path(&format!("custom/{}.json", "x".repeat(256))).is_err());
+
+    assert_eq!(MAX_ENTRY_BYTES, 256 * MIB);
+    assert_eq!(MAX_TOTAL_BYTES, 1024 * MIB);
+    assert_eq!(MAX_COMPRESSED_BYTES, 1024 * MIB);
+    assert_eq!(MAX_ENTRIES, 100_000);
     Ok(())
 }
 

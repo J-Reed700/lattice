@@ -124,6 +124,7 @@ impl LearningAssessmentRepository {
         uuid(&req.operation_id, "operation")?;
         uuid(&req.program_id, "program")?;
         uuid(&req.form_id, "form")?;
+        // Physical IPC / in-memory OOM guard on free-form contest notes.
         if req.note.chars().count() > MAX_CHAT_MESSAGE_CHARS {
             return Err(invalid(format!(
                 "A note is at most {MAX_CHAT_MESSAGE_CHARS} characters."
@@ -355,6 +356,7 @@ impl LearningAssessmentRepository {
         uuid(&req.operation_id, "operation")?;
         uuid(&req.program_id, "program")?;
         uuid(&req.form_id, "form")?;
+        // Physical IPC / in-memory OOM guard on free-form contest notes.
         if req.note.chars().count() > MAX_CHAT_MESSAGE_CHARS {
             return Err(invalid(format!(
                 "A note is at most {MAX_CHAT_MESSAGE_CHARS} characters."

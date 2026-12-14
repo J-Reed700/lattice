@@ -437,6 +437,7 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             lattice::features::conversation::plugin::promote_conversation_tangent,
             lattice::features::conversation::plugin::continue_in_new_conversation,
             lattice::features::conversation::plugin::compact_conversation,
+            lattice::features::conversation::plugin::cancel_conversation_compaction,
             lattice::features::conversation::plugin::get_conversation_memory,
             lattice::features::conversation::plugin::manage_knowledge,
             lattice::features::settings::plugin::get_system_theme::<tauri::Wry>,
@@ -684,8 +685,6 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             lattice::features::speech::plugin::synthesize_speech,
         ])
         .constant("FILE_TYPES", lattice_core::domain::value_objects::FileFormat::all().to_vec())
-        .constant("MAX_LEARNER_RESPONSE_CHARS", lattice_learning::critique::MAX_LEARNER_RESPONSE_CHARS)
-        .constant("MAX_DEEP_DIVE_FOCUS_CHARS", lattice_learning::deepen::MAX_DEEP_DIVE_FOCUS_CHARS)
         .constant("COURSE_DEPTHS", lattice_learning::planning::course_depth::course_depth_sizes())
         .constant("COURSE_TURN_EFFECTS", lattice_learning::tutor::course_turn_effects())
         .typ::<lattice::features::conversation::chat::ChatResponse>()

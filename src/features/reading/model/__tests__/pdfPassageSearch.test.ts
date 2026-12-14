@@ -97,6 +97,14 @@ describe('findPassagePage', () => {
     expect(await findPassagePage(pdf, passage, { maxPages: 2 })).toBeNull();
   });
 
+  it('locates passages past page 400 by default across long textbooks and manuals', async () => {
+    const pages = Array.from({ length: 450 }, (_, index) =>
+      index === 444 ? passage : `unrelated textbook chapter content on page ${index + 1}`,
+    );
+    const hit = await findPassagePage(fakePdf(pages), passage);
+    expect(hit?.page).toBe(445);
+  });
+
   it('honours an aborted signal', async () => {
     const pdf = fakePdf([passage]);
     expect(

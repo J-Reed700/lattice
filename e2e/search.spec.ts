@@ -22,12 +22,12 @@ test('searching finds passages across documents, groups them per document, switc
   await expect(results.first()).toContainText('Stomata close in drought, which slows photosynthesis.');
   await expect(results.nth(1)).toContainText('The light reactions');
   await expect(results.nth(2)).toContainText('History of botany.pdf');
-  expect(argsOf(backend, 'hybrid_search')).toEqual([{ args: { query: 'photosynthesis', limit: 20, search_mode: 'hybrid' } }]);
+  expect(argsOf(backend, 'hybrid_search')).toEqual([{ args: { query: 'photosynthesis', limit: 10, search_mode: 'hybrid' } }]);
 
   await page.getByRole('tab', { name: 'Keyword', exact: true }).click();
   await expect(page.getByText('1 result', { exact: true })).toBeVisible();
   await expect(results).toHaveCount(1);
-  expect(argsOf(backend, 'hybrid_search').at(-1)).toEqual({ args: { query: 'photosynthesis', limit: 20, search_mode: 'keyword' } });
+  expect(argsOf(backend, 'hybrid_search').at(-1)).toEqual({ args: { query: 'photosynthesis', limit: 10, search_mode: 'keyword' } });
   await page.getByRole('tab', { name: 'Hybrid', exact: true }).click();
   await expect(results).toHaveCount(3);
 
@@ -55,8 +55,8 @@ test('a search with no matches says so, and a recent search can be picked again'
   await expect(page.getByRole('textbox', { name: 'Search your documents' })).toHaveValue('sourdough hydration');
   await expect(page.getByText('No results for “sourdough hydration”.')).toBeVisible();
   await expect(page.getByText('Try a broader term or a different search mode.')).toBeVisible();
-  expect(argsOf(backend, 'hybrid_search')).toEqual([{ args: { query: 'sourdough hydration', limit: 20, search_mode: 'hybrid' } }]);
-  expect(argsOf(backend, 'search_documents')).toEqual([{ options: { query: 'sourdough hydration', limit: 20, searchMode: 'hybrid', filter: null } }]);
+  expect(argsOf(backend, 'hybrid_search')).toEqual([{ args: { query: 'sourdough hydration', limit: 10, search_mode: 'hybrid' } }]);
+  expect(argsOf(backend, 'search_documents')).toEqual([{ options: { query: 'sourdough hydration', limit: 10, searchMode: 'hybrid', filter: null } }]);
 
   // Clearing the box returns to the start screen.
   await page.getByRole('textbox', { name: 'Search your documents' }).fill('');

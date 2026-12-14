@@ -11,12 +11,10 @@
 use lattice_core::domain::git_review::{CommitId, RepoPath};
 use std::fmt;
 
-/// The most lines one tangent quotes. A tangent is a question about a piece of
-/// code; past this it is a question about the file, which the folder tools read.
-pub const MAX_LINES: u32 = 500;
-
-/// The most bytes of text one tangent quotes, whatever the lines.
-pub const MAX_EXCERPT_BYTES: usize = 64 * 1024;
+/// Single-file in-memory text OOM ceiling shared with the editor and Explorer
+/// (`lattice_core::domain::file_edit::MAX_TEXT_BYTES`, 2 MiB), so any selection
+/// from an openable text file can start a code tangent.
+pub const MAX_EXCERPT_BYTES: usize = lattice_core::domain::file_edit::MAX_TEXT_BYTES;
 
 /// How much of a commit's name a person is shown.
 const SHORT_REVISION: usize = 12;
@@ -53,7 +51,6 @@ pub enum CodeAnchorError {
     BadPath,
     UnquotablePath,
     NoLines,
-    TooManyLines { lines: u32 },
     BadRevision,
     EmptyExcerpt,
     ExcerptTooLarge,
@@ -68,14 +65,10 @@ impl fmt::Display for CodeAnchorError {
                 "That file's name has a line break, a backtick or another control character, which a tangent can't quote.",
             ),
             Self::NoLines => f.write_str("Select some lines of code for a tangent."),
-            Self::TooManyLines { lines } => write!(
-                f,
-                "Select fewer lines for a tangent: {lines} is more than the {MAX_LINES} it can hold."
-            ),
             Self::BadRevision => f.write_str("That commit is not a commit name."),
             Self::EmptyExcerpt => f.write_str("The selected lines are blank. Select some code."),
             Self::ExcerptTooLarge => f.write_str(
-                "The selected lines are too long for a tangent. Select a smaller part of the file.",
+                "The selected text exceeds the 2 MiB single-file editor limit. Select a smaller portion of the file.",
             ),
         }
     }
@@ -121,11 +114,6 @@ impl CodeAnchor {
         let path = parse_path(&parts.path)?;
         if parts.start_line < 1 || parts.line_count < 1 {
             return Err(CodeAnchorError::NoLines);
-        }
-        if parts.line_count > MAX_LINES {
-            return Err(CodeAnchorError::TooManyLines {
-                lines: parts.line_count,
-            });
         }
         let revision = match parts.revision.as_deref().map(str::trim) {
             None | Some("") => None,
@@ -251,6 +239,54 @@ fn parse_path(path: &str) -> Result<RepoPath, CodeAnchorError> {
 fn is_drive_relative(path: &str) -> bool {
     let mut chars = path.chars();
     matches!((chars.next(), chars.next()), (Some(letter), Some(':')) if letter.is_ascii_alphabetic())
+}
+
+/// Fits a stored code-tangent [`CodeAnchor::quotation`] to `max_chars` when
+/// replaying it into a smaller model's prompt window, keeping the header and
+/// closing fence intact and stating how many lines were omitted. Returns `None`
+/// when `quotation` is not a code-tangent quotation or already fits in full.
+pub fn fit_quotation(quotation: &str, max_chars: usize) -> Option<String> {
+    if !quotation.starts_with("The user selected ") || quotation.chars().count() <= max_chars {
+        return None;
+    }
+    let fence_break = quotation.find("\n\n```")?;
+    let after_header = &quotation[fence_break + 2..];
+    let first_newline = after_header.find('\n')?;
+    let open_fence_line = &after_header[..first_newline];
+    let fence: String = open_fence_line.chars().take_while(|&c| c == '`').collect();
+    if fence.len() < 3 || !quotation.ends_with(&fence) {
+        return None;
+    }
+    let body_end = quotation.len().checked_sub(fence.len())?;
+    let body = quotation[fence_break + 2 + first_newline + 1..body_end]
+        .strip_suffix('\n')
+        .unwrap_or(&quotation[fence_break + 2 + first_newline + 1..body_end]);
+    let header_and_open = &quotation[..fence_break + 2 + first_newline + 1];
+    let lines: Vec<&str> = body.split('\n').collect();
+    let total_lines = lines.len();
+    let note_for = |omitted: usize| {
+        format!(
+            "\n{fence}\n\n[…{omitted} lines of the selected code omitted to fit this model's context window; read_file or read_conversation_history can read the rest.]"
+        )
+    };
+    let fixed_chars = header_and_open.chars().count() + note_for(total_lines).chars().count();
+    let mut out = String::from(header_and_open);
+    let mut used = fixed_chars;
+    let mut kept = 0usize;
+    for line in &lines {
+        let cost = line.chars().count() + usize::from(kept > 0);
+        if used + cost > max_chars {
+            break;
+        }
+        if kept > 0 {
+            out.push('\n');
+        }
+        out.push_str(line);
+        used += cost;
+        kept += 1;
+    }
+    out.push_str(&note_for(total_lines.saturating_sub(kept)));
+    Some(out)
 }
 
 /// The longest run of `target` in `text`, so a fence can be longer than any in it.

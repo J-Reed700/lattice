@@ -61,18 +61,24 @@ pub const DIGEST_SCHEME: &str = "sha256:";
 // magic number repeated at the call site.
 // ---------------------------------------------------------------------------
 
-/// Maximum add + transition operations in one model response.
-pub const MAX_OPERATIONS_PER_RESPONSE: usize = 32;
-/// Maximum evidence spans attached to a single item.
+/// Structured-output batch size hint for additions/transitions in one model
+/// extraction pass. Deterministic patch validation does not reject valid
+/// source-backed operations based on count.
+pub const MAX_OPERATIONS_PER_RESPONSE: usize = 256;
+/// Maximum evidence spans attached to a single proposed item in one patch.
 pub const MAX_EVIDENCE_PER_ITEM: usize = 4;
-/// Maximum bytes in one proposed quotation. Over-limit evidence is rejected,
-/// never silently clipped — a clipped negation is a reversed requirement.
-pub const MAX_QUOTE_BYTES: usize = 2048;
-/// Maximum conflict/antecedent links recorded on one item.
+/// Single-quote in-memory byte bound (`64 KiB`) so dense code blocks, configs,
+/// and Markdown tables can be quoted verbatim without unbounded single-span
+/// allocation. Over-limit evidence is rejected, never silently clipped — a
+/// clipped negation is a reversed requirement.
+pub const MAX_QUOTE_BYTES: usize = 64 * 1024;
+/// Prompt/display grouping hint for conflict/antecedent links; `apply_patch`
+/// never silently truncates recorded relation IDs.
 pub const MAX_RELATED_ITEMS: usize = 8;
-/// Host work limit when materializing active items. Exceeding it is an explicit
-/// overflow error, never a silent `LIMIT`.
-pub const MAX_ACTIVE_ITEMS: usize = 512;
+/// Active memory items are unbounded in storage and commits; prompt inclusion
+/// is budgeted dynamically by `ContextAssembler` token capacity. Kept as
+/// `usize::MAX` for backwards compatibility with external callers.
+pub const MAX_ACTIVE_ITEMS: usize = usize::MAX;
 
 // ---------------------------------------------------------------------------
 // Identity

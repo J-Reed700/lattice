@@ -12,7 +12,6 @@ use chrono::{DateTime, Utc};
 use lattice_core::domain::conversation::memory::{
     compute_digest, ConversationMemoryState, EvidencePurpose, EvidenceSpan, MemoryId, MemoryItem,
     MemoryKind, MemoryReview, MemorySnapshot, MemoryState, SourceMessage, SourceRole,
-    MAX_ACTIVE_ITEMS, MAX_RELATED_ITEMS,
 };
 use lattice_core::shared::error::{AppError, Result};
 use std::str::FromStr;
@@ -152,16 +151,11 @@ fn related_ids_from_json(raw: &str) -> Vec<MemoryId> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|id| MemoryId::from_string(id).ok())
-        .take(MAX_RELATED_ITEMS)
         .collect()
 }
 
 fn related_ids_to_json(ids: &[MemoryId]) -> String {
-    let ids: Vec<&str> = ids
-        .iter()
-        .take(MAX_RELATED_ITEMS)
-        .map(MemoryId::as_str)
-        .collect();
+    let ids: Vec<&str> = ids.iter().map(MemoryId::as_str).collect();
     serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_string())
 }
 
@@ -245,25 +239,6 @@ impl ConversationRepository {
         })?;
 
         let state = Self::load_memory_state_tx(&mut tx, conversation_id).await?;
-
-        // Count before materializing. A conversation that somehow accumulated
-        // more active items than the host will work with is an explicit
-        // overflow, not a silent `LIMIT` that drops constraints off the end.
-        let active_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM conversation_memory_items \
-             WHERE conversation_id = ? AND state = 'active'",
-        )
-        .bind(conversation_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|e| AppError::Database(format!("Failed to count memory items: {}", e)))?;
-        if active_count as usize > MAX_ACTIVE_ITEMS {
-            return Err(AppError::InvalidState(format!(
-                "Conversation {} has {} active memory items, above the {} the host will load; \
-                 a rebuild or review is required",
-                conversation_id, active_count, MAX_ACTIVE_ITEMS
-            )));
-        }
 
         let item_rows = sqlx::query_as::<_, MemoryItemRow>(
             "SELECT id, conversation_id, kind, state, label, created_at_sequence, \
@@ -387,7 +362,7 @@ impl ConversationRepository {
         Ok(state)
     }
 
-    async fn load_memory_state_tx(
+    pub(super) async fn load_memory_state_tx(
         tx: &mut sqlx::SqliteConnection,
         conversation_id: &str,
     ) -> Result<ConversationMemoryState> {
@@ -417,7 +392,7 @@ impl ConversationRepository {
         offset: i64,
         limit: i64,
     ) -> Result<Vec<MemoryItem>> {
-        let limit = limit.clamp(1, MAX_ACTIVE_ITEMS as i64);
+        let limit = limit.max(1);
         let mut tx = self
             .db
             .begin_read()
@@ -439,22 +414,22 @@ impl ConversationRepository {
         .map_err(|e| AppError::Database(format!("Failed to page inactive items: {}", e)))?;
 
         if item_rows.is_empty() {
+            tx.commit()
+                .await
+                .map_err(|e| AppError::Database(format!("Failed to finish history read: {}", e)))?;
             return Ok(Vec::new());
         }
-        let placeholders = vec!["?"; item_rows.len()].join(",");
-        let sql = format!(
+        let ids: Vec<&str> = item_rows.iter().map(|row| row.id.as_str()).collect();
+        let ids_json = serde_json::to_string(&ids)?;
+        let evidence_rows = sqlx::query_as::<_, EvidenceRow>(
             "SELECT item_id, message_id, sequence, role, start_byte, end_byte, content_digest, \
                     purpose FROM conversation_memory_evidence \
-             WHERE item_id IN ({placeholders}) ORDER BY item_id ASC, ordinal ASC"
-        );
-        let mut query = sqlx::query_as::<_, EvidenceRow>(sqlx::AssertSqlSafe(sql.as_str()));
-        for row in &item_rows {
-            query = query.bind(&row.id);
-        }
-        let evidence_rows = query
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(|e| AppError::Database(format!("Failed to load item evidence: {}", e)))?;
+             WHERE item_id IN (SELECT value FROM json_each(?)) ORDER BY item_id ASC, ordinal ASC",
+        )
+        .bind(&ids_json)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to load item evidence: {}", e)))?;
 
         tx.commit()
             .await

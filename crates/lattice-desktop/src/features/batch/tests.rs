@@ -1241,15 +1241,7 @@ async fn imports_are_checked_before_anything_is_saved() -> anyhow::Result<()> {
         );
     }
     assert!(imports.start_urls(&[], None).await.is_err());
-    let too_many: Vec<String> = (0..=50)
-        .map(|n| format!("https://example.com/{n}"))
-        .collect();
-    assert!(imports.start_urls(&too_many, None).await.is_err());
     assert!(harness.files(&[], None).await.is_err());
-    let too_many: Vec<PathBuf> = (0..=100)
-        .map(|n| dir.path().join(format!("{n}.txt")))
-        .collect();
-    assert!(harness.files(&too_many, None).await.is_err());
     assert!(harness
         .files(&[PathBuf::from("../../../etc/passwd")], None)
         .await
@@ -1264,6 +1256,44 @@ async fn imports_are_checked_before_anything_is_saved() -> anyhow::Result<()> {
             .count("SELECT count(*) FROM batch_import_items")
             .await?,
         0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn large_file_and_url_imports_exceeding_legacy_caps_and_sqlite_bind_limit_succeed(
+) -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let harness = ImportHarness::new(dir.path()).await?;
+
+    // >50 URLs succeed end-to-end.
+    let urls: Vec<String> = (0..55)
+        .map(|n| format!("https://example.com/article-{n}"))
+        .collect();
+    let url_job_id = harness.imports.start_urls(&urls, None).await?;
+    let url_status = harness.wait(&url_job_id).await?;
+    assert_eq!(url_status.status, "completed");
+    assert_eq!(
+        (url_status.completed_items, url_status.failed_items),
+        (55, 0)
+    );
+
+    // Stop workers to verify >100 files and >6,553 items (exceeding SQLite's
+    // 32,766 parameter limit at 5 params/row) insert cleanly in batch order.
+    harness.jobs.close();
+    harness.jobs.drain().await;
+
+    let file_paths: Vec<PathBuf> = (0..7_000)
+        .map(|n| dir.path().join(format!("doc-{n}.txt")))
+        .collect();
+    let file_job_id = harness.files(&file_paths, None).await?;
+    let file_status = harness.imports.status(&file_job_id).await?;
+    assert_eq!(file_status.total_items, 7_000);
+    assert_eq!(file_status.items.len(), 7_000);
+    assert_eq!(file_status.items[0].target, file_paths[0].to_string_lossy());
+    assert_eq!(
+        file_status.items[6_999].target,
+        file_paths[6_999].to_string_lossy()
     );
     Ok(())
 }

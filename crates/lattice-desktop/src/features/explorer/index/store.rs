@@ -8,11 +8,10 @@
 //!
 //! A document is a file, keyed by its `/`-separated path under the index
 //! root and stamped `size:mtime`; its passages are spans of lines. Each store
-//! records its root, when it was last opened, and what its last run found
-//! (too many files, or finished), so a closed folder can be described and a
-//! parent's index found by reading a handful of small databases. The folders
-//! list in `lattice.db` names the folders; these directories hold what each
-//! index is.
+//! records its root, when it was last opened, and when its last full run
+//! finished, so a closed folder can be described and a parent's index found by
+//! reading a handful of small databases. The folders list in `lattice.db` names
+//! the folders; these directories hold what each index is.
 
 use crate::infrastructure::passage_index::registry;
 use crate::infrastructure::passage_index::store::Counts;
@@ -23,9 +22,10 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 pub const META_ROOT: &str = "root";
 pub const META_LAST_OPENED: &str = "last_opened";
-/// The last walk found more files than the cap: `"<count>"`, or
-/// `"<count>+"` when it stopped counting. Cleared by a walk that fits.
-pub const META_TOO_LARGE: &str = "too_large";
+/// Legacy meta key written by older builds that capped folder indexing at
+/// 20,000 files. If still present before a folder is reopened, it reports as
+/// `Partial` and is cleared on the next full indexing pass.
+pub const LEGACY_META_TOO_LARGE: &str = "too_large";
 /// When a full run last finished, so an index with nothing pending reads as
 /// done rather than never run.
 pub const META_COMPLETE: &str = "complete";
@@ -74,26 +74,6 @@ impl OpenStamps {
     }
 }
 
-/// What a walk past the file bound found, as [`META_TOO_LARGE`] records it:
-/// every indexable file, counted in full, of which the first up to the bound
-/// are indexed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TooLarge {
-    pub count: usize,
-}
-
-impl TooLarge {
-    pub fn encode(&self) -> String {
-        self.count.to_string()
-    }
-
-    pub fn decode(value: &str) -> Option<Self> {
-        Some(Self {
-            count: value.parse().ok()?,
-        })
-    }
-}
-
 /// One index directory as the folder index sees it.
 #[derive(Debug, Clone)]
 pub struct IndexEntry {
@@ -102,8 +82,6 @@ pub struct IndexEntry {
     pub root: Option<PathBuf>,
     /// Milliseconds since the epoch; 0 when never recorded.
     pub last_opened: i64,
-    /// Its last walk found too many files, so it holds nothing to reuse.
-    pub too_large: bool,
 }
 
 /// Every folder index directory under `base`, read without opening any.
@@ -118,7 +96,6 @@ pub async fn list_indexes(base: &Path) -> Vec<IndexEntry> {
                 .get(META_LAST_OPENED)
                 .and_then(|value| value.parse().ok())
                 .unwrap_or(0),
-            too_large: entry.meta.contains_key(META_TOO_LARGE),
             dir: entry.dir,
         })
         .collect()
@@ -128,7 +105,9 @@ pub async fn list_indexes(base: &Path) -> Vec<IndexEntry> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Snapshot {
     pub counts: Counts,
-    pub too_large: Option<TooLarge>,
+    /// Total files recorded by a legacy capped build that has not yet been
+    /// reopened to finish indexing the remainder.
+    pub legacy_capped_total: Option<u32>,
     /// A full run has finished at least once.
     pub complete: bool,
 }
@@ -141,10 +120,11 @@ pub async fn inspect(dir: &Path, prefix: &str) -> Result<Option<Snapshot>> {
         .await?
         .map(|inspected| Snapshot {
             counts: inspected.counts,
-            too_large: inspected
+            legacy_capped_total: inspected
                 .meta
-                .get(META_TOO_LARGE)
-                .and_then(|value| TooLarge::decode(value)),
+                .get(LEGACY_META_TOO_LARGE)
+                .and_then(|value| value.trim_end_matches('+').parse::<usize>().ok())
+                .map(|count| u32::try_from(count).unwrap_or(u32::MAX)),
             complete: inspected.meta.contains_key(META_COMPLETE),
         }))
 }

@@ -20,7 +20,20 @@ vi.mock('@/features/learning/sources/useLearningSources', () => ({
 }));
 vi.mock('@/features/learning/sources/LearningDocumentPicker', () => ({
   LearningDocumentPicker: ({ onChange }: { onChange: (docs: { id: string; title: string; spaceName: string }[]) => void }) => (
-    <button type="button" onClick={() => onChange([{ id: 'doc-7', title: 'Herbal.pdf', spaceName: 'Library' }])}>Pick Herbal.pdf</button>
+    <div>
+      <button type="button" onClick={() => onChange([{ id: 'doc-7', title: 'Herbal.pdf', spaceName: 'Library' }])}>Pick Herbal.pdf</button>
+      <button
+        type="button"
+        onClick={() =>
+          onChange([
+            { id: 'doc-7', title: 'Herbal.pdf', spaceName: 'Library' },
+            { id: 'doc-8', title: 'Materia Medica.pdf', spaceName: 'Library' },
+          ])
+        }
+      >
+        Pick two files
+      </button>
+    </div>
   ),
 }));
 vi.mock('./AddSourceResult', () => ({
@@ -101,6 +114,25 @@ describe('AddSourceSheet', () => {
     submit();
     await waitFor(() => expect(onAdded).toHaveBeenCalled());
     expect(mocks.add.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ evidence: { kind: 'attach_document', documentId: 'doc-7' } }));
+  });
+
+  it('attaches multiple selected library files in sequence while advancing expectedRevision', async () => {
+    mocks.add.mutateAsync
+      .mockResolvedValueOnce(report({ revision: 5 }))
+      .mockResolvedValueOnce(report({ revision: 6 }));
+    const { onAdded } = renderSheet();
+    mode('Choose a file…');
+    fireEvent.click(screen.getByRole('button', { name: 'Pick two files' }));
+    submit();
+    await waitFor(() => expect(onAdded).toHaveBeenCalledTimes(1));
+    expect(mocks.add.mutateAsync).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ expectedRevision: 4, evidence: { kind: 'attach_document', documentId: 'doc-7' } }),
+    );
+    expect(mocks.add.mutateAsync).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ expectedRevision: 5, evidence: { kind: 'attach_document', documentId: 'doc-8' } }),
+    );
   });
 
   it('adds a whole saved source as its passage', async () => {

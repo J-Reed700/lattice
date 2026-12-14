@@ -6,7 +6,6 @@ use lattice_core::{
     application::ports::LLMPort,
     shared::error::{AppError, Result},
     shared::persistence::Database,
-    shared::text::group_digits,
 };
 
 fn bounded(value: &str, name: &str, max: usize, required: bool) -> Result<()> {
@@ -151,7 +150,7 @@ pub async fn generate_with_references_and_progress(
         .as_ref()
         .map(super::outline_references::ReferencePlan::subtopic_titles)
         .unwrap_or_default();
-    validate_sources(&sources)?;
+    normalize_sources(&mut sources)?;
     // The author's citations are provisional. Restore typography and drop any
     // quote that does not match its source before the outline is decoded; a
     // bad quote costs the citation, never the draft. Evidence is linked in
@@ -190,7 +189,7 @@ pub async fn generate_with_references_and_progress(
         outline_review: Some(draft.review.clone()),
         summary: LearningProgramSummaryDto {
             id,
-            title: request.goal.trim().chars().take(120).collect(),
+            title: request.goal.trim().into(),
             goal: request.goal.trim().into(),
             status: LearningProgramStatus::Draft,
             revision: 0,
@@ -225,16 +224,18 @@ pub async fn generate_with_references_and_progress(
     .await
 }
 
-/// Refuses sources whose excerpts are blank or longer than an excerpt is cut to.
-fn validate_sources(sources: &[LearningSourceDto]) -> Result<()> {
-    if sources
-        .iter()
-        .any(|s| s.excerpt.trim().is_empty() || s.excerpt.chars().count() > MAX_EXCERPT_CHARS)
-    {
-        return Err(AppError::InvalidInput(format!(
-            "Source excerpts must be non-empty and bounded to {} characters.",
-            group_digits(MAX_EXCERPT_CHARS as u64)
-        )));
+/// Rejects blank source excerpts and normalizes oversized UI preview snippets to
+/// `MAX_EXCERPT_CHARS` instead of failing (full source text lives in `CapturedLearningSource.text`).
+fn normalize_sources(sources: &mut [LearningSourceDto]) -> Result<()> {
+    for source in sources {
+        if source.excerpt.trim().is_empty() {
+            return Err(AppError::InvalidInput(
+                "Source excerpts must be non-empty.".into(),
+            ));
+        }
+        if source.excerpt.chars().count() > MAX_EXCERPT_CHARS {
+            source.excerpt = crate::references::sources::excerpt_of(&source.excerpt);
+        }
     }
     Ok(())
 }
@@ -245,7 +246,17 @@ pub async fn accept(
     request: AcceptLearningProgramRequestDto,
 ) -> Result<LearningProgramDto> {
     uuid(&request.program_id, "program")?;
-    bounded(&request.title, "Program title", 120, true)?;
+    let trimmed_title = request.title.trim();
+    if trimmed_title.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Program title must not be empty.".into(),
+        ));
+    }
+    if trimmed_title.chars().count() > lattice_core::shared::constants::MAX_CHAT_MESSAGE_CHARS {
+        return Err(AppError::InvalidInput(
+            "Program title exceeds the maximum IPC payload size.".into(),
+        ));
+    }
     let _run = drafts.acquire(&request.program_id)?;
     repo.accept(&request).await?;
     repo.get(&request.program_id).await
@@ -495,5 +506,51 @@ mod tests {
         lesson.questions[0].options = vec!["Alpha".into(), "alpha".into()];
         let checked = validate_prepared(&lesson, &program);
         assert!(checked.is_ok(), "{checked:?}");
+    }
+
+    #[tokio::test]
+    async fn accept_allows_long_program_titles_and_normalize_sources_clips_long_previews(
+    ) -> Result<()> {
+        let mut sources = vec![LearningSourceDto {
+            id: "s1".into(),
+            title: "Reference".into(),
+            url: None,
+            excerpt: "x".repeat(MAX_EXCERPT_CHARS + 500),
+            acquired_at: 1,
+        }];
+        normalize_sources(&mut sources)?;
+        assert_eq!(sources[0].excerpt.chars().count(), MAX_EXCERPT_CHARS);
+
+        let mut blank = vec![LearningSourceDto {
+            id: "s2".into(),
+            title: "Blank".into(),
+            url: None,
+            excerpt: "   ".into(),
+            acquired_at: 1,
+        }];
+        assert!(normalize_sources(&mut blank).is_err());
+
+        let pool = crate::tests::pool().await?;
+        let db = Database::new(pool);
+        let repo = LearningRepository::new(db);
+        let drafts = DraftRunRegistry::default();
+        let program = fixture();
+        repo.create(&program).await?;
+        let long_title =
+            "Distributed Consensus, Deterministic Simulation Testing, and Storage Engine Internals "
+                .repeat(3);
+        assert!(long_title.chars().count() > 120);
+        let accepted = super::accept(
+            &repo,
+            &drafts,
+            AcceptLearningProgramRequestDto {
+                program_id: program.summary.id.clone(),
+                expected_revision: 0,
+                title: long_title.clone(),
+            },
+        )
+        .await?;
+        assert_eq!(accepted.summary.title, long_title.trim());
+        Ok(())
     }
 }

@@ -6,7 +6,6 @@ import { Play, Users } from 'lucide-react';
 import { TiptapViewer } from '@/components/TiptapEditor';
 import { useApi } from '@/contexts/ApiContext';
 import { learningPracticalWorkspaceKey } from '@/features/learning/api/learningQueryKeys';
-import { LEARNER_TEXT_MAX_CHARS } from '@/features/learning/model/learnerTextLimit';
 import { AnswerTimer } from '@/features/learning/practice/practical/AnswerTimer';
 import { questionLabel } from '@/features/learning/practice/practical/practicalWorkbenchHelpers';
 import { PracticeThread, type ThreadMessage } from '@/features/learning/practice/shared/PracticeThread';
@@ -349,7 +348,6 @@ export function SimulationPanel({
               error={status.kind === 'error' ? { message: status.message, retry: status.retry, reload: status.reload } : null}
               placeholder={`Respond as ${session.learnerRole}…`}
               draftKey={draftKey ?? undefined}
-              maxLength={LEARNER_TEXT_MAX_CHARS}
               suggestion={
                 messages.length === 0
                   ? activity.interviewPlan

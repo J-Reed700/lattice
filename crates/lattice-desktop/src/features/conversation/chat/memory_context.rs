@@ -226,6 +226,24 @@ pub async fn build_memory_plan_for_query(
     if let Some(replay) = &replay {
         replay.apply(conversation_id, &mut recent).await?;
     }
+    // A code tangent's initial quotation may hold up to an entire 2 MiB file;
+    // keep the stored message whole in the database, and fit the replayed view
+    // when the active model's recent-history pool is smaller than the excerpt.
+    let quotation_room_chars =
+        chars_within_tokens((pools.recent_history / 2).max(128), llm.chars_per_token()).max(512);
+    for message in &mut recent {
+        if message.sequence == 1
+            && message.role == lattice_core::domain::conversation::memory::SourceRole::Assistant
+        {
+            let shown = message.replayed.as_deref().unwrap_or(&message.content);
+            if let Some(fitted) = crate::features::conversation::code_tangent::fit_quotation(
+                shown,
+                quotation_room_chars,
+            ) {
+                message.replayed = Some(fitted);
+            }
+        }
+    }
     let active_text: Vec<String> = snapshot
         .mandatory_items()
         .iter()

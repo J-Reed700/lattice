@@ -623,6 +623,19 @@ pub(super) fn to_candidate_for(
         }
     };
     faults.extend(engine::checks::item_faults(&candidate));
+    if let (LearningItemFormat::MultiSelect, LearningAssessmentKey::Choices(keys)) =
+        (&candidate.format, &candidate.key)
+    {
+        if !engine::checks::MULTI_SELECT_OPTIONS.contains(&candidate.options.len())
+            || !engine::checks::MULTI_SELECT_CORRECT.contains(&keys.len())
+        {
+            faults.push(format!(
+                "Multi-select items need {} options with {} correct.",
+                engine::checks::span(&engine::checks::MULTI_SELECT_OPTIONS),
+                engine::checks::span(&engine::checks::MULTI_SELECT_CORRECT)
+            ));
+        }
+    }
     faults.extend(engine::checks::authored_content_faults_for(
         &candidate, &quote, companies,
     ));

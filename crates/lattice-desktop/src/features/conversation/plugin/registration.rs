@@ -98,6 +98,7 @@ pub fn init() -> TauriPlugin<tauri::Wry> {
             continue_in_new_conversation,
             regenerate_response,
             compact_conversation,
+            cancel_conversation_compaction,
             get_conversation_memory,
             manage_knowledge,
         ])

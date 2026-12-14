@@ -732,13 +732,14 @@ async fn the_reviews_room_is_made_in_the_write_that_needs_it() {
         &[modified("a.rs")],
         &Keep {
             blobs: &first,
-            review_bytes: 5,
+            review_bytes: 3,
         },
     )
     .await
     .unwrap();
     assert_eq!(kept_ids(&pool).await, [blob('2').as_str()]);
-    // The second round's a.rs is another version; five bytes hold one of the two.
+    // The second round's a.rs is another version (latest, protected); 3 bytes
+    // leave no room for the 4-byte earlier unanchored version.
     let second = [kept('5', "bbbb")];
     let newer = FileChange {
         new: side('5', FileMode::Regular, Some(4)),
@@ -758,7 +759,7 @@ async fn the_reviews_room_is_made_in_the_write_that_needs_it() {
             discussions_read: &[],
             keep: &Keep {
                 blobs: &second,
-                review_bytes: 5,
+                review_bytes: 3,
             },
             now: 99,
         },

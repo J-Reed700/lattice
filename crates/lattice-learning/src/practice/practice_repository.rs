@@ -293,6 +293,7 @@ pub fn default_rubric() -> Vec<LearningPracticeCriterionDto> {
     .collect()
 }
 
+/// Enforces non-empty tutor turns and the physical IPC / in-memory OOM guard (`MAX_CHAT_MESSAGE_CHARS`).
 pub fn validate_tutor_bounds(prompt: &str, response: &str) -> Result<()> {
     if prompt.trim().is_empty() || prompt.chars().count() > MAX_CHAT_MESSAGE_CHARS {
         return Err(invalid(format!(

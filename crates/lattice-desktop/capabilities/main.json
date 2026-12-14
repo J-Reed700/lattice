@@ -162,6 +162,7 @@
     "conversation:allow-continue-in-new-conversation",
     "conversation:allow-regenerate-response",
     "conversation:allow-compact-conversation",
+    "conversation:allow-cancel-conversation-compaction",
     "conversation:allow-get-conversation-memory",
     "conversation:allow-manage-knowledge",
     "conversation:allow-add-documents-to-library",

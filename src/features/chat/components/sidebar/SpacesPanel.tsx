@@ -518,8 +518,8 @@ export function SpacesPanel({ anchorRef, onClose, editor, newSpace }: SpacesPane
                         />
                         Archived spaces · {archivedSpaces.length}
                       </summary>
-                      <div className="mt-2 space-y-1.5">
-                        {archivedSpaces.slice(0, 6).map((space) => (
+                      <div className="mt-2 max-h-60 space-y-1.5 overflow-y-auto">
+                        {archivedSpaces.map((space) => (
                           <div
                             key={space.id}
                             className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5"

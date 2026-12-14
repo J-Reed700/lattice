@@ -14,7 +14,7 @@
 //! it points at. A draft that fails either is not written.
 
 use super::draft::{self, Prepared};
-use super::plan::{self, Grouper, Piece, PASS_MAX_CALLS};
+use super::plan::{self, Grouper, Piece};
 use super::prompt;
 use super::reply::{self, Finding, Unreadable};
 use super::summary::{PassSummary, Stop};
@@ -313,10 +313,6 @@ impl PassRun {
     async fn run_unit(&mut self, unit: Vec<Piece>) -> Result<UnitOutcome> {
         let mut delta = std::mem::take(&mut self.pending);
         let mut finished = std::mem::take(&mut self.finished);
-        if self.summary.calls >= PASS_MAX_CALLS {
-            self.stop = Some(Stop::CallLimit);
-            return Ok(self.settled(finished, delta));
-        }
         match repository::review_with_latest(&self.service.database, &self.review).await? {
             None => {
                 self.stop = Some(Stop::ReviewGone);
@@ -492,12 +488,6 @@ impl PassRun {
     ) -> Result<Vec<Prepared>> {
         let asked = drafts.len();
         let count = u32::try_from(asked).unwrap_or(u32::MAX);
-        // A pass that has made its calls asks no more: what is left unchecked
-        // is not written, and says so.
-        if self.summary.calls.saturating_add(delta.calls) >= PASS_MAX_CALLS {
-            delta.unverified = delta.unverified.saturating_add(count);
-            return Ok(Vec::new());
-        }
         let question = prompt::verify(&self.title, self.round, &drafts);
         let answer = self
             .ask(
@@ -564,9 +554,6 @@ impl PassRun {
             delta.calls = delta.calls.saturating_add(1);
             if let Ok(parsed) = parse(&answer) {
                 return Ok(Some(parsed));
-            }
-            if self.summary.calls.saturating_add(delta.calls) >= PASS_MAX_CALLS {
-                break;
             }
         }
         Ok(None)
