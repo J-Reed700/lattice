@@ -151,9 +151,13 @@ pub(in crate::shared::edits) async fn apply_in(
         });
     }
 
-    let next_seq = store::next_seq(&mut tx.reading(), &request.content).await?;
+    let existing_rows = store::load_entity_edits(&mut tx.reading(), &request.content).await?;
+    let next_seq = existing_rows.last().map_or(1, |row| row.seq + 1);
+    let compatible = kind.compatible_revisions(&loaded.document);
+    let chain_before =
+        super::revert::chain_before_revision(&existing_rows, &before_revision, &compatible);
     let origin = EditOrigin::from(request.source.clone());
-    let mut state = StepState::new(loaded.document.clone(), before_revision, next_seq, &kind);
+    let mut state = StepState::new(loaded.document.clone(), chain_before, next_seq, &kind);
     let ctx = StepContext {
         registry,
         kind: &kind,

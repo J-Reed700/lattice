@@ -101,6 +101,11 @@ pub struct StudyCardDto {
     pub id: String,
     #[serde(default = "default_card_format")]
     pub format: StudyCardFormat,
+    /// When this card has a typed course-recall profile (e.g. cloze, reverse,
+    /// code prediction, reconstruction), carries its rich recall format so deck
+    /// views don't misclassify it as plain Q&A.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall_format: Option<crate::portability_dto::LearningRecallCardFormat>,
     pub deck_id: String,
     pub question: String,
     pub answer: String,
@@ -117,6 +122,8 @@ pub struct StudyCardDto {
     pub interval_days: i64,
     pub review_count: i64,
     pub lapses: i64,
+    #[serde(default)]
+    pub suspended: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -147,6 +154,8 @@ pub struct StudyDeckSummaryDto {
     pub created_at: i64,
     pub card_count: i64,
     pub due_count: i64,
+    #[serde(default)]
+    pub suspended_count: i64,
     pub quiz_attempts: i64,
     pub quiz_correct: i64,
     #[serde(default)]
@@ -213,4 +222,55 @@ pub struct CreateInterviewStudyDeckRequestDto {
     pub program_id: String,
     pub activity_id: String,
     pub target_at: Option<i64>,
+}
+
+/// Create a blank, learner-authored study deck without generating cards from documents.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateStudyDeckRequestDto {
+    pub title: String,
+    #[serde(default)]
+    pub focus: String,
+    #[serde(default)]
+    pub study_goal: String,
+}
+
+/// Add a learner-authored card directly to an existing study deck.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AddStudyCardRequestDto {
+    pub deck_id: String,
+    pub format: StudyCardFormat,
+    pub question: String,
+    pub answer: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub correct_index: usize,
+    #[serde(default)]
+    pub explanation: String,
+    #[serde(default)]
+    pub topic: String,
+}
+
+/// Convert an existing study card between question-answer and multiple-choice formats
+/// while preserving its review schedule and citations.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SetStudyCardFormatRequestDto {
+    pub card_id: String,
+    pub format: StudyCardFormat,
+    pub answer: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub correct_index: usize,
+}
+
+/// Pause or resume a single study card without deleting it or losing its schedule.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SetStudyCardSuspendedRequestDto {
+    pub card_id: String,
+    pub suspended: bool,
 }

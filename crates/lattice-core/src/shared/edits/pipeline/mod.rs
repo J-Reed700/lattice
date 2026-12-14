@@ -255,8 +255,9 @@ pub(super) async fn open_in(
     registry: &EditRegistry,
     content: &ContentRef,
 ) -> Result<EditableContent> {
-    let (_, loaded, revision) = load_editable(unit, registry, content, false).await?;
-    let edited_paths = history::edited_paths_at(unit, content, &revision).await?;
+    let (kind, loaded, revision) = load_editable(unit, registry, content, false).await?;
+    let compatible = kind.compatible_revisions(&loaded.document);
+    let edited_paths = history::edited_paths_at(unit, content, &revision, &compatible).await?;
     Ok(EditableContent {
         content: content.clone(),
         label: loaded.label,

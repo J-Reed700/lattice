@@ -39,6 +39,7 @@ fn card(
     StudyCardDto {
         id: id(),
         format,
+        recall_format: None,
         deck_id: deck_id.into(),
         question: "Which herb is the base of pesto Genovese?".into(),
         answer: "Basil".into(),
@@ -52,6 +53,7 @@ fn card(
         interval_days: 0,
         review_count: 0,
         lapses: 0,
+        suspended: false,
     }
 }
 
@@ -387,5 +389,197 @@ async fn stored_cards_preserve_non_cites_support_when_anchors_exist() -> Result<
     assert_eq!(card.source.support.anchors[0].span, Some(span));
     assert_eq!(card.citations[1].citation_id, 7);
     assert_eq!(card.citations[1].support.relation, Relation::Backs);
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_blank_deck_and_add_cards_of_both_formats() -> Result<()> {
+    use super::study_service;
+
+    let pool = fk_pool().await?;
+    let db = Database::new(pool);
+    let repo = StudyRepository::new(db);
+
+    let deck = study_service::create_deck(
+        &repo,
+        CreateStudyDeckRequestDto {
+            title: "  Rust ownership  ".into(),
+            focus: " borrowing ".into(),
+            study_goal: " Interview prep ".into(),
+        },
+    )
+    .await?;
+    assert_eq!(deck.title, "Rust ownership");
+    assert_eq!(deck.focus, "borrowing");
+    assert_eq!(deck.study_goal, "Interview prep");
+    assert_eq!(deck.model_name, "manual");
+    assert!(deck.cards.is_empty());
+
+    let qa = study_service::add_card(
+        &repo,
+        AddStudyCardRequestDto {
+            deck_id: deck.id.clone(),
+            format: StudyCardFormat::QuestionAnswer,
+            question: "What does &mut T guarantee?".into(),
+            answer: "Exclusive mutable access.".into(),
+            options: vec![],
+            correct_index: 0,
+            explanation: "Aliasing XOR mutability.".into(),
+            topic: "Borrow checker".into(),
+        },
+    )
+    .await?;
+    assert_eq!(qa.format, StudyCardFormat::QuestionAnswer);
+    assert_eq!(qa.topic, "Borrow checker");
+    assert!(!qa.suspended);
+
+    let mc = study_service::add_card(
+        &repo,
+        AddStudyCardRequestDto {
+            deck_id: deck.id.clone(),
+            format: StudyCardFormat::MultipleChoice,
+            question: "Which smart pointer allows shared ownership across threads?".into(),
+            answer: String::new(),
+            options: vec!["Rc".into(), "Arc".into(), "Box".into()],
+            correct_index: 1,
+            explanation: "Arc uses atomic reference counting.".into(),
+            topic: "Concurrency".into(),
+        },
+    )
+    .await?;
+    assert_eq!(mc.format, StudyCardFormat::MultipleChoice);
+    assert_eq!(mc.answer, "Arc");
+    assert_eq!(mc.correct_index, 1);
+    assert_eq!(mc.options, vec!["Rc", "Arc", "Box"]);
+
+    let duplicate_err = study_service::add_card(
+        &repo,
+        AddStudyCardRequestDto {
+            deck_id: deck.id.clone(),
+            format: StudyCardFormat::MultipleChoice,
+            question: "Duplicate options?".into(),
+            answer: String::new(),
+            options: vec!["Same".into(), "same".into()],
+            correct_index: 0,
+            explanation: String::new(),
+            topic: String::new(),
+        },
+    )
+    .await;
+    assert!(matches!(duplicate_err, Err(AppError::InvalidInput(_))));
+
+    let reloaded = repo.get(&deck.id).await?;
+    assert_eq!(reloaded.cards.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn suspend_reset_format_switch_and_delete_card_lifecycle() -> Result<()> {
+    use super::study_service;
+
+    let pool = fk_pool().await?;
+    let db = Database::new(pool.clone());
+    let repo = StudyRepository::new(db);
+    let saved = deck(10, |d| {
+        vec![card(d, StudyCardFormat::QuestionAnswer, &[], 0, 10)]
+    });
+    let card_id = saved.cards[0].id.clone();
+    repo.save(&saved).await?;
+
+    // Review once so schedule has non-zero progress.
+    let reviewed = repo
+        .review(
+            &ReviewStudyCardRequestDto {
+                review_id: id(),
+                card_id: card_id.clone(),
+                expected_reviews: 0,
+                selected_option: None,
+                rating: StudyRating::Again,
+            },
+            1_000,
+        )
+        .await?;
+    assert_eq!(reviewed.review_count, 1);
+    assert_eq!(reviewed.lapses, 1);
+
+    // Switch Q&A -> MultipleChoice while preserving schedule.
+    let switched = study_service::set_card_format(
+        &repo,
+        SetStudyCardFormatRequestDto {
+            card_id: card_id.clone(),
+            format: StudyCardFormat::MultipleChoice,
+            answer: String::new(),
+            options: vec!["Basil".into(), "Oregano".into(), "Thyme".into()],
+            correct_index: 0,
+        },
+    )
+    .await?;
+    assert_eq!(switched.format, StudyCardFormat::MultipleChoice);
+    assert_eq!(switched.answer, "Basil");
+    assert_eq!(switched.review_count, 1);
+    assert_eq!(switched.lapses, 1);
+
+    // Pause card: excluded from due count, reflected in suspended_count, and refuses reviews.
+    let paused = study_service::set_card_suspended(
+        &repo,
+        SetStudyCardSuspendedRequestDto {
+            card_id: card_id.clone(),
+            suspended: true,
+        },
+    )
+    .await?;
+    assert!(paused.suspended);
+    let summary = repo.list(paused.due_at + 10_000).await?;
+    assert_eq!(summary[0].due_count, 0);
+    assert_eq!(summary[0].suspended_count, 1);
+    let blocked = repo
+        .review(
+            &ReviewStudyCardRequestDto {
+                review_id: id(),
+                card_id: card_id.clone(),
+                expected_reviews: 1,
+                selected_option: Some(0),
+                rating: StudyRating::Good,
+            },
+            paused.due_at + 10_000,
+        )
+        .await;
+    assert!(matches!(blocked, Err(AppError::InvalidState(_))));
+
+    // Resume card: back in due count with schedule intact.
+    let resumed = study_service::set_card_suspended(
+        &repo,
+        SetStudyCardSuspendedRequestDto {
+            card_id: card_id.clone(),
+            suspended: false,
+        },
+    )
+    .await?;
+    assert!(!resumed.suspended);
+    assert_eq!(resumed.review_count, 1);
+    let summary = repo.list(resumed.due_at + 10_000).await?;
+    assert_eq!(summary[0].due_count, 1);
+    assert_eq!(summary[0].suspended_count, 0);
+
+    // Reset progress: clears reviews and restores fresh schedule.
+    let reset = repo.reset_card_progress(&card_id, 50_000).await?;
+    assert_eq!(reset.review_count, 0);
+    assert_eq!(reset.lapses, 0);
+    assert_eq!(reset.interval_days, 0);
+    assert_eq!(reset.due_at, 50_000);
+    let review_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM study_reviews WHERE card_id=?")
+        .bind(&card_id)
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(review_rows, 0);
+
+    // Delete single card: leaves deck intact and removes card.
+    study_service::delete_card(&repo, &card_id).await?;
+    let reloaded = repo.get(&saved.id).await?;
+    assert!(reloaded.cards.is_empty());
+    assert!(matches!(
+        study_service::delete_card(&repo, &card_id).await,
+        Err(AppError::NotFound(_))
+    ));
     Ok(())
 }
