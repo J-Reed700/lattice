@@ -26,7 +26,7 @@ use crate::cache::ContentKey;
 use crate::client::Pages;
 use crate::common::{
     commit_id, digest_of, millis, repo_path, reviewer_statuses, same_host, signature, subject_of,
-    unusable, LOOKUP_CONCURRENCY, PER_PAGE,
+    unusable, LIST_PAGES, LOOKUP_CONCURRENCY, PER_PAGE,
 };
 use crate::content::read_text;
 
@@ -95,11 +95,12 @@ impl GitlabForge {
             &["projects", project.path.as_str(), "merge_requests"],
             &params,
         )?;
-        // Paginate across all matching merge requests (bounded only by
-        // `ApiClient::PAGES_BODY_LIMIT = 64 MiB` physical OOM protection).
+        // External API rate-limit & picker latency guard: fetch up to `LIST_PAGES`
+        // (200 most recently updated MRs); users narrow larger repos via server-side
+        // `search`, `author_id`, and `reviewer_id` query parameters.
         let pages = self
             .client
-            .get_pages::<MergeRequest>(url, usize::MAX)
+            .get_pages::<MergeRequest>(url, LIST_PAGES)
             .await?;
         pages
             .items

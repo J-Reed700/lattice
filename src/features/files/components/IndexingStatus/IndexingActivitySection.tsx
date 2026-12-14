@@ -111,7 +111,10 @@ export function IndexingActivitySection() {
               </span>
             </div>
           ))}
-          {activities.length >= activityLimit ? (
+          {activities.length >= activityLimit ||
+          (isFetchingActivities &&
+            activityLimit > ACTIVITY_PAGE_SIZE &&
+            activities.length >= activityLimit - ACTIVITY_PAGE_SIZE) ? (
             <div className="pt-3">
               <Button
                 type="button"

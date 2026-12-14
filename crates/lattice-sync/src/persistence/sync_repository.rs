@@ -13,6 +13,11 @@ use crate::sync::types::{
     SyncStatusResponse,
 };
 
+/// Per-pull HTTP payload guard: `pull` is polled repeatedly and returns the
+/// oldest pending conflicts first without a separate conflict cursor. Capping
+/// each pull response at 200 conflicts prevents unbounded JSON responses on
+/// every poll while surfacing remaining conflicts automatically as earlier ones
+/// are resolved.
 const PENDING_CONFLICTS_SQL: &str = r#"
 SELECT
   id,
@@ -26,6 +31,7 @@ FROM conflicts
 WHERE user_id = $1
   AND status = 'pending'
 ORDER BY created_at ASC, id ASC
+LIMIT 200
 "#;
 
 #[derive(Debug, Clone)]
@@ -744,12 +750,9 @@ mod tests {
     use super::PENDING_CONFLICTS_SQL;
 
     #[test]
-    fn pending_conflicts_query_does_not_apply_unpaginated_limit_cutoff() {
+    fn pending_conflicts_query_bounds_per_pull_payload_and_orders_oldest_first() {
         let upper = PENDING_CONFLICTS_SQL.to_ascii_uppercase();
-        assert!(
-            !upper.contains("LIMIT"),
-            "pending conflicts query is unpaginated and must not hide conflict #201+: {PENDING_CONFLICTS_SQL}"
-        );
+        assert!(upper.contains("LIMIT 200"));
         assert!(upper.contains("ORDER BY CREATED_AT ASC, ID ASC"));
     }
 }

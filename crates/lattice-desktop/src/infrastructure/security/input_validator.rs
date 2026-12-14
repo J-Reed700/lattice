@@ -11,6 +11,15 @@ pub use lattice_core::shared::constants::MAX_CHAT_MESSAGE_CHARS;
 /// without artificial character cutoffs.
 pub const MAX_IPC_STRING_BYTES: usize = 16 * 1024 * 1024;
 
+/// Sanity guard for conversation titles (10 KB). Titles appear in sidebar rows,
+/// window headings, and every `list_conversations` IPC payload.
+pub const MAX_CONVERSATION_TITLE_BYTES: usize = 10_000;
+
+/// External LLM tool-calling protocol limit for function/tool identifiers
+/// (OpenAI/Anthropic/llama.cpp enforce short identifier names; 256 bytes gives
+/// headroom for namespaced MCP tool identifiers while rejecting malformed blobs).
+pub const MAX_FUNCTION_NAME_BYTES: usize = 256;
+
 /// SECURITY FIX: Comprehensive input validation (CWE-20)
 /// Validates and sanitizes all user inputs
 #[derive(Debug, Clone)]
@@ -59,6 +68,55 @@ impl InputValidator {
         }
 
         Ok(query.trim().to_string())
+    }
+
+    /// Validate a conversation title (non-empty, no null bytes, bounded to
+    /// [`MAX_CONVERSATION_TITLE_BYTES`] so sidebar lists and `list_conversations`
+    /// IPC payloads remain compact).
+    pub fn validate_conversation_title(&self, title: &str) -> Result<String> {
+        if title.contains('\0') {
+            return Err(AppError::InvalidInput(
+                "Title cannot contain null bytes".to_string(),
+            ));
+        }
+
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            return Err(AppError::InvalidInput("Title cannot be empty".to_string()));
+        }
+
+        if trimmed.len() > MAX_CONVERSATION_TITLE_BYTES {
+            return Err(AppError::InvalidInput(format!(
+                "Title too long (max {MAX_CONVERSATION_TITLE_BYTES} bytes)"
+            )));
+        }
+
+        Ok(trimmed.to_string())
+    }
+
+    /// Validate an LLM tool/function name (non-empty, no null bytes, bounded to
+    /// [`MAX_FUNCTION_NAME_BYTES`] per external tool-calling protocol limits).
+    pub fn validate_function_name(&self, name: &str) -> Result<String> {
+        if name.contains('\0') {
+            return Err(AppError::InvalidInput(
+                "Function name cannot contain null bytes".to_string(),
+            ));
+        }
+
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Function name cannot be empty".to_string(),
+            ));
+        }
+
+        if trimmed.len() > MAX_FUNCTION_NAME_BYTES {
+            return Err(AppError::InvalidInput(format!(
+                "Function name too long (max {MAX_FUNCTION_NAME_BYTES} bytes)"
+            )));
+        }
+
+        Ok(trimmed.to_string())
     }
 
     /// Validate a chat message. Chat turns routinely carry pasted documents or

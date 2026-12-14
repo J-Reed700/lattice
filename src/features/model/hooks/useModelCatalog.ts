@@ -14,6 +14,10 @@ import type {
 } from '@/types';
 import type { ModelCategory, SearchModelCatalogRequest } from '@/types/modelCatalog';
 
+/**
+ * Live-search dropdown page size. Typing refines the server-side catalog search
+ * across all models without dropping matches, while bounding DOM/IPC list size.
+ */
 const MODEL_CATALOG_SEARCH_LIMIT = 200;
 
 const modelCatalogKeys = {

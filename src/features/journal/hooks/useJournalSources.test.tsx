@@ -171,3 +171,32 @@ it('aborts remaining batches when unmounted while the first batch is still in fl
   unmount();
   expect(VaultAPI.getConversationMessages).not.toHaveBeenCalledWith('u-12');
 });
+
+it('finishes scanning all batches when reopened with warm cached queries', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const props = options();
+  props.entries = Array.from({ length: 30 }, (_, i) => ({
+    id: `warm-${i}`,
+    title: `Warm ${i}`,
+    updatedAt: new Date(Date.UTC(2026, 9, 30 - i)).toISOString(),
+    messageCount: 1,
+  }));
+  stored['warm-29'] = [message([{ ...source, documentId: 'doc-warm', fileName: 'warm.md', filePath: '/docs/warm.md' }])];
+
+  // First mount populates the React Query cache across all 3 batches (12 + 12 + 6).
+  const first = renderBareHook(useJournalSources, { initialProps: props, wrapper });
+  await waitFor(() => expect(first.result.current.isLoading).toBe(false));
+  expect(first.result.current.scannedConversationCount).toBe(30);
+  first.unmount();
+
+  // Reopening with every batch already cached must still advance batchCount to 30
+  // and clear isLoading rather than stalling after batch 2.
+  const second = renderBareHook(useJournalSources, { initialProps: props, wrapper });
+  await waitFor(() => expect(second.result.current.isLoading).toBe(false));
+  expect(second.result.current.scannedConversationCount).toBe(30);
+  expect(second.result.current.summaries).toHaveLength(1);
+  expect(second.result.current.summaries[0].documentId).toBe('doc-warm');
+});

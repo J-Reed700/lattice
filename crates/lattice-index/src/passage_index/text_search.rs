@@ -21,11 +21,12 @@ use std::sync::Arc;
 
 /// Maximum unique OR terms emitted into a single SQLite FTS5 `MATCH` expression.
 ///
-/// External protocol bound: SQLite enforces a compile-time parser AST depth
-/// limit (`SQLITE_MAX_EXPR_DEPTH = 1_000` nodes), and FTS5 chains `OR` clauses
-/// into a binary expression tree. Allowing up to `256` unique terms prevents
-/// long pasted queries from dropping trailing identifiers while staying safely
-/// within SQLite's parser depth ceiling.
+/// Resource & query-latency guard: FTS5 uses its own query parser (`fts5ExprNew`)
+/// and opens an inverted posting-list cursor per `OR` term. Bounding a single
+/// `MATCH` expression to `256` unique terms prevents unbounded FTS5 posting-list
+/// scan latency and parser memory growth on multi-kilobyte pasted queries while
+/// keeping all content identifiers ahead of stopwords (callers needing more
+/// terms batch across multiple FTS5 queries).
 pub(super) const MAX_TERMS: usize = 256;
 
 /// Closed-class English grammatical stopwords (sorted for binary search) that

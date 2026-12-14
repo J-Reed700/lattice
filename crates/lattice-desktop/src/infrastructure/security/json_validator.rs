@@ -82,12 +82,10 @@ impl JsonValidator {
                     Self::check_value_recursive(val, depth + 1)?;
                 }
             }
-            Value::String(s) => {
-                if Self::contains_code_pattern(s) {
-                    return Err(AppError::InvalidInput(
-                        "Potentially dangerous string content".to_string(),
-                    ));
-                }
+            Value::String(s) if Self::contains_code_pattern(s) => {
+                return Err(AppError::InvalidInput(
+                    "Potentially dangerous string content".to_string(),
+                ));
             }
             _ => {}
         }

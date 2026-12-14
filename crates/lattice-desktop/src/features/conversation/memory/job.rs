@@ -197,6 +197,14 @@ impl CompactionJob {
         &self.config
     }
 
+    /// Override the wall-clock deadline for this job (e.g., an interactive
+    /// time budget for manual `/compact` runs so multi-page transcripts commit
+    /// incrementally instead of running unbounded).
+    pub fn with_deadline(mut self, deadline: Option<std::time::Duration>) -> Self {
+        self.config.deadline = deadline;
+        self
+    }
+
     /// Extract memory from unprocessed source and publish one new revision.
     ///
     /// Takes the conversation's single-flight slot, reads one snapshot, pages

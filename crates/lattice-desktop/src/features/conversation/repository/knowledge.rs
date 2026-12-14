@@ -249,13 +249,18 @@ impl ConversationRepository {
         let now = chrono::Utc::now().to_rfc3339();
         let mut changed = target.clone();
         if r.action == "remember" || r.action == "correct" {
+            let max_chars = lattice_core::shared::constants::MAX_CHAT_MESSAGE_CHARS;
             let text = r
                 .text
                 .as_deref()
                 .map(str::trim)
-                .filter(|s| !s.is_empty() && s.len() <= 8000)
+                .filter(|s| {
+                    !s.is_empty() && (s.len() <= max_chars || s.chars().count() <= max_chars)
+                })
                 .ok_or_else(|| {
-                    AppError::InvalidInput("Memory must contain 1–8000 bytes of text".into())
+                    AppError::InvalidInput(format!(
+                        "Memory must contain between 1 and {max_chars} characters of text"
+                    ))
                 })?;
             let sequence = Self::allocate_sequence(&mut tx, &r.conversation_id).await?;
             let message = uuid::Uuid::new_v4().to_string();
@@ -520,8 +525,13 @@ impl ConversationRepository {
             }
             offset += PROMPT_PAGE as i64;
         }
+        // Prompt context-window budget: inject at most the top 32 highest-ranked
+        // cross-chat memory items into extraction prompts, decoupled from
+        // `MAX_OPERATIONS_PER_RESPONSE` so large extraction responses do not bloat
+        // every prompt with hundreds of unrelated-chat memories.
+        const MAX_SHARED_PROMPT_ITEMS: usize = 32;
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-        ranked.truncate(lattice_core::domain::conversation::memory::MAX_OPERATIONS_PER_RESPONSE);
+        ranked.truncate(MAX_SHARED_PROMPT_ITEMS);
         let ids: Vec<String> = ranked.into_iter().map(|(_, id)| id).collect();
         let items = Self::memory_items_by_id_on(&mut tx, &ids).await?;
         tx.commit().await?;

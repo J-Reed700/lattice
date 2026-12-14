@@ -39,6 +39,7 @@ use lattice_core::domain::git_review::{line_count, BlobId, FileChange, FileMode,
 use lattice_core::shared::Result;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// The largest version kept: aligned with the single-file editor/diff text
 /// ceiling (`lattice_core::domain::file_edit::MAX_TEXT_BYTES`, 2 MiB), so every
@@ -46,14 +47,21 @@ use std::sync::Arc;
 pub const BLOB_MAX_BYTES: u64 = lattice_core::domain::file_edit::MAX_TEXT_BYTES as u64;
 
 /// What a review keeps of older unanchored comparison versions: 32 MiB (design
-/// §6.8). Blobs in the latest round or referenced by discussions stay intact.
+/// §6.8). Also bounds the bytes collected in a single synchronous snapshot round
+/// so opening or refreshing a massive working tree cannot buffer hundreds of
+/// megabytes in memory or hold the SQLite write lock across huge blob inserts.
 pub const REVIEW_MAX_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Interactive latency guard: the wall-clock time a synchronous round spends
+/// reading working-tree versions to keep, matching the round's line-stats budget.
+pub const READ_BUDGET: Duration = Duration::from_secs(2);
 
 /// The bounds on what is kept. A value, so a test can make the room small.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeptLimits {
     pub blob_bytes: u64,
     pub review_bytes: u64,
+    pub read_budget: Duration,
 }
 
 impl Default for KeptLimits {
@@ -61,6 +69,7 @@ impl Default for KeptLimits {
         Self {
             blob_bytes: BLOB_MAX_BYTES,
             review_bytes: REVIEW_MAX_BYTES,
+            read_budget: READ_BUDGET,
         }
     }
 }
@@ -195,16 +204,18 @@ pub fn eviction(held: &[Held], cap: u64) -> Vec<BlobId> {
 /// The versions of `files` that `sources` reads from the index or from disk,
 /// as texts to keep. Each is read the way the round reads it, so a version
 /// that has changed since the round listed its files is not kept as the
-/// round's. Every readable text file up to `limits.blob_bytes` is collected
-/// without a wall-clock cutoff so slow disk I/O never omits files from the
-/// round's snapshot.
+/// round's. Bounded by `limits.blob_bytes` per file, `limits.review_bytes`
+/// total bytes collected for the round, and `limits.read_budget` wall-clock
+/// time so opening or refreshing a large working tree stays responsive.
 pub fn collect(
     session: &ReviewSession,
     sources: &Sources,
     files: &[FileChange],
     limits: &KeptLimits,
 ) -> Vec<KeptBlob> {
+    let started = Instant::now();
     let mut blobs: Vec<KeptBlob> = Vec::new();
+    let mut total: u64 = 0;
     let mut left_out: u32 = 0;
     let mut seen: HashSet<BlobId> = HashSet::new();
     for file in files {
@@ -225,12 +236,16 @@ pub fn collect(
             if !seen.insert(version.id.clone()) {
                 continue;
             }
-            if version.size.is_some_and(|size| size > limits.blob_bytes) {
+            let too_large = version.size.is_some_and(|size| size > limits.blob_bytes);
+            let out_of_room =
+                total >= limits.review_bytes || started.elapsed() >= limits.read_budget;
+            if too_large || out_of_room {
                 left_out = left_out.saturating_add(1);
                 continue;
             }
             match session.side_text(tree, file, side) {
                 Some(text) if len(&text) <= limits.blob_bytes => {
+                    total = total.saturating_add(len(&text));
                     blobs.push(KeptBlob {
                         id: version.id.clone(),
                         text,

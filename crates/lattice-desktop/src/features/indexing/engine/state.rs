@@ -121,6 +121,15 @@ impl IndexingState {
             .unwrap_or_default()
     }
 
+    /// Up to `limit` most recent failures (newest first) for bounded IPC polling
+    /// snapshots, without discarding older failures held in memory.
+    pub fn recent_failures(&self, limit: usize) -> Vec<IndexingFailure> {
+        self.failures
+            .read()
+            .map(|f| f.iter().take(limit).cloned().collect())
+            .unwrap_or_default()
+    }
+
     /// Drop one failure once the user has retried or removed it.
     pub fn clear_failure(&self, path: &str) {
         if let Ok(mut failures) = self.failures.write() {

@@ -190,14 +190,6 @@ function startPollingJob(
   let itemIdsByTarget = new Map(selected.map((item) => [item.url, item.id]));
   useBatchUrlImportStore.setState({ runError: initialRunError });
 
-  const updateItem = (itemId: string, updates: Partial<BatchImportItem>) => {
-    useBatchUrlImportStore.setState((state) => ({
-      items: state.items.map((item) =>
-        item.id === itemId ? { ...item, ...updates } : item,
-      ),
-    }));
-  };
-
   const pollJobStatus = async () => {
     if (runCounter !== run) return;
     try {
@@ -255,24 +247,42 @@ function startPollingJob(
       });
 
       if (Array.isArray(status.items) && status.items.length > 0) {
-        status.items.forEach((batchItem) => {
+        const updatesById = new Map<string, Partial<BatchImportItem>>();
+        for (const batchItem of status.items) {
           const targetId = itemIdsByTarget.get(batchItem.target ?? batchItem.url ?? '');
-          if (!targetId) return;
+          if (!targetId) continue;
           const mapped = mapBackendItemUpdate(batchItem);
           if (mapped) {
-            updateItem(targetId, mapped);
+            updatesById.set(targetId, mapped);
           }
-        });
-      } else {
+        }
+        if (updatesById.size > 0) {
+          useBatchUrlImportStore.setState((state) => ({
+            items: state.items.map((item) => {
+              const patch = updatesById.get(item.id);
+              return patch ? { ...item, ...patch } : item;
+            }),
+          }));
+        }
+      } else if (selected.length > 0) {
+        const updatesById = new Map<string, Partial<BatchImportItem>>();
         selected.forEach((item, index) => {
           if (index < completedCount) {
-            updateItem(item.id, { status: 'success', error: undefined });
+            updatesById.set(item.id, { status: 'success', error: undefined });
           } else if (index < processedCount) {
-            updateItem(item.id, { status: 'error', error: 'Import failed' });
+            updatesById.set(item.id, { status: 'error', error: 'Import failed' });
           } else if (normalizedStatus === 'running' || normalizedStatus === 'pending') {
-            updateItem(item.id, { status: 'importing' });
+            updatesById.set(item.id, { status: 'importing' });
           }
         });
+        if (updatesById.size > 0) {
+          useBatchUrlImportStore.setState((state) => ({
+            items: state.items.map((item) => {
+              const patch = updatesById.get(item.id);
+              return patch ? { ...item, ...patch } : item;
+            }),
+          }));
+        }
       }
 
       const reachedTerminalStatus = ['completed', 'failed', 'cancelled', 'canceled', 'interrupted'].includes(
@@ -523,7 +533,9 @@ export async function reattachActiveBatchUrlJob(api: ApiClient): Promise<void> {
 export async function startBatchUrlImportRun(api: ApiClient): Promise<void> {
   const initial = useBatchUrlImportStore.getState();
   if (busy || initial.isImporting || initial.activeJobId !== null) return;
-  const selected = initial.items.filter((item) => item.selected);
+  const selected = initial.items.filter(
+    (item) => item.selected && item.status !== 'success' && item.status !== 'importing',
+  );
 
   if (selected.length === 0) {
     return;

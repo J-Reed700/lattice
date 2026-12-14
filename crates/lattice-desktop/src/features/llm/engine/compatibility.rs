@@ -17,17 +17,16 @@ use std::time::Duration;
 /// this first Range request.
 const INITIAL_HEADER_RANGE_BYTES: usize = 16 * 1024 * 1024;
 
-/// Physical HTTP Range header-allocation guard (128 MiB), matching the
-/// progressive Range-doubling pattern in `model_management::header_source`.
+/// Physical HTTP Range header-allocation guard (`64 MiB`, ~4× the 15.8 MiB
+/// largest curated header documented in `model_management::header_source::MAX_HEADER_BYTES`).
 /// Large-vocabulary and MoE GGUF headers exceeding 16 MiB expand progressively
-/// (`16 MiB -> 32 MiB -> 64 MiB -> 128 MiB`) while preventing unbounded
-/// in-memory buffering of multi-gigabyte model weight tensors.
-const MAX_HEADER_RANGE_BYTES: usize = 128 * 1024 * 1024;
+/// (`16 MiB -> 32 MiB -> 64 MiB`) while preventing unbounded in-memory buffering
+/// of multi-gigabyte model weight tensors.
+const MAX_HEADER_RANGE_BYTES: usize = 64 * 1024 * 1024;
 
-const PROGRESSIVE_HEADER_LIMITS: [usize; 4] = [
+const PROGRESSIVE_HEADER_LIMITS: [usize; 3] = [
     INITIAL_HEADER_RANGE_BYTES,
     32 * 1024 * 1024,
-    64 * 1024 * 1024,
     MAX_HEADER_RANGE_BYTES,
 ];
 const DEFAULT_ALIGNMENT: u64 = 32;
@@ -464,9 +463,9 @@ pub(crate) async fn check_download(url: &str, token: Option<&str>) -> Result<()>
             let slice = if skip_leading > 0 {
                 let skipped = skip_leading.min(chunk.len());
                 skip_leading -= skipped;
-                &chunk[skipped..]
+                chunk.get(skipped..).unwrap_or_default()
             } else {
-                &chunk[..]
+                chunk.as_ref()
             };
             if slice.is_empty() {
                 continue;

@@ -30,9 +30,10 @@ impl USearchVectorIndex {
         target_k: usize,
         top_k: usize,
         rescoring: bool,
-    ) -> (Vec<SearchResultRecord>, Option<f32>) {
+    ) -> (Vec<SearchResultRecord>, Option<f32>, Option<f32>) {
         let mut results = Vec::new();
         let mut best_seen: Option<f32> = None;
+        let mut worst_seen: Option<f32> = None;
         for (&key, &distance) in keys.iter().zip(distances.iter()) {
             let Some(id) = state.key_to_id.get(&key) else {
                 continue;
@@ -52,6 +53,7 @@ impl USearchVectorIndex {
                 self.candidate_similarity(key, query_embedding, distance)
             };
             best_seen = Some(best_seen.map_or(similarity, |best: f32| best.max(similarity)));
+            worst_seen = Some(worst_seen.map_or(similarity, |worst: f32| worst.min(similarity)));
             if similarity < threshold {
                 continue;
             }
@@ -77,7 +79,7 @@ impl USearchVectorIndex {
         if results.len() > top_k {
             results.truncate(top_k);
         }
-        (results, best_seen)
+        (results, best_seen, worst_seen)
     }
 }
 
@@ -175,7 +177,7 @@ impl VectorSearchPort for USearchVectorIndex {
                 query_embedding,
             )?;
 
-            let (results, best_seen) = self.collect_scoped_records(
+            let (results, best_seen, worst_seen) = self.collect_scoped_records(
                 &state,
                 &keys,
                 &distances,
@@ -196,19 +198,28 @@ impl VectorSearchPort for USearchVectorIndex {
             // can still rescore slightly higher. Give that reordering room, and
             // never trust an underfilled beam (`keys.len() < candidate_k`) or a
             // narrow scoped pass below `HNSW_EXPANSION_SEARCH` to prove that no
-            // in-scope vector meets `threshold`.
+            // further in-scope vector meets `threshold`.
+            //
+            // When the beam IS full (`keys.len() >= candidate_k`) and even its
+            // outermost returned neighbor (`worst_seen`) is strictly below
+            // `threshold` (with rescore margin), any remaining in-scope vectors
+            // further out are below `threshold` too — return the genuine hits
+            // collected so far without widening or falling back to `exact_scoped`.
             let trusted_beam = keys.len() >= candidate_k
                 && (allowed_document_ids.is_none()
                     || candidate_k >= HNSW_EXPANSION_SEARCH.min(maximum_candidate_k));
             if trusted_beam {
-                if let Some(best) = best_seen {
-                    let margin = if rescoring { RESCORE_ORDER_MARGIN } else { 0.0 };
-                    if best + margin < threshold {
+                let margin = if rescoring { RESCORE_ORDER_MARGIN } else { 0.0 };
+                let boundary = worst_seen.or(best_seen);
+                if let Some(edge) = boundary {
+                    if edge + margin < threshold {
                         tracing::debug!(
                             candidate_k,
-                            best_similarity = best,
+                            best_similarity = best_seen,
+                            worst_similarity = worst_seen,
                             threshold,
-                            "USearch search stopping: nearest candidate is below threshold"
+                            results_found = results.len(),
+                            "USearch search stopping: outer candidate boundary is below threshold"
                         );
                         return Ok(results);
                     }
@@ -232,7 +243,7 @@ impl VectorSearchPort for USearchVectorIndex {
                     target_k,
                     scope,
                 )?;
-                let (exact_results, _) = self.collect_scoped_records(
+                let (exact_results, _, _) = self.collect_scoped_records(
                     &state,
                     &exact_keys,
                     &exact_distances,

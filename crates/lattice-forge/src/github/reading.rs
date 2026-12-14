@@ -25,7 +25,7 @@ use super::wire::{
 };
 use super::{owner_and_repo, GithubForge};
 use crate::cache::ContentKey;
-use crate::client::{with_page, Conditional, PAGES_BODY_LIMIT};
+use crate::client::Conditional;
 use crate::common::{
     commit_id, ghost, millis, repo_path, reviewer_statuses, same_host, signature, subject_of,
     unusable, web_address, LOOKUP_CONCURRENCY, PER_PAGE,
@@ -34,11 +34,6 @@ use crate::content::read_text;
 
 /// GitHub's raw media type: a file's bytes, not a JSON wrapper.
 const RAW: &str = "application/vnd.github.raw+json";
-/// External protocol ceiling: GitHub's REST Search API (`/search/issues`)
-/// serves at most 1,000 results (`10` pages at `per_page=100`) and rejects
-/// requests past item 1,000 with HTTP 422.
-const SEARCH_RESULT_LIMIT: usize = 1_000;
-const SEARCH_MAX_PAGES: usize = 10;
 /// External protocol ceiling: GitHub's `/pulls/{number}/files` REST endpoint
 /// lists at most 3,000 files (`30` pages at `per_page=100`) on GitHub's servers.
 const FILE_LIMIT: usize = 3_000;
@@ -157,39 +152,14 @@ impl GithubForge {
                 ("per_page", PER_PAGE),
             ],
         )?;
-        let page = self
-            .client
-            .get_json_page::<SearchResult>(url.clone())
-            .await?;
-        let mut items = page.value.items;
-        let mut next = page.next;
-        let mut fetched = 1usize;
-        let mut read = page.size;
-        let mut seen_pages = std::collections::HashSet::from([1u32]);
-        while let Some(next_page) = next {
-            if !seen_pages.insert(next_page)
-                || fetched >= SEARCH_MAX_PAGES
-                || items.len() >= SEARCH_RESULT_LIMIT
-                || read >= PAGES_BODY_LIMIT
-            {
-                break;
-            }
-            let more = self
-                .client
-                .get_json_page::<SearchResult>(with_page(&url, next_page))
-                .await?;
-            if more.value.items.is_empty() {
-                break;
-            }
-            items.extend(more.value.items);
-            read = read.saturating_add(more.size);
-            fetched += 1;
-            next = more.next;
-        }
-        if items.len() > SEARCH_RESULT_LIMIT {
-            items.truncate(SEARCH_RESULT_LIMIT);
-        }
-        Ok(items)
+        // External API rate-limit guard: GitHub's `/search/issues` endpoint is
+        // rate-limited to 30 requests/minute authenticated, and `list_requests`
+        // issues up to 2 search queries per picker open (all PRs +
+        // `review-requested:@me`). Fetching one page (`per_page=100`) of the
+        // most recently updated PRs avoids exhausting the user's Search quota;
+        // typing in the picker refines the server-side `q` query across all PRs.
+        let result: SearchResult = self.client.get_json(url).await?;
+        Ok(result.items)
     }
 
     // --- One request ----------------------------------------------------

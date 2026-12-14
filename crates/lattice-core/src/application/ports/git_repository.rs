@@ -260,8 +260,14 @@ impl Default for ChangeOptions {
     fn default() -> Self {
         Self {
             renames: Some(RenameOptions::default()),
-            max_files: usize::MAX,
-            max_untracked: usize::MAX,
+            // Interactive snapshot & IPC payload guards: every untracked file is
+            // hashed from disk, persisted inside one SQLite write transaction,
+            // and sent in a single IPC response. Bounding pathological working
+            // trees (e.g., an unignored `node_modules/` or build directory)
+            // prevents multi-minute stalls and OOM while `ChangeSet::truncated`
+            // and `untracked_truncated` surface the cutoff explicitly in the UI.
+            max_files: 5_000,
+            max_untracked: 2_000,
         }
     }
 }

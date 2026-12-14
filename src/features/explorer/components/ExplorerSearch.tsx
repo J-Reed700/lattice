@@ -91,7 +91,7 @@ export function ExplorerSearch({ root, onActiveChange }: { root: string; onActiv
                     onClick={() => setLimitState({ scope: searchScope, maxResults: maxResults + MAX_RESULTS_STEP })}
                     className="font-medium text-text-secondary transition-colors hover:text-text-primary disabled:opacity-50"
                   >
-                    Show more matches
+                    {results.isFetching ? 'Loading…' : 'Show more matches'}
                   </button>
                 </div>
               )}

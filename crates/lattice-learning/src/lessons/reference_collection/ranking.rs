@@ -11,10 +11,11 @@ use lattice_core::shared::constants::{
 use lattice_index::passage_index::text_search::query_terms;
 use std::collections::HashMap;
 
-/// External protocol bound: SQLite enforces a compile-time parser AST depth limit
-/// (`SQLITE_MAX_EXPR_DEPTH = 1_000` nodes) on FTS5 `OR` chains. Multi-subtopic lexical
-/// queries interleave terms across subtopics and execute disjoint 256-term FTS5 batches
-/// summed additively so early stopwords or verbose subtopics never starve later subtopics.
+/// Query-cost batching ceiling: FTS5 uses its own query parser (`fts5ExprNew`) and
+/// opens an inverted posting-list cursor per `OR` term. Multi-subtopic lexical queries
+/// interleave terms across subtopics and execute disjoint 256-term FTS5 batches summed
+/// additively so every subtopic's terms contribute without blowing up single-query FTS5
+/// posting-list scan cost.
 const FTS_MAX_TERMS_PER_QUERY: usize = 256;
 
 fn subtopic_terms(query: &str) -> Vec<String> {
@@ -206,9 +207,9 @@ impl<'a> ReferenceCollection<'a> {
                 if batches.is_empty() {
                     return Ok((Vec::new(), 0));
                 }
-                if batches.len() == 1 {
+                if let [single] = batches.as_slice() {
                     store
-                        .full_text(&batches[0], allowed, fetch)
+                        .full_text(single, allowed, fetch)
                         .await?
                         .into_iter()
                         .enumerate()

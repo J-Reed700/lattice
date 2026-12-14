@@ -137,7 +137,7 @@ export function useJournalSources(options: {
       setBatchCount((prev) => prev + 1);
     }, 0);
     return () => clearTimeout(timer);
-  }, [hasMoreBatches, scanned.isLoading]);
+  }, [hasMoreBatches, scanned.isLoading, activeLimit]);
 
   const summaries = useMemo(() => {
     if (!enabled || activeConversations.length === 0) return [];

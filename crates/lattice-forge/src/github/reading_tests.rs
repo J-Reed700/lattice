@@ -267,7 +267,7 @@ fn a_user_without_a_name_has_none_and_a_deleted_one_is_the_ghost() {
 }
 
 #[tokio::test]
-async fn list_requests_paginates_search_pulls_up_to_github_search_api_ceiling() {
+async fn list_requests_fetches_single_search_page_to_protect_github_rate_limit() {
     use lattice_core::domain::git_review::{ForgeHost, ProjectPath};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -328,8 +328,8 @@ async fn list_requests_paginates_search_pulls_up_to_github_search_api_ceiling() 
         ..ChangeRequestQuery::default()
     };
     let listed = forge.list_requests(&project, &query).await.unwrap();
-    assert_eq!(listed.len(), 1_000);
+    assert_eq!(listed.len(), 100);
     assert_eq!(listed[0].cr.number, 1);
-    assert_eq!(listed[999].cr.number, 1_000);
-    assert_eq!(server.received_requests().await.unwrap().len(), 10);
+    assert_eq!(listed[99].cr.number, 100);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }

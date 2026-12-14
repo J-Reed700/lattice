@@ -567,7 +567,7 @@ fn a_commit_id_gitlab_sends_that_isnt_one_is_unusable() {
 }
 
 #[tokio::test]
-async fn list_requests_paginates_across_multiple_pages() {
+async fn list_requests_paginates_up_to_rate_limit_page_budget() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -590,7 +590,7 @@ async fn list_requests_paginates_across_multiple_pages() {
             mr["iid"] = json!(page);
             mr["title"] = json!(format!("MR {page}"));
             let mut response = ResponseTemplate::new(200).set_body_json(json!([mr]));
-            if page < 3 {
+            if page < 4 {
                 response = response.insert_header("x-next-page", (page + 1).to_string().as_str());
             }
             response
@@ -609,9 +609,9 @@ async fn list_requests_paginates_across_multiple_pages() {
         .list_requests(&project, &ChangeRequestQuery::default())
         .await
         .unwrap();
-    assert_eq!(listed.len(), 3);
+    assert_eq!(listed.len(), 2);
     assert_eq!(
         listed.iter().map(|s| s.cr.number).collect::<Vec<_>>(),
-        vec![1, 2, 3]
+        vec![1, 2]
     );
 }

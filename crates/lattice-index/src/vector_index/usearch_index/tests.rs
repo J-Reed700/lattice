@@ -815,7 +815,9 @@ fn large_scope_with_dense_out_of_scope_cluster_past_hnsw_expansion_fills_top_k()
 
     assert!(index.count() > index.exact_search_max);
     assert!(ELIGIBLE > index.exact_search_max);
-    assert!(OUT_OF_SCOPE > HNSW_EXPANSION_SEARCH);
+    const {
+        assert!(OUT_OF_SCOPE > HNSW_EXPANSION_SEARCH);
+    }
     assert!(
         min_out_of_scope_sim > max_in_scope_sim,
         "out-of-scope cluster ({min_out_of_scope_sim}) must sit closer to query than every in-scope vector ({max_in_scope_sim})"
@@ -942,5 +944,66 @@ fn scoped_hnsw_underfill_falls_back_to_exact_scoped_without_dropping_hits() {
             .take(TOP_K)
             .map(String::as_str)
             .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn scoped_search_stops_without_exact_scan_when_partial_hits_exhaust_threshold() {
+    const DIM: usize = 8;
+    const TOP_K: usize = 10;
+    const GENUINE_HITS: usize = 3;
+    const LOW_SCORE_IN_SCOPE: usize = 600;
+    const THRESHOLD: f32 = 0.7;
+
+    let mut index = USearchVectorIndex::new(DIM, None).unwrap();
+    index.exact_search_max = 128;
+
+    let mut query = vec![0.0f32; DIM];
+    query[0] = 1.0;
+
+    let mut scope = HashSet::new();
+
+    for i in 0..GENUINE_HITS {
+        let mut raw = vec![0.0f32; DIM];
+        raw[0] = 0.95 - (i as f32 * 0.02);
+        raw[1] = 0.1 + (i as f32 * 0.02);
+        let doc_id = format!("hit_doc_{i}");
+        scope.insert(doc_id.clone());
+        index
+            .add_embedding_with_content(
+                format!("hit_emb_{i}"),
+                unit(&raw),
+                String::new(),
+                format!("hit_chunk_{i}"),
+                doc_id,
+            )
+            .unwrap();
+    }
+
+    for i in 0..LOW_SCORE_IN_SCOPE {
+        let mut raw = vec![0.0f32; DIM];
+        raw[0] = 0.05;
+        raw[2] = 1.0;
+        raw[3] = (i as f32 * 0.001).sin();
+        let doc_id = format!("cold_doc_{i}");
+        scope.insert(doc_id.clone());
+        index
+            .add_embedding_with_content(
+                format!("cold_emb_{i}"),
+                unit(&raw),
+                String::new(),
+                format!("cold_chunk_{i}"),
+                doc_id,
+            )
+            .unwrap();
+    }
+
+    let hits =
+        VectorSearchPort::search_scoped(&index, &query, TOP_K, THRESHOLD, Some(&scope)).unwrap();
+    assert_eq!(hits.len(), GENUINE_HITS);
+    assert_eq!(
+        index.exact_scope_scored.load(Ordering::Relaxed),
+        0,
+        "when a full HNSW beam already drops below threshold, search must stop without an exact_scoped scan"
     );
 }

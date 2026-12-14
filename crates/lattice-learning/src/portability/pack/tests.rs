@@ -350,7 +350,14 @@ fn export_has_no_arbitrary_caps_while_import_enforces_decompression_bomb_guards(
         bomb_encoder.write_all(&[0u8; 1024])?;
     }
     let bomb_bytes = bomb_encoder.finish()?;
-    assert!(decode_learning_pack(&bomb_bytes).is_err());
+    let bomb_err = decode_learning_pack(&bomb_bytes)
+        .expect_err("tar header claiming > MAX_ENTRY_BYTES must be rejected");
+    assert!(
+        bomb_err
+            .to_string()
+            .contains(&format!("exceeds {} MiB", MAX_ENTRY_BYTES / MIB)),
+        "expected MAX_ENTRY_BYTES guard error, got: {bomb_err}"
+    );
 
     let deep_path = format!(
         "custom/{}/{}/{}.json",

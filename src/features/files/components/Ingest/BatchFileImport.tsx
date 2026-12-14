@@ -380,12 +380,13 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
 
 
     if (operation.items && operation.items.length > 0) {
+      const itemsByTarget = new Map(
+        operation.items.map((entry) => [entry.target ?? entry.url ?? '', entry] as const),
+      );
       setFiles((prev) => {
         let changed = false;
         const next = prev.map((file) => {
-          const item = operation.items?.find(
-            (entry) => (entry.target ?? entry.url) === file.path
-          );
+          const item = itemsByTarget.get(file.path);
           if (!item) return file;
 
           const normalized = item.status.toLowerCase();
@@ -579,13 +580,23 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
       </div>
 
       <LibraryFilePicker disabled={isImporting} onAdd={addFilePaths} />
-      {!isImporting && files.some(file => Boolean(file.jobId)) && (
+      {(() => {
+        const hasJobFiles = files.some((file) => Boolean(file.jobId));
+        const hasJobErrors = files.some((file) => file.status === 'error' && Boolean(file.jobId));
+        const hasLocalErrors = files.some((file) => file.status === 'error' && !file.jobId);
+        const errorCount = hasJobErrors
+          ? files.reduce((count, file) => count + (file.status === 'error' ? 1 : 0), 0)
+          : 0;
+        const canReorder = Boolean(sourceGroup?.ordered) && !hasJobFiles;
+        return (
+          <>
+      {!isImporting && hasJobFiles && (
         <div className="mt-4 space-y-1">
           <Button variant="secondary" onClick={startNewImport}>Start a new import</Button>
           <p className="text-xs text-text-muted">Configure a different book or source. Previous import results and retries stay in History.</p>
         </div>
       )}
-      <RelatedSourceOptions value={sourceGroup} onChange={setSourceGroup} disabled={isImporting || files.some(file => Boolean(file.jobId))} />
+      <RelatedSourceOptions value={sourceGroup} onChange={setSourceGroup} disabled={isImporting || hasJobFiles} />
 
       {isImporting && currentJobId && (() => {
         const operation = getOperation(currentJobId);
@@ -609,9 +620,9 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
         );
       })()}
 
-      {files.some(file => file.status === 'error' && file.jobId) && (
+      {hasJobErrors && (
         <div role="status" className="mt-4 text-sm text-text-secondary">
-          <p>{files.filter(file => file.status === 'error').length} {files.filter(file => file.status === 'error').length === 1 ? 'file failed' : 'files failed'}. Details are saved in History.</p>
+          <p>{errorCount} {errorCount === 1 ? 'file failed' : 'files failed'}. Details are saved in History.</p>
           <button type="button" onClick={onReviewFailures} className="mt-1 text-accent underline underline-offset-2">
             Retry or replace failed files
           </button>
@@ -624,11 +635,11 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
             {files.length} {files.length === 1 ? 'file' : 'files'}{sourceGroup?.ordered ? ' · reading order' : ''}
           </h2>
           <div className="flex items-center gap-2">
-            {sourceGroup?.ordered && <Button variant="ghost" disabled={isImporting || files.some(file => Boolean(file.jobId))} onClick={() => setFiles(current => [...current].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })))}>Sort by filename</Button>}
+            {sourceGroup?.ordered && <Button variant="ghost" disabled={isImporting || hasJobFiles} onClick={() => setFiles(current => [...current].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })))}>Sort by filename</Button>}
             {files.length > 1 && (
               <Button
                 variant="ghost"
-                disabled={isImporting || files.some(file => Boolean(file.jobId))}
+                disabled={isImporting || hasJobFiles}
                 onClick={() => setFiles(current => [...current].reverse())}
               >
                 Reverse order
@@ -641,7 +652,7 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
                 key={file.path}
                 file={file}
                 position={sourceGroup?.ordered ? index : undefined}
-                onMove={sourceGroup?.ordered && !files.some(item => item.jobId) ? (direction) => setFiles(current => {
+                onMove={canReorder ? (direction) => setFiles(current => {
                   const next = [...current]; const target = index + direction;
                   if (target < 0 || target >= next.length) return current;
                   [next[index], next[target]] = [next[target], next[index]];
@@ -670,10 +681,13 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
           {isImporting
             ? 'Importing…'
             : selectedCount > 0
-              ? `${files.some(file => file.status === 'error' && !file.jobId) ? 'Retry' : 'Import'} ${selectedCount} ${selectedCount === 1 ? 'file' : 'files'}`
+              ? `${hasLocalErrors ? 'Retry' : 'Import'} ${selectedCount} ${selectedCount === 1 ? 'file' : 'files'}`
               : 'Import'}
         </Button>
       </div>
+          </>
+        );
+      })()}
     </div>
   );
 };

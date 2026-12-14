@@ -461,6 +461,12 @@ pub struct IndexProgress {
     pub failures: Vec<crate::features::indexing::engine::state::IndexingFailure>,
 }
 
+/// Maximum failure entries serialized into each 2-second `get_index_progress`
+/// IPC poll payload. `IndexingState` retains all failures for the active run in
+/// memory (so dismissing one reveals earlier entries) and `IndexProgress.failed`
+/// reports the exact total count, while this window keeps periodic polling O(1).
+const MAX_PROGRESS_POLL_FAILURES: usize = 100;
+
 /// Core implementation - Retrieves current indexing progress
 ///
 /// Returns real-time progress from the indexing service.
@@ -483,7 +489,7 @@ pub async fn get_index_progress_impl(container: &Container) -> ApiResult<IndexPr
             .and_then(|v| v.as_str().map(str::to_string))
             .unwrap_or_else(|| "idle".to_string()),
         paused: state.is_paused(),
-        failures: state.failures(),
+        failures: state.recent_failures(MAX_PROGRESS_POLL_FAILURES),
     })
 }
 

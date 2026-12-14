@@ -124,8 +124,11 @@ function SearchInterfaceBody({
     error,
     refetch,
   } = searchQueryResult;
-  const effectiveLimit = searchQueryResult.effectiveLimit ?? 20 * pageCount;
-  const canLoadMore = results.length >= effectiveLimit;
+  const baseLimit = searchQueryResult.baseLimit ?? 20;
+  const effectiveLimit = searchQueryResult.effectiveLimit ?? baseLimit * pageCount;
+  const canLoadMore =
+    results.length >= effectiveLimit ||
+    (isFetching && pageCount > 1 && results.length >= baseLimit * (pageCount - 1));
 
   const hasSearched = debouncedQuery.trim().length > 0;
 

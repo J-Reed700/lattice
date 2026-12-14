@@ -75,6 +75,12 @@ pub async fn compact_conversation_impl(
         .chat_llm_for(conversation_id, None, ModelRequirements::default())
         .await
         .map_err(ApiError::from)?;
+    /// Interactive wall-clock budget for a single manual `/compact` invocation.
+    /// Each page commits independently as it finishes; stopping on deadline
+    /// preserves all committed pages and returns `Partial` instead of blocking
+    /// indefinitely with no in-flight UI cancel button.
+    const MANUAL_COMPACT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
+
     let job = crate::features::conversation::compaction::build_job(
         container,
         std::sync::Arc::clone(&continuation.llm),
@@ -86,7 +92,8 @@ pub async fn compact_conversation_impl(
         ApiError::from(lattice_core::shared::error::AppError::ServiceNotAvailable(
             "No model is available to compact this conversation".to_string(),
         ))
-    })?;
+    })?
+    .with_deadline(Some(MANUAL_COMPACT_DEADLINE));
 
     let outcome = job
         .run(
@@ -94,7 +101,7 @@ pub async fn compact_conversation_impl(
             crate::features::conversation::memory::CompactionRequest {
                 trigger: crate::features::conversation::memory::CompactionTrigger::Manual,
                 keep_recent_messages: request.keep_recent_messages.map(|value| value as usize),
-                // The run has no clock of its own; app shutdown ends it.
+                // Bounded by `MANUAL_COMPACT_DEADLINE` and app shutdown cancellation.
                 cancellation: Some(
                     crate::features::conversation::chat::ports::ChatJobs::background(container)
                         .token(),

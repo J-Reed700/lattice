@@ -163,10 +163,11 @@ impl PublishState {
 pub struct CommentBody(String);
 
 impl CommentBody {
-    /// External forge protocol & single-comment IPC memory guard (`1 MiB`,
-    /// matching GitLab's 1 MiB note payload limit while avoiding unbounded
-    /// single-comment allocations).
-    pub const MAX_BYTES: usize = 1024 * 1024;
+    /// External forge protocol ceiling: GitHub's REST and GraphQL review
+    /// comment APIs reject bodies longer than 65,536 characters (`64 KiB`) with
+    /// HTTP 422. Enforcing the same ceiling locally ensures saved comments do
+    /// not fail unpredictably when published to GitHub.
+    pub const MAX_BYTES: usize = 64 * 1024;
 
     pub fn parse(value: &str) -> DomainResult<Self> {
         let body = value.trim();
@@ -202,9 +203,10 @@ impl fmt::Display for CommentBody {
 pub struct Suggestion(String);
 
 impl Suggestion {
-    /// External forge protocol & single-comment IPC memory guard (`1 MiB`,
-    /// matching [`CommentBody::MAX_BYTES`]).
-    pub const MAX_BYTES: usize = 1024 * 1024;
+    /// External forge protocol ceiling (`64 KiB`, matching
+    /// [`CommentBody::MAX_BYTES`] and GitHub's 65,536-character review comment
+    /// limit).
+    pub const MAX_BYTES: usize = 64 * 1024;
 
     pub fn parse(value: &str) -> DomainResult<Self> {
         if value.len() > Self::MAX_BYTES {

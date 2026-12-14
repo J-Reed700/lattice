@@ -203,7 +203,7 @@ async fn registering_a_device_again_renames_it_in_place(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires a disposable PostgreSQL DATABASE_URL"]
-async fn pull_returns_all_pending_conflicts_past_two_hundred(pool: PgPool) {
+async fn pull_bounds_pending_conflicts_per_response_and_orders_oldest_first(pool: PgPool) {
     let repo = PgSyncRepository::new(Database::from(pool));
     let writer = device(&repo, 11, "desktop").await;
     let reader = device(&repo, 11, "tablet").await;
@@ -221,7 +221,7 @@ async fn pull_returns_all_pending_conflicts_past_two_hundred(pool: PgPool) {
     assert_eq!(stale.conflicts.len(), 205);
 
     let pulled = repo.pull_changes(11, reader, 0, 50).await.unwrap();
-    assert_eq!(pulled.conflicts.len(), 205);
+    assert_eq!(pulled.conflicts.len(), 200);
     assert_eq!(pulled.conflicts[0].path, "note-000.md");
-    assert_eq!(pulled.conflicts[204].path, "note-204.md");
+    assert_eq!(pulled.conflicts[199].path, "note-199.md");
 }

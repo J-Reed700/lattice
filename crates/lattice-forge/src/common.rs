@@ -18,6 +18,10 @@ use crate::timestamps::parse_ms;
 
 /// A list is asked for 100 at a time, the most both forges give.
 pub(crate) const PER_PAGE: &str = "100";
+/// External API rate-limit & interactive picker guard: MR list queries fetch at
+/// most 2 pages (200 most recently updated items) per request, while server-side
+/// `search`, `author_id`, and `reviewer_id` parameters filter the full repository.
+pub(crate) const LIST_PAGES: usize = 2;
 /// How many blob-id lookups run at once.
 pub(crate) const LOOKUP_CONCURRENCY: usize = 6;
 /// Commits less than this far apart in time are one push in the timeline.

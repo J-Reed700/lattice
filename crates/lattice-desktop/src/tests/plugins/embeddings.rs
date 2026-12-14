@@ -219,8 +219,7 @@ async fn smoke_test_generate_embeddings_batch_too_large() {
             self.chunk_sizes.lock().push(texts.len());
             Ok(texts
                 .iter()
-                .enumerate()
-                .map(|(_, text)| vec![text.len() as f32; 4])
+                .map(|text| vec![text.len() as f32; 4])
                 .collect())
         }
 
