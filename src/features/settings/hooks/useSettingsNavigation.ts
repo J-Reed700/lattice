@@ -93,6 +93,11 @@ export function useSettingsNavigation(onNavigate?: () => void) {
       const target = document.getElementById(pendingHighlightId);
       const row = target?.closest('.settings-row') ?? target;
       if (row instanceof HTMLElement) {
+        let parentDetails = row.closest('details');
+        while (parentDetails) {
+          parentDetails.open = true;
+          parentDetails = parentDetails.parentElement?.closest('details') ?? null;
+        }
         if (typeof row.scrollIntoView === 'function') {
           row.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }

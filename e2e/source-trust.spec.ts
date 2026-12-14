@@ -137,5 +137,6 @@ test('Settings shows the bars in force, the site overrides and their record', as
   await expect(table.getByText('41 verdicts recorded · policy source-trust-v1')).toBeVisible();
   await expect(table.getByRole('rowheader', { name: /Specification/ })).toContainText('Alone from authoritative');
   await expect(table.getByText('41 verdicts, 95% held').first()).toBeVisible();
+  await page.getByText('Advanced policy & evaluation').click();
   await expect(page.getByText('bar_move_probability = 0.9')).toBeVisible();
 });
