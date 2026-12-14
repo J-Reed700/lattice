@@ -28,7 +28,7 @@ mod render;
 pub(super) use focus::{Focus, FocusBody};
 #[cfg(test)]
 use render::rules;
-pub(super) use render::{render, DiscussionNote, Sections};
+pub(super) use render::{render, DiscussionNote, LensPrompt, Sections};
 
 /// The template a review turn's context travels in. Unlike the
 /// document-answer template it does not ask for a citation on every

@@ -2,10 +2,10 @@
 
 use super::{ReviewTurn, NAMED_LISTED};
 use crate::features::git_review::binding_repository;
-use crate::features::git_review::lens_prompts;
 use crate::features::git_review::notes::{self, one_line, NAME_CHARS};
 use crate::features::git_review::prompt::{
-    self, CommitLabel, DiscussionNote, Ends, FilterNote, Focus, FocusBody, Header, Sections,
+    self, CommitLabel, DiscussionNote, Ends, FilterNote, Focus, FocusBody, Header, LensPrompt,
+    Sections,
 };
 use crate::features::git_review::references::ReviewNames;
 use crate::features::git_review::service::blocking;
@@ -83,14 +83,15 @@ impl ReviewTurn {
             }
         };
         let content_kind = classify_paths(everything.files.iter().map(|file| file.path.as_str()));
-        let lens_note = lens_prompts::chat_lens_note(
-            &self.review.lens,
+        let lens = Some(LensPrompt {
+            lens: self.review.lens.clone(),
             content_kind,
-            self.review.comparison.is_single_document(),
-        );
+            is_git: self.review.comparison.is_git(),
+            is_single_document: self.review.comparison.is_single_document(),
+        });
         Ok(Sections {
             header: header_text,
-            lens_note,
+            lens,
             working_tree,
             files: shown.files.iter().map(prompt::file_line).collect(),
             focus: self.focus_section(&everything).await,

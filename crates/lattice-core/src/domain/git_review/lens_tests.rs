@@ -54,13 +54,30 @@ fn default_lens_is_auto_and_resolves_by_content_kind() {
     assert_eq!(lens.validate(), Ok(()));
     assert_eq!(lens.display_name(), "Auto");
 
-    assert_eq!(lens.effective_kind(ContentKind::Code), ReviewLensKind::Code);
     assert_eq!(
-        lens.effective_kind(ContentKind::Prose),
+        lens.effective_kind(ContentKind::Code, true),
+        ReviewLensKind::Code
+    );
+    assert_eq!(
+        lens.effective_kind(ContentKind::Code, false),
+        ReviewLensKind::Code
+    );
+    assert_eq!(
+        lens.effective_kind(ContentKind::Prose, true),
         ReviewLensKind::Editorial
     );
     assert_eq!(
-        lens.effective_kind(ContentKind::Mixed),
+        lens.effective_kind(ContentKind::Prose, false),
+        ReviewLensKind::Editorial
+    );
+    // Git reviews touching both code and prose (e.g. src/lib.rs + README.md) stay on Code.
+    assert_eq!(
+        lens.effective_kind(ContentKind::Mixed, true),
+        ReviewLensKind::Code
+    );
+    // Non-Git folders with mixed code + prose resolve to General.
+    assert_eq!(
+        lens.effective_kind(ContentKind::Mixed, false),
         ReviewLensKind::General
     );
 }
@@ -81,7 +98,9 @@ fn explicit_lenses_keep_their_kind_regardless_of_content_kind() {
             rubric: (kind == ReviewLensKind::Custom).then(|| "Check citations".to_owned()),
         };
         for content in [ContentKind::Code, ContentKind::Prose, ContentKind::Mixed] {
-            assert_eq!(lens.effective_kind(content), kind);
+            for is_git in [true, false] {
+                assert_eq!(lens.effective_kind(content, is_git), kind);
+            }
         }
     }
 }
@@ -93,7 +112,10 @@ fn custom_lens_requires_non_empty_rubric() {
         name: Some("Security".to_owned()),
         rubric: None,
     };
-    assert!(matches!(missing.validate(), Err(GitReviewError::Refused(_))));
+    assert!(matches!(
+        missing.validate(),
+        Err(GitReviewError::Refused(_))
+    ));
 
     let blank = ReviewLens {
         kind: ReviewLensKind::Custom,
@@ -195,12 +217,17 @@ fn prose_extensions_are_classified_case_insensitively() {
         "spec.adoc",
         "index.html",
         "page.htm",
-        "data/results.csv",
-        "table.tsv",
         r"C:\Docs\Contract.DOCX",
     ] {
         assert!(is_prose_path(path), "{path} must be classified as prose");
         assert!(!is_code_path(path), "{path} must not be classified as code");
+    }
+
+    for tabular in ["data/results.csv", "table.tsv", "export.CSV"] {
+        assert!(
+            !is_prose_path(tabular),
+            "{tabular} must not be classified as prose"
+        );
     }
 }
 
@@ -229,8 +256,14 @@ fn classify_paths_distinguishes_code_prose_and_mixed() {
         classify_paths(["src/main.rs", "README.md"]),
         ContentKind::Mixed
     );
-    assert_eq!(classify_paths(std::iter::empty::<&str>()), ContentKind::Mixed);
-    assert_eq!(classify_paths(["diagram.png", "archive.zip"]), ContentKind::Mixed);
+    assert_eq!(
+        classify_paths(std::iter::empty::<&str>()),
+        ContentKind::Mixed
+    );
+    assert_eq!(
+        classify_paths(["diagram.png", "archive.zip"]),
+        ContentKind::Mixed
+    );
 }
 
 #[test]

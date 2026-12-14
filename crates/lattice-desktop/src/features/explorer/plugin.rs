@@ -81,16 +81,36 @@ pub async fn explorer_read_file(root: String, path: String) -> Result<ExplorerFi
     blocking(move || fs::read_file(&Scope::open(&root)?, &path)).await
 }
 
-/// Reads raw binary bytes for a file inside an Explorer folder root (images,
-/// PDFs, DOCX) with Explorer's own root-containment and symlink checks.
+/// Reads raw binary bytes for a file inside an opened Explorer folder root
+/// (images, PDFs, DOCX) with Explorer's known-folder, root-containment, and
+/// symlink checks.
 #[tauri::command]
 #[specta::specta]
 pub async fn explorer_read_file_bytes(
     root: String,
     path: String,
+    container: State<'_, Container>,
 ) -> Result<ExplorerBinaryResponse, ApiError> {
-    let bytes = blocking(move || fs::read_file_bytes(&Scope::open(&root)?, &path)).await?;
+    let bytes = read_known_folder_file_bytes(container.database(), root, path).await?;
     Ok(ExplorerBinaryResponse::new(bytes))
+}
+
+pub(super) async fn read_known_folder_file_bytes(
+    database: &lattice_core::shared::persistence::Database,
+    root: String,
+    path: String,
+) -> Result<Vec<u8>, ApiError> {
+    let scope = blocking(move || Scope::open(&root)).await?;
+    let known = folders::is_known(database, &scope.root_string())
+        .await
+        .map_err(ApiError::from)?;
+    if !known {
+        return Err(ApiError::from(AppError::PermissionDenied(
+            "Lattice only reads binary previews from folders you've opened in Explorer."
+                .to_string(),
+        )));
+    }
+    blocking(move || fs::read_file_bytes(&scope, &path)).await
 }
 
 /// Saves the text of an edited file, if the file is still the version the

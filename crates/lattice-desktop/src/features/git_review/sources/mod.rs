@@ -66,13 +66,18 @@ pub struct FolderBaselineInput<'a> {
 ///
 /// For [`ComparisonSpec::FolderBaseline`], `previous_baseline` is `None` on
 /// Round 1 (snapshotting every file as `Added`) and `Some(...)` on refreshes
-/// (diffing current disk state against Round 1 while preserving untouched files
-/// that still carry discussions).
+/// (diffing current disk state against the baseline while preserving untouched
+/// files that still carry discussions).
+///
+/// `kept_budget_bytes` mirrors `KeptLimits::review_bytes` (default 32 MiB): a
+/// physical OOM and SQLite write-transaction memory bound so capturing a huge
+/// folder never buffers gigabytes of file text in RAM.
 pub async fn capture_non_git(
     spec: &ComparisonSpec,
     documents: &dyn ReviewDocumentPort,
     diff: &dyn TextDiffPort,
     previous_baseline: Option<FolderBaselineInput<'_>>,
+    kept_budget_bytes: u64,
 ) -> Result<NonGitCapture> {
     match spec {
         ComparisonSpec::Document { head } => document::capture_single(head, documents, diff).await,
@@ -80,12 +85,16 @@ pub async fn capture_non_git(
             document::capture_comparison(base, head, documents, diff).await
         }
         ComparisonSpec::FolderBaseline { root } => {
-            folder::capture_baseline(root, documents, diff, previous_baseline).await
+            folder::capture_baseline(root, documents, diff, previous_baseline, kept_budget_bytes)
+                .await
         }
         ComparisonSpec::FolderComparison {
             base_root,
             head_root,
-        } => folder::capture_comparison(base_root, head_root, documents, diff).await,
+        } => {
+            folder::capture_comparison(base_root, head_root, documents, diff, kept_budget_bytes)
+                .await
+        }
         _ => Err(AppError::InternalError(
             "capture_non_git was called with a Git comparison.".to_owned(),
         )),
@@ -100,19 +109,21 @@ async fn read_contained_folder_file(
     root: &str,
     rel_path: &str,
 ) -> Result<lattice_core::application::ports::review_document::ReviewDocumentContent> {
-    let canonical_root = tokio::fs::canonicalize(root).await.map_err(|error| {
-        AppError::FileRead {
-            path: root.to_owned(),
-            reason: error.to_string(),
-        }
-    })?;
+    let canonical_root =
+        tokio::fs::canonicalize(root)
+            .await
+            .map_err(|error| AppError::FileRead {
+                path: root.to_owned(),
+                reason: error.to_string(),
+            })?;
     let joined = canonical_root.join(rel_path);
-    let canonical_target = tokio::fs::canonicalize(&joined).await.map_err(|error| {
-        AppError::FileRead {
-            path: rel_path.to_owned(),
-            reason: error.to_string(),
-        }
-    })?;
+    let canonical_target =
+        tokio::fs::canonicalize(&joined)
+            .await
+            .map_err(|error| AppError::FileRead {
+                path: rel_path.to_owned(),
+                reason: error.to_string(),
+            })?;
     if !canonical_target.starts_with(&canonical_root) {
         return Err(AppError::InvalidInput(format!(
             "Refused to read `{rel_path}` because it resolves outside the reviewed folder."
@@ -133,7 +144,9 @@ pub async fn fallback_kept_texts(
     if file.binary {
         return;
     }
-    let check_source = |source_doc: Result<lattice_core::application::ports::review_document::ReviewDocumentContent>,
+    let check_source = |source_doc: Result<
+        lattice_core::application::ports::review_document::ReviewDocumentContent,
+    >,
                         expected: &BlobId,
                         kept: &mut KeptTexts| {
         if let Ok(doc) = source_doc {

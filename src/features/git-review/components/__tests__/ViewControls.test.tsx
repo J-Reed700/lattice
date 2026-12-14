@@ -127,4 +127,35 @@ describe('how the columns read', () => {
     expect(state().reviewModes['r-folder-code']).toBe('redline');
     expect(screen.getByRole('tab', { name: 'Redline', selected: true })).toBeInTheDocument();
   });
+
+  it('keeps Redline session-scoped to one Git review without altering global diffMode or other Git reviews', async () => {
+    const user = userEvent.setup();
+    const reviewA = reviewFixture({ id: 'r-git-a', sourceKind: 'git' });
+    const reviewB = reviewFixture({ id: 'r-git-b', sourceKind: 'git' });
+
+    const { rerender } = render(
+      <TooltipProvider>
+        <ViewControls review={reviewA} activePath="src/lib.rs" />
+      </TooltipProvider>,
+    );
+
+    expect(screen.getByRole('tab', { name: 'Unified', selected: true })).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Redline' }));
+    expect(state().reviewModes['r-git-a']).toBe('redline');
+    expect(state().diffMode).toBe('unified');
+    const persisted = JSON.parse(localStorage.getItem('review.view') ?? 'null') as {
+      state?: Record<string, unknown>;
+    } | null;
+    expect(persisted?.state?.diffMode).toBe('unified');
+    expect(persisted?.state).not.toHaveProperty('reviewModes');
+
+    // Opening another Git review stays on Unified (unaffected by reviewA's Redline choice).
+    rerender(
+      <TooltipProvider>
+        <ViewControls review={reviewB} activePath="src/main.rs" />
+      </TooltipProvider>,
+    );
+    expect(screen.getByRole('tab', { name: 'Unified', selected: true })).toBeInTheDocument();
+    expect(state().reviewModes['r-git-b']).toBeUndefined();
+  });
 });

@@ -342,11 +342,7 @@ pub fn read_file(scope: &Scope, path: &str) -> Result<ExplorerFileDto> {
 /// images, PDFs, and DOCX) using Explorer's root-containment/symlink checks
 /// and available-memory admission guard.
 pub fn read_file_bytes(scope: &Scope, path: &str) -> Result<Vec<u8>> {
-    read_file_bytes_with_available_memory(
-        scope,
-        path,
-        SysinfoMemoryProbe.available_memory_bytes(),
-    )
+    read_file_bytes_with_available_memory(scope, path, SysinfoMemoryProbe.available_memory_bytes())
 }
 
 fn read_file_bytes_with_available_memory(

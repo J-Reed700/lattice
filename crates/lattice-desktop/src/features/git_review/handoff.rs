@@ -166,7 +166,9 @@ impl GitReviewService {
         let lens_section = lens_prompts::chat_lens_note(
             &summary.review.lens,
             content_kind,
+            summary.review.comparison.is_git(),
             summary.review.comparison.is_single_document(),
+            lens_prompts::MAX_PASS_RUBRIC_CHARS,
         )
         .map(|note| format!("{note}\n\n"))
         .unwrap_or_default();

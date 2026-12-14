@@ -109,4 +109,30 @@ describe('ProseDocumentView', () => {
       HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
     }
   });
+
+  it('virtualizes large documents so only a viewport slice is mounted in the DOM', () => {
+    const ref = createRef<DiffViewHandle>();
+    const bigText = Array.from({ length: 5_000 }, (_, i) => `Paragraph line ${i + 1}`).join('\n');
+
+    render(
+      <ProseDocumentView
+        ref={ref}
+        path="book.txt"
+        text={bigText}
+        selection={null}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    const renderedLines = document.querySelectorAll('[data-prose-line]');
+    expect(renderedLines.length).toBeGreaterThan(0);
+    expect(renderedLines.length).toBeLessThan(200);
+
+    // revealLines scrolls via virtualizer without throwing on distant lines.
+    expect(() => {
+      act(() => {
+        ref.current?.revealLines('head', 4_500);
+      });
+    }).not.toThrow();
+  });
 });

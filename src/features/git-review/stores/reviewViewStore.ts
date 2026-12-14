@@ -14,7 +14,7 @@ import { persist } from 'zustand/middleware';
 import { DEFAULT_DIFF_OPTIONS, type DiffOptions } from '../model/diffOptions';
 import { CODE_PX_DEFAULT, clampCodePx, DEFAULT_ZOOM, stepCodePx, stepZoom, type ZoomLevel } from '../model/zoom';
 
-export type DiffMode = 'unified' | 'split' | 'redline';
+export type DiffMode = 'unified' | 'split';
 /** View mode rendered inside a review column (single-doc reading, editorial redline, or code diffs). */
 export type ColumnViewMode = 'document' | 'redline' | 'unified' | 'split';
 export type ToolbarState = 'full' | 'compact' | 'hidden';
@@ -51,7 +51,7 @@ export interface ReviewViewState {
   cycleToolbar: () => void;
   diffMode: DiffMode;
   setDiffMode: (mode: DiffMode) => void;
-  toggleDiffMode: () => void;
+  toggleDiffMode: (reviewId?: string, currentMode?: ColumnViewMode) => void;
   wrap: boolean;
   toggleWrap: () => void;
   diffOptions: DiffOptions;
@@ -209,7 +209,7 @@ export function sanitizePersisted(value: unknown): PersistedView {
   const stored = isRecord(value) ? value : {};
   return {
     toolbar: oneOf(['full', 'compact', 'hidden'], stored.toolbar, DEFAULTS.toolbar),
-    diffMode: oneOf(['unified', 'split', 'redline'], stored.diffMode, DEFAULTS.diffMode),
+    diffMode: oneOf(['unified', 'split'], stored.diffMode, DEFAULTS.diffMode),
     wrap: typeof stored.wrap === 'boolean' ? stored.wrap : DEFAULTS.wrap,
     diffOptions: sanitizeDiffOptions(stored.diffOptions),
     defaultWidth: sanitizeWidth(stored.defaultWidth),
@@ -243,7 +243,15 @@ export const useReviewViewStore = create<ReviewViewState>()(
 
       cycleToolbar: () => set((state) => ({ toolbar: NEXT_TOOLBAR[state.toolbar] })),
       setDiffMode: (diffMode) => set({ diffMode }),
-      toggleDiffMode: () => set((state) => ({ diffMode: state.diffMode === 'unified' ? 'split' : 'unified' })),
+      toggleDiffMode: (reviewId, currentMode) =>
+        set((state) => {
+          const active = currentMode ?? (reviewId ? state.reviewModes[reviewId] : undefined) ?? state.diffMode;
+          const next: DiffMode = active === 'split' ? 'unified' : 'split';
+          return {
+            diffMode: next,
+            ...(reviewId ? { reviewModes: { ...state.reviewModes, [reviewId]: next } } : {}),
+          };
+        }),
       toggleWrap: () => set((state) => ({ wrap: !state.wrap })),
       setDiffOptions: (diffOptions) => set({ diffOptions }),
       setDefaultWidth: (width) => set({ defaultWidth: sanitizeWidth(width) }),

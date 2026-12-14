@@ -142,3 +142,32 @@ async fn only_a_folder_in_the_list_is_known() {
     // A folder inside a listed one is not itself listed.
     assert!(!folders::is_known(&db, "/w/a/src").await.unwrap());
 }
+
+#[tokio::test]
+async fn explorer_read_file_bytes_rejects_unopened_folder_and_allows_opened_folder() {
+    use super::plugin::read_known_folder_file_bytes;
+    use lattice_core::shared::fs::scope::Scope;
+    use lattice_core::shared::ErrorCode;
+
+    let (_pool, db, _directory) = database().await;
+    let folder = tempfile::tempdir().unwrap();
+    let payload = b"\x89PNG\r\n\x1a\nhello-preview";
+    std::fs::write(folder.path().join("diagram.png"), payload).unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+
+    // Unopened folder must be refused even when the file exists inside it.
+    let err = read_known_folder_file_bytes(&db, root.clone(), "diagram.png".to_owned())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::PermissionDenied);
+
+    // Once opened in Explorer, reading bytes inside that folder succeeds.
+    let scope = Scope::open(&root).unwrap();
+    folders::record_open(&db, &scope.root_string())
+        .await
+        .unwrap();
+    let bytes = read_known_folder_file_bytes(&db, root, "diagram.png".to_owned())
+        .await
+        .unwrap();
+    assert_eq!(bytes, payload);
+}

@@ -306,7 +306,10 @@ mod tests {
         ] {
             let spec = ComparisonSpec::try_from(dto.clone()).unwrap();
             assert_eq!(ComparisonSpecDto::from(&spec), dto);
-            assert_eq!(dto.source_kind(), ReviewSourceKindDto::from(spec.source_kind()));
+            assert_eq!(
+                dto.source_kind(),
+                ReviewSourceKindDto::from(spec.source_kind())
+            );
         }
     }
 

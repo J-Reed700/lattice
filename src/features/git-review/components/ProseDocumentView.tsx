@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type MouseEvent, type ReactNode, type Ref } from 'react';
 
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { Plus } from 'lucide-react';
 
 import { TiptapViewer } from '@/components/TiptapEditor';
@@ -24,6 +25,8 @@ const DISPLAY_MODES: ReadonlyArray<{ id: DocumentDisplayMode; label: string }> =
 const NO_BLOCKS: readonly InlineBlock[] = [];
 const NO_PICTURES: readonly ChatFigure[] = [];
 const PAGE_OVERLAP_PX = 48;
+const INITIAL_VIRTUAL_RECT = { width: 760, height: 800 };
+const VIRTUAL_OVERSCAN = 20;
 
 const escapeAttr = (value: string): string =>
   typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
@@ -90,16 +93,51 @@ export function ProseDocumentView({
     return map;
   }, [blocks, lines.length]);
 
+  const fontSizePx = Math.max(13, codePx + 2.5);
+  const estimatedRowPx = Math.round(fontSizePx * 1.65);
+
+  const virtualizer = useVirtualizer({
+    count: displayMode === 'lines' ? lines.length : 0,
+    getScrollElement: () => scrollerRef.current,
+    estimateSize: () => estimatedRowPx,
+    measureElement: (element) => {
+      const measured = element.getBoundingClientRect().height;
+      return measured > 0 ? measured : estimatedRowPx;
+    },
+    observeElementRect: (instance, cb) => {
+      const el = instance.scrollElement;
+      if (!el) return;
+      const measure = () => {
+        const rect = el.getBoundingClientRect();
+        cb(rect.height > 0 ? { width: rect.width, height: rect.height } : INITIAL_VIRTUAL_RECT);
+      };
+      measure();
+      if (typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver(measure);
+      observer.observe(el);
+      return () => observer.disconnect();
+    },
+    initialRect: INITIAL_VIRTUAL_RECT,
+    overscan: VIRTUAL_OVERSCAN,
+  });
+
   useEffect(() => {
     if (reveal === null) return;
     const container = scrollerRef.current;
     if (!container) return;
+    if (displayMode === 'lines' && lines.length > 0) {
+      const matched = blocks.find((block) => block.key === reveal);
+      if (matched) {
+        const index = Math.min(Math.max(0, matched.endLine - 1), lines.length - 1);
+        virtualizer.scrollToIndex(index, { align: 'center' });
+      }
+    }
     const target = container.querySelector<HTMLElement>(`[data-block-key="${escapeAttr(reveal)}"]`);
     if (target) {
       target.scrollIntoView?.({ block: 'center' });
       onRevealed?.(reveal);
     }
-  }, [blocks, onRevealed, reveal]);
+  }, [blocks, displayMode, lines.length, onRevealed, reveal, virtualizer]);
 
   const handleLineClick = useCallback(
     (lineNo: number, event: MouseEvent<HTMLButtonElement>) => {
@@ -134,10 +172,14 @@ export function ProseDocumentView({
 
   useEffect(() => {
     if (pendingReveal === null || displayMode !== 'lines') return;
+    if (lines.length > 0) {
+      const index = Math.min(Math.max(0, pendingReveal.line - 1), lines.length - 1);
+      virtualizer.scrollToIndex(index, { align: 'center' });
+    }
     const target = scrollerRef.current?.querySelector<HTMLElement>(`[data-prose-line="${pendingReveal.line}"]`);
     target?.scrollIntoView?.({ block: 'center' });
     setPendingReveal(null);
-  }, [displayMode, pendingReveal]);
+  }, [displayMode, lines.length, pendingReveal, virtualizer]);
 
   useImperativeHandle(
     ref,
@@ -160,7 +202,7 @@ export function ProseDocumentView({
     [],
   );
 
-  const fontSizePx = Math.max(13, codePx + 2.5);
+  const virtualItems = virtualizer.getVirtualItems();
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg" data-testid="prose-document-view">
@@ -207,76 +249,92 @@ export function ProseDocumentView({
             {lines.length === 0 ? (
               <p className="py-6 text-sm text-text-muted">This document has no text yet.</p>
             ) : (
-              lines.map((lineText, index) => {
-                const lineNo = index + 1;
-                const isSelected = picked !== null && lineNo >= picked.startLine && lineNo <= picked.endLine;
-                const isSelectionEnd = picked !== null && lineNo === picked.endLine;
-                const lineBlocks = blocksByLine.get(lineNo);
-                const isBlank = lineText.trim() === '';
+              <div style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative', width: '100%' }}>
+                {virtualItems.map((virtualRow) => {
+                  const index = virtualRow.index;
+                  const lineText = lines[index] ?? '';
+                  const lineNo = index + 1;
+                  const isSelected = picked !== null && lineNo >= picked.startLine && lineNo <= picked.endLine;
+                  const isSelectionEnd = picked !== null && lineNo === picked.endLine;
+                  const lineBlocks = blocksByLine.get(lineNo);
+                  const isBlank = lineText.trim() === '';
 
-                return (
-                  <div key={lineNo} data-prose-line={lineNo}>
+                  return (
                     <div
-                      className={cn(
-                        'group relative flex items-start gap-2 rounded-sm border-l-2 py-0.5 pr-2 pl-1 transition-colors duration-fast',
-                        isSelected
-                          ? 'border-accent bg-accent/10'
-                          : 'border-transparent hover:bg-[hsl(var(--text-primary)/0.025)]',
-                      )}
+                      key={lineNo}
+                      ref={virtualizer.measureElement}
+                      data-index={index}
+                      data-prose-line={lineNo}
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        transform: `translateY(${virtualRow.start}px)`,
+                      }}
                     >
-                      <div className="flex w-12 shrink-0 select-none items-center justify-end gap-0.5 pt-0.5">
-                        {onAdd && (
-                          <button
-                            type="button"
-                            aria-label={`Add comment on line ${lineNo}`}
-                            title={`Comment on line ${lineNo}`}
-                            onClick={() => handleAddLine(lineNo)}
-                            className="flex h-4 w-4 items-center justify-center rounded-sm text-text-muted opacity-0 transition-opacity hover:bg-accent-muted hover:text-accent focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
-                          >
-                            <Plus className="h-3 w-3" aria-hidden="true" />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          aria-label={`Select line ${lineNo}`}
-                          aria-pressed={isSelected}
-                          onClick={(event) => handleLineClick(lineNo, event)}
-                          className={cn(
-                            'min-w-[1.75rem] rounded-sm px-1 text-right font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-                            isSelected
-                              ? 'font-medium text-accent'
-                              : 'text-text-muted/55 group-hover:text-text-secondary',
-                          )}
-                        >
-                          {lineNo}
-                        </button>
-                      </div>
                       <div
                         className={cn(
-                          'min-w-0 flex-1 whitespace-pre-wrap wrap-break-word',
-                          isBlank && 'min-h-[1.15em]',
+                          'group relative flex items-start gap-2 rounded-sm border-l-2 py-0.5 pr-2 pl-1 transition-colors duration-fast',
+                          isSelected
+                            ? 'border-accent bg-accent/10'
+                            : 'border-transparent hover:bg-[hsl(var(--text-primary)/0.025)]',
                         )}
                       >
-                        {isBlank ? '\u00a0' : lineText}
+                        <div className="flex w-12 shrink-0 select-none items-center justify-end gap-0.5 pt-0.5">
+                          {onAdd && (
+                            <button
+                              type="button"
+                              aria-label={`Add comment on line ${lineNo}`}
+                              title={`Comment on line ${lineNo}`}
+                              onClick={() => handleAddLine(lineNo)}
+                              className="flex h-4 w-4 items-center justify-center rounded-sm text-text-muted opacity-0 transition-opacity hover:bg-accent-muted hover:text-accent focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
+                            >
+                              <Plus className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            aria-label={`Select line ${lineNo}`}
+                            aria-pressed={isSelected}
+                            onClick={(event) => handleLineClick(lineNo, event)}
+                            className={cn(
+                              'min-w-[1.75rem] rounded-sm px-1 text-right font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                              isSelected
+                                ? 'font-medium text-accent'
+                                : 'text-text-muted/55 group-hover:text-text-secondary',
+                            )}
+                          >
+                            {lineNo}
+                          </button>
+                        </div>
+                        <div
+                          className={cn(
+                            'min-w-0 flex-1 whitespace-pre-wrap wrap-break-word',
+                            isBlank && 'min-h-[1.15em]',
+                          )}
+                        >
+                          {isBlank ? '\u00a0' : lineText}
+                        </div>
                       </div>
+
+                      {isSelectionEnd && floating && (
+                        <div className="my-1.5 ml-14">{floating.node}</div>
+                      )}
+
+                      {(lineBlocks?.length ?? 0) > 0 && (
+                        <div className="my-2 ml-12 space-y-2">
+                          {lineBlocks?.map((block) => (
+                            <div key={block.key} data-block-key={block.key}>
+                              {block.content}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-
-                    {isSelectionEnd && floating && (
-                      <div className="my-1.5 ml-14">{floating.node}</div>
-                    )}
-
-                    {(lineBlocks?.length ?? 0) > 0 && (
-                      <div className="my-2 ml-12 space-y-2">
-                        {lineBlocks?.map((block) => (
-                          <div key={block.key} data-block-key={block.key}>
-                            {block.content}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
+                  );
+                })}
+              </div>
             )}
           </div>
         )}

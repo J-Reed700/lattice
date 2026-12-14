@@ -35,8 +35,9 @@ async explorerReadFile(root: string, path: string) : Promise<Result<ExplorerFile
 }
 },
 /**
- * Reads raw binary bytes for a file inside an Explorer folder root (images,
- * PDFs, DOCX) with Explorer's own root-containment and symlink checks.
+ * Reads raw binary bytes for a file inside an opened Explorer folder root
+ * (images, PDFs, DOCX) with Explorer's known-folder, root-containment, and
+ * symlink checks.
  */
 async explorerReadFileBytes(root: string, path: string) : Promise<Result<ArrayBuffer, ApiError>> {
     try {

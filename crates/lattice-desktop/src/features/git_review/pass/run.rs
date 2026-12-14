@@ -126,9 +126,12 @@ impl PassRun {
             .await?;
         let content_kind = classify_paths(listing.files.iter().map(|file| file.path.as_str()));
         let lens = params.lens.unwrap_or(context.review.lens);
+        let is_git = context.review.comparison.is_git();
         let single_doc = context.review.comparison.is_single_document();
-        let review_system = lens_prompts::pass_review_system(&lens, content_kind, single_doc);
-        let verify_system = lens_prompts::pass_verify_system(&lens, content_kind, single_doc);
+        let review_system =
+            lens_prompts::pass_review_system(&lens, content_kind, is_git, single_doc);
+        let verify_system =
+            lens_prompts::pass_verify_system(&lens, content_kind, is_git, single_doc);
         let files = listing
             .files
             .into_iter()
@@ -319,12 +322,7 @@ impl PassRun {
 
         let question = prompt::review(&self.title, self.round, &unit);
         let answered = self
-            .ask(
-                &self.review_system,
-                &question,
-                reply::findings,
-                &mut delta,
-            )
+            .ask(&self.review_system, &question, reply::findings, &mut delta)
             .await?;
         if answered.is_none() {
             // Whichever piece of a file this was, part of the file was not read.

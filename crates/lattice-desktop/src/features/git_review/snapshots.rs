@@ -114,9 +114,14 @@ impl GitReviewService {
         lens: ReviewLens,
     ) -> Result<GitReviewDto> {
         let documents = self.documents_port()?;
-        let captured =
-            sources::capture_non_git(&asked, documents.as_ref(), self.diff_port().as_ref(), None)
-                .await?;
+        let captured = sources::capture_non_git(
+            &asked,
+            documents.as_ref(),
+            self.diff_port().as_ref(),
+            None,
+            self.kept_limits.review_bytes,
+        )
+        .await?;
         let now = self.now();
         let review = ReviewRecord {
             id: fresh_id(ReviewId::parse)?,
@@ -332,38 +337,49 @@ impl GitReviewService {
                 .iter()
                 .map(|discussion| discussion.anchor.path.clone())
                 .collect();
-        let baseline_data =
-            if matches!(comparison, ComparisonSpec::FolderBaseline { .. }) && !comparison_changes {
-                if let Some(round_1_files) =
-                    repository::snapshot_files_by_sequence(&self.database, &review.id, 1).await?
-                {
-                    let ids: Vec<BlobId> = round_1_files
-                        .iter()
-                        .filter_map(|file| file.new.as_ref().map(|blob| blob.id.clone()))
-                        .collect();
-                    let kept = repository::kept_texts(&self.database, &review.id, &ids).await?;
-                    Some((round_1_files, kept))
-                } else {
-                    None
-                }
+        let same_folder_baseline = !comparison_changes
+            && matches!(
+                (&review.comparison, &comparison),
+                (
+                    ComparisonSpec::FolderBaseline { root: prev },
+                    ComparisonSpec::FolderBaseline { root: next },
+                ) if prev == next
+            );
+        let baseline_data = if same_folder_baseline {
+            if let Some(baseline_files) =
+                repository::latest_folder_baseline_files(&self.database, &review.id).await?
+            {
+                let ids: Vec<BlobId> = baseline_files
+                    .iter()
+                    .filter_map(|file| file.new.as_ref().map(|blob| blob.id.clone()))
+                    .collect();
+                let kept = repository::kept_texts(&self.database, &review.id, &ids).await?;
+                Some((baseline_files, kept))
             } else {
                 None
-            };
-        let baseline_ref = baseline_data
-            .as_ref()
-            .map(|(files, kept)| sources::FolderBaselineInput {
-                files: files.as_slice(),
-                kept,
-                discussed_paths: &discussed_paths,
-            });
+            }
+        } else {
+            None
+        };
+        let baseline_ref =
+            baseline_data
+                .as_ref()
+                .map(|(files, kept)| sources::FolderBaselineInput {
+                    files: files.as_slice(),
+                    kept,
+                    discussed_paths: &discussed_paths,
+                });
         let captured = sources::capture_non_git(
             &comparison,
             documents.as_ref(),
             self.diff_port().as_ref(),
             baseline_ref,
+            self.kept_limits.review_bytes,
         )
         .await?;
-        if !comparison_changes && latest.fingerprint == captured.fingerprint {
+        if !comparison_changes
+            && same_non_git_fingerprint(&latest.fingerprint, &captured.fingerprint)
+        {
             return Ok(RefreshOutcomeDto {
                 review: self.review_dto(&review.id, StalenessDto::FRESH).await?,
                 moved: 0,
@@ -516,6 +532,21 @@ impl GitReviewService {
             })
         })
         .await
+    }
+}
+
+/// Compares two non-Git snapshot fingerprints, treating `folder-base:<hash>`
+/// (clean baseline capture) and `folder:<hash>` (refresh capture) as identical
+/// when the tree hash matches so an unchanged refresh stays on the current
+/// round.
+fn same_non_git_fingerprint(stored: &str, current: &str) -> bool {
+    fn normalize(fp: &str) -> Option<&str> {
+        fp.strip_prefix("folder-base:")
+            .or_else(|| fp.strip_prefix("folder:"))
+    }
+    match (normalize(stored), normalize(current)) {
+        (Some(a), Some(b)) => a == b,
+        _ => stored == current,
     }
 }
 

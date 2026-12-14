@@ -125,7 +125,7 @@ export function ReviewStart({ root }: ReviewStartProps) {
                 {choosing ? 'Opening…' : 'Choose a repository…'}
               </span>{' '}
               <span className="mt-1 text-xs leading-relaxed text-text-secondary">
-                Review uncommitted changes, branches, commits, or linked change requests in a Git repo.
+                Open a local repository to inspect diffs, branches, commits, or linked change requests.
               </span>
             </button>
           </div>

@@ -6,9 +6,9 @@ mod rows;
 mod writes;
 
 pub use reads::{
-    list_reviews, review_conversations, review_record, review_summary, review_with_latest,
-    snapshot_context, snapshot_file, snapshot_file_on, snapshot_files, snapshot_files_by_sequence,
-    snapshot_listing,
+    latest_folder_baseline_files, list_reviews, review_conversations, review_record,
+    review_summary, review_with_latest, snapshot_context, snapshot_file, snapshot_file_on,
+    snapshot_files, snapshot_files_by_sequence, snapshot_listing,
 };
 pub use writes::{
     append_snapshot, create_review, delete_review, rename_review, set_review_state, set_viewed,

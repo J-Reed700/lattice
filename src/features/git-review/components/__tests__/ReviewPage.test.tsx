@@ -462,6 +462,34 @@ describe('the keys', () => {
     expect(mocks.handle).not.toHaveBeenCalled();
   });
 
+  it('keeps the s shortcut working after clicking Split or Redline layout tabs', async () => {
+    const { user } = renderPage();
+    await screen.findByTestId('strip');
+
+    // Click Split tab, then press s -> flips immediately to Unified.
+    await user.click(screen.getByRole('tab', { name: 'Split' }));
+    expect(screen.getByRole('tab', { name: 'Split', selected: true })).toBeInTheDocument();
+    (document.activeElement as HTMLElement | null)?.blur();
+    press('s');
+    expect(useReviewViewStore.getState().diffMode).toBe('unified');
+    expect(useReviewViewStore.getState().reviewModes.r1).toBe('unified');
+    expect(screen.getByRole('tab', { name: 'Unified', selected: true })).toBeInTheDocument();
+
+    // Click Redline tab, then press s -> flips out of Redline to Split, then Unified.
+    await user.click(screen.getByRole('tab', { name: 'Redline' }));
+    expect(screen.getByRole('tab', { name: 'Redline', selected: true })).toBeInTheDocument();
+    expect(useReviewViewStore.getState().diffMode).toBe('unified');
+    (document.activeElement as HTMLElement | null)?.blur();
+    press('s');
+    expect(useReviewViewStore.getState().diffMode).toBe('split');
+    expect(useReviewViewStore.getState().reviewModes.r1).toBe('split');
+    expect(screen.getByRole('tab', { name: 'Split', selected: true })).toBeInTheDocument();
+    press('s');
+    expect(useReviewViewStore.getState().diffMode).toBe('unified');
+    expect(useReviewViewStore.getState().reviewModes.r1).toBe('unified');
+    expect(screen.getByRole('tab', { name: 'Unified', selected: true })).toBeInTheDocument();
+  });
+
   it('hands every other key to the columns', async () => {
     renderPage();
     await screen.findByTestId('strip');

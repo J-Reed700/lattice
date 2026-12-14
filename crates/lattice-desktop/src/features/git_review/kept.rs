@@ -185,7 +185,9 @@ pub fn eviction(held: &[Held], cap: u64) -> Vec<BlobId> {
 pub fn eviction_protecting(held: &[Held], protected: &HashSet<BlobId>, cap: u64) -> Vec<BlobId> {
     let mut dropped: Vec<BlobId> = held
         .iter()
-        .filter(|version| !version.anchored && !version.needed && !protected.contains(&version.blob))
+        .filter(|version| {
+            !version.anchored && !version.needed && !protected.contains(&version.blob)
+        })
         .map(|version| version.blob.clone())
         .collect();
     let mut kept: Vec<&Held> = held

@@ -58,14 +58,9 @@ impl DocumentSource {
             (Self::File { path: a }, Self::File { path: b }) => {
                 normalize_path_for_eq(a) == normalize_path_for_eq(b)
             }
-            (
-                Self::Library {
-                    document_id: a, ..
-                },
-                Self::Library {
-                    document_id: b, ..
-                },
-            ) => a.trim() == b.trim(),
+            (Self::Library { document_id: a, .. }, Self::Library { document_id: b, .. }) => {
+                a.trim() == b.trim()
+            }
             _ => false,
         }
     }

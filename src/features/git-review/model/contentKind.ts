@@ -13,6 +13,7 @@ export type FileContentKind = 'prose' | 'code';
 /**
  * File extensions treated as prose/document text rather than source code.
  * Mirrors `crates/lattice-core/src/domain/git_review/lens.rs::is_prose_path`.
+ * Tabular formats (`.csv`, `.tsv`) stay on virtualized code diffs.
  */
 const PROSE_EXTENSIONS: ReadonlySet<string> = new Set([
   'md',
@@ -30,8 +31,6 @@ const PROSE_EXTENSIONS: ReadonlySet<string> = new Set([
   'adoc',
   'html',
   'htm',
-  'csv',
-  'tsv',
 ]);
 
 const MARKDOWN_EXTENSIONS: ReadonlySet<string> = new Set(['md', 'markdown', 'mdx']);
@@ -44,7 +43,7 @@ function extensionOf(path: string): string | null {
   return fileName.slice(dot + 1).toLowerCase();
 }
 
-/** Whether `path` refers to a prose, document, markup, or tabular text file. */
+/** Whether `path` refers to a prose, document, or markup text file. */
 export function isProsePath(path: string): boolean {
   const ext = extensionOf(path);
   return ext !== null && PROSE_EXTENSIONS.has(ext);
@@ -151,7 +150,7 @@ export function defaultLensLabel(lens: ReviewLensDto): string {
  * not overridden the mode for this review yet:
  * - Single-document reviews open in calm `'document'` mode.
  * - Prose files in non-git comparisons open in word-level `'redline'` mode.
- * - Code and Git reviews keep the user's preferred `'unified'` / `'split'` (or `'redline'`) mode.
+ * - Code and Git reviews keep the user's preferred `'unified'` / `'split'` mode.
  */
 export function defaultViewModeFor(options: {
   comparison: DomainComparisonSpecDto;
@@ -160,7 +159,6 @@ export function defaultViewModeFor(options: {
 }): ColumnViewMode {
   const { comparison, path, storedDiffMode } = options;
   if (isSingleDocumentReview(comparison)) return 'document';
-  if (storedDiffMode === 'redline') return 'redline';
   if (!isGitSource(sourceKindFromComparison(comparison)) && isProsePath(path)) return 'redline';
   return storedDiffMode;
 }

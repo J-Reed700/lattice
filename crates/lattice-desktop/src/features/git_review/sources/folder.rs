@@ -3,9 +3,7 @@
 //!   later rounds diff the live folder against Round 1's baseline blobs.
 //! - [`capture_comparison`]: Compares two folders on disk side by side.
 
-use super::{
-    hash_bytes, measure_text, FolderBaselineInput, NonGitCapture, MAX_FOLDER_FILE_BYTES,
-};
+use super::{hash_bytes, measure_text, FolderBaselineInput, NonGitCapture, MAX_FOLDER_FILE_BYTES};
 use crate::features::git_review::kept::{KeptBlob, KeptTexts};
 use crate::features::git_review::service::blocking;
 use ignore::WalkBuilder;
@@ -19,10 +17,19 @@ use lattice_core::shared::fs::CanonicalRoot;
 use lattice_core::shared::{AppError, Result};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 
 /// Directories and OS metadata files always excluded from git-less folder walks.
 const EXCLUDED_NAMES: [&str; 4] = [".git", "node_modules", "target", ".DS_Store"];
+
+/// Streaming buffer size (64 KiB) for hashing binary or budget-deferred files
+/// without loading them whole into RAM.
+const STREAM_HASH_CHUNK_BYTES: usize = 64 * 1024;
+
+/// Prefix length inspected for NUL bytes when classifying a streamed file as
+/// binary (matches git and Explorer's binary sniff window).
+const BINARY_SNIFF_BYTES: usize = 8 * 1024;
 
 struct WalkedEntry {
     rel_path: RepoPath,
@@ -49,29 +56,40 @@ impl WalkedFile {
 
 /// Captures a `FolderBaseline` round.
 ///
-/// - Round 1 (`previous_baseline: None`): every file in `root` is recorded as
-///   `Added` and its text is persisted in `kept_blobs`.
-/// - Refresh (`previous_baseline: Some((round_1_files, round_1_kept))`):
-///   compares Round 1's baseline against current disk files, classifying
-///   `Added`, `Modified`, and `Deleted` (omitting unchanged files).
+/// - Baseline round (`previous_baseline: None`): every file in `root` is
+///   recorded as `Added` and its text is persisted in `kept_blobs` up to
+///   `kept_budget_bytes`.
+/// - Refresh (`previous_baseline: Some(...)`): compares the active baseline
+///   against current disk files, classifying `Added`, `Modified`, and `Deleted`
+///   (omitting unchanged files unless they carry discussions).
 pub(super) async fn capture_baseline(
     root: &str,
     documents: &dyn ReviewDocumentPort,
     diff: &dyn TextDiffPort,
     previous_baseline: Option<FolderBaselineInput<'_>>,
+    kept_budget_bytes: u64,
 ) -> Result<NonGitCapture> {
     let canonical = canonical_dir(root, "folder").await?;
-    let current = walk_and_read(&canonical, documents).await?;
+    let current = walk_and_read(&canonical, documents, kept_budget_bytes).await?;
     let tree_hash = hash_tree(&current);
     let root_str = CanonicalRoot::from_canonical_path(&canonical).into_string();
+    let is_fresh_baseline = previous_baseline.is_none();
 
     let (files, kept) = match previous_baseline {
         None => {
             let mut files = Vec::with_capacity(current.len());
             let mut kept = Vec::new();
             let mut seen_blobs = HashSet::new();
+            let mut kept_bytes = 0u64;
             for (path, entry) in current {
-                push_kept(&mut kept, &mut seen_blobs, &entry.id, entry.text.as_deref());
+                push_kept(
+                    &mut kept,
+                    &mut seen_blobs,
+                    &mut kept_bytes,
+                    kept_budget_bytes,
+                    &entry.id,
+                    entry.text.as_deref(),
+                );
                 files.push(make_file_change(
                     path,
                     ChangeStatus::Added,
@@ -91,14 +109,21 @@ pub(super) async fn capture_baseline(
             baseline.discussed_paths,
             current,
             diff,
+            kept_budget_bytes,
         ),
+    };
+
+    let fingerprint = if is_fresh_baseline {
+        format!("folder-base:{tree_hash}")
+    } else {
+        format!("folder:{tree_hash}")
     };
 
     Ok(NonGitCapture {
         root: Some(root_str),
         files,
         kept,
-        fingerprint: format!("folder:{tree_hash}"),
+        fingerprint,
         head_kind: HeadKind::Worktree,
         truncated: false,
     })
@@ -110,6 +135,7 @@ pub(super) async fn capture_comparison(
     head_root: &str,
     documents: &dyn ReviewDocumentPort,
     diff: &dyn TextDiffPort,
+    kept_budget_bytes: u64,
 ) -> Result<NonGitCapture> {
     let canonical_base = canonical_dir(base_root, "base folder").await?;
     let canonical_head = canonical_dir(head_root, "head folder").await?;
@@ -119,8 +145,8 @@ pub(super) async fn capture_comparison(
         ));
     }
 
-    let base_tree = walk_and_read(&canonical_base, documents).await?;
-    let head_tree = walk_and_read(&canonical_head, documents).await?;
+    let base_tree = walk_and_read(&canonical_base, documents, kept_budget_bytes).await?;
+    let head_tree = walk_and_read(&canonical_head, documents, kept_budget_bytes).await?;
     let base_hash = hash_tree(&base_tree);
     let head_hash = hash_tree(&head_tree);
 
@@ -128,12 +154,20 @@ pub(super) async fn capture_comparison(
     let mut files = Vec::new();
     let mut kept = Vec::new();
     let mut seen_blobs = HashSet::new();
+    let mut kept_bytes = 0u64;
 
     for path in all_paths {
         match (base_tree.get(&path), head_tree.get(&path)) {
             (Some(base), Some(head)) if base.id == head.id => continue,
             (None, Some(head)) => {
-                push_kept(&mut kept, &mut seen_blobs, &head.id, head.text.as_deref());
+                push_kept(
+                    &mut kept,
+                    &mut seen_blobs,
+                    &mut kept_bytes,
+                    kept_budget_bytes,
+                    &head.id,
+                    head.text.as_deref(),
+                );
                 files.push(make_file_change(
                     path,
                     ChangeStatus::Added,
@@ -146,7 +180,14 @@ pub(super) async fn capture_comparison(
                 ));
             }
             (Some(base), None) => {
-                push_kept(&mut kept, &mut seen_blobs, &base.id, base.text.as_deref());
+                push_kept(
+                    &mut kept,
+                    &mut seen_blobs,
+                    &mut kept_bytes,
+                    kept_budget_bytes,
+                    &base.id,
+                    base.text.as_deref(),
+                );
                 files.push(make_file_change(
                     path,
                     ChangeStatus::Deleted,
@@ -159,8 +200,22 @@ pub(super) async fn capture_comparison(
                 ));
             }
             (Some(base), Some(head)) => {
-                push_kept(&mut kept, &mut seen_blobs, &base.id, base.text.as_deref());
-                push_kept(&mut kept, &mut seen_blobs, &head.id, head.text.as_deref());
+                push_kept(
+                    &mut kept,
+                    &mut seen_blobs,
+                    &mut kept_bytes,
+                    kept_budget_bytes,
+                    &base.id,
+                    base.text.as_deref(),
+                );
+                push_kept(
+                    &mut kept,
+                    &mut seen_blobs,
+                    &mut kept_bytes,
+                    kept_budget_bytes,
+                    &head.id,
+                    head.text.as_deref(),
+                );
                 files.push(make_file_change(
                     path,
                     ChangeStatus::Modified,
@@ -192,6 +247,7 @@ fn diff_against_baseline(
     discussed_paths: &HashSet<RepoPath>,
     current: BTreeMap<RepoPath, WalkedFile>,
     diff: &dyn TextDiffPort,
+    kept_budget_bytes: u64,
 ) -> (Vec<FileChange>, Vec<KeptBlob>) {
     let baseline: BTreeMap<&RepoPath, &FileChange> = baseline_files
         .iter()
@@ -206,6 +262,7 @@ fn diff_against_baseline(
     let mut files = Vec::new();
     let mut kept = Vec::new();
     let mut seen_blobs = HashSet::new();
+    let mut kept_bytes = 0u64;
 
     for path in all_paths {
         match (baseline.get(&path).copied(), current.get(&path)) {
@@ -223,7 +280,14 @@ fn diff_against_baseline(
                     } else {
                         None
                     });
-                push_kept(&mut kept, &mut seen_blobs, &curr.id, curr.text.as_deref());
+                push_kept(
+                    &mut kept,
+                    &mut seen_blobs,
+                    &mut kept_bytes,
+                    kept_budget_bytes,
+                    &curr.id,
+                    curr.text.as_deref(),
+                );
                 files.push(make_file_change(
                     path,
                     ChangeStatus::Modified,
@@ -236,7 +300,14 @@ fn diff_against_baseline(
                 ));
             }
             (None, Some(curr)) => {
-                push_kept(&mut kept, &mut seen_blobs, &curr.id, curr.text.as_deref());
+                push_kept(
+                    &mut kept,
+                    &mut seen_blobs,
+                    &mut kept_bytes,
+                    kept_budget_bytes,
+                    &curr.id,
+                    curr.text.as_deref(),
+                );
                 files.push(make_file_change(
                     path,
                     ChangeStatus::Added,
@@ -282,12 +353,13 @@ fn make_file_change(
     binary: bool,
     diff: &dyn TextDiffPort,
 ) -> FileChange {
-    let (stats, whitespace_only) = measure_text(
-        diff,
-        (!binary).then_some(old_text).flatten(),
-        (!binary).then_some(new_text).flatten(),
-        binary,
-    );
+    let missing_text =
+        (old.is_some() && old_text.is_none()) || (new.is_some() && new_text.is_none());
+    let (stats, whitespace_only) = if binary || missing_text {
+        (None, None)
+    } else {
+        measure_text(diff, old_text, new_text, false)
+    };
     FileChange {
         language: language_for(path.as_str()),
         path,
@@ -302,19 +374,30 @@ fn make_file_change(
     }
 }
 
+/// Appends a text blob to `kept` while total kept bytes remain within
+/// `kept_budget_bytes` (the physical OOM & SQLite transaction memory bound
+/// from `KeptLimits::review_bytes`).
 fn push_kept(
     kept: &mut Vec<KeptBlob>,
     seen: &mut HashSet<BlobId>,
+    kept_bytes: &mut u64,
+    kept_budget_bytes: u64,
     id: &BlobId,
     text: Option<&str>,
 ) {
-    if let Some(text) = text {
-        if seen.insert(id.clone()) {
-            kept.push(KeptBlob {
-                id: id.clone(),
-                text: text.to_owned(),
-            });
-        }
+    let Some(text) = text else {
+        return;
+    };
+    let size = u64::try_from(text.len()).unwrap_or(u64::MAX);
+    if kept_bytes.saturating_add(size) > kept_budget_bytes {
+        return;
+    }
+    if seen.insert(id.clone()) {
+        *kept_bytes = kept_bytes.saturating_add(size);
+        kept.push(KeptBlob {
+            id: id.clone(),
+            text: text.to_owned(),
+        });
     }
 }
 
@@ -342,23 +425,44 @@ async fn canonical_dir(raw: &str, role: &str) -> Result<PathBuf> {
             canonical.display()
         )));
     }
+    if canonical.parent().is_none() {
+        return Err(AppError::InvalidInput(format!(
+            "Cannot review the filesystem root ({}). Choose a project or document folder instead.",
+            canonical.display()
+        )));
+    }
     Ok(canonical)
 }
 
 async fn walk_and_read(
     canonical_root: &Path,
     documents: &dyn ReviewDocumentPort,
+    kept_budget_bytes: u64,
 ) -> Result<BTreeMap<RepoPath, WalkedFile>> {
     let root = canonical_root.to_path_buf();
     let entries = blocking(move || collect_entries(&root)).await?;
     let mut files = BTreeMap::new();
+    // Physical OOM & SQLite transaction memory bound (`KeptLimits::review_bytes`):
+    // once in-memory text reaches this budget, remaining files are still walked,
+    // streamed for SHA-256 hashing in 64 KiB chunks, and recorded in the snapshot
+    // (served on demand via `fallback_kept_texts`) without loading gigabytes into RAM.
+    let mut in_memory_text_bytes = 0u64;
+
     for entry in entries {
         if entry.size > MAX_FOLDER_FILE_BYTES {
-            let marker = format!("oversized:{}:{}", entry.rel_path, entry.size);
+            let abs = entry.abs_path.clone();
+            let size = entry.size;
+            let id = match blocking(move || hash_oversized_file(&abs, size)).await {
+                Ok(id) => id,
+                Err(_) => {
+                    let marker = format!("oversized:{}:{}", entry.rel_path, entry.size);
+                    hash_bytes(marker.as_bytes())?
+                }
+            };
             files.insert(
                 entry.rel_path,
                 WalkedFile {
-                    id: hash_bytes(marker.as_bytes())?,
+                    id,
                     text: None,
                     binary: true,
                     size: entry.size,
@@ -366,23 +470,68 @@ async fn walk_and_read(
             );
             continue;
         }
+
+        if in_memory_text_bytes.saturating_add(entry.size) > kept_budget_bytes {
+            let abs = entry.abs_path.clone();
+            let (id, binary) = match blocking(move || hash_file_streaming(&abs)).await {
+                Ok(hashed) => hashed,
+                Err(_) => {
+                    let marker = format!("unreadable:{}:{}", entry.rel_path, entry.size);
+                    (hash_bytes(marker.as_bytes())?, true)
+                }
+            };
+            files.insert(
+                entry.rel_path,
+                WalkedFile {
+                    id,
+                    text: None,
+                    binary,
+                    size: entry.size,
+                },
+            );
+            continue;
+        }
+
         match documents.read_disk_file(&entry.abs_path).await {
             Ok(doc) => {
-                let id = if doc.binary {
-                    let marker = format!("binary:{}:{}", entry.rel_path, doc.size);
-                    hash_bytes(marker.as_bytes())?
+                if doc.binary {
+                    let abs = entry.abs_path.clone();
+                    let id = match blocking(move || hash_file_streaming(&abs)).await {
+                        Ok((id, _)) => id,
+                        Err(_) => {
+                            let marker = format!("binary:{}:{}", entry.rel_path, doc.size);
+                            hash_bytes(marker.as_bytes())?
+                        }
+                    };
+                    files.insert(
+                        entry.rel_path,
+                        WalkedFile {
+                            id,
+                            text: None,
+                            binary: true,
+                            size: doc.size,
+                        },
+                    );
                 } else {
-                    hash_bytes(doc.text.as_bytes())?
-                };
-                files.insert(
-                    entry.rel_path,
-                    WalkedFile {
-                        id,
-                        text: (!doc.binary).then_some(doc.text),
-                        binary: doc.binary,
-                        size: doc.size,
-                    },
-                );
+                    let id = hash_bytes(doc.text.as_bytes())?;
+                    let text_bytes = u64::try_from(doc.text.len()).unwrap_or(u64::MAX);
+                    let text =
+                        if in_memory_text_bytes.saturating_add(text_bytes) <= kept_budget_bytes {
+                            in_memory_text_bytes = in_memory_text_bytes.saturating_add(text_bytes);
+                            Some(doc.text)
+                        } else {
+                            None
+                        };
+                    files.insert(
+                        entry.rel_path,
+                        WalkedFile {
+                            id,
+                            text,
+                            binary: false,
+                            size: doc.size,
+                        },
+                    );
+                }
             }
             Err(error) => {
                 tracing::debug!(
@@ -404,6 +553,80 @@ async fn walk_and_read(
         }
     }
     Ok(files)
+}
+
+/// Streams a file through SHA-256 in 64 KiB chunks without loading it whole
+/// into RAM, returning `(sha256_blob_id, looks_binary)`.
+fn hash_file_streaming(path: &Path) -> Result<(BlobId, bool)> {
+    let mut file = std::fs::File::open(path).map_err(|error| AppError::FileRead {
+        path: path.display().to_string(),
+        reason: error.to_string(),
+    })?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; STREAM_HASH_CHUNK_BYTES];
+    let mut sniffed = 0usize;
+    let mut binary = false;
+    loop {
+        let n = file.read(&mut buf).map_err(|error| AppError::FileRead {
+            path: path.display().to_string(),
+            reason: error.to_string(),
+        })?;
+        if n == 0 {
+            break;
+        }
+        let chunk = buf.get(..n).unwrap_or_default();
+        if sniffed < BINARY_SNIFF_BYTES {
+            let check = chunk
+                .get(..(BINARY_SNIFF_BYTES - sniffed).min(chunk.len()))
+                .unwrap_or_default();
+            if check.contains(&0) {
+                binary = true;
+            }
+            sniffed = sniffed.saturating_add(check.len());
+        }
+        hasher.update(chunk);
+    }
+    let digest = hex::encode(hasher.finalize());
+    let id = BlobId::parse(&digest).map_err(|error| {
+        AppError::InternalError(format!("SHA-256 digest was not a valid BlobId: {error}"))
+    })?;
+    Ok((id, binary))
+}
+
+/// Hashes an oversized file (`> MAX_FOLDER_FILE_BYTES`) using its first 64 KiB,
+/// last 64 KiB, and byte length so multi-gigabyte binaries do not stall folder
+/// capture while still detecting head/tail/size edits.
+fn hash_oversized_file(path: &Path, size: u64) -> Result<BlobId> {
+    let mut file = std::fs::File::open(path).map_err(|error| AppError::FileRead {
+        path: path.display().to_string(),
+        reason: error.to_string(),
+    })?;
+    let mut hasher = Sha256::new();
+    hasher.update(b"oversized-v1\0");
+    hasher.update(size.to_le_bytes());
+    let mut buf = vec![0u8; STREAM_HASH_CHUNK_BYTES];
+    let head_read = file.read(&mut buf).map_err(|error| AppError::FileRead {
+        path: path.display().to_string(),
+        reason: error.to_string(),
+    })?;
+    hasher.update(buf.get(..head_read).unwrap_or_default());
+    let chunk_u64 = u64::try_from(STREAM_HASH_CHUNK_BYTES).unwrap_or(u64::MAX);
+    if size > chunk_u64 {
+        file.seek(SeekFrom::End(-(STREAM_HASH_CHUNK_BYTES as i64)))
+            .map_err(|error| AppError::FileRead {
+                path: path.display().to_string(),
+                reason: error.to_string(),
+            })?;
+        let tail_read = file.read(&mut buf).map_err(|error| AppError::FileRead {
+            path: path.display().to_string(),
+            reason: error.to_string(),
+        })?;
+        hasher.update(buf.get(..tail_read).unwrap_or_default());
+    }
+    let digest = hex::encode(hasher.finalize());
+    BlobId::parse(&digest).map_err(|error| {
+        AppError::InternalError(format!("SHA-256 digest was not a valid BlobId: {error}"))
+    })
 }
 
 fn collect_entries(canonical_root: &Path) -> Result<Vec<WalkedEntry>> {
@@ -491,9 +714,9 @@ fn hash_tree(files: &BTreeMap<RepoPath, WalkedFile>) -> String {
     let mut hasher = Sha256::new();
     for (path, file) in files {
         hasher.update(path.as_str().as_bytes());
-        hasher.update([0u8]);
+        hasher.update(b"\0");
         hasher.update(file.id.as_str().as_bytes());
-        hasher.update([b'\n']);
+        hasher.update(b"\n");
     }
     hex::encode(hasher.finalize())
 }

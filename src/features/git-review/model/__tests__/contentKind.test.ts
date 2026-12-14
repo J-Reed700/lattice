@@ -23,15 +23,23 @@ describe('prose and code path classification', () => {
       'papers/preprint.pdf',
       'manuscript.tex',
       'guide.rst',
-      'data/table.csv',
     ]) {
       expect(isProsePath(path), path).toBe(true);
       expect(classifyFileContent(path), path).toBe('prose');
     }
   });
 
-  it('classifies source code and extensionless files as code', () => {
-    for (const path of ['src/main.rs', 'app/index.tsx', 'script.py', 'Makefile', '.gitignore', 'config.json']) {
+  it('classifies source code, tabular data, and extensionless files as code', () => {
+    for (const path of [
+      'src/main.rs',
+      'app/index.tsx',
+      'script.py',
+      'Makefile',
+      '.gitignore',
+      'config.json',
+      'data/table.csv',
+      'data/metrics.tsv',
+    ]) {
       expect(isProsePath(path), path).toBe(false);
       expect(classifyFileContent(path), path).toBe('code');
     }

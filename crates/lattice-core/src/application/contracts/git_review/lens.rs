@@ -7,7 +7,9 @@ use crate::shared::error::AppError;
 use serde::{Deserialize, Serialize};
 
 /// Which review framing applies to a review, on the wire.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewLensKindDto {
     #[default]
@@ -146,7 +148,9 @@ impl SaveReviewLensInputDto {
 }
 
 /// The high-level source family a review reads from, on the wire.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewSourceKindDto {
     #[default]
@@ -207,7 +211,10 @@ mod tests {
     fn review_lens_dto_defaults_and_round_trips() {
         let decoded: ReviewLensDto = serde_json::from_value(json!({})).unwrap();
         assert_eq!(decoded, ReviewLensDto::default());
-        assert_eq!(ReviewLens::try_from(decoded).unwrap(), ReviewLens::default());
+        assert_eq!(
+            ReviewLens::try_from(decoded).unwrap(),
+            ReviewLens::default()
+        );
 
         let custom = ReviewLensDto {
             kind: ReviewLensKindDto::Custom,

@@ -219,11 +219,7 @@ impl ReviewSession {
 
     /// A session with no repository and no remote, reading solely from `kept`
     /// texts (for non-Git document and folder reviews).
-    pub fn kept_only(
-        diff: Arc<dyn TextDiffPort>,
-        cache: Arc<DiffCache>,
-        kept: KeptTexts,
-    ) -> Self {
+    pub fn kept_only(diff: Arc<dyn TextDiffPort>, cache: Arc<DiffCache>, kept: KeptTexts) -> Self {
         Self {
             repository: None,
             diff,

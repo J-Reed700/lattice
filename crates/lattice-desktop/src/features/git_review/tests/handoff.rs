@@ -435,8 +435,6 @@ async fn review_with_ai_asks_for_a_read_of_each_file_and_drafts_by_kind() {
         "Please review the change in this review (\"{}\", round 1). Go through these 2 files:\n\n\
          - M a.rs +2 −1\n\
          - A c.md +1 −0\n\n\
-         Active review lens: Auto (general). Focus on substance, clarity, logic, completeness, \
-         internal consistency, and errors or omissions.\n\n\
          Read each file's diff with review_diff,",
         review.title
     );

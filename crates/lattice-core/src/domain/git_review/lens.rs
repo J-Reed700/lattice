@@ -185,14 +185,20 @@ impl ReviewLens {
         Ok(lens)
     }
 
-    /// Resolve [`ReviewLensKind::Auto`] against the reviewed content's kind.
+    /// Resolve [`ReviewLensKind::Auto`] against the reviewed content's kind and
+    /// whether the review is backed by a Git repository.
     ///
-    /// Explicit lenses stay unchanged.
-    pub const fn effective_kind(&self, content_kind: ContentKind) -> ReviewLensKind {
+    /// For Git reviews, [`ContentKind::Mixed`] (for example source code plus
+    /// `README.md` or `CHANGELOG.md`) stays on [`ReviewLensKind::Code`] so
+    /// existing Git code reviews retain the code-review prompt. Non-Git mixed
+    /// folders resolve to [`ReviewLensKind::General`]. Explicit lenses stay
+    /// unchanged.
+    pub const fn effective_kind(&self, content_kind: ContentKind, is_git: bool) -> ReviewLensKind {
         match self.kind {
             ReviewLensKind::Auto => match content_kind {
                 ContentKind::Code => ReviewLensKind::Code,
                 ContentKind::Prose => ReviewLensKind::Editorial,
+                ContentKind::Mixed if is_git => ReviewLensKind::Code,
                 ContentKind::Mixed => ReviewLensKind::General,
             },
             other => other,
@@ -223,7 +229,12 @@ impl ReviewLens {
             validate_lens_rubric(rubric)?;
         }
         if self.kind == ReviewLensKind::Custom
-            && self.rubric.as_deref().map(str::trim).unwrap_or("").is_empty()
+            && self
+                .rubric
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
         {
             return Err(GitReviewError::Refused(
                 "A custom review lens requires rubric instructions.".to_owned(),
@@ -277,7 +288,10 @@ fn validate_lens_rubric(rubric: &str) -> DomainResult<()> {
     Ok(())
 }
 
-/// Whether `path` names a prose, document, markup, or tabular text file.
+/// Whether `path` names a prose, document, or markup text file.
+///
+/// Tabular formats (`.csv`, `.tsv`) are excluded so large datasets render in
+/// the virtualized code diff view rather than prose redlines.
 pub fn is_prose_path(path: &str) -> bool {
     let Some(ext) = extension_lowercase(path) else {
         return false;
@@ -297,8 +311,6 @@ pub fn is_prose_path(path: &str) -> bool {
             | "adoc"
             | "html"
             | "htm"
-            | "csv"
-            | "tsv"
     )
 }
 

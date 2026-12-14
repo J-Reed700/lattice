@@ -20,13 +20,8 @@ use std::collections::BTreeSet;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum DocumentSourceRecord {
-    File {
-        path: String,
-    },
-    Library {
-        document_id: String,
-        title: String,
-    },
+    File { path: String },
+    Library { document_id: String, title: String },
 }
 
 impl From<&DocumentSource> for DocumentSourceRecord {

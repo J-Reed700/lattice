@@ -20,11 +20,7 @@ pub async fn git_review_set_lens(
 ) -> Result<GitReviewDto, ApiError> {
     let id = args::review_id(&review_id)?;
     let lens = ReviewLens::try_from(lens)?;
-    Ok(container
-        .git_review()
-        .lenses()
-        .set_lens(&id, lens)
-        .await?)
+    Ok(container.git_review().lenses().set_lens(&id, lens).await?)
 }
 
 /// Lists all saved reusable review lenses in display order.

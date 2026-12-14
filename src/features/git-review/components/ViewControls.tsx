@@ -158,7 +158,7 @@ export function ViewControls({ review, activePath = null, className }: ViewContr
         options={GIT_COMPARISON_MODES}
         onValueChange={(next) => {
           view.setReviewMode(review.id, next);
-          if (next === 'unified' || next === 'split' || next === 'redline') view.setDiffMode(next);
+          if (next === 'unified' || next === 'split') view.setDiffMode(next);
         }}
       />
     )

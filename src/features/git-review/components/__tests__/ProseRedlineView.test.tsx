@@ -1,8 +1,12 @@
-import { render, screen } from '@testing-library/react';
+import { createRef } from 'react';
+
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ProseRedlineView } from '../ProseRedlineView';
+
+import type { DiffViewHandle } from '../DiffView';
 
 describe('ProseRedlineView', () => {
   const base = 'Payment is due within 30 days.\nLegacy clause.\nFinal line.\n';
@@ -70,5 +74,41 @@ describe('ProseRedlineView', () => {
 
     await user.click(screen.getByRole('button', { name: 'Add comment on head line 2' }));
     expect(onAdd).toHaveBeenCalledWith({ path: 'agreement.md', side: 'head', startLine: 2, lineCount: 1 });
+  });
+
+  it('virtualizes large redlines so only a viewport slice is mounted in the DOM', () => {
+    const ref = createRef<DiffViewHandle>();
+    const largeBase = Array.from({ length: 5_000 }, (_, i) => `Clause ${i + 1} original`).join('\n');
+    const largeHead = Array.from({ length: 5_000 }, (_, i) =>
+      i === 4_500 ? `Clause ${i + 1} revised` : `Clause ${i + 1} original`,
+    ).join('\n');
+    const largeDiff = {
+      changes: [{ old: { start: 4_501, count: 1 }, new: { start: 4_501, count: 1 }, inline: [] }],
+      added: 1,
+      removed: 1,
+      whitespaceOnly: false,
+    };
+
+    render(
+      <ProseRedlineView
+        ref={ref}
+        path="long-agreement.md"
+        base={largeBase}
+        head={largeHead}
+        diff={largeDiff}
+        selection={null}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    const renderedRows = document.querySelectorAll('[data-redline-key]');
+    expect(renderedRows.length).toBeGreaterThan(0);
+    expect(renderedRows.length).toBeLessThan(200);
+
+    expect(() => {
+      act(() => {
+        ref.current?.revealLines('head', 4_501);
+      });
+    }).not.toThrow();
   });
 });

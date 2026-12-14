@@ -167,14 +167,14 @@ impl ReviewDocumentPort for LatticeReviewDocumentAdapter {
             if error.kind() == std::io::ErrorKind::NotFound {
                 AppError::NotFound(format!("File not found: {}", path.display()))
             } else {
-                AppError::InvalidInput(format!(
-                    "Could not open {}: {error}",
-                    path.display()
-                ))
+                AppError::InvalidInput(format!("Could not open {}: {error}", path.display()))
             }
         })?;
         let metadata = tokio::fs::metadata(&canonical).await.map_err(|error| {
-            AppError::InvalidInput(format!("Could not read metadata for {}: {error}", canonical.display()))
+            AppError::InvalidInput(format!(
+                "Could not read metadata for {}: {error}",
+                canonical.display()
+            ))
         })?;
         if !metadata.is_file() {
             return Err(AppError::InvalidInput(format!(

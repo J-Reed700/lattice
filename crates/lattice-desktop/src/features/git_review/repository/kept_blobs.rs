@@ -90,12 +90,26 @@ async fn protected_non_git_blobs_in(
         "SELECT f.new_blob FROM git_review_files f
          JOIN git_review_snapshots s ON s.id = f.snapshot_id
          WHERE s.review_id = ?1 AND f.new_blob IS NOT NULL
-           AND (s.id = ?2 OR s.sequence = 1)
+           AND (
+             s.id = ?2
+             OR s.sequence = COALESCE(
+               (SELECT MAX(sequence) FROM git_review_snapshots
+                WHERE review_id = ?1 AND fingerprint LIKE 'folder-base:%'),
+               1
+             )
+           )
          UNION
          SELECT f.old_blob FROM git_review_files f
          JOIN git_review_snapshots s ON s.id = f.snapshot_id
          WHERE s.review_id = ?1 AND f.old_blob IS NOT NULL
-           AND (s.id = ?2 OR s.sequence = 1)",
+           AND (
+             s.id = ?2
+             OR s.sequence = COALESCE(
+               (SELECT MAX(sequence) FROM git_review_snapshots
+                WHERE review_id = ?1 AND fingerprint LIKE 'folder-base:%'),
+               1
+             )
+           )",
     )
     .bind(review.as_str())
     .bind(latest.as_str())

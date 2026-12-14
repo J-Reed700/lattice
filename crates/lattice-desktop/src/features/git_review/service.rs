@@ -181,11 +181,15 @@ impl GitReviewService {
     }
 
     pub(super) fn documents_port(&self) -> Result<Arc<dyn ReviewDocumentPort>> {
-        self.documents.read().as_ref().map(Arc::clone).ok_or_else(|| {
-            AppError::InvalidState(
-                "Document reading is not available for this review service.".to_owned(),
-            )
-        })
+        self.documents
+            .read()
+            .as_ref()
+            .map(Arc::clone)
+            .ok_or_else(|| {
+                AppError::InvalidState(
+                    "Document reading is not available for this review service.".to_owned(),
+                )
+            })
     }
 
     pub(super) fn diff_port(&self) -> &Arc<dyn TextDiffPort> {

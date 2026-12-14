@@ -211,7 +211,9 @@ impl GitReviewService {
             if let Some(baseline) =
                 repository::snapshot_files_by_sequence(&self.database, review, 1).await?
             {
-                earlier = baseline.into_iter().find(|candidate| &candidate.path == path);
+                earlier = baseline
+                    .into_iter()
+                    .find(|candidate| &candidate.path == path);
             }
         }
         let earlier_blob = earlier.as_ref().and_then(|row| row.new.clone());

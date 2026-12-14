@@ -128,7 +128,15 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
   );
   // In focus every column is a page as wide as the strip, and none is folded or marked off by a divider.
   const focus = zoom === 'focus';
-  const defaultPx = focus ? focusColumnPx(stripPx, defaultColumnPx(defaultWidth, mode, stripPx)) : defaultColumnPx(defaultWidth, mode, stripPx);
+  const widthMode =
+    reviewModeOverride === 'split'
+      ? 'split'
+      : reviewModeOverride === 'unified' || reviewModeOverride === 'redline' || reviewModeOverride === 'document'
+        ? 'unified'
+        : mode;
+  const defaultPx = focus
+    ? focusColumnPx(stripPx, defaultColumnPx(defaultWidth, widthMode, stripPx))
+    : defaultColumnPx(defaultWidth, widthMode, stripPx);
   const shownFolded = useMemo(() => (focus ? new Set<string>() : folded), [focus, folded]);
   const layout = useMemo(
     () =>

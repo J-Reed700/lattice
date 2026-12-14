@@ -662,7 +662,10 @@ fn non_git_validation_rejects_empty_and_identical_sides() {
         },
     ] {
         assert!(
-            matches!(invalid.validate(), Err(GitReviewError::InvalidComparison(_))),
+            matches!(
+                invalid.validate(),
+                Err(GitReviewError::InvalidComparison(_))
+            ),
             "{invalid:?} must be rejected"
         );
     }

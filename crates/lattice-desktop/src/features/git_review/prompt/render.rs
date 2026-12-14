@@ -2,7 +2,9 @@
 
 use super::focus::Focus;
 use super::{DATA_HEADING, FILES_LISTED, FRAMING_CHARS, QUOTED_COMMENT_CHARS};
+use crate::features::git_review::lens_prompts;
 use crate::features::git_review::notes::fenced;
+use lattice_core::domain::git_review::{ContentKind, ReviewLens};
 
 /// One open discussion in the block.
 pub(in crate::features::git_review) struct DiscussionNote {
@@ -42,11 +44,21 @@ impl DiscussionNote {
     }
 }
 
+/// Structured lens metadata rendered inside [`render`] with a rubric budget
+/// derived from `max_chars` so raw rubrics are truncated BEFORE backtick
+/// fencing.
+pub(in crate::features::git_review) struct LensPrompt {
+    pub lens: ReviewLens,
+    pub content_kind: ContentKind,
+    pub is_git: bool,
+    pub is_single_document: bool,
+}
+
 /// What a block is made of, section by section.
 pub(in crate::features::git_review) struct Sections {
     pub header: String,
     /// Active lens & rubric framing for non-default or non-code reviews.
-    pub lens_note: Option<String>,
+    pub lens: Option<LensPrompt>,
     pub working_tree: Option<String>,
     /// The changed files the filter shows, as lines.
     pub files: Vec<String>,
@@ -151,31 +163,6 @@ fn section(out: &mut String, heading: &str, body: &str) {
     out.push_str(body.trim_end());
 }
 
-const LENS_TRUNCATION_NOTICE: &str = "\n[rubric truncated to fit context budget]";
-
-fn clip_boundary(text: &str, max_bytes: usize) -> &str {
-    let mut end = max_bytes.min(text.len());
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text.get(..end).unwrap_or_default()
-}
-
-/// Caps the lens note (which may contain a large user rubric) to `budget`
-/// bytes on a UTF-8 char boundary so it can never starve files, diffs, or
-/// discussions or overflow `max_chars`.
-fn bound_lens_note(note: &str, budget: usize) -> std::borrow::Cow<'_, str> {
-    if note.len() <= budget {
-        return std::borrow::Cow::Borrowed(note);
-    }
-    if budget < LENS_TRUNCATION_NOTICE.len() {
-        return std::borrow::Cow::Owned(clip_boundary(note, budget).to_owned());
-    }
-    let keep = budget - LENS_TRUNCATION_NOTICE.len();
-    let prefix = clip_boundary(note, keep).trim_end();
-    std::borrow::Cow::Owned(format!("{prefix}{LENS_TRUNCATION_NOTICE}"))
-}
-
 /// The review block within `max_chars`. The rules, the working-tree note and
 /// the header are always there; the rest takes what room they leave: the
 /// discussions at most a quarter of it and the diff at most half of the
@@ -188,10 +175,19 @@ pub(in crate::features::git_review) fn render(sections: &Sections, max_chars: us
         sections.history_tools,
         sections.folder_tools,
     );
-    let lens_note = bound_lens_note(
-        sections.lens_note.as_deref().unwrap_or_default(),
-        max_chars / 4,
-    );
+    let lens_note = sections
+        .lens
+        .as_ref()
+        .and_then(|lens| {
+            lens_prompts::chat_lens_note_within(
+                &lens.lens,
+                lens.content_kind,
+                lens.is_git,
+                lens.is_single_document,
+                max_chars / 4,
+            )
+        })
+        .unwrap_or_default();
     let note = sections.working_tree.as_deref().unwrap_or_default();
     let top = &sections.header;
     let room = max_chars.saturating_sub(

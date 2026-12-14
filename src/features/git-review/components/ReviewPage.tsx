@@ -48,7 +48,7 @@ import { useReviewThread } from '../hooks/useReviewThread';
 import { useReviewThreadHost } from '../hooks/useReviewThreadHost';
 import { useZoomFlip } from '../hooks/useZoomFlip';
 import { describeNoChanges } from '../model/comparison';
-import { isGitSource } from '../model/contentKind';
+import { defaultViewModeFor, isGitSource } from '../model/contentKind';
 import { EMPTY_FILTER, type Filter } from '../model/filter';
 import { REVIEW_START_PATH } from '../model/paths';
 import { stepZoom, type ZoomLevel } from '../model/zoom';
@@ -354,7 +354,16 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
       // Keys for a linked change request: a review of local changes has neither an Overview nor a review to submit.
       ...(linked ? { overview: toggleOverview, submitReview: () => useForgePublishStore.getState().setSubmitOpen(true) } : {}),
       cycleToolbar,
-      toggleDiffMode,
+      toggleDiffMode: () => {
+        const state = useReviewViewStore.getState();
+        const activePath = state.focusedPath ?? shown[0]?.path ?? null;
+        const currentMode =
+          state.reviewModes[reviewId] ??
+          (reviewComparison && activePath
+            ? defaultViewModeFor({ comparison: reviewComparison, path: activePath, storedDiffMode: state.diffMode })
+            : state.diffMode);
+        toggleDiffMode(reviewId, currentMode);
+      },
       toggleWrap,
       toggleEdit: edit.toggle,
       filterPath: () => {
@@ -383,6 +392,9 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
       linked,
       refreshNow,
       refreshing,
+      reviewComparison,
+      reviewId,
+      shown,
       stale,
       stepCode,
       swapChatSide,
