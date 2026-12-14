@@ -177,6 +177,21 @@ describe('ProseDocumentView', () => {
       // Target row 4500 is NOT initially mounted.
       expect(document.querySelector('[data-block-key="d-deep"]')).toBeNull();
 
+      // Provide layout dimensions in jsdom so @tanstack/react-virtual's
+      // getMaxScrollOffset() (scrollHeight - clientHeight) does not clamp scrollToIndex to 0.
+      const scroller = screen.getByTestId('prose-document-view').querySelector<HTMLElement>('.overflow-y-auto');
+      expect(scroller).not.toBeNull();
+      if (scroller) {
+        Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 800 });
+        Object.defineProperty(scroller, 'scrollHeight', {
+          configurable: true,
+          get() {
+            const spacer = scroller.querySelector<HTMLElement>('[role="document"] > div');
+            return spacer ? Number.parseFloat(spacer.style.height || '0') : 0;
+          },
+        });
+      }
+
       // First jump to the deep comment.
       rerender(
         <ProseDocumentView
@@ -208,8 +223,6 @@ describe('ProseDocumentView', () => {
           onRevealed={onRevealed}
         />,
       );
-      const scroller = screen.getByTestId('prose-document-view').querySelector<HTMLElement>('.overflow-y-auto');
-      expect(scroller).not.toBeNull();
       act(() => {
         if (!scroller) return;
         scroller.scrollTop = 0;

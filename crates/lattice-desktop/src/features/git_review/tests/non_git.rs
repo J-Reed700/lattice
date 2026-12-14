@@ -906,13 +906,8 @@ fn prompt_render_bounds_large_custom_rubric_and_fences_delimiter_escape() {
     // fence intact, and large context windows carry rubrics well past 8 KiB
     // without arbitrary truncation.
     let small_budget = plan::system_budget_chars(4_096, 4.0);
-    let pass_system_small = lens_prompts::pass_review_system(
-        &lens,
-        ContentKind::Prose,
-        false,
-        false,
-        small_budget,
-    );
+    let pass_system_small =
+        lens_prompts::pass_review_system(&lens, ContentKind::Prose, false, false, small_budget);
     assert!(pass_system_small.contains("[rubric truncated to fit context budget]"));
     assert!(pass_system_small.contains("````rubric\n"));
     let pass_close = pass_system_small
@@ -928,13 +923,8 @@ fn prompt_render_bounds_large_custom_rubric_and_fences_delimiter_escape() {
         pass_system_small.len()
     );
 
-    let verify_system_small = lens_prompts::pass_verify_system(
-        &lens,
-        ContentKind::Prose,
-        false,
-        false,
-        small_budget,
-    );
+    let verify_system_small =
+        lens_prompts::pass_verify_system(&lens, ContentKind::Prose, false, false, small_budget);
     assert!(verify_system_small.contains("[rubric truncated to fit context budget]"));
     assert!(verify_system_small.contains("\n````\n[/USER REVIEW RUBRIC]"));
     assert!(
@@ -944,9 +934,13 @@ fn prompt_render_bounds_large_custom_rubric_and_fences_delimiter_escape() {
     );
 
     // Large context window (64K tokens): a 24 KiB rubric (> 8 KiB) fits in full!
-    let large_rubric = format!("Start criteria\n{}End criteria", "Check clause carefully.\n".repeat(1_000));
+    let large_rubric = format!(
+        "Start criteria\n{}End criteria",
+        "Check clause carefully.\n".repeat(1_000)
+    );
     assert!(large_rubric.len() > 20_000);
-    let large_lens = ReviewLens::custom(Some("Full Legal Rubric".to_owned()), large_rubric).unwrap();
+    let large_lens =
+        ReviewLens::custom(Some("Full Legal Rubric".to_owned()), large_rubric).unwrap();
     let large_budget = plan::system_budget_chars(65_536, 4.0);
     let pass_system_large = lens_prompts::pass_review_system(
         &large_lens,

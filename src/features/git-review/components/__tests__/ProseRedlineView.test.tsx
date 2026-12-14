@@ -165,6 +165,18 @@ describe('ProseRedlineView', () => {
       // Row 4501 is NOT initially mounted.
       expect(document.querySelector('[data-block-key="d-redline-deep"]')).toBeNull();
 
+      // Provide layout dimensions in jsdom so @tanstack/react-virtual's
+      // getMaxScrollOffset() (scrollHeight - clientHeight) does not clamp scrollToIndex to 0.
+      const scroller = screen.getByTestId('prose-redline-view');
+      Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 800 });
+      Object.defineProperty(scroller, 'scrollHeight', {
+        configurable: true,
+        get() {
+          const spacer = scroller.querySelector<HTMLElement>('[role="document"] > div');
+          return spacer ? Number.parseFloat(spacer.style.height || '0') : 0;
+        },
+      });
+
       rerender(
         <ProseRedlineView
           path="long-agreement.md"
@@ -199,7 +211,6 @@ describe('ProseRedlineView', () => {
           onRevealed={onRevealed}
         />,
       );
-      const scroller = screen.getByTestId('prose-redline-view');
       act(() => {
         scroller.scrollTop = 0;
         scroller.dispatchEvent(new Event('scroll'));

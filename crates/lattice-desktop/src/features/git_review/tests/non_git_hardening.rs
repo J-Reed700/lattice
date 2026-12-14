@@ -381,8 +381,8 @@ async fn folder_streaming_past_batch_buffer_preserves_extraction_ids_and_baselin
         Some(pdf_v2)
     );
     assert!(
-        !pdf_diff.diff.hunks.is_empty(),
-        "PDF past batch threshold must produce real diff hunks"
+        !pdf_diff.diff.changes.is_empty(),
+        "PDF past batch threshold must produce real diff changes"
     );
 
     let tail_diff = streaming_service
@@ -404,8 +404,8 @@ async fn folder_streaming_past_batch_buffer_preserves_extraction_ids_and_baselin
         Some(tail_v2)
     );
     assert!(
-        !tail_diff.diff.hunks.is_empty(),
-        "tail file past batch threshold must produce real diff hunks"
+        !tail_diff.diff.changes.is_empty(),
+        "tail file past batch threshold must produce real diff changes"
     );
 }
 
@@ -474,5 +474,5 @@ async fn folder_comparison_streams_past_batch_buffer_with_full_diffs() {
         spec_diff.head.as_ref().and_then(|s| s.text.as_deref()),
         Some("Spec version 2\nBody line\n")
     );
-    assert!(!spec_diff.diff.hunks.is_empty());
+    assert!(!spec_diff.diff.changes.is_empty());
 }

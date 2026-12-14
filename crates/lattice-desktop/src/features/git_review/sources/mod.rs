@@ -11,7 +11,7 @@ mod document;
 mod folder;
 mod spool;
 
-pub use spool::{BlobSink, BlobSpoolFile, CapturedBlobs};
+pub use spool::{BlobSink, CapturedBlobs};
 
 use crate::features::git_review::fingerprint::Sources;
 use crate::features::git_review::kept::KeptTexts;

@@ -156,7 +156,10 @@ impl GitReviewService {
         repository::create_review(&self.database, &review, &snapshot, &captured.files, &keep)
             .await?;
         if let Some(spool) = spooled_blobs {
-            if let Err(error) = spool.flush_to_database(&self.database, &review.id, now).await {
+            if let Err(error) = spool
+                .flush_to_database(&self.database, &review.id, now)
+                .await
+            {
                 let _ = repository::delete_review(&self.database, &review.id).await;
                 return Err(error);
             }

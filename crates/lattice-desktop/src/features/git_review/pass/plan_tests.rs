@@ -296,8 +296,7 @@ fn system_budget_scales_with_context_window_without_arbitrary_ceiling() {
         (32_768, large),
         (131_072, huge),
     ] {
-        let total =
-            lattice_core::application::ports::llm_port::chars_within_tokens(window, 4.0);
+        let total = lattice_core::application::ports::llm_port::chars_within_tokens(window, 4.0);
         assert!(
             budget + unit_chars(window, 4.0) + total / 4 <= total,
             "window {window}: system ({budget}) + diff + reply must fit inside total ({total})"
