@@ -69,6 +69,47 @@ fn versions_of_one_age_go_in_a_fixed_order() {
     assert_eq!(eviction(&versions, 10), vec![blob(3)]);
 }
 
+#[test]
+fn protected_blobs_exceeding_cap_do_not_starve_intermediate_rounds() {
+    let protected: HashSet<BlobId> = [blob(1), blob(2)].into_iter().collect();
+    let versions = vec![
+        // Protected Round 1 baseline + active round blobs alone exceed the 100-byte cap.
+        held(1, 80, 1, false, true),
+        held(2, 80, 2, false, true),
+        // Intermediate Round 2 blobs: anchored discussion (30 B) + interdiff (40 B) fit in 100 B.
+        held(3, 30, 3, true, false),
+        held(4, 40, 4, false, true),
+        // Unneeded, unanchored blob still drops immediately.
+        held(5, 10, 5, false, false),
+    ];
+
+    assert_eq!(
+        eviction_protecting(&versions, &protected, 100),
+        vec![blob(5)]
+    );
+
+    // When non-protected blobs themselves exceed the cap, only excess non-protected
+    // blobs evict in priority order (oldest unanchored before anchored), and protected
+    // blobs are never evicted.
+    let overflow = vec![
+        held(1, 80, 1, false, true),
+        held(2, 80, 2, false, true),
+        held(3, 50, 3, true, false), // anchored, oldest
+        held(4, 40, 4, false, true), // unanchored, older
+        held(5, 40, 5, false, true), // unanchored, newer
+    ];
+    // Non-protected total = 130 > 100 -> drop oldest unanchored (blob 4, 40 B) -> remaining 90 <= 100.
+    assert_eq!(
+        eviction_protecting(&overflow, &protected, 100),
+        vec![blob(4)]
+    );
+    // With cap = 60 -> drop both unanchored (4, 5) -> remaining anchored blob 3 (50 B) <= 60.
+    assert_eq!(
+        eviction_protecting(&overflow, &protected, 60),
+        vec![blob(4), blob(5)]
+    );
+}
+
 proptest! {
     #[test]
     fn what_a_review_keeps_always_fits_and_anchors_outlast_the_rest(

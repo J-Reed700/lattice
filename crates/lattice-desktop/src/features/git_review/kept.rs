@@ -186,10 +186,11 @@ pub fn eviction(held: &[Held], cap: u64) -> Vec<BlobId> {
     eviction_protecting(held, &HashSet::new(), cap)
 }
 
-/// Drops versions in priority order so that what a review keeps fits in `cap`
-/// bytes, except blobs in `protected` (such as the active round and Round 1
-/// baseline of a non-Git review, whose content has no Git object database
-/// fallback) are never evicted.
+/// Drops versions in priority order so that non-protected versions kept by a
+/// review fit in `cap` bytes. Blobs in `protected` (such as the active round
+/// and Round 1 baseline of a non-Git review, whose content has no Git object
+/// database fallback) are never evicted and do not count against `cap`, so
+/// intermediate rounds retain their budget even on large folders.
 pub fn eviction_protecting(held: &[Held], protected: &HashSet<BlobId>, cap: u64) -> Vec<BlobId> {
     let mut dropped: Vec<BlobId> = held
         .iter()
@@ -198,22 +199,21 @@ pub fn eviction_protecting(held: &[Held], protected: &HashSet<BlobId>, cap: u64)
         })
         .map(|version| version.blob.clone())
         .collect();
-    let mut kept: Vec<&Held> = held
+    let mut evictable: Vec<&Held> = held
         .iter()
-        .filter(|version| version.anchored || version.needed || protected.contains(&version.blob))
+        .filter(|version| {
+            (version.anchored || version.needed) && !protected.contains(&version.blob)
+        })
         .collect();
-    let mut total = kept
+    let mut total = evictable
         .iter()
         .fold(0u64, |total, version| total.saturating_add(version.size));
-    kept.sort_by(|a, b| {
+    evictable.sort_by(|a, b| {
         (a.anchored, a.kept_at, a.blob.as_str()).cmp(&(b.anchored, b.kept_at, b.blob.as_str()))
     });
-    for version in kept {
+    for version in evictable {
         if total <= cap {
             break;
-        }
-        if protected.contains(&version.blob) {
-            continue;
         }
         total = total.saturating_sub(version.size);
         dropped.push(version.blob.clone());

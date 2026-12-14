@@ -88,7 +88,11 @@ export function useVirtualizedBlockReveal({
       if (finishIfMounted()) return;
     }
 
-    if (typeof requestAnimationFrame !== 'function') return;
+    if (typeof requestAnimationFrame !== 'function') {
+      scrolledTargetRef.current = null;
+      onRevealedRef.current?.(reveal);
+      return;
+    }
 
     let cancelled = false;
     let frameId = 0;
@@ -99,7 +103,12 @@ export function useVirtualizedBlockReveal({
       if (finishIfMounted()) return;
       remaining -= 1;
       if (remaining > 0) {
+        virtualizer.scrollToIndex(targetIndex, { align: 'center' });
+        if (finishIfMounted()) return;
         frameId = requestAnimationFrame(retry);
+      } else {
+        scrolledTargetRef.current = null;
+        onRevealedRef.current?.(reveal);
       }
     };
 

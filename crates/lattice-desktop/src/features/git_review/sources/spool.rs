@@ -17,7 +17,7 @@ use lattice_core::domain::git_review::{BlobId, ReviewId};
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::{AppError, Result};
 use std::collections::HashSet;
-use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 
 /// Accumulated blobs returned by [`super::capture_non_git`].
 pub struct CapturedBlobs {
@@ -61,21 +61,21 @@ impl BlobSpoolFile {
     ) -> Result<()> {
         let mut file = self.file;
         let batches = self.batches;
-        file = blocking(move || {
+        let mut reader = blocking(move || {
             file.seek(SeekFrom::Start(0)).map_err(|error| {
                 AppError::InternalError(format!("Failed to rewind folder blob spool: {error}"))
             })?;
-            Ok(file)
+            Ok(BufReader::new(file))
         })
         .await?;
 
         for _ in 0..batches {
-            let (next_file, batch) = blocking(move || {
-                let batch = read_spool_batch(&mut file)?;
-                Ok((file, batch))
+            let (next_reader, batch) = blocking(move || {
+                let batch = read_spool_batch(&mut reader)?;
+                Ok((reader, batch))
             })
             .await?;
-            file = next_file;
+            reader = next_reader;
             repository::store_kept_blobs_batch(db, review_id, &batch, now).await?;
         }
         Ok(())
@@ -231,9 +231,9 @@ fn write_spool_batch(file: &mut std::fs::File, batch: &[KeptBlob]) -> Result<()>
     })
 }
 
-fn read_spool_batch(file: &mut std::fs::File) -> Result<Vec<KeptBlob>> {
+fn read_spool_batch(reader: &mut impl Read) -> Result<Vec<KeptBlob>> {
     let mut count_buf = [0u8; 4];
-    file.read_exact(&mut count_buf).map_err(|error| {
+    reader.read_exact(&mut count_buf).map_err(|error| {
         AppError::InternalError(format!("Failed to read folder blob batch header: {error}"))
     })?;
     let count = usize::try_from(u32::from_le_bytes(count_buf)).map_err(|_| {
@@ -242,14 +242,14 @@ fn read_spool_batch(file: &mut std::fs::File) -> Result<Vec<KeptBlob>> {
     let mut batch = Vec::with_capacity(count);
     for _ in 0..count {
         let mut id_len_buf = [0u8; 4];
-        file.read_exact(&mut id_len_buf).map_err(|error| {
+        reader.read_exact(&mut id_len_buf).map_err(|error| {
             AppError::InternalError(format!("Failed to read spooled blob id length: {error}"))
         })?;
         let id_len = usize::try_from(u32::from_le_bytes(id_len_buf)).map_err(|_| {
             AppError::InternalError("Spooled blob id length exceeded usize.".to_owned())
         })?;
         let mut id_bytes = vec![0u8; id_len];
-        file.read_exact(&mut id_bytes).map_err(|error| {
+        reader.read_exact(&mut id_bytes).map_err(|error| {
             AppError::InternalError(format!("Failed to read spooled blob id: {error}"))
         })?;
         let id_str = String::from_utf8(id_bytes).map_err(|error| {
@@ -260,14 +260,14 @@ fn read_spool_batch(file: &mut std::fs::File) -> Result<Vec<KeptBlob>> {
         })?;
 
         let mut text_len_buf = [0u8; 8];
-        file.read_exact(&mut text_len_buf).map_err(|error| {
+        reader.read_exact(&mut text_len_buf).map_err(|error| {
             AppError::InternalError(format!("Failed to read spooled blob text length: {error}"))
         })?;
         let text_len = usize::try_from(u64::from_le_bytes(text_len_buf)).map_err(|_| {
             AppError::InternalError("Spooled blob text length exceeded usize.".to_owned())
         })?;
         let mut text_bytes = vec![0u8; text_len];
-        file.read_exact(&mut text_bytes).map_err(|error| {
+        reader.read_exact(&mut text_bytes).map_err(|error| {
             AppError::InternalError(format!("Failed to read spooled blob text: {error}"))
         })?;
         let text = String::from_utf8(text_bytes).map_err(|error| {
