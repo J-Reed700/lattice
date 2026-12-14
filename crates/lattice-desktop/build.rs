@@ -807,6 +807,17 @@ fn main() {
                     .commands(&["get_speech_status", "synthesize_speech"]),
             )
             .plugin(
+                "corpus",
+                tauri_build::InlinedPlugin::new().commands(&[
+                    "corpus_list_sources",
+                    "corpus_list_entries",
+                    "corpus_read_entry",
+                    "corpus_read_entry_bytes",
+                    "corpus_search_source",
+                    "corpus_reveal_entry",
+                ]),
+            )
+            .plugin(
                 "corpus-shape",
                 tauri_build::InlinedPlugin::new().commands(&["cluster_vault_run", "list_clusters"]),
             ),

@@ -1,0 +1,148 @@
+//! Composite corpus service aggregating segregated corpus provider ports.
+//!
+//! Aggregates `CorpusCatalogPort` implementations concurrently and dispatches
+//! browsing, reading, search, and host-action requests strictly by
+//! `source_id.provider()`.
+
+use futures::future::try_join_all;
+use lattice_core::application::contracts::corpus::{
+    CorpusEntryContentDto, CorpusEntryPageDto, CorpusListRequestDto, CorpusSearchPageDto,
+    CorpusSearchRequestDto, CorpusSourceDto,
+};
+use lattice_core::application::ports::corpus::{
+    CorpusActionPort, CorpusBrowserPort, CorpusCatalogPort, CorpusSearchPort,
+};
+use lattice_core::domain::corpus::CorpusSourceId;
+use lattice_core::shared::{AppError, Result};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Aggregates registered corpus providers behind one immutable service.
+#[derive(Default)]
+pub struct CompositeCorpusService {
+    catalogs: Vec<Arc<dyn CorpusCatalogPort>>,
+    browsers: HashMap<&'static str, Arc<dyn CorpusBrowserPort>>,
+    searchers: HashMap<&'static str, Arc<dyn CorpusSearchPort>>,
+    actions: HashMap<&'static str, Arc<dyn CorpusActionPort>>,
+}
+
+impl CompositeCorpusService {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Register a full provider implementing all four corpus ports.
+    pub fn register_provider<P>(&mut self, provider: Arc<P>)
+    where
+        P: CorpusCatalogPort + CorpusBrowserPort + CorpusSearchPort + CorpusActionPort + 'static,
+    {
+        let catalog: Arc<dyn CorpusCatalogPort> = provider.clone();
+        let browser: Arc<dyn CorpusBrowserPort> = provider.clone();
+        let searcher: Arc<dyn CorpusSearchPort> = provider.clone();
+        let action: Arc<dyn CorpusActionPort> = provider;
+        self.register_catalog(catalog);
+        self.register_browser(browser);
+        self.register_searcher(searcher);
+        self.register_action(action);
+    }
+
+    pub fn register_catalog(&mut self, catalog: Arc<dyn CorpusCatalogPort>) {
+        self.catalogs.push(catalog);
+    }
+
+    pub fn register_browser(&mut self, browser: Arc<dyn CorpusBrowserPort>) {
+        self.browsers.insert(browser.provider_id(), browser);
+    }
+
+    pub fn register_searcher(&mut self, searcher: Arc<dyn CorpusSearchPort>) {
+        self.searchers.insert(searcher.provider_id(), searcher);
+    }
+
+    pub fn register_action(&mut self, action: Arc<dyn CorpusActionPort>) {
+        self.actions.insert(action.provider_id(), action);
+    }
+
+    /// Aggregates all registered catalogs concurrently, ordered by provider
+    /// registration group, pinned sources first, then most recent activity.
+    pub async fn list_sources(&self) -> Result<Vec<CorpusSourceDto>> {
+        let futures = self.catalogs.iter().enumerate().map(|(group, catalog)| {
+            let catalog = Arc::clone(catalog);
+            async move {
+                let mut sources = catalog.list_sources().await?;
+                sources.sort_by(|a, b| {
+                    b.pinned
+                        .cmp(&a.pinned)
+                        .then_with(|| b.last_activity_at.cmp(&a.last_activity_at))
+                        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                        .then_with(|| a.id.cmp(&b.id))
+                });
+                Ok::<(usize, Vec<CorpusSourceDto>), AppError>((group, sources))
+            }
+        });
+        let mut grouped = try_join_all(futures).await?;
+        grouped.sort_by_key(|(group, _)| *group);
+        Ok(grouped
+            .into_iter()
+            .flat_map(|(_, sources)| sources)
+            .collect())
+    }
+
+    pub async fn list_entries(&self, req: &CorpusListRequestDto) -> Result<CorpusEntryPageDto> {
+        let browser = self.browser_for(&req.source_id)?;
+        browser.list_entries(req).await
+    }
+
+    pub async fn read_entry(
+        &self,
+        source_id: &CorpusSourceId,
+        entry_path: &str,
+    ) -> Result<CorpusEntryContentDto> {
+        let browser = self.browser_for(source_id)?;
+        browser.read_entry(source_id, entry_path).await
+    }
+
+    pub async fn read_entry_bytes(
+        &self,
+        source_id: &CorpusSourceId,
+        entry_path: &str,
+    ) -> Result<Vec<u8>> {
+        let browser = self.browser_for(source_id)?;
+        browser.read_entry_bytes(source_id, entry_path).await
+    }
+
+    pub async fn search(&self, req: &CorpusSearchRequestDto) -> Result<CorpusSearchPageDto> {
+        let searcher = self.searchers.get(req.source_id.provider()).ok_or_else(|| {
+            AppError::NotFound(format!(
+                "Unknown corpus search provider '{}' for source '{}'",
+                req.source_id.provider(),
+                req.source_id
+            ))
+        })?;
+        searcher.search(req).await
+    }
+
+    pub async fn reveal_entry(
+        &self,
+        source_id: &CorpusSourceId,
+        entry_path: &str,
+    ) -> Result<()> {
+        let action = self.actions.get(source_id.provider()).ok_or_else(|| {
+            AppError::NotFound(format!(
+                "Unknown corpus action provider '{}' for source '{}'",
+                source_id.provider(),
+                source_id
+            ))
+        })?;
+        action.reveal_entry(source_id, entry_path).await
+    }
+
+    fn browser_for(&self, source_id: &CorpusSourceId) -> Result<&Arc<dyn CorpusBrowserPort>> {
+        self.browsers.get(source_id.provider()).ok_or_else(|| {
+            AppError::NotFound(format!(
+                "Unknown corpus provider '{}' for source '{}'",
+                source_id.provider(),
+                source_id
+            ))
+        })
+    }
+}

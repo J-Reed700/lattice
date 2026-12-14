@@ -14,6 +14,7 @@ pub mod batch;
 pub mod cache;
 pub mod compare;
 pub mod conversation;
+pub mod corpus;
 pub mod corpus_shape;
 pub mod credentials;
 pub mod daily_notes;

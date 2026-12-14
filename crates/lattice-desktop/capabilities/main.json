@@ -579,6 +579,12 @@
     "learning:allow-deepen-learning-section",
     "learning:allow-critique-lesson-response",
     "compare:allow-compare-documents",
+    "corpus:allow-corpus-list-sources",
+    "corpus:allow-corpus-list-entries",
+    "corpus:allow-corpus-read-entry",
+    "corpus:allow-corpus-read-entry-bytes",
+    "corpus:allow-corpus-search-source",
+    "corpus:allow-corpus-reveal-entry",
     "corpus-shape:allow-cluster-vault-run",
     "corpus-shape:allow-list-clusters"
   ]

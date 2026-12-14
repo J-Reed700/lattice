@@ -662,3 +662,241 @@ mod live {
 
 #[path = "crash_tests.rs"]
 mod crash;
+
+mod browse {
+    use super::*;
+    use lattice_core::shared::AppError;
+
+    #[tokio::test]
+    async fn missing_store_returns_none_for_all_browse_and_fts_queries() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(registry::list_documents_page(temp.path(), "", None, None, None, 10)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(registry::list_directory_page(temp.path(), "", None, 10)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(registry::search_passages_fts(temp.path(), "", "retry", 0, 10)
+            .await
+            .unwrap()
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn documents_page_traverses_all_pages_and_respects_prefix_query_and_extension() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = PassageStore::open(temp.path()).await.unwrap();
+        let files = [
+            "README.md",
+            "src/.rs",
+            "src/a_100%.rs",
+            "src/lib.rs",
+            "src/nested/deep.RS",
+            "src/nested/notes.md",
+            "src-old/legacy.rs",
+            "src2/other.rs",
+            "v1.rs/README",
+        ];
+        for (i, key) in files.iter().enumerate() {
+            store
+                .replace(key, &format!("{}:1700000000000000000", i + 10), "h", &[])
+                .await
+                .unwrap();
+        }
+        store.close().await;
+
+        // Full multi-page keyset traversal (page_size = 3 -> 3 pages, 0 duplicates).
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = registry::list_documents_page(
+                temp.path(),
+                "",
+                None,
+                None,
+                cursor.as_deref(),
+                3,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            seen.extend(page.items.into_iter().map(|row| row.key));
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        let mut expected: Vec<String> = files.iter().map(|s| (*s).to_string()).collect();
+        expected.sort();
+        assert_eq!(seen, expected);
+
+        // Prefix isolation: "src" must exclude "src-old/*" and "src2/*".
+        let under_src = registry::list_documents_page(temp.path(), "src", None, None, None, 20)
+            .await
+            .unwrap()
+            .unwrap();
+        let src_keys: Vec<String> = under_src.items.into_iter().map(|r| r.key).collect();
+        assert_eq!(
+            src_keys,
+            vec![
+                "src/.rs",
+                "src/a_100%.rs",
+                "src/lib.rs",
+                "src/nested/deep.RS",
+                "src/nested/notes.md",
+            ]
+        );
+        assert!(under_src.next_cursor.is_none());
+
+        // Extension filter is case-insensitive, excludes dotfile ".rs" and dir "v1.rs/README".
+        let rs_only = registry::list_documents_page(temp.path(), "", None, Some(".rs"), None, 20)
+            .await
+            .unwrap()
+            .unwrap();
+        let rs_keys: Vec<String> = rs_only.items.into_iter().map(|r| r.key).collect();
+        assert_eq!(
+            rs_keys,
+            vec![
+                "src-old/legacy.rs",
+                "src/a_100%.rs",
+                "src/lib.rs",
+                "src/nested/deep.RS",
+                "src2/other.rs",
+            ]
+        );
+
+        // Substring filter treats `%` and `_` literally (case-insensitive).
+        let literal = registry::list_documents_page(temp.path(), "src", Some("A_100%"), None, None, 20)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(literal.items.len(), 1);
+        assert_eq!(literal.items[0].key, "src/a_100%.rs");
+    }
+
+    #[tokio::test]
+    async fn directory_page_paginates_dirs_with_recursive_counts_then_immediate_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = store_with(
+            temp.path(),
+            &[
+                ("Cargo.toml", &["pkg"]),
+                ("README.md", &["readme"]),
+                ("alpha/one.rs", &["1"]),
+                ("alpha/sub/two.rs", &["2"]),
+                ("beta/three.rs", &["3"]),
+                ("zeta.txt", &["z"]),
+            ],
+        )
+        .await;
+        store.close().await;
+
+        // Page size 2 hits exact dir/file boundary (2 dirs: alpha, beta -> cursor "f:").
+        let p1 = registry::list_directory_page(temp.path(), "", None, 2)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            p1.dirs,
+            vec![
+                registry::DirectoryChildRow {
+                    name: "alpha".into(),
+                    entry_count: 2,
+                },
+                registry::DirectoryChildRow {
+                    name: "beta".into(),
+                    entry_count: 1,
+                },
+            ]
+        );
+        assert!(p1.files.is_empty());
+        assert_eq!(p1.next_cursor.as_deref(), Some("f:"));
+
+        let p2 = registry::list_directory_page(temp.path(), "", p1.next_cursor.as_deref(), 2)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(p2.dirs.is_empty());
+        assert_eq!(
+            p2.files.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(),
+            vec!["Cargo.toml", "README.md"]
+        );
+        assert_eq!(p2.next_cursor.as_deref(), Some("f:README.md"));
+
+        let p3 = registry::list_directory_page(temp.path(), "", p2.next_cursor.as_deref(), 2)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(p3.dirs.is_empty());
+        assert_eq!(
+            p3.files.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(),
+            vec!["zeta.txt"]
+        );
+        assert!(p3.next_cursor.is_none());
+
+        // Subdirectory prefix lists its own nested dirs + immediate files.
+        let sub = registry::list_directory_page(temp.path(), "alpha", None, 10)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            sub.dirs,
+            vec![registry::DirectoryChildRow {
+                name: "sub".into(),
+                entry_count: 1,
+            }]
+        );
+        assert_eq!(
+            sub.files.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(),
+            vec!["alpha/one.rs"]
+        );
+        assert!(sub.next_cursor.is_none());
+
+        // Invalid cursor is rejected cleanly.
+        let err = registry::list_directory_page(temp.path(), "", Some("bad-cursor"), 10)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::InvalidInput(_)));
+    }
+
+    #[tokio::test]
+    async fn closed_store_fts_search_respects_prefix_and_pagination() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = store_with(
+            temp.path(),
+            &[
+                ("app/retry.rs", &["fn retry_policy() { backoff(); }", "retry_policy retry_policy"]),
+                ("app/other.rs", &["fn unrelated() {}"]),
+                ("docs/retry.md", &["How retry_policy works in production"]),
+            ],
+        )
+        .await;
+        store.close().await;
+
+        let scoped = registry::search_passages_fts(temp.path(), "app", "retry", 0, 1)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(scoped.hits.len(), 1);
+        assert_eq!(scoped.hits[0].passage.document, "app/retry.rs");
+        assert!(scoped.has_more);
+
+        let page2 = registry::search_passages_fts(temp.path(), "app", "retry", 1, 5)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(page2.hits.len(), 1);
+        assert_eq!(page2.hits[0].passage.document, "app/retry.rs");
+        assert!(!page2.has_more);
+
+        // Punctuation-only query yields empty page without error.
+        let empty = registry::search_passages_fts(temp.path(), "", "!!!", 0, 10)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(empty.hits.is_empty());
+        assert!(!empty.has_more);
+    }
+}

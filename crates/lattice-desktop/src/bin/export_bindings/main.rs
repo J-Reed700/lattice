@@ -659,6 +659,13 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             // Updates Plugin (2 commands)
             lattice::features::updates::plugin::check_for_updates,
             lattice::features::updates::plugin::get_version_info,
+            // Corpus plugin (6 commands)
+            lattice::features::corpus::plugin::corpus_list_sources,
+            lattice::features::corpus::plugin::corpus_list_entries,
+            lattice::features::corpus::plugin::corpus_read_entry,
+            lattice::features::corpus::plugin::corpus_read_entry_bytes,
+            lattice::features::corpus::plugin::corpus_search_source,
+            lattice::features::corpus::plugin::corpus_reveal_entry,
             // Corpus-shape plugin
             lattice::features::file::plugin::commands::get_corpus_shape,
             lattice::features::file::plugin::commands::list_conversations_citing_document,
