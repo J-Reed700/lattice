@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider, type ApiClient } from '@/contexts/ApiContext';
@@ -7,22 +7,48 @@ import type { CorpusEntryDto, CorpusSearchHitDto, CorpusSourceDto } from '@/feat
 
 import { CorpusBrowserView } from './CorpusBrowserView';
 
-// Virtualizer renders every row in jsdom when getVirtualItems is deterministically sized.
-vi.mock('@tanstack/react-virtual', () => ({
-  useVirtualizer: ({ count, estimateSize }: { count: number; estimateSize: (i: number) => number }) => {
-    let start = 0;
-    const items = Array.from({ length: count }, (_, index) => {
-      const size = estimateSize(index);
-      const item = { index, key: index, start, size };
-      start += size;
-      return item;
-    });
-    return {
-      getVirtualItems: () => items,
-      getTotalSize: () => start,
-    };
-  },
-}));
+// Simulates TanStack Virtual v3.13.19's real index-based size cache: sizes are
+// recomputed only when `count` changes or `measure()` is explicitly invoked.
+vi.mock('@tanstack/react-virtual', async () => {
+  const React = await import('react');
+  return {
+    useVirtualizer: ({
+      count,
+      estimateSize,
+      getItemKey,
+    }: {
+      count: number;
+      estimateSize: (i: number) => number;
+      getItemKey?: (i: number) => string | number;
+    }) => {
+      const [, bump] = React.useState(0);
+      const cacheRef = React.useRef<{ count: number; sizes: number[] }>({ count: -1, sizes: [] });
+      if (cacheRef.current.count !== count) {
+        cacheRef.current = {
+          count,
+          sizes: Array.from({ length: count }, (_, index) => estimateSize(index)),
+        };
+      }
+      const measure = React.useCallback(() => {
+        cacheRef.current = { count: -1, sizes: [] };
+        bump((n) => n + 1);
+      }, []);
+      let start = 0;
+      const items = Array.from({ length: count }, (_, index) => {
+        const size = cacheRef.current.sizes[index] ?? estimateSize(index);
+        const key = getItemKey ? getItemKey(index) : index;
+        const item = { index, key, start, size };
+        start += size;
+        return item;
+      });
+      return {
+        getVirtualItems: () => items,
+        getTotalSize: () => start,
+        measure,
+      };
+    },
+  };
+});
 
 const mocks = vi.hoisted(() => ({
   corpusListEntries: vi.fn(),
@@ -112,8 +138,6 @@ function renderView(props: Partial<React.ComponentProps<typeof CorpusBrowserView
           source={makeSource()}
           viewMode="list"
           searchQuery=""
-          sortField="name"
-          sortOrder="asc"
           onEntryOpen={onEntryOpen}
           onOpenInExplorer={onOpenInExplorer}
           {...props}
@@ -219,6 +243,7 @@ describe('CorpusBrowserView', () => {
         hits: [hit],
         nextCursor: null,
         indexState: 'indexed',
+        truncated: false,
       },
     });
 
@@ -275,5 +300,205 @@ describe('CorpusBrowserView', () => {
     });
 
     expect(screen.queryByRole('button', { name: 'Open in Explorer' })).not.toBeInTheDocument();
+  });
+
+  it('preserves loaded list rows and shows inline Retry when page 2 fails', async () => {
+    const first = fileEntry('a/first.ts');
+    const second = fileEntry('b/second.ts');
+    mocks.corpusListEntries
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          sourceId: 'explorer:abc',
+          parentPath: '',
+          entries: [first],
+          nextCursor: 'a/first.ts',
+          totalEstimate: 2,
+        },
+      })
+      .mockResolvedValueOnce({ ok: false, error: 'Transient disk error' })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          sourceId: 'explorer:abc',
+          parentPath: '',
+          entries: [second],
+          nextCursor: null,
+          totalEstimate: 2,
+        },
+      });
+
+    renderView({ viewMode: 'list' });
+
+    expect(await screen.findByText('first.ts')).toBeInTheDocument();
+    expect(await screen.findByText('Could not load more files.')).toBeInTheDocument();
+    // Page 1 remains visible — full-pane error did not wipe it.
+    expect(screen.getByText('first.ts')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('second.ts')).toBeInTheDocument();
+    expect(screen.getByText('first.ts')).toBeInTheDocument();
+  });
+
+  it('preserves search hits with inline Retry on load-more failure and renders truncation notice', async () => {
+    const hit1: CorpusSearchHitDto = {
+      sourceId: 'explorer:abc',
+      path: 'src/one.rs',
+      name: 'one.rs',
+      language: 'rust',
+      startLine: 1,
+      endLine: 2,
+      snippet: 'fn first_hit() {}',
+      score: 0.9,
+      matchKind: 'lexical',
+    };
+    const hit2: CorpusSearchHitDto = {
+      sourceId: 'explorer:abc',
+      path: 'src/two.rs',
+      name: 'two.rs',
+      language: 'rust',
+      startLine: 4,
+      endLine: 5,
+      snippet: 'fn second_hit() {}',
+      score: 0.7,
+      matchKind: 'lexical',
+    };
+
+    mocks.corpusSearchSource
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          sourceId: 'explorer:abc',
+          hits: [hit1],
+          nextCursor: 'c:1',
+          indexState: 'indexed',
+          truncated: false,
+        },
+      })
+      .mockResolvedValueOnce({ ok: false, error: 'Search timeout' })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          sourceId: 'explorer:abc',
+          hits: [hit2],
+          nextCursor: null,
+          indexState: 'indexed',
+          truncated: true,
+        },
+      });
+
+    renderView({ searchQuery: 'hit' });
+
+    expect(await screen.findByText('fn first_hit() {}')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Load more results' }));
+
+    expect(await screen.findByText('Could not load more results.')).toBeInTheDocument();
+    expect(screen.getByText('fn first_hit() {}')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('fn second_hit() {}')).toBeInTheDocument();
+    expect(screen.getByText('fn first_hit() {}')).toBeInTheDocument();
+    expect(
+      screen.getByText('Showing top results. Refine your query to narrow further.'),
+    ).toBeInTheDocument();
+  });
+
+  it('preserves tree rows and shows inline Retry when root load-more fails', async () => {
+    mocks.corpusListEntries
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          sourceId: 'explorer:abc',
+          parentPath: '',
+          entries: [fileEntry('README.md', { extension: 'md', language: 'markdown' })],
+          nextCursor: 'f:README.md',
+          totalEstimate: 2,
+        },
+      })
+      .mockResolvedValueOnce({ ok: false, error: 'Busy index' })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          sourceId: 'explorer:abc',
+          parentPath: '',
+          entries: [fileEntry('zeta.txt', { extension: 'txt', language: null })],
+          nextCursor: null,
+          totalEstimate: 2,
+        },
+      });
+
+    renderView({ viewMode: 'tree' });
+
+    expect(await screen.findByText('README.md')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Load more…' }));
+
+    expect(await screen.findByText('Could not load more items.')).toBeInTheDocument();
+    expect(screen.getByText('README.md')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('zeta.txt')).toBeInTheDocument();
+    expect(screen.getByText('README.md')).toBeInTheDocument();
+  });
+
+  it('re-measures tree row offsets when a single-file folder transitions from loading (34px) to file (56px)', async () => {
+    let resolveSubdir!: (value: unknown) => void;
+    const subdirPromise = new Promise((resolve) => {
+      resolveSubdir = resolve;
+    });
+
+    mocks.corpusListEntries.mockImplementation((req: { parentPath: string }) => {
+      if (req.parentPath === '') {
+        return Promise.resolve({
+          ok: true,
+          data: {
+            sourceId: 'explorer:abc',
+            parentPath: '',
+            entries: [
+              dirEntry('src', 1),
+              fileEntry('README.md', { extension: 'md', language: 'markdown' }),
+            ],
+            nextCursor: null,
+            totalEstimate: 2,
+          },
+        });
+      }
+      return subdirPromise;
+    });
+
+    renderView({ viewMode: 'tree' });
+
+    const srcDirButton = await screen.findByRole('button', { name: /src/ });
+    const getRowOffset = (label: string) => {
+      const node = screen.getByText(label);
+      let el: HTMLElement | null = node;
+      while (el && !el.style.transform.includes('translateY(')) {
+        el = el.parentElement;
+      }
+      return el?.style.transform ?? '';
+    };
+
+    // Expand `src` -> rows become [dir:src (34px), loading:src (34px), file:README.md (56px)].
+    fireEvent.click(srcDirButton);
+    expect(await screen.findByText('Loading…')).toBeInTheDocument();
+    expect(getRowOffset('README.md')).toBe('translateY(68px)');
+
+    // Resolve `src` with a single file -> row count stays 3, but index 1 grows 34px -> 56px.
+    await act(async () => {
+      resolveSubdir({
+        ok: true,
+        data: {
+          sourceId: 'explorer:abc',
+          parentPath: 'src',
+          entries: [fileEntry('src/main.rs', { extension: 'rs', language: 'rust' })],
+          nextCursor: null,
+          totalEstimate: 1,
+        },
+      });
+    });
+
+    expect(await screen.findByText('main.rs')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(getRowOffset('README.md')).toBe('translateY(90px)');
+    });
   });
 });

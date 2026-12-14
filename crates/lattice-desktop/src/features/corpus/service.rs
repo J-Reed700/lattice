@@ -4,7 +4,7 @@
 //! browsing, reading, search, and host-action requests strictly by
 //! `source_id.provider()`.
 
-use futures::future::try_join_all;
+use futures::future::join_all;
 use lattice_core::application::contracts::corpus::{
     CorpusEntryContentDto, CorpusEntryPageDto, CorpusListRequestDto, CorpusSearchPageDto,
     CorpusSearchRequestDto, CorpusSourceDto,
@@ -64,11 +64,29 @@ impl CompositeCorpusService {
 
     /// Aggregates all registered catalogs concurrently, ordered by provider
     /// registration group, pinned sources first, then most recent activity.
+    ///
+    /// Failing catalog providers are logged and skipped so one unhealthy
+    /// provider never breaks healthy ones; an error is returned only when
+    /// every registered catalog provider fails.
     pub async fn list_sources(&self) -> Result<Vec<CorpusSourceDto>> {
+        if self.catalogs.is_empty() {
+            return Ok(Vec::new());
+        }
         let futures = self.catalogs.iter().enumerate().map(|(group, catalog)| {
             let catalog = Arc::clone(catalog);
             async move {
-                let mut sources = catalog.list_sources().await?;
+                let provider = catalog.provider_id();
+                let mut sources = match catalog.list_sources().await {
+                    Ok(sources) => sources,
+                    Err(error) => {
+                        tracing::warn!(
+                            provider,
+                            error = %error,
+                            "Corpus catalog provider failed while listing sources; skipping provider"
+                        );
+                        return Err(error);
+                    }
+                };
                 sources.sort_by(|a, b| {
                     b.pinned
                         .cmp(&a.pinned)
@@ -79,7 +97,20 @@ impl CompositeCorpusService {
                 Ok::<(usize, Vec<CorpusSourceDto>), AppError>((group, sources))
             }
         });
-        let mut grouped = try_join_all(futures).await?;
+        let results = join_all(futures).await;
+        let mut grouped = Vec::with_capacity(results.len());
+        let mut last_error: Option<AppError> = None;
+        for result in results {
+            match result {
+                Ok(group_sources) => grouped.push(group_sources),
+                Err(error) => last_error = Some(error),
+            }
+        }
+        if grouped.is_empty() {
+            if let Some(error) = last_error {
+                return Err(error);
+            }
+        }
         grouped.sort_by_key(|(group, _)| *group);
         Ok(grouped
             .into_iter()

@@ -35,23 +35,19 @@ describe('corpusApi', () => {
         mode: 'flat',
         query: null,
         extension: null,
-        sortField: null,
-        sortOrder: null,
         cursor: null,
         pageSize: null,
       },
     });
   });
 
-  it('passes explicit pagination, sorting, and filtering parameters to corpus_list_entries', async () => {
+  it('passes explicit pagination and filtering parameters to corpus_list_entries', async () => {
     await corpusApi.listEntries({
       sourceId: 'explorer:abc123',
       parentPath: 'src/features',
       mode: 'directory',
       query: 'corpus',
       extension: 'ts',
-      sortField: 'modified',
-      sortOrder: 'desc',
       cursor: 'd:api',
       pageSize: 100,
     });
@@ -62,8 +58,6 @@ describe('corpusApi', () => {
         mode: 'directory',
         query: 'corpus',
         extension: 'ts',
-        sortField: 'modified',
-        sortOrder: 'desc',
         cursor: 'd:api',
         pageSize: 100,
       },

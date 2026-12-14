@@ -20,8 +20,6 @@ function toListRequestDto(input: CorpusListRequestInput): CorpusListRequestDto {
     mode: input.mode,
     query: input.query ?? null,
     extension: input.extension ?? null,
-    sortField: input.sortField ?? null,
-    sortOrder: input.sortOrder ?? null,
     cursor: input.cursor ?? null,
     pageSize: input.pageSize ?? null,
   };

@@ -192,30 +192,6 @@ pub enum CorpusListMode {
     Directory,
 }
 
-/// Sort field for corpus entry listings.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type,
-)]
-#[serde(rename_all = "camelCase")]
-pub enum CorpusSortField {
-    #[default]
-    Path,
-    Name,
-    Modified,
-    Size,
-}
-
-/// Sort direction for corpus entry listings.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type,
-)]
-#[serde(rename_all = "camelCase")]
-pub enum CorpusSortOrder {
-    #[default]
-    Asc,
-    Desc,
-}
-
 /// Indexing readiness state of a corpus source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -268,44 +244,6 @@ pub struct CorpusCapabilities {
     pub renamable: bool,
     /// False for Explorer (destructive ops stay in Explorer).
     pub deletable: bool,
-}
-
-impl CorpusCapabilities {
-    /// Capability profile for an Explorer folder corpus source.
-    pub const fn explorer(exists: bool) -> Self {
-        Self {
-            browseable: true,
-            readable: true,
-            searchable: true,
-            in_vault_search: false,
-            open_in_explorer: exists,
-            reveal_in_file_manager: exists,
-            supports_collections: false,
-            supports_spaces: false,
-            supports_neighborhood: false,
-            has_web_items: false,
-            renamable: false,
-            deletable: false,
-        }
-    }
-
-    /// Capability profile for a Library watched-folder corpus source.
-    pub const fn library_folder(is_user_local_folder: bool, exists: bool) -> Self {
-        Self {
-            browseable: true,
-            readable: true,
-            searchable: true,
-            in_vault_search: true,
-            open_in_explorer: is_user_local_folder && exists,
-            reveal_in_file_manager: exists,
-            supports_collections: true,
-            supports_spaces: true,
-            supports_neighborhood: true,
-            has_web_items: false,
-            renamable: true,
-            deletable: true,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -392,39 +330,6 @@ mod tests {
     }
 
     #[test]
-    fn capability_invariants_isolate_explorer_from_library_vault() {
-        let explorer = CorpusCapabilities::explorer(true);
-        assert!(explorer.browseable);
-        assert!(explorer.readable);
-        assert!(explorer.searchable);
-        assert!(!explorer.in_vault_search);
-        assert!(explorer.open_in_explorer);
-        assert!(explorer.reveal_in_file_manager);
-        assert!(!explorer.supports_collections);
-        assert!(!explorer.supports_spaces);
-        assert!(!explorer.supports_neighborhood);
-        assert!(!explorer.has_web_items);
-        assert!(!explorer.renamable);
-        assert!(!explorer.deletable);
-
-        let missing_explorer = CorpusCapabilities::explorer(false);
-        assert!(!missing_explorer.open_in_explorer);
-        assert!(!missing_explorer.reveal_in_file_manager);
-
-        let user_library = CorpusCapabilities::library_folder(true, true);
-        assert!(user_library.in_vault_search);
-        assert!(user_library.open_in_explorer);
-        assert!(user_library.reveal_in_file_manager);
-        assert!(user_library.supports_collections);
-        assert!(user_library.supports_spaces);
-        assert!(user_library.supports_neighborhood);
-
-        let internal_library = CorpusCapabilities::library_folder(false, true);
-        assert!(internal_library.in_vault_search);
-        assert!(!internal_library.open_in_explorer);
-    }
-
-    #[test]
     fn wire_camel_case_serialization_matches_contract() {
         assert_eq!(
             serde_json::to_string(&CorpusIndexState::NotIndexed).unwrap(),
@@ -434,7 +339,15 @@ mod tests {
             serde_json::to_string(&CorpusSearchMatchKind::Hybrid).unwrap(),
             "\"hybrid\""
         );
-        let value = serde_json::to_value(CorpusCapabilities::explorer(true)).unwrap();
+        let value = serde_json::to_value(CorpusCapabilities {
+            browseable: true,
+            readable: true,
+            searchable: true,
+            open_in_explorer: true,
+            reveal_in_file_manager: true,
+            ..CorpusCapabilities::default()
+        })
+        .unwrap();
         assert_eq!(value["inVaultSearch"], serde_json::json!(false));
         assert_eq!(value["openInExplorer"], serde_json::json!(true));
         assert_eq!(value["revealInFileManager"], serde_json::json!(true));

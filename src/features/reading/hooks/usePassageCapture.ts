@@ -40,6 +40,7 @@ export function usePassageCapture({
 
   const handleReference = useCallback(
     async (text: string) => {
+      if (source.corpusRef) return;
       const trimmed = captureLocator(text);
       if (!trimmed) return;
       const result = await api.createPassageReference({
@@ -85,6 +86,7 @@ export function usePassageCapture({
 
   const handleAskAbout = useCallback(
     (text: string) => {
+      if (source.corpusRef) return;
       const trimmed = captureLocator(text);
       if (!trimmed) return;
       onClose();

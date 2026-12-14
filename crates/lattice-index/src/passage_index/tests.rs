@@ -776,6 +776,47 @@ mod browse {
     }
 
     #[tokio::test]
+    async fn documents_page_matches_non_ascii_filenames_with_sqlite_ascii_lower() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = PassageStore::open(temp.path()).await.unwrap();
+        for key in ["docs/Übersicht.md", "docs/notes.md", "Résumé.txt"] {
+            store
+                .replace(key, "10:1700000000000000000", "h", &[])
+                .await
+                .unwrap();
+        }
+        store.close().await;
+
+        let exact_case =
+            registry::list_documents_page(temp.path(), "", Some("Übersicht"), None, None, 20)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            exact_case
+                .items
+                .into_iter()
+                .map(|r| r.key)
+                .collect::<Vec<_>>(),
+            vec!["docs/Übersicht.md"]
+        );
+
+        let mixed_ascii =
+            registry::list_documents_page(temp.path(), "", Some("ÜBERSICHT"), None, None, 20)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            mixed_ascii
+                .items
+                .into_iter()
+                .map(|r| r.key)
+                .collect::<Vec<_>>(),
+            vec!["docs/Übersicht.md"]
+        );
+    }
+
+    #[tokio::test]
     async fn directory_page_paginates_dirs_with_recursive_counts_then_immediate_files() {
         let temp = tempfile::tempdir().unwrap();
         let store = store_with(

@@ -14,10 +14,6 @@ export type CorpusEntryKind = 'directory' | 'file';
 
 export type CorpusListMode = 'flat' | 'directory';
 
-export type CorpusSortField = 'path' | 'name' | 'modified' | 'size';
-
-export type CorpusSortOrder = 'asc' | 'desc';
-
 export type CorpusIndexState =
   | 'indexed'
   | 'indexing'
@@ -86,8 +82,6 @@ export interface CorpusListRequestDto {
   mode: CorpusListMode;
   query: string | null;
   extension: string | null;
-  sortField: CorpusSortField | null;
-  sortOrder: CorpusSortOrder | null;
   cursor: string | null;
   pageSize: number | null;
 }
@@ -98,8 +92,6 @@ export interface CorpusListRequestInput {
   mode: CorpusListMode;
   query?: string | null;
   extension?: string | null;
-  sortField?: CorpusSortField | null;
-  sortOrder?: CorpusSortOrder | null;
   cursor?: string | null;
   pageSize?: number | null;
 }
@@ -124,6 +116,7 @@ export interface CorpusEntryContentDto {
   lineCount: number | null;
   binary: boolean;
   tooLarge: boolean;
+  maxTextBytes: number | null;
   rootPath: string | null;
 }
 
@@ -160,6 +153,7 @@ export interface CorpusSearchPageDto {
   hits: CorpusSearchHitDto[];
   nextCursor: string | null;
   indexState: CorpusIndexState;
+  truncated: boolean;
 }
 
 /**

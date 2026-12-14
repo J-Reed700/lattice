@@ -29,7 +29,14 @@ export function useFileContent(
 
   if (useCorpus) {
     if (!corpusActive) {
-      return { content: '', isLoading: false, error: null, isTooLarge: false, isBinary: false };
+      return {
+        content: '',
+        isLoading: false,
+        error: null,
+        isTooLarge: false,
+        isBinary: false,
+        maxTextBytes: null as number | null,
+      };
     }
     return {
       content: corpusQuery.data?.text ?? '',
@@ -41,11 +48,19 @@ export function useFileContent(
         : null,
       isTooLarge: Boolean(corpusQuery.data?.tooLarge),
       isBinary: Boolean(corpusQuery.data?.binary),
+      maxTextBytes: corpusQuery.data?.maxTextBytes ?? null,
     };
   }
 
   if (!fileActive) {
-    return { content: '', isLoading: false, error: null, isTooLarge: false, isBinary: false };
+    return {
+      content: '',
+      isLoading: false,
+      error: null,
+      isTooLarge: false,
+      isBinary: false,
+      maxTextBytes: null as number | null,
+    };
   }
   return {
     content: fileQuery.data ?? '',
@@ -57,5 +72,6 @@ export function useFileContent(
       : null,
     isTooLarge: false,
     isBinary: false,
+    maxTextBytes: null as number | null,
   };
 }

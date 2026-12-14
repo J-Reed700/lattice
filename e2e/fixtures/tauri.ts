@@ -230,6 +230,48 @@ export async function installTauriMock(page: Page) {
       recommended_model_name: null,
       estimated_size_bytes: null,
     }),
+    // Default handlers for the unified corpus plugin; route fixtures can override.
+    corpus_list_sources: () => [],
+    corpus_list_entries: (args) => {
+      const request = (args.request ?? {}) as { sourceId?: string; parentPath?: string };
+      return {
+        sourceId: request.sourceId ?? 'explorer:fixture',
+        parentPath: request.parentPath ?? '',
+        entries: [],
+        nextCursor: null,
+        totalEstimate: 0,
+      };
+    },
+    corpus_read_entry: (args) => {
+      const path = String(args.path ?? '');
+      return {
+        sourceId: String(args.sourceId ?? 'explorer:fixture'),
+        path,
+        name: path.split('/').pop() || '',
+        mimeType: 'text/plain',
+        language: null,
+        sizeBytes: 0,
+        modifiedAt: null,
+        text: '',
+        lineCount: 0,
+        binary: false,
+        tooLarge: false,
+        maxTextBytes: 2 * 1024 * 1024,
+        rootPath: null,
+      };
+    },
+    corpus_read_entry_bytes: () => new ArrayBuffer(0),
+    corpus_search_source: (args) => {
+      const request = (args.request ?? {}) as { sourceId?: string };
+      return {
+        sourceId: request.sourceId ?? 'explorer:fixture',
+        hits: [],
+        nextCursor: null,
+        indexState: 'notIndexed' as const,
+        truncated: false,
+      };
+    },
+    corpus_reveal_entry: () => null,
   }), undefined);
   return { unsupported };
 }

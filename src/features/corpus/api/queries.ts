@@ -16,8 +16,6 @@ import type {
   CorpusEntryPageDto,
   CorpusListMode,
   CorpusSearchPageDto,
-  CorpusSortField,
-  CorpusSortOrder,
   CorpusSourceDto,
   CorpusSourceId,
 } from '../model/types';
@@ -38,8 +36,6 @@ export interface CorpusEntriesParams {
   mode?: CorpusListMode;
   query?: string | null;
   extension?: string | null;
-  sortField?: CorpusSortField | null;
-  sortOrder?: CorpusSortOrder | null;
   pageSize?: number;
 }
 
@@ -56,8 +52,6 @@ export const corpusKeys = {
       params.parentPath ?? '',
       params.query ?? '',
       params.extension ?? '',
-      params.sortField ?? '',
-      params.sortOrder ?? '',
     ] as const,
   dir: (sourceId: CorpusSourceId, parentPath: string) =>
     ['corpus', 'dir', sourceId, parentPath] as const,
@@ -106,8 +100,6 @@ export function useCorpusEntriesInfiniteQuery(
           mode: params.mode ?? 'flat',
           query: params.query ?? null,
           extension: params.extension ?? null,
-          sortField: params.sortField ?? null,
-          sortOrder: params.sortOrder ?? null,
           cursor: pageParam,
           pageSize: params.pageSize ?? CORPUS_ENTRIES_PAGE_SIZE,
         }),
@@ -138,8 +130,6 @@ export function useCorpusDirectoryQuery(
           mode: 'directory',
           query: null,
           extension: null,
-          sortField: null,
-          sortOrder: null,
           cursor: pageParam,
           pageSize: options.pageSize ?? CORPUS_DIRECTORY_PAGE_SIZE,
         }),

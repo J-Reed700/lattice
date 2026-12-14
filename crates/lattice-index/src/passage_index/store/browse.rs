@@ -100,10 +100,12 @@ pub(super) async fn query_documents_page(
     let page_size = page_size.clamp(1, MAX_PAGE_SIZE) as usize;
     let limit = i64::try_from(page_size.saturating_add(1)).unwrap_or(i64::MAX);
     let (lo, hi, rest_offset) = prefix_range(prefix);
+    // Match SQLite's built-in ASCII-only `lower()` so non-ASCII filenames
+    // (e.g. "Übersicht.md") compare consistently with non-ASCII queries.
     let query_lower = query_substring
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_lowercase);
+        .map(str::to_ascii_lowercase);
     let ext_cleaned = extension
         .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
         .filter(|e| !e.is_empty());
@@ -326,7 +328,7 @@ pub(super) async fn query_passages_fts(
          JOIN passages p ON p.id = passages_fts.rowid
          WHERE passages_fts MATCH ?1
            AND (?2 = '' OR p.document = ?2 OR substr(p.document, 1, length(?2) + 1) = ?2 || '/')
-         ORDER BY score ASC, p.id ASC
+         ORDER BY score ASC, p.document ASC, p.span_start ASC, p.span_end ASC, p.id ASC
          LIMIT ?3 OFFSET ?4",
     )
     .bind(expression)

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronRight, Folder, FolderTree, Loader2, MoreHorizontal } from 'lucide-react';
@@ -33,15 +33,25 @@ interface DirectoryState {
   error: string | null;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
+  isFetchNextPageError: boolean;
   fetchNextPage: () => void;
+  refetch: () => void;
 }
 
 type CorpusTreeRow =
-  | { kind: 'dir'; entry: CorpusEntryDto; depth: number; expanded: boolean }
-  | { kind: 'file'; entry: CorpusEntryDto; depth: number }
-  | { kind: 'loading'; parentPath: string; depth: number }
-  | { kind: 'error'; parentPath: string; message: string; depth: number }
-  | { kind: 'load-more'; parentPath: string; depth: number; isFetching: boolean; onLoadMore: () => void };
+  | { key: string; kind: 'dir'; entry: CorpusEntryDto; depth: number; expanded: boolean }
+  | { key: string; kind: 'file'; entry: CorpusEntryDto; depth: number }
+  | { key: string; kind: 'loading'; parentPath: string; depth: number }
+  | { key: string; kind: 'error'; parentPath: string; message: string; depth: number; onRetry: () => void }
+  | {
+      key: string;
+      kind: 'load-more';
+      parentPath: string;
+      depth: number;
+      isFetching: boolean;
+      hasError: boolean;
+      onLoadMore: () => void;
+    };
 
 function entryToIconFile(entry: CorpusEntryDto): DocumentMetadata {
   return {
@@ -72,7 +82,17 @@ function DirectoryLevelLoader({
   onUpdate: (_parentPath: string, _state: DirectoryState) => void;
 }) {
   const query = useCorpusDirectoryQuery(sourceId, parentPath);
-  const { data, isPending, isError, error, hasNextPage, isFetchingNextPage, fetchNextPage } = query;
+  const {
+    data,
+    isPending,
+    isError,
+    error,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage,
+    refetch,
+  } = query;
 
   const entries = useMemo(
     () => data?.pages.flatMap((page) => page.entries) ?? [],
@@ -86,11 +106,27 @@ function DirectoryLevelLoader({
       error: isError ? (error instanceof Error ? error.message : 'Failed to load directory') : null,
       hasNextPage: Boolean(hasNextPage),
       isFetchingNextPage,
+      isFetchNextPageError,
       fetchNextPage: () => {
         void fetchNextPage();
       },
+      refetch: () => {
+        void refetch();
+      },
     });
-  }, [entries, error, fetchNextPage, hasNextPage, isError, isFetchingNextPage, isPending, onUpdate, parentPath]);
+  }, [
+    entries,
+    error,
+    fetchNextPage,
+    hasNextPage,
+    isError,
+    isFetchNextPageError,
+    isFetchingNextPage,
+    isPending,
+    onUpdate,
+    parentPath,
+    refetch,
+  ]);
 
   return null;
 }
@@ -105,39 +141,48 @@ function flattenDirectory(
   const state = dirStates.get(parentPath);
   if (!state) {
     if (parentPath !== '') {
-      rows.push({ kind: 'loading', parentPath, depth });
+      rows.push({ key: `loading:${parentPath}`, kind: 'loading', parentPath, depth });
     }
     return;
   }
 
   if (state.isLoading && state.entries.length === 0) {
-    rows.push({ kind: 'loading', parentPath, depth });
+    rows.push({ key: `loading:${parentPath}`, kind: 'loading', parentPath, depth });
     return;
   }
 
   if (state.error && state.entries.length === 0) {
-    rows.push({ kind: 'error', parentPath, message: state.error, depth });
+    rows.push({
+      key: `error:${parentPath}`,
+      kind: 'error',
+      parentPath,
+      message: state.error,
+      depth,
+      onRetry: state.refetch,
+    });
     return;
   }
 
   for (const entry of state.entries) {
     if (entry.kind === 'directory') {
       const isExpanded = expanded.has(entry.path);
-      rows.push({ kind: 'dir', entry, depth, expanded: isExpanded });
+      rows.push({ key: `dir:${entry.path}`, kind: 'dir', entry, depth, expanded: isExpanded });
       if (isExpanded) {
         flattenDirectory(entry.path, depth + 1, expanded, dirStates, rows);
       }
     } else {
-      rows.push({ kind: 'file', entry, depth });
+      rows.push({ key: `file:${entry.path}`, kind: 'file', entry, depth });
     }
   }
 
-  if (state.hasNextPage) {
+  if (state.hasNextPage || state.isFetchNextPageError) {
     rows.push({
+      key: `load-more:${parentPath}`,
       kind: 'load-more',
       parentPath,
       depth,
       isFetching: state.isFetchingNextPage,
+      hasError: state.isFetchNextPageError,
       onLoadMore: state.fetchNextPage,
     });
   }
@@ -171,7 +216,9 @@ export function CorpusTreeView({
     error: rootError,
     hasNextPage: rootHasNextPage,
     isFetchingNextPage: rootIsFetchingNextPage,
+    isFetchNextPageError: rootIsFetchNextPageError,
     fetchNextPage: rootFetchNextPage,
+    refetch: rootRefetch,
   } = rootQuery;
   const rootEntries = useMemo(
     () => rootData?.pages.flatMap((page) => page.entries) ?? [],
@@ -210,8 +257,12 @@ export function CorpusTreeView({
         : null,
       hasNextPage: Boolean(rootHasNextPage),
       isFetchingNextPage: rootIsFetchingNextPage,
+      isFetchNextPageError: rootIsFetchNextPageError,
       fetchNextPage: () => {
         void rootFetchNextPage();
+      },
+      refetch: () => {
+        void rootRefetch();
       },
     });
     return next;
@@ -222,8 +273,10 @@ export function CorpusTreeView({
     rootFetchNextPage,
     rootHasNextPage,
     rootIsError,
+    rootIsFetchNextPageError,
     rootIsFetchingNextPage,
     rootIsPending,
+    rootRefetch,
   ]);
 
   const rows = useMemo(() => {
@@ -235,9 +288,26 @@ export function CorpusTreeView({
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => parentRef.current,
+    getItemKey: (index) => rows[index]?.key ?? index,
     estimateSize: (index) => (rows[index]?.kind === 'file' ? ROW_HEIGHT : FOLDER_ROW_HEIGHT),
     overscan: 10,
   });
+
+  // TanStack Virtual caches estimated sizes by index and only invalidates on
+  // `count` changes. When an expanded folder's single 34px loading row turns
+  // into a single 56px file row (count unchanged), force re-measurement so the
+  // following row shifts down cleanly without overlapping.
+  const layoutSignature = useMemo(
+    () => rows.map((row) => `${row.key}:${row.kind === 'file' ? ROW_HEIGHT : FOLDER_ROW_HEIGHT}`).join('\n'),
+    [rows],
+  );
+  const prevLayoutSignatureRef = useRef(layoutSignature);
+  useLayoutEffect(() => {
+    if (prevLayoutSignatureRef.current !== layoutSignature) {
+      prevLayoutSignatureRef.current = layoutSignature;
+      virtualizer.measure();
+    }
+  }, [layoutSignature, virtualizer]);
 
   const expandedList = useMemo(() => Array.from(expanded), [expanded]);
 
@@ -245,10 +315,17 @@ export function CorpusTreeView({
     return <FileBrowserSkeleton view="list" count={10} />;
   }
 
-  if (rootQuery.isError) {
+  if (rootQuery.isError && rootEntries.length === 0) {
     const message = rootQuery.error instanceof Error ? rootQuery.error.message : 'Failed to load entries.';
     return <ErrorState message={message} />;
   }
+
+  const rootRefreshErrorMessage =
+    rootQuery.isError && !rootIsFetchNextPageError && rootEntries.length > 0
+      ? rootQuery.error instanceof Error
+        ? rootQuery.error.message
+        : 'Could not refresh directory.'
+      : null;
 
   if (rootEntries.length === 0) {
     return (
@@ -288,6 +365,23 @@ export function CorpusTreeView({
         ref={parentRef}
         className="min-h-0 max-h-full overflow-y-auto rounded-xl border border-border-subtle bg-surface"
       >
+        {rootRefreshErrorMessage ? (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 border-b border-border-subtle bg-danger-muted/50 px-3.5 py-2 text-xs text-danger-fg"
+          >
+            <span>{rootRefreshErrorMessage}</span>
+            <button
+              type="button"
+              onClick={() => {
+                void rootRefetch();
+              }}
+              className="shrink-0 font-medium underline underline-offset-2"
+            >
+              Retry
+            </button>
+          </div>
+        ) : null}
         <div style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}>
           {virtualizer.getVirtualItems().map((virtualRow) => {
             const row = rows[virtualRow.index];
@@ -411,10 +505,33 @@ export function CorpusTreeView({
                   </div>
                 ) : row.kind === 'error' ? (
                   <div
-                    className="flex items-center text-xs text-danger-fg"
+                    role="alert"
+                    className="flex items-center gap-2 text-xs text-danger-fg"
                     style={{ height: FOLDER_ROW_HEIGHT, paddingLeft: 16 + row.depth * INDENT_PX }}
                   >
-                    {row.message}
+                    <span className="truncate">{row.message}</span>
+                    <button
+                      type="button"
+                      onClick={row.onRetry}
+                      className="shrink-0 font-medium underline underline-offset-2"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : row.hasError ? (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 text-xs text-text-muted"
+                    style={{ height: FOLDER_ROW_HEIGHT, paddingLeft: 16 + row.depth * INDENT_PX }}
+                  >
+                    <span>Could not load more items.</span>
+                    <button
+                      type="button"
+                      onClick={row.onLoadMore}
+                      className="font-medium text-accent underline underline-offset-2 hover:text-accent/80"
+                    >
+                      Retry
+                    </button>
                   </div>
                 ) : (
                   <button

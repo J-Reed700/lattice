@@ -72,14 +72,26 @@ export function CorpusSearchView({
     [query.data],
   );
 
+  const isTruncated = useMemo(
+    () => query.data?.pages.some((page) => page.truncated) ?? false,
+    [query.data],
+  );
+
   if (query.isDebouncing || (query.isPending && query.debouncedQuery.length > 0)) {
     return <FileBrowserSkeleton view="list" count={6} />;
   }
 
-  if (query.isError) {
+  if (query.isError && hits.length === 0) {
     const message = query.error instanceof Error ? query.error.message : 'Search failed.';
     return <ErrorState message={message} />;
   }
+
+  const refreshErrorMessage =
+    query.isError && !query.isFetchNextPageError && hits.length > 0
+      ? query.error instanceof Error
+        ? query.error.message
+        : 'Could not refresh search results.'
+      : null;
 
   if (hits.length === 0) {
     return (
@@ -98,6 +110,23 @@ export function CorpusSearchView({
 
   return (
     <div className="min-h-0 max-h-full overflow-y-auto rounded-xl border border-border-subtle bg-surface">
+      {refreshErrorMessage ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 border-b border-border-subtle bg-danger-muted/50 px-4 py-2 text-xs text-danger-fg"
+        >
+          <span>{refreshErrorMessage}</span>
+          <button
+            type="button"
+            onClick={() => {
+              void query.refetch();
+            }}
+            className="shrink-0 font-medium underline underline-offset-2"
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
       <ul className="divide-y divide-border-subtle">
         {hits.map((hit, index) => {
           const lineRange = formatLineRange(hit.startLine, hit.endLine);
@@ -167,7 +196,23 @@ export function CorpusSearchView({
         })}
       </ul>
 
-      {query.hasNextPage ? (
+      {query.isFetchNextPageError ? (
+        <div
+          role="alert"
+          className="flex items-center justify-center gap-2 border-t border-border-subtle p-2.5 text-xs text-text-muted"
+        >
+          <span>Could not load more results.</span>
+          <button
+            type="button"
+            onClick={() => {
+              void query.fetchNextPage();
+            }}
+            className="font-medium text-accent underline underline-offset-2 hover:text-accent/80"
+          >
+            Retry
+          </button>
+        </div>
+      ) : query.hasNextPage ? (
         <div className="border-t border-border-subtle p-2 text-center">
           <button
             type="button"
@@ -187,6 +232,13 @@ export function CorpusSearchView({
             )}
           </button>
         </div>
+      ) : isTruncated ? (
+        <p
+          role="status"
+          className="border-t border-border-subtle px-4 py-2.5 text-center text-xs text-text-muted"
+        >
+          Showing top results. Refine your query to narrow further.
+        </p>
       ) : null}
     </div>
   );

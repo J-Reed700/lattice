@@ -518,7 +518,6 @@ impl Container {
         let corpus = super::modules::corpus::corpus_service(
             &core,
             &file_ops,
-            &search,
             Arc::clone(indexing.web_archive())
                 as Arc<dyn lattice_core::domain::ports::article_archive::ArticleArchive>,
             None,
@@ -676,7 +675,6 @@ impl Container {
         self.corpus = super::modules::corpus::corpus_service(
             &self.core,
             &self.file_ops,
-            &self.search,
             Arc::clone(self.indexing.web_archive())
                 as Arc<dyn lattice_core::domain::ports::article_archive::ArticleArchive>,
             Some(Arc::clone(&folder_index)),

@@ -438,8 +438,6 @@ export function FileBrowser() {
                 source={activeCorpusSource}
                 viewMode={viewMode}
                 searchQuery={searchQuery}
-                sortField={sortField}
-                sortOrder={sortOrder}
                 onEntryOpen={handleCorpusEntryOpen}
                 onOpenInExplorer={handleOpenInExplorer}
               />

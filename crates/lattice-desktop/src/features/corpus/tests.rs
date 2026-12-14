@@ -118,6 +118,7 @@ impl CorpusBrowserPort for StubProvider {
             line_count: Some(1),
             binary: false,
             too_large: false,
+            max_text_bytes: Some(lattice_core::domain::file_edit::MAX_TEXT_BYTES as u64),
             root_path: None,
         })
     }
@@ -153,6 +154,7 @@ impl CorpusSearchPort for StubProvider {
             }],
             next_cursor: None,
             index_state: CorpusIndexState::Indexed,
+            truncated: false,
         })
     }
 }
@@ -204,6 +206,38 @@ fn stub_source(
     }
 }
 
+fn test_capabilities(in_vault_search: bool) -> CorpusCapabilities {
+    CorpusCapabilities {
+        browseable: true,
+        readable: true,
+        searchable: true,
+        in_vault_search,
+        open_in_explorer: true,
+        reveal_in_file_manager: true,
+        supports_collections: in_vault_search,
+        supports_spaces: in_vault_search,
+        supports_neighborhood: in_vault_search,
+        has_web_items: false,
+        renamable: in_vault_search,
+        deletable: in_vault_search,
+    }
+}
+
+struct FailingCatalog {
+    provider: &'static str,
+}
+
+#[async_trait]
+impl CorpusCatalogPort for FailingCatalog {
+    fn provider_id(&self) -> &'static str {
+        self.provider
+    }
+
+    async fn list_sources(&self) -> Result<Vec<CorpusSourceDto>> {
+        Err(AppError::Database("simulated provider outage".into()))
+    }
+}
+
 #[tokio::test]
 async fn composite_service_aggregates_orders_and_dispatches_by_provider() {
     let lib_provider = Arc::new(StubProvider::new(
@@ -215,7 +249,7 @@ async fn composite_service_aggregates_orders_and_dispatches_by_provider() {
                 "Older",
                 false,
                 "2026-01-01T00:00:00Z",
-                CorpusCapabilities::library_folder(true, true),
+                test_capabilities(true),
             ),
             stub_source(
                 "library",
@@ -223,7 +257,7 @@ async fn composite_service_aggregates_orders_and_dispatches_by_provider() {
                 "Newer",
                 false,
                 "2026-02-01T00:00:00Z",
-                CorpusCapabilities::library_folder(true, true),
+                test_capabilities(true),
             ),
         ],
         vec!["a.md".into(), "b.md".into(), "c.md".into()],
@@ -237,7 +271,7 @@ async fn composite_service_aggregates_orders_and_dispatches_by_provider() {
                 "Recent",
                 false,
                 "2026-03-01T00:00:00Z",
-                CorpusCapabilities::explorer(true),
+                test_capabilities(false),
             ),
             stub_source(
                 "explorer",
@@ -245,7 +279,7 @@ async fn composite_service_aggregates_orders_and_dispatches_by_provider() {
                 "Pinned",
                 true,
                 "2026-01-01T00:00:00Z",
-                CorpusCapabilities::explorer(true),
+                test_capabilities(false),
             ),
         ],
         vec!["src/lib.rs".into()],
@@ -282,8 +316,6 @@ async fn composite_service_aggregates_orders_and_dispatches_by_provider() {
                 mode: CorpusListMode::Flat,
                 query: None,
                 extension: None,
-                sort_field: None,
-                sort_order: None,
                 cursor,
                 page_size: Some(2),
             })
@@ -334,8 +366,6 @@ async fn composite_service_returns_not_found_for_unknown_provider() {
                 mode: CorpusListMode::Flat,
                 query: None,
                 extension: None,
-                sort_field: None,
-                sort_order: None,
                 cursor: None,
                 page_size: Some(10),
             })
@@ -542,8 +572,6 @@ async fn explorer_adapter_enforces_registry_trust_boundary_pagination_fts_and_sy
             mode: CorpusListMode::Flat,
             query: None,
             extension: None,
-            sort_field: None,
-            sort_order: None,
             cursor: None,
             page_size: Some(1),
         })
@@ -563,8 +591,6 @@ async fn explorer_adapter_enforces_registry_trust_boundary_pagination_fts_and_sy
             mode: CorpusListMode::Flat,
             query: None,
             extension: None,
-            sort_field: None,
-            sort_order: None,
             cursor: p1.next_cursor,
             page_size: Some(1),
         })
@@ -583,8 +609,6 @@ async fn explorer_adapter_enforces_registry_trust_boundary_pagination_fts_and_sy
             mode: CorpusListMode::Directory,
             query: None,
             extension: None,
-            sort_field: None,
-            sort_order: None,
             cursor: None,
             page_size: Some(10),
         })
@@ -606,6 +630,10 @@ async fn explorer_adapter_enforces_registry_trust_boundary_pagination_fts_and_sy
     assert_eq!(content.language.as_deref(), Some("rust"));
     assert!(!content.binary);
     assert!(!content.too_large);
+    assert_eq!(
+        content.max_text_bytes,
+        Some(lattice_core::domain::file_edit::MAX_TEXT_BYTES as u64)
+    );
 
     let raw = service
         .read_entry_bytes(&source.id, "README.md")
@@ -653,6 +681,7 @@ async fn explorer_adapter_enforces_registry_trust_boundary_pagination_fts_and_sy
     );
     assert_eq!(search_page.hits[0].start_line, Some(1));
     assert_eq!(search_page.hits[0].end_line, Some(3));
+    assert!(!search_page.truncated);
 
     // 8. Reveal entry calls FileSystemPort::show_in_folder with canonical contained path.
     service
@@ -663,4 +692,284 @@ async fn explorer_adapter_enforces_registry_trust_boundary_pagination_fts_and_sy
         fs.revealed.lock().as_slice(),
         &[repo_dir.join("src/retry.rs")]
     );
+}
+
+#[tokio::test]
+async fn composite_service_isolates_failing_catalog_provider() {
+    let healthy = Arc::new(StubProvider::new(
+        "explorer",
+        vec![stub_source(
+            "explorer",
+            "ok",
+            "Healthy Folder",
+            false,
+            "2026-04-01T00:00:00Z",
+            test_capabilities(false),
+        )],
+        vec![],
+    ));
+    let failing = Arc::new(FailingCatalog {
+        provider: "library",
+    });
+
+    let mut mixed = CompositeCorpusService::new();
+    mixed.register_catalog(failing.clone());
+    mixed.register_catalog(healthy);
+
+    let sources = mixed.list_sources().await.unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].id.as_str(), "explorer:ok");
+
+    let mut all_failing = CompositeCorpusService::new();
+    all_failing.register_catalog(failing);
+    assert!(matches!(
+        all_failing.list_sources().await,
+        Err(AppError::Database(_))
+    ));
+}
+
+#[tokio::test]
+async fn explorer_adapter_search_keeps_stable_scores_and_paginates_path_hits_without_duplicates() {
+    let temp = tempfile::tempdir().unwrap();
+    let canonical_temp = std::fs::canonicalize(temp.path()).unwrap();
+    let repo_dir = canonical_temp.join("repo");
+    let base_index_dir = canonical_temp.join("data").join("folder-index");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+
+    let pool = lattice_core::shared::testing::sqlite::migrated_in_memory()
+        .await
+        .unwrap();
+    let db = Database::new(pool);
+    let root_str = repo_dir.to_string_lossy().into_owned();
+    explorer_repo::record_folder_opened(&db, &root_str, "Repo", "2026-04-01T10:00:00.000Z")
+        .await
+        .unwrap();
+
+    let index_dir = explorer_store::index_dir(&base_index_dir, &repo_dir);
+    let store = PassageStore::open(&index_dir).await.unwrap();
+    store
+        .set_meta(explorer_store::META_ROOT, &root_str)
+        .await
+        .unwrap();
+    store
+        .set_meta(explorer_store::META_COMPLETE, "1")
+        .await
+        .unwrap();
+    // Three content hits with different term densities + two filename-only matches.
+    store
+        .replace(
+            "a_high.rs",
+            "10:1700000000000000000",
+            "h1",
+            &[NewPassage {
+                start: 1,
+                end: 2,
+                text: "a_high.rs:1-2\nneedle needle needle needle".into(),
+            }],
+        )
+        .await
+        .unwrap();
+    store
+        .replace(
+            "b_mid.rs",
+            "10:1700000000000000000",
+            "h2",
+            &[NewPassage {
+                start: 1,
+                end: 2,
+                text: "b_mid.rs:1-2\nneedle other filler words here".into(),
+            }],
+        )
+        .await
+        .unwrap();
+    store
+        .replace(
+            "c_low.rs",
+            "10:1700000000000000000",
+            "h3",
+            &[NewPassage {
+                start: 1,
+                end: 2,
+                text: "c_low.rs:1-2\nneedle plus many unrelated extra words padding length out"
+                    .into(),
+            }],
+        )
+        .await
+        .unwrap();
+    store
+        .replace("needle_one.txt", "10:1700000000000000000", "h4", &[])
+        .await
+        .unwrap();
+    store
+        .replace("needle_two.txt", "10:1700000000000000000", "h5", &[])
+        .await
+        .unwrap();
+    store.close().await;
+
+    let manager = FolderIndexManager::new(
+        ManagerConfig {
+            base_dir: base_index_dir,
+            home: Some(canonical_temp.join("fake-home")),
+            limits: Limits {
+                batch_size: 4,
+                save_every: 8,
+            },
+            debounce: Duration::from_millis(100),
+        },
+        Arc::new(NoopEmbedderSource),
+        Arc::new(HybridSearchUseCaseFactory),
+        JobRuntime::with_poll_interval(db.clone(), Duration::from_millis(50)),
+        Arc::default(),
+        Arc::default(),
+    );
+    let adapter = ExplorerCorpusAdapter::new(
+        db,
+        manager,
+        Arc::new(RecordingFileSystem::new()) as Arc<dyn FileSystemPort>,
+    );
+    let source_id = CorpusSourceId::from_canonical_root("explorer", &root_str);
+
+    // Fetch all in one page vs page_size = 1 and assert identical ordering and scores.
+    let single = adapter
+        .search(&CorpusSearchRequestDto {
+            source_id: source_id.clone(),
+            query: "needle".into(),
+            path_prefix: None,
+            cursor: None,
+            page_size: Some(20),
+        })
+        .await
+        .unwrap();
+    assert!(!single.truncated);
+    assert!(single.next_cursor.is_none());
+    assert_eq!(single.hits.len(), 5);
+
+    let mut paged = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = adapter
+            .search(&CorpusSearchRequestDto {
+                source_id: source_id.clone(),
+                query: "needle".into(),
+                path_prefix: None,
+                cursor,
+                page_size: Some(1),
+            })
+            .await
+            .unwrap();
+        assert!(!page.truncated);
+        paged.extend(page.hits);
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+
+    assert_eq!(paged.len(), single.hits.len());
+    for (p, s) in paged.iter().zip(single.hits.iter()) {
+        assert_eq!(p.path, s.path);
+        assert_eq!(p.match_kind, s.match_kind);
+        assert!(
+            (p.score - s.score).abs() < 1e-6,
+            "score must be page-independent: paged={} single={}",
+            p.score,
+            s.score
+        );
+    }
+    // Lexical hits are monotonically non-increasing in score and strictly in (0, 1).
+    let lexical: Vec<&CorpusSearchHitDto> = paged
+        .iter()
+        .filter(|h| h.match_kind == CorpusSearchMatchKind::Lexical)
+        .collect();
+    assert_eq!(lexical.len(), 3);
+    assert!(lexical[0].score >= lexical[1].score);
+    assert!(lexical[1].score >= lexical[2].score);
+    assert!(lexical[0].score > 0.0 && lexical[0].score < 1.0);
+    // Both path hits are present in deterministic order with zero duplicates.
+    let path_hits: Vec<&str> = paged
+        .iter()
+        .filter(|h| h.match_kind == CorpusSearchMatchKind::Path)
+        .map(|h| h.path.as_str())
+        .collect();
+    assert_eq!(path_hits, vec!["needle_one.txt", "needle_two.txt"]);
+}
+
+#[tokio::test]
+async fn explorer_adapter_search_sets_truncated_only_when_hitting_max_search_top_k() {
+    let temp = tempfile::tempdir().unwrap();
+    let canonical_temp = std::fs::canonicalize(temp.path()).unwrap();
+    let repo_dir = canonical_temp.join("open-repo");
+    let base_index_dir = canonical_temp.join("data").join("folder-index");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    std::fs::write(repo_dir.join("one.rs"), "pub fn alpha_token() {}\n").unwrap();
+    std::fs::write(repo_dir.join("two.rs"), "pub fn alpha_token() {}\n").unwrap();
+    std::fs::write(repo_dir.join("three.rs"), "pub fn alpha_token() {}\n").unwrap();
+
+    let pool = lattice_core::shared::testing::sqlite::migrated_in_memory()
+        .await
+        .unwrap();
+    let db = Database::new(pool);
+    let root_str = repo_dir.to_string_lossy().into_owned();
+    explorer_repo::record_folder_opened(&db, &root_str, "Open Repo", "2026-04-01T10:00:00.000Z")
+        .await
+        .unwrap();
+
+    let manager = FolderIndexManager::new(
+        ManagerConfig {
+            base_dir: base_index_dir,
+            home: Some(canonical_temp.join("fake-home")),
+            limits: Limits {
+                batch_size: 8,
+                save_every: 8,
+            },
+            debounce: Duration::from_millis(50),
+        },
+        Arc::new(NoopEmbedderSource),
+        Arc::new(HybridSearchUseCaseFactory),
+        JobRuntime::with_poll_interval(db.clone(), Duration::from_millis(25)),
+        Arc::default(),
+        Arc::default(),
+    );
+    manager.open(&root_str).await.unwrap();
+    manager.settled().await;
+
+    let adapter = ExplorerCorpusAdapter::new(
+        db,
+        Arc::clone(&manager),
+        Arc::new(RecordingFileSystem::new()) as Arc<dyn FileSystemPort>,
+    )
+    .with_max_search_top_k(2);
+    let source_id = CorpusSourceId::from_canonical_root("explorer", &root_str);
+
+    // Page 1 (offset 0, page_size 1): 1 of 2 allowed -> has next cursor, not truncated yet.
+    let p1 = adapter
+        .search(&CorpusSearchRequestDto {
+            source_id: source_id.clone(),
+            query: "alpha_token".into(),
+            path_prefix: None,
+            cursor: None,
+            page_size: Some(1),
+        })
+        .await
+        .unwrap();
+    assert_eq!(p1.hits.len(), 1);
+    assert_eq!(p1.next_cursor.as_deref(), Some("c:1"));
+    assert!(!p1.truncated);
+
+    // Page 2 (offset 1, page_size 1): reaches max_search_top_k = 2 while 3rd hit exists -> truncated!
+    let p2 = adapter
+        .search(&CorpusSearchRequestDto {
+            source_id,
+            query: "alpha_token".into(),
+            path_prefix: None,
+            cursor: p1.next_cursor,
+            page_size: Some(1),
+        })
+        .await
+        .unwrap();
+    assert_eq!(p2.hits.len(), 1);
+    assert!(p2.next_cursor.is_none());
+    assert!(p2.truncated);
+
+    manager.shutdown().await;
 }

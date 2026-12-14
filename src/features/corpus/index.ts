@@ -34,8 +34,6 @@ export type {
   CorpusSearchPageDto,
   CorpusSearchRequestDto,
   CorpusSearchRequestInput,
-  CorpusSortField,
-  CorpusSortOrder,
   CorpusSourceDto,
   CorpusSourceId,
   CorpusSourceRef,

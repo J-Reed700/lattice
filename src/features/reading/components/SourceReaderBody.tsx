@@ -285,11 +285,14 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
     error,
     isTooLarge: contentTooLarge,
     isBinary: contentBinary,
+    maxTextBytes: contentMaxTextBytes,
   } = useFileContent(
     shouldFetchContent ? (resolvedPreviewPath ?? (shouldResolveDocumentPath ? undefined : source.filePath)) : undefined,
     shouldFetchContent,
     corpusRef,
   );
+  const effectiveMaxPreviewSize =
+    isCorpusEntry && contentMaxTextBytes != null ? contentMaxTextBytes : MAX_PREVIEW_SIZE;
   const savedCitationText = source.excerpt?.trim() || source.content.trim();
   const showingSavedCitationText = Boolean(error && savedCitationText);
   const previewFilePath = resolvedPreviewPath ?? source.filePath;
@@ -454,7 +457,7 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
       isFileTooLarge={isFileTooLarge || contentTooLarge}
       isBinary={contentBinary}
       isFileLarge={isFileLarge}
-      maxPreviewSize={MAX_PREVIEW_SIZE}
+      maxPreviewSize={effectiveMaxPreviewSize}
       isLoading={viewerLoading}
       content={viewerContent}
       error={error}
@@ -555,18 +558,18 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
             total={total}
             onPrevious={canTravel ? () => stepCitation(-1) : undefined}
             onNext={canTravel ? () => stepCitation(1) : undefined}
-            onReference={() => handleReference(initialLocator.text)}
+            onReference={isCorpusEntry ? undefined : () => handleReference(initialLocator.text)}
             onAddToJournal={() => handleAddToJournal(initialLocator.text)}
-            onAskAbout={() => handleAskAbout(initialLocator.text)}
+            onAskAbout={isCorpusEntry ? undefined : () => handleAskAbout(initialLocator.text)}
           />
         )}
       </div>
 
       {captureDraft === null && <SelectionToolbar
         selection={selection}
-        onReference={handleReference}
+        onReference={isCorpusEntry ? undefined : handleReference}
         onAddToJournal={handleAddToJournal}
-        onAskAbout={handleAskAbout}
+        onAskAbout={isCorpusEntry ? undefined : handleAskAbout}
       />}
 
       {/* Footer */}

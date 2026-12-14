@@ -8,6 +8,11 @@
 
 const normalizeSlashes = (value: string): string => value.replace(/\\/g, '/');
 
+const isWindowsPath = (slashedPath: string): boolean =>
+  /^\/\/\?\//.test(slashedPath) ||
+  /^[a-zA-Z]:(?:\/|$)/.test(slashedPath) ||
+  /^\/\/[^/]/.test(slashedPath);
+
 const stripWindowsVerbatimPrefix = (slashedPath: string): string => {
   if (slashedPath.startsWith('//?/UNC/') || slashedPath.startsWith('//?/unc/')) {
     return `//${slashedPath.slice('//?/UNC/'.length)}`;
@@ -19,17 +24,25 @@ const stripWindowsVerbatimPrefix = (slashedPath: string): string => {
 };
 
 /**
- * Normalize a filesystem path for cross-platform equality/deduplication
- * (strips Windows `\\?\` verbatim prefixes, normalizes separators, drops
- * trailing slashes except root `/`, and folds case).
+ * Normalize a filesystem path for cross-platform equality/deduplication:
+ * strips Windows `\\?\` verbatim prefixes, normalizes separators, drops
+ * trailing slashes except root `/`, and folds case ONLY for Windows paths
+ * (drive letters, `\\?\`, or UNC) while preserving POSIX case sensitivity.
  */
 export function normalizePathForCompare(value: string): string {
-  const cleaned = stripWindowsVerbatimPrefix(normalizeSlashes(value).trim());
+  const slashed = normalizeSlashes(value).trim();
+  if (!slashed) {
+    return '';
+  }
+  const windows = isWindowsPath(slashed);
+  const cleaned = stripWindowsVerbatimPrefix(slashed);
   if (!cleaned) {
     return '';
   }
   const withoutTrailing = cleaned === '/' ? '/' : cleaned.replace(/\/+$/, '');
-  return withoutTrailing.toLowerCase();
+  return windows || isWindowsPath(withoutTrailing)
+    ? withoutTrailing.toLowerCase()
+    : withoutTrailing;
 }
 
 /**
@@ -57,11 +70,11 @@ export function buildExplorerUrl(
  * path relative to `rootPath`; otherwise `null`.
  */
 export function relativePathUnderRoot(filePath: string, rootPath: string): string | null {
-  const normalizedFile = stripWindowsVerbatimPrefix(normalizeSlashes(filePath).trim());
-  const normalizedRoot = stripWindowsVerbatimPrefix(normalizeSlashes(rootPath).trim()).replace(
-    /\/+$/,
-    '',
-  );
+  const rawFile = normalizeSlashes(filePath).trim();
+  const rawRoot = normalizeSlashes(rootPath).trim();
+  const windows = isWindowsPath(rawFile) || isWindowsPath(rawRoot);
+  const normalizedFile = stripWindowsVerbatimPrefix(rawFile);
+  const normalizedRoot = stripWindowsVerbatimPrefix(rawRoot).replace(/\/+$/, '');
   if (!normalizedFile || !normalizedRoot) {
     return null;
   }
@@ -72,8 +85,9 @@ export function relativePathUnderRoot(filePath: string, rootPath: string): strin
     return rest || null;
   }
 
-  // Case-insensitive fallback for macOS / Windows paths while preserving original casing.
-  if (normalizedFile.toLowerCase().startsWith(prefix.toLowerCase())) {
+  // Case-insensitive match ONLY for Windows paths (drive letters, verbatim, UNC);
+  // preserve POSIX case sensitivity.
+  if (windows && normalizedFile.toLowerCase().startsWith(prefix.toLowerCase())) {
     const rest = normalizedFile.slice(prefix.length).replace(/^\/+/, '');
     return rest || null;
   }

@@ -6,7 +6,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { ApiProvider, type ApiClient } from '@/contexts/ApiContext';
 import { SourceReaderBody } from '@/features/reading/components/SourceReaderBody';
 import { ImageViewer } from '@/features/reading/components/viewers/ImageViewer';
-import type { SourceWithMetadata } from '@/types/conversation';
+import type { PassageLocator, SourceWithMetadata } from '@/types/conversation';
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   corpusRevealEntry: vi.fn(),
   readFileContent: vi.fn(),
   savedWebArticle: vi.fn(),
+  selection: { text: '', rect: null as DOMRect | null },
 }));
 
 vi.mock('react-router', () => ({
@@ -30,21 +31,35 @@ vi.mock('@/shared/conversations/conversationsStore', () => ({
       loadConversationLinkedDocuments: vi.fn(),
     }),
 }));
-vi.mock('@/features/reading', () => ({
-  PassageHighlighter: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  SelectionToolbar: () => null,
-  useTextSelection: () => null,
-}));
+vi.mock('@/features/reading', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/reading')>();
+  return {
+    ...actual,
+    PassageHighlighter: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+    useTextSelection: () => mocks.selection,
+  };
+});
 vi.mock('@/features/reading/snapshot/api', () => ({
   getWebPageSnapshot: vi.fn().mockResolvedValue(null),
   captureWebPageSnapshot: vi.fn(),
   listWebPageSnapshots: vi.fn(),
 }));
-vi.mock('@/features/reading/components/CitationRail', () => ({ CitationRail: () => null }));
 vi.mock('@/features/reading/components/JournalCapturePreview', () => ({ JournalCapturePreview: () => null }));
 vi.mock('@/features/reading/components/viewers/TextViewer', () => ({
   TextViewer: ({ content }: { content: string }) => <div data-testid="corpus-text">{content}</div>,
 }));
+
+async function readBlobText(blob: Blob): Promise<string> {
+  if (typeof blob.text === 'function') {
+    return blob.text();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read Blob'));
+    reader.readAsText(blob);
+  });
+}
 
 function makeApi(): ApiClient {
   return {
@@ -78,14 +93,17 @@ const makeCorpusSource = (overrides: Partial<SourceWithMetadata> = {}): SourceWi
   ...overrides,
 });
 
-function renderReader(source: SourceWithMetadata) {
+function renderReader(
+  source: SourceWithMetadata,
+  extra: Partial<React.ComponentProps<typeof SourceReaderBody>> = {},
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onClose = vi.fn();
   render(
     <ApiProvider client={makeApi()}>
       <QueryClientProvider client={client}>
         <Dialog open>
-          <SourceReaderBody presentation="dialog" source={source} onClose={onClose} />
+          <SourceReaderBody presentation="dialog" source={source} onClose={onClose} {...extra} />
         </Dialog>
       </QueryClientProvider>
     </ApiProvider>,
@@ -96,6 +114,7 @@ function renderReader(source: SourceWithMetadata) {
 describe('SourceReaderBody with corpusRef', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.selection = { text: '', rect: null };
   });
 
   it('reads text via corpusReadEntry instead of readFileContent and navigates to Explorer at line', async () => {
@@ -113,6 +132,7 @@ describe('SourceReaderBody with corpusRef', () => {
         lineCount: 1,
         binary: false,
         tooLarge: false,
+        maxTextBytes: 2 * 1024 * 1024,
         rootPath: '/Users/ada/repo',
       },
     });
@@ -139,7 +159,60 @@ describe('SourceReaderBody with corpusRef', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it('surfaces tooLarge and binary responses cleanly with Open in Explorer action', async () => {
+  it('hides Ask about and Save as reference for corpus workspace files in both selection toolbar and citation rail', async () => {
+    mocks.selection = {
+      text: 'pub fn hello() {}',
+      rect: {
+        top: 80,
+        left: 20,
+        width: 120,
+        height: 20,
+        right: 140,
+        bottom: 100,
+        x: 20,
+        y: 80,
+        toJSON: () => ({}),
+      } as DOMRect,
+    };
+    mocks.corpusReadEntry.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        sourceId: 'explorer:abc',
+        path: 'src/lib.rs',
+        name: 'lib.rs',
+        mimeType: 'text/plain',
+        language: 'rust',
+        sizeBytes: 512,
+        modifiedAt: null,
+        text: 'pub fn hello() {}',
+        lineCount: 1,
+        binary: false,
+        tooLarge: false,
+        maxTextBytes: 2 * 1024 * 1024,
+        rootPath: '/Users/ada/repo',
+      },
+    });
+
+    const locator: PassageLocator = {
+      chunkId: 'corpus:explorer:abc:src/lib.rs#L12',
+      text: 'pub fn hello() {}',
+    };
+    renderReader(makeCorpusSource(), { initialLocator: locator });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('corpus-text')).toHaveTextContent('pub fn hello() {}');
+    });
+
+    // Both SelectionToolbar and CitationRail mounted (each exposes Add to journal),
+    // while Reference and Ask about are completely hidden for corpus entries.
+    expect(screen.getAllByRole('button', { name: 'Add to journal' }).length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByRole('button', { name: /Reference/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Ask about/i })).not.toBeInTheDocument();
+  });
+
+  it('surfaces tooLarge corpus text responses with the accurate 2 MB preview limit message', async () => {
+    const threeMb = 3 * 1024 * 1024;
+    const twoMb = 2 * 1024 * 1024;
     mocks.corpusReadEntry.mockResolvedValueOnce({
       ok: true,
       data: {
@@ -148,20 +221,24 @@ describe('SourceReaderBody with corpusRef', () => {
         name: 'dump.txt',
         mimeType: 'text/plain',
         language: null,
-        sizeBytes: 25_000_000,
+        sizeBytes: threeMb,
         modifiedAt: null,
         text: null,
         lineCount: null,
         binary: false,
         tooLarge: true,
+        maxTextBytes: twoMb,
         rootPath: '/Users/ada/repo',
       },
     });
 
-    renderReader(makeCorpusSource({ fileName: 'dump.txt', fileSizeBytes: 25_000_000 }));
+    renderReader(makeCorpusSource({ fileName: 'dump.txt', fileSizeBytes: threeMb }));
     await waitFor(() => {
       expect(screen.getByText('File too large to preview')).toBeInTheDocument();
     });
+    expect(
+      screen.getByText('This file is 3 MB. Preview limit is 2 MB.'),
+    ).toBeInTheDocument();
   });
 
   it('surfaces binary corpus entries without crashing', async () => {
@@ -179,6 +256,7 @@ describe('SourceReaderBody with corpusRef', () => {
         lineCount: null,
         binary: true,
         tooLarge: false,
+        maxTextBytes: 2 * 1024 * 1024,
         rootPath: '/Users/ada/repo',
       },
     });
@@ -195,8 +273,9 @@ describe('ImageViewer with corpusRef', () => {
     vi.clearAllMocks();
   });
 
-  it('loads corpus SVG bytes via corpusReadEntryBytes, sanitizes scripts, and revokes object URL on unmount', async () => {
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><circle r="5"/></svg>';
+  it('loads corpus SVG bytes via corpusReadEntryBytes, sanitizes scripts/handlers, and revokes object URL on unmount', async () => {
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(2)"><script>alert(1)</script><circle r="5" onerror="alert(3)"/></svg>';
     mocks.corpusReadEntryBytes.mockResolvedValueOnce({
       ok: true,
       data: new TextEncoder().encode(svg),
@@ -224,6 +303,13 @@ describe('ImageViewer with corpusRef', () => {
     expect(mocks.corpusReadEntryBytes).toHaveBeenCalledWith('explorer:abc', 'logo.svg');
     expect(createdBlob).not.toBeNull();
     expect(createdBlob!.type).toBe('image/svg+xml');
+
+    const sanitizedSvg = await readBlobText(createdBlob!);
+    expect(sanitizedSvg).toContain('<circle');
+    expect(sanitizedSvg).not.toMatch(/<script/i);
+    expect(sanitizedSvg).not.toMatch(/alert\(/i);
+    expect(sanitizedSvg).not.toMatch(/onerror/i);
+    expect(sanitizedSvg).not.toMatch(/onload/i);
 
     unmount();
     expect(revokeSpy).toHaveBeenCalledWith('blob:corpus-svg');

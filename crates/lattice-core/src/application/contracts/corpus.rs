@@ -5,7 +5,7 @@
 
 use crate::domain::corpus::{
     CorpusCapabilities, CorpusEntryKind, CorpusIndexState, CorpusListMode, CorpusSearchMatchKind,
-    CorpusSortField, CorpusSortOrder, CorpusSourceId,
+    CorpusSourceId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -77,8 +77,6 @@ pub struct CorpusListRequestDto {
     pub mode: CorpusListMode,
     pub query: Option<String>,
     pub extension: Option<String>,
-    pub sort_field: Option<CorpusSortField>,
-    pub sort_order: Option<CorpusSortOrder>,
     pub cursor: Option<String>,
     pub page_size: Option<u32>,
 }
@@ -109,6 +107,9 @@ pub struct CorpusEntryContentDto {
     pub line_count: Option<u32>,
     pub binary: bool,
     pub too_large: bool,
+    /// Maximum inline text size in bytes enforced by the provider before
+    /// returning `too_large = true` (e.g. 2 MiB for Explorer).
+    pub max_text_bytes: Option<u64>,
     pub root_path: Option<String>,
 }
 
@@ -146,4 +147,7 @@ pub struct CorpusSearchPageDto {
     pub hits: Vec<CorpusSearchHitDto>,
     pub next_cursor: Option<String>,
     pub index_state: CorpusIndexState,
+    /// True only when ranked search stopped at the physical candidate buffer
+    /// guard (`MAX_SEARCH_TOP_K`) while additional matches remained.
+    pub truncated: bool,
 }

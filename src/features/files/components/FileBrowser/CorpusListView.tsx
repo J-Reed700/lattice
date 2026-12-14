@@ -8,8 +8,6 @@ import { FileBrowserSkeleton } from '@/components/Skeleton';
 import {
   useCorpusEntriesInfiniteQuery,
   type CorpusEntryDto,
-  type CorpusSortField,
-  type CorpusSortOrder,
   type CorpusSourceDto,
 } from '@/features/corpus';
 import type { DocumentMetadata } from '@/types/fileBrowser';
@@ -21,8 +19,6 @@ import { FileIcon } from './FileIcon';
 
 interface CorpusListViewProps {
   source: CorpusSourceDto;
-  sortField: CorpusSortField;
-  sortOrder: CorpusSortOrder;
   onEntryOpen: (_entry: CorpusEntryDto) => void;
   onEntryContextMenu: (_event: React.MouseEvent, _entry: CorpusEntryDto) => void;
   onOpenInExplorer?: (_rootPath: string, _entryPath?: string) => void;
@@ -69,8 +65,6 @@ function formatEntryMeta(entry: CorpusEntryDto): string {
  */
 export function CorpusListView({
   source,
-  sortField,
-  sortOrder,
   onEntryOpen,
   onEntryContextMenu,
   onOpenInExplorer,
@@ -79,8 +73,6 @@ export function CorpusListView({
 
   const query = useCorpusEntriesInfiniteQuery(source.id, {
     mode: 'flat',
-    sortField,
-    sortOrder,
   });
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
 
@@ -89,7 +81,8 @@ export function CorpusListView({
     [query.data],
   );
 
-  const rowCount = entries.length + (hasNextPage ? 1 : 0);
+  const showFooterRow = hasNextPage || isFetchNextPageError;
+  const rowCount = entries.length + (showFooterRow ? 1 : 0);
 
   const virtualizer = useVirtualizer({
     count: rowCount,
@@ -125,10 +118,17 @@ export function CorpusListView({
     return <FileBrowserSkeleton view="list" count={10} />;
   }
 
-  if (query.isError) {
+  if (query.isError && entries.length === 0) {
     const message = query.error instanceof Error ? query.error.message : 'Failed to load entries.';
     return <ErrorState message={message} />;
   }
+
+  const refreshErrorMessage =
+    query.isError && !isFetchNextPageError && entries.length > 0
+      ? query.error instanceof Error
+        ? query.error.message
+        : 'Could not refresh files.'
+      : null;
 
   if (entries.length === 0) {
     return (
@@ -158,6 +158,23 @@ export function CorpusListView({
       ref={parentRef}
       className="min-h-0 max-h-full overflow-y-auto rounded-xl border border-border-subtle bg-surface"
     >
+      {refreshErrorMessage ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 border-b border-border-subtle bg-danger-muted/50 px-3.5 py-2 text-xs text-danger-fg"
+        >
+          <span>{refreshErrorMessage}</span>
+          <button
+            type="button"
+            onClick={() => {
+              void query.refetch();
+            }}
+            className="shrink-0 font-medium underline underline-offset-2"
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
       <div style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}>
         {virtualItems.map((virtualRow) => {
           const isLoaderRow = virtualRow.index >= entries.length;

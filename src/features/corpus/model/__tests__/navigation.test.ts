@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildExplorerUrl, relativePathUnderRoot } from '../navigation';
+import { buildExplorerUrl, normalizePathForCompare, relativePathUnderRoot } from '../navigation';
 
 describe('buildExplorerUrl', () => {
   it('encodes root path only when path and line are omitted', () => {
@@ -47,5 +47,26 @@ describe('relativePathUnderRoot', () => {
     expect(relativePathUnderRoot('/Users/ada/Notes2/rye.md', '/Users/ada/Notes')).toBeNull();
     expect(relativePathUnderRoot('/Users/ada/Notes', '/Users/ada/Notes')).toBeNull();
     expect(relativePathUnderRoot('https://example.com/a', '/Users/ada/Notes')).toBeNull();
+  });
+
+  it('preserves POSIX case sensitivity while matching Windows paths case-insensitively', () => {
+    expect(relativePathUnderRoot('/tmp/Repo/file.ts', '/tmp/repo')).toBeNull();
+    expect(relativePathUnderRoot('C:\\Repo\\Sub\\file.ts', 'c:/repo')).toBe('Sub/file.ts');
+    expect(relativePathUnderRoot('\\\\?\\C:\\Repo\\file.ts', 'C:\\repo')).toBe('file.ts');
+  });
+});
+
+describe('normalizePathForCompare', () => {
+  it('preserves case sensitivity on POSIX paths', () => {
+    expect(normalizePathForCompare('/tmp/Repo')).not.toBe(normalizePathForCompare('/tmp/repo'));
+    expect(normalizePathForCompare('/tmp/Repo/')).toBe('/tmp/Repo');
+  });
+
+  it('normalizes case, separators, and verbatim/UNC prefixes on Windows paths', () => {
+    expect(normalizePathForCompare('C:\\Repo')).toBe(normalizePathForCompare('c:/repo'));
+    expect(normalizePathForCompare('\\\\?\\C:\\Repo')).toBe(normalizePathForCompare('C:\\repo'));
+    expect(normalizePathForCompare('\\\\?\\UNC\\Server\\Share\\Repo')).toBe(
+      normalizePathForCompare('//server/share/repo'),
+    );
   });
 });

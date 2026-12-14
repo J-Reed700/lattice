@@ -7,11 +7,9 @@ import { Button } from '@/components/ui/button';
 import type {
   CorpusEntryDto,
   CorpusSearchHitDto,
-  CorpusSortField,
-  CorpusSortOrder,
   CorpusSourceDto,
 } from '@/features/corpus';
-import type { SortField, SortOrder, ViewMode } from '@/types/fileBrowser';
+import type { ViewMode } from '@/types/fileBrowser';
 
 import { CorpusContextMenu } from './CorpusContextMenu';
 import { CorpusListView } from './CorpusListView';
@@ -22,23 +20,8 @@ interface CorpusBrowserViewProps {
   source: CorpusSourceDto;
   viewMode: ViewMode;
   searchQuery: string;
-  sortField: SortField;
-  sortOrder: SortOrder;
   onEntryOpen: (_source: CorpusSourceDto, _entry: CorpusEntryDto, _hit?: CorpusSearchHitDto) => void;
   onOpenInExplorer: (_rootPath: string, _entryPath?: string, _line?: number | null) => void;
-}
-
-function mapSortField(sortField: SortField): CorpusSortField {
-  switch (sortField) {
-    case 'name':
-      return 'name';
-    case 'size':
-      return 'size';
-    case 'modified':
-      return 'modified';
-    default:
-      return 'path';
-  }
 }
 
 export function describeCorpusStatus(source: CorpusSourceDto): string {
@@ -68,8 +51,6 @@ export function CorpusBrowserView({
   source,
   viewMode,
   searchQuery,
-  sortField,
-  sortOrder,
   onEntryOpen,
   onOpenInExplorer,
 }: CorpusBrowserViewProps) {
@@ -111,8 +92,6 @@ export function CorpusBrowserView({
   const canOpenInExplorer = Boolean(source.capabilities.openInExplorer && source.rootPath);
   const statusLine = describeCorpusStatus(source);
   const hasSearchQuery = searchQuery.trim().length > 0 && source.capabilities.searchable;
-  const corpusSortField = mapSortField(sortField);
-  const corpusSortOrder: CorpusSortOrder = sortOrder;
 
   const isUnavailable =
     !source.exists ||
@@ -195,8 +174,6 @@ export function CorpusBrowserView({
         ) : (
           <CorpusListView
             source={source}
-            sortField={corpusSortField}
-            sortOrder={corpusSortOrder}
             onEntryOpen={handleEntryOpen}
             onEntryContextMenu={handleContextMenu}
             onOpenInExplorer={onOpenInExplorer}
