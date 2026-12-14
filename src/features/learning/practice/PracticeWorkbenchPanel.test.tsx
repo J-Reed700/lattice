@@ -8,7 +8,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import '@/tests/interactionDom';
 
-import { LEARNER_TEXT_MAX_CHARS } from '@/features/learning/model/learnerTextLimit';
 import { PracticeWorkbenchPanel } from '@/features/learning/practice/PracticeWorkbenchPanel';
 import { ReaderPane } from '@/features/reading/components/ReaderPane';
 import { useCitationDisplayStore } from '@/features/reading/stores/citationDisplayStore';
@@ -314,11 +313,11 @@ describe('Learning Studio grounded practice workbench', () => {
     expect(screen.getByRole('textbox', { name: 'Your response' })).toHaveValue(first.text);
   });
 
-  it('lets a guided answer run as long as a chat message may', async () => {
+  it('leaves a guided answer free of arbitrary maxlength caps', async () => {
     currentSession!.summary.taskKind = 'guided';
     currentWorkspace.sessions = [{ ...currentSession!.summary }];
     renderWorkbench(lesson, true);
-    expect(await screen.findByRole('textbox', { name: 'Your working' })).toHaveAttribute('maxlength', String(LEARNER_TEXT_MAX_CHARS));
+    expect(await screen.findByRole('textbox', { name: 'Your working' })).not.toHaveAttribute('maxlength');
   });
 
   it('enforces No help and opens only frozen versions after submission', async () => {

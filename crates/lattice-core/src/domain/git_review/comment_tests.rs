@@ -212,15 +212,16 @@ fn a_comment_body_is_trimmed_and_cannot_be_empty() {
 }
 
 #[test]
-fn a_comment_body_is_at_most_64_kib_of_bytes_once_trimmed() {
-    assert!(CommentBody::parse(&"a".repeat(65_536)).is_ok());
-    let err = CommentBody::parse(&"a".repeat(65_537)).unwrap_err();
-    assert!(err.to_string().contains("64 KiB"), "{err}");
+fn a_comment_body_is_at_most_1_mib_of_bytes_once_trimmed() {
+    assert!(CommentBody::parse(&"a".repeat(CommentBody::MAX_BYTES)).is_ok());
+    let err = CommentBody::parse(&"a".repeat(CommentBody::MAX_BYTES + 1)).unwrap_err();
+    assert!(err.to_string().contains("1024 KiB"), "{err}");
     // The limit is on what is kept, not on the padding around it.
-    assert!(CommentBody::parse(&format!("  {}  \n", "a".repeat(65_536))).is_ok());
-    // Bytes, not characters: three-byte characters.
-    assert!(CommentBody::parse(&"€".repeat(21_845)).is_ok());
-    assert!(CommentBody::parse(&"€".repeat(21_846)).is_err());
+    assert!(CommentBody::parse(&format!("  {}  \n", "a".repeat(CommentBody::MAX_BYTES))).is_ok());
+    // Bytes, not characters: three-byte characters (349,525 * 3 = 1,048,575 <= 1 MiB).
+    let fits_euros = CommentBody::MAX_BYTES / "€".len();
+    assert!(CommentBody::parse(&"€".repeat(fits_euros)).is_ok());
+    assert!(CommentBody::parse(&"€".repeat(fits_euros + 1)).is_err());
 }
 
 #[test]
@@ -233,10 +234,10 @@ fn a_suggestion_is_kept_as_written_and_may_be_empty() {
 }
 
 #[test]
-fn a_suggestion_is_at_most_64_kib_of_bytes() {
-    assert!(Suggestion::parse(&"a".repeat(65_536)).is_ok());
-    let err = Suggestion::parse(&"a".repeat(65_537)).unwrap_err();
-    assert!(err.to_string().contains("64 KiB"), "{err}");
+fn a_suggestion_is_at_most_1_mib_of_bytes() {
+    assert!(Suggestion::parse(&"a".repeat(Suggestion::MAX_BYTES)).is_ok());
+    let err = Suggestion::parse(&"a".repeat(Suggestion::MAX_BYTES + 1)).unwrap_err();
+    assert!(err.to_string().contains("1024 KiB"), "{err}");
 }
 
 // ---- constructors ----------------------------------------------------------------------------------

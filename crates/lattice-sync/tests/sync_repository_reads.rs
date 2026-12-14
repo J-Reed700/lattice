@@ -200,3 +200,28 @@ async fn registering_a_device_again_renames_it_in_place(pool: PgPool) {
         .unwrap();
     assert_ne!(other_user.id, first.id, "devices are scoped to their user");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires a disposable PostgreSQL DATABASE_URL"]
+async fn pull_returns_all_pending_conflicts_past_two_hundred(pool: PgPool) {
+    let repo = PgSyncRepository::new(Database::from(pool));
+    let writer = device(&repo, 11, "desktop").await;
+    let reader = device(&repo, 11, "tablet").await;
+
+    let initial: Vec<PushChange> = (0..205)
+        .map(|idx| create(&format!("note-{idx:03}.md")))
+        .collect();
+    let seeded = repo.push_changes(11, writer, initial).await.unwrap();
+    assert_eq!(seeded.accepted_paths.len(), 205);
+
+    let conflicting: Vec<PushChange> = (0..205)
+        .map(|idx| create(&format!("note-{idx:03}.md")))
+        .collect();
+    let stale = repo.push_changes(11, writer, conflicting).await.unwrap();
+    assert_eq!(stale.conflicts.len(), 205);
+
+    let pulled = repo.pull_changes(11, reader, 0, 50).await.unwrap();
+    assert_eq!(pulled.conflicts.len(), 205);
+    assert_eq!(pulled.conflicts[0].path, "note-000.md");
+    assert_eq!(pulled.conflicts[204].path, "note-204.md");
+}

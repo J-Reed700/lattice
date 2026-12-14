@@ -358,20 +358,6 @@ impl ConversationRepository {
         .await
         .map_err(MemoryCommitError::database)?;
 
-        // Bounded event retention. Deleting an event never touches item
-        // evidence: they are separate tables with no cascade between them.
-        sqlx::query(
-            "DELETE FROM conversation_memory_events \
-             WHERE conversation_id = ? AND id NOT IN ( \
-                SELECT id FROM conversation_memory_events WHERE conversation_id = ? \
-                ORDER BY memory_revision DESC, created_at DESC LIMIT 100)",
-        )
-        .bind(conversation_id)
-        .bind(conversation_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(MemoryCommitError::database)?;
-
         let (mandatory, optional) = Self::count_active(&mut tx, conversation_id).await?;
         tx.commit().await.map_err(MemoryCommitError::database)?;
 

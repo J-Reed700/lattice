@@ -381,4 +381,54 @@ describe('batchUrlImportRunner (real runner)', () => {
     expect(api.fetchUrlPreview).toHaveBeenCalledExactlyOnceWith('https://example.org/quick');
     expect(useBatchUrlImportStore.getState().items).toHaveLength(1);
   });
+
+  it('bounds concurrent fetchUrlPreview calls to 6 while resolving all pasted URLs', async () => {
+    let activeCount = 0;
+    let peakActive = 0;
+    const resolvers: Array<() => void> = [];
+
+    const api = createFakeApi({
+      fetchUrlPreview: vi.fn((url: string) => {
+        activeCount += 1;
+        peakActive = Math.max(peakActive, activeCount);
+        return new Promise<Awaited<ReturnType<ApiClient['fetchUrlPreview']>>>((resolve) => {
+          resolvers.push(() => {
+            activeCount -= 1;
+            resolve({
+              ok: true as const,
+              data: {
+                url,
+                title: `Title ${url}`,
+                siteName: 'Example',
+                readingTimeMinutes: 1,
+                wordCount: 100,
+              } as UrlPreview,
+            });
+          });
+        });
+      }),
+    });
+
+    const urls = Array.from({ length: 18 }, (_, i) => `https://example.org/page-${i}`);
+    setBatchUrlText(urls.join('\n'), api);
+    await vi.advanceTimersByTimeAsync(500);
+    await Promise.resolve();
+
+    expect(useBatchUrlImportStore.getState().items).toHaveLength(18);
+    expect(activeCount).toBe(6);
+    expect(peakActive).toBe(6);
+
+    while (resolvers.length > 0) {
+      const next = resolvers.shift();
+      next?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+
+    expect(peakActive).toBe(6);
+    expect(api.fetchUrlPreview).toHaveBeenCalledTimes(18);
+    expect(
+      useBatchUrlImportStore.getState().items.every((item) => item.status === 'ready'),
+    ).toBe(true);
+  });
 });

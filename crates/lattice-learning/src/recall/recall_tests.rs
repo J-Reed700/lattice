@@ -773,3 +773,103 @@ async fn an_accepted_deck_card_with_a_long_option_joins_recall() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn recall_supports_more_than_eight_options_and_prioritizes_pending_duplicates_past_500(
+) -> Result<()> {
+    let pool = tests::pool().await?;
+    let db = Database::new(pool.clone());
+    let program = active_program(&db).await?;
+    let pid = program.summary.id.clone();
+    let recall = LearningRecallRepository::new(db);
+
+    let nine_options: Vec<String> = (0..9).map(|i| format!("Choice {i}")).collect();
+    let card_a = id();
+    recall
+        .save_card(&SaveLearningRecallCardRequestDto {
+            operation_id: id(),
+            program_id: pid.clone(),
+            card_id: card_a.clone(),
+            expected_content_revision: None,
+            format: LearningRecallCardFormat::MultipleChoice,
+            content: LearningRecallContentDto {
+                prompt: "Which of the nine choices is Choice 8?".into(),
+                answer: "Choice 8".into(),
+                explanation: "Choice 8 matches.".into(),
+                options: nine_options.clone(),
+                correct_option_index: Some(8),
+                language: None,
+                cloze_deletions: vec![],
+            },
+            source_version_ids: vec![],
+            change_reason: "Nine-option card".into(),
+        })
+        .await?;
+
+    let card_b = id();
+    recall
+        .save_card(&SaveLearningRecallCardRequestDto {
+            operation_id: id(),
+            program_id: pid.clone(),
+            card_id: card_b.clone(),
+            expected_content_revision: None,
+            format: LearningRecallCardFormat::QuestionAnswer,
+            content: LearningRecallContentDto {
+                prompt: "Distinct prompt".into(),
+                answer: "Distinct answer".into(),
+                explanation: "Explanation".into(),
+                options: vec![],
+                correct_option_index: None,
+                language: None,
+                cloze_deletions: vec![],
+            },
+            source_version_ids: vec![],
+            change_reason: "Second card".into(),
+        })
+        .await?;
+
+    let (low_id, high_id) = if card_a < card_b {
+        (card_a.clone(), card_b.clone())
+    } else {
+        (card_b.clone(), card_a.clone())
+    };
+    for index in 0..515_i64 {
+        let status = if index % 2 == 0 {
+            "dismissed"
+        } else {
+            "confirmed"
+        };
+        sqlx::query("INSERT INTO learning_recall_duplicate_suggestions(id,program_id,card_id,possible_duplicate_card_id,reason,similarity,status,created_at,decided_at) VALUES(?,?,?,?,?,0.8,?,?,?)")
+            .bind(id())
+            .bind(&pid)
+            .bind(&low_id)
+            .bind(&high_id)
+            .bind(format!("historical-{index}"))
+            .bind(status)
+            .bind(1_000 + index)
+            .bind(2_000 + index)
+            .execute(&pool)
+            .await?;
+    }
+    let pending_id = id();
+    sqlx::query("INSERT INTO learning_recall_duplicate_suggestions(id,program_id,card_id,possible_duplicate_card_id,reason,similarity,status,created_at) VALUES(?,?,?,?,?,0.95,'pending',?)")
+        .bind(&pending_id)
+        .bind(&pid)
+        .bind(&low_id)
+        .bind(&high_id)
+        .bind("active-pending")
+        .bind(99_999_i64)
+        .execute(&pool)
+        .await?;
+
+    let workspace = recall.workspace(&pid).await?;
+    let saved_mc = workspace.cards.iter().find(|c| c.id == card_a).unwrap();
+    assert_eq!(saved_mc.content.options, nine_options);
+    assert!(workspace.duplicates.len() >= 516);
+    assert_eq!(workspace.duplicates[0].id, pending_id);
+    assert_eq!(
+        workspace.duplicates[0].status,
+        LearningRecallDuplicateStatus::Pending
+    );
+    Ok(())
+}

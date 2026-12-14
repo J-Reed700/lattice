@@ -669,3 +669,54 @@ async fn converting_a_card_ends_its_undo_chain() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn multiple_choice_card_edits_scale_past_eight_options() -> Result<()> {
+    let pool = tests::pool().await?;
+    let db = Database::new(pool);
+    let program = active_program(&db).await?;
+    let pid = program.summary.id.clone();
+    let recall = LearningRecallRepository::new(db.clone());
+    let options: Vec<String> = (0..8).map(|i| format!("Option {i}")).collect();
+    let created = save_request(
+        &pid,
+        LearningRecallCardFormat::MultipleChoice,
+        LearningRecallContentDto {
+            prompt: "Pick Option 3.".into(),
+            answer: "Option 3".into(),
+            explanation: "Option 3 is the answer.".into(),
+            options,
+            correct_option_index: Some(3),
+            language: None,
+            cloze_deletions: vec![],
+        },
+    );
+    let card_id = created.card_id.clone();
+    recall.save_card(&created).await?;
+
+    let edits = content_edits(&db)?;
+    let opened = edits.open(&card_ref(&card_id)).await?;
+    let initial_revision = opened.revision.clone();
+    let applied = edits
+        .apply(&edit_request(
+            &card_id,
+            opened.revision,
+            vec![
+                EditOp::Add {
+                    path: "/choices/-".into(),
+                    value: json!({"text": "Option 8", "correct": false}),
+                },
+                EditOp::Add {
+                    path: "/choices/-".into(),
+                    value: json!({"text": "Option 9", "correct": false}),
+                },
+            ],
+        ))
+        .await?;
+    assert_ne!(applied.revision, initial_revision);
+    let workspace = recall.workspace(&pid).await?;
+    let card = workspace.cards.iter().find(|c| c.id == card_id).unwrap();
+    assert_eq!(card.content.options.len(), 10);
+    assert_eq!(card.content.correct_option_index, Some(3));
+    Ok(())
+}

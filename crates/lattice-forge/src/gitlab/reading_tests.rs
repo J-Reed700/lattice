@@ -565,3 +565,53 @@ fn a_commit_id_gitlab_sends_that_isnt_one_is_unusable() {
     assert!(commit_summary(commit_item(json!({ "id": "short" }))).is_err());
     assert!(commit_summary(commit_item(json!({ "parent_ids": ["short"] }))).is_err());
 }
+
+#[tokio::test]
+async fn list_requests_paginates_across_multiple_pages() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v4/user"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(user("bob", 2)))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/acme%2Fwidgets/merge_requests"))
+        .respond_with(|request: &Request| {
+            let page: u64 = request
+                .url
+                .query_pairs()
+                .find(|(name, _)| name == "page")
+                .and_then(|(_, value)| value.parse().ok())
+                .unwrap_or(1);
+            let mut mr = mr_json();
+            mr["iid"] = json!(page);
+            mr["title"] = json!(format!("MR {page}"));
+            let mut response = ResponseTemplate::new(200).set_body_json(json!([mr]));
+            if page < 3 {
+                response = response.insert_header("x-next-page", (page + 1).to_string().as_str());
+            }
+            response
+        })
+        .mount(&server)
+        .await;
+
+    let (forge, _dir) = crate::test_support::gitlab_for(&server);
+    let project = ForgeProject {
+        host: ForgeHost::parse("gitlab.test").unwrap(),
+        kind: ForgeKind::GitLab,
+        path: ProjectPath::parse("acme/widgets").unwrap(),
+        web_url: "https://gitlab.test/acme/widgets".to_owned(),
+    };
+    let listed = forge
+        .list_requests(&project, &ChangeRequestQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 3);
+    assert_eq!(
+        listed.iter().map(|s| s.cr.number).collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+}

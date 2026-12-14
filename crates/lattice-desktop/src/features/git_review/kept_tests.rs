@@ -14,7 +14,19 @@ fn held(seed: u32, size: u64, kept_at: i64, anchored: bool, needed: bool) -> Hel
         size,
         kept_at,
         anchored,
+        latest: false,
         needed,
+    }
+}
+
+fn held_latest(seed: u32, size: u64, kept_at: i64) -> Held {
+    Held {
+        blob: blob(seed),
+        size,
+        kept_at,
+        anchored: false,
+        latest: true,
+        needed: true,
     }
 }
 
@@ -51,15 +63,16 @@ fn over_the_bound_the_oldest_unanchored_version_goes_before_an_anchored_one() {
 }
 
 #[test]
-fn an_anchored_version_goes_only_when_nothing_else_is_left_and_the_oldest_goes_first() {
+fn latest_and_anchored_versions_are_never_evicted_even_past_the_cap() {
     let versions = vec![
-        held(1, 10, 5, true, true),
-        held(2, 10, 1, true, true),
+        held(1, 10, 5, true, false),
+        held_latest(2, 10, 1),
         held(3, 10, 9, false, true),
+        held(4, 10, 2, false, true),
     ];
 
-    assert_eq!(eviction(&versions, 10), vec![blob(3), blob(2)]);
-    assert_eq!(eviction(&versions, 0), vec![blob(3), blob(2), blob(1)]);
+    assert_eq!(eviction(&versions, 25), vec![blob(4), blob(3)]);
+    assert_eq!(eviction(&versions, 0), vec![blob(4), blob(3)]);
 }
 
 #[test]
@@ -69,17 +82,30 @@ fn versions_of_one_age_go_in_a_fixed_order() {
     assert_eq!(eviction(&versions, 10), vec![blob(3)]);
 }
 
+#[test]
+fn blob_max_bytes_matches_editor_text_ceiling() {
+    assert_eq!(
+        BLOB_MAX_BYTES,
+        lattice_core::domain::file_edit::MAX_TEXT_BYTES as u64
+    );
+}
+
 proptest! {
     #[test]
-    fn what_a_review_keeps_always_fits_and_anchors_outlast_the_rest(
-        entries in prop::collection::vec((1u64..60, any::<bool>(), any::<bool>()), 0..24),
+    fn latest_and_anchored_stay_and_evictable_versions_trim_to_cap(
+        entries in prop::collection::vec((1u64..60, any::<bool>(), any::<bool>(), any::<bool>()), 0..24),
         cap in 0u64..400,
     ) {
         let versions: Vec<Held> = entries
             .iter()
             .enumerate()
-            .map(|(index, (size, anchored, needed))| {
-                held(u32::try_from(index).unwrap(), *size, i64::try_from(index).unwrap(), *anchored, *needed)
+            .map(|(index, (size, anchored, latest, needed))| Held {
+                blob: blob(u32::try_from(index).unwrap()),
+                size: *size,
+                kept_at: i64::try_from(index).unwrap(),
+                anchored: *anchored,
+                latest: *latest,
+                needed: *needed,
             })
             .collect();
 
@@ -89,14 +115,20 @@ proptest! {
         unique.sort();
         unique.dedup();
         prop_assert_eq!(unique.len(), dropped.len(), "a version goes once");
+        prop_assert!(
+            versions
+                .iter()
+                .filter(|v| v.anchored || v.latest)
+                .all(|v| !dropped.contains(&v.blob)),
+            "latest and anchored blobs are never evicted"
+        );
         let left: Vec<&Held> = versions.iter().filter(|version| !dropped.contains(&version.blob)).collect();
-        prop_assert!(left.iter().map(|version| version.size).sum::<u64>() <= cap);
-        prop_assert!(left.iter().all(|version| version.anchored || version.needed));
-        let anchored_went = versions.iter().any(|version| version.anchored && dropped.contains(&version.blob));
-        if anchored_went {
+        prop_assert!(left.iter().all(|version| version.anchored || version.latest || version.needed));
+        let left_bytes: u64 = left.iter().map(|version| version.size).sum();
+        if left_bytes > cap {
             prop_assert!(
-                left.iter().all(|version| version.anchored),
-                "an anchored version went while one nothing is anchored to stayed"
+                left.iter().all(|version| version.anchored || version.latest),
+                "only protected latest/anchored versions may exceed cap"
             );
         }
     }

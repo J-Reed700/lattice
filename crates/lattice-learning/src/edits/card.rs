@@ -189,7 +189,7 @@ impl ContentKind for CardKind {
                 label: "Choices".into(),
                 item_label: "Choice".into(),
                 min_items: 2,
-                max_items: Some(8),
+                max_items: None,
                 item: vec![
                     FieldSpec::Text {
                         path: "/text".into(),

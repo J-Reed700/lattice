@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 
@@ -12,7 +12,7 @@ import type { SnapshotMessage } from '@/types/api/dailyNotes';
 import type { SourceWithMetadata } from '@/types/conversation';
 import { getSourceExternalUrl } from '@/utils/sourcePreview';
 
-const JOURNAL_SOURCE_SCAN_LIMIT = 24;
+const JOURNAL_SOURCE_SCAN_BATCH_SIZE = 12;
 
 export interface JournalSourceSummary {
   key: string;
@@ -84,7 +84,8 @@ function combineScannedMessages(results: UseQueryResult<SnapshotMessage[]>[]) {
 }
 
 /**
- * Aggregates assistant-cited sources across the recent N journal entries.
+ * Aggregates assistant-cited sources progressively across all journal entries
+ * in small async batches, yielding between batches and stopping on cleanup.
  */
 export function useJournalSources(options: {
   entries: JournalEntrySummary[];
@@ -93,6 +94,13 @@ export function useJournalSources(options: {
 }): UseJournalSourcesResult {
   const api = useApi();
   const { entries, pinnedIds, enabled } = options;
+  const [batchCount, setBatchCount] = useState(1);
+
+  useEffect(() => {
+    if (!enabled || entries.length === 0) {
+      setBatchCount(1);
+    }
+  }, [enabled, entries.length]);
 
   const scanConversations = useMemo(() => {
     if (!enabled || entries.length === 0) return [];
@@ -105,20 +113,36 @@ export function useJournalSources(options: {
         if (!Number.isNaN(aT) && !Number.isNaN(bT) && aT !== bT) return bT - aT;
         return a.index - b.index;
       })
-      .map((item) => item.entry)
-      .slice(0, JOURNAL_SOURCE_SCAN_LIMIT);
+      .map((item) => item.entry);
   }, [enabled, entries, pinnedIds]);
 
+  const activeLimit = enabled
+    ? Math.min(scanConversations.length, batchCount * JOURNAL_SOURCE_SCAN_BATCH_SIZE)
+    : 0;
+  const activeConversations = useMemo(
+    () => scanConversations.slice(0, activeLimit),
+    [scanConversations, activeLimit],
+  );
+
   const scanned = useQueries({
-    queries: scanConversations.map((entry) => journalEntryMessagesQueryOptions(entry.id, api)),
+    queries: activeConversations.map((entry) => journalEntryMessagesQueryOptions(entry.id, api)),
     combine: combineScannedMessages,
   });
   const scannedMessages = scanned.messages;
+  const hasMoreBatches = enabled && activeLimit < scanConversations.length;
+
+  useEffect(() => {
+    if (!hasMoreBatches || scanned.isLoading) return;
+    const timer = setTimeout(() => {
+      setBatchCount((prev) => prev + 1);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [hasMoreBatches, scanned.isLoading]);
 
   const summaries = useMemo(() => {
-    if (!enabled || scanConversations.length === 0) return [];
+    if (!enabled || activeConversations.length === 0) return [];
     const byKey = new Map<string, JournalSourceSummary>();
-    for (const [index, conversation] of scanConversations.entries()) {
+    for (const [index, conversation] of activeConversations.entries()) {
       const messages = scannedMessages[index];
       if (!messages || messages.length === 0) continue;
       for (const message of messages) {
@@ -166,11 +190,11 @@ export function useJournalSources(options: {
       if (a.score !== b.score) return b.score - a.score;
       return a.fileName.localeCompare(b.fileName);
     });
-  }, [enabled, scanConversations, scannedMessages]);
+  }, [enabled, activeConversations, scannedMessages]);
 
   return {
     summaries,
-    scannedConversationCount: scanConversations.length,
-    isLoading: scanned.isLoading,
+    scannedConversationCount: activeConversations.length,
+    isLoading: scanned.isLoading || hasMoreBatches,
   };
 }

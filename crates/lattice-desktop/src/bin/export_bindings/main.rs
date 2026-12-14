@@ -672,8 +672,6 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             lattice::features::speech::plugin::synthesize_speech,
         ])
         .constant("FILE_TYPES", lattice_core::domain::value_objects::FileFormat::all().to_vec())
-        .constant("MAX_LEARNER_RESPONSE_CHARS", lattice_learning::critique::MAX_LEARNER_RESPONSE_CHARS)
-        .constant("MAX_DEEP_DIVE_FOCUS_CHARS", lattice_learning::deepen::MAX_DEEP_DIVE_FOCUS_CHARS)
         .constant("COURSE_DEPTHS", lattice_learning::planning::course_depth::course_depth_sizes())
         .constant("COURSE_TURN_EFFECTS", lattice_learning::tutor::course_turn_effects())
         .typ::<lattice::features::conversation::chat::ChatResponse>()

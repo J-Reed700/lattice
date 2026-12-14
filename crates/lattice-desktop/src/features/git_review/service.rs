@@ -57,16 +57,11 @@ use std::time::Duration;
 /// handles and caches; a person reviews a few repositories at a time.
 const MAX_SESSIONS: usize = 8;
 
-/// The longest review title, in characters.
-pub(super) const MAX_TITLE_CHARS: usize = 200;
-
-/// Refs a picker lists by default, and the most it can ask for.
+/// Refs a picker lists when the caller omits `limit`.
 const DEFAULT_REF_LIMIT: u32 = 200;
-const MAX_REF_LIMIT: u32 = 1_000;
 
-/// Commits a picker lists by default, and the most it can ask for.
+/// Commits a picker lists when the caller omits `limit`.
 const DEFAULT_COMMIT_LIMIT: u32 = 100;
-const MAX_COMMIT_LIMIT: u32 = 500;
 
 /// Wall-clock time a new round spends computing line stats before it lists
 /// the rest without them (design §6.8).
@@ -293,7 +288,7 @@ impl GitReviewService {
     ) -> Result<Vec<RefSummaryDto>> {
         let session = self.session(root).await?;
         let settings = self.settings(&folder_key(&session)?).await?;
-        let limit = limit.unwrap_or(DEFAULT_REF_LIMIT).clamp(1, MAX_REF_LIMIT);
+        let limit = limit.unwrap_or(DEFAULT_REF_LIMIT).max(1);
         blocking(move || {
             let filter = RefFilter {
                 kinds: vec![RefKind::Local, RefKind::Remote, RefKind::Tag],
@@ -319,9 +314,7 @@ impl GitReviewService {
         limit: Option<u32>,
     ) -> Result<Vec<CommitSummaryDto>> {
         let session = self.session(root).await?;
-        let limit = limit
-            .unwrap_or(DEFAULT_COMMIT_LIMIT)
-            .clamp(1, MAX_COMMIT_LIMIT);
+        let limit = limit.unwrap_or(DEFAULT_COMMIT_LIMIT).max(1);
         blocking(move || {
             let repository = session.git()?;
             let range = CommitRange {
@@ -447,17 +440,11 @@ pub(super) fn fresh_id<T>(parse: fn(&str) -> DomainResult<T>) -> Result<T> {
     Ok(parse(&uuid::Uuid::new_v4().to_string())?)
 }
 
-/// A title the user typed: trimmed, not empty, not longer than a title can
-/// be.
+/// A title the user typed: trimmed and non-empty.
 pub(super) fn validated_title(title: &str) -> Result<String> {
     let title = title.trim();
     if title.is_empty() {
         return Err(AppError::InvalidInput("A review needs a title.".to_owned()));
-    }
-    if title.chars().count() > MAX_TITLE_CHARS {
-        return Err(AppError::InvalidInput(format!(
-            "A review's title is limited to {MAX_TITLE_CHARS} characters."
-        )));
     }
     Ok(title.to_owned())
 }

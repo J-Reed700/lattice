@@ -778,18 +778,17 @@ async fn a_single_result_is_never_reranked() {
 }
 
 #[test]
-fn a_reranked_pool_is_three_times_the_cut_and_at_most_sixty_four() {
+fn a_reranked_pool_is_three_times_the_cut() {
     assert_eq!(RerankOptions::candidate_pool(10), 30);
-    assert_eq!(RerankOptions::candidate_pool(30), 64);
+    assert_eq!(RerankOptions::candidate_pool(30), 90);
     assert_eq!(RerankOptions::candidate_pool(0), 0);
 }
 
-/// A cut sized to a large evidence budget is deeper than the widening bound.
-/// The pool must still hold the whole cut, or the search hands back fewer
-/// passages than the budget asked for.
+/// A cut sized to a large evidence budget keeps its full three-times pool so
+/// the search never hands back fewer passages than the budget asked for.
 #[test]
 fn a_reranked_pool_is_never_narrower_than_the_cut() {
-    assert_eq!(RerankOptions::candidate_pool(200), 200);
+    assert_eq!(RerankOptions::candidate_pool(200), 600);
 }
 
 /// A deep cut (1,500 passages on a 1M-token window) is not all sent through

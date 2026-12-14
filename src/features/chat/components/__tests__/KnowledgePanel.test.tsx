@@ -31,7 +31,9 @@ beforeEach(() => {
 describe('saved knowledge controls', () => {
   it('saves the exact authored text with an explicit scope and kind', async () => {
     const user = setup();
-    await user.type(screen.getByLabelText('Memory text'), 'Never publish before approval.');
+    const memoryField = screen.getByLabelText('Memory text');
+    expect(memoryField).not.toHaveAttribute('maxlength');
+    await user.type(memoryField, 'Never publish before approval.');
     await user.click(screen.getByRole('combobox', { name: 'Memory scope' }));
     await user.click(await screen.findByRole('option', { name: 'All conversations' }));
     await user.click(screen.getByRole('combobox', { name: 'Memory type' }));

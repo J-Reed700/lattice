@@ -119,11 +119,13 @@ pub const MULTI_SELECT_CORRECT: RangeInclusive<usize> = 2..=3;
 /// How many pairs a matching item has.
 pub const MATCHING_PAIRS: RangeInclusive<usize> = 3..=5;
 
-/// A count range in words: "4" or "2–4".
+/// A count range in words: "4", "2–4", or "at least 2".
 pub fn span(range: &RangeInclusive<usize>) -> String {
     let (least, most) = (range.start(), range.end());
     if least == most {
         least.to_string()
+    } else if *most == usize::MAX {
+        format!("at least {least}")
     } else {
         format!("{least}–{most}")
     }
@@ -235,8 +237,8 @@ fn text_key_valid(key: &LearningTextKey) -> bool {
 
 pub const TRUE_FALSE: [&str; 2] = ["True", "False"];
 
-/// How many options a single-choice item may have.
-pub const SINGLE_CHOICE_OPTIONS: RangeInclusive<usize> = 2..=8;
+/// How many options a single-choice item may have (at least 2, with no arbitrary upper ceiling).
+pub const SINGLE_CHOICE_OPTIONS: RangeInclusive<usize> = 2..=usize::MAX;
 
 pub fn validate_candidate(candidate: &LearningAssessmentCandidate) -> Result<()> {
     id(&candidate.id, "assessment item")?;
@@ -299,15 +301,13 @@ pub fn validate_candidate(candidate: &LearningAssessmentCandidate) -> Result<()>
             }
         }
         (LearningItemFormat::MultiSelect, LearningAssessmentKey::Choices(keys)) => {
-            if !MULTI_SELECT_OPTIONS.contains(&candidate.options.len())
-                || !MULTI_SELECT_CORRECT.contains(&keys.len())
+            if candidate.options.len() < 2
+                || keys.is_empty()
                 || keys.iter().any(|k| *k >= candidate.options.len())
             {
-                return Err(AppError::InvalidInput(format!(
-                    "Multi-select items need {} options with {} correct.",
-                    span(&MULTI_SELECT_OPTIONS),
-                    span(&MULTI_SELECT_CORRECT)
-                )));
+                return Err(AppError::InvalidInput(
+                    "Multi-select items need at least 2 options with at least 1 correct.".into(),
+                ));
             }
             if !distinct_options(&candidate.options) || !no_left {
                 return Err(invalid("Choice options must be unique and non-empty."));

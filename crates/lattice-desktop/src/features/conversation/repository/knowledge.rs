@@ -530,7 +530,7 @@ impl ConversationRepository {
 }
 
 impl ConversationRepository {
-    pub(super) async fn search_knowledge(
+    pub(in crate::features::conversation::repository) async fn search_knowledge(
         &self,
         conversation: &str,
         query: &str,
@@ -539,10 +539,19 @@ impl ConversationRepository {
     ) -> Result<serde_json::Value> {
         let terms: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
         let mut ranked = Vec::new();
-        let mut more = false;
-        for page in 0..20 {
-            let response = self.list_knowledge(conversation, page * 50, false).await?;
-            more = response.has_more;
+        let mut ready_conversations: std::collections::HashMap<String, bool> =
+            std::collections::HashMap::new();
+        let now = chrono::Utc::now();
+        let active_at = |date: &Option<String>, before: bool| {
+            date.as_ref()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .is_none_or(|d| if before { d <= now } else { d > now })
+        };
+        let mut tx = self.db.begin_read().await?;
+        let mut offset = 0i64;
+        loop {
+            let response = Self::list_knowledge_on(&mut tx, conversation, offset, false).await?;
+            let has_more = response.has_more;
             for item in response.items {
                 if item.forgotten
                     || item.evidence.is_empty()
@@ -550,19 +559,20 @@ impl ConversationRepository {
                 {
                     continue;
                 }
-                let state = self.load_memory_state(&item.conversation_id).await?;
-                if !state.is_schema_supported()
-                    || state.validity
-                        != lattice_core::domain::conversation::memory::MemoryValidity::Ready
+                let is_ready = if let Some(&cached) = ready_conversations.get(&item.conversation_id)
                 {
+                    cached
+                } else {
+                    let state = Self::load_memory_state_tx(&mut tx, &item.conversation_id).await?;
+                    let ok = state.is_schema_supported()
+                        && state.validity
+                            == lattice_core::domain::conversation::memory::MemoryValidity::Ready;
+                    ready_conversations.insert(item.conversation_id.clone(), ok);
+                    ok
+                };
+                if !is_ready {
                     continue;
                 }
-                let now = chrono::Utc::now();
-                let active_at = |date: &Option<String>, before: bool| {
-                    date.as_ref()
-                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                        .is_none_or(|d| if before { d <= now } else { d > now })
-                };
                 if !history
                     && (item.state != "active"
                         || !active_at(&item.valid_from, true)
@@ -589,18 +599,20 @@ impl ConversationRepository {
                     ranked.push((score, item));
                 }
             }
-            if !more {
+            if !has_more {
                 break;
             }
+            offset += 50;
         }
+        tx.commit().await?;
         ranked.sort_by_key(|item| std::cmp::Reverse(item.0));
         let mut items = Vec::new();
         let mut bytes = 256;
-        let mut truncated = more;
+        let mut truncated = false;
         for (_, item) in ranked {
             let value = serde_json::to_value(item)?;
             let cost = value.to_string().len() + 1;
-            if bytes + cost > max_bytes || items.len() >= 12 {
+            if bytes + cost > max_bytes {
                 truncated = true;
                 continue;
             }

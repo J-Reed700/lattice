@@ -25,22 +25,28 @@ use super::wire::{
 };
 use super::{owner_and_repo, GithubForge};
 use crate::cache::ContentKey;
-use crate::client::Conditional;
+use crate::client::{with_page, Conditional, PAGES_BODY_LIMIT};
 use crate::common::{
     commit_id, ghost, millis, repo_path, reviewer_statuses, same_host, signature, subject_of,
-    unusable, web_address, LIST_PAGES, LOOKUP_CONCURRENCY, PER_PAGE,
+    unusable, web_address, LOOKUP_CONCURRENCY, PER_PAGE,
 };
 use crate::content::read_text;
 
 /// GitHub's raw media type: a file's bytes, not a JSON wrapper.
 const RAW: &str = "application/vnd.github.raw+json";
-/// GitHub lists at most 3,000 files of a pull request, 100 to a page.
+/// External protocol ceiling: GitHub's REST Search API (`/search/issues`)
+/// serves at most 1,000 results (`10` pages at `per_page=100`) and rejects
+/// requests past item 1,000 with HTTP 422.
+const SEARCH_RESULT_LIMIT: usize = 1_000;
+const SEARCH_MAX_PAGES: usize = 10;
+/// External protocol ceiling: GitHub's `/pulls/{number}/files` REST endpoint
+/// lists at most 3,000 files (`30` pages at `per_page=100`) on GitHub's servers.
 const FILE_LIMIT: usize = 3_000;
-const FILE_PAGES: u32 = 30;
-/// GitHub lists at most 250 commits of a pull request, and says nothing when
-/// it stops there.
+const FILE_PAGES: usize = 30;
+/// External protocol ceiling: GitHub's `/pulls/{number}/commits` REST endpoint
+/// lists at most 250 commits on GitHub's servers without reporting truncation.
 const COMMIT_LIMIT: usize = 250;
-const COMMIT_PAGES: u32 = 3;
+const COMMIT_PAGES: usize = 3;
 
 /// A folder on one side of the change request.
 type DirectoryKey = (Side, String);
@@ -151,8 +157,39 @@ impl GithubForge {
                 ("per_page", PER_PAGE),
             ],
         )?;
-        let result: SearchResult = self.client.get_json(url).await?;
-        Ok(result.items)
+        let page = self
+            .client
+            .get_json_page::<SearchResult>(url.clone())
+            .await?;
+        let mut items = page.value.items;
+        let mut next = page.next;
+        let mut fetched = 1usize;
+        let mut read = page.size;
+        let mut seen_pages = std::collections::HashSet::from([1u32]);
+        while let Some(next_page) = next {
+            if !seen_pages.insert(next_page)
+                || fetched >= SEARCH_MAX_PAGES
+                || items.len() >= SEARCH_RESULT_LIMIT
+                || read >= PAGES_BODY_LIMIT
+            {
+                break;
+            }
+            let more = self
+                .client
+                .get_json_page::<SearchResult>(with_page(&url, next_page))
+                .await?;
+            if more.value.items.is_empty() {
+                break;
+            }
+            items.extend(more.value.items);
+            read = read.saturating_add(more.size);
+            fetched += 1;
+            next = more.next;
+        }
+        if items.len() > SEARCH_RESULT_LIMIT {
+            items.truncate(SEARCH_RESULT_LIMIT);
+        }
+        Ok(items)
     }
 
     // --- One request ----------------------------------------------------
@@ -184,7 +221,7 @@ impl GithubForge {
             .await?;
         let reviews_probe = self
             .client
-            .get_pages_etag::<Review>(reviews_url.clone(), seen.get(REVIEWS), LIST_PAGES)
+            .get_pages_etag::<Review>(reviews_url.clone(), seen.get(REVIEWS), usize::MAX)
             .await?;
         let head = match (&pull_probe, &known_head) {
             (Conditional::Modified { value, .. }, _) => {
@@ -221,7 +258,7 @@ impl GithubForge {
             Conditional::Modified { value, etag } => (value.items, etag),
             Conditional::NotModified => match self
                 .client
-                .get_pages_etag::<Review>(reviews_url, None, LIST_PAGES)
+                .get_pages_etag::<Review>(reviews_url, None, usize::MAX)
                 .await?
             {
                 Conditional::Modified { value, etag } => (value.items, etag),

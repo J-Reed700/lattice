@@ -7,6 +7,8 @@ import { useExplorerStore } from '@/features/explorer/stores/explorerStore';
 
 const MIN_QUERY = 2;
 const DEBOUNCE_MS = 250;
+const INITIAL_MAX_RESULTS = 200;
+const MAX_RESULTS_STEP = 500;
 
 /**
  * Search the folder's text. While there is a query its matches replace the
@@ -23,10 +25,17 @@ export function ExplorerSearch({ root, onActiveChange }: { root: string; onActiv
     return () => window.clearTimeout(timer);
   }, [input]);
 
+  const searchScope = `${root}\0${query}`;
+  const [limitState, setLimitState] = useState<{ scope: string; maxResults: number }>({
+    scope: searchScope,
+    maxResults: INITIAL_MAX_RESULTS,
+  });
+  const maxResults = limitState.scope === searchScope ? limitState.maxResults : INITIAL_MAX_RESULTS;
+
   const active = query.length >= MIN_QUERY;
   useEffect(() => onActiveChange(active), [active, onActiveChange]);
 
-  const results = useExplorerSearchQuery(root, query, active);
+  const results = useExplorerSearchQuery(root, query, active, maxResults);
 
   return (
     <>
@@ -73,7 +82,19 @@ export function ExplorerSearch({ root, onActiveChange }: { root: string; onActiv
                   <span className="truncate font-mono text-[12px] text-text-primary">{match.preview.trim()}</span>
                 </button>
               ))}
-              {results.data.truncated && <p className="px-3 py-2 text-[11px] text-text-muted">More matches than shown. Narrow the search.</p>}
+              {results.data.truncated && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px] text-text-muted">
+                  <span>More matches than shown. Narrow the search.</span>
+                  <button
+                    type="button"
+                    disabled={results.isFetching}
+                    onClick={() => setLimitState({ scope: searchScope, maxResults: maxResults + MAX_RESULTS_STEP })}
+                    className="font-medium text-text-secondary transition-colors hover:text-text-primary disabled:opacity-50"
+                  >
+                    Show more matches
+                  </button>
+                </div>
+              )}
             </>
           )}
         </div>

@@ -35,7 +35,6 @@ pub use user_evidence::{ChosenVersion, SavedSource};
 /// The extraction a pasted text is recorded with: the text as written.
 pub const PASTED_TEXT_EXTRACTION: &str = "pasted_text_v1";
 const LEGACY_EXTRACTION: &str = "legacy_bounded_extraction_v1";
-const MAX_CHECKS_IN_WORKSPACE: i64 = 50;
 
 fn invalid(message: impl Into<String>) -> AppError {
     AppError::InvalidInput(message.into())

@@ -39,8 +39,6 @@ export function describeFolderChip(folder: ExplorerFolder): { text: string; tone
         tone: 'live',
         percent,
       };
-    case 'tooLarge':
-      return { text: 'Partly indexed', tone: 'quiet', percent: null };
     case 'error':
       return { text: 'Index error', tone: 'alarm', percent: null };
     case 'notIndexed':

@@ -54,9 +54,7 @@ pub trait GitHistoryPort: Send + Sync + std::fmt::Debug {
     /// Commits reachable from `range.head` and not from any of
     /// `range.exclude`, newest first; only those touching `path` when given
     /// (those whose version of it differs from at least one parent's, as
-    /// `git log --full-history -- <path>` shows them). Looking for a path's
-    /// commits examines at most a fixed number of commits; past it the call
-    /// fails and says so rather than return a list that only looks complete.
+    /// `git log --full-history -- <path>` shows them), up to `limit` matches.
     fn commits(
         &self,
         range: &CommitRange,
@@ -64,9 +62,8 @@ pub trait GitHistoryPort: Send + Sync + std::fmt::Debug {
         limit: usize,
     ) -> Result<Vec<CommitSummary>>;
     fn commit(&self, id: &CommitId) -> Result<CommitDetail>;
-    /// Who last changed each of `lines` of `path` as of `at`. A span longer
-    /// than 2,000 lines is clipped to its first 2,000: the spans returned say
-    /// how far it got.
+    /// Who last changed each of `lines` of `path` as of `at`, covering the
+    /// full requested [`LineSpan`].
     fn blame(&self, at: &CommitId, path: &RepoPath, lines: LineSpan) -> Result<Vec<BlameSpan>>;
 }
 
@@ -263,8 +260,8 @@ impl Default for ChangeOptions {
     fn default() -> Self {
         Self {
             renames: Some(RenameOptions::default()),
-            max_files: 5_000,
-            max_untracked: 2_000,
+            max_files: usize::MAX,
+            max_untracked: usize::MAX,
         }
     }
 }
@@ -295,13 +292,15 @@ pub struct ReadLimits {
 }
 
 impl ReadLimits {
-    /// 2 MiB, Explorer's read cap.
+    /// 2 MiB initial preview cap before prompting the user to load larger text.
     pub const DEFAULT: Self = Self {
         max_bytes: 2 * 1024 * 1024,
     };
-    /// "Load anyway": 8 MiB, once.
+    /// "Load anyway": 32 MiB physical OOM protection against materializing a
+    /// multi-hundred-megabyte blob into an in-memory UTF-8 string and
+    /// WebView/CodeMirror DOM buffer.
     pub const EXTENDED: Self = Self {
-        max_bytes: 8 * 1024 * 1024,
+        max_bytes: 32 * 1024 * 1024,
     };
 }
 

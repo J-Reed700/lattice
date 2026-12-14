@@ -5,7 +5,6 @@
 //! message: nothing a pass cut, skipped or gave up on is left for the person to
 //! find out from what is missing.
 
-use super::plan::{PASS_MAX_CALLS, PASS_MAX_FILES};
 use serde::{Deserialize, Serialize};
 
 /// The most distinct reasons a summary keeps for refused drafts.
@@ -80,8 +79,6 @@ pub enum Stop {
     RoundReplaced(u32),
     /// The review was deleted.
     ReviewGone,
-    /// [`PASS_MAX_CALLS`] model calls were made.
-    CallLimit,
 }
 
 fn files(count: u32) -> String {
@@ -166,8 +163,7 @@ pub fn message(summary: &PassSummary, left_out: u32, stop: Option<Stop>) -> Stri
     }
     if left_out > 0 {
         parts.push(format!(
-            "{} not read: binary, generated or submodule files, and any past the limit of \
-             {PASS_MAX_FILES} files for one pass.",
+            "{} not read: binary, generated or submodule files.",
             files(left_out)
         ));
     }
@@ -176,9 +172,6 @@ pub fn message(summary: &PassSummary, left_out: u32, stop: Option<Stop>) -> Stri
             "Stopped early: the review moved on to round {round}, which these drafts can't be placed on."
         )),
         Some(Stop::ReviewGone) => parts.push("Stopped early: the review was deleted.".to_owned()),
-        Some(Stop::CallLimit) => parts.push(format!(
-            "Stopped early at the limit of {PASS_MAX_CALLS} model calls for one pass."
-        )),
         None => {}
     }
     parts.join(" ")

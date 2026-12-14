@@ -4,7 +4,8 @@ use super::live::LiveIndexes;
 use super::registry;
 use super::store::{PassageStore, DB_FILE, META_IDENTITY};
 use super::text_search::{
-    match_expression, match_words, query_terms, PassageTextSearch, WordMatch, MAX_TERMS,
+    match_expression, match_words, query_terms, PassageTextSearch, WordMatch, COMMON_STOPWORDS,
+    MAX_TERMS,
 };
 use super::vectors::{vectors_path, Vectors};
 use async_trait::async_trait;
@@ -382,10 +383,18 @@ mod text_search {
     use super::*;
 
     #[test]
+    fn common_stopwords_table_is_strictly_sorted() {
+        assert!(
+            COMMON_STOPWORDS.windows(2).all(|pair| pair[0] < pair[1]),
+            "COMMON_STOPWORDS must stay strictly sorted for binary_search"
+        );
+    }
+
+    #[test]
     fn full_text_queries_are_quoted_literals() {
         assert_eq!(
             match_expression("where is \"retry\" NEAR(x)?").as_deref(),
-            Some("\"where\"* OR \"is\" OR \"retry\"* OR \"near\"*")
+            Some("\"retry\"* OR \"near\"* OR \"where\"* OR \"is\"")
         );
         assert_eq!(match_expression("a ! ?"), None);
         assert_eq!(
@@ -395,30 +404,41 @@ mod text_search {
     }
 
     #[test]
-    fn query_terms_are_the_lower_cased_distinct_words_a_match_uses() {
+    fn query_terms_filter_stopwords_keep_stopword_only_fallback_and_scale_to_max_terms() {
+        assert_eq!(MAX_TERMS, 256);
         assert_eq!(
             query_terms("Retry the RETRY a x Backoff_policy, retry!"),
-            ["retry", "the", "backoff_policy"]
+            ["retry", "backoff_policy", "the"]
+        );
+        assert_eq!(
+            query_terms("where is the to be or not to be"),
+            ["where", "is", "the", "to", "be", "or", "not"],
+            "a query consisting solely of stopwords keeps them in order"
         );
         assert!(query_terms("a ! ?").is_empty());
-        let many = (0..MAX_TERMS * 2)
+
+        // Leading stopwords in a long pasted query never crowd out technical
+        // identifiers even when more than MAX_TERMS content words follow.
+        let stopword_prefix = COMMON_STOPWORDS[..40].join(" ");
+        let many = (0..MAX_TERMS + 32)
             .map(|number| format!("word{number}"))
             .collect::<Vec<_>>()
             .join(" ");
         let kept: Vec<String> = (0..MAX_TERMS)
             .map(|number| format!("word{number}"))
             .collect();
+        assert_eq!(query_terms(&format!("{stopword_prefix} {many}")), kept);
         assert_eq!(query_terms(&many), kept);
         let expression = match_words(&many, WordMatch::Whole).unwrap();
         assert_eq!(expression.matches(" OR ").count(), MAX_TERMS - 1);
         assert!(expression.ends_with(&format!("\"word{}\"", MAX_TERMS - 1)));
         assert_eq!(
             match_words("where is \"retry\" NEAR(x)?", WordMatch::Prefix).as_deref(),
-            Some("\"where\"* OR \"is\" OR \"retry\"* OR \"near\"*")
+            Some("\"retry\"* OR \"near\"* OR \"where\"* OR \"is\"")
         );
         assert_eq!(
             match_words("where is \"retry\" NEAR(x)?", WordMatch::Whole).as_deref(),
-            Some("\"where\" OR \"is\" OR \"retry\" OR \"near\"")
+            Some("\"retry\" OR \"near\" OR \"where\" OR \"is\"")
         );
     }
 

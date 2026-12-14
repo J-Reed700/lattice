@@ -430,6 +430,23 @@ async fn deleting_never_removes_the_archive_itself() {
     assert!(text.is_file(), "the archive still holds its articles");
 }
 
+#[test]
+fn extract_links_preserves_all_deduplicated_outgoing_links_above_two_hundred() {
+    let mut html = String::new();
+    for i in 0..250 {
+        html.push_str(&format!("<a href=\"/ref-{i}\">Ref {i}</a>"));
+        // Duplicate link should be deduplicated while preserving unique links > 200.
+        html.push_str(&format!(
+            "<a href=\"https://example.com/ref-{i}\">Dup {i}</a>"
+        ));
+    }
+
+    let links = WebArchiveService::extract_links(&html, "https://example.com/article");
+    assert_eq!(links.len(), 250);
+    assert_eq!(links[0], "https://example.com/ref-0");
+    assert_eq!(links[249], "https://example.com/ref-249");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_page_and_metadata_linked_from_outside_the_archive_are_left_out() {

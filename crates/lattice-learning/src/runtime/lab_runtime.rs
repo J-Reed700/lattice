@@ -37,9 +37,10 @@ pub use execution::{
 };
 pub use validation::{validate_execution_spec, validate_lab_files, validate_lab_path};
 
-const MAX_FILES: usize = 64;
-const MAX_FILE_BYTES: usize = 256 * 1024;
-const MAX_TOTAL_BYTES: usize = 2 * 1024 * 1024;
+/// Physical sandboxed guest workspace budget (2 MiB): bounds total materialized
+/// source and fixture input across container tmpfs staging, WASI guest memory,
+/// and the lab-runner length-prefixed JSON IPC frame (`MAX_FRAME_BYTES`).
+pub(crate) const MAX_TOTAL_BYTES: usize = 2 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const MAX_ARG_CHARS: usize = 2_000;
 const MAX_ARGS: usize = 64;

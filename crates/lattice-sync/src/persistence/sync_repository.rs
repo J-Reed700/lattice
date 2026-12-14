@@ -13,6 +13,21 @@ use crate::sync::types::{
     SyncStatusResponse,
 };
 
+const PENDING_CONFLICTS_SQL: &str = r#"
+SELECT
+  id,
+  path,
+  server_version,
+  incoming_base_version,
+  status::text AS status,
+  created_at,
+  resolved_at
+FROM conflicts
+WHERE user_id = $1
+  AND status = 'pending'
+ORDER BY created_at ASC, id ASC
+"#;
+
 #[derive(Debug, Clone)]
 pub struct PgSyncRepository {
     pool: PgPool,
@@ -237,42 +252,26 @@ impl SyncRepository for PgSyncRepository {
             })
             .collect::<AppResult<Vec<_>>>()?;
 
-        let conflicts = sqlx::query_as::<_, ConflictRow>(
-            r#"
-            SELECT
-              id,
-              path,
-              server_version,
-              incoming_base_version,
-              status::text AS status,
-              created_at,
-              resolved_at
-            FROM conflicts
-            WHERE user_id = $1
-              AND status = 'pending'
-            ORDER BY created_at ASC
-            LIMIT 200
-            "#,
-        )
-        .bind(user_id)
-        .fetch_all(tx.as_mut())
-        .await?
-        .into_iter()
-        .map(|row| {
-            let status = ConflictStatus::from_db(&row.status).ok_or_else(|| {
-                AppError::Internal(format!("unknown conflict status {}", row.status))
-            })?;
-            Ok(ConflictInfo {
-                id: row.id,
-                path: row.path,
-                server_version: row.server_version,
-                incoming_base_version: row.incoming_base_version,
-                status,
-                created_at: row.created_at,
-                resolved_at: row.resolved_at,
+        let conflicts = sqlx::query_as::<_, ConflictRow>(PENDING_CONFLICTS_SQL)
+            .bind(user_id)
+            .fetch_all(tx.as_mut())
+            .await?
+            .into_iter()
+            .map(|row| {
+                let status = ConflictStatus::from_db(&row.status).ok_or_else(|| {
+                    AppError::Internal(format!("unknown conflict status {}", row.status))
+                })?;
+                Ok(ConflictInfo {
+                    id: row.id,
+                    path: row.path,
+                    server_version: row.server_version,
+                    incoming_base_version: row.incoming_base_version,
+                    status,
+                    created_at: row.created_at,
+                    resolved_at: row.resolved_at,
+                })
             })
-        })
-        .collect::<AppResult<Vec<_>>>()?;
+            .collect::<AppResult<Vec<_>>>()?;
 
         let next_seq = if changes.len() < usize::try_from(limit).unwrap_or(0) {
             since_seq.max(high_watermark)
@@ -737,5 +736,20 @@ impl SyncRepository for PgSyncRepository {
             synced_documents,
             server_high_watermark_seq,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PENDING_CONFLICTS_SQL;
+
+    #[test]
+    fn pending_conflicts_query_does_not_apply_unpaginated_limit_cutoff() {
+        let upper = PENDING_CONFLICTS_SQL.to_ascii_uppercase();
+        assert!(
+            !upper.contains("LIMIT"),
+            "pending conflicts query is unpaginated and must not hide conflict #201+: {PENDING_CONFLICTS_SQL}"
+        );
+        assert!(upper.contains("ORDER BY CREATED_AT ASC, ID ASC"));
     }
 }

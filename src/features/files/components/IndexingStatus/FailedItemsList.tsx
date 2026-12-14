@@ -93,6 +93,7 @@ export interface FailedItemsListProps {
  */
 export function FailedItemsList({ failures, limit = 5, dismissed, onDismiss }: FailedItemsListProps) {
   const [locallyDone, setLocallyDone] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const [expanded, setExpanded] = useState(false);
 
   const handleDone = (path: string) => {
     setLocallyDone((prev) => new Set(prev).add(path));
@@ -102,15 +103,26 @@ export function FailedItemsList({ failures, limit = 5, dismissed, onDismiss }: F
   const visible = failures.filter((f) => !dismissed?.has(f.path) && !locallyDone.has(f.path));
   if (visible.length === 0) return null;
 
-  const shown = visible.slice(0, limit);
-  const hidden = visible.length - shown.length;
+  const hasOverflow = visible.length > limit;
+  const isExpanded = expanded && hasOverflow;
+  const shown = isExpanded ? visible : visible.slice(0, limit);
 
   return (
     <div>
-      {shown.map((failure) => (
-        <FailedItemRow key={failure.path} failure={failure} onDone={handleDone} />
-      ))}
-      {hidden > 0 ? <p className="pt-2 text-xs text-text-muted">and {hidden} more</p> : null}
+      <div className={isExpanded ? 'max-h-64 overflow-y-auto' : undefined}>
+        {shown.map((failure) => (
+          <FailedItemRow key={failure.path} failure={failure} onDone={handleDone} />
+        ))}
+      </div>
+      {hasOverflow ? (
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          className="pt-2 text-xs font-medium text-text-secondary transition-colors duration-fast hover:text-text-primary"
+        >
+          {isExpanded ? 'Show fewer' : `Show all (${visible.length})`}
+        </button>
+      ) : null}
     </div>
   );
 }

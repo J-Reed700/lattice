@@ -4,7 +4,7 @@ use tauri::State;
 
 use crate::features::tags::dto::*;
 use crate::interfaces::di::Container;
-use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::error::Result;
 
 /// Generates tags for a document using LLM analysis
 ///
@@ -60,69 +60,25 @@ pub async fn generate_tags_ddd(
 
 /// Automatically tags multiple untagged documents using LLM analysis
 ///
-/// Bulk operation that generates and applies tags to multiple documents using LLM
-/// analysis. Processes documents in batches with throttling to prevent resource
-/// exhaustion. Useful for tagging large document collections after initial import
+/// Bulk operation that generates and applies tags to untagged documents using LLM
+/// analysis. Useful for tagging large document collections after initial import
 /// or for periodic re-tagging operations.
 ///
 /// # Errors
 ///
-/// * `AppError::InvalidInput` - Batch size exceeds hard limit (max 100 documents)
+/// * `AppError::InvalidInput` - `max_documents` is 0
 /// * `AppError::Other` - LLM unavailable or bulk operation failed
-///
-/// # Security
-///
-/// - **Hard Batch Limit (CWE-770)**: Maximum 100 documents per batch (DoS prevention)
-/// - **Input Validation**: Batch size validated before processing
-///
-/// # Hard Limits (DoS Prevention)
-///
-/// **CRITICAL SECURITY**: Batch size is hard-limited to prevent abuse:
-/// - **Max Batch Size**: 100 documents per request
-/// - **Rationale**: LLM calls are expensive (time, compute, cost)
-/// - **Enforcement**: Request rejected if `maxDocuments > 100`
-/// - **Workaround**: Process large collections in multiple batches
-///
-/// Example of proper batching:
-/// ```typescript
-/// async function tagAllDocuments(documentIds: string[]) {
-///   const BATCH_SIZE = 100;
-///   for (let i = 0; i < documentIds.length; i += BATCH_SIZE) {
-///     const batch = documentIds.slice(i, i + BATCH_SIZE);
-///     await invoke('auto_tag_all_documents_ddd', {
-///       request: { maxDocuments: batch.length }
-///     });
-///   }
-/// }
-/// ```
 ///
 /// # Processing Behavior
 ///
-/// - **Batch Processing**: Documents processed in configurable batches
-/// - **Error Handling**: Individual document failures don't stop batch processing
-/// - **Progress**: Returns statistics for monitoring
-/// - **Filtering**: Can filter to only untagged documents (`onlyUntagged: true`)
-///
-/// # Response Statistics
-///
-/// - **totalProcessed**: Number of documents attempted
-/// - **successCount**: Successfully tagged documents
-/// - **skippedCount**: Documents skipped (already tagged, no content, etc.)
-/// - **errorCount**: Documents that failed to tag
-/// - **errors**: Array of {documentId, error} for failed documents
+/// - **Sequential Upkeep**: Each document's tag inference queues at
+///   `InferencePriority::Maintenance` so interactive chat always takes priority
+/// - **Error Handling**: Individual document failures don't stop bulk processing
+/// - **Progress**: Returns count of tagged documents
 pub async fn auto_tag_all_documents_ddd(
     container: State<'_, Container>,
     request: AutoTagRequestDto,
 ) -> Result<AutoTagResponseDto> {
-    // SECURITY: Enforce hard limit
-    const MAX_AUTO_TAG_DOCUMENTS: usize = 100;
-    if request.max_documents > MAX_AUTO_TAG_DOCUMENTS {
-        return Err(AppError::InvalidInput(format!(
-            "Batch size {} exceeds maximum {}. Please tag documents in smaller batches.",
-            request.max_documents, MAX_AUTO_TAG_DOCUMENTS
-        )));
-    }
-
     container.default_chat_llm().await?;
 
     let use_case = container.auto_tag_all_documents_use_case();

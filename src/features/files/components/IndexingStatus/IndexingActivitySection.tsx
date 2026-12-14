@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import { formatDistanceToNow } from 'date-fns';
 
 import { Button } from '@/components/ui/button';
@@ -10,6 +12,8 @@ import {
 
 import { FailedItemsList } from './FailedItemsList';
 import { formatFailureLine, formatIndexingLine } from './formatIndexingStatus';
+
+const ACTIVITY_PAGE_SIZE = 25;
 
 function relativeTime(iso: string): string {
   const date = new Date(iso);
@@ -27,9 +31,10 @@ function fileName(path: string): string {
  * room for the full log instead of five rows.
  */
 export function IndexingActivitySection() {
+  const [activityLimit, setActivityLimit] = useState(ACTIVITY_PAGE_SIZE);
   const { data: snapshot } = useIndexingStatusQuery();
   const control = useIndexingControlMutation();
-  const { data: activities } = useIndexingActivitiesQuery(25);
+  const { data: activities, isFetching: isFetchingActivities } = useIndexingActivitiesQuery(activityLimit);
 
   const running = snapshot?.status === 'scanning' || snapshot?.status === 'processing';
   const paused = snapshot?.paused ?? false;
@@ -92,19 +97,34 @@ export function IndexingActivitySection() {
           Nothing indexed yet. Add a folder to start.
         </div>
       ) : (
-        activities.map((activity) => (
-          <div
-            key={activity.id}
-            className="flex items-center justify-between gap-4 border-b border-border-subtle py-2.5"
-          >
-            <span className="truncate text-sm text-text-primary" title={activity.filePath}>
-              {fileName(activity.filePath)}
-            </span>
-            <span className="shrink-0 text-xs tabular-nums text-text-muted">
-              {relativeTime(activity.timestamp)}
-            </span>
-          </div>
-        ))
+        <>
+          {activities.map((activity) => (
+            <div
+              key={activity.id}
+              className="flex items-center justify-between gap-4 border-b border-border-subtle py-2.5"
+            >
+              <span className="truncate text-sm text-text-primary" title={activity.filePath}>
+                {fileName(activity.filePath)}
+              </span>
+              <span className="shrink-0 text-xs tabular-nums text-text-muted">
+                {relativeTime(activity.timestamp)}
+              </span>
+            </div>
+          ))}
+          {activities.length >= activityLimit ? (
+            <div className="pt-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isFetchingActivities}
+                onClick={() => setActivityLimit((prev) => prev + ACTIVITY_PAGE_SIZE)}
+              >
+                {isFetchingActivities ? 'Loading…' : 'Show more'}
+              </Button>
+            </div>
+          ) : null}
+        </>
       )}
     </SettingsSection>
   );

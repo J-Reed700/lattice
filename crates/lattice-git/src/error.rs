@@ -84,15 +84,6 @@ pub(crate) fn no_commit(id: &str) -> AppError {
     ))
 }
 
-/// A search through history that was given up on at its bound; the list so far
-/// would look complete and isn't.
-pub(crate) fn history_too_long(path: &str, scanned: usize) -> AppError {
-    AppError::Other(format!(
-        "{path}'s history is too long to search: {scanned} commits were looked through \
-         without finishing."
-    ))
-}
-
 pub(crate) fn no_blob(id: &str) -> AppError {
     AppError::NotFound(format!("This repository has no file version {id}."))
 }

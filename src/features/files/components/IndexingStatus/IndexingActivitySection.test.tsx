@@ -6,11 +6,15 @@ import { IndexingActivitySection } from './IndexingActivitySection';
 const h = vi.hoisted(() => ({
   snapshot: undefined as unknown,
   activities: undefined as unknown,
+  activityLimit: 0,
   control: { mutate: vi.fn(), isPending: false },
 }));
 vi.mock('@/features/files/hooks/useIndexingStatusQuery', () => ({
   useIndexingStatusQuery: () => ({ data: h.snapshot }),
-  useIndexingActivitiesQuery: () => ({ data: h.activities }),
+  useIndexingActivitiesQuery: (limit: number) => {
+    h.activityLimit = limit;
+    return { data: h.activities, isFetching: false };
+  },
   useIndexingControlMutation: () => h.control,
 }));
 vi.mock('./FailedItemsList', () => ({ FailedItemsList: ({ failures, limit }: { failures: unknown[]; limit: number }) => <p>{failures.length} failures, up to {limit}</p> }));
@@ -70,5 +74,17 @@ describe('IndexingActivitySection', () => {
     expect(screen.getByText('moths.md')).toHaveAttribute('title', '/field-notes/moths.md');
     expect(screen.getByText('3 minutes ago')).toBeInTheDocument();
     expect(screen.getByText('C:\\notes\\')).toBeInTheDocument();
+  });
+
+  it('grows the activity query limit when Show more is clicked', () => {
+    h.activities = Array.from({ length: 25 }, (_, i) => ({
+      id: i + 1,
+      filePath: `/field-notes/note-${i + 1}.md`,
+      timestamp: new Date(Date.now() - 60_000).toISOString(),
+    }));
+    render(<IndexingActivitySection />);
+    expect(h.activityLimit).toBe(25);
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(h.activityLimit).toBe(50);
   });
 });

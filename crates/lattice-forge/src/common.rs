@@ -18,8 +18,6 @@ use crate::timestamps::parse_ms;
 
 /// A list is asked for 100 at a time, the most both forges give.
 pub(crate) const PER_PAGE: &str = "100";
-/// Pages read of a list that can be long (comments, discussions, commits).
-pub(crate) const LIST_PAGES: u32 = 10;
 /// How many blob-id lookups run at once.
 pub(crate) const LOOKUP_CONCURRENCY: usize = 6;
 /// Commits less than this far apart in time are one push in the timeline.

@@ -107,9 +107,7 @@ export const BatchUrlImport: FC<BatchUrlImportProps> = ({ onImportComplete }) =>
 
   const hasActiveJob = isImporting || activeJobId !== null;
   const allSelected = items.length > 0 && items.every((item) => item.selected);
-  const readyCount = selectedItems.filter(
-    (item) => item.status === 'ready' || item.status === 'error',
-  ).length;
+  const readyCount = selectedItems.length;
 
   return (
     <div>

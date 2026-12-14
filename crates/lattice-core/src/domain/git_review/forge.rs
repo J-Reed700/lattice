@@ -458,14 +458,14 @@ pub struct ForgeAuthor {
 }
 
 impl ForgeAuthor {
-    /// The longest login or name kept, in characters.
-    pub const MAX_NAME_CHARS: usize = 255;
-    /// The longest address kept, in bytes.
+    /// The longest address kept, in bytes (standard RFC/browser URL bound for
+    /// untrusted avatar and profile links).
     pub const MAX_URL_BYTES: usize = 2_048;
 
-    /// Trims everything; a login that is empty is refused, a name that is
-    /// empty is none, and an address that is not a short `http` or `https`
-    /// address with no spaces or control characters is none.
+    /// Trims everything; a login that is empty or contains control characters
+    /// is refused, a name that is empty or contains control characters is none,
+    /// and an address that is not a short `http` or `https` address with no
+    /// spaces or control characters is none.
     pub fn new(
         login: &str,
         name: Option<&str>,
@@ -473,17 +473,17 @@ impl ForgeAuthor {
         web_url: Option<&str>,
     ) -> DomainResult<Self> {
         let login = login.trim();
-        if login.is_empty() {
+        if login.is_empty() || login.chars().any(char::is_control) {
             return Err(GitReviewError::Refused(
                 "A person on the code host needs a name.".to_owned(),
             ));
         }
         Ok(Self {
-            login: login.chars().take(Self::MAX_NAME_CHARS).collect(),
+            login: login.to_owned(),
             name: name
                 .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .map(|name| name.chars().take(Self::MAX_NAME_CHARS).collect()),
+                .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
+                .map(str::to_owned),
             avatar_url: avatar_url.and_then(web_address),
             web_url: web_url.and_then(web_address),
         })

@@ -14,6 +14,8 @@ import type {
 } from '@/types';
 import type { ModelCategory, SearchModelCatalogRequest } from '@/types/modelCatalog';
 
+const MODEL_CATALOG_SEARCH_LIMIT = 200;
+
 const modelCatalogKeys = {
   all: ['model-catalog'] as const,
   capabilities: ['model-catalog', 'capabilities'] as const,
@@ -94,7 +96,7 @@ export function useModelCatalog(options: UseModelCatalogOptions = {}) {
       category: filters.category,
       max_size_gb: filters.max_size_gb,
       required_capabilities: filters.required_capabilities,
-      limit: 20,
+      limit: MODEL_CATALOG_SEARCH_LIMIT,
     };
   }, [debouncedSearchQuery, filters.category, filters.max_size_gb, filters.required_capabilities]);
 

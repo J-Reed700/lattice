@@ -12,9 +12,24 @@ use lattice_core::shared::error::{AppError, Result};
 use std::io::Cursor;
 use std::time::Duration;
 
-/// Qwen 3.5 / 3.8 headers carry a 248K vocabulary and merge table whose KV
-/// section and tensor directory end around 10.6 MiB.
-const HEADER_LIMIT: usize = 16 * 1024 * 1024;
+/// Initial HTTP Range block for GGUF header inspection (16 MiB). Most models
+/// (including Qwen 3.5 / 3.8 with 248K-token vocabularies at ~10.6 MiB) fit in
+/// this first Range request.
+const INITIAL_HEADER_RANGE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Physical HTTP Range header-allocation guard (128 MiB), matching the
+/// progressive Range-doubling pattern in `model_management::header_source`.
+/// Large-vocabulary and MoE GGUF headers exceeding 16 MiB expand progressively
+/// (`16 MiB -> 32 MiB -> 64 MiB -> 128 MiB`) while preventing unbounded
+/// in-memory buffering of multi-gigabyte model weight tensors.
+const MAX_HEADER_RANGE_BYTES: usize = 128 * 1024 * 1024;
+
+const PROGRESSIVE_HEADER_LIMITS: [usize; 4] = [
+    INITIAL_HEADER_RANGE_BYTES,
+    32 * 1024 * 1024,
+    64 * 1024 * 1024,
+    MAX_HEADER_RANGE_BYTES,
+];
 const DEFAULT_ALIGNMENT: u64 = 32;
 const MAX_DIMS: u32 = 4;
 
@@ -336,23 +351,23 @@ fn may_forward_compatibility_auth(source: &str, target: &str) -> bool {
     }
 }
 
-/// Read a bounded prefix, including when a server ignores Range. Never buffer a
-/// whole GGUF to decide whether downloading it is worthwhile.
-pub(crate) async fn check_download(url: &str, token: Option<&str>) -> Result<()> {
+async fn send_range_with_redirects(
+    client: &reqwest::Client,
+    original_url: &str,
+    token: Option<&str>,
+    range_start: usize,
+    range_end_inclusive: usize,
+) -> Result<reqwest::Response> {
     const MAX_REDIRECTS: usize = 10;
-    let client = lattice_core::shared::http::reqwest_client_builder()
-        .timeout(Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| AppError::Network("Could not start the model compatibility check".into()))?;
-
-    let mut current_url = url.to_string();
-    let mut final_response = None;
+    let mut current_url = original_url.to_string();
     for hop in 0..=MAX_REDIRECTS {
-        let mut request = client
-            .get(&current_url)
-            .header("Range", format!("bytes=0-{}", HEADER_LIMIT - 1));
-        if let Some(token) = token.filter(|_| may_forward_compatibility_auth(url, &current_url)) {
+        let mut request = client.get(&current_url).header(
+            "Range",
+            format!("bytes={range_start}-{range_end_inclusive}"),
+        );
+        if let Some(token) =
+            token.filter(|_| may_forward_compatibility_auth(original_url, &current_url))
+        {
             request = request.bearer_auth(token);
         }
         let response = request.send().await.map_err(|_| {
@@ -381,41 +396,105 @@ pub(crate) async fn check_download(url: &str, token: Option<&str>) -> Result<()>
                 continue;
             }
         }
-        final_response = Some(response);
-        break;
+        return Ok(response);
     }
+    Err(AppError::Network(
+        "Could not read the model header to check compatibility. Please retry.".into(),
+    ))
+}
 
-    let response = final_response.ok_or_else(|| {
-        AppError::Network(
-            "Could not read the model header to check compatibility. Please retry.".into(),
-        )
-    })?;
-    if !response.status().is_success() {
-        return Err(AppError::Network(format!(
-            "The model compatibility check failed (HTTP {}). Check access to the selected model and retry.",
-            response.status().as_u16()
-        )));
-    }
-    let mut stream = response.bytes_stream();
+/// Read a GGUF header prefix progressively (`16 MiB -> 32 MiB -> 64 MiB -> 128 MiB`),
+/// including when a server ignores `Range`. Never buffer multi-gigabyte model
+/// weights into memory to decide whether downloading is worthwhile.
+pub(crate) async fn check_download(url: &str, token: Option<&str>) -> Result<()> {
+    let client = lattice_core::shared::http::reqwest_client_builder()
+        .timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| AppError::Network("Could not start the model compatibility check".into()))?;
+
     let mut prefix = Vec::new();
     let mut next_check_at = 1usize;
 
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|_| {
-            AppError::Network("The model header download was interrupted. Please retry.".into())
-        })?;
-        prefix.extend(chunk.iter().take(HEADER_LIMIT.saturating_sub(prefix.len())));
-        if prefix.len() >= next_check_at || prefix.len() == HEADER_LIMIT {
-            match inspect_prefix(&prefix) {
-                PrefixVerdict::Compatible => return Ok(()),
-                PrefixVerdict::Rejected(err) => return Err(err),
-                PrefixVerdict::Incomplete => {
-                    let step = (prefix.len() / 2).clamp(16 * 1024, 512 * 1024);
-                    next_check_at = prefix.len().saturating_add(step).min(HEADER_LIMIT);
+    for &window_limit in &PROGRESSIVE_HEADER_LIMITS {
+        if prefix.len() >= window_limit {
+            continue;
+        }
+        let range_start = prefix.len();
+        let response =
+            send_range_with_redirects(&client, url, token, range_start, window_limit - 1).await?;
+
+        if range_start > 0 && response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+            break;
+        }
+        if !response.status().is_success() {
+            return Err(AppError::Network(format!(
+                "The model compatibility check failed (HTTP {}). Check access to the selected model and retry.",
+                response.status().as_u16()
+            )));
+        }
+
+        // If the server ignored Range on the first request (200 OK), stream up to
+        // MAX_HEADER_RANGE_BYTES from this single response instead of issuing
+        // follow-up Range requests.
+        let effective_limit = if range_start == 0 && response.status() == reqwest::StatusCode::OK {
+            MAX_HEADER_RANGE_BYTES
+        } else {
+            window_limit
+        };
+
+        let mut skip_leading = if range_start > 0 && response.status() == reqwest::StatusCode::OK {
+            range_start
+        } else {
+            0
+        };
+
+        let remote_total = response
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.rsplit('/').next())
+            .and_then(|total| total.parse::<usize>().ok());
+
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|_| {
+                AppError::Network("The model header download was interrupted. Please retry.".into())
+            })?;
+            let slice = if skip_leading > 0 {
+                let skipped = skip_leading.min(chunk.len());
+                skip_leading -= skipped;
+                &chunk[skipped..]
+            } else {
+                &chunk[..]
+            };
+            if slice.is_empty() {
+                continue;
+            }
+            prefix.extend(
+                slice
+                    .iter()
+                    .take(effective_limit.saturating_sub(prefix.len())),
+            );
+            if prefix.len() >= next_check_at || prefix.len() == effective_limit {
+                match inspect_prefix(&prefix) {
+                    PrefixVerdict::Compatible => return Ok(()),
+                    PrefixVerdict::Rejected(err) => return Err(err),
+                    PrefixVerdict::Incomplete => {
+                        let step = (prefix.len() / 2).clamp(16 * 1024, 512 * 1024);
+                        next_check_at = prefix.len().saturating_add(step).min(effective_limit);
+                    }
                 }
             }
+            if prefix.len() == effective_limit {
+                break;
+            }
         }
-        if prefix.len() == HEADER_LIMIT {
+
+        if prefix.len() < effective_limit
+            || effective_limit == MAX_HEADER_RANGE_BYTES
+            || remote_total.is_some_and(|total| prefix.len() >= total)
+        {
             break;
         }
     }
@@ -500,7 +579,10 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/selected.gguf"))
-            .and(header("range", format!("bytes=0-{}", HEADER_LIMIT - 1)))
+            .and(header(
+                "range",
+                format!("bytes=0-{}", INITIAL_HEADER_RANGE_BYTES - 1),
+            ))
             .and(header("authorization", "Bearer test-token"))
             .respond_with(ResponseTemplate::new(206).set_body_bytes(gguf("llama")))
             .expect(1)
@@ -512,6 +594,75 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn verifies_large_vocab_gguf_header_exceeding_sixteen_mib_via_progressive_range_reads() {
+        struct RangeResponder(std::sync::Arc<Vec<u8>>);
+
+        impl wiremock::Respond for RangeResponder {
+            fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+                let total = self.0.len();
+                let range = request
+                    .headers
+                    .get("range")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.strip_prefix("bytes="))
+                    .and_then(|v| v.split_once('-'))
+                    .and_then(|(s, e)| Some((s.parse::<usize>().ok()?, e.parse::<usize>().ok()?)));
+                let Some((start, end)) = range.filter(|(s, _)| *s < total) else {
+                    return ResponseTemplate::new(416);
+                };
+                let clamped_end = end.min(total - 1);
+                ResponseTemplate::new(206)
+                    .insert_header(
+                        "content-range",
+                        format!("bytes {start}-{clamped_end}/{total}").as_str(),
+                    )
+                    .set_body_bytes(self.0[start..=clamped_end].to_vec())
+            }
+        }
+
+        // Build a valid ~18 MiB GGUF header (exceeding the initial 16 MiB window)
+        // followed by dummy weight payload bytes.
+        let large_vocab_blob = "v".repeat(17 * 1024 * 1024);
+        let mut artifact = gguf_with_tensor(
+            "qwen35",
+            "blk.0.attn_norm.weight",
+            &[64],
+            0,
+            0,
+            &[("tokenizer.chat_template", &large_vocab_blob)],
+        );
+        let header_bytes = artifact.len();
+        assert!(header_bytes > INITIAL_HEADER_RANGE_BYTES);
+        artifact.resize(header_bytes + 4096, 0);
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/large-header.gguf"))
+            .respond_with(RangeResponder(std::sync::Arc::new(artifact)))
+            .mount(&server)
+            .await;
+
+        check_download(&format!("{}/large-header.gguf", server.uri()), None)
+            .await
+            .expect("GGUF header >16 MiB should verify via progressive Range reads");
+
+        let received = server.received_requests().await.unwrap();
+        assert_eq!(received.len(), 2);
+        assert_eq!(
+            received[0].headers.get("range").unwrap().to_str().unwrap(),
+            format!("bytes=0-{}", INITIAL_HEADER_RANGE_BYTES - 1)
+        );
+        assert_eq!(
+            received[1].headers.get("range").unwrap().to_str().unwrap(),
+            format!(
+                "bytes={}-{}",
+                INITIAL_HEADER_RANGE_BYTES,
+                32 * 1024 * 1024 - 1
+            )
+        );
     }
 
     #[tokio::test]

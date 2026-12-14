@@ -16,6 +16,8 @@ import { cancelBatchJob, getBatchJobStatus, startBatchUrlImport } from '@/utils/
 const BATCH_POLL_INTERVAL_MS = 800;
 const BATCH_POLL_TIMEOUT_MS = 180000;
 const MAX_CONSECUTIVE_POLL_ERRORS = 5;
+/** Bound concurrent IPC/HTTP preview fetches when pasting large URL lists. */
+const MAX_CONCURRENT_URL_PREVIEWS = 6;
 const ACTIVE_JOB_STATUSES = new Set(['pending', 'running', 'processing', 'in_progress']);
 
 function formatInvokeError(err: unknown): string {
@@ -420,9 +422,19 @@ function parseUrlsIntoStore(text: string, api: ApiClient): void {
 
   useBatchUrlImportStore.setState({ items: newItems });
 
-  newItems.forEach((item) => {
-    void fetchItemPreview(item.id, item.url, generation, api);
-  });
+  let nextIndex = 0;
+  const workerCount = Math.min(MAX_CONCURRENT_URL_PREVIEWS, newItems.length);
+  const runPreviewWorker = async (): Promise<void> => {
+    while (nextIndex < newItems.length && generation === parseGeneration) {
+      const item = newItems[nextIndex];
+      nextIndex += 1;
+      if (!item) break;
+      await fetchItemPreview(item.id, item.url, generation, api);
+    }
+  };
+  for (let i = 0; i < workerCount; i += 1) {
+    void runPreviewWorker();
+  }
 }
 
 async function findActiveBackendUrlJob(api: ApiClient): Promise<string | null> {
@@ -511,15 +523,17 @@ export async function reattachActiveBatchUrlJob(api: ApiClient): Promise<void> {
 export async function startBatchUrlImportRun(api: ApiClient): Promise<void> {
   const initial = useBatchUrlImportStore.getState();
   if (busy || initial.isImporting || initial.activeJobId !== null) return;
-  const selected = initial.items.filter(
-    (item) => item.selected && (item.status === 'ready' || item.status === 'error'),
-  );
+  const selected = initial.items.filter((item) => item.selected);
 
   if (selected.length === 0) {
     return;
   }
 
   busy = true;
+  parseGeneration += 1;
+  parsePending = false;
+  clearTimeout(parseTimer);
+  parseTimer = undefined;
   const run = ++runCounter;
 
   useBatchUrlImportStore.setState({

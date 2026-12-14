@@ -61,10 +61,14 @@ impl LearningRepository {
         request: &CreateLearningTangentRequestDto,
     ) -> Result<LearningTangentDto> {
         let trimmed = request.selected_text.trim();
-        let char_count = trimmed.chars().count();
-        if char_count == 0 || char_count > 8_000 {
+        if trimmed.is_empty() {
             return Err(AppError::InvalidInput(
-                "Select between 1 and 8,000 characters for a tangent.".into(),
+                "Select at least 1 character for a tangent.".into(),
+            ));
+        }
+        if trimmed.chars().count() > lattice_core::shared::constants::MAX_CHAT_MESSAGE_CHARS {
+            return Err(AppError::InvalidInput(
+                "Selected passage exceeds the maximum IPC payload size.".into(),
             ));
         }
 

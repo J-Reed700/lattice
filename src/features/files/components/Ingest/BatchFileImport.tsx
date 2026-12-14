@@ -95,7 +95,7 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
   const restoredImport = useRef(false);
 
   const selectedCount = files.filter((file) => isRetryableStatus(file.status) && !file.jobId).length;
-  const canImport = selectedCount > 0 && selectedCount <= 100 && !isImporting && (!sourceGroup || Boolean(sourceGroup.title.trim()));
+  const canImport = selectedCount > 0 && !isImporting && (!sourceGroup || Boolean(sourceGroup.title.trim()));
   const manualCollections = useMemo(() => {
     const byId = new Map(customCollections.map((collection) => [collection.id, collection]));
     const buildLabel = (collection: CustomCollection): string => {
@@ -507,7 +507,7 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
           </button>
         </p>
         <p className="mt-1.5 text-xs text-text-muted">
-          PDF, DOCX, RTF, ODT, XLSX, PPTX, TXT, MD, HTML, CSV, JSON, code · up to 50 MB each
+          PDF, DOCX, RTF, ODT, XLSX, PPTX, TXT, MD, HTML, CSV, JSON, code
         </p>
         <div className="mt-3.5 flex flex-wrap items-center justify-center gap-1.5">
           {SUPPORTED_FORMAT_CHIPS.map((fmt) => (
@@ -586,7 +586,6 @@ export const BatchFileImport: FC<BatchFileImportProps> = ({
         </div>
       )}
       <RelatedSourceOptions value={sourceGroup} onChange={setSourceGroup} disabled={isImporting || files.some(file => Boolean(file.jobId))} />
-      {selectedCount > 100 && <p role="alert" className="mt-2 text-sm text-danger-fg">Select up to 100 files per import.</p>}
 
       {isImporting && currentJobId && (() => {
         const operation = getOperation(currentJobId);

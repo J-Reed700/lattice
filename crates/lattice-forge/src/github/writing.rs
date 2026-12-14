@@ -45,7 +45,7 @@ use super::wire::{
     author, IssueComment, PullHead, ResolveData, Review, ReviewComment, SubmittedReviewReply,
 };
 use super::{owner_and_repo, GithubForge};
-use crate::common::{millis, same_host, LIST_PAGES, PER_PAGE};
+use crate::common::{millis, same_host, PER_PAGE};
 use crate::markers::{comment_marker, review_marker, strip_markers, with_marker};
 use crate::positions::{
     append_suggestion, github_location, github_suggestion, split_suggestion, suggestible_lines,
@@ -331,7 +331,7 @@ impl GithubForge {
             )?;
             let comments = self
                 .client
-                .get_pages::<ReviewComment>(url, LIST_PAGES)
+                .get_pages::<ReviewComment>(url, usize::MAX)
                 .await?;
             *seen = Some(comments.items);
         }
@@ -544,7 +544,7 @@ impl GithubForge {
             &["repos", owner, repo, "pulls", number, "reviews"],
             &[("per_page", PER_PAGE)],
         )?;
-        let reviews = self.client.get_pages::<Review>(url, LIST_PAGES).await?;
+        let reviews = self.client.get_pages::<Review>(url, usize::MAX).await?;
         Ok(matching_review(reviews.items, marker))
     }
 
@@ -571,7 +571,7 @@ impl GithubForge {
         ) {
             Ok(url) => self
                 .client
-                .get_pages::<ReviewComment>(url, LIST_PAGES)
+                .get_pages::<ReviewComment>(url, usize::MAX)
                 .await
                 .map(|pages| pages.items)
                 .unwrap_or_default(),

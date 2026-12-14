@@ -3,7 +3,7 @@ use super::{
     EvidencePurpose, EvidenceSpan, MemoryId, MemoryItem, MemoryKind, MemoryPatch, MemoryState,
     MemoryValidationError, ProposedEvidence, SourceMessage, SourceRole, ValidatedAddition,
     ValidatedPatch, ValidatedTransition, ValidatedTransitionTarget, MAX_EVIDENCE_PER_ITEM,
-    MAX_OPERATIONS_PER_RESPONSE, MAX_QUOTE_BYTES, MEMORY_SCHEMA_VERSION,
+    MAX_QUOTE_BYTES, MEMORY_SCHEMA_VERSION,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -151,10 +151,6 @@ pub fn validate_patch(
         return Err(MemoryValidationError::UnsupportedSchemaVersion(
             patch.schema_version,
         ));
-    }
-    let operations = patch.add.len() + patch.transitions.len();
-    if operations > MAX_OPERATIONS_PER_RESPONSE {
-        return Err(MemoryValidationError::TooManyOperations(operations));
     }
 
     // --- additions -------------------------------------------------------

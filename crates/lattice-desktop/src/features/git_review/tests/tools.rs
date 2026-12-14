@@ -1429,7 +1429,7 @@ async fn an_unknown_tool_is_a_refusal_not_an_error() {
 }
 
 #[tokio::test]
-async fn a_long_suggestion_and_a_long_thread_are_cut_in_the_list_and_say_so() {
+async fn discussions_fit_all_comments_when_room_allows_and_note_omissions_when_room_runs_out() {
     let (h, review) = feature_review().await;
     bound_chat(&h, &review).await;
     let (review_id, _) = ids(&review);
@@ -1439,7 +1439,7 @@ async fn a_long_suggestion_and_a_long_thread_are_cut_in_the_list_and_say_so() {
             &review_id,
             anchor(&review, "a.rs", 2, 1),
             CommentKind::Nit,
-            CommentBody::parse("Use this").unwrap(),
+            CommentBody::parse(&"z".repeat(1_100)).unwrap(),
             Some(lattice_core::domain::git_review::Suggestion::parse(&"y".repeat(5_000)).unwrap()),
             Writer::User,
         )
@@ -1459,16 +1459,23 @@ async fn a_long_suggestion_and_a_long_thread_are_cut_in_the_list_and_say_so() {
     }
     let turn = open_turn(&h, None, None).await;
 
-    let text = said(&run(&turn, "list_discussions", json!({})).await);
-
+    let full = said(&run(&turn, "list_discussions", json!({})).await);
     assert!(
-        text.contains(&format!("{}…", "y".repeat(1_200))),
-        "{}",
-        text.len()
+        full.contains(&"z".repeat(1_100)),
+        "800-char body cutoff removed"
     );
-    assert!(!text.contains(&"y".repeat(1_201)));
-    assert!(text.contains("[3 more comments not shown.]"), "{text}");
-    assert!(text.len() < 4_000, "{}", text.len());
+    assert!(
+        full.contains(&"y".repeat(5_000)),
+        "1,200-char suggestion cutoff removed"
+    );
+    assert!(full.contains("Reply 13"), "12-comment cutoff removed");
+    assert!(!full.contains("more comments not shown"));
+
+    let tight = said(&run_in(&turn, "list_discussions", json!({}), 900).await);
+    assert!(
+        tight.contains("[…14 more comments not shown for length]"),
+        "{tight}"
+    );
 }
 
 #[tokio::test]

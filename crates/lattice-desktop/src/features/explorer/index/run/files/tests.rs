@@ -72,23 +72,19 @@ fn a_line_longer_than_a_read_is_indexed_in_parts() {
     assert_eq!(last.end_line, 1_002);
 }
 
-/// Past the bound, the walk keeps the files already indexed and then the
-/// rest by path, whatever order the disk lists them in.
+/// The walk returns every indexable file in deterministic path order,
+/// regardless of the order the filesystem lists entries.
 #[test]
-fn a_walk_past_the_bound_keeps_indexed_files_then_the_first_by_path() {
+fn walk_collects_every_indexable_file_ordered_by_path() {
     let dir = tempfile::tempdir().unwrap();
     for name in ["e.txt", "a.txt", "d.txt", "b.txt", "c.txt"] {
         std::fs::write(dir.path().join(name), "text").unwrap();
     }
     let scope = Scope::open(dir.path().to_str().unwrap()).unwrap();
-    let indexed: HashSet<String> = ["e.txt".to_string()].into();
 
-    let Walked::Files { files, skipped } =
-        walk(&scope, "", 3, &indexed, &CancellationToken::new(), None).unwrap()
-    else {
+    let Walked::Files(files) = walk(&scope, "", &CancellationToken::new(), None).unwrap() else {
         panic!("not cancelled");
     };
     let kept: Vec<&str> = files.iter().map(|file| file.relative.as_str()).collect();
-    assert_eq!(kept, ["e.txt", "a.txt", "b.txt"]);
-    assert_eq!(skipped, 2);
+    assert_eq!(kept, ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]);
 }

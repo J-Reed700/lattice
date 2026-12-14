@@ -455,6 +455,26 @@ async fn a_staged_file_changed_after_the_round_is_shown_as_the_round_kept_it() {
 }
 
 #[tokio::test]
+async fn a_working_folder_file_between_one_and_two_mib_is_kept_with_its_round() {
+    let h = Harness::new().await;
+    let c1 = h.repo.add_commit(None, &[("medium.txt", "start\n")]);
+    h.repo.set_branch("main", &c1);
+    let round_text = format!("start\n{}\n", "x".repeat(1_500_000));
+    h.repo.set_worktree(&[("medium.txt", round_text.as_str())]);
+    let review = uncommitted(&h).await;
+
+    h.repo.set_worktree(&[("medium.txt", "edited later\n")]);
+    let shown = diff_of(&h, &review, "medium.txt", DiffOptions::default(), false)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        shown.head.unwrap().text.as_deref(),
+        Some(round_text.as_str())
+    );
+}
+
+#[tokio::test]
 async fn a_file_that_gitattributes_say_is_not_text_shows_sizes_only_whatever_its_bytes_look_like() {
     let h = Harness::new().await;
     let base = h.repo.add_commit(None, &[("keep.rs", "k\n")]);

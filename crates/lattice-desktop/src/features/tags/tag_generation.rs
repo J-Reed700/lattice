@@ -239,4 +239,56 @@ mod tests {
 
         assert!(matches!(refused, Err(AppError::InvalidInput(_))));
     }
+
+    #[tokio::test]
+    async fn auto_tagging_above_one_hundred_documents_processes_all_requested() {
+        struct LoadedRecorder(Arc<Recorder>);
+        impl LoadedChatModelPort for LoadedRecorder {
+            fn current_model(&self) -> Option<Arc<dyn lattice_core::application::ports::LLMPort>> {
+                Some(self.0.clone())
+            }
+        }
+
+        let pool = lattice_core::shared::testing::sqlite::migrated_in_memory()
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<115)
+             INSERT INTO documents (
+                 id, file_path, file_name, file_type, mime_type, size_bytes,
+                 modified_at, indexed_at, checksum, status
+             )
+             SELECT printf('00000000-0000-4000-8000-%012d', x),
+                    '/vault/doc-'||x||'.md',
+                    'doc-'||x||'.md',
+                    'md',
+                    'text/markdown',
+                    64,
+                    '2026-01-01T00:00:00Z',
+                    '2026-01-01T00:00:00Z',
+                    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                    'indexed'
+             FROM n;
+             WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<115)
+             INSERT INTO text_chunks (id, document_id, chunk_index, content, token_count, start_char, end_char)
+             SELECT printf('10000000-0000-4000-8000-%012d', x),
+                    printf('00000000-0000-4000-8000-%012d', x),
+                    0, 'Ownership and lifetimes in Rust.', 6, 0, 32
+             FROM n;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let recorder = Arc::new(Recorder::default());
+        let svc = TagGenerationService::new(
+            Database::new(pool),
+            Arc::new(crate::features::tags::mocks::MockTagService::new()),
+            Arc::new(LoadedRecorder(recorder.clone())),
+        );
+
+        let tagged = svc.auto_tag_all_documents(115).await.unwrap();
+        assert_eq!(tagged, 115);
+        assert_eq!(recorder.0.lock().await.len(), 115);
+    }
 }

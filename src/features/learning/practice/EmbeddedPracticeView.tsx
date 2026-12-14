@@ -1,6 +1,5 @@
 import { TiptapViewer } from '@/components/TiptapEditor';
 import { SaveStatus } from '@/components/ui/SaveStatus';
-import { LEARNER_TEXT_MAX_CHARS } from '@/features/learning/model/learnerTextLimit';
 import {
   PreviousFeedback,
   RubricPanel,
@@ -101,7 +100,6 @@ export function EmbeddedPracticeView({
             id={`guided-answer-${lessonId}`}
             rows={6}
             value={text}
-            maxLength={LEARNER_TEXT_MAX_CHARS}
             disabled={!active || busy}
             onChange={(event) => setText(event.target.value)}
             placeholder="Show your first step, explain your reasoning, or paste your code…"

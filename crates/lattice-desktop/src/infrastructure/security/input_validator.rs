@@ -4,6 +4,13 @@ use serde_json::Value;
 
 pub use lattice_core::shared::constants::MAX_CHAT_MESSAGE_CHARS;
 
+/// Physical single-string IPC payload allocation guard (16 MiB).
+///
+/// Prevents unbounded single-string heap allocation from malformed IPC payloads
+/// while allowing arbitrarily long pasted passages and natural-language queries
+/// without artificial character cutoffs.
+pub const MAX_IPC_STRING_BYTES: usize = 16 * 1024 * 1024;
+
 /// SECURITY FIX: Comprehensive input validation (CWE-20)
 /// Validates and sanitizes all user inputs
 #[derive(Debug, Clone)]
@@ -33,25 +40,38 @@ impl InputValidator {
     /// not by character filtering. All database queries in this application use
     /// parameterized queries, which prevent SQL injection by design.
     pub fn validate_search_query(&self, query: &str) -> Result<String> {
+        if query.contains('\0') {
+            return Err(AppError::InvalidInput(
+                "Search query cannot contain null bytes".to_string(),
+            ));
+        }
+
         if query.trim().is_empty() {
             return Err(AppError::InvalidInput(
                 "Search query cannot be empty".to_string(),
             ));
         }
 
-        if query.len() > 10000 {
-            return Err(AppError::InvalidInput(
-                "Search query too long (max 10000 characters)".to_string(),
-            ));
+        if query.len() > MAX_IPC_STRING_BYTES {
+            return Err(AppError::InvalidInput(format!(
+                "Search query exceeds physical IPC payload limit ({MAX_IPC_STRING_BYTES} bytes)"
+            )));
         }
 
         Ok(query.trim().to_string())
     }
 
-    /// Validate a chat message. Chat turns routinely carry a pasted article,
-    /// so the cap is far above a search query's and is counted in characters
-    /// (not bytes) so non-Latin text gets the same allowance.
+    /// Validate a chat message. Chat turns routinely carry pasted documents or
+    /// codebases; the bound is `MAX_CHAT_MESSAGE_CHARS` (a physical IPC payload
+    /// allocation guard counted in Unicode scalar values so non-Latin text gets
+    /// the same allowance).
     pub fn validate_chat_message(&self, message: &str) -> Result<String> {
+        if message.contains('\0') {
+            return Err(AppError::InvalidInput(
+                "Message cannot contain null bytes".to_string(),
+            ));
+        }
+
         let trimmed = message.trim();
         if trimmed.is_empty() {
             return Err(AppError::InvalidInput(
@@ -59,7 +79,9 @@ impl InputValidator {
             ));
         }
 
-        if trimmed.chars().count() > MAX_CHAT_MESSAGE_CHARS {
+        if trimmed.len() > MAX_CHAT_MESSAGE_CHARS
+            && trimmed.chars().count() > MAX_CHAT_MESSAGE_CHARS
+        {
             return Err(AppError::InvalidInput(format!(
                 "Message too long (max {MAX_CHAT_MESSAGE_CHARS} characters)"
             )));
@@ -463,6 +485,12 @@ mod tests {
         // Invalid queries
         assert!(validator.validate_search_query("").is_err());
         assert!(validator.validate_search_query("   ").is_err());
+        assert!(validator.validate_search_query("bad\0query").is_err());
+
+        // Long pasted search queries (>10k bytes) succeed without arbitrary truncation/rejection
+        let long_query = "quantum entanglement ".repeat(1_000);
+        assert!(long_query.len() > 10_000);
+        assert!(validator.validate_search_query(&long_query).is_ok());
 
         let result = validator
             .validate_search_query("O'Brien's \"research\" on SQL;")
@@ -471,27 +499,29 @@ mod tests {
     }
 
     #[test]
-    fn chat_message_allows_a_pasted_article_and_counts_characters() {
+    fn chat_message_allows_large_pasted_prompts_and_counts_characters() {
         let validator = InputValidator::new();
 
-        // A 50 KB article is well past the search-query cap but a normal chat turn.
-        let article = "word ".repeat(10_000);
-        assert!(validator.validate_search_query(&article).is_err());
+        // Prompts exceeding the legacy 200k-char cap succeed cleanly.
+        let large_prompt = "a".repeat(250_000);
         assert_eq!(
             validator
-                .validate_chat_message(&format!("  {article}  "))
-                .unwrap(),
-            article.trim()
+                .validate_chat_message(&format!("  {large_prompt}  "))
+                .unwrap()
+                .len(),
+            250_000
         );
 
-        // Multi-byte text is measured in characters, not bytes.
-        let at_cap = "é".repeat(MAX_CHAT_MESSAGE_CHARS);
+        // Multi-byte text is measured in characters, not UTF-8 byte length.
+        let at_cap = format!("{}é", "a".repeat(MAX_CHAT_MESSAGE_CHARS - 1));
+        assert_eq!(at_cap.len(), MAX_CHAT_MESSAGE_CHARS + 1);
         assert!(validator.validate_chat_message(&at_cap).is_ok());
         assert!(validator
-            .validate_chat_message(&format!("{at_cap}é"))
+            .validate_chat_message(&format!("{at_cap}a"))
             .is_err());
 
         assert!(validator.validate_chat_message("   ").is_err());
+        assert!(validator.validate_chat_message("hello\0world").is_err());
     }
 
     #[test]

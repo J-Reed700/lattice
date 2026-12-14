@@ -50,7 +50,14 @@ pub async fn generate_embedding(
     generate_embedding_impl(text, &state).await
 }
 
-/// Embeds several texts as document passages in one batch, in input order.
+/// Internal sub-batch size used when forwarding large embedding batches to the
+/// loaded model server so arbitrarily large callers never overwhelm a single
+/// `/v1/embeddings` request.
+const EMBEDDING_SUB_BATCH_SIZE: usize = 64;
+
+/// Embeds several texts as document passages, in input order.
+///
+/// Large inputs are processed in internal sub-batches of 64 passages.
 ///
 /// # Errors
 ///
@@ -60,7 +67,12 @@ pub(crate) async fn generate_embeddings_batch_impl(
     texts: Vec<String>,
     state: &EmbeddingState,
 ) -> Result<Vec<Vec<f32>>, AppError> {
-    state.model()?.embed_batch(&texts).await
+    let model = state.model()?;
+    let mut embeddings = Vec::with_capacity(texts.len());
+    for chunk in texts.chunks(EMBEDDING_SUB_BATCH_SIZE) {
+        embeddings.extend(model.embed_batch(chunk).await?);
+    }
+    Ok(embeddings)
 }
 
 pub async fn generate_embeddings_batch(

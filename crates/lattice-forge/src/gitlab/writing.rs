@@ -47,7 +47,7 @@ use super::reading::revisions_of;
 use super::threads::{comment_from, is_resolved, position_of, timeline_comment};
 use super::wire::{Discussion, DraftNote, Note, RefsOnly};
 use super::GitlabForge;
-use crate::common::{same_host, unusable, LIST_PAGES, PER_PAGE};
+use crate::common::{same_host, unusable, PER_PAGE};
 use crate::markers::{comment_marker, review_marker, with_marker};
 use crate::positions::{
     append_suggestion, gitlab_position, gitlab_suggestion, last_line_only, quoted_span,
@@ -503,7 +503,7 @@ impl GitlabForge {
             ],
             &[("per_page", PER_PAGE)],
         )?;
-        let pages = self.client.get_pages::<DraftNote>(url, LIST_PAGES).await?;
+        let pages = self.client.get_pages::<DraftNote>(url, usize::MAX).await?;
         Ok(Drafts {
             ids: pages
                 .items

@@ -19,11 +19,20 @@ use petal_neighbors::distance::Euclidean;
 
 use lattice_core::shared::error::{AppError, Result};
 
-/// Hard cap on documents fed to one clustering run.
+/// Core sample size fed into the $O(N^2 \cdot d)$ HDBSCAN density-clustering
+/// solver (`4_000` documents).
 ///
-/// The pure stage is O(n²·d): at n = 4 000, d = 384 that is a few seconds on a
-/// blocking thread; an unbounded vault would wedge the run. Callers take the
-/// most recently indexed documents, which are the ones worth grouping.
+/// Physical computational bound: HDBSCAN's mutual-reachability and minimum
+/// spanning tree stages scale quadratically with $N$ ($4\,000^2 \times 384$
+/// completes in a few seconds on a blocking worker thread, whereas running
+/// dense pairwise HDBSCAN directly over 100k+ documents would require $10^{10}$
+/// vector operations and gigabytes of matrix memory).
+///
+/// Vaults exceeding `MAX_CLUSTERING_DOCS` do **not** omit remaining documents:
+/// `RunClusteringUseCase` fits HDBSCAN on this core sample to discover cluster
+/// centroids and then streams all remaining vault documents in paginated
+/// batches, assigning every embedded document to its nearest cluster centroid
+/// by cosine similarity via [`assign_to_nearest_centroids`].
 pub const MAX_CLUSTERING_DOCS: usize = 4_000;
 
 /// Default `min_cluster_size` — clusters with fewer members are relabelled as noise.
@@ -267,6 +276,81 @@ fn euclidean_distance(a: &[f32], b: &[f32]) -> f32 {
     sum.sqrt()
 }
 
+/// Cosine similarity between two equal-dimension embedding vectors.
+///
+/// Uses `f64` accumulators to prevent precision loss or overflow across high
+/// dimensions. Returns `-1.0` for empty, mismatched, or zero-norm vectors.
+pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
+    if a.len() != b.len() || a.is_empty() {
+        return -1.0;
+    }
+    let mut dot = 0.0_f64;
+    let mut norm_a = 0.0_f64;
+    let mut norm_b = 0.0_f64;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        let xf = f64::from(x);
+        let yf = f64::from(y);
+        dot += xf * yf;
+        norm_a += xf * xf;
+        norm_b += yf * yf;
+    }
+    let denom = (norm_a * norm_b).sqrt();
+    if denom <= f64::EPSILON {
+        return -1.0;
+    }
+    (dot / denom) as f32
+}
+
+/// Assigns out-of-sample documents (beyond the `MAX_CLUSTERING_DOCS` HDBSCAN
+/// core sample) to their nearest discovered cluster centroid by cosine
+/// similarity.
+///
+/// If HDBSCAN found zero clusters (all core documents were noise), valid
+/// remaining documents are recorded in `noise_doc_ids` so every embedded vault
+/// document is accounted for. Vectors whose dimensionality differs from
+/// `output.embedding_dim` are skipped. Returns the count of included documents.
+pub fn assign_to_nearest_centroids(
+    output: &mut ClusteringOutput,
+    remaining: Vec<ClusteringInput>,
+) -> usize {
+    if output.embedding_dim == 0 || remaining.is_empty() {
+        return 0;
+    }
+
+    let mut included = 0usize;
+    for input in remaining {
+        if input.vector.len() != output.embedding_dim {
+            continue;
+        }
+        included += 1;
+
+        if output.clusters.is_empty() {
+            output.noise_doc_ids.push(input.doc_id);
+            continue;
+        }
+
+        let mut best_idx = 0usize;
+        let mut best_sim = f32::NEG_INFINITY;
+        for (idx, cluster) in output.clusters.iter().enumerate() {
+            let sim = cosine_similarity(&input.vector, &cluster.centroid);
+            if sim > best_sim {
+                best_sim = sim;
+                best_idx = idx;
+            }
+        }
+
+        if let Some(target) = output.clusters.get_mut(best_idx) {
+            target.member_doc_ids.push(input.doc_id.clone());
+            target
+                .membership_probabilities
+                .push(best_sim.clamp(0.0, 1.0));
+            target.representatives.push(input.doc_id);
+        }
+    }
+
+    included
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,7 +523,52 @@ mod tests {
 
     #[test]
     fn mean_pool_mismatched_dim_returns_none() {
-        let chunks = vec![vec![1.0, 2.0], vec![1.0, 2.0, 3.0]];
-        assert!(mean_pool(&chunks).is_none());
+        assert!(mean_pool(&[vec![1.0, 2.0], vec![1.0, 2.0, 3.0]]).is_none());
+    }
+
+    #[test]
+    fn assign_to_nearest_centroids_places_every_out_of_sample_document_by_cosine_similarity() {
+        let mut output = ClusteringOutput {
+            clusters: vec![
+                RawCluster {
+                    member_doc_ids: vec!["core-x".into()],
+                    centroid: vec![1.0, 0.0, 0.0],
+                    membership_probabilities: vec![1.0],
+                    representatives: vec!["core-x".into()],
+                },
+                RawCluster {
+                    member_doc_ids: vec!["core-y".into()],
+                    centroid: vec![0.0, 1.0, 0.0],
+                    membership_probabilities: vec![1.0],
+                    representatives: vec!["core-y".into()],
+                },
+            ],
+            noise_doc_ids: Vec::new(),
+            embedding_dim: 3,
+        };
+
+        let remaining = vec![
+            ClusteringInput {
+                doc_id: "near-x".into(),
+                vector: vec![0.95, 0.05, 0.0],
+            },
+            ClusteringInput {
+                doc_id: "near-y".into(),
+                vector: vec![0.02, 0.99, 0.0],
+            },
+            ClusteringInput {
+                doc_id: "bad-dim".into(),
+                vector: vec![1.0, 0.0],
+            },
+        ];
+
+        let assigned = assign_to_nearest_centroids(&mut output, remaining);
+        assert_eq!(assigned, 2);
+        assert_eq!(output.clusters[0].member_doc_ids, vec!["core-x", "near-x"]);
+        assert_eq!(output.clusters[0].membership_probabilities.len(), 2);
+        assert_eq!(output.clusters[0].representatives.len(), 2);
+        assert_eq!(output.clusters[1].member_doc_ids, vec!["core-y", "near-y"]);
+        assert_eq!(output.clusters[1].membership_probabilities.len(), 2);
+        assert_eq!(output.clusters[1].representatives.len(), 2);
     }
 }

@@ -19,8 +19,162 @@ use lattice_core::shared::{AppError, Result};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-/// Terms a full-text query keeps.
-pub(super) const MAX_TERMS: usize = 16;
+/// Maximum unique OR terms emitted into a single SQLite FTS5 `MATCH` expression.
+///
+/// External protocol bound: SQLite enforces a compile-time parser AST depth
+/// limit (`SQLITE_MAX_EXPR_DEPTH = 1_000` nodes), and FTS5 chains `OR` clauses
+/// into a binary expression tree. Allowing up to `256` unique terms prevents
+/// long pasted queries from dropping trailing identifiers while staying safely
+/// within SQLite's parser depth ceiling.
+pub(super) const MAX_TERMS: usize = 256;
+
+/// Closed-class English grammatical stopwords (sorted for binary search) that
+/// should not crowd out technical identifiers when prioritizing query terms.
+pub(super) const COMMON_STOPWORDS: &[&str] = &[
+    "about",
+    "after",
+    "all",
+    "also",
+    "am",
+    "an",
+    "and",
+    "any",
+    "are",
+    "as",
+    "at",
+    "be",
+    "because",
+    "been",
+    "before",
+    "being",
+    "between",
+    "both",
+    "but",
+    "by",
+    "can",
+    "could",
+    "did",
+    "do",
+    "does",
+    "doing",
+    "done",
+    "during",
+    "each",
+    "either",
+    "for",
+    "from",
+    "further",
+    "had",
+    "has",
+    "have",
+    "having",
+    "he",
+    "her",
+    "here",
+    "hers",
+    "herself",
+    "him",
+    "himself",
+    "his",
+    "how",
+    "however",
+    "if",
+    "in",
+    "into",
+    "is",
+    "it",
+    "its",
+    "itself",
+    "just",
+    "may",
+    "me",
+    "might",
+    "more",
+    "most",
+    "must",
+    "my",
+    "myself",
+    "neither",
+    "no",
+    "nor",
+    "not",
+    "now",
+    "of",
+    "off",
+    "on",
+    "once",
+    "only",
+    "onto",
+    "or",
+    "other",
+    "our",
+    "ours",
+    "ourselves",
+    "out",
+    "over",
+    "own",
+    "same",
+    "shall",
+    "she",
+    "should",
+    "since",
+    "so",
+    "some",
+    "such",
+    "than",
+    "that",
+    "the",
+    "their",
+    "theirs",
+    "them",
+    "themselves",
+    "then",
+    "there",
+    "therefore",
+    "these",
+    "they",
+    "this",
+    "those",
+    "though",
+    "through",
+    "thus",
+    "to",
+    "too",
+    "under",
+    "until",
+    "up",
+    "upon",
+    "us",
+    "very",
+    "was",
+    "we",
+    "were",
+    "what",
+    "when",
+    "where",
+    "whether",
+    "which",
+    "while",
+    "who",
+    "whom",
+    "whose",
+    "why",
+    "will",
+    "with",
+    "within",
+    "without",
+    "would",
+    "yet",
+    "you",
+    "your",
+    "yours",
+    "yourself",
+    "yourselves",
+];
+
+fn is_common_stopword(term: &str) -> bool {
+    COMMON_STOPWORDS.binary_search(&term).is_ok()
+}
 
 /// How a query's words match the words a store indexed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -36,17 +190,37 @@ pub enum WordMatch {
     Whole,
 }
 
-/// The terms [`match_words`] matches `query` by, in order: its words of two characters or more, lower case, each once,
-/// the first [`MAX_TERMS`].
+/// The terms [`match_words`] matches `query` by, in order: distinct lower-case
+/// words of two characters or more with non-stopword content terms prioritized
+/// ahead of common English stopwords so leading stopwords never crowd out
+/// technical identifiers, up to [`MAX_TERMS`].
 pub fn query_terms(query: &str) -> Vec<String> {
-    let mut seen = HashSet::new();
-    query
-        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .filter(|term| term.chars().count() >= 2)
-        .map(str::to_lowercase)
-        .filter(|term| seen.insert(term.clone()))
-        .take(MAX_TERMS)
-        .collect()
+    let mut seen_content = HashSet::new();
+    let mut content_terms = Vec::new();
+    let mut seen_stopwords = HashSet::new();
+    let mut stopword_terms = Vec::new();
+
+    for raw in query.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+        if raw.chars().count() < 2 {
+            continue;
+        }
+        let term = raw.to_lowercase();
+        if is_common_stopword(&term) {
+            if stopword_terms.len() < MAX_TERMS && seen_stopwords.insert(term.clone()) {
+                stopword_terms.push(term);
+            }
+        } else if content_terms.len() < MAX_TERMS && seen_content.insert(term.clone()) {
+            content_terms.push(term);
+        }
+    }
+
+    for term in stopword_terms {
+        if content_terms.len() >= MAX_TERMS {
+            break;
+        }
+        content_terms.push(term);
+    }
+    content_terms
 }
 
 /// An FTS5 `MATCH` expression for free text: every word as a quoted literal

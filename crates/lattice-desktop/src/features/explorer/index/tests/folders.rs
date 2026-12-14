@@ -412,10 +412,15 @@ async fn a_folder_cannot_take_a_missing_or_archived_space() {
             Err(AppError::NotFound(_))
         ));
     }
-    assert!(matches!(
-        folders::set_settings(&db, root, &"x".repeat(20_001), "space_general").await,
-        Err(AppError::InvalidInput(_))
-    ));
+    let long_instructions = "x".repeat(25_000);
+    folders::set_settings(&db, root, &long_instructions, "space_general")
+        .await
+        .unwrap();
+    let row = repository::list_folders(&db).await.unwrap().remove(0);
+    assert_eq!(
+        row.instructions.as_deref(),
+        Some(long_instructions.as_str())
+    );
     assert!(matches!(
         folders::set_settings(&db, "/Users/me/unlisted", "", "space_general").await,
         Err(AppError::NotFound(_))

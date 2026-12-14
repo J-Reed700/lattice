@@ -271,9 +271,10 @@ impl CompactionJob {
         }
     }
 
-    /// [`Self::run_with_retry`], again for each further page of a fold below the
-    /// watermark while a run with a deadline has room. Only consolidation keeps
-    /// going; each page commits on its own, so stopping early loses nothing.
+    /// [`Self::run_with_retry`], continuing across pages for background
+    /// consolidation refolds and for manual `/compact` runs on multi-page
+    /// transcripts while uncancelled and within any configured deadline. Each
+    /// page commits on its own, so stopping early loses nothing.
     async fn run_pages(
         &self,
         conversation_id: &str,
@@ -287,18 +288,27 @@ impl CompactionJob {
             .await?;
         let mut last_page = started.elapsed();
         let mut page = 1usize;
-        while request.trigger == CompactionTrigger::Maintenance
-            && outcome.refold_pending
+        let more_pages = |outcome: &CompactionOutcome| match request.trigger {
+            CompactionTrigger::Maintenance => outcome.refold_pending,
+            CompactionTrigger::Manual => {
+                outcome.status == CompactionStatus::Partial && outcome.rejection_code.is_none()
+            }
+            CompactionTrigger::Automatic => false,
+        };
+        while more_pages(&outcome)
             && deadline
                 .left()
                 .is_none_or(|left| left >= last_page.saturating_mul(2))
         {
+            if deadline.check().is_err() {
+                break;
+            }
             page += 1;
             let started = Instant::now();
             // Its own idempotency key: under the run's, the commit would be
             // taken for a retry of the first page and not applied.
             let page_operation = format!("{operation_id}/refold-{page}");
-            let next = match self
+            let mut next = match self
                 .run_with_retry(conversation_id, request, &page_operation, deadline)
                 .await
             {
@@ -306,13 +316,27 @@ impl CompactionJob {
                 Err(CompactionError::DeadlineExceeded(_) | CompactionError::Cancelled) => break,
                 Err(other) => return Err(other),
             };
-            // A page that ends where the last one did made no progress, and
-            // asking again would only repeat it.
-            if next.status == CompactionStatus::NothingToCompact
-                || next.boundary_message_id == outcome.boundary_message_id
-            {
+            // A page that neither advanced the watermark nor moved the summary
+            // boundary made no progress, and asking again would only repeat it.
+            let progressed = next.processed_through_sequence > outcome.processed_through_sequence
+                || next.boundary_message_id != outcome.boundary_message_id;
+            if next.status == CompactionStatus::NothingToCompact {
+                if outcome.status == CompactionStatus::Partial && outcome.rejection_code.is_none() {
+                    outcome.status = CompactionStatus::Committed;
+                    outcome.resume_after_sequence = None;
+                }
                 break;
             }
+            if !progressed {
+                break;
+            }
+            next.review_degraded |= outcome.review_degraded;
+            next.segments_submitted += outcome.segments_submitted;
+            next.extraction_calls += outcome.extraction_calls;
+            next.repaired_batches += outcome.repaired_batches;
+            next.review_calls += outcome.review_calls;
+            next.conflicts_recorded += outcome.conflicts_recorded;
+            next.commit_conflict_retries += outcome.commit_conflict_retries;
             outcome = next;
             last_page = started.elapsed();
         }

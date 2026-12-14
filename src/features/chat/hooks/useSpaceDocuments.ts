@@ -16,8 +16,8 @@ import type { SpaceDocument } from '@/types';
  * afterwards.
  */
 
-/** Eight rows is a menu; more is a file browser, and there is one of those. */
-const MENTION_LIMIT = 8;
+/** Scrollable `@` mention list capacity; typing filters server-side across larger spaces. */
+const MENTION_LIMIT = 200;
 /** Long enough that typing a file name is one search, not eight. */
 const DEBOUNCE_MS = 120;
 

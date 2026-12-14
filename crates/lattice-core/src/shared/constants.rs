@@ -34,9 +34,6 @@ pub const MIN_SIMILARITY_SCORE: f32 = 0.3;
 /// Default number of search results to return
 pub const DEFAULT_SEARCH_LIMIT: usize = 10;
 
-/// Maximum number of search results to return
-pub const MAX_SEARCH_LIMIT: usize = 100;
-
 /// Reciprocal-rank-fusion constant used by every production retrieval path.
 ///
 /// The synthetic multilingual corpus showed that the literature-default value
@@ -63,8 +60,12 @@ pub const RERANKER_MODEL_DIR: &str = "qwen3-reranker-0.6b";
 /// complete again.
 pub const REEMBED_MARKER_FILE: &str = ".reembed-required";
 
-/// Upper bound on a chat message, in characters: room for a long pasted article.
-pub const MAX_CHAT_MESSAGE_CHARS: usize = 200_000;
+/// Physical single-IPC-message OOM allocation guard (16 Mi characters).
+///
+/// Prevents a single malformed or hostile IPC payload from exhausting host
+/// heap memory while deserializing a message string. Actual LLM prompt capacity
+/// is governed dynamically by model context-window token fitting, not this bound.
+pub const MAX_CHAT_MESSAGE_CHARS: usize = 16 * 1024 * 1024;
 
 #[cfg(test)]
 mod tests {
@@ -76,6 +77,7 @@ mod tests {
         assert!(DEFAULT_BATCH_SIZE > 0);
         assert!(DEFAULT_BATCH_SIZE <= MAX_BATCH_SIZE);
         assert!(MIN_SIMILARITY_SCORE >= 0.0 && MIN_SIMILARITY_SCORE <= 1.0);
-        assert!(DEFAULT_SEARCH_LIMIT <= MAX_SEARCH_LIMIT);
+        assert!(DEFAULT_SEARCH_LIMIT > 0);
+        assert_eq!(MAX_CHAT_MESSAGE_CHARS, 16 * 1024 * 1024);
     }
 }

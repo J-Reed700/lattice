@@ -121,10 +121,12 @@ impl LearningRecallRepository {
         connection: &mut SqliteConnection,
         program_id: &str,
     ) -> Result<Vec<LearningRecallDuplicateSuggestionDto>> {
-        let rows = sqlx::query("SELECT * FROM learning_recall_duplicate_suggestions WHERE program_id=? ORDER BY created_at,id LIMIT 500")
-            .bind(program_id)
-            .fetch_all(connection)
-            .await?;
+        let rows = sqlx::query(
+            "SELECT * FROM learning_recall_duplicate_suggestions WHERE program_id=? ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, created_at, id",
+        )
+        .bind(program_id)
+        .fetch_all(connection)
+        .await?;
         rows.iter()
             .map(|row| {
                 Ok(LearningRecallDuplicateSuggestionDto {

@@ -97,8 +97,13 @@ async fn refresh_checks(
     program_id: &str,
     source_id: &str,
 ) -> Result<Vec<LearningSourceCheckDto>> {
-    let rows = sqlx::query("SELECT * FROM learning_source_refresh_checks WHERE program_id=? AND source_id=? ORDER BY checked_at DESC,rowid DESC LIMIT ?")
-        .bind(program_id).bind(source_id).bind(MAX_CHECKS_IN_WORKSPACE).fetch_all(&mut *connection).await?;
+    let rows = sqlx::query(
+        "SELECT * FROM learning_source_refresh_checks WHERE program_id=? AND source_id=? ORDER BY checked_at DESC,rowid DESC",
+    )
+    .bind(program_id)
+    .bind(source_id)
+    .fetch_all(&mut *connection)
+    .await?;
     rows.into_iter()
         .map(|r| {
             Ok(LearningSourceCheckDto {

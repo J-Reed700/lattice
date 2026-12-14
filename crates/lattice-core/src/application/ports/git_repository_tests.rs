@@ -138,3 +138,11 @@ fn binary_and_too_large_constructors_preserve_id_and_size() {
     assert_eq!(large.size, 9_000_000);
     assert!(large.too_large && !large.binary && large.text.is_none());
 }
+
+#[test]
+fn default_change_options_do_not_truncate_and_extended_read_limit_is_32_mib() {
+    let options = ChangeOptions::default();
+    assert_eq!(options.max_files, usize::MAX);
+    assert_eq!(options.max_untracked, usize::MAX);
+    assert_eq!(ReadLimits::EXTENDED.max_bytes, 32 * 1024 * 1024);
+}

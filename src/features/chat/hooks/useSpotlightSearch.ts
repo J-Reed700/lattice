@@ -12,8 +12,9 @@ import type { ConversationDto, ConversationMessageBookmarkDto } from '@/types';
  */
 const NO_CONVERSATIONS: ConversationDto[] = [];
 const NO_BOOKMARKS: ConversationMessageBookmarkDto[] = [];
+export const SPOTLIGHT_PAGE_SIZE = 50;
 
-async function searchSpotlight(q: string, api: ApiClient = VaultAPI) {
+async function searchSpotlight(q: string, limit: number, api: ApiClient = VaultAPI) {
   const [conversationsResult, bookmarksResult] = await Promise.all([
     api.listConversationsExplorer({
       spaceId: null,
@@ -23,45 +24,57 @@ async function searchSpotlight(q: string, api: ApiClient = VaultAPI) {
       pinnedOnly: null,
       hasMessageBookmarks: null,
       includeArchived: true,
-      limit: 20,
+      limit,
       offset: 0,
     }),
     api.listMessageBookmarks({
       conversationId: null,
       query: q || null,
-      limit: 20,
+      limit,
       offset: 0,
     }),
   ]);
 
+  const rawConversations =
+    conversationsResult.ok && !Array.isArray(conversationsResult.data)
+      ? conversationsResult.data.conversations
+      : NO_CONVERSATIONS;
+  const rawBookmarks =
+    bookmarksResult.ok && !Array.isArray(bookmarksResult.data)
+      ? bookmarksResult.data.bookmarks
+      : NO_BOOKMARKS;
+
   return {
-    conversations: conversationsResult.ok
-      ? (Array.isArray(conversationsResult.data)
-        ? NO_CONVERSATIONS
-        // Bound chats open where they live, never in Chat.
-        : conversationsResult.data.conversations.filter((conversation) => !isBoundChat(conversation)))
-      : NO_CONVERSATIONS,
-    bookmarks: bookmarksResult.ok
-      ? (Array.isArray(bookmarksResult.data)
-        ? NO_BOOKMARKS
-        : bookmarksResult.data.bookmarks)
-      : NO_BOOKMARKS,
+    // Bound chats open where they live, never in Chat.
+    conversations: rawConversations.filter((conversation) => !isBoundChat(conversation)),
+    bookmarks: rawBookmarks,
+    hasMore: rawConversations.length >= limit || rawBookmarks.length >= limit,
   };
 }
 
-export function useSpotlightSearch(debouncedQuery: string, isOpen: boolean) {
+export function useSpotlightSearch(
+  debouncedQuery: string,
+  isOpen: boolean,
+  limit = SPOTLIGHT_PAGE_SIZE,
+) {
   const api = useApi();
   const q = debouncedQuery.trim();
   const searchQuery = useQuery({
-    queryKey: [...conversationKeys.all, 'spotlight', q] as const,
-    queryFn: () => searchSpotlight(q, api),
+    queryKey: [...conversationKeys.all, 'spotlight', q, limit] as const,
+    queryFn: () => searchSpotlight(q, limit, api),
     enabled: isOpen,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[previousQuery.queryKey.length - 2] === q
+        ? previousData
+        : undefined,
     // Opening the spotlight again shows the last answer while it is re-read.
     staleTime: 0,
   });
 
   return {
     isLoading: searchQuery.isLoading,
+    isFetchingMore: searchQuery.isFetching && !searchQuery.isLoading,
+    hasMore: searchQuery.data?.hasMore ?? false,
     conversations: searchQuery.data?.conversations ?? NO_CONVERSATIONS,
     bookmarks: searchQuery.data?.bookmarks ?? NO_BOOKMARKS,
   };

@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import { Paperclip, X } from 'lucide-react';
 import { Link } from 'react-router';
 
@@ -27,6 +29,7 @@ export interface ChatDropStagingProps {
   blindModelName?: string | null;
 }
 
+const INITIAL_PREVIEW_FILES = 3;
 const plural = (count: number, noun: string) => `${count} ${noun}${count !== 1 ? 's' : ''}`;
 
 export function ChatDropStaging({
@@ -40,9 +43,13 @@ export function ChatDropStaging({
   onRemovePicture,
   blindModelName = null,
 }: ChatDropStagingProps) {
+  const [showAll, setShowAll] = useState(false);
+
   if (staged.length === 0 && pictures.length === 0 && !isAttachingPictures) return null;
 
-  const preview = staged.slice(0, 3);
+  const hiddenCount = Math.max(0, staged.length - INITIAL_PREVIEW_FILES);
+  const isExpanded = showAll && hiddenCount > 0;
+  const preview = isExpanded ? staged : staged.slice(0, INITIAL_PREVIEW_FILES);
   const queued = [
     pictures.length > 0 && plural(pictures.length, 'picture'),
     staged.length > 0 && plural(staged.length, 'file'),
@@ -96,7 +103,13 @@ export function ChatDropStaging({
               {isImporting ? `Adding ${queued}…` : `${queued} — added when you send`}
             </span>
             {preview.length > 0 && (
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <div
+                className={
+                  isExpanded
+                    ? 'flex max-h-32 min-w-0 flex-wrap items-center gap-1.5 overflow-y-auto'
+                    : 'flex min-w-0 flex-wrap items-center gap-1.5'
+                }
+              >
                 {preview.map((file) => (
                   <span
                     key={file.path}
@@ -115,6 +128,15 @@ export function ChatDropStaging({
                     )}
                   </span>
                 ))}
+                {hiddenCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAll((prev) => !prev)}
+                    className="rounded-full px-2 py-0.5 text-[11px] font-medium text-text-muted transition-colors duration-fast hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {isExpanded ? 'Show fewer' : `+${hiddenCount} more`}
+                  </button>
+                )}
               </div>
             )}
           </div>

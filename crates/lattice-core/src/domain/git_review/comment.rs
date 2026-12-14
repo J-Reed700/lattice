@@ -163,7 +163,10 @@ impl PublishState {
 pub struct CommentBody(String);
 
 impl CommentBody {
-    pub const MAX_BYTES: usize = 65_536;
+    /// External forge protocol & single-comment IPC memory guard (`1 MiB`,
+    /// matching GitLab's 1 MiB note payload limit while avoiding unbounded
+    /// single-comment allocations).
+    pub const MAX_BYTES: usize = 1024 * 1024;
 
     pub fn parse(value: &str) -> DomainResult<Self> {
         let body = value.trim();
@@ -199,7 +202,9 @@ impl fmt::Display for CommentBody {
 pub struct Suggestion(String);
 
 impl Suggestion {
-    pub const MAX_BYTES: usize = 65_536;
+    /// External forge protocol & single-comment IPC memory guard (`1 MiB`,
+    /// matching [`CommentBody::MAX_BYTES`]).
+    pub const MAX_BYTES: usize = 1024 * 1024;
 
     pub fn parse(value: &str) -> DomainResult<Self> {
         if value.len() > Self::MAX_BYTES {

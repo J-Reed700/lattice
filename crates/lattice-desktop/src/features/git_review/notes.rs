@@ -13,9 +13,6 @@ use lattice_core::application::contracts::git_review::{
 use lattice_core::domain::git_review::{CommentKind, DiscussionId, RepoPath, SnapshotId};
 use lattice_core::shared::Result;
 
-/// The longest a comment's text is in the model's lists, in characters.
-const COMMENT_CHARS: usize = 800;
-
 /// `must_fix`, as the model writes and reads it.
 pub(super) fn kind_word(kind: CommentKindDto) -> &'static str {
     CommentKind::from(kind).as_str()
@@ -104,6 +101,25 @@ pub(super) fn clipped(text: &str, limit: usize) -> String {
     cut
 }
 
+/// `text` cut to at most `max_bytes` UTF-8 bytes (including the trailing `…`),
+/// so multi-byte text fits within a byte-counted tool-reply budget.
+pub(super) fn clipped_bytes(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let ellipsis_bytes = '…'.len_utf8();
+    let target = max_bytes.saturating_sub(ellipsis_bytes);
+    let mut end = target.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut cut = text.get(..end).unwrap_or_default().to_owned();
+    if max_bytes >= ellipsis_bytes {
+        cut.push('…');
+    }
+    cut
+}
+
 /// The longest a path, a name or a subject read from a repository is when it
 /// is written into a prompt or a Markdown line.
 pub(super) const NAME_CHARS: usize = 300;
@@ -132,11 +148,6 @@ pub(super) fn one_line(text: &str, limit: usize) -> String {
 pub(super) fn within_bytes(text: &str, bytes: usize) -> &str {
     let end = lattice_core::shared::text::floor_char_boundary(text, bytes);
     text.get(..end).unwrap_or_default()
-}
-
-/// A comment's text for a list the model reads, long ones cut.
-pub(super) fn comment_text(comment: &CommentDto) -> String {
-    clipped(comment.body.trim(), COMMENT_CHARS)
 }
 
 /// `code` in a Markdown fence that no line of it can close: three backticks,

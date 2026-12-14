@@ -126,13 +126,21 @@ describe('AskTangentPopover', () => {
     expect(onCancel).not.toHaveBeenCalled();
   });
 
-  it('says so, and asks nothing, when the lines are more than a tangent can hold', async () => {
+  it('allows tangents across more than 500 lines, and refuses blank lines', async () => {
     const user = userEvent.setup();
-    render(<AskTangentPopover anchor={{ ...anchor, lineCount: 501 }} onAsked={vi.fn()} onCancel={vi.fn()} />);
+    const largeAnchor = { ...anchor, lineCount: 600, excerpt: 'fn line() {}\n'.repeat(600) };
+    const { unmount } = render(<AskTangentPopover anchor={largeAnchor} onAsked={vi.fn()} onCancel={vi.fn()} />);
+
+    await user.type(screen.getByRole('textbox', { name: 'Your question' }), 'Why?{Enter}');
+    expect(h.ask).toHaveBeenCalledExactlyOnceWith(largeAnchor, 'Why?');
+    unmount();
+
+    h.ask.mockClear();
+    render(<AskTangentPopover anchor={{ ...anchor, excerpt: '   \n' }} onAsked={vi.fn()} onCancel={vi.fn()} />);
 
     await user.type(screen.getByRole('textbox', { name: 'Your question' }), 'Why?{Enter}');
 
-    expect(screen.getByRole('alert')).toHaveTextContent('Select 500 lines or fewer');
+    expect(screen.getByRole('alert')).toHaveTextContent('The selected lines are blank.');
     expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled();
     expect(h.ask).not.toHaveBeenCalled();
   });

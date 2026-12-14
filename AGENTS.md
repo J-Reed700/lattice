@@ -1,5 +1,11 @@
 # Lattice Agent Guidelines
 
+## Engineering Principles: No Arbitrary Limits (Strict)
+
+- **Never introduce arbitrary numerical limits or caps** (e.g., capping indexed files at 20,000, artificial item/file/row count ceilings, or magic-number truncation cutoffs) unless backed by a **concrete, documented physical, security, or external-protocol reason** (such as untrusted archive/zip-bomb decompression guards, OOM protection against loading a single multi-gigabyte blob into an in-memory editor string, external API/SQLite parameter limits, or model context-window token capacity).
+- When data or workloads grow large (repositories with 100k+ files, large corpora, long histories), **scale via streaming, batching, incremental stamps, pagination, cancellation, or background turn-yielding** — never by capping or refusing user data at an arbitrary number.
+- Any bound that *is* justified by a physical, security, or protocol constraint must explicitly document in code **why** that bound exists and what constraint dictates it.
+
 ## Local Verification & Fast Feedback Loop
 
 Do **not** run the entire workspace test suite (14,000+ Rust tests, 900+ Vitest files, or full Playwright specs) locally on every change — that takes hours and blocks iteration. Leave the full matrix to CI unless the user explicitly asks for a full local sweep.
