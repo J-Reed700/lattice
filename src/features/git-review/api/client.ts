@@ -51,7 +51,7 @@ export const gitReviewApi = {
   ): Promise<ApiResult<Wire.GitReviewDto>> =>
     apiCall('git_review_create', {
       root,
-      comparison: comparison as Wire.ComparisonSpecDto,
+      comparison,
       title: title ?? null,
       ...(lens !== undefined ? { lens } : {}),
     }),

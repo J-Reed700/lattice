@@ -1,77 +1,31 @@
 import type * as Wire from '@/lib/bindings';
 
-/** Where a reviewed document comes from, matching `crates/lattice-core`'s `DocumentSourceDto`. */
-export type DocumentSourceDto =
-  | { kind: 'file'; path: string }
-  | { kind: 'library'; documentId: string; title: string };
+/** Where a reviewed document comes from, re-exported directly from generated bindings. */
+export type DocumentSourceDto = Wire.DocumentSourceDto;
 
-/** High-level source family a review reads from, matching `ReviewSourceKindDto`. */
-export type ReviewSourceKindDto =
-  | 'git'
-  | 'change_request'
-  | 'document'
-  | 'document_comparison'
-  | 'folder_baseline'
-  | 'folder_comparison';
+/** High-level source family a review reads from, re-exported directly from generated bindings. */
+export type ReviewSourceKindDto = Wire.ReviewSourceKindDto;
 
-/** Review framing kind, matching `ReviewLensKindDto`. */
-export type ReviewLensKindDto =
-  | 'auto'
-  | 'general'
-  | 'code'
-  | 'editorial'
-  | 'research'
-  | 'contract'
-  | 'custom';
+/** Review framing kind, re-exported directly from generated bindings. */
+export type ReviewLensKindDto = Wire.ReviewLensKindDto;
 
-/** Lens attached to a review, matching `ReviewLensDto`. */
-export interface ReviewLensDto {
-  kind: ReviewLensKindDto;
-  name: string | null;
-  rubric: string | null;
-}
+/** Lens attached to a review, re-exported directly from generated bindings. */
+export type ReviewLensDto = Wire.ReviewLensDto;
 
-/** Saved reusable review lens stored in `review_lenses`, matching `SavedReviewLensDto`. */
-export interface SavedReviewLensDto {
-  id: string;
-  name: string;
-  kind: ReviewLensKindDto;
-  rubric: string;
-  position: number;
-  createdAt: number;
-  updatedAt: number;
-}
+/** Saved reusable review lens stored in `review_lenses`, re-exported directly from generated bindings. */
+export type SavedReviewLensDto = Wire.SavedReviewLensDto;
 
-/** Input for creating or updating a saved reusable review lens, matching `SaveReviewLensInputDto`. */
-export interface SaveReviewLensInputDto {
-  id?: string | null;
-  name: string;
-  kind: ReviewLensKindDto;
-  rubric: string;
-  position?: number | null;
-}
+/** Input for creating or updating a saved reusable review lens, re-exported directly from generated bindings. */
+export type SaveReviewLensInputDto = Wire.SaveReviewLensInputDto;
 
 /** All comparison specs supported by Review (Git, change requests, documents, and folders). */
-export type DomainComparisonSpecDto =
-  | Wire.ComparisonSpecDto
-  | { mode: 'document'; head: DocumentSourceDto }
-  | { mode: 'document_comparison'; base: DocumentSourceDto; head: DocumentSourceDto }
-  | { mode: 'folder_baseline'; root: string }
-  | { mode: 'folder_comparison'; baseRoot: string; headRoot: string };
+export type DomainComparisonSpecDto = Wire.ComparisonSpecDto;
 
-/** Review summary carrying optional lens/sourceKind for compatibility across regenerated bindings. */
-export type ReviewSummaryDto = Omit<Wire.GitReviewSummaryDto, 'comparison'> & {
-  comparison: DomainComparisonSpecDto;
-  lens?: ReviewLensDto;
-  sourceKind?: ReviewSourceKindDto;
-};
+/** Review summary from generated bindings. */
+export type ReviewSummaryDto = Wire.GitReviewSummaryDto;
 
-/** Review detail carrying optional lens/sourceKind for compatibility across regenerated bindings. */
-export type ReviewDetailDto = Omit<Wire.GitReviewDto, 'comparison'> & {
-  comparison: DomainComparisonSpecDto;
-  lens?: ReviewLensDto;
-  sourceKind?: ReviewSourceKindDto;
-};
+/** Review detail from generated bindings. */
+export type ReviewDetailDto = Wire.GitReviewDto;
 
 /** Default review lens when none is explicitly chosen. */
 export const DEFAULT_REVIEW_LENS: ReviewLensDto = {

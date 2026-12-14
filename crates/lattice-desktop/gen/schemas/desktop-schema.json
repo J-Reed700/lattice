@@ -4851,6 +4851,12 @@
           "markdownDescription": "Enables the git_review_delete_comment command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_delete_lens command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-delete-lens",
+          "markdownDescription": "Enables the git_review_delete_lens command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_delete_preset command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-delete-preset",
@@ -4921,6 +4927,12 @@
           "type": "string",
           "const": "git-review:allow-git-review-interdiff",
           "markdownDescription": "Enables the git_review_interdiff command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_lenses command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-lenses",
+          "markdownDescription": "Enables the git_review_lenses command without any pre-configured scope."
         },
         {
           "description": "Enables the git_review_list command without any pre-configured scope.",
@@ -5019,6 +5031,12 @@
           "markdownDescription": "Enables the git_review_save_forge_host command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_save_lens command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-save-lens",
+          "markdownDescription": "Enables the git_review_save_lens command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_save_preset command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-save-preset",
@@ -5041,6 +5059,12 @@
           "type": "string",
           "const": "git-review:allow-git-review-set-forge-resolved",
           "markdownDescription": "Enables the git_review_set_forge_resolved command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the git_review_set_lens command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-set-lens",
+          "markdownDescription": "Enables the git_review_set_lens command without any pre-configured scope."
         },
         {
           "description": "Enables the git_review_set_publish_mode command without any pre-configured scope.",
@@ -5181,6 +5205,12 @@
           "markdownDescription": "Denies the git_review_delete_comment command without any pre-configured scope."
         },
         {
+          "description": "Denies the git_review_delete_lens command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-delete-lens",
+          "markdownDescription": "Denies the git_review_delete_lens command without any pre-configured scope."
+        },
+        {
           "description": "Denies the git_review_delete_preset command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:deny-git-review-delete-preset",
@@ -5251,6 +5281,12 @@
           "type": "string",
           "const": "git-review:deny-git-review-interdiff",
           "markdownDescription": "Denies the git_review_interdiff command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_lenses command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-lenses",
+          "markdownDescription": "Denies the git_review_lenses command without any pre-configured scope."
         },
         {
           "description": "Denies the git_review_list command without any pre-configured scope.",
@@ -5349,6 +5385,12 @@
           "markdownDescription": "Denies the git_review_save_forge_host command without any pre-configured scope."
         },
         {
+          "description": "Denies the git_review_save_lens command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-save-lens",
+          "markdownDescription": "Denies the git_review_save_lens command without any pre-configured scope."
+        },
+        {
           "description": "Denies the git_review_save_preset command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:deny-git-review-save-preset",
@@ -5371,6 +5413,12 @@
           "type": "string",
           "const": "git-review:deny-git-review-set-forge-resolved",
           "markdownDescription": "Denies the git_review_set_forge_resolved command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_set_lens command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-set-lens",
+          "markdownDescription": "Denies the git_review_set_lens command without any pre-configured scope."
         },
         {
           "description": "Denies the git_review_set_publish_mode command without any pre-configured scope.",
