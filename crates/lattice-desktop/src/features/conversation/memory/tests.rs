@@ -35,9 +35,9 @@ use lattice_core::shared::error::{AppError, Result};
 use super::segment::{clip_chars, segment_message};
 use super::selection::select_boundary;
 use super::{
-    CompactionConfig, CompactionJob, CompactionRequest, CompactionStatus, CompactionTrigger,
-    MAX_COMMIT_CONFLICT_RETRIES, MAX_REPAIR_ATTEMPTS, MAX_SOURCE_BYTES_PER_ATTEMPT,
-    MAX_SOURCE_MESSAGES_PER_ATTEMPT, MIN_RETAINED_TURNS,
+    CompactionConfig, CompactionJob, CompactionRequest, CompactionSlots, CompactionStatus,
+    CompactionTrigger, MAX_COMMIT_CONFLICT_RETRIES, MAX_REPAIR_ATTEMPTS,
+    MAX_SOURCE_BYTES_PER_ATTEMPT, MAX_SOURCE_MESSAGES_PER_ATTEMPT, MIN_RETAINED_TURNS,
 };
 
 const CONVERSATION: &str = "conv-memory";
@@ -4193,4 +4193,71 @@ async fn prompt_snapshot_memory_shrink() {
     .unwrap();
     assert!(outcome.summary_regenerated);
     assert_snapshot(&llm, "memory-shrink");
+}
+
+#[test]
+fn manual_compaction_cancel_signals_only_target_conversation_and_cleans_up_on_drop() {
+    let slots = Arc::new(CompactionSlots::default());
+    let parent = CancellationToken::new();
+
+    assert!(!slots.cancel_manual("conv-a"));
+
+    let guard_a = slots.register_manual_cancel("conv-a", &parent);
+    let guard_b = slots.register_manual_cancel("conv-b", &parent);
+    let token_a = guard_a.token();
+    let token_b = guard_b.token();
+
+    assert!(slots.cancel_manual("conv-a"));
+    assert!(token_a.is_cancelled());
+    assert!(!token_b.is_cancelled());
+
+    drop(guard_a);
+    assert!(!slots.cancel_manual("conv-a"));
+
+    // Parent shutdown cancellation still propagates to registered runs.
+    parent.cancel();
+    assert!(token_b.is_cancelled());
+    drop(guard_b);
+    assert!(!slots.cancel_manual("conv-b"));
+}
+
+#[tokio::test]
+async fn cancelled_manual_compaction_maps_to_app_error_cancelled_without_recording_memory_error() {
+    let port = FakePort::new(four_turns(), Vec::new(), 0);
+    let llm = FakeLlm::new(vec![], vec![], vec![]);
+    let slots = Arc::new(CompactionSlots::default());
+    let parent = CancellationToken::new();
+    let guard = slots.register_manual_cancel(CONVERSATION, &parent);
+    let token = guard.token();
+
+    // Cancel via CompactionSlots before the job starts a model call.
+    assert!(slots.cancel_manual(CONVERSATION));
+
+    let compaction_job = CompactionJob::with_slots(
+        port.clone(),
+        llm,
+        word_counter(),
+        small_config(),
+        Arc::clone(&slots),
+    );
+    let err = compaction_job
+        .run(
+            CONVERSATION,
+            CompactionRequest {
+                trigger: CompactionTrigger::Manual,
+                cancellation: Some(token),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("cancelled manual compaction must return Err");
+
+    assert!(
+        matches!(err, AppError::Cancelled(_)),
+        "expected AppError::Cancelled so frontend distinguishes user cancel from failure, got {err:?}"
+    );
+    assert!(
+        port.errors().is_empty(),
+        "user cancellation must not record a memory error on the conversation"
+    );
 }

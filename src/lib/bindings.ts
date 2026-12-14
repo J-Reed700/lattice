@@ -3262,6 +3262,14 @@ async compactConversation(request: CompactConversationRequestDto) : Promise<Resu
     else return { status: "error", error: e  as any };
 }
 },
+async cancelConversationCompaction(conversationId: string) : Promise<Result<boolean, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:conversation|cancel_conversation_compaction", { conversationId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getConversationMemory(request: GetConversationMemoryRequestDto) : Promise<Result<ConversationMemoryDetailsDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:conversation|get_conversation_memory", { request }) };
@@ -14721,6 +14729,7 @@ export type CommandArgs = {
 	batch_search: { queries: string[]; limit?: number | null; searchMode?: string | null };
 	bookmark_conversation_message: { request: BookmarkConversationMessageRequestDto };
 	cancel_batch: { request: CancelBatchJobRequestDto };
+	cancel_conversation_compaction: { conversationId: string };
 	cancel_download: { id: string };
 	cancel_indexing: void;
 	cancel_learning_generation_job: { request: LearningGenerationJobActionRequestDto };
@@ -15268,6 +15277,7 @@ export type CommandResults = {
 	batch_search: SearchResultDto[][];
 	bookmark_conversation_message: RenameConversationResponseDto;
 	cancel_batch: CancelBatchJobResponseDto;
+	cancel_conversation_compaction: boolean;
 	cancel_download: null;
 	cancel_indexing: null;
 	cancel_learning_generation_job: LearningGenerationJob;

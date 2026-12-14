@@ -431,6 +431,7 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             lattice::features::conversation::plugin::promote_conversation_tangent,
             lattice::features::conversation::plugin::continue_in_new_conversation,
             lattice::features::conversation::plugin::compact_conversation,
+            lattice::features::conversation::plugin::cancel_conversation_compaction,
             lattice::features::conversation::plugin::get_conversation_memory,
             lattice::features::conversation::plugin::manage_knowledge,
             lattice::features::settings::plugin::get_system_theme::<tauri::Wry>,

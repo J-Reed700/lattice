@@ -4,11 +4,13 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
 use parking_lot::Mutex as SyncMutex;
 use tokio::sync::Mutex as AsyncMutex;
+use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use lattice_core::application::ports::conversation_memory::ConversationMemoryPort;
@@ -96,9 +98,80 @@ pub struct CompactionSlots {
     /// One async mutex per conversation. Different conversations never wait on
     /// each other; the same conversation never compacts twice at once.
     slots: SyncMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    /// Active manual `/compact` cancellation tokens keyed by conversation id.
+    /// Monotonic ids ensure dropping one run's guard never removes another run's
+    /// token.
+    manual_tokens: SyncMutex<HashMap<String, Vec<(u64, CancellationToken)>>>,
+    next_token_id: AtomicU64,
+}
+
+/// RAII registration for a manual `/compact` cancellation token. Dropping it
+/// removes only this run's token from [`CompactionSlots`].
+pub struct ManualCompactionCancelGuard {
+    slots: Arc<CompactionSlots>,
+    conversation_id: String,
+    token_id: u64,
+    token: CancellationToken,
+}
+
+impl ManualCompactionCancelGuard {
+    pub fn token(&self) -> CancellationToken {
+        self.token.clone()
+    }
+}
+
+impl Drop for ManualCompactionCancelGuard {
+    fn drop(&mut self) {
+        let mut tokens = self.slots.manual_tokens.lock();
+        if let Some(entries) = tokens.get_mut(&self.conversation_id) {
+            entries.retain(|(id, _)| *id != self.token_id);
+            if entries.is_empty() {
+                tokens.remove(&self.conversation_id);
+            }
+        }
+    }
 }
 
 impl CompactionSlots {
+    /// Register a child cancellation token for a manual `/compact` run so the
+    /// UI Cancel button can signal it immediately without affecting automatic
+    /// or other conversations' compactions.
+    pub fn register_manual_cancel(
+        self: &Arc<Self>,
+        conversation_id: &str,
+        parent: &CancellationToken,
+    ) -> ManualCompactionCancelGuard {
+        let token = parent.child_token();
+        let token_id = self.next_token_id.fetch_add(1, Ordering::Relaxed);
+        self.manual_tokens
+            .lock()
+            .entry(conversation_id.to_string())
+            .or_default()
+            .push((token_id, token.clone()));
+        ManualCompactionCancelGuard {
+            slots: Arc::clone(self),
+            conversation_id: conversation_id.to_string(),
+            token_id,
+            token,
+        }
+    }
+
+    /// Cancel all in-flight or queued manual `/compact` runs for
+    /// `conversation_id`. Returns `true` if at least one active run was
+    /// signalled.
+    pub fn cancel_manual(&self, conversation_id: &str) -> bool {
+        let tokens = self.manual_tokens.lock();
+        let Some(entries) = tokens.get(conversation_id) else {
+            return false;
+        };
+        let mut cancelled = false;
+        for (_, token) in entries {
+            token.cancel();
+            cancelled = true;
+        }
+        cancelled
+    }
+
     /// Drop the slot when the releasing call was the last holder.
     ///
     /// A strong count of two means only the map and this guard hold it, so no
@@ -197,14 +270,6 @@ impl CompactionJob {
         &self.config
     }
 
-    /// Override the wall-clock deadline for this job (e.g., an interactive
-    /// time budget for manual `/compact` runs so multi-page transcripts commit
-    /// incrementally instead of running unbounded).
-    pub fn with_deadline(mut self, deadline: Option<std::time::Duration>) -> Self {
-        self.config.deadline = deadline;
-        self
-    }
-
     /// Extract memory from unprocessed source and publish one new revision.
     ///
     /// Takes the conversation's single-flight slot, reads one snapshot, pages
@@ -281,8 +346,8 @@ impl CompactionJob {
 
     /// [`Self::run_with_retry`], continuing across pages for background
     /// consolidation refolds and for manual `/compact` runs on multi-page
-    /// transcripts while uncancelled and within any configured deadline. Each
-    /// page commits on its own, so stopping early loses nothing.
+    /// transcripts until caught up or cancelled. Each page commits on its own,
+    /// so stopping early loses nothing.
     async fn run_pages(
         &self,
         conversation_id: &str,

@@ -66,34 +66,54 @@ pub async fn compact_conversation_impl(
         ));
     }
 
+    let background_token =
+        crate::features::conversation::chat::ports::ChatJobs::background(container).token();
+    let cancel_guard = container
+        .compaction_slots()
+        .register_manual_cancel(conversation_id, &background_token);
+    let cancel_token = cancel_guard.token();
+
     // The summary is sized for the chat's own model, the one its next turn
     // runs on; the pin holds that model until the job is done. §12: without a
     // utility model, say that compaction cannot proceed rather than committing
     // something unvalidated. A `None` is only an error on this path, because
     // here the user asked.
-    let continuation = container
-        .chat_llm_for(conversation_id, None, ModelRequirements::default())
-        .await
-        .map_err(ApiError::from)?;
-    /// Interactive wall-clock budget for a single manual `/compact` invocation.
-    /// Each page commits independently as it finishes; stopping on deadline
-    /// preserves all committed pages and returns `Partial` instead of blocking
-    /// indefinitely with no in-flight UI cancel button.
-    const MANUAL_COMPACT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
+    let continuation = tokio::select! {
+        biased;
+        _ = cancel_token.cancelled() => {
+            return Err(ApiError::from(
+                lattice_core::shared::error::AppError::from(
+                    crate::features::conversation::memory::CompactionError::Cancelled,
+                ),
+            ));
+        }
+        result = container.chat_llm_for(conversation_id, None, ModelRequirements::default()) => {
+            result.map_err(ApiError::from)?
+        }
+    };
 
-    let job = crate::features::conversation::compaction::build_job(
-        container,
-        std::sync::Arc::clone(&continuation.llm),
-        request.keep_recent_messages,
-    )
-    .await
-    .map_err(ApiError::from)?
-    .ok_or_else(|| {
-        ApiError::from(lattice_core::shared::error::AppError::ServiceNotAvailable(
-            "No model is available to compact this conversation".to_string(),
-        ))
-    })?
-    .with_deadline(Some(MANUAL_COMPACT_DEADLINE));
+    let job = tokio::select! {
+        biased;
+        _ = cancel_token.cancelled() => {
+            return Err(ApiError::from(
+                lattice_core::shared::error::AppError::from(
+                    crate::features::conversation::memory::CompactionError::Cancelled,
+                ),
+            ));
+        }
+        result = crate::features::conversation::compaction::build_job(
+            container,
+            std::sync::Arc::clone(&continuation.llm),
+            request.keep_recent_messages,
+        ) => {
+            result.map_err(ApiError::from)?
+                .ok_or_else(|| {
+                    ApiError::from(lattice_core::shared::error::AppError::ServiceNotAvailable(
+                        "No model is available to compact this conversation".to_string(),
+                    ))
+                })?
+        }
+    };
 
     let outcome = job
         .run(
@@ -101,18 +121,33 @@ pub async fn compact_conversation_impl(
             crate::features::conversation::memory::CompactionRequest {
                 trigger: crate::features::conversation::memory::CompactionTrigger::Manual,
                 keep_recent_messages: request.keep_recent_messages.map(|value| value as usize),
-                // Bounded by `MANUAL_COMPACT_DEADLINE` and app shutdown cancellation.
-                cancellation: Some(
-                    crate::features::conversation::chat::ports::ChatJobs::background(container)
-                        .token(),
-                ),
+                // Cancelled by the UI Cancel button or app shutdown; no arbitrary wall-clock timer.
+                cancellation: Some(cancel_token),
                 ..Default::default()
             },
         )
         .await
         .map_err(ApiError::from)?;
+    drop(cancel_guard);
 
     compaction_response(conversation_id, &outcome)
+}
+
+/// Signal any active or queued manual `/compact` run for `conversation_id` to
+/// stop. Returns `true` if a running manual compaction was signalled.
+pub async fn cancel_conversation_compaction_impl(
+    conversation_id: String,
+    container: &Container,
+) -> Result<bool, ApiError> {
+    let conversation_id = conversation_id.trim();
+    if conversation_id.is_empty() {
+        return Err(ApiError::from(
+            lattice_core::shared::error::AppError::InvalidInput(
+                "Conversation ID is required to cancel compaction".to_string(),
+            ),
+        ));
+    }
+    Ok(container.compaction_slots().cancel_manual(conversation_id))
 }
 
 /// Map a run onto the compaction DTO.

@@ -758,6 +758,15 @@ pub async fn compact_conversation(
     conversation_impl::compact_conversation_impl(request, container.inner()).await
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_conversation_compaction(
+    conversation_id: String,
+    container: State<'_, Container>,
+) -> Result<bool, ApiError> {
+    conversation_impl::cancel_conversation_compaction_impl(conversation_id, container.inner()).await
+}
+
 /// Corpus-derived opening questions for the Chat empty state, drawn from the
 /// documents one space can see. A blank `space_id` means General.
 #[tauri::command]

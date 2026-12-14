@@ -164,7 +164,14 @@ export function ChatPanel({
     freshMessageKeys,
   } = useThreadScroll({ activeConversationId, messages, getMessageKey, prefersReducedMotion });
 
-  const { compactionRun, dismissCompaction, isCompacting, compactionRecord, handleCompact } = useChatCompaction({
+  const {
+    compactionRun,
+    dismissCompaction,
+    handleCancelCompaction,
+    isCompacting,
+    compactionRecord,
+    handleCompact,
+  } = useChatCompaction({
     activeConversationId,
     conversations,
     scrollContainerRef,
@@ -502,6 +509,7 @@ export function ChatPanel({
             <CompactionStatus
               key={`${activeConversationId}-${compactionRun.startedAt}`}
               run={compactionRun}
+              onCancel={() => void handleCancelCompaction(activeConversationId)}
               onDismiss={() => dismissCompaction(activeConversationId)}
             />
           )}
