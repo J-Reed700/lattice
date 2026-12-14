@@ -14,6 +14,7 @@ import {
   findPassagePage,
 } from '@/features/reading/model/pdfPassageSearch';
 import type { PassageLocator, PassageMatchTier } from '@/types/conversation';
+import type { CorpusSourceRef } from '@/types/corpus';
 import { assetUrl } from '@/utils/assetUrl';
 import { isRemoteFileSource, resolveLocalPathFromViewerSource } from '@/utils/fileSources';
 
@@ -33,6 +34,7 @@ type DestroyablePdfProxy = Parameters<typeof findPassagePage>[0] & {
 
 export interface PDFViewerProps {
   filePath: string;
+  corpusRef?: CorpusSourceRef;
   title?: string;
   /**
    * A cited passage to land on. No extractor writes a page number into a
@@ -46,6 +48,7 @@ export interface PDFViewerProps {
 
 export function PDFViewer({
   filePath,
+  corpusRef,
   title: _title,
   highlight,
   onLocationResolved,
@@ -81,11 +84,20 @@ export function PDFViewer({
     }
   }, []);
 
+  const corpusSourceId = corpusRef?.sourceId;
+  const corpusEntryPath = corpusRef?.entryPath;
+
   const loadPdfBytes = useCallback(async (resolvedPath: string, loadId: number, preferIpc = false) => {
     try {
-      const fileResult = preferIpc
-        ? await api.readFileBytes(resolvedPath)
-        : await readSourceBytes(resolvedPath, api);
+      const activeCorpusRef =
+        corpusSourceId && corpusEntryPath
+          ? { sourceId: corpusSourceId, entryPath: corpusEntryPath }
+          : undefined;
+      const fileResult = activeCorpusRef
+        ? await readSourceBytes(resolvedPath, api, activeCorpusRef)
+        : preferIpc
+          ? await api.readFileBytes(resolvedPath)
+          : await readSourceBytes(resolvedPath, api);
       if (!fileResult.ok) {
         throw new Error(fileResult.error || 'Failed to read PDF bytes');
       }
@@ -98,7 +110,7 @@ export function PDFViewer({
         setIsLoading(false);
       }
     }
-  }, [api]);
+  }, [api, corpusEntryPath, corpusSourceId]);
 
   useEffect(() => {
     loadIdRef.current += 1;
@@ -112,6 +124,14 @@ export function PDFViewer({
     setAssetSrc(null);
     destroyCurrentProxy();
     setPassageHit(null);
+
+    if (corpusSourceId && corpusEntryPath) {
+      void loadPdfBytes(filePath, loadId, true);
+      return () => {
+        loadIdRef.current += 1;
+        destroyCurrentProxy();
+      };
+    }
 
     if (isRemoteSource) {
       return () => {
@@ -131,7 +151,7 @@ export function PDFViewer({
       loadIdRef.current += 1;
       destroyCurrentProxy();
     };
-  }, [destroyCurrentProxy, filePath, isRemoteSource, loadPdfBytes]);
+  }, [corpusEntryPath, corpusSourceId, destroyCurrentProxy, filePath, isRemoteSource, loadPdfBytes]);
 
   const onDocumentLoadSuccess = useCallback((proxy: { numPages: number }) => {
     const nextProxy = proxy as DestroyablePdfProxy;

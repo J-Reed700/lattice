@@ -17,6 +17,7 @@ import {
   openSourceDocument,
   openSourcePath,
   resolveSourcePath,
+  revealCorpusEntry,
   revealSourcePath,
 } from '@/features/reading/hooks/sourceFileActions';
 import { useCitationTravel } from '@/features/reading/hooks/useCitationTravel';
@@ -29,6 +30,7 @@ import { textFragmentUrl } from '@/features/reading/model/textFragment';
 import { useWebPageMode } from '@/features/reading/snapshot';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { useConversationsStore } from '@/shared/conversations/conversationsStore';
+import { buildExplorerUrl } from '@/shared/sources/explorerUrl';
 import { toast } from '@/stores/toastStore';
 import type {
   PassageLocator,
@@ -143,12 +145,16 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
   const isFileTooLarge = source.fileSizeBytes > MAX_PREVIEW_SIZE;
   const isFileLarge = source.fileSizeBytes > WARN_SIZE && !isFileTooLarge;
 
+  const corpusRef = source.corpusRef;
+  const isCorpusEntry = Boolean(corpusRef);
+  const canOpenInExplorer = Boolean(corpusRef?.canOpenInExplorer && corpusRef.rootPath);
+
   const mimeType = source.mimeType || '';
-  const sourcePreviewKind = getSourcePreviewKind(source);
+  const sourcePreviewKind = isCorpusEntry ? 'local-file' : getSourcePreviewKind(source);
   const anchored = isAnchored(source);
-  const hasDocumentId = Boolean(source.documentId && UUID_PATTERN.test(source.documentId));
-  const externalSourceUrl = getSourceExternalUrl(source);
-  const isWeb = isWebSource(source);
+  const hasDocumentId = !isCorpusEntry && Boolean(source.documentId && UUID_PATTERN.test(source.documentId));
+  const externalSourceUrl = isCorpusEntry ? null : getSourceExternalUrl(source);
+  const isWeb = !isCorpusEntry && isWebSource(source);
   // Only sources whose anchored text IS their full reader document (saved course versions, web
   // articles, or sources carrying a captured snapshot) replace the file reader; vault files
   // still load their local PDF / Markdown / text viewers with anchored rail and passage locating.
@@ -158,7 +164,7 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
     sourcePreviewKind === 'external-web' ||
     Boolean(source.webSnapshot?.text.trim())
   );
-  const looksUpDocumentPath = !anchoredTextOnly && hasDocumentId && !isHttpUrl(source.filePath);
+  const looksUpDocumentPath = !isCorpusEntry && !anchoredTextOnly && hasDocumentId && !isHttpUrl(source.filePath);
   const documentPathQuery = useQuery({
     queryKey: readingKeys.documentPath(source.documentId ?? ''),
     queryFn: async () => {
@@ -176,7 +182,7 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
       : documentPathQuery.data ?? source.filePath;
   const { article: savedArticle, deciding } = useSavedWebArticle(source, archivePath);
   const isWebArchiveArticle = savedArticle !== null;
-  const isExternalWebSource = !isWebArchiveArticle && sourcePreviewKind === 'external-web';
+  const isExternalWebSource = !isCorpusEntry && !isWebArchiveArticle && sourcePreviewKind === 'external-web';
   // An HTML file on disk is a page to render, not a web citation to read as
   // text: the sandboxed, theme-aware HTML viewer reads and shows it.
   const isLocalHtmlFile =
@@ -184,13 +190,14 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
     sourcePreviewKind === 'local-file' &&
     !isWeb;
   const isWebSourceLike =
-    anchoredTextOnly ||
-    isWebArchiveArticle ||
-    isExternalWebSource ||
-    isWeb ||
-    (mimeType === 'text/html' && !isLocalHtmlFile);
+    !isCorpusEntry &&
+    (anchoredTextOnly ||
+      isWebArchiveArticle ||
+      isExternalWebSource ||
+      isWeb ||
+      (mimeType === 'text/html' && !isLocalHtmlFile));
   const shouldUseUrlActions = isExternalWebSource || (isWeb && !!externalSourceUrl);
-  const importableUrl = externalSourceUrl ?? (isHttpUrl(source.filePath) ? source.filePath : null);
+  const importableUrl = externalSourceUrl ?? (!isCorpusEntry && isHttpUrl(source.filePath) ? source.filePath : null);
   const openableUrl = importableUrl;
   const isDocx =
     mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
@@ -225,7 +232,9 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
   // alone like the other embedded viewers: an outer scroller and the block
   // highlighter would both be fighting it.
   const usesEmbeddedViewer = isWebArchiveArticle || isBinaryPreview || showsWebArticle || isLocalHtmlFile;
-  const canShowInFolder = hasDocumentId || (!shouldUseUrlActions && !isHttpUrl(source.filePath ?? ''));
+  const canShowInFolder = isCorpusEntry
+    ? Boolean(corpusRef?.canRevealInFileManager)
+    : hasDocumentId || (!shouldUseUrlActions && !isHttpUrl(source.filePath ?? ''));
 
   const shouldFetchContent =
     !deciding &&
@@ -236,8 +245,8 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
     // Course material carries its own text; there is no file behind it to read.
     !isCourseSource(source) &&
     !anchoredTextOnly &&
-    (hasDocumentId || Boolean(source.filePath && !isHttpUrl(source.filePath)));
-  const shouldResolveDocumentPath = hasDocumentId && !isWebSourceLike;
+    (isCorpusEntry || hasDocumentId || Boolean(source.filePath && !isHttpUrl(source.filePath)));
+  const shouldResolveDocumentPath = !isCorpusEntry && hasDocumentId && !isWebSourceLike;
   // Citation metadata can retain the path from when it was indexed. A stable
   // document ID is authoritative when the file has moved; a failed lookup
   // falls back to the cited path.
@@ -270,9 +279,16 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
     />
   );
 
-  const { content, isLoading, error } = useFileContent(
+  const {
+    content,
+    isLoading,
+    error,
+    isTooLarge: contentTooLarge,
+    isBinary: contentBinary,
+  } = useFileContent(
     shouldFetchContent ? (resolvedPreviewPath ?? (shouldResolveDocumentPath ? undefined : source.filePath)) : undefined,
-    shouldFetchContent
+    shouldFetchContent,
+    corpusRef,
   );
   const savedCitationText = source.excerpt?.trim() || source.content.trim();
   const showingSavedCitationText = Boolean(error && savedCitationText);
@@ -372,8 +388,22 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
     }
   };
 
+  const handleOpenInExplorer = () => {
+    if (!corpusRef?.rootPath) return;
+    navigate(buildExplorerUrl(corpusRef.rootPath, corpusRef.entryPath, corpusRef.line));
+    onClose();
+  };
+
   const handleShowInFolder = async () => {
     if (!canShowInFolder) {
+      return;
+    }
+
+    if (corpusRef) {
+      const folderResult = await revealCorpusEntry(corpusRef.sourceId, corpusRef.entryPath, api);
+      if (!folderResult.ok) {
+        toast.error(`Couldn't ${platformRevealLabel.toLowerCase()}`, { message: folderResult.error });
+      }
       return;
     }
 
@@ -421,7 +451,8 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
     <SourceViewer
       source={source}
       mimeType={mimeType}
-      isFileTooLarge={isFileTooLarge}
+      isFileTooLarge={isFileTooLarge || contentTooLarge}
+      isBinary={contentBinary}
       isFileLarge={isFileLarge}
       maxPreviewSize={MAX_PREVIEW_SIZE}
       isLoading={viewerLoading}
@@ -451,6 +482,7 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
         ) : null
       }
       onOpenPrimary={handleAsyncEvent(handleOpenPrimary)}
+      onOpenInExplorer={canOpenInExplorer ? handleOpenInExplorer : undefined}
     />
   );
 
@@ -542,12 +574,15 @@ export const SourceReaderBody: FC<SourceReaderBodyProps> = ({
         canShowInFolder={canShowInFolder}
         onShowInFolder={handleAsyncEvent(handleShowInFolder)}
         platformRevealLabel={platformRevealLabel}
+        canOpenInExplorer={canOpenInExplorer}
+        onOpenInExplorer={canOpenInExplorer ? handleOpenInExplorer : undefined}
         canImportUrl={shouldUseUrlActions && Boolean(importableUrl)}
         importScopeSelect={renderImportScopeSelect()}
         isImportingUrl={isImportingUrl}
         onImportUrl={handleAsyncEvent(handleImportSourceUrl)}
         primaryActionLabel={primaryActionLabel}
         onOpenPrimary={handleAsyncEvent(handleOpenPrimary)}
+        showPrimaryAction={!isCorpusEntry}
       />}
       {captureDraft !== null && (
         <JournalCapturePreview content={captureDraft} onClose={() => setCaptureDraft(null)}

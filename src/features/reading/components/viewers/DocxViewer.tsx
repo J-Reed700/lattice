@@ -6,15 +6,21 @@ import { useApi } from '@/contexts/ApiContext';
 import { readingKeys, readSourceBytes } from '@/features/reading/hooks/readSourceFile';
 import { useEffectiveTheme } from '@/hooks/useApplyTheme';
 import type { ApiClient } from '@/lib/api';
+import type { CorpusSourceRef } from '@/types/corpus';
 
 interface DocxViewerProps {
   filePath: string;
+  corpusRef?: CorpusSourceRef;
   title?: string;
 }
 
 /** The document as sanitized HTML, ready for a sandboxed frame. */
-async function loadDocxHtml(filePath: string, api: ApiClient): Promise<string> {
-  const fileResult = await readSourceBytes(filePath, api);
+async function loadDocxHtml(
+  filePath: string,
+  api: ApiClient,
+  corpusRef?: CorpusSourceRef,
+): Promise<string> {
+  const fileResult = await readSourceBytes(filePath, api, corpusRef);
   if (!fileResult.ok) {
     throw new Error(fileResult.error || 'Failed to read DOCX bytes');
   }
@@ -48,12 +54,14 @@ ${sanitized}
   return wrapped;
 }
 
-export function DocxViewer({ filePath, title }: DocxViewerProps) {
+export function DocxViewer({ filePath, corpusRef, title }: DocxViewerProps) {
   const api = useApi();
   const theme = useEffectiveTheme();
   const docxQuery = useQuery({
-    queryKey: readingKeys.docxHtml(filePath),
-    queryFn: () => loadDocxHtml(filePath, api),
+    queryKey: corpusRef
+      ? readingKeys.corpusDocxHtml(corpusRef.sourceId, corpusRef.entryPath)
+      : readingKeys.docxHtml(filePath),
+    queryFn: () => loadDocxHtml(filePath, api, corpusRef),
     retry: false,
     staleTime: 0,
   });

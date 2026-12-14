@@ -8,8 +8,10 @@
 
 import { type FC, useCallback, useEffect, useRef, useState } from 'react';
 
-
+import { useApi } from '@/contexts/ApiContext';
+import { readSourceBytes } from '@/features/reading/hooks/readSourceFile';
 import { cn } from '@/lib/utils';
+import type { CorpusSourceRef } from '@/types/corpus';
 import { assetUrl } from '@/utils/assetUrl';
 
 /** One transcript passage, positioned in the recording. */
@@ -22,6 +24,8 @@ export interface AudioSegment {
 
 interface AudioViewerProps {
   filePath: string;
+  corpusRef?: CorpusSourceRef;
+  mimeType?: string;
   segments?: AudioSegment[];
   seekToMs?: number;
 }
@@ -114,17 +118,60 @@ export function audioViewerPropsFromSource(source: {
   return { seekToMs };
 }
 
-export const AudioViewer: FC<AudioViewerProps> = ({ filePath, segments, seekToMs }) => {
+export const AudioViewer: FC<AudioViewerProps> = ({ filePath, corpusRef, mimeType, segments, seekToMs }) => {
+  const api = useApi();
   const audioRef = useRef<HTMLAudioElement>(null);
   const lastHighlightAt = useRef(0);
   const [currentMs, setCurrentMs] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [corpusSrc, setCorpusSrc] = useState<string | null>(null);
+  const corpusSourceId = corpusRef?.sourceId;
+  const corpusEntryPath = corpusRef?.entryPath;
 
   // The modal keeps one AudioViewer mounted and swaps `filePath` as the reader
   // travels citations, so a failure on one recording must not stick to the next.
   useEffect(() => {
     setFailed(false);
-  }, [filePath]);
+  }, [filePath, corpusSourceId, corpusEntryPath]);
+
+  useEffect(() => {
+    if (!corpusSourceId || !corpusEntryPath) {
+      setCorpusSrc(null);
+      return;
+    }
+
+    let active = true;
+    let ownedObjectUrl: string | null = null;
+    setCorpusSrc(null);
+
+    void readSourceBytes(filePath, api, { sourceId: corpusSourceId, entryPath: corpusEntryPath })
+      .then((result) => {
+        if (!active) return;
+        if (!result.ok) {
+          setFailed(true);
+          return;
+        }
+        const bytes = result.data;
+        const url = URL.createObjectURL(
+          new Blob(
+            [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
+            { type: mimeType || 'audio/mpeg' },
+          ),
+        );
+        ownedObjectUrl = url;
+        setCorpusSrc(url);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+
+    return () => {
+      active = false;
+      if (ownedObjectUrl) URL.revokeObjectURL(ownedObjectUrl);
+    };
+  }, [api, corpusEntryPath, corpusSourceId, filePath, mimeType]);
+
+  const resolvedAudioSrc = corpusSourceId && corpusEntryPath ? (corpusSrc ?? undefined) : assetUrl(filePath);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -161,7 +208,7 @@ export const AudioViewer: FC<AudioViewerProps> = ({ filePath, segments, seekToMs
         ref={audioRef}
         controls
         preload="metadata"
-        src={assetUrl(filePath)}
+        src={resolvedAudioSrc}
         className="w-full shrink-0"
         aria-label="Recording playback"
         onTimeUpdate={handleTimeUpdate}

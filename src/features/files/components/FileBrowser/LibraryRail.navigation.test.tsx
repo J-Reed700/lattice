@@ -8,6 +8,7 @@ import { LibraryRail } from './LibraryRail';
 
 const h = vi.hoisted(() => ({ folders: undefined as unknown }));
 vi.mock('@/features/files/hooks/useIndexedFoldersQuery', () => ({ useIndexedFoldersQuery: () => ({ data: h.folders }) }));
+vi.mock('@/features/corpus', () => ({ useCorpusSourcesQuery: () => ({ data: [] }) }));
 
 const collection = (id: string, name: string, kind: 'manual' | 'snapshot' = 'manual', documentIds: string[] = []) =>
   ({ id, name, kind, documentIds, parentId: null, createdAt: '', updatedAt: '' }) as CustomCollection;

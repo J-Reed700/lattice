@@ -19,6 +19,7 @@ interface SourceViewerProps {
   source: SourceWithMetadata;
   mimeType: string;
   isFileTooLarge: boolean;
+  isBinary?: boolean;
   isFileLarge: boolean;
   maxPreviewSize: number;
   /** The file's text, or the path it is read from, is still on its way. */
@@ -36,6 +37,7 @@ interface SourceViewerProps {
   /** The web citation's view, when the source shows as a web article. */
   webArticle: ReactNode;
   onOpenPrimary: () => void;
+  onOpenInExplorer?: () => void;
 }
 
 /** The viewer for the source: picked by size, load state, and kind of file. */
@@ -43,6 +45,7 @@ export const SourceViewer = ({
   source,
   mimeType,
   isFileTooLarge,
+  isBinary = false,
   isFileLarge,
   maxPreviewSize,
   isLoading,
@@ -56,7 +59,10 @@ export const SourceViewer = ({
   savedArticle,
   webArticle,
   onOpenPrimary,
+  onOpenInExplorer,
 }: SourceViewerProps) => {
+  const corpusRef = source.corpusRef;
+
   // File too large - show error message
   if (isFileTooLarge) {
     return (
@@ -70,15 +76,27 @@ export const SourceViewer = ({
           File too large to preview
         </p>
         <p className="text-sm text-[hsl(var(--text-secondary))] mb-4">
-          This file is {formatFileSize(source.fileSizeBytes)}. Preview limit is {formatFileSize(maxPreviewSize)}.
+          {source.fileSizeBytes > 0
+            ? `This file is ${formatFileSize(source.fileSizeBytes)}. Preview limit is ${formatFileSize(maxPreviewSize)}.`
+            : 'This file exceeds the inline text preview limit.'}
         </p>
-        <button
-          type="button"
-          onClick={onOpenPrimary}
-          className="inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-ui font-medium text-action-fg shadow-action transition-colors duration-fast hover:bg-action-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          Open externally
-        </button>
+        {onOpenInExplorer ? (
+          <button
+            type="button"
+            onClick={onOpenInExplorer}
+            className="inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-ui font-medium text-action-fg shadow-action transition-colors duration-fast hover:bg-action-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Open in Explorer
+          </button>
+        ) : !corpusRef ? (
+          <button
+            type="button"
+            onClick={onOpenPrimary}
+            className="inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-ui font-medium text-action-fg shadow-action transition-colors duration-fast hover:bg-action-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Open externally
+          </button>
+        ) : null}
       </div>
     );
   }
@@ -129,6 +147,7 @@ export const SourceViewer = ({
     return (
       <PDFViewer
         filePath={previewFilePath}
+        corpusRef={corpusRef}
         highlight={initialLocator}
         onLocationResolved={onLocationResolved}
         onMatch={onMatch}
@@ -137,14 +156,51 @@ export const SourceViewer = ({
   }
 
   if (mimeType === 'text/html') {
-    return <HTMLViewer htmlPath={previewFilePath} title={source.fileName} />;
+    return <HTMLViewer htmlPath={previewFilePath} corpusRef={corpusRef} title={source.fileName} />;
   }
 
   if (
     mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
     previewFilePath.toLowerCase().endsWith('.docx')
   ) {
-    return <DocxViewer filePath={previewFilePath} />;
+    return <DocxViewer filePath={previewFilePath} corpusRef={corpusRef} />;
+  }
+
+  if (mimeType.startsWith('audio/')) {
+    return (
+      <AudioViewer
+        filePath={previewFilePath}
+        corpusRef={corpusRef}
+        mimeType={mimeType}
+        {...audioViewerPropsFromSource(source)}
+      />
+    );
+  }
+
+  if (mimeType.startsWith('image/')) {
+    return <ImageViewer filePath={previewFilePath} corpusRef={corpusRef} mimeType={mimeType} />;
+  }
+
+  if (isBinary) {
+    return (
+      <div className="flex h-64 flex-col items-center justify-center px-6 text-center">
+        <p className="mb-2 text-base font-semibold text-[hsl(var(--text-primary))]">
+          Binary file cannot be previewed as text
+        </p>
+        <p className="mb-4 text-sm text-[hsl(var(--text-secondary))]">
+          {source.fileSizeBytes > 0 ? formatFileSize(source.fileSizeBytes) : source.fileName}
+        </p>
+        {onOpenInExplorer ? (
+          <button
+            type="button"
+            onClick={onOpenInExplorer}
+            className="inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-ui font-medium text-action-fg shadow-action transition-colors duration-fast hover:bg-action-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Open in Explorer
+          </button>
+        ) : null}
+      </div>
+    );
   }
 
   if (
@@ -165,14 +221,6 @@ export const SourceViewer = ({
 
   if (mimeType === 'text/markdown' || source.fileName.endsWith('.md')) {
     return <MarkdownViewer content={content} />;
-  }
-
-  if (mimeType.startsWith('audio/')) {
-    return <AudioViewer filePath={previewFilePath} {...audioViewerPropsFromSource(source)} />;
-  }
-
-  if (mimeType.startsWith('image/')) {
-    return <ImageViewer filePath={previewFilePath} />;
   }
 
   // Fallback: plain text

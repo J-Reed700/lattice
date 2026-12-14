@@ -6,12 +6,20 @@
  * as hairline rows. No cards, no badges, no explanatory copy.
  */
 
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useEffect, useMemo } from 'react';
 
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { useApi } from '@/contexts/ApiContext';
+import {
+  buildExplorerUrl,
+  useCorpusSourcesQuery,
+  useRefreshCorpusQueries,
+  type CorpusEntryDto,
+  type CorpusSearchHitDto,
+  type CorpusSourceDto,
+} from '@/features/corpus';
 import {
   openDocumentFile,
   resolveDocumentPath,
@@ -20,16 +28,17 @@ import {
 import { useLibraryDocumentsQuery } from '@/features/files/hooks/useLibraryDocumentsQuery';
 import { useFileBrowserStore } from '@/features/files/stores/fileBrowserStore';
 import { FilePreviewModal } from '@/features/reading/components/FilePreviewModal';
-import { fromDocumentMetadata } from '@/features/reading/model/sourceAdapter';
+import { fromCorpusEntry, fromDocumentMetadata } from '@/features/reading/model/sourceAdapter';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import { toast } from '@/stores/toastStore';
-import type { SourceWithMetadata } from '@/types/conversation';
+import type { PassageLocator, SourceWithMetadata } from '@/types/conversation';
 import { type DocumentMetadata, type SortField, type SortOrder } from '@/types/fileBrowser';
 import { isSupportedFileType } from '@/utils/fileTypeDetector';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 import { isHttpUrl } from '@/utils/sourcePreview';
 
 import { ContextMenu } from './ContextMenu';
+import { CorpusBrowserView } from './CorpusBrowserView';
 import { isAbsolutePath } from './fileBrowserHelpers';
 import { GridView } from './GridView';
 import { LibraryCollectionDialogs } from './LibraryCollectionDialogs';
@@ -91,7 +100,24 @@ export function FileBrowser() {
 
   const [isRailOpen, setIsRailOpen] = useState(true);
   const [previewSource, setPreviewSource] = useState<SourceWithMetadata | null>(null);
+  const [previewLocator, setPreviewLocator] = useState<PassageLocator | null>(null);
   const [renameDocument, setRenameDocument] = useState<DocumentMetadata | null>(null);
+  const corpusSourcesQuery = useCorpusSourcesQuery();
+  const refreshCorpusQueries = useRefreshCorpusQueries();
+  const activeCorpusSource = useMemo(
+    () =>
+      scope.kind === 'corpus'
+        ? (corpusSourcesQuery.data ?? []).find((source) => source.id === scope.sourceId) ?? null
+        : null,
+    [corpusSourcesQuery.data, scope],
+  );
+  const isCorpusScope = scope.kind === 'corpus';
+
+  useEffect(() => {
+    if (scope.kind === 'corpus' && corpusSourcesQuery.isSuccess && !activeCorpusSource) {
+      setScope({ kind: 'all' });
+    }
+  }, [activeCorpusSource, corpusSourcesQuery.isSuccess, scope.kind, setScope]);
   const {
     savedSearchNameDialogMode,
     savedSearchNameDialogValue,
@@ -164,8 +190,30 @@ export function FileBrowser() {
 
   const { activeFilter } = useLibraryContentSearch(documents, searchQuery, filterByType);
 
+  const handleOpenInExplorer = useCallback(
+    (rootPath: string, entryPath?: string, line?: number | null) => {
+      navigate(buildExplorerUrl(rootPath, entryPath, line));
+    },
+    [navigate],
+  );
+
+  const handleCorpusEntryOpen = useCallback(
+    (source: CorpusSourceDto, entry: CorpusEntryDto, hit?: CorpusSearchHitDto) => {
+      const target = fromCorpusEntry(source, entry, hit);
+      setPreviewSource(target.source);
+      setPreviewLocator(target.locator);
+    },
+    [],
+  );
+
+  const handleClosePreview = useCallback(() => {
+    setPreviewSource(null);
+    setPreviewLocator(null);
+  }, []);
+
   const handleFileOpen = useCallback(async (doc: DocumentMetadata) => {
     setFocusedDocument(doc.id);
+    setPreviewLocator(null);
 
     if (doc.web) {
       setPreviewSource(fromDocumentMetadata(doc).source);
@@ -247,8 +295,12 @@ export function FileBrowser() {
   );
 
   const handleRefresh = useCallback(async () => {
+    if (scope.kind === 'corpus') {
+      await refreshCorpusQueries(scope.sourceId);
+      return;
+    }
     await refreshFiles();
-  }, [refreshFiles]);
+  }, [refreshCorpusQueries, refreshFiles, scope]);
 
   const handleAddFolder = useCallback(() => {
     navigate('/ingest');
@@ -289,12 +341,16 @@ export function FileBrowser() {
     onAddFolder: handleAddFolder,
   };
 
+  const showNeighborhood =
+    !isCorpusScope && isNeighborhoodOpen && Boolean(focusedDoc);
+
   return (
     <main className="flex h-full overflow-hidden bg-bg">
       {isRailOpen ? (
         <LibraryRail
           scope={scope}
           onScopeChange={setScope}
+          onOpenInExplorer={handleOpenInExplorer}
           collections={customCollections}
           onCreateCollection={handleAsyncEvent(handleCreateCollection)}
           onRenameCollection={setRenameCollection}
@@ -319,7 +375,7 @@ export function FileBrowser() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <div
           className={`mx-auto flex min-h-0 w-full flex-1 flex-col px-8 pb-8 pt-8 ${
-            isNeighborhoodOpen && focusedDoc ? 'max-w-[1280px]' : 'max-w-[1040px]'
+            showNeighborhood ? 'max-w-[1280px]' : 'max-w-[1040px]'
           }`}
         >
           <PageHeader
@@ -327,12 +383,16 @@ export function FileBrowser() {
             meta={headerMeta}
             actions={
               <LibraryViewActions
-                viewMode={viewMode}
+                viewMode={isCorpusScope && viewMode === 'grid' ? 'list' : viewMode}
                 setViewMode={setViewMode}
                 isNeighborhoodOpen={isNeighborhoodOpen}
                 focusedDocumentId={focusedDocumentId}
                 toggleNeighborhood={toggleNeighborhood}
                 handleRefresh={handleRefresh}
+                showGridOption={!isCorpusScope}
+                showNeighborhoodToggle={
+                  activeCorpusSource ? activeCorpusSource.capabilities.supportsNeighborhood : !isCorpusScope
+                }
               />
             }
           />
@@ -342,7 +402,7 @@ export function FileBrowser() {
             onToggleRail={() => setIsRailOpen((open) => !open)}
             searchQuery={searchQuery}
             onSearchQueryChange={setSearchQuery}
-            isContentSearchLoading={isContentSearchLoading}
+            isContentSearchLoading={!isCorpusScope && isContentSearchLoading}
             sourceCounts={sourceCounts}
             filterBySource={filterBySource}
             onFilterBySourceChange={setFilterBySource}
@@ -351,86 +411,107 @@ export function FileBrowser() {
             onSortChange={handleSortChange}
             groupByDate={groupByDate}
             onToggleGroupByDate={toggleGroupByDate}
+            showSearch={activeCorpusSource ? activeCorpusSource.capabilities.searchable : true}
+            showSourceTabs={activeCorpusSource ? activeCorpusSource.capabilities.hasWebItems : !isCorpusScope}
+            showSort={
+              !isCorpusScope || (viewMode !== 'tree' && searchQuery.trim().length === 0)
+            }
+            showGroupByDate={!isCorpusScope}
+            searchPlaceholder={activeCorpusSource ? `Search ${activeCorpusSource.name}` : 'Search files'}
           />
 
-          {collectionsError ? (
+          {!isCorpusScope && collectionsError ? (
             <div role="alert" className="mb-3 flex items-center justify-between rounded-lg border border-danger/30 bg-danger-muted/60 px-3 py-2 text-sm text-danger-fg">
               <span>Your collections could not be loaded: {collectionsError}</span>
               <button type="button" className="underline" onClick={() => { void refreshCollections(); }}>Retry</button>
             </div>
           ) : null}
 
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <div className="flex items-baseline gap-2 pb-2.5">
-              <h2 className="min-w-0 truncate font-sans text-[15px] font-semibold tracking-[-0.015em] text-text-primary">{scopeName}</h2>
-              <span className="text-xs font-medium tabular-nums text-text-muted">
-                {filteredDocuments.length.toLocaleString()}
-              </span>
-              {activeCollection?.kind === 'manual' ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setAddDocumentsCollectionId(activeCollection.id)}
-                  className="ml-auto shrink-0"
-                >
-                  Add documents
-                </Button>
-              ) : null}
-            </div>
-            <TypeFacets
-              buckets={identity.buckets}
-              activeType={filterByType}
-              onSelect={setFilterByType}
-            />
-
-            {selectedDocumentIds.size > 0 ? (
-              <SelectionBar
-                selectedCount={selectedDocumentIds.size}
-                spaces={spaces}
-                isLoadingSpaces={isLoadingSpaces}
-                isAssigningSpace={isAssigningSpace}
-                onAssignToSpace={handleAsyncEvent(handleBulkAssignToSpace)}
-                onAddToCollection={() => setCollectionSelection(Array.from(selectedDocumentIds))}
-                onRemoveFromCollection={activeCollection?.kind === 'manual' && activeCollection.documentIds.some(id => selectedDocumentIds.has(id))
-                  ? handleAsyncEvent(() => handleRemoveFromCollection(Array.from(selectedDocumentIds))) : undefined}
-                onSnapshot={handleAsyncEvent(handleSnapshotSelection)}
-                onDelete={() =>
-                  setPendingBulkDelete({
-                    ids: Array.from(selectedDocumentIds),
-                    count: selectedDocumentIds.size,
-                  })
-                }
-                onSelectAll={() => selectAll(filteredDocuments.map((doc) => doc.id))}
-                onClear={clearSelection}
+          {isCorpusScope ? (
+            activeCorpusSource ? (
+              <CorpusBrowserView
+                source={activeCorpusSource}
+                viewMode={viewMode}
+                searchQuery={searchQuery}
+                sortField={sortField}
+                sortOrder={sortOrder}
+                onEntryOpen={handleCorpusEntryOpen}
+                onOpenInExplorer={handleOpenInExplorer}
               />
-            ) : null}
+            ) : null
+          ) : (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div className="flex items-baseline gap-2 pb-2.5">
+                <h2 className="min-w-0 truncate font-sans text-[15px] font-semibold tracking-[-0.015em] text-text-primary">{scopeName}</h2>
+                <span className="text-xs font-medium tabular-nums text-text-muted">
+                  {filteredDocuments.length.toLocaleString()}
+                </span>
+                {activeCollection?.kind === 'manual' ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setAddDocumentsCollectionId(activeCollection.id)}
+                    className="ml-auto shrink-0"
+                  >
+                    Add documents
+                  </Button>
+                ) : null}
+              </div>
+              <TypeFacets
+                buckets={identity.buckets}
+                activeType={filterByType}
+                onSelect={setFilterByType}
+              />
 
-            <div className="flex min-h-0 flex-1 flex-col">
-              {activeCollection && collectionCounts.get(activeCollection.id) === 0 ? (
-                <div className="rounded-xl border border-border-subtle bg-surface p-6">
-                  <EmptyState
-                    title="This collection is empty."
-                    description={activeCollection.kind === 'manual' ? 'Add documents from your Library to get started.' : 'The documents in this snapshot are no longer in your Library.'}
-                    action={activeCollection.kind === 'manual' ? { label: 'Choose documents', onClick: () => setAddDocumentsCollectionId(activeCollection.id) } : undefined}
-                  />
-                </div>
-              ) : <>
-              {viewMode === 'tree' && <TreeView {...viewProps} />}
-              {viewMode === 'list' && <ListView {...viewProps} />}
-              {viewMode === 'grid' && (
-                <GridView
-                  onFileOpen={viewProps.onFileOpen}
-                  onContextMenu={viewProps.onContextMenu}
-                  onAddFolder={viewProps.onAddFolder}
+              {selectedDocumentIds.size > 0 ? (
+                <SelectionBar
+                  selectedCount={selectedDocumentIds.size}
+                  spaces={spaces}
+                  isLoadingSpaces={isLoadingSpaces}
+                  isAssigningSpace={isAssigningSpace}
+                  onAssignToSpace={handleAsyncEvent(handleBulkAssignToSpace)}
+                  onAddToCollection={() => setCollectionSelection(Array.from(selectedDocumentIds))}
+                  onRemoveFromCollection={activeCollection?.kind === 'manual' && activeCollection.documentIds.some(id => selectedDocumentIds.has(id))
+                    ? handleAsyncEvent(() => handleRemoveFromCollection(Array.from(selectedDocumentIds))) : undefined}
+                  onSnapshot={handleAsyncEvent(handleSnapshotSelection)}
+                  onDelete={() =>
+                    setPendingBulkDelete({
+                      ids: Array.from(selectedDocumentIds),
+                      count: selectedDocumentIds.size,
+                    })
+                  }
+                  onSelectAll={() => selectAll(filteredDocuments.map((doc) => doc.id))}
+                  onClear={clearSelection}
                 />
-              )}
-              </>}
+              ) : null}
+
+              <div className="flex min-h-0 flex-1 flex-col">
+                {activeCollection && collectionCounts.get(activeCollection.id) === 0 ? (
+                  <div className="rounded-xl border border-border-subtle bg-surface p-6">
+                    <EmptyState
+                      title="This collection is empty."
+                      description={activeCollection.kind === 'manual' ? 'Add documents from your Library to get started.' : 'The documents in this snapshot are no longer in your Library.'}
+                      action={activeCollection.kind === 'manual' ? { label: 'Choose documents', onClick: () => setAddDocumentsCollectionId(activeCollection.id) } : undefined}
+                    />
+                  </div>
+                ) : <>
+                {viewMode === 'tree' && <TreeView {...viewProps} />}
+                {viewMode === 'list' && <ListView {...viewProps} />}
+                {viewMode === 'grid' && (
+                  <GridView
+                    onFileOpen={viewProps.onFileOpen}
+                    onContextMenu={viewProps.onContextMenu}
+                    onAddFolder={viewProps.onAddFolder}
+                  />
+                )}
+                </>}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
 
-      {isNeighborhoodOpen && focusedDoc ? (
+      {showNeighborhood && focusedDoc ? (
         <NeighborhoodPanel
           documentId={focusedDoc.id}
           documentTitle={focusedDoc.fileName}
@@ -441,7 +522,7 @@ export function FileBrowser() {
         />
       ) : null}
 
-      {contextMenuPosition && contextMenuDocument && (
+      {!isCorpusScope && contextMenuPosition && contextMenuDocument && (
         <ContextMenu
           doc={contextMenuDocument}
           position={contextMenuPosition}
@@ -474,7 +555,12 @@ export function FileBrowser() {
         onSubmit={submitSavedSearchNameDialog}
       />
 
-      <FilePreviewModal isOpen={previewSource !== null} onClose={() => setPreviewSource(null)} source={previewSource} />
+      <FilePreviewModal
+        isOpen={previewSource !== null}
+        onClose={handleClosePreview}
+        source={previewSource}
+        initialLocator={previewLocator}
+      />
 
       <LibraryCollectionDialogs collections={collections} documents={documents} />
 
