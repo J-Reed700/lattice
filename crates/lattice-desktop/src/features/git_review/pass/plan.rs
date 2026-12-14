@@ -102,6 +102,25 @@ pub fn unit_chars(window_tokens: usize, chars_per_token: f64) -> usize {
     half.clamp(UNIT_MIN_CHARS, UNIT_TARGET_CHARS)
 }
 
+/// The characters reserved for system instructions (base prompt plus any custom
+/// review rubric) in one AI pass call, derived from the model's context window
+/// (`window_tokens` at `chars_per_token`).
+///
+/// A pass call reserves [`unit_chars`] for the diff payload and one quarter of
+/// the window for the model's JSON reply; the remainder is available for system
+/// instructions. Small-context models therefore shrink or omit large rubrics so
+/// the call never overflows, while large-context models carry large rubrics
+/// without any arbitrary fixed ceiling.
+pub fn system_budget_chars(window_tokens: usize, chars_per_token: f64) -> usize {
+    let total = lattice_core::application::ports::llm_port::chars_within_tokens(
+        window_tokens,
+        chars_per_token,
+    );
+    let diff = unit_chars(window_tokens, chars_per_token);
+    let reply_reserve = total / 4;
+    total.saturating_sub(diff).saturating_sub(reply_reserve)
+}
+
 /// Some of a file's diff: whole blocks of changes, as many as fit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chunk {

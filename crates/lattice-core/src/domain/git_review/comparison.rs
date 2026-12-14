@@ -1,10 +1,115 @@
-//! What a review compares, as the user asked it (design §6.4). Stored as
-//! asked and resolved again on every refresh; only a repository resolves it.
+//! What a review inspects or compares, as the user asked it (design §6.4).
+//! Stored as asked and resolved again on every refresh.
 
 use super::change::HeadKind;
 use super::error::{DomainResult, GitReviewError};
 use super::forge::ChangeRequestRef;
 use super::ids::{CommitId, RefName, RevSpec};
+use std::fmt;
+
+/// Where a reviewed document comes from: a file on disk or an indexed
+/// Library document.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum DocumentSource {
+    File { path: String },
+    Library { document_id: String, title: String },
+}
+
+impl DocumentSource {
+    /// Human-readable display name: the file basename for disk files, or the
+    /// document's title (falling back to its id) for Library documents.
+    pub fn display_name(&self) -> &str {
+        match self {
+            Self::File { path } => path_basename(path),
+            Self::Library { document_id, title } => {
+                let trimmed = title.trim();
+                if trimmed.is_empty() {
+                    document_id.trim()
+                } else {
+                    trimmed
+                }
+            }
+        }
+    }
+
+    /// Reject empty paths/ids and NUL characters before any I/O is attempted.
+    pub fn validate(&self, role: &str) -> DomainResult<()> {
+        match self {
+            Self::File { path } => validate_disk_path(path, role),
+            Self::Library { document_id, title } => {
+                if document_id.trim().is_empty() {
+                    return Err(GitReviewError::InvalidComparison(format!(
+                        "The {role} needs a Library document id."
+                    )));
+                }
+                if document_id.contains('\0') || title.contains('\0') {
+                    return Err(GitReviewError::InvalidComparison(format!(
+                        "The {role} cannot contain a NUL character."
+                    )));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Whether two sources refer to the same underlying document.
+    pub fn same_target(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::File { path: a }, Self::File { path: b }) => {
+                normalize_path_for_eq(a) == normalize_path_for_eq(b)
+            }
+            (Self::Library { document_id: a, .. }, Self::Library { document_id: b, .. }) => {
+                a.trim() == b.trim()
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The high-level source family a review reads from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReviewSourceKind {
+    Git,
+    ChangeRequest,
+    Document,
+    DocumentComparison,
+    FolderBaseline,
+    FolderComparison,
+}
+
+impl ReviewSourceKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Git => "git",
+            Self::ChangeRequest => "change_request",
+            Self::Document => "document",
+            Self::DocumentComparison => "document_comparison",
+            Self::FolderBaseline => "folder_baseline",
+            Self::FolderComparison => "folder_comparison",
+        }
+    }
+
+    pub fn parse(value: &str) -> DomainResult<Self> {
+        match value {
+            "git" => Ok(Self::Git),
+            "change_request" => Ok(Self::ChangeRequest),
+            "document" => Ok(Self::Document),
+            "document_comparison" => Ok(Self::DocumentComparison),
+            "folder_baseline" => Ok(Self::FolderBaseline),
+            "folder_comparison" => Ok(Self::FolderComparison),
+            other => Err(GitReviewError::UnknownValue {
+                kind: "review source kind",
+                value: other.to_owned(),
+            }),
+        }
+    }
+}
+
+impl fmt::Display for ReviewSourceKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 /// The head of a `range` comparison.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +143,21 @@ pub enum ComparisonSpec {
     },
     /// A pull or merge request: its merge base against its head.
     ChangeRequest(ChangeRequestRef),
+    /// Single document review/annotation with no base.
+    Document { head: DocumentSource },
+    /// Two-document comparison / redline.
+    DocumentComparison {
+        base: DocumentSource,
+        head: DocumentSource,
+    },
+    /// Git-less folder review: round 1 snapshots the folder, later rounds
+    /// compare against the baseline.
+    FolderBaseline { root: String },
+    /// Git-less comparison of two folders.
+    FolderComparison {
+        base_root: String,
+        head_root: String,
+    },
 }
 
 impl ComparisonSpec {
@@ -51,13 +171,22 @@ impl ComparisonSpec {
             Self::Commit { .. } => "commit",
             Self::Range { .. } => "range",
             Self::ChangeRequest(_) => "change_request",
+            Self::Document { .. } => "document",
+            Self::DocumentComparison { .. } => "document_comparison",
+            Self::FolderBaseline { .. } => "folder_baseline",
+            Self::FolderComparison { .. } => "folder_comparison",
         }
     }
 
     /// What the head side of every snapshot of this comparison is.
     pub const fn head_kind(&self) -> HeadKind {
         match self {
-            Self::Uncommitted { .. } | Self::Unstaged { .. } => HeadKind::Worktree,
+            Self::Uncommitted { .. }
+            | Self::Unstaged { .. }
+            | Self::Document { .. }
+            | Self::DocumentComparison { .. }
+            | Self::FolderBaseline { .. }
+            | Self::FolderComparison { .. } => HeadKind::Worktree,
             Self::Range {
                 head: RangeHead::Worktree,
                 ..
@@ -65,12 +194,15 @@ impl ComparisonSpec {
             Self::Staged => HeadKind::Index,
             Self::Branch { .. }
             | Self::Commit { .. }
-            | Self::Range { .. }
+            | Self::Range {
+                head: RangeHead::Rev(_),
+                ..
+            }
             | Self::ChangeRequest(_) => HeadKind::Commit,
         }
     }
 
-    /// Whether untracked files count as changes (only worktree heads have
+    /// Whether untracked files count as changes (only git worktree heads have
     /// them).
     pub const fn includes_untracked(&self) -> bool {
         match self {
@@ -79,46 +211,162 @@ impl ComparisonSpec {
                 head: RangeHead::Worktree,
                 ..
             } => true,
-            _ => false,
+            Self::Staged
+            | Self::Branch { .. }
+            | Self::Commit { .. }
+            | Self::Range {
+                head: RangeHead::Rev(_),
+                ..
+            }
+            | Self::ChangeRequest(_)
+            | Self::Document { .. }
+            | Self::DocumentComparison { .. }
+            | Self::FolderBaseline { .. }
+            | Self::FolderComparison { .. } => false,
+        }
+    }
+
+    /// Whether this comparison reads from a Git repository or code forge.
+    pub const fn is_git(&self) -> bool {
+        match self {
+            Self::Uncommitted { .. }
+            | Self::Staged
+            | Self::Unstaged { .. }
+            | Self::Branch { .. }
+            | Self::Commit { .. }
+            | Self::Range { .. }
+            | Self::ChangeRequest(_) => true,
+            Self::Document { .. }
+            | Self::DocumentComparison { .. }
+            | Self::FolderBaseline { .. }
+            | Self::FolderComparison { .. } => false,
+        }
+    }
+
+    /// Whether this review inspects a single document without a base.
+    pub const fn is_single_document(&self) -> bool {
+        matches!(self, Self::Document { .. })
+    }
+
+    /// The broad source family this comparison belongs to.
+    pub const fn source_kind(&self) -> ReviewSourceKind {
+        match self {
+            Self::Uncommitted { .. }
+            | Self::Staged
+            | Self::Unstaged { .. }
+            | Self::Branch { .. }
+            | Self::Commit { .. }
+            | Self::Range { .. } => ReviewSourceKind::Git,
+            Self::ChangeRequest(_) => ReviewSourceKind::ChangeRequest,
+            Self::Document { .. } => ReviewSourceKind::Document,
+            Self::DocumentComparison { .. } => ReviewSourceKind::DocumentComparison,
+            Self::FolderBaseline { .. } => ReviewSourceKind::FolderBaseline,
+            Self::FolderComparison { .. } => ReviewSourceKind::FolderComparison,
         }
     }
 }
 
 impl ComparisonSpec {
     /// Whether a review made with this comparison may be pointed at another.
+    ///
     /// A change request's review compares that request, and its rounds,
     /// threads and verdicts belong to the request on the code host, so another
-    /// comparison would leave it neither one thing nor the other.
+    /// comparison would leave it neither one thing nor the other. When the
+    /// caller also knows the replacement spec, prefer
+    /// [`Self::check_replaceable_with`] so Git and non-Git reviews cannot cross
+    /// source families.
     pub fn check_replaceable(&self) -> DomainResult<()> {
         match self {
             Self::ChangeRequest(_) => Err(GitReviewError::Refused(
                 "A review of a pull or merge request compares that request. To compare something else, start a new review."
                     .to_owned(),
             )),
-            _ => Ok(()),
+            Self::Uncommitted { .. }
+            | Self::Staged
+            | Self::Unstaged { .. }
+            | Self::Branch { .. }
+            | Self::Commit { .. }
+            | Self::Range { .. }
+            | Self::Document { .. }
+            | Self::DocumentComparison { .. }
+            | Self::FolderBaseline { .. }
+            | Self::FolderComparison { .. } => Ok(()),
         }
     }
 
+    /// Whether a review with `self` may be switched to `next`.
+    ///
+    /// Enforces [`Self::check_replaceable`], forbids switching into a change
+    /// request, and forbids crossing between Git comparisons and non-Git
+    /// document/folder reviews.
+    pub fn check_replaceable_with(&self, next: &Self) -> DomainResult<()> {
+        self.check_replaceable()?;
+        if matches!(next, Self::ChangeRequest(_)) {
+            return Err(GitReviewError::Refused(
+                "A review cannot be switched into a pull or merge request. Open the change request as a new review."
+                    .to_owned(),
+            ));
+        }
+        if self.is_git() && !next.is_git() {
+            return Err(GitReviewError::Refused(
+                "A Git repository review cannot be switched to a document or folder source. Start a new review instead."
+                    .to_owned(),
+            ));
+        }
+        if !self.is_git() && next.is_git() {
+            return Err(GitReviewError::Refused(
+                "A document or folder review cannot be switched to a Git comparison. Start a new review instead."
+                    .to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     /// What can be refused before anything is resolved: two sides spelled the
-    /// same, and a change request with no number. Whether the sides resolve
-    /// to different commits is [`check_resolved`]'s to say.
+    /// same, empty paths or document ids, and a change request with no number.
+    /// Whether git sides resolve to different commits is [`check_resolved`]'s
+    /// to say.
     pub fn validate(&self) -> DomainResult<()> {
         match self {
+            Self::Uncommitted { .. } | Self::Staged | Self::Unstaged { .. } => Ok(()),
             Self::Branch {
                 head,
                 base: Some(base),
             } if base == head => Err(same_sides("revision")),
+            Self::Branch { .. } | Self::Commit { .. } => Ok(()),
             Self::Range {
                 base,
                 head: RangeHead::Rev(head),
                 ..
             } if base == head => Err(same_sides("revision")),
+            Self::Range { .. } => Ok(()),
             Self::ChangeRequest(request) if request.number == 0 => {
                 Err(GitReviewError::InvalidComparison(
                     "A change request's number starts at 1.".to_owned(),
                 ))
             }
-            _ => Ok(()),
+            Self::ChangeRequest(_) => Ok(()),
+            Self::Document { head } => head.validate("document"),
+            Self::DocumentComparison { base, head } => {
+                base.validate("base document")?;
+                head.validate("head document")?;
+                if base.same_target(head) {
+                    return Err(same_sides("document"));
+                }
+                Ok(())
+            }
+            Self::FolderBaseline { root } => validate_disk_path(root, "folder"),
+            Self::FolderComparison {
+                base_root,
+                head_root,
+            } => {
+                validate_disk_path(base_root, "base folder")?;
+                validate_disk_path(head_root, "head folder")?;
+                if normalize_path_for_eq(base_root) == normalize_path_for_eq(head_root) {
+                    return Err(same_sides("folder"));
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -233,6 +481,63 @@ pub fn default_title(spec: &ComparisonSpec, default_branch: Option<&str>) -> Str
             }
         ),
         ComparisonSpec::ChangeRequest(request) => format!("Change request {}", request.number),
+        ComparisonSpec::Document { head } => head.display_name().to_owned(),
+        ComparisonSpec::DocumentComparison { base, head } => {
+            format!("{} → {}", base.display_name(), head.display_name())
+        }
+        ComparisonSpec::FolderBaseline { root } => {
+            let name = path_basename(root);
+            if name == "/" {
+                "/".to_owned()
+            } else {
+                format!("{name}/")
+            }
+        }
+        ComparisonSpec::FolderComparison {
+            base_root,
+            head_root,
+        } => format!(
+            "{} → {}",
+            path_basename(base_root),
+            path_basename(head_root)
+        ),
+    }
+}
+
+fn validate_disk_path(path: &str, role: &str) -> DomainResult<()> {
+    if path.trim().is_empty() {
+        return Err(GitReviewError::InvalidComparison(format!(
+            "The {role} needs a path."
+        )));
+    }
+    if path.contains('\0') {
+        return Err(GitReviewError::InvalidComparison(format!(
+            "The {role} path cannot contain a NUL character."
+        )));
+    }
+    Ok(())
+}
+
+fn path_basename(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    let stripped = trimmed.trim_end_matches(['/', '\\']);
+    if stripped.is_empty() {
+        return if trimmed.is_empty() { "" } else { "/" };
+    }
+    stripped
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|segment| !segment.is_empty())
+        .unwrap_or(stripped)
+}
+
+fn normalize_path_for_eq(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    let stripped = trimmed.trim_end_matches(['/', '\\']);
+    if stripped.is_empty() && !trimmed.is_empty() {
+        "/"
+    } else {
+        stripped
     }
 }
 

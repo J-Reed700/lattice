@@ -177,4 +177,11 @@ describe('DrillChoose words', () => {
     ]);
     expect(screen.queryByRole('radio', { name: /Interview/ })).not.toBeInTheDocument();
   });
+
+  it('uses passage-aware mode wording when reviewing an explanation', async () => {
+    show({ material: 'passage' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start drill' })).toBeEnabled());
+    expect(screen.getByText(/find each error and say why it matters/)).toBeInTheDocument();
+    expect(screen.getByText(/as in an exam: find the error that matters most first/)).toBeInTheDocument();
+  });
 });

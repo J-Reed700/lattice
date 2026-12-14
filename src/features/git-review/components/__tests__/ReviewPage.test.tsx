@@ -133,7 +133,9 @@ describe('the page', () => {
   it('is the start screen without a review', async () => {
     renderPage({}, '/review');
     expect(await screen.findByRole('heading', { name: 'Review' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Choose a folder…' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Document or Draft\b/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Folder\b/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Choose a repository…/ })).toBeInTheDocument();
     expect(screen.queryByRole('banner', { name: 'Review toolbar' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('strip')).not.toBeInTheDocument();
   });
@@ -458,6 +460,64 @@ describe('the keys', () => {
     press('w');
     expect(useReviewViewStore.getState().wrap).toBe(true);
     expect(mocks.handle).not.toHaveBeenCalled();
+  });
+
+  it('keeps the s shortcut working after clicking Split or Redline layout tabs', async () => {
+    const { user } = renderPage();
+    await screen.findByTestId('strip');
+
+    // Click Split tab, then press s -> flips immediately to Unified.
+    await user.click(screen.getByRole('tab', { name: 'Split' }));
+    expect(screen.getByRole('tab', { name: 'Split', selected: true })).toBeInTheDocument();
+    (document.activeElement as HTMLElement | null)?.blur();
+    press('s');
+    expect(useReviewViewStore.getState().diffMode).toBe('unified');
+    expect(useReviewViewStore.getState().reviewModes.r1).toBe('unified');
+    expect(screen.getByRole('tab', { name: 'Unified', selected: true })).toBeInTheDocument();
+
+    // Click Redline tab, then press s -> flips out of Redline to Split, then Unified.
+    await user.click(screen.getByRole('tab', { name: 'Redline' }));
+    expect(screen.getByRole('tab', { name: 'Redline', selected: true })).toBeInTheDocument();
+    expect(useReviewViewStore.getState().diffMode).toBe('unified');
+    (document.activeElement as HTMLElement | null)?.blur();
+    press('s');
+    expect(useReviewViewStore.getState().diffMode).toBe('split');
+    expect(useReviewViewStore.getState().reviewModes.r1).toBe('split');
+    expect(screen.getByRole('tab', { name: 'Split', selected: true })).toBeInTheDocument();
+    press('s');
+    expect(useReviewViewStore.getState().diffMode).toBe('unified');
+    expect(useReviewViewStore.getState().reviewModes.r1).toBe('unified');
+    expect(screen.getByRole('tab', { name: 'Unified', selected: true })).toBeInTheDocument();
+  });
+
+  it('toggles only between Document and Diff on s in a single-document review without entering split or mutating global diffMode', async () => {
+    useReviewViewStore.setState({ diffMode: 'split', reviewModes: {} });
+    const singleDocReview = reviewFixture({
+      root: null,
+      comparison: { mode: 'document', head: { kind: 'file', path: '/docs/essay.md' } },
+      sourceKind: 'document',
+    });
+    renderPage({
+      gitReviewGet: vi.fn().mockResolvedValue(ok(singleDocReview)),
+      gitReviewFiles: vi.fn().mockResolvedValue(ok(listFixture(['essay.md']))),
+    });
+    await screen.findByTestId('strip');
+
+    expect(screen.getByRole('tab', { name: 'Document', selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Diff', selected: false })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Split' })).not.toBeInTheDocument();
+
+    press('s');
+    expect(useReviewViewStore.getState().reviewModes.r1).toBe('unified');
+    expect(useReviewViewStore.getState().diffMode).toBe('split');
+    expect(screen.getByRole('tab', { name: 'Diff', selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Document', selected: false })).toBeInTheDocument();
+
+    press('s');
+    expect(useReviewViewStore.getState().reviewModes.r1).toBe('document');
+    expect(useReviewViewStore.getState().diffMode).toBe('split');
+    expect(screen.getByRole('tab', { name: 'Document', selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Diff', selected: false })).toBeInTheDocument();
   });
 
   it('hands every other key to the columns', async () => {

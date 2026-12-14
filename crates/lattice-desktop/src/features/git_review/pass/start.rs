@@ -98,6 +98,7 @@ impl GitReviewService {
             files: covered.paths.clone(),
             verify,
             left_out: covered.left_out(),
+            lens: summary.review.lens.clone(),
         };
         let requested = serde_json::to_value(&request).map_err(|error| {
             AppError::InternalError(format!("Could not describe the pass to queue: {error}"))

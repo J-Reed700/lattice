@@ -7,7 +7,9 @@ import {
   buildComparison,
   currentHead,
   defaultBranchOf,
+  describeComparison,
   describeNoChanges,
+  documentSourceLabel,
   draftFromSpec,
   newDraft,
   offersWorktree,
@@ -162,8 +164,37 @@ describe('words for a comparison that shows nothing', () => {
     [{ mode: 'commit', commit: 'abc' }, 'this commit changes no files'],
     [{ mode: 'range', base: 'a', head: 'b', threeDot: true }, 'the two ends of this range have the same files'],
     [{ mode: 'change_request', host: 'github.com', project: 'o/r', number: 1 }, 'this change request changes no files'],
+    [{ mode: 'document', head: { kind: 'file', path: '/docs/draft.md' } }, 'this document is empty'],
+    [
+      {
+        mode: 'document_comparison',
+        base: { kind: 'file', path: '/docs/v1.md' },
+        head: { kind: 'file', path: '/docs/v2.md' },
+      },
+      'both versions have identical text',
+    ],
+    [{ mode: 'folder_baseline', root: '/docs/manuscript' }, 'this folder has no readable files yet'],
+    [
+      { mode: 'folder_comparison', baseRoot: '/docs/v1', headRoot: '/docs/v2' },
+      'both folders have identical files',
+    ],
   ])('%j: %s', (spec, words) => {
     expect(describeNoChanges(spec)).toBe(words);
+  });
+
+  it('describes document and folder comparisons cleanly', () => {
+    expect(documentSourceLabel({ kind: 'file', path: '/docs/Essay.md' })).toBe('Essay.md');
+    expect(documentSourceLabel({ kind: 'library', documentId: 'd1', title: 'Q3 Strategy Memo' })).toBe('Q3 Strategy Memo');
+    expect(describeComparison({ mode: 'document', head: { kind: 'file', path: '/docs/Essay.md' } })).toBe('Essay.md');
+    expect(
+      describeComparison({
+        mode: 'document_comparison',
+        base: { kind: 'library', documentId: 'd1', title: 'Draft v1' },
+        head: { kind: 'library', documentId: 'd2', title: 'Draft v2' },
+      }),
+    ).toBe('Draft v1 → Draft v2');
+    expect(describeComparison({ mode: 'folder_baseline', root: '/docs/Manuscript' })).toBe('Manuscript baseline');
+    expect(describeComparison({ mode: 'folder_comparison', baseRoot: '/docs/v1', headRoot: '/docs/v2' })).toBe('v1 → v2');
   });
 });
 

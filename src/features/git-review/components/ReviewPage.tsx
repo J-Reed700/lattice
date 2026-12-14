@@ -32,6 +32,7 @@ import { ReviewUnavailable } from './ReviewUnavailable';
 import { StaleBanner } from './StaleBanner';
 import { useReviewEvents } from '../api/events';
 import { useRefreshReview, useReview, useReviewFiles, useStatsRefresh } from '../api/queries';
+import { reviewLensOf, reviewSourceKindOf, type DomainComparisonSpecDto, type ReviewSourceKindDto } from '../api/reviewTypes';
 import { useEditMode } from '../hooks/useEditMode';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useOpenAtFile } from '../hooks/useOpenAtFile';
@@ -47,6 +48,7 @@ import { useReviewThread } from '../hooks/useReviewThread';
 import { useReviewThreadHost } from '../hooks/useReviewThreadHost';
 import { useZoomFlip } from '../hooks/useZoomFlip';
 import { describeNoChanges } from '../model/comparison';
+import { defaultViewModeFor, isGitSource, isSingleDocumentReview } from '../model/contentKind';
 import { EMPTY_FILTER, type Filter } from '../model/filter';
 import { REVIEW_START_PATH } from '../model/paths';
 import { stepZoom, type ZoomLevel } from '../model/zoom';
@@ -99,8 +101,19 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
   const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
   const review = useReview(reviewId);
   const refresh = useRefreshReview();
-  // The repository's starting filter is read once its review is; the filter then belongs to this page.
-  const { starting, remember } = useRepositoryFilter(review.data ? review.data.root : undefined);
+  const reviewComparison = review.data ? (review.data.comparison as DomainComparisonSpecDto) : undefined;
+  const reviewSourceKind =
+    review.data && reviewComparison
+      ? reviewSourceKindOf({
+          sourceKind: (review.data as { sourceKind?: ReviewSourceKindDto }).sourceKind,
+          comparison: reviewComparison,
+        })
+      : undefined;
+  const reviewLens = review.data ? reviewLensOf(review.data as { lens?: ReturnType<typeof reviewLensOf> }) : undefined;
+  // Repository settings & presets apply to Git repositories only; non-git folders skip them and start with EMPTY_FILTER.
+  const repoSettingsRoot =
+    review.data === undefined ? undefined : reviewSourceKind && isGitSource(reviewSourceKind) ? review.data.root : null;
+  const { starting, remember } = useRepositoryFilter(repoSettingsRoot);
   /** What a person set the filter to. It lives here, not in the URL, and starts afresh for each review. */
   const [edited, setEdited] = useState<Filter | null>(null);
   const filter = edited ?? starting;
@@ -341,7 +354,21 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
       // Keys for a linked change request: a review of local changes has neither an Overview nor a review to submit.
       ...(linked ? { overview: toggleOverview, submitReview: () => useForgePublishStore.getState().setSubmitOpen(true) } : {}),
       cycleToolbar,
-      toggleDiffMode,
+      toggleDiffMode: () => {
+        const state = useReviewViewStore.getState();
+        if (reviewComparison && isSingleDocumentReview(reviewComparison)) {
+          const active = state.reviewModes[reviewId] === 'unified' ? 'unified' : 'document';
+          state.setReviewMode(reviewId, active === 'unified' ? 'document' : 'unified');
+          return;
+        }
+        const activePath = state.focusedPath ?? shown[0]?.path ?? null;
+        const currentMode =
+          state.reviewModes[reviewId] ??
+          (reviewComparison && activePath
+            ? defaultViewModeFor({ comparison: reviewComparison, path: activePath, storedDiffMode: state.diffMode })
+            : state.diffMode);
+        toggleDiffMode(reviewId, currentMode);
+      },
       toggleWrap,
       toggleEdit: edit.toggle,
       filterPath: () => {
@@ -370,6 +397,9 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
       linked,
       refreshNow,
       refreshing,
+      reviewComparison,
+      reviewId,
+      shown,
       stale,
       stepCode,
       swapChatSide,
@@ -491,6 +521,8 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
           reviewId={reviewId}
           threads={threads}
           focusRequest={focusRequest}
+          comparison={reviewComparison}
+          lens={reviewLens}
           expanded={wideChat}
           onToggleExpand={toggleChatExpanded}
         />

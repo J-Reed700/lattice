@@ -6,15 +6,22 @@ import { useApi } from '@/contexts/ApiContext';
 import { readingKeys, readSourceBytes } from '@/features/reading/hooks/readSourceFile';
 import { useEffectiveTheme } from '@/hooks/useApplyTheme';
 import type { ApiClient } from '@/lib/api';
+import type { ApiResult } from '@/types';
 
 interface DocxViewerProps {
   filePath: string;
   title?: string;
+  /** Optional custom byte loader (e.g. Explorer root-scoped binary IPC). */
+  loadBytes?: () => Promise<ApiResult<Uint8Array>>;
 }
 
 /** The document as sanitized HTML, ready for a sandboxed frame. */
-async function loadDocxHtml(filePath: string, api: ApiClient): Promise<string> {
-  const fileResult = await readSourceBytes(filePath, api);
+async function loadDocxHtml(
+  filePath: string,
+  api: ApiClient,
+  loadBytes?: () => Promise<ApiResult<Uint8Array>>,
+): Promise<string> {
+  const fileResult = loadBytes ? await loadBytes() : await readSourceBytes(filePath, api);
   if (!fileResult.ok) {
     throw new Error(fileResult.error || 'Failed to read DOCX bytes');
   }
@@ -48,12 +55,12 @@ ${sanitized}
   return wrapped;
 }
 
-export function DocxViewer({ filePath, title }: DocxViewerProps) {
+export function DocxViewer({ filePath, title, loadBytes }: DocxViewerProps) {
   const api = useApi();
   const theme = useEffectiveTheme();
   const docxQuery = useQuery({
     queryKey: readingKeys.docxHtml(filePath),
-    queryFn: () => loadDocxHtml(filePath, api),
+    queryFn: () => loadDocxHtml(filePath, api, loadBytes),
     retry: false,
     staleTime: 0,
   });

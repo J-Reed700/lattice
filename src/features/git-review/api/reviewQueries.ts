@@ -16,6 +16,8 @@ import { unwrapApiResult, type ApiError } from '@/types/api/result';
 import { reviewDeleted, reviewListed, snapshotChanged } from './invalidation';
 import { gitReviewKeys } from './keys';
 
+import type { DomainComparisonSpecDto, ReviewLensDto } from './reviewTypes';
+
 /** Refs and commits a picker lists; the picker's own search narrows them from here. */
 const REF_LIMIT = 300;
 export const COMMIT_LIMIT = 200;
@@ -124,10 +126,12 @@ export function useReview(reviewId: string | null) {
 // Review writes -------------------------------------------------------------
 
 export interface CreateReviewArgs {
-  root: string;
-  comparison: Wire.ComparisonSpecDto;
+  root: string | null;
+  comparison: DomainComparisonSpecDto;
   /** Left out, the backend names it from the comparison. */
   title?: string | null;
+  /** Optional initial lens; omitted uses the default Auto lens. */
+  lens?: ReviewLensDto | null;
 }
 
 /** Creating a review adds to the lists and gives the review a detail entry. */
@@ -135,8 +139,12 @@ export function useCreateReview() {
   const api = useApi();
   const client = useQueryClient();
   return useMutation<Wire.GitReviewDto, Failure, CreateReviewArgs>({
-    mutationFn: async ({ root, comparison, title }) =>
-      unwrapApiResult(await api.gitReviewCreate(root, comparison, title)),
+    mutationFn: async ({ root, comparison, title, lens }) =>
+      unwrapApiResult(
+        await (lens !== undefined
+          ? api.gitReviewCreate(root, comparison, title, lens)
+          : api.gitReviewCreate(root, comparison, title)),
+      ),
     onSuccess: (created) => reviewListed(client, created.id),
   });
 }

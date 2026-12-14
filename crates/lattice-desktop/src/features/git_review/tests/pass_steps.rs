@@ -18,6 +18,7 @@ fn params(id: &ReviewId, snapshot: &str, paths: &[&str], verify: bool) -> PassPa
         conversation_id: CHAT.to_owned(),
         paths: paths.iter().map(|path| (*path).to_owned()).collect(),
         verify,
+        lens: None,
     }
 }
 

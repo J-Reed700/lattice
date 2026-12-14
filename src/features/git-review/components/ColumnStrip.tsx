@@ -14,12 +14,14 @@ import { useColumnNavigation } from '../hooks/useColumnNavigation';
 import { useColumnStripActions } from '../hooks/useColumnStripActions';
 import { sameSelection } from '../model/anchors';
 import { columnWidth, defaultColumnPx, dividersBefore, layoutColumns, orderColumns } from '../model/columns';
+import { defaultViewModeFor, isSingleDocumentReview } from '../model/contentKind';
 import { groupByColumn } from '../model/discussions';
 import { focusColumnPx, opensUnchangedLines, type ZoomLevel } from '../model/zoom';
 import { useDiscussionViewStore } from '../stores/discussionViewStore';
 import { MIN_COLUMN_PX, useReviewViewStore } from '../stores/reviewViewStore';
 
 import type { DiffViewHandle } from './DiffView';
+import type { DomainComparisonSpecDto } from '../api/reviewTypes';
 import type { ReviewAction } from '../model/keymap';
 
 /** What the page asks of the strip (design §12.8). */
@@ -79,6 +81,7 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
   const closeAsk = useDiscussionViewStore((state) => state.closeAsk);
 
   const mode = useReviewViewStore((state) => state.diffMode);
+  const reviewModeOverride = useReviewViewStore((state) => state.reviewModes[reviewId]);
   const wrap = useReviewViewStore((state) => state.wrap);
   const options = useReviewViewStore((state) => state.diffOptions);
   const defaultWidth = useReviewViewStore((state) => state.defaultWidth);
@@ -125,7 +128,25 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
   );
   // In focus every column is a page as wide as the strip, and none is folded or marked off by a divider.
   const focus = zoom === 'focus';
-  const defaultPx = focus ? focusColumnPx(stripPx, defaultColumnPx(defaultWidth, mode, stripPx)) : defaultColumnPx(defaultWidth, mode, stripPx);
+  const comparisonSpec = review.comparison as DomainComparisonSpecDto;
+  const singleDoc = isSingleDocumentReview(comparisonSpec);
+  const effectiveReviewMode =
+    singleDoc && reviewModeOverride !== undefined
+      ? reviewModeOverride === 'unified'
+        ? 'unified'
+        : 'document'
+      : reviewModeOverride;
+  const widthMode =
+    effectiveReviewMode === 'split'
+      ? 'split'
+      : effectiveReviewMode === 'unified' || effectiveReviewMode === 'redline' || effectiveReviewMode === 'document'
+        ? 'unified'
+        : singleDoc
+          ? 'unified'
+          : mode;
+  const defaultPx = focus
+    ? focusColumnPx(stripPx, defaultColumnPx(defaultWidth, widthMode, stripPx))
+    : defaultColumnPx(defaultWidth, widthMode, stripPx);
   const shownFolded = useMemo(() => (focus ? new Set<string>() : folded), [focus, folded]);
   const layout = useMemo(
     () =>
@@ -281,6 +302,13 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
             if (!file) return null;
             const path = file.path;
             const choiceKey = `${snapshotId}|${path}`;
+            const viewMode =
+              effectiveReviewMode ??
+              defaultViewModeFor({
+                comparison: comparisonSpec,
+                path,
+                storedDiffMode: mode,
+              });
             return (
               <ColumnStripSlot
                 key={path}
@@ -298,6 +326,7 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
                 collapsed={shownFolded.has(path)}
                 focused={path === focusedPath}
                 mode={mode}
+                viewMode={viewMode}
                 wrap={wrap}
                 options={options}
                 selection={selection?.path === path ? selection : null}

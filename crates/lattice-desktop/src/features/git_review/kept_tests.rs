@@ -51,15 +51,17 @@ fn a_version_nothing_needs_goes_even_when_there_is_room() {
 #[test]
 fn over_the_bound_the_oldest_unanchored_version_goes_before_an_anchored_one() {
     let versions = vec![
-        // The oldest of all, but a discussion is anchored to it.
+        // The oldest of all, but a discussion is anchored to it (never evicted
+        // and does not count against `cap`).
         held(1, 10, 1, true, true),
         held(2, 10, 2, false, true),
         held(3, 10, 3, false, true),
         held(4, 10, 4, false, true),
     ];
 
-    assert_eq!(eviction(&versions, 30), vec![blob(2)]);
-    assert_eq!(eviction(&versions, 20), vec![blob(2), blob(3)]);
+    assert!(eviction(&versions, 30).is_empty());
+    assert_eq!(eviction(&versions, 20), vec![blob(2)]);
+    assert_eq!(eviction(&versions, 10), vec![blob(2), blob(3)]);
 }
 
 #[test]
@@ -71,7 +73,8 @@ fn latest_and_anchored_versions_are_never_evicted_even_past_the_cap() {
         held(4, 10, 2, false, true),
     ];
 
-    assert_eq!(eviction(&versions, 25), vec![blob(4), blob(3)]);
+    assert!(eviction(&versions, 20).is_empty());
+    assert_eq!(eviction(&versions, 15), vec![blob(4)]);
     assert_eq!(eviction(&versions, 0), vec![blob(4), blob(3)]);
 }
 
@@ -80,6 +83,43 @@ fn versions_of_one_age_go_in_a_fixed_order() {
     let versions = vec![held(7, 10, 1, false, true), held(3, 10, 1, false, true)];
 
     assert_eq!(eviction(&versions, 10), vec![blob(3)]);
+}
+
+#[test]
+fn protected_latest_and_anchored_exceeding_cap_do_not_starve_evictable_rounds() {
+    let protected: HashSet<BlobId> = [blob(1), blob(2)].into_iter().collect();
+    let versions = vec![
+        // Protected non-Git baseline + active round + latest + anchored total 290 B,
+        // far exceeding the 100-byte evictable cap. None of them are evicted or count
+        // against `cap`.
+        held(1, 80, 1, false, false),
+        held(2, 80, 2, false, true),
+        held_latest(3, 70, 3),
+        held(4, 60, 4, true, false),
+        // Evictable intermediate-round versions total 90 B (<= 100 B cap).
+        held(5, 40, 5, false, true),
+        held(6, 50, 6, false, true),
+        // Unneeded, non-protected version still drops immediately.
+        held(7, 10, 7, false, false),
+    ];
+
+    assert_eq!(
+        eviction_protecting(&versions, &protected, 100),
+        vec![blob(7)]
+    );
+
+    // When evictable versions exceed `cap`, only excess evictable versions trim
+    // oldest-first until evictable bytes fit within `cap`.
+    assert_eq!(
+        eviction_protecting(&versions, &protected, 60),
+        vec![blob(7), blob(5)]
+    );
+
+    // Even at cap = 0, protected, latest, and anchored blobs are never evicted.
+    assert_eq!(
+        eviction_protecting(&versions, &protected, 0),
+        vec![blob(7), blob(5), blob(6)]
+    );
 }
 
 #[test]
@@ -92,24 +132,35 @@ fn blob_max_bytes_matches_editor_text_ceiling() {
 
 proptest! {
     #[test]
-    fn latest_and_anchored_stay_and_evictable_versions_trim_to_cap(
-        entries in prop::collection::vec((1u64..60, any::<bool>(), any::<bool>(), any::<bool>()), 0..24),
+    fn protected_latest_and_anchored_stay_and_evictable_versions_trim_to_cap(
+        entries in prop::collection::vec(
+            (1u64..60, any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()),
+            0..24,
+        ),
         cap in 0u64..400,
     ) {
+        let mut protected: HashSet<BlobId> = HashSet::new();
         let versions: Vec<Held> = entries
             .iter()
             .enumerate()
-            .map(|(index, (size, anchored, latest, needed))| Held {
-                blob: blob(u32::try_from(index).unwrap()),
-                size: *size,
-                kept_at: i64::try_from(index).unwrap(),
-                anchored: *anchored,
-                latest: *latest,
-                needed: *needed,
+            .map(|(index, (size, anchored, latest, is_protected, needed))| {
+                let id = blob(u32::try_from(index).unwrap());
+                if *is_protected {
+                    protected.insert(id.clone());
+                }
+                Held {
+                    blob: id,
+                    size: *size,
+                    kept_at: i64::try_from(index).unwrap(),
+                    anchored: *anchored,
+                    latest: *latest,
+                    needed: *needed,
+                }
             })
             .collect();
 
-        let dropped = eviction(&versions, cap);
+        let dropped = eviction_protecting(&versions, &protected, cap);
+        let is_prot = |v: &Held| v.anchored || v.latest || protected.contains(&v.blob);
 
         let mut unique = dropped.clone();
         unique.sort();
@@ -118,17 +169,39 @@ proptest! {
         prop_assert!(
             versions
                 .iter()
-                .filter(|v| v.anchored || v.latest)
+                .filter(|v| is_prot(v))
                 .all(|v| !dropped.contains(&v.blob)),
-            "latest and anchored blobs are never evicted"
+            "protected, latest, and anchored blobs are never evicted"
         );
-        let left: Vec<&Held> = versions.iter().filter(|version| !dropped.contains(&version.blob)).collect();
-        prop_assert!(left.iter().all(|version| version.anchored || version.latest || version.needed));
-        let left_bytes: u64 = left.iter().map(|version| version.size).sum();
-        if left_bytes > cap {
+        prop_assert!(
+            versions
+                .iter()
+                .filter(|v| !is_prot(v) && !v.needed)
+                .all(|v| dropped.contains(&v.blob)),
+            "unneeded non-protected blobs are always dropped"
+        );
+        let left: Vec<&Held> = versions
+            .iter()
+            .filter(|version| !dropped.contains(&version.blob))
+            .collect();
+        prop_assert!(left.iter().all(|version| is_prot(version) || version.needed));
+        let evictable_left_bytes: u64 = left
+            .iter()
+            .filter(|version| !is_prot(version))
+            .map(|version| version.size)
+            .sum();
+        prop_assert!(
+            evictable_left_bytes <= cap,
+            "evictable versions fit within cap independently of protected sizes"
+        );
+        if let Some(last_dropped_evictable) = versions
+            .iter()
+            .filter(|v| !is_prot(v) && v.needed && dropped.contains(&v.blob))
+            .max_by(|a, b| (a.kept_at, a.blob.as_str()).cmp(&(b.kept_at, b.blob.as_str())))
+        {
             prop_assert!(
-                left.iter().all(|version| version.anchored || version.latest),
-                "only protected latest/anchored versions may exceed cap"
+                evictable_left_bytes.saturating_add(last_dropped_evictable.size) > cap,
+                "protected sizes must not count against cap or over-evict earlier rounds"
             );
         }
     }

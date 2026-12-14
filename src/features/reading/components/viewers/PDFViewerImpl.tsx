@@ -13,6 +13,7 @@ import {
   buildItemTextRenderer,
   findPassagePage,
 } from '@/features/reading/model/pdfPassageSearch';
+import type { ApiResult } from '@/types';
 import type { PassageLocator, PassageMatchTier } from '@/types/conversation';
 import { assetUrl } from '@/utils/assetUrl';
 import { isRemoteFileSource, resolveLocalPathFromViewerSource } from '@/utils/fileSources';
@@ -34,6 +35,8 @@ type DestroyablePdfProxy = Parameters<typeof findPassagePage>[0] & {
 export interface PDFViewerProps {
   filePath: string;
   title?: string;
+  /** Optional custom byte loader (e.g. Explorer root-scoped binary IPC). */
+  loadBytes?: () => Promise<ApiResult<Uint8Array>>;
   /**
    * A cited passage to land on. No extractor writes a page number into a
    * chunk, so the page is resolved here by scanning the loaded document — the
@@ -47,6 +50,7 @@ export interface PDFViewerProps {
 export function PDFViewer({
   filePath,
   title: _title,
+  loadBytes,
   highlight,
   onLocationResolved,
   onMatch,
@@ -69,6 +73,9 @@ export function PDFViewer({
   onLocationResolvedRef.current = onLocationResolved;
   const onMatchRef = useRef(onMatch);
   onMatchRef.current = onMatch;
+  const loadBytesRef = useRef(loadBytes);
+  loadBytesRef.current = loadBytes;
+  const hasCustomLoader = loadBytes !== undefined;
   const isRemoteSource = useMemo(() => isRemoteFileSource(filePath), [filePath]);
   const highlightText = highlight?.text ?? '';
   const highlightPage = highlight?.page;
@@ -83,9 +90,12 @@ export function PDFViewer({
 
   const loadPdfBytes = useCallback(async (resolvedPath: string, loadId: number, preferIpc = false) => {
     try {
-      const fileResult = preferIpc
-        ? await api.readFileBytes(resolvedPath)
-        : await readSourceBytes(resolvedPath, api);
+      const customLoader = loadBytesRef.current;
+      const fileResult = customLoader
+        ? await customLoader()
+        : preferIpc
+          ? await api.readFileBytes(resolvedPath)
+          : await readSourceBytes(resolvedPath, api);
       if (!fileResult.ok) {
         throw new Error(fileResult.error || 'Failed to read PDF bytes');
       }
@@ -113,7 +123,7 @@ export function PDFViewer({
     destroyCurrentProxy();
     setPassageHit(null);
 
-    if (isRemoteSource) {
+    if (isRemoteSource && !hasCustomLoader) {
       return () => {
         loadIdRef.current += 1;
         destroyCurrentProxy();
@@ -121,7 +131,7 @@ export function PDFViewer({
     }
 
     const resolvedPath = resolveLocalPathFromViewerSource(filePath);
-    if (hasTauriAssetProtocol() && isScopedAssetPath(resolvedPath)) {
+    if (!hasCustomLoader && hasTauriAssetProtocol() && isScopedAssetPath(resolvedPath)) {
       setAssetSrc(assetUrl(resolvedPath));
     } else {
       void loadPdfBytes(resolvedPath, loadId);
@@ -131,7 +141,7 @@ export function PDFViewer({
       loadIdRef.current += 1;
       destroyCurrentProxy();
     };
-  }, [destroyCurrentProxy, filePath, isRemoteSource, loadPdfBytes]);
+  }, [destroyCurrentProxy, filePath, hasCustomLoader, isRemoteSource, loadPdfBytes]);
 
   const onDocumentLoadSuccess = useCallback((proxy: { numPages: number }) => {
     const nextProxy = proxy as DestroyablePdfProxy;
