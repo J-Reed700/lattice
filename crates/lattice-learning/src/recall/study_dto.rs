@@ -101,6 +101,11 @@ pub struct StudyCardDto {
     pub id: String,
     #[serde(default = "default_card_format")]
     pub format: StudyCardFormat,
+    /// When this card has a typed course-recall profile (e.g. cloze, reverse,
+    /// code prediction, reconstruction), carries its rich recall format so deck
+    /// views don't misclassify it as plain Q&A.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall_format: Option<crate::portability_dto::LearningRecallCardFormat>,
     pub deck_id: String,
     pub question: String,
     pub answer: String,

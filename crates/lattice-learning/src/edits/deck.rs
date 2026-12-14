@@ -91,7 +91,9 @@ impl ContentKind for DeckKind {
             .ok_or_else(|| AppError::InvalidInput("Deck title must be a string.".into()))?
             .trim();
         if title.is_empty() {
-            return Err(AppError::InvalidInput("Deck title must not be empty.".into()));
+            return Err(AppError::InvalidInput(
+                "Deck title must not be empty.".into(),
+            ));
         }
         let focus = change
             .after

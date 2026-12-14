@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  canSwitchStudyFormat,
+  cardFormatBadge,
   createChoiceDraft,
   initialChoicesForCard,
   isCardActive,
@@ -53,5 +55,23 @@ describe('cardForm helpers', () => {
     const seeded = initialChoicesForCard({ answer: 'Chlorophyll', options: [], correctIndex: 0 });
     expect(seeded.correctIndex).toBe(0);
     expect(seeded.choices.map((c) => c.text)).toEqual(['Chlorophyll', '']);
+  });
+
+  it('allows more than 8 multiple-choice options and protects typed recall card formats', () => {
+    const tenChoices = Array.from({ length: 10 }, (_, i) => createChoiceDraft(`Choice ${i + 1}`));
+    expect(validateCardAnswerDraft('multiple_choice', '', tenChoices, 9)).toEqual({
+      ok: true,
+      answer: 'Choice 10',
+      options: tenChoices.map((c) => c.text),
+      correctIndex: 9,
+    });
+
+    expect(canSwitchStudyFormat({ recallFormat: undefined })).toBe(true);
+    expect(canSwitchStudyFormat({ recallFormat: 'question_answer' })).toBe(true);
+    expect(canSwitchStudyFormat({ recallFormat: 'multiple_choice' })).toBe(true);
+    expect(canSwitchStudyFormat({ recallFormat: 'cloze' })).toBe(false);
+    expect(canSwitchStudyFormat({ recallFormat: 'code_prediction' })).toBe(false);
+    expect(cardFormatBadge({ format: 'question_answer', recallFormat: 'cloze' })).toBe('Cloze');
+    expect(cardFormatBadge({ format: 'multiple_choice', recallFormat: undefined })).toBe('Quiz');
   });
 });

@@ -235,6 +235,7 @@ fn card(
     StudyCardDto {
         id: uuid::Uuid::new_v4().to_string(),
         format: StudyCardFormat::QuestionAnswer,
+        recall_format: None,
         deck_id: deck_id.to_owned(),
         question: question.question.trim().to_owned(),
         answer: if answer.trim().is_empty() {

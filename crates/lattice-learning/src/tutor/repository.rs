@@ -175,6 +175,7 @@ pub(super) struct CardToRate {
     pub format: String,
     pub question: String,
     pub options: Vec<String>,
+    pub suspended: bool,
 }
 
 pub(super) async fn card_to_rate(
@@ -184,7 +185,7 @@ pub(super) async fn card_to_rate(
 ) -> Result<Option<CardToRate>> {
     let mut read = database.begin_read().await?;
     let row = sqlx::query(
-        "SELECT c.due_at,c.review_count,c.format,c.question,c.options_json FROM study_cards c JOIN learning_memory m ON m.deck_id=c.deck_id WHERE c.id=? AND m.program_id=?",
+        "SELECT c.due_at,c.review_count,c.format,c.question,c.options_json,c.suspended FROM study_cards c JOIN learning_memory m ON m.deck_id=c.deck_id WHERE c.id=? AND m.program_id=?",
     )
     .bind(card_id)
     .bind(program_id)
@@ -200,6 +201,7 @@ pub(super) async fn card_to_rate(
             options: serde_json::from_str(row.get("options_json")).map_err(|error| {
                 AppError::InvalidState(format!("Invalid recall options: {error}"))
             })?,
+            suspended: row.get::<i64, _>("suspended") != 0,
         })
     })
     .transpose()

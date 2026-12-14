@@ -111,7 +111,9 @@ export function CardFormatDialog({ card, onClose }: CardFormatDialogProps) {
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogTitle>Switch to {targetLabel}</DialogTitle>
         <DialogDescription>
-          Your review schedule and citations stay intact when you change a card’s format.
+          {card && (card.format ?? 'multiple_choice') === 'multiple_choice'
+            ? 'Your review schedule and citations stay intact. Switching to Q&A keeps the right answer and removes the extra multiple-choice options.'
+            : 'Your review schedule and citations stay intact when you change a card’s format.'}
         </DialogDescription>
         {card && <CardFormatForm key={card.id} card={card} onClose={onClose} />}
       </DialogContent>

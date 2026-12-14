@@ -39,6 +39,7 @@ fn card(
     StudyCardDto {
         id: id(),
         format,
+        recall_format: None,
         deck_id: deck_id.into(),
         question: "Which herb is the base of pesto Genovese?".into(),
         answer: "Basil".into(),
@@ -480,13 +481,7 @@ async fn suspend_reset_format_switch_and_delete_card_lifecycle() -> Result<()> {
     let db = Database::new(pool.clone());
     let repo = StudyRepository::new(db);
     let saved = deck(10, |d| {
-        vec![card(
-            d,
-            StudyCardFormat::QuestionAnswer,
-            &[],
-            0,
-            10,
-        )]
+        vec![card(d, StudyCardFormat::QuestionAnswer, &[], 0, 10)]
     });
     let card_id = saved.cards[0].id.clone();
     repo.save(&saved).await?;

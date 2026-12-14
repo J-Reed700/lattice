@@ -208,6 +208,7 @@ async fn malformed_or_foreign_card_saves_are_rejected_without_writing() -> Resul
         let card = StudyCardDto {
             id: id(),
             format: StudyCardFormat::QuestionAnswer,
+            recall_format: None,
             deck_id: deck_id.clone(),
             question: "Who won at Hastings?".into(),
             answer: "William".into(),

@@ -235,7 +235,9 @@ describe('Learning Studio versioned recall', () => {
     renderPanel();
 
     expect(await screen.findByText('No cards are currently due according to their stored schedules.')).toBeVisible();
-    expect(screen.getByText('Paused')).toBeVisible();
+    const pausedBadge = screen.getByText('Paused');
+    expect(pausedBadge).toBeVisible();
+    expect(pausedBadge.closest('p')?.textContent).not.toContain('due');
 
     await user.click(screen.getAllByRole('button', { name: 'Change format or sources' })[0]);
     expect(screen.getByLabelText('Card format')).toBeVisible();

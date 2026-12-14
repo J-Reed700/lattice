@@ -192,6 +192,20 @@ fn study_source(source: &StoredSource) -> StudySourceDto {
     dto
 }
 
+fn parse_recall_format(raw: &str) -> Result<LearningRecallCardFormat> {
+    match raw {
+        "multiple_choice" => Ok(LearningRecallCardFormat::MultipleChoice),
+        "question_answer" => Ok(LearningRecallCardFormat::QuestionAnswer),
+        "cloze" => Ok(LearningRecallCardFormat::Cloze),
+        "reverse" => Ok(LearningRecallCardFormat::Reverse),
+        "code_prediction" => Ok(LearningRecallCardFormat::CodePrediction),
+        "reconstruction" => Ok(LearningRecallCardFormat::Reconstruction),
+        other => Err(AppError::InvalidState(format!(
+            "Invalid recall card format: {other}"
+        ))),
+    }
+}
+
 fn card(row: &SqliteRow) -> Result<StudyCardDto> {
     let stored: StoredSources = serde_json::from_str(row.get("source_json")).map_err(json)?;
     let citations = match stored {
@@ -202,9 +216,16 @@ fn card(row: &SqliteRow) -> Result<StudyCardDto> {
         .first()
         .cloned()
         .ok_or_else(|| AppError::InvalidState("A study card has no source citation".into()))?;
+    let recall_format = row
+        .try_get::<Option<String>, _>("recall_format")
+        .ok()
+        .flatten()
+        .map(|raw| parse_recall_format(&raw))
+        .transpose()?;
     Ok(StudyCardDto {
         id: row.get("id"),
         format: StudyCardFormat::parse(row.get("format"))?,
+        recall_format,
         deck_id: row.get("deck_id"),
         question: row.get("question"),
         answer: row.get("answer"),
@@ -220,6 +241,19 @@ fn card(row: &SqliteRow) -> Result<StudyCardDto> {
         lapses: row.get("lapses"),
         suspended: row.get::<i64, _>("suspended") != 0,
     })
+}
+
+async fn fetch_card(conn: &mut SqliteConnection, card_id: &str) -> Result<StudyCardDto> {
+    let row = sqlx::query(
+        "SELECT c.*, p.format AS recall_format \
+         FROM study_cards c \
+         LEFT JOIN learning_recall_card_profiles p ON p.card_id=c.id \
+         WHERE c.id=?",
+    )
+    .bind(card_id)
+    .fetch_one(conn)
+    .await?;
+    card(&row)
 }
 
 fn rating_name(rating: StudyRating) -> &'static str {
@@ -400,10 +434,15 @@ async fn deck_in(conn: &mut SqliteConnection, id: &str) -> Result<StudyDeckDto> 
         .fetch_optional(&mut *conn)
         .await?
         .ok_or_else(|| AppError::NotFound("Study deck no longer exists".into()))?;
-    let rows = sqlx::query("SELECT * FROM study_cards WHERE deck_id=? ORDER BY rowid")
-        .bind(id)
-        .fetch_all(&mut *conn)
-        .await?;
+    let rows = sqlx::query(
+        "SELECT c.*, p.format AS recall_format \
+         FROM study_cards c \
+         LEFT JOIN learning_recall_card_profiles p ON p.card_id=c.id \
+         WHERE c.deck_id=? ORDER BY c.rowid",
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
     Ok(StudyDeckDto {
         id: row.get("id"),
         title: row.get("title"),
@@ -693,11 +732,7 @@ impl StudyRepository {
                 "This card was already reviewed. Reopen the deck to refresh it.".into(),
             ));
         }
-        let row = sqlx::query("SELECT * FROM study_cards WHERE id=?")
-            .bind(&current.id)
-            .fetch_one(&mut *tx)
-            .await?;
-        let result = card(&row)?;
+        let result = fetch_card(&mut tx, &current.id).await?;
         tx.commit().await?;
         Ok(result)
     }
@@ -723,11 +758,7 @@ impl StudyRepository {
             return Err(AppError::NotFound("Study deck no longer exists".into()));
         }
         insert_card(&mut tx, &card_dto.deck_id, card_dto).await?;
-        let row = sqlx::query("SELECT * FROM study_cards WHERE id=?")
-            .bind(&card_dto.id)
-            .fetch_one(&mut *tx)
-            .await?;
-        let saved = card(&row)?;
+        let saved = fetch_card(&mut tx, &card_dto.id).await?;
         tx.commit().await?;
         Ok(saved)
     }
@@ -749,6 +780,8 @@ impl StudyRepository {
 
     /// Switch an existing card between question-answer and multiple-choice formats
     /// through the single-writer card text path, preserving schedule and citations.
+    /// Refuses typed course-recall cards (cloze, reverse, code prediction,
+    /// reconstruction) so their format-specific fields cannot be silently dropped.
     pub async fn set_card_format(
         &self,
         card_id: &str,
@@ -762,6 +795,17 @@ impl StudyRepository {
         let current = card_text::card_row(&mut tx.reading(), card_id)
             .await?
             .ok_or_else(|| AppError::NotFound("Study card no longer exists".into()))?;
+        if let Some(profile) = &current.profile {
+            if !matches!(
+                profile.format,
+                LearningRecallCardFormat::QuestionAnswer | LearningRecallCardFormat::MultipleChoice
+            ) {
+                return Err(AppError::InvalidInput(
+                    "Change this typed card's format in its course Recall view so its format-specific fields aren't lost."
+                        .into(),
+                ));
+            }
+        }
         let recall_format = match format {
             StudyCardFormat::MultipleChoice => LearningRecallCardFormat::MultipleChoice,
             StudyCardFormat::QuestionAnswer => LearningRecallCardFormat::QuestionAnswer,
@@ -798,11 +842,7 @@ impl StudyRepository {
             now,
         )
         .await?;
-        let row = sqlx::query("SELECT * FROM study_cards WHERE id=?")
-            .bind(card_id)
-            .fetch_one(&mut *tx)
-            .await?;
-        let saved = card(&row)?;
+        let saved = fetch_card(&mut tx, card_id).await?;
         tx.commit().await?;
         Ok(saved)
     }
@@ -818,11 +858,7 @@ impl StudyRepository {
         if result.rows_affected() == 0 {
             return Err(AppError::NotFound("Study card no longer exists".into()));
         }
-        let row = sqlx::query("SELECT * FROM study_cards WHERE id=?")
-            .bind(card_id)
-            .fetch_one(&mut *tx)
-            .await?;
-        let saved = card(&row)?;
+        let saved = fetch_card(&mut tx, card_id).await?;
         tx.commit().await?;
         Ok(saved)
     }
@@ -862,11 +898,7 @@ impl StudyRepository {
             .bind(card_id)
             .execute(&mut *tx)
             .await?;
-        let row = sqlx::query("SELECT * FROM study_cards WHERE id=?")
-            .bind(card_id)
-            .fetch_one(&mut *tx)
-            .await?;
-        let saved = card(&row)?;
+        let saved = fetch_card(&mut tx, card_id).await?;
         tx.commit().await?;
         Ok(saved)
     }

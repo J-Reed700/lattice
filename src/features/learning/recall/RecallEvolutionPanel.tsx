@@ -15,7 +15,7 @@ import { Editable } from '@/shared/edits/Editable';
 import { openEditor } from '@/shared/edits/editorStore';
 
 const formats: { value: LearningRecallCardFormat; label: string; help: string }[] = [
-  { value: 'multiple_choice', label: 'Multiple choice', help: 'Choose one answer from two to eight distinct options.' },
+  { value: 'multiple_choice', label: 'Multiple choice', help: 'Choose one answer from two or more distinct options.' },
   { value: 'question_answer', label: 'Question & answer', help: 'A direct prompt with a concise response.' },
   { value: 'cloze', label: 'Cloze', help: 'A sentence or code sample with a deliberate omission.' },
   { value: 'reverse', label: 'Reverse', help: 'Recall the concept or question from its explanation.' },
@@ -59,7 +59,7 @@ export function RecallEvolutionPanel({ programId, active }: { programId: string;
   const dueCards = activeCards.filter((card) => card.scheduler.dueAt <= Date.now());
   const cardActionBusy = toggleSuspended.isPending;
   const authoredOptions = content.options.map((option) => option.trim()).filter(Boolean);
-  const multipleChoiceReady = authoredOptions.length >= 2 && authoredOptions.length <= 8 && new Set(authoredOptions.map((option) => option.toLocaleLowerCase())).size === authoredOptions.length && content.correctOptionIndex != null && Boolean(content.options[content.correctOptionIndex]?.trim());
+  const multipleChoiceReady = authoredOptions.length >= 2 && new Set(authoredOptions.map((option) => option.toLocaleLowerCase())).size === authoredOptions.length && content.correctOptionIndex != null && Boolean(content.options[content.correctOptionIndex]?.trim());
 
   const startNew = () => { setSelectedId(''); setFormat('question_answer'); setContent(emptyContent()); setSourceIds([]); setChangeReason(''); setEditorOpen(true); setLastAction(null); };
   const editCard = (card: LearningRecallCardDto) => { setSelectedId(card.id); setFormat(card.format); setContent({ ...card.content, options: [...card.content.options], clozeDeletions: [...card.content.clozeDeletions] }); setSourceIds([...card.sourceVersionIds]); setChangeReason(''); setEditorOpen(true); setLastAction(null); };
@@ -171,8 +171,10 @@ export function RecallEvolutionPanel({ programId, active }: { programId: string;
         <div className="min-w-0 flex-1">
           <Editable content={{ kind: 'study.card', key: card.id }} label={`card: ${card.content.prompt.split('\n')[0]}`}><p className={`truncate text-xs font-medium ${card.suspended ? 'text-text-muted line-through' : 'text-text-primary'}`}>{cardPreview(card.content.prompt)}</p></Editable>
           <p className="mt-1 text-xxs text-text-muted">
-            {formatName(card.format)} · rev {card.contentRevision} · {card.scheduler.reviewCount} reviews · due {new Date(card.scheduler.dueAt).toLocaleDateString()}
-            {card.suspended && <span className="ml-1.5 rounded-full bg-warning-muted px-2 py-0.5 font-medium text-warning-fg">Paused</span>}
+            {formatName(card.format)} · rev {card.contentRevision} · {card.scheduler.reviewCount} reviews
+            {card.suspended
+              ? <span className="ml-1.5 rounded-full bg-warning-muted px-2 py-0.5 font-medium text-warning-fg">Paused</span>
+              : ` · due ${new Date(card.scheduler.dueAt).toLocaleDateString()}`}
           </p>
           {card.scheduler.stability != null && <p className="mt-0.5 text-xxs text-accent">FSRS 6 · stability {card.scheduler.stability.toFixed(1)} days</p>}
         </div>

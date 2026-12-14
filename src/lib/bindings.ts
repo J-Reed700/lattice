@@ -13525,7 +13525,13 @@ export type StopReasonDto = { code: string;
 audit: boolean; message: string; fix: string; at: number; request: RequestFactsDto | null }
 export type StrongAnswerDto = { approach: string; complexity: string; reference: string }
 export type StructureMode = "sections" | "pages"
-export type StudyCardDto = { id: string; format?: StudyCardFormat; deckId: string; question: string; answer: string; options: string[]; correctIndex: number; explanation: string; source: StudySourceDto;
+export type StudyCardDto = { id: string; format?: StudyCardFormat;
+/**
+ * When this card has a typed course-recall profile (e.g. cloze, reverse,
+ * code prediction, reconstruction), carries its rich recall format so deck
+ * views don't misclassify it as plain Q&A.
+ */
+recallFormat?: LearningRecallCardFormat | null; deckId: string; question: string; answer: string; options: string[]; correctIndex: number; explanation: string; source: StudySourceDto;
 /**
  * Every passage cited by the answer. `source` remains the primary passage
  * for compatibility with decks created before multi-citation cards.

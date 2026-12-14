@@ -4,7 +4,6 @@ import { Button } from '@/components/ui/button';
 import { settingsFieldClass } from '@/components/ui/SettingsSection';
 import {
   createChoiceDraft,
-  MAX_CARD_CHOICES,
   MIN_CARD_CHOICES,
   type ChoiceDraft,
 } from '@/features/learning/recall/flashcards/cardForm';
@@ -17,7 +16,7 @@ export interface MultipleChoiceEditorProps {
   onChange: (choices: ChoiceDraft[], correctIndex: number) => void;
 }
 
-/** Controlled editor for 2–8 multiple-choice options with one exclusive right answer. */
+/** Controlled editor for multiple-choice options (>= 2) with one exclusive right answer. */
 export function MultipleChoiceEditor({
   choices,
   correctIndex,
@@ -45,7 +44,6 @@ export function MultipleChoiceEditor({
   };
 
   const addChoice = () => {
-    if (choices.length >= MAX_CARD_CHOICES) return;
     onChange([...choices, createChoiceDraft('')], correctIndex);
   };
 
@@ -87,12 +85,10 @@ export function MultipleChoiceEditor({
           </div>
         ))}
       </div>
-      {choices.length < MAX_CARD_CHOICES && (
-        <Button type="button" variant="ghost" size="sm" className="-ml-2 gap-1.5" onClick={addChoice}>
-          <Plus className="h-3.5 w-3.5" />
-          Add choice
-        </Button>
-      )}
+      <Button type="button" variant="ghost" size="sm" className="-ml-2 gap-1.5" onClick={addChoice}>
+        <Plus className="h-3.5 w-3.5" />
+        Add choice
+      </Button>
     </fieldset>
   );
 }

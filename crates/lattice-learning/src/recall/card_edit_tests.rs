@@ -334,6 +334,7 @@ async fn a_card_without_a_profile_is_edited_in_study_cards_alone() -> Result<()>
             cards: vec![StudyCardDto {
                 id: card_id.clone(),
                 format: StudyCardFormat::QuestionAnswer,
+                recall_format: None,
                 deck_id,
                 question: "Original standalone prompt?".into(),
                 answer: "Original standalone answer.".into(),
@@ -692,6 +693,7 @@ async fn deck_metadata_and_card_topic_edit_and_revert_through_content_edits() ->
         cards: vec![StudyCardDto {
             id: card_id.clone(),
             format: StudyCardFormat::QuestionAnswer,
+            recall_format: None,
             deck_id: deck_id.clone(),
             question: "What is ownership?".into(),
             answer: "Each value has one owner.".into(),
@@ -777,15 +779,235 @@ async fn deck_metadata_and_card_topic_edit_and_revert_through_content_edits() ->
             }],
         ))
         .await?;
-    assert_eq!(repo.get(&deck_id).await?.cards[0].topic, "Ownership & Lifetimes");
+    assert_eq!(
+        repo.get(&deck_id).await?.cards[0].topic,
+        "Ownership & Lifetimes"
+    );
 
     // Deleting the card triggers cleanup of its content_edits rows.
     repo.delete_card(&card_id).await?;
-    let remaining_edits: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM content_edits WHERE kind='study.card' AND content_key=?")
-            .bind(&card_id)
-            .fetch_one(&pool)
-            .await?;
+    let remaining_edits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM content_edits WHERE kind='study.card' AND content_key=?",
+    )
+    .bind(&card_id)
+    .fetch_one(&pool)
+    .await?;
     assert_eq!(remaining_edits, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn pre_upgrade_card_edits_without_topic_remain_undoable_and_chain_across_new_edits(
+) -> Result<()> {
+    use lattice_core::shared::edits::{revision_of, EditOrigin};
+
+    let pool = tests::pool().await?;
+    let db = Database::new(pool.clone());
+    let repo = StudyRepository::new(db.clone());
+
+    let deck_id = id();
+    let card_id = id();
+    repo.save(&StudyDeckDto {
+        id: deck_id.clone(),
+        title: "Legacy deck".into(),
+        focus: "Biology".into(),
+        study_goal: String::new(),
+        model_name: "fixture".into(),
+        created_at: 100,
+        target_at: None,
+        cards: vec![StudyCardDto {
+            id: card_id.clone(),
+            format: StudyCardFormat::QuestionAnswer,
+            recall_format: None,
+            deck_id: deck_id.clone(),
+            question: "What absorbs light?".into(),
+            answer: "Chlorophyll a".into(),
+            options: vec![],
+            correct_index: 0,
+            explanation: "Green pigment.".into(),
+            source: StudySourceDto {
+                chunk_id: "c1".into(),
+                document_id: String::new(),
+                file_name: "bio.md".into(),
+                file_path: String::new(),
+                excerpt: "Chlorophyll absorbs light.".into(),
+                url: None,
+                citation_id: 1,
+                support: Default::default(),
+            },
+            citations: vec![],
+            topic: "Photosynthesis".into(),
+            due_at: 100,
+            interval_days: 0,
+            review_count: 0,
+            lapses: 0,
+            suspended: false,
+        }],
+    })
+    .await?;
+
+    // Simulate an edit recorded before `/topic` existed in `study.card` documents.
+    let pre_before = json!({
+        "question": "What absorbs light?",
+        "answer": "Chlorophyll",
+        "explanation": "Green pigment.",
+    });
+    let pre_after = json!({
+        "question": "What absorbs light?",
+        "answer": "Chlorophyll a",
+        "explanation": "Green pigment.",
+    });
+    let pre_edit_id = id();
+    sqlx::query(
+        "INSERT INTO content_edits(id, kind, content_key, scope_feature, scope_container, seq, origin_json, target_json, ops_json, inverse_json, before_revision, after_revision, reverts_edit_id, request_sha256, outcome_json, app_version, created_at) \
+         VALUES(?, 'study.card', ?, 'study', ?, 1, ?, NULL, ?, ?, ?, ?, NULL, 'legacy-sha', NULL, '1.0.0', 200)",
+    )
+    .bind(&pre_edit_id)
+    .bind(&card_id)
+    .bind(&deck_id)
+    .bind(serde_json::to_string(&EditOrigin::Learner)?)
+    .bind(serde_json::to_string(&vec![EditOp::Replace {
+        path: "/answer".into(),
+        value: json!("Chlorophyll a"),
+    }])?)
+    .bind(serde_json::to_string(&vec![EditOp::Replace {
+        path: "/answer".into(),
+        value: json!("Chlorophyll"),
+    }])?)
+    .bind(revision_of(&pre_before))
+    .bind(revision_of(&pre_after))
+    .execute(&pool)
+    .await?;
+
+    let edits = content_edits(&db)?;
+    let opened = edits.open(&card_ref(&card_id)).await?;
+    assert_eq!(opened.edited_paths, vec!["/answer"]);
+
+    let history = edits.history(&card_ref(&card_id)).await?;
+    assert_eq!(history.edits.len(), 1);
+    assert!(history.edits[0].revertible);
+
+    // Apply a post-upgrade edit on `/topic`, then revert both together via `and_later: true`.
+    let post_applied = edits
+        .apply(&edit_request(
+            &card_id,
+            opened.revision,
+            vec![EditOp::Replace {
+                path: "/topic".into(),
+                value: json!("Light Reactions"),
+            }],
+        ))
+        .await?;
+    assert!(post_applied.changed);
+
+    let after_post = edits.open(&card_ref(&card_id)).await?;
+    let reverted = edits
+        .revert(&RevertContentEditRequest {
+            revert_id: id(),
+            edit_id: pre_edit_id,
+            expected_revision: after_post.revision,
+            and_later: true,
+        })
+        .await?;
+    assert_eq!(reverted.reverted.len(), 2);
+
+    let final_card = &repo.get(&deck_id).await?.cards[0];
+    assert_eq!(final_card.answer, "Chlorophyll");
+    assert_eq!(final_card.topic, "Photosynthesis");
+    Ok(())
+}
+
+#[tokio::test]
+async fn set_card_format_refuses_typed_course_recall_cards_and_exposes_recall_format() -> Result<()>
+{
+    use super::study_service;
+
+    let pool = tests::pool().await?;
+    let db = Database::new(pool);
+    let program = active_program(&db).await?;
+    let pid = program.summary.id.clone();
+    let recall = LearningRecallRepository::new(db.clone());
+    let study = StudyRepository::new(db.clone());
+
+    let cloze_req = save_request(
+        &pid,
+        LearningRecallCardFormat::Cloze,
+        LearningRecallContentDto {
+            prompt: "FSRS tracks stability and difficulty.".into(),
+            answer: "stability".into(),
+            explanation: "Both govern spacing.".into(),
+            options: vec![],
+            correct_option_index: None,
+            language: None,
+            cloze_deletions: vec!["stability".into()],
+        },
+    );
+    let card_id = cloze_req.card_id.clone();
+    recall.save_card(&cloze_req).await?;
+
+    let deck_id = format!("learning-studio-{pid}");
+    let deck = study.get(&deck_id).await?;
+    let fetched = deck
+        .cards
+        .iter()
+        .find(|c| c.id == card_id)
+        .expect("cloze card in deck");
+    assert_eq!(fetched.recall_format, Some(LearningRecallCardFormat::Cloze));
+
+    let refused = study_service::set_card_format(
+        &study,
+        SetStudyCardFormatRequestDto {
+            card_id: card_id.clone(),
+            format: StudyCardFormat::MultipleChoice,
+            answer: String::new(),
+            options: vec!["stability".into(), "entropy".into()],
+            correct_index: 0,
+        },
+    )
+    .await;
+    assert!(matches!(refused, Err(AppError::InvalidInput(_))));
+
+    // Verify the cloze profile and deletions remain intact.
+    let ws = recall.workspace(&pid).await?;
+    let profile = ws.cards.iter().find(|c| c.id == card_id).expect("profile");
+    assert_eq!(profile.format, LearningRecallCardFormat::Cloze);
+    assert_eq!(profile.content.cloze_deletions, vec!["stability"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn multiple_choice_cards_support_more_than_eight_options() -> Result<()> {
+    use super::study_service;
+
+    let pool = tests::pool().await?;
+    let db = Database::new(pool);
+    let repo = StudyRepository::new(db);
+    let deck = study_service::create_deck(
+        &repo,
+        CreateStudyDeckRequestDto {
+            title: "Many choices".into(),
+            focus: String::new(),
+            study_goal: String::new(),
+        },
+    )
+    .await?;
+    let options: Vec<String> = (1..=10).map(|n| format!("Option {n}")).collect();
+    let added = study_service::add_card(
+        &repo,
+        AddStudyCardRequestDto {
+            deck_id: deck.id.clone(),
+            format: StudyCardFormat::MultipleChoice,
+            question: "Pick option 10".into(),
+            answer: String::new(),
+            options: options.clone(),
+            correct_index: 9,
+            explanation: String::new(),
+            topic: String::new(),
+        },
+    )
+    .await?;
+    assert_eq!(added.options.len(), 10);
+    assert_eq!(added.correct_index, 9);
+    assert_eq!(added.answer, "Option 10");
     Ok(())
 }

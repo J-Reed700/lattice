@@ -23,8 +23,8 @@ pub(crate) struct NormalizedCardAnswer {
 }
 
 /// Validate and normalize the answer / multiple-choice options for a study card.
-/// Multiple-choice bounds (2–8 options) match the database `CHECK(correct_index BETWEEN 0 AND 7)`
-/// and `recall_content::validate_content` domain constraint.
+/// Multiple-choice questions require at least 2 distinct non-empty options and
+/// a valid `correct_index` (no upper ceiling on option count).
 pub(crate) fn validate_card_answer(
     format: StudyCardFormat,
     answer: &str,
@@ -37,9 +37,9 @@ pub(crate) fn validate_card_answer(
                 .iter()
                 .map(|option| option.trim().to_owned())
                 .collect();
-            if !(2..=8).contains(&trimmed.len()) || trimmed.iter().any(|option| option.is_empty()) {
+            if trimmed.len() < 2 || trimmed.iter().any(|option| option.is_empty()) {
                 return Err(AppError::InvalidInput(
-                    "Multiple-choice cards need 2–8 non-empty options.".into(),
+                    "Multiple-choice cards need at least 2 non-empty options.".into(),
                 ));
             }
             let unique: std::collections::HashSet<String> =
@@ -319,7 +319,7 @@ pub async fn add_card(
     )?;
     let now = chrono::Utc::now().timestamp_millis();
     let card_id = uuid::Uuid::new_v4().to_string();
-    let mut citations = vec![StudySourceDto::cited(
+    let mut source = StudySourceDto::cited(
         format!("manual-card:{card_id}"),
         String::new(),
         "Personal card",
@@ -327,12 +327,13 @@ pub async fn add_card(
         "Learner-authored flashcard.",
         None,
         None,
-    )];
-    StudySourceDto::number_all(&mut citations);
-    let source = citations[0].clone();
+    );
+    StudySourceDto::number_all(std::slice::from_mut(&mut source));
+    let citations = vec![source.clone()];
     let card = StudyCardDto {
         id: card_id,
         format: request.format,
+        recall_format: None,
         deck_id: request.deck_id,
         question: request.question.trim().to_owned(),
         answer: normalized.answer,

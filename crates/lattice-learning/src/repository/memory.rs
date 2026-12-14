@@ -258,6 +258,7 @@ impl LearningRepository {
         let card = StudyCardDto {
             id: card_id.clone(),
             format: StudyCardFormat::QuestionAnswer,
+            recall_format: None,
             deck_id: deck_id.clone(),
             question: row.get("question"),
             answer,

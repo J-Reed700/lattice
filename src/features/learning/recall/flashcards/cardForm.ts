@@ -1,8 +1,7 @@
-import type { StudyCardDto, StudyCardFormat } from '@/lib/bindings';
+import type { LearningRecallCardFormat, StudyCardDto, StudyCardFormat } from '@/lib/bindings';
 
-/** Bounds match the `study_cards` `CHECK(correct_index BETWEEN 0 AND 7)` and recall domain rules. */
+/** Multiple-choice questions require at least two options to present a choice. */
 export const MIN_CARD_CHOICES = 2;
-export const MAX_CARD_CHOICES = 8;
 
 export interface ChoiceDraft {
   id: string;
@@ -23,6 +22,29 @@ export function isCardDue(card: Pick<StudyCardDto, 'dueAt' | 'suspended'>, now: 
 
 export function supportsQuiz(card: Pick<StudyCardDto, 'format' | 'options' | 'suspended'>): boolean {
   return !card.suspended && (card.format ?? 'multiple_choice') === 'multiple_choice' && card.options.length > 0;
+}
+
+/**
+ * Only plain Q&A and multiple-choice cards can convert in place from the deck
+ * view. Typed course-recall cards (cloze, reverse, code prediction,
+ * reconstruction) carry format-specific fields edited in their course Recall tab.
+ */
+export function canSwitchStudyFormat(card: Pick<StudyCardDto, 'recallFormat'>): boolean {
+  return !card.recallFormat || card.recallFormat === 'question_answer' || card.recallFormat === 'multiple_choice';
+}
+
+const RECALL_FORMAT_BADGES: Record<LearningRecallCardFormat, string> = {
+  multiple_choice: 'Quiz',
+  question_answer: 'Q&A',
+  cloze: 'Cloze',
+  reverse: 'Reverse',
+  code_prediction: 'Code',
+  reconstruction: 'Reconstruction',
+};
+
+export function cardFormatBadge(card: Pick<StudyCardDto, 'format' | 'recallFormat'>): string {
+  if (card.recallFormat) return RECALL_FORMAT_BADGES[card.recallFormat];
+  return (card.format ?? 'multiple_choice') === 'multiple_choice' ? 'Quiz' : 'Q&A';
 }
 
 export function createChoiceDraft(text = ''): ChoiceDraft {
@@ -60,8 +82,8 @@ export function validateCardAnswerDraft(
   }
 
   const normalized = choices.map((choice) => choice.text.trim());
-  if (normalized.length < MIN_CARD_CHOICES || normalized.length > MAX_CARD_CHOICES) {
-    return { ok: false, error: `Add between ${MIN_CARD_CHOICES} and ${MAX_CARD_CHOICES} answer choices.` };
+  if (normalized.length < MIN_CARD_CHOICES) {
+    return { ok: false, error: `Add at least ${MIN_CARD_CHOICES} answer choices.` };
   }
   if (normalized.some((text) => !text)) {
     return { ok: false, error: 'Fill in every answer choice or remove blank rows.' };

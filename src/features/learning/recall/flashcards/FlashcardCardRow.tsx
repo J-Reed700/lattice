@@ -2,6 +2,7 @@ import { Pause, Play, RotateCcw, Shuffle, Trash2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { CardText, cardPreview } from '@/features/learning/recall/CardText';
+import { canSwitchStudyFormat, cardFormatBadge } from '@/features/learning/recall/flashcards/cardForm';
 import { FlashcardSource } from '@/features/learning/recall/flashcards/FlashcardSource';
 import type { StudyCardDto } from '@/lib/bindings';
 import { cn } from '@/lib/utils';
@@ -29,6 +30,8 @@ export function FlashcardCardRow({
   onRequestDelete,
 }: FlashcardCardRowProps) {
   const isMultipleChoice = (card.format ?? 'multiple_choice') === 'multiple_choice';
+  const canSwitchFormat = canSwitchStudyFormat(card);
+  const formatLabel = cardFormatBadge(card);
   const isPaused = Boolean(card.suspended);
   const hasProgress = card.reviewCount > 0 || card.lapses > 0;
 
@@ -46,7 +49,7 @@ export function FlashcardCardRow({
             </span>
           )}
           <span className="rounded-full border border-border-subtle px-2 py-0.5">
-            {isMultipleChoice ? 'Quiz' : 'Q&A'}
+            {formatLabel}
           </span>
           {isPaused && (
             <span className="rounded-full bg-warning-muted px-2 py-0.5 font-medium text-warning-fg">
@@ -98,16 +101,18 @@ export function FlashcardCardRow({
             >
               Edit card
             </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="gap-1.5"
-              disabled={busy}
-              onClick={() => onSwitchFormat(card)}
-            >
-              <Shuffle className="h-3.5 w-3.5" />
-              {isMultipleChoice ? 'To Q&A' : 'To quiz'}
-            </Button>
+            {canSwitchFormat && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="gap-1.5"
+                disabled={busy}
+                onClick={() => onSwitchFormat(card)}
+              >
+                <Shuffle className="h-3.5 w-3.5" />
+                {isMultipleChoice ? 'To Q&A' : 'To quiz'}
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"

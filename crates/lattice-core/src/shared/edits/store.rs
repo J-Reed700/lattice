@@ -115,20 +115,6 @@ pub(super) async fn load_entity_edits(
     rows.iter().map(parse_row).collect()
 }
 
-pub(super) async fn next_seq(
-    connection: &mut SqliteConnection,
-    content: &ContentRef,
-) -> Result<i64> {
-    let seq: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(seq), 0) + 1 FROM content_edits WHERE kind = ? AND content_key = ?",
-    )
-    .bind(&content.kind)
-    .bind(&content.key)
-    .fetch_one(connection)
-    .await?;
-    Ok(seq)
-}
-
 pub(super) async fn insert_edit(tx: &mut WriteTx, row: &NewEditRow<'_>) -> Result<()> {
     let origin_json = serde_json::to_string(row.origin)?;
     let target_json = row.target.map(serde_json::to_string).transpose()?;

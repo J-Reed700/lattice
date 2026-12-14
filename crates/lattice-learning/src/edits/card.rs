@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use lattice_core::shared::edits::{
-    Change, ContentKind, EditOrigin, EditRegistry, Editability, FieldProblem, FieldSpec, Loaded,
-    TextFormat,
+    revision_of, Change, ContentKind, EditOrigin, EditRegistry, Editability, FieldProblem,
+    FieldSpec, Loaded, TextFormat,
 };
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::{Reading, WriteTx};
@@ -163,7 +163,7 @@ impl ContentKind for CardKind {
     }
 
     fn affects(&self) -> &'static [&'static str] {
-        &[keys::affected::DECKS]
+        &[keys::affected::DECKS, keys::affected::RECALL]
     }
 
     async fn load(&self, unit: &mut Reading<'_>, key: &str) -> Result<Option<Loaded>> {
@@ -189,7 +189,7 @@ impl ContentKind for CardKind {
                 label: "Choices".into(),
                 item_label: "Choice".into(),
                 min_items: 2,
-                max_items: Some(8),
+                max_items: None,
                 item: vec![
                     FieldSpec::Text {
                         path: "/text".into(),
@@ -352,5 +352,17 @@ impl ContentKind for CardKind {
             change.at,
         )
         .await
+    }
+
+    fn compatible_revisions(&self, document: &Value) -> Vec<String> {
+        let Some(map) = document.as_object() else {
+            return Vec::new();
+        };
+        if !map.contains_key("topic") {
+            return Vec::new();
+        }
+        let mut without_topic = map.clone();
+        without_topic.remove("topic");
+        vec![revision_of(&Value::Object(without_topic))]
     }
 }
