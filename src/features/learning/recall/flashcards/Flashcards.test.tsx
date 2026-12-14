@@ -18,8 +18,34 @@ import * as affected from '@/shared/edits/affected';
 import { useEditMode } from '@/shared/edits/editMode';
 import { useEditorStore } from '@/shared/edits/editorStore';
 
-const mocks = vi.hoisted(() => ({ review: vi.fn(), generate: vi.fn(), documents: vi.fn(), decks: vi.fn(), deck: vi.fn() }));
-vi.mock('@/lib/api', () => ({ default: { reviewStudyCard: mocks.review, generateStudyDeck: mocks.generate, listAllDocuments: mocks.documents, listStudyDecks: mocks.decks, getStudyDeck: mocks.deck } }));
+const mocks = vi.hoisted(() => ({
+  review: vi.fn(),
+  generate: vi.fn(),
+  documents: vi.fn(),
+  decks: vi.fn(),
+  deck: vi.fn(),
+  createDeck: vi.fn(),
+  addCard: vi.fn(),
+  deleteCard: vi.fn(),
+  setCardFormat: vi.fn(),
+  setCardSuspended: vi.fn(),
+  resetCardProgress: vi.fn(),
+}));
+vi.mock('@/lib/api', () => ({
+  default: {
+    reviewStudyCard: mocks.review,
+    generateStudyDeck: mocks.generate,
+    listAllDocuments: mocks.documents,
+    listStudyDecks: mocks.decks,
+    getStudyDeck: mocks.deck,
+    createStudyDeck: mocks.createDeck,
+    addStudyCard: mocks.addCard,
+    deleteStudyCard: mocks.deleteCard,
+    setStudyCardFormat: mocks.setCardFormat,
+    setStudyCardSuspended: mocks.setCardSuspended,
+    resetStudyCardProgress: mocks.resetCardProgress,
+  },
+}));
 vi.mock('@/features/reading/components/FilePreviewModal', () => ({ FilePreviewModal: () => <div>Source viewer</div> }));
 const card: StudyCardDto = {
   id: 'card', format: 'multiple_choice', deckId: 'deck', question: 'What absorbs light in photosynthesis?', answer: 'Chlorophyll',
@@ -256,5 +282,91 @@ describe('Flashcards', () => {
     expect(await screen.findByRole('heading', { name: 'New study deck' })).toBeVisible();
     expect(screen.getByText(card.question)).toBeVisible();
     expect(mocks.generate).toHaveBeenCalledTimes(2);
+  });
+
+  it('creates a blank deck without selecting documents', async () => {
+    const user = userEvent.setup();
+    mocks.documents.mockResolvedValue({ ok: true, data: [] });
+    mocks.createDeck.mockResolvedValue({ ok: true, data: { id: 'blank-deck', title: 'My Rust deck', focus: 'Ownership', studyGoal: 'Interview', modelName: 'manual', createdAt: 0, cards: [] } });
+    const created = vi.fn();
+    show(<NewFlashcardDeck onCreated={created} onCancel={vi.fn()} />);
+
+    await user.click(screen.getByRole('button', { name: 'Blank deck' }));
+    const titleInput = screen.getByLabelText(/Deck title/);
+    await user.clear(titleInput);
+    await user.type(titleInput, 'My Rust deck');
+    await user.type(screen.getByLabelText(/Topic or section/), 'Ownership');
+    await user.type(screen.getByLabelText(/Learning goal/), 'Interview');
+    await user.click(screen.getByRole('button', { name: 'Create deck' }));
+
+    await waitFor(() => expect(created).toHaveBeenCalledWith('blank-deck'));
+    expect(mocks.createDeck).toHaveBeenCalledWith({ title: 'My Rust deck', focus: 'Ownership', studyGoal: 'Interview' });
+  });
+
+  it('opens the shared editor for deck metadata and supports adding, switching format, pausing, resetting, and deleting cards', async () => {
+    const user = userEvent.setup();
+    const reviewedCard: StudyCardDto = { ...card, reviewCount: 2, lapses: 1, suspended: false };
+    mocks.deck.mockResolvedValue({
+      ok: true,
+      data: { id: 'deck', title: 'Biology', focus: 'Photosynthesis', studyGoal: 'Exam prep', modelName: 'manual', createdAt: 0, cards: [reviewedCard] },
+    });
+    mocks.addCard.mockResolvedValue({ ok: true, data: { ...card, id: 'added-card', format: 'question_answer', options: [] } });
+    mocks.setCardFormat.mockResolvedValue({ ok: true, data: { ...reviewedCard, format: 'question_answer', options: [] } });
+    mocks.setCardSuspended.mockResolvedValue({ ok: true, data: { ...reviewedCard, suspended: true } });
+    mocks.resetCardProgress.mockResolvedValue({ ok: true, data: { ...reviewedCard, reviewCount: 0, lapses: 0 } });
+    mocks.deleteCard.mockResolvedValue({ ok: true, data: null });
+
+    show(<MemoryRouter initialEntries={['/studio?deck=deck']}><StudioFlashcards /></MemoryRouter>);
+
+    // Edit deck opens shared editor for study.deck
+    await user.click(await screen.findByRole('button', { name: 'Edit deck' }));
+    expect(useEditorStore.getState().current?.address).toEqual({
+      content: { kind: 'study.deck', key: 'deck' },
+      path: null,
+      fragment: null,
+    });
+    useEditorStore.setState({ current: null, next: null });
+
+    // Add a new Q&A card directly to the deck
+    await user.click(screen.getByRole('button', { name: 'Add card' }));
+    await user.type(screen.getByLabelText('Question'), 'Where do light reactions happen?');
+    await user.type(screen.getByLabelText('Answer'), 'Thylakoid membranes');
+    await user.click(screen.getByRole('button', { name: 'Add card', hidden: false }));
+    await waitFor(() => expect(mocks.addCard).toHaveBeenCalledWith({
+      deckId: 'deck',
+      format: 'question_answer',
+      question: 'Where do light reactions happen?',
+      answer: 'Thylakoid membranes',
+      options: [],
+      correctIndex: 0,
+      explanation: '',
+      topic: 'Photosynthesis',
+    }));
+
+    // Expand card and switch format (multiple choice -> Q&A)
+    await user.click(screen.getByText(/What absorbs light in photosynthesis\?/));
+    await user.click(screen.getByRole('button', { name: 'To Q&A' }));
+    await user.click(screen.getByRole('button', { name: 'Switch to Q&A' }));
+    await waitFor(() => expect(mocks.setCardFormat).toHaveBeenCalledWith({
+      cardId: 'card',
+      format: 'question_answer',
+      answer: 'Chlorophyll',
+      options: [],
+      correctIndex: 0,
+    }));
+
+    // Pause the card
+    await user.click(screen.getByRole('button', { name: 'Pause' }));
+    await waitFor(() => expect(mocks.setCardSuspended).toHaveBeenCalledWith({ cardId: 'card', suspended: true }));
+
+    // Reset card progress with confirmation
+    await user.click(screen.getByRole('button', { name: 'Reset' }));
+    await user.click(screen.getByRole('button', { name: 'Reset progress' }));
+    await waitFor(() => expect(mocks.resetCardProgress).toHaveBeenCalledWith('card'));
+
+    // Delete card with confirmation
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(screen.getByRole('button', { name: 'Delete card' }));
+    await waitFor(() => expect(mocks.deleteCard).toHaveBeenCalledWith('card'));
   });
 });

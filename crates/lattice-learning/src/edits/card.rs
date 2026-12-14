@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use lattice_core::shared::edits::{
-    Change, ContentKind, EditOrigin, EditRegistry, Editability, FieldProblem, FieldSpec, Loaded,
-    TextFormat,
+    revision_of, Change, ContentKind, EditOrigin, EditRegistry, Editability, FieldProblem,
+    FieldSpec, Loaded, TextFormat,
 };
 use lattice_core::shared::error::{AppError, Result};
 use lattice_core::shared::persistence::{Reading, WriteTx};
@@ -163,7 +163,7 @@ impl ContentKind for CardKind {
     }
 
     fn affects(&self) -> &'static [&'static str] {
-        &[keys::affected::DECKS]
+        &[keys::affected::DECKS, keys::affected::RECALL]
     }
 
     async fn load(&self, unit: &mut Reading<'_>, key: &str) -> Result<Option<Loaded>> {
@@ -189,7 +189,7 @@ impl ContentKind for CardKind {
                 label: "Choices".into(),
                 item_label: "Choice".into(),
                 min_items: 2,
-                max_items: Some(8),
+                max_items: None,
                 item: vec![
                     FieldSpec::Text {
                         path: "/text".into(),
@@ -269,6 +269,14 @@ impl ContentKind for CardKind {
         });
         doc.insert("explanation".into(), json!(content.explanation));
 
+        form.push(FieldSpec::Text {
+            path: "/topic".into(),
+            label: "Topic".into(),
+            format: TextFormat::Line,
+            required: false,
+        });
+        doc.insert("topic".into(), json!(row.topic));
+
         Ok(Some(Loaded {
             label: format!("Card: {first_line}"),
             scope: keys::study_scope(&row.deck_id),
@@ -323,6 +331,11 @@ impl ContentKind for CardKind {
         } else {
             card_text::CORRECTED
         };
+        let topic = change
+            .after
+            .get("topic")
+            .and_then(Value::as_str)
+            .map(str::trim);
         let profile = row.profile.as_ref().map(|_| (&composed, reason));
         card_text::write_card_text(
             tx,
@@ -333,10 +346,23 @@ impl ContentKind for CardKind {
                 options: &composed.options,
                 correct_index: composed.correct_option_index.unwrap_or(0),
                 explanation: &composed.explanation,
+                topic,
                 profile,
             },
             change.at,
         )
         .await
+    }
+
+    fn compatible_revisions(&self, document: &Value) -> Vec<String> {
+        let Some(map) = document.as_object() else {
+            return Vec::new();
+        };
+        if !map.contains_key("topic") {
+            return Vec::new();
+        }
+        let mut without_topic = map.clone();
+        without_topic.remove("topic");
+        vec![revision_of(&Value::Object(without_topic))]
     }
 }

@@ -59,6 +59,12 @@ pub trait ContentKind: Send + Sync {
         after: &Value,
     ) -> Result<Vec<FieldProblem>>;
     async fn store(&self, tx: &mut WriteTx, change: &Change<'_>) -> Result<()>;
+
+    /// Prior document fingerprints whose shape differs only by a backwards-compatible
+    /// field addition, so pre-upgrade edits remain part of an unbroken undo chain.
+    fn compatible_revisions(&self, _document: &Value) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Synchronous derived-data handler invoked inside the edit's transaction.

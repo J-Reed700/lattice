@@ -1,6 +1,7 @@
 //! Learning and study adapters for the shared content-edit pipeline.
 
 pub mod card;
+pub mod deck;
 pub mod duplicates;
 pub mod keys;
 pub mod lesson;
@@ -36,6 +37,7 @@ pub fn register(registry: &mut EditRegistry, database: &Database) -> Result<()> 
     lesson::register(registry)?;
     module::register(registry)?;
     card::register(registry)?;
+    deck::register(registry)?;
     quiz_bank::register(registry)?;
     crate::lessons::claim_reviews::edit_reactor::register(registry, database)?;
     outline::register(registry)?;

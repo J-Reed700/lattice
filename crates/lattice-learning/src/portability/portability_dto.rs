@@ -409,6 +409,8 @@ pub struct LearningRecallCardDto {
     pub content_revision: i64,
     pub scheduler: LearningRecallSchedulerStateDto,
     pub versions: Vec<LearningRecallCardVersionDto>,
+    #[serde(default)]
+    pub suspended: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }

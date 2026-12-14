@@ -32,8 +32,14 @@ const RULES: &[Rule] = &[
             "options_json",
             "correct_index",
             "explanation",
+            "topic",
         ],
         allowed: &["crates/lattice-learning/src/recall/recall_repository/card_text.rs"],
+    },
+    Rule {
+        table: "study_decks",
+        columns: &["title", "focus", "study_goal"],
+        allowed: &["crates/lattice-learning/src/recall/study_repository.rs"],
     },
     Rule {
         table: "learning_recall_card_profiles",

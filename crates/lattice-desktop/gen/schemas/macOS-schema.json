@@ -5601,6 +5601,12 @@
           "markdownDescription": "Enables the add_learning_web_source command without any pre-configured scope."
         },
         {
+          "description": "Enables the add_study_card command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:allow-add-study-card",
+          "markdownDescription": "Enables the add_study_card command without any pre-configured scope."
+        },
+        {
           "description": "Enables the adopt_learning_source_version command without any pre-configured scope.",
           "type": "string",
           "const": "learning:allow-adopt-learning-source-version",
@@ -5787,6 +5793,12 @@
           "markdownDescription": "Enables the create_learning_tangent command without any pre-configured scope."
         },
         {
+          "description": "Enables the create_study_deck command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:allow-create-study-deck",
+          "markdownDescription": "Enables the create_study_deck command without any pre-configured scope."
+        },
+        {
           "description": "Enables the create_tutor_chat command without any pre-configured scope.",
           "type": "string",
           "const": "learning:allow-create-tutor-chat",
@@ -5821,6 +5833,12 @@
           "type": "string",
           "const": "learning:allow-delete-learning-source",
           "markdownDescription": "Enables the delete_learning_source command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the delete_study_card command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:allow-delete-study-card",
+          "markdownDescription": "Enables the delete_study_card command without any pre-configured scope."
         },
         {
           "description": "Enables the delete_study_deck command without any pre-configured scope.",
@@ -6315,6 +6333,12 @@
           "markdownDescription": "Enables the reset_learning_lesson_preparation command without any pre-configured scope."
         },
         {
+          "description": "Enables the reset_study_card_progress command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:allow-reset-study-card-progress",
+          "markdownDescription": "Enables the reset_study_card_progress command without any pre-configured scope."
+        },
+        {
           "description": "Enables the resolve_learning_claim command without any pre-configured scope.",
           "type": "string",
           "const": "learning:allow-resolve-learning-claim",
@@ -6489,6 +6513,18 @@
           "markdownDescription": "Enables the set_source_trust_override command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_study_card_format command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:allow-set-study-card-format",
+          "markdownDescription": "Enables the set_study_card_format command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_study_card_suspended command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:allow-set-study-card-suspended",
+          "markdownDescription": "Enables the set_study_card_suspended command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_study_deck_target command without any pre-configured scope.",
           "type": "string",
           "const": "learning:allow-set-study-deck-target",
@@ -6655,6 +6691,12 @@
           "type": "string",
           "const": "learning:deny-add-learning-web-source",
           "markdownDescription": "Denies the add_learning_web_source command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the add_study_card command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:deny-add-study-card",
+          "markdownDescription": "Denies the add_study_card command without any pre-configured scope."
         },
         {
           "description": "Denies the adopt_learning_source_version command without any pre-configured scope.",
@@ -6843,6 +6885,12 @@
           "markdownDescription": "Denies the create_learning_tangent command without any pre-configured scope."
         },
         {
+          "description": "Denies the create_study_deck command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:deny-create-study-deck",
+          "markdownDescription": "Denies the create_study_deck command without any pre-configured scope."
+        },
+        {
           "description": "Denies the create_tutor_chat command without any pre-configured scope.",
           "type": "string",
           "const": "learning:deny-create-tutor-chat",
@@ -6877,6 +6925,12 @@
           "type": "string",
           "const": "learning:deny-delete-learning-source",
           "markdownDescription": "Denies the delete_learning_source command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the delete_study_card command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:deny-delete-study-card",
+          "markdownDescription": "Denies the delete_study_card command without any pre-configured scope."
         },
         {
           "description": "Denies the delete_study_deck command without any pre-configured scope.",
@@ -7371,6 +7425,12 @@
           "markdownDescription": "Denies the reset_learning_lesson_preparation command without any pre-configured scope."
         },
         {
+          "description": "Denies the reset_study_card_progress command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:deny-reset-study-card-progress",
+          "markdownDescription": "Denies the reset_study_card_progress command without any pre-configured scope."
+        },
+        {
           "description": "Denies the resolve_learning_claim command without any pre-configured scope.",
           "type": "string",
           "const": "learning:deny-resolve-learning-claim",
@@ -7543,6 +7603,18 @@
           "type": "string",
           "const": "learning:deny-set-source-trust-override",
           "markdownDescription": "Denies the set_source_trust_override command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_study_card_format command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:deny-set-study-card-format",
+          "markdownDescription": "Denies the set_study_card_format command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_study_card_suspended command without any pre-configured scope.",
+          "type": "string",
+          "const": "learning:deny-set-study-card-suspended",
+          "markdownDescription": "Denies the set_study_card_suspended command without any pre-configured scope."
         },
         {
           "description": "Denies the set_study_deck_target command without any pre-configured scope.",

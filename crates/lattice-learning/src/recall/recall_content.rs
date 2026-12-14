@@ -15,7 +15,7 @@ pub(crate) fn validate_content(
     if content.prompt.trim().is_empty() || content.answer.trim().is_empty() {
         return Err(invalid("A recall card needs a prompt and an answer."));
     }
-    let invalid_multiple_choice = !(2..=8).contains(&content.options.len())
+    let invalid_multiple_choice = content.options.len() < 2
         || content
             .options
             .iter()
@@ -37,7 +37,7 @@ pub(crate) fn validate_content(
     match format {
         LearningRecallCardFormat::MultipleChoice if invalid_multiple_choice => {
             return Err(invalid(
-                "Multiple-choice recall needs 2–8 unique options and a valid correct option.",
+                "Multiple-choice recall needs at least 2 unique options and a valid correct option.",
             ));
         }
         LearningRecallCardFormat::MultipleChoice => {}
