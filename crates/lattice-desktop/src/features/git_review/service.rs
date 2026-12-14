@@ -473,6 +473,42 @@ impl GitReviewService {
         repository::delete_lens(&self.database, id).await
     }
 
+    /// Reads a user-selected rubric file from disk (`.md`, `.txt`, `.docx`,
+    /// `.pdf`, etc.) via [`ReviewDocumentPort`], refusing binary files and
+    /// enforcing [`lattice_core::domain::git_review::MAX_LENS_RUBRIC_BYTES`].
+    pub async fn read_rubric_file(&self, path: &str) -> Result<String> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Choose a rubric file to load.".to_owned(),
+            ));
+        }
+        let documents = self.documents_port()?;
+        let doc = documents
+            .read_disk_file(std::path::Path::new(trimmed))
+            .await?;
+        if doc.binary {
+            return Err(AppError::InvalidInput(
+                "That file appears to be binary and cannot be used as a review rubric.".to_owned(),
+            ));
+        }
+        let max_bytes = lattice_core::domain::git_review::MAX_LENS_RUBRIC_BYTES;
+        if doc.text.len() > max_bytes {
+            return Err(AppError::InvalidInput(format!(
+                "Rubric file is too large ({} bytes; maximum is {} KiB).",
+                doc.text.len(),
+                max_bytes / 1024,
+            )));
+        }
+        let content = doc.text.trim().to_owned();
+        if content.is_empty() {
+            return Err(AppError::InvalidInput(
+                "That file contains no readable rubric text.".to_owned(),
+            ));
+        }
+        Ok(content)
+    }
+
     /// Deletes a review with its rounds, discussions and marks. Its
     /// conversations are deleted too when asked; otherwise they stay as
     /// ordinary threads of the folder.

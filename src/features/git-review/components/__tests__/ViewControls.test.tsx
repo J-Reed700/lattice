@@ -7,6 +7,7 @@ import { polyfillRadixSelect } from '@/features/settings/components/radixSelectT
 
 import '@/tests/interactionDom';
 
+import { reviewFixture } from '../../__tests__/fixtures';
 import { useReviewViewStore } from '../../stores/reviewViewStore';
 import { ViewControls } from '../ViewControls';
 
@@ -103,5 +104,27 @@ describe('how the columns read', () => {
     });
     expect(screen.getByRole('combobox', { name: 'Column order' })).toHaveTextContent('Unviewed first');
     expect(screen.getByRole('combobox', { name: 'Whitespace' })).toHaveTextContent('Ignore all whitespace');
+  });
+
+  it('syncs active layout pill with defaultViewModeFor on non-Git folders containing code files', async () => {
+    const user = userEvent.setup();
+    const folderReview = reviewFixture({
+      id: 'r-folder-code',
+      root: '/tmp/scripts',
+      comparison: { mode: 'folder_baseline', root: '/tmp/scripts' },
+      sourceKind: 'folder_baseline',
+    });
+
+    render(
+      <TooltipProvider>
+        <ViewControls review={folderReview} activePath="src/main.rs" />
+      </TooltipProvider>,
+    );
+
+    // Code files in a non-Git folder render in Unified by default, so Unified is selected and Redline is clickable.
+    expect(screen.getByRole('tab', { name: 'Unified', selected: true })).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Redline' }));
+    expect(state().reviewModes['r-folder-code']).toBe('redline');
+    expect(screen.getByRole('tab', { name: 'Redline', selected: true })).toBeInTheDocument();
   });
 });

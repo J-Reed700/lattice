@@ -73,10 +73,13 @@ export function ProseRedlineView({
 
   const rows = useMemo(() => buildProseRedline(base, head, diff), [base, head, diff]);
 
-  const changedIndices = useMemo(
-    () => rows.reduce<number[]>((acc, row, index) => (row.kind === 'unchanged' ? acc : [...acc, index]), []),
-    [rows],
-  );
+  const changedIndices = useMemo(() => {
+    const indices: number[] = [];
+    for (let index = 0; index < rows.length; index += 1) {
+      if (rows[index].kind !== 'unchanged') indices.push(index);
+    }
+    return indices;
+  }, [rows]);
 
   const blocksByRowKey = useMemo(() => {
     const map = new Map<string, InlineBlock[]>();

@@ -1,8 +1,12 @@
-import { render, screen } from '@testing-library/react';
+import { createRef } from 'react';
+
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ProseDocumentView } from '../ProseDocumentView';
+
+import type { DiffViewHandle } from '../DiffView';
 
 vi.mock('@/components/TiptapEditor', () => ({
   TiptapViewer: ({ content }: { content: string }) => <div data-testid="rendered-markdown">{content}</div>,
@@ -68,5 +72,41 @@ describe('ProseDocumentView', () => {
     await user.click(screen.getByRole('tab', { name: 'Rendered' }));
     expect(screen.getByTestId('rendered-markdown')).toHaveTextContent('# Title');
     expect(screen.getByTestId('discussion-card')).toBeInTheDocument();
+  });
+
+  it('switches from Rendered mode back to Lines and scrolls to the requested line on revealLines', async () => {
+    const user = userEvent.setup();
+    const ref = createRef<DiffViewHandle>();
+    const scrollIntoView = vi.fn();
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+
+    try {
+      render(
+        <ProseDocumentView
+          ref={ref}
+          path="draft.md"
+          text={'# Title\n\nTarget paragraph.\n'}
+          selection={null}
+          onSelect={vi.fn()}
+        />,
+      );
+
+      await user.click(screen.getByRole('tab', { name: 'Rendered' }));
+      expect(screen.getByTestId('rendered-markdown')).toBeInTheDocument();
+      expect(document.querySelector('[data-prose-line="3"]')).toBeNull();
+
+      act(() => {
+        ref.current?.revealLines('head', 3);
+      });
+
+      await waitFor(() => {
+        const line3 = document.querySelector('[data-prose-line="3"]');
+        expect(line3).not.toBeNull();
+        expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' });
+      });
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
   });
 });

@@ -3,7 +3,9 @@
 //!   later rounds diff the live folder against Round 1's baseline blobs.
 //! - [`capture_comparison`]: Compares two folders on disk side by side.
 
-use super::{hash_bytes, measure_text, NonGitCapture, MAX_FOLDER_FILE_BYTES};
+use super::{
+    hash_bytes, measure_text, FolderBaselineInput, NonGitCapture, MAX_FOLDER_FILE_BYTES,
+};
 use crate::features::git_review::kept::{KeptBlob, KeptTexts};
 use crate::features::git_review::service::blocking;
 use ignore::WalkBuilder;
@@ -56,7 +58,7 @@ pub(super) async fn capture_baseline(
     root: &str,
     documents: &dyn ReviewDocumentPort,
     diff: &dyn TextDiffPort,
-    previous_baseline: Option<(&[FileChange], &KeptTexts)>,
+    previous_baseline: Option<FolderBaselineInput<'_>>,
 ) -> Result<NonGitCapture> {
     let canonical = canonical_dir(root, "folder").await?;
     let current = walk_and_read(&canonical, documents).await?;
@@ -83,9 +85,13 @@ pub(super) async fn capture_baseline(
             }
             (files, kept)
         }
-        Some((baseline_files, baseline_kept)) => {
-            diff_against_baseline(baseline_files, baseline_kept, current, diff)
-        }
+        Some(baseline) => diff_against_baseline(
+            baseline.files,
+            baseline.kept,
+            baseline.discussed_paths,
+            current,
+            diff,
+        ),
     };
 
     Ok(NonGitCapture {
@@ -183,6 +189,7 @@ pub(super) async fn capture_comparison(
 fn diff_against_baseline(
     baseline_files: &[FileChange],
     baseline_kept: &KeptTexts,
+    discussed_paths: &HashSet<RepoPath>,
     current: BTreeMap<RepoPath, WalkedFile>,
     diff: &dyn TextDiffPort,
 ) -> (Vec<FileChange>, Vec<KeptBlob>) {
@@ -203,13 +210,19 @@ fn diff_against_baseline(
     for path in all_paths {
         match (baseline.get(&path).copied(), current.get(&path)) {
             (Some(base_file), Some(curr)) => {
-                if base_file.new.as_ref().map(|blob| &blob.id) == Some(&curr.id) {
+                let unchanged = base_file.new.as_ref().map(|blob| &blob.id) == Some(&curr.id);
+                if unchanged && !discussed_paths.contains(&path) {
                     continue;
                 }
                 let base_text = base_file
                     .new
                     .as_ref()
-                    .and_then(|blob| baseline_kept.text(&blob.id));
+                    .and_then(|blob| baseline_kept.text(&blob.id))
+                    .or(if unchanged {
+                        curr.text.as_deref()
+                    } else {
+                        None
+                    });
                 push_kept(&mut kept, &mut seen_blobs, &curr.id, curr.text.as_deref());
                 files.push(make_file_change(
                     path,

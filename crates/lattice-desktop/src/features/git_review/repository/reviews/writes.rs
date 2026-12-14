@@ -62,6 +62,7 @@ pub async fn append_snapshot(db: &Database, append: &SnapshotAppend<'_>) -> Resu
         &mut tx,
         append.review,
         append.comparison,
+        append.root,
         append.title,
         append.now,
     )
@@ -187,17 +188,33 @@ pub(in crate::features::git_review::repository) async fn ensure_next_round_in(
     Ok(())
 }
 
-/// Marks the review touched, and, when a new comparison is why, stores it and
-/// the title that goes with it (`None` keeps the title the review has).
+/// Marks the review touched, and, when a new comparison is why, stores it,
+/// optionally updates `root`, and stores the title that goes with it (`None`
+/// keeps the title the review has).
 pub(in crate::features::git_review::repository) async fn touch_review_in(
     tx: &mut WriteTx,
     review: &ReviewId,
     comparison: Option<&ComparisonSpec>,
+    root: Option<Option<&str>>,
     title: Option<&str>,
     now: i64,
 ) -> Result<()> {
-    let result = match comparison {
-        Some(comparison) => {
+    let result = match (comparison, root) {
+        (Some(comparison), Some(new_root)) => {
+            sqlx::query(
+                "UPDATE git_reviews
+                 SET comparison_json = ?, root = ?, title = COALESCE(?, title), updated_at = ?
+                 WHERE id = ?",
+            )
+            .bind(comparison_to_json(comparison)?)
+            .bind(new_root)
+            .bind(title)
+            .bind(now)
+            .bind(review.as_str())
+            .execute(&mut **tx)
+            .await
+        }
+        (Some(comparison), None) => {
             sqlx::query(
                 "UPDATE git_reviews
                  SET comparison_json = ?, title = COALESCE(?, title), updated_at = ?
@@ -210,7 +227,15 @@ pub(in crate::features::git_review::repository) async fn touch_review_in(
             .execute(&mut **tx)
             .await
         }
-        None => {
+        (None, Some(new_root)) => {
+            sqlx::query("UPDATE git_reviews SET root = ?, updated_at = ? WHERE id = ?")
+                .bind(new_root)
+                .bind(now)
+                .bind(review.as_str())
+                .execute(&mut **tx)
+                .await
+        }
+        (None, None) => {
             sqlx::query("UPDATE git_reviews SET updated_at = ? WHERE id = ?")
                 .bind(now)
                 .bind(review.as_str())

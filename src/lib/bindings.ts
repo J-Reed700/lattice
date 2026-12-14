@@ -35,6 +35,18 @@ async explorerReadFile(root: string, path: string) : Promise<Result<ExplorerFile
 }
 },
 /**
+ * Reads raw binary bytes for a file inside an Explorer folder root (images,
+ * PDFs, DOCX) with Explorer's own root-containment and symlink checks.
+ */
+async explorerReadFileBytes(root: string, path: string) : Promise<Result<ArrayBuffer, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:explorer|explorer_read_file_bytes", { root, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Saves the text of an edited file, if the file is still the version the
  * editor started from (`expected_fingerprint`); otherwise writes nothing and
  * returns the disk's version. Only a folder in the Explorer's list can be
@@ -378,6 +390,18 @@ async gitReviewSaveLens(input: SaveReviewLensInputDto) : Promise<Result<SavedRev
 async gitReviewDeleteLens(id: string) : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_delete_lens", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Loads a user-picked rubric file from disk (`.md`, `.txt`, `.docx`, `.pdf`)
+ * bounded by `MAX_LENS_RUBRIC_BYTES`.
+ */
+async gitReviewReadRubricFile(path: string) : Promise<Result<string, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_read_rubric_file", { path }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -14876,6 +14900,7 @@ export type CommandArgs = {
 	explorer_list_dir: { root: string; path: string };
 	explorer_locate_file: { root: string; path: string };
 	explorer_read_file: { root: string; path: string };
+	explorer_read_file_bytes: { root: string; path: string };
 	explorer_resolve_root: { path: string };
 	explorer_save_file: { root: string; path: string; expectedFingerprint: string; text: string };
 	explorer_search: { root: string; query: string; regex: boolean; pathPrefix?: string | null; maxResults?: number | null };
@@ -15023,6 +15048,7 @@ export type CommandArgs = {
 	git_review_open_repository: { path: string };
 	git_review_post_timeline_comment: { reviewId: string; body: string };
 	git_review_presets: void | { root?: string | null };
+	git_review_read_rubric_file: { path: string };
 	git_review_refresh: { reviewId: string };
 	git_review_remove_forge_host: { host: string };
 	git_review_rename: { reviewId: string; title: string };
@@ -15421,6 +15447,7 @@ export type CommandResults = {
 	explorer_list_dir: ExplorerListingDto;
 	explorer_locate_file: string[];
 	explorer_read_file: ExplorerFileDto;
+	explorer_read_file_bytes: ArrayBuffer;
 	explorer_resolve_root: ExplorerRootDto;
 	explorer_save_file: SaveOutcomeDto;
 	explorer_search: ExplorerSearchResultDto;
@@ -15568,6 +15595,7 @@ export type CommandResults = {
 	git_review_open_repository: GitRepositoryDto;
 	git_review_post_timeline_comment: TimelineItemDto;
 	git_review_presets: PresetDto[];
+	git_review_read_rubric_file: string;
 	git_review_refresh: RefreshOutcomeDto;
 	git_review_remove_forge_host: null;
 	git_review_rename: null;

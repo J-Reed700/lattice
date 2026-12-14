@@ -62,6 +62,7 @@ export function CustomLensDialog({ lens, onClose, onSaved, onDeleted }: CustomLe
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    event.stopPropagation();
     if (!canSubmit) return;
     try {
       const saved = await saveLens.mutateAsync({

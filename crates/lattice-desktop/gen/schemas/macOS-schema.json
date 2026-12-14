@@ -4095,6 +4095,12 @@
           "markdownDescription": "Enables the explorer_read_file command without any pre-configured scope."
         },
         {
+          "description": "Enables the explorer_read_file_bytes command without any pre-configured scope.",
+          "type": "string",
+          "const": "explorer:allow-explorer-read-file-bytes",
+          "markdownDescription": "Enables the explorer_read_file_bytes command without any pre-configured scope."
+        },
+        {
           "description": "Enables the explorer_resolve_root command without any pre-configured scope.",
           "type": "string",
           "const": "explorer:allow-explorer-resolve-root",
@@ -4201,6 +4207,12 @@
           "type": "string",
           "const": "explorer:deny-explorer-read-file",
           "markdownDescription": "Denies the explorer_read_file command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the explorer_read_file_bytes command without any pre-configured scope.",
+          "type": "string",
+          "const": "explorer:deny-explorer-read-file-bytes",
+          "markdownDescription": "Denies the explorer_read_file_bytes command without any pre-configured scope."
         },
         {
           "description": "Denies the explorer_resolve_root command without any pre-configured scope.",
@@ -4995,6 +5007,12 @@
           "markdownDescription": "Enables the git_review_presets command without any pre-configured scope."
         },
         {
+          "description": "Enables the git_review_read_rubric_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:allow-git-review-read-rubric-file",
+          "markdownDescription": "Enables the git_review_read_rubric_file command without any pre-configured scope."
+        },
+        {
           "description": "Enables the git_review_refresh command without any pre-configured scope.",
           "type": "string",
           "const": "git-review:allow-git-review-refresh",
@@ -5347,6 +5365,12 @@
           "type": "string",
           "const": "git-review:deny-git-review-presets",
           "markdownDescription": "Denies the git_review_presets command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the git_review_read_rubric_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "git-review:deny-git-review-read-rubric-file",
+          "markdownDescription": "Denies the git_review_read_rubric_file command without any pre-configured scope."
         },
         {
           "description": "Denies the git_review_refresh command without any pre-configured scope.",

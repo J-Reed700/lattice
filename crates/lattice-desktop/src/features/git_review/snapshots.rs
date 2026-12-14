@@ -272,6 +272,7 @@ impl GitReviewService {
                 snapshot: &snapshot,
                 files: &captured.files,
                 comparison: comparison_changes.then_some(&comparison),
+                root: None,
                 title: title.as_deref(),
                 anchors: &reanchoring.updates,
                 discussions_read: &read,
@@ -325,6 +326,12 @@ impl GitReviewService {
         comparison_changes: bool,
     ) -> Result<RefreshOutcomeDto> {
         let documents = self.documents_port()?;
+        let stored = repository::review_discussions(&self.database, &review.id).await?;
+        let discussed_paths: std::collections::HashSet<lattice_core::domain::git_review::RepoPath> =
+            stored
+                .iter()
+                .map(|discussion| discussion.anchor.path.clone())
+                .collect();
         let baseline_data =
             if matches!(comparison, ComparisonSpec::FolderBaseline { .. }) && !comparison_changes {
                 if let Some(round_1_files) =
@@ -344,7 +351,11 @@ impl GitReviewService {
             };
         let baseline_ref = baseline_data
             .as_ref()
-            .map(|(files, kept)| (files.as_slice(), kept));
+            .map(|(files, kept)| sources::FolderBaselineInput {
+                files: files.as_slice(),
+                kept,
+                discussed_paths: &discussed_paths,
+            });
         let captured = sources::capture_non_git(
             &comparison,
             documents.as_ref(),
@@ -361,7 +372,6 @@ impl GitReviewService {
             });
         }
 
-        let stored = repository::review_discussions(&self.database, &review.id).await?;
         let read: Vec<DiscussionId> = stored
             .iter()
             .map(|discussion| discussion.id.clone())
@@ -427,6 +437,7 @@ impl GitReviewService {
                 snapshot: &snapshot,
                 files: &captured.files,
                 comparison: comparison_changes.then_some(&comparison),
+                root: comparison_changes.then_some(captured.root.as_deref()),
                 title: title.as_deref(),
                 anchors: &reanchoring.updates,
                 discussions_read: &read,

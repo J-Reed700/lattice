@@ -80,6 +80,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             git_review_lenses,
             git_review_save_lens,
             git_review_delete_lens,
+            git_review_read_rubric_file,
             git_review_files,
             git_review_file_diff,
             git_review_file_at,

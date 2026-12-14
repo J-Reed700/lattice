@@ -20,13 +20,13 @@ describe('CustomLensDialog', () => {
     });
     const gitReviewSaveLens = vi.fn().mockResolvedValue(ok(saved));
     const selectFile = vi.fn().mockResolvedValue('/docs/rubric.md');
-    const readFileContent = vi.fn().mockResolvedValue(ok('Verify executive summary clarity.'));
+    const gitReviewReadRubricFile = vi.fn().mockResolvedValue(ok('Verify executive summary clarity.'));
     const onSaved = vi.fn();
     const onClose = vi.fn();
 
     renderWithApi(
       <CustomLensDialog lens={null} onClose={onClose} onSaved={onSaved} />,
-      { gitReviewSaveLens, selectFile, readFileContent },
+      { gitReviewSaveLens, selectFile, gitReviewReadRubricFile },
     );
 
     const submit = screen.getByRole('button', { name: 'Create rubric' });
@@ -67,5 +67,29 @@ describe('CustomLensDialog', () => {
     await waitFor(() => expect(gitReviewDeleteLens).toHaveBeenCalledWith('l-9'));
     expect(onDeleted).toHaveBeenCalledWith('l-9');
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not bubble form submit events through portals into a parent dialog form', async () => {
+    const user = userEvent.setup();
+    const saved = savedLensFixture({ id: 'l-nested', name: 'Nested Check', kind: 'custom', rubric: 'Check facts.' });
+    const gitReviewSaveLens = vi.fn().mockResolvedValue(ok(saved));
+    const parentSubmit = vi.fn((event: { preventDefault: () => void }) => event.preventDefault());
+    const onSaved = vi.fn();
+    const onClose = vi.fn();
+
+    renderWithApi(
+      <form onSubmit={parentSubmit}>
+        <CustomLensDialog lens={null} onClose={onClose} onSaved={onSaved} />
+      </form>,
+      { gitReviewSaveLens },
+    );
+
+    await user.type(screen.getByLabelText('Name'), 'Nested Check');
+    await user.type(screen.getByLabelText(/Rubric criteria/), 'Check facts.');
+    await user.click(screen.getByRole('button', { name: 'Create rubric' }));
+
+    await waitFor(() => expect(gitReviewSaveLens).toHaveBeenCalledTimes(1));
+    expect(parentSubmit).not.toHaveBeenCalled();
+    expect(onSaved).toHaveBeenCalledWith(saved);
   });
 });

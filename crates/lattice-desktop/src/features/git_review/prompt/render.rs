@@ -151,6 +151,31 @@ fn section(out: &mut String, heading: &str, body: &str) {
     out.push_str(body.trim_end());
 }
 
+const LENS_TRUNCATION_NOTICE: &str = "\n[rubric truncated to fit context budget]";
+
+fn clip_boundary(text: &str, max_bytes: usize) -> &str {
+    let mut end = max_bytes.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.get(..end).unwrap_or_default()
+}
+
+/// Caps the lens note (which may contain a large user rubric) to `budget`
+/// bytes on a UTF-8 char boundary so it can never starve files, diffs, or
+/// discussions or overflow `max_chars`.
+fn bound_lens_note(note: &str, budget: usize) -> std::borrow::Cow<'_, str> {
+    if note.len() <= budget {
+        return std::borrow::Cow::Borrowed(note);
+    }
+    if budget < LENS_TRUNCATION_NOTICE.len() {
+        return std::borrow::Cow::Owned(clip_boundary(note, budget).to_owned());
+    }
+    let keep = budget - LENS_TRUNCATION_NOTICE.len();
+    let prefix = clip_boundary(note, keep).trim_end();
+    std::borrow::Cow::Owned(format!("{prefix}{LENS_TRUNCATION_NOTICE}"))
+}
+
 /// The review block within `max_chars`. The rules, the working-tree note and
 /// the header are always there; the rest takes what room they leave: the
 /// discussions at most a quarter of it and the diff at most half of the
@@ -163,7 +188,10 @@ pub(in crate::features::git_review) fn render(sections: &Sections, max_chars: us
         sections.history_tools,
         sections.folder_tools,
     );
-    let lens_note = sections.lens_note.as_deref().unwrap_or_default();
+    let lens_note = bound_lens_note(
+        sections.lens_note.as_deref().unwrap_or_default(),
+        max_chars / 4,
+    );
     let note = sections.working_tree.as_deref().unwrap_or_default();
     let top = &sections.header;
     let room = max_chars.saturating_sub(
@@ -230,7 +258,7 @@ pub(in crate::features::git_review) fn render(sections: &Sections, max_chars: us
     let mut out = rules;
     if !lens_note.is_empty() {
         out.push_str("\n\n");
-        out.push_str(lens_note);
+        out.push_str(&lens_note);
     }
     if !note.is_empty() {
         out.push_str("\n\n");

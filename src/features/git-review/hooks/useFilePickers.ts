@@ -34,7 +34,7 @@ export function useFilePickers() {
     try {
       const path = await api.selectFile();
       if (!path) return null;
-      const result = await api.readFileContent(path);
+      const result = await api.gitReviewReadRubricFile(path);
       if (!result.ok) {
         toast.error("Couldn't read that file", { message: result.error });
         return null;

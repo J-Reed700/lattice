@@ -347,7 +347,7 @@ export function ReviewToolbar({
         {divider}
         <PresetMenu root={review.root} filter={filter} onApply={onPresetApply} onOpen={setPresetDialog} />
       </div>
-      <ViewControls review={review} className="shrink-0" />
+      <ViewControls review={review} activePath={focusedFile?.path ?? files[0]?.path ?? null} className="shrink-0" />
     </div>
   );
 

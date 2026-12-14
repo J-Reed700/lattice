@@ -13,7 +13,8 @@ import { ExplorerFileView } from '../ExplorerFileView';
 const h = vi.hoisted(() => ({
   read: vi.fn(),
   locate: vi.fn(),
-  readBytes: vi.fn(),
+  readExplorerBytes: vi.fn(),
+  readLibraryBytes: vi.fn(),
 }));
 
 vi.mock('@/features/code-tangents', () => {
@@ -34,15 +35,33 @@ vi.mock('@/features/reading/components/viewers/MarkdownViewer', () => ({
 }));
 
 vi.mock('@/features/reading/components/viewers/PDFViewer', () => ({
-  PDFViewer: ({ filePath, title }: { filePath: string; title?: string }) => (
-    <div data-testid="pdf-preview" data-path={filePath} data-title={title ?? ''} />
-  ),
+  PDFViewer: ({
+    filePath,
+    title,
+    loadBytes,
+  }: {
+    filePath: string;
+    title?: string;
+    loadBytes?: () => Promise<unknown>;
+  }) => {
+    void loadBytes?.();
+    return <div data-testid="pdf-preview" data-path={filePath} data-title={title ?? ''} />;
+  },
 }));
 
 vi.mock('@/features/reading/components/viewers/DocxViewer', () => ({
-  DocxViewer: ({ filePath, title }: { filePath: string; title?: string }) => (
-    <div data-testid="docx-preview" data-path={filePath} data-title={title ?? ''} />
-  ),
+  DocxViewer: ({
+    filePath,
+    title,
+    loadBytes,
+  }: {
+    filePath: string;
+    title?: string;
+    loadBytes?: () => Promise<unknown>;
+  }) => {
+    void loadBytes?.();
+    return <div data-testid="docx-preview" data-path={filePath} data-title={title ?? ''} />;
+  },
 }));
 
 const ROOT = '/Users/me/notes';
@@ -64,7 +83,14 @@ function showView() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <ApiProvider client={createTestApi({ explorerReadFile: h.read, explorerLocateFile: h.locate, readFileBytes: h.readBytes })}>
+      <ApiProvider
+        client={createTestApi({
+          explorerReadFile: h.read,
+          explorerLocateFile: h.locate,
+          explorerReadFileBytes: h.readExplorerBytes,
+          readFileBytes: h.readLibraryBytes,
+        })}
+      >
         <ExplorerFileView root={ROOT} />
       </ApiProvider>
     </QueryClientProvider>,
@@ -157,36 +183,39 @@ describe('ExplorerFileView rich document preview', () => {
     expect(decodeURIComponent(src)).toContain('<circle');
   });
 
-  it('previews binary raster images from bytes and falls back gracefully when unreadable', async () => {
+  it('previews binary raster images via root-scoped explorerReadFileBytes and falls back gracefully when unreadable', async () => {
     h.read.mockResolvedValue({
       ok: true,
       data: fileDto('media/chart.png', { binary: true, text: null, fingerprint: null, sizeBytes: 2048 }),
     });
-    h.readBytes.mockResolvedValueOnce({ ok: true, data: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) });
+    h.readExplorerBytes.mockResolvedValueOnce({ ok: true, data: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) });
     useExplorerStore.getState().openFile('media/chart.png');
     const first = showView();
 
     const img = await screen.findByRole('img', { name: 'chart.png' });
     expect(img).toHaveAttribute('src', 'data:image/png;base64,iVBORw==');
-    expect(h.readBytes).toHaveBeenCalledWith(`${ROOT}/media/chart.png`);
+    expect(h.readExplorerBytes).toHaveBeenCalledWith(ROOT, 'media/chart.png');
+    expect(h.readLibraryBytes).not.toHaveBeenCalled();
     first.unmount();
 
-    h.readBytes.mockResolvedValueOnce({ ok: false, error: 'Access denied' });
+    h.readExplorerBytes.mockResolvedValueOnce({ ok: false, error: 'Access denied' });
     showView();
     expect(await screen.findByText('Preview unavailable for this image.')).toBeInTheDocument();
   });
 
-  it('previews PDF and DOCX files with lazy viewers and leaves unknown binaries as a binary card', async () => {
+  it('previews PDF and DOCX files with Explorer root-scoped loader and leaves unknown binaries as a binary card', async () => {
     h.read.mockImplementation(async (_root: string, path: string) => ({
       ok: true,
       data: fileDto(path, { binary: true, text: null, fingerprint: null, sizeBytes: 4096 }),
     }));
+    h.readExplorerBytes.mockResolvedValue({ ok: true, data: new Uint8Array([1, 2, 3]) });
     useExplorerStore.getState().openFile('papers/brief.pdf');
     showView();
 
     const pdf = await screen.findByTestId('pdf-preview');
     expect(pdf).toHaveAttribute('data-path', `${ROOT}/papers/brief.pdf`);
     expect(pdf).toHaveAttribute('data-title', 'brief.pdf');
+    expect(h.readExplorerBytes).toHaveBeenCalledWith(ROOT, 'papers/brief.pdf');
 
     act(() => {
       useExplorerStore.getState().openFile('legal/contract.docx');
@@ -194,11 +223,14 @@ describe('ExplorerFileView rich document preview', () => {
     const docx = await screen.findByTestId('docx-preview');
     expect(docx).toHaveAttribute('data-path', `${ROOT}/legal/contract.docx`);
     expect(docx).toHaveAttribute('data-title', 'contract.docx');
+    expect(h.readExplorerBytes).toHaveBeenCalledWith(ROOT, 'legal/contract.docx');
+    expect(h.readLibraryBytes).not.toHaveBeenCalled();
 
+    h.readExplorerBytes.mockClear();
     act(() => {
       useExplorerStore.getState().openFile('archive/data.bin');
     });
     expect(await screen.findByText('This is a binary file.')).toBeInTheDocument();
-    expect(h.readBytes).not.toHaveBeenCalled();
+    expect(h.readExplorerBytes).not.toHaveBeenCalled();
   });
 });

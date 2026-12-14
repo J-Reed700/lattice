@@ -290,6 +290,8 @@ export function ExplorerFileView({ root, onAskInChat }: { root: string; onAskInC
             <ExplorerDocumentPreview
               key={fileKey}
               kind={richPreview}
+              root={root}
+              relativePath={openPath}
               filePath={joinExplorerPath(root, openPath)}
               fileName={fileName}
               sizeBytes={data.sizeBytes}

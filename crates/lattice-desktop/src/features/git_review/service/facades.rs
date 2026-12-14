@@ -122,6 +122,10 @@ impl LensesFacade<'_> {
     pub async fn delete(&self, id: &ReviewLensId) -> Result<()> {
         self.0.delete_lens(id).await
     }
+
+    pub async fn read_rubric_file(&self, path: &str) -> Result<String> {
+        self.0.read_rubric_file(path).await
+    }
 }
 
 /// Typed facade for round file listings, file diffs, historical reads, viewed

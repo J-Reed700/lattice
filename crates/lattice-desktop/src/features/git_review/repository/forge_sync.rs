@@ -77,7 +77,7 @@ pub async fn apply_sync(
         update_link_in(&mut tx, review, state).await?;
     }
     if !writes.is_empty() {
-        touch_review_in(&mut tx, review, None, None, now).await?;
+        touch_review_in(&mut tx, review, None, None, None, now).await?;
     }
     tx.commit().await.map_err(save_error)?;
     Ok(writes)

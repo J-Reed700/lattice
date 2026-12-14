@@ -100,6 +100,9 @@ pub struct SnapshotAppend<'a> {
     pub files: &'a [FileChange],
     /// The review's new comparison, when the round comes from changing it.
     pub comparison: Option<&'a ComparisonSpec>,
+    /// The review's new canonical root, when a comparison change moves or clears
+    /// the folder root (`None` keeps the existing `git_reviews.root`).
+    pub root: Option<Option<&'a str>>,
     /// The review's new title, with a new comparison: for a review still named
     /// after its old one.
     pub title: Option<&'a str>,

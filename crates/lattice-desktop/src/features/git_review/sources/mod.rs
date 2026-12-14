@@ -20,6 +20,7 @@ use lattice_core::domain::git_review::{
 };
 use lattice_core::shared::{AppError, Result};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 
 /// Physical memory guard for a single file read during a folder review (16 MiB).
 ///
@@ -52,17 +53,26 @@ pub fn non_git_sources() -> Sources {
     }
 }
 
+/// Baseline data from Round 1 plus the paths that currently carry discussions,
+/// used when refreshing a [`ComparisonSpec::FolderBaseline`] review.
+pub struct FolderBaselineInput<'a> {
+    pub files: &'a [FileChange],
+    pub kept: &'a KeptTexts,
+    pub discussed_paths: &'a HashSet<RepoPath>,
+}
+
 /// Captures a non-Git [`ComparisonSpec`] into files, kept blobs, and a
 /// deterministic fingerprint.
 ///
 /// For [`ComparisonSpec::FolderBaseline`], `previous_baseline` is `None` on
-/// Round 1 (snapshotting every file as `Added`) and `Some((round_1_files,
-/// round_1_kept))` on refreshes (diffing current disk state against Round 1).
+/// Round 1 (snapshotting every file as `Added`) and `Some(...)` on refreshes
+/// (diffing current disk state against Round 1 while preserving untouched files
+/// that still carry discussions).
 pub async fn capture_non_git(
     spec: &ComparisonSpec,
     documents: &dyn ReviewDocumentPort,
     diff: &dyn TextDiffPort,
-    previous_baseline: Option<(&[FileChange], &KeptTexts)>,
+    previous_baseline: Option<FolderBaselineInput<'_>>,
 ) -> Result<NonGitCapture> {
     match spec {
         ComparisonSpec::Document { head } => document::capture_single(head, documents, diff).await,
@@ -80,6 +90,35 @@ pub async fn capture_non_git(
             "capture_non_git was called with a Git comparison.".to_owned(),
         )),
     }
+}
+
+/// Resolves `root/rel_path` strictly inside canonicalized `root` before reading,
+/// preventing a swapped symlink from escaping the folder root during fallback
+/// blob hydration.
+async fn read_contained_folder_file(
+    documents: &dyn ReviewDocumentPort,
+    root: &str,
+    rel_path: &str,
+) -> Result<lattice_core::application::ports::review_document::ReviewDocumentContent> {
+    let canonical_root = tokio::fs::canonicalize(root).await.map_err(|error| {
+        AppError::FileRead {
+            path: root.to_owned(),
+            reason: error.to_string(),
+        }
+    })?;
+    let joined = canonical_root.join(rel_path);
+    let canonical_target = tokio::fs::canonicalize(&joined).await.map_err(|error| {
+        AppError::FileRead {
+            path: rel_path.to_owned(),
+            reason: error.to_string(),
+        }
+    })?;
+    if !canonical_target.starts_with(&canonical_root) {
+        return Err(AppError::InvalidInput(format!(
+            "Refused to read `{rel_path}` because it resolves outside the reviewed folder."
+        )));
+    }
+    documents.read_disk_file(&canonical_target).await
 }
 
 /// Attempts to repopulate any missing non-binary text blob for a non-Git file
@@ -131,8 +170,11 @@ pub async fn fallback_kept_texts(
         ComparisonSpec::FolderBaseline { root } => {
             if let Some(new_blob) = &file.new {
                 if kept.text(&new_blob.id).is_none() {
-                    let path = std::path::Path::new(root).join(file.path.as_str());
-                    check_source(documents.read_disk_file(&path).await, &new_blob.id, kept);
+                    check_source(
+                        read_contained_folder_file(documents, root, file.path.as_str()).await,
+                        &new_blob.id,
+                        kept,
+                    );
                 }
             }
         }
@@ -142,14 +184,20 @@ pub async fn fallback_kept_texts(
         } => {
             if let Some(old_blob) = &file.old {
                 if kept.text(&old_blob.id).is_none() {
-                    let path = std::path::Path::new(base_root).join(file.path.as_str());
-                    check_source(documents.read_disk_file(&path).await, &old_blob.id, kept);
+                    check_source(
+                        read_contained_folder_file(documents, base_root, file.path.as_str()).await,
+                        &old_blob.id,
+                        kept,
+                    );
                 }
             }
             if let Some(new_blob) = &file.new {
                 if kept.text(&new_blob.id).is_none() {
-                    let path = std::path::Path::new(head_root).join(file.path.as_str());
-                    check_source(documents.read_disk_file(&path).await, &new_blob.id, kept);
+                    check_source(
+                        read_contained_folder_file(documents, head_root, file.path.as_str()).await,
+                        &new_blob.id,
+                        kept,
+                    );
                 }
             }
         }

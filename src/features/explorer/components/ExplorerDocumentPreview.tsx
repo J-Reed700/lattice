@@ -1,11 +1,10 @@
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
 
 import { useQuery } from '@tanstack/react-query';
 import DOMPurify from 'dompurify';
 import { FileQuestion } from 'lucide-react';
 
 import { useApi } from '@/contexts/ApiContext';
-import { readSourceBytes } from '@/features/reading/hooks/readSourceFile';
 import { formatBytes } from '@/utils/formatters';
 
 import { imageMimeType, type ExplorerBinaryPreviewKind, type ExplorerTextPreviewKind } from '../model/previewKind';
@@ -48,6 +47,8 @@ export type ExplorerDocumentPreviewProps =
     }
   | {
       kind: ExplorerBinaryPreviewKind;
+      root: string;
+      relativePath: string;
       filePath: string;
       fileName: string;
       sizeBytes: number;
@@ -82,11 +83,13 @@ function SvgPreview({ text, fileName }: { text: string; fileName: string }) {
 }
 
 function RasterImagePreview({
-  filePath,
+  root,
+  relativePath,
   fileName,
   sizeBytes,
 }: {
-  filePath: string;
+  root: string;
+  relativePath: string;
   fileName: string;
   sizeBytes: number;
 }) {
@@ -94,11 +97,11 @@ function RasterImagePreview({
   const [renderFailed, setRenderFailed] = useState(false);
 
   const imageQuery = useQuery({
-    queryKey: ['explorer', 'image-preview', filePath] as const,
+    queryKey: ['explorer', 'image-preview', root, relativePath] as const,
     queryFn: async () => {
-      const result = await readSourceBytes(filePath, api);
+      const result = await api.explorerReadFileBytes(root, relativePath);
       if (!result.ok) throw new Error(result.error || 'Preview unavailable');
-      return `data:${imageMimeType(filePath)};base64,${bytesToBase64(result.data)}`;
+      return `data:${imageMimeType(relativePath)};base64,${bytesToBase64(result.data)}`;
     },
     retry: false,
     staleTime: 0,
@@ -130,6 +133,57 @@ function RasterImagePreview({
   );
 }
 
+function ExplorerBinaryDocumentPreview({
+  kind,
+  root,
+  relativePath,
+  filePath,
+  fileName,
+  sizeBytes,
+}: {
+  kind: ExplorerBinaryPreviewKind;
+  root: string;
+  relativePath: string;
+  filePath: string;
+  fileName: string;
+  sizeBytes: number;
+}) {
+  const api = useApi();
+  const loadBytes = useCallback(
+    () => api.explorerReadFileBytes(root, relativePath),
+    [api, root, relativePath],
+  );
+
+  if (kind === 'image') {
+    return (
+      <RasterImagePreview
+        root={root}
+        relativePath={relativePath}
+        fileName={fileName}
+        sizeBytes={sizeBytes}
+      />
+    );
+  }
+
+  if (kind === 'pdf') {
+    return (
+      <div className="h-full min-h-0 overflow-hidden" aria-label={`Preview of ${fileName}`}>
+        <Suspense fallback={<p className="px-4 py-3 text-xs text-text-muted">Loading PDF…</p>}>
+          <PDFViewer filePath={filePath} title={fileName} loadBytes={loadBytes} />
+        </Suspense>
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-full min-h-0 overflow-hidden" aria-label={`Preview of ${fileName}`}>
+      <Suspense fallback={<p className="px-4 py-3 text-xs text-text-muted">Loading document…</p>}>
+        <DocxViewer filePath={filePath} title={fileName} loadBytes={loadBytes} />
+      </Suspense>
+    </div>
+  );
+}
+
 /**
  * Rich document and media preview for Explorer files (Markdown, SVG, raster
  * images, PDF, and DOCX). Lazy-loaded from ExplorerFileView so viewer bundles
@@ -151,31 +205,14 @@ export function ExplorerDocumentPreview(props: ExplorerDocumentPreviewProps) {
     return <SvgPreview text={props.text} fileName={props.fileName} />;
   }
 
-  if (props.kind === 'image') {
-    return (
-      <RasterImagePreview
-        filePath={props.filePath}
-        fileName={props.fileName}
-        sizeBytes={props.sizeBytes}
-      />
-    );
-  }
-
-  if (props.kind === 'pdf') {
-    return (
-      <div className="h-full min-h-0 overflow-hidden" aria-label={`Preview of ${props.fileName}`}>
-        <Suspense fallback={<p className="px-4 py-3 text-xs text-text-muted">Loading PDF…</p>}>
-          <PDFViewer filePath={props.filePath} title={props.fileName} />
-        </Suspense>
-      </div>
-    );
-  }
-
   return (
-    <div className="h-full min-h-0 overflow-hidden" aria-label={`Preview of ${props.fileName}`}>
-      <Suspense fallback={<p className="px-4 py-3 text-xs text-text-muted">Loading document…</p>}>
-        <DocxViewer filePath={props.filePath} title={props.fileName} />
-      </Suspense>
-    </div>
+    <ExplorerBinaryDocumentPreview
+      kind={props.kind}
+      root={props.root}
+      relativePath={props.relativePath}
+      filePath={props.filePath}
+      fileName={props.fileName}
+      sizeBytes={props.sizeBytes}
+    />
   );
 }

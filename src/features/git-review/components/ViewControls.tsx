@@ -9,7 +9,7 @@ import type * as Wire from '@/lib/bindings';
 import { cn } from '@/lib/utils';
 
 import { reviewSourceKindOf, type DomainComparisonSpecDto, type ReviewSourceKindDto } from '../api/reviewTypes';
-import { isGitSource, isSingleDocumentReview } from '../model/contentKind';
+import { defaultViewModeFor, isGitSource, isSingleDocumentReview } from '../model/contentKind';
 import { WHITESPACE_PRESETS, whitespacePresetFor } from '../model/diffOptions';
 import { shortcutFor } from '../model/keymap';
 import {
@@ -85,6 +85,8 @@ function widthFor(choice: WidthChoice, current: ColumnWidth): ColumnWidth {
 export interface ViewControlsProps {
   /** Active review, used to tailor view modes (Document/Diff, Redline/Unified/Split). */
   review?: Wire.GitReviewDto;
+  /** Path of the active/focused file so the default mode matches ColumnStrip's `defaultViewModeFor`. */
+  activePath?: string | null;
   className?: string;
 }
 
@@ -92,7 +94,7 @@ export interface ViewControlsProps {
  * How the columns read: document, redline, unified or split, wrapped or not,
  * how wide they are, what whitespace counts, in which order they come.
  */
-export function ViewControls({ review, className }: ViewControlsProps) {
+export function ViewControls({ review, activePath = null, className }: ViewControlsProps) {
   const view = useReviewViewStore(
     useShallow((state) => ({
       diffMode: state.diffMode,
@@ -123,6 +125,14 @@ export function ViewControls({ review, className }: ViewControlsProps) {
   const gitSource = sourceKind === null || isGitSource(sourceKind);
 
   const reviewOverride = review ? view.reviewModes[review.id] : undefined;
+  const computedDefault: ColumnViewMode =
+    comparison && activePath
+      ? defaultViewModeFor({ comparison, path: activePath, storedDiffMode: view.diffMode })
+      : singleDoc
+        ? 'document'
+        : !gitSource
+          ? 'redline'
+          : view.diffMode;
   const modeSwitcher = review ? (
     singleDoc ? (
       <NavigationTabs<ColumnViewMode>
@@ -136,7 +146,7 @@ export function ViewControls({ review, className }: ViewControlsProps) {
       <NavigationTabs<ColumnViewMode>
         label="Diff layout"
         appearance="segmented"
-        value={reviewOverride ?? 'redline'}
+        value={reviewOverride ?? computedDefault}
         options={NON_GIT_COMPARISON_MODES}
         onValueChange={(next) => view.setReviewMode(review.id, next)}
       />
@@ -144,7 +154,7 @@ export function ViewControls({ review, className }: ViewControlsProps) {
       <NavigationTabs<ColumnViewMode>
         label="Diff layout"
         appearance="segmented"
-        value={reviewOverride ?? view.diffMode}
+        value={reviewOverride ?? computedDefault}
         options={GIT_COMPARISON_MODES}
         onValueChange={(next) => {
           view.setReviewMode(review.id, next);

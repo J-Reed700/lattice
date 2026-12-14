@@ -68,6 +68,8 @@ export function ProseDocumentView({
   const markdown = isMarkdownPath(path);
   const [displayMode, setDisplayMode] = useState<DocumentDisplayMode>('lines');
   const [anchorLine, setAnchorLine] = useState<number | null>(null);
+  const [pendingReveal, setPendingReveal] = useState<{ line: number; token: number } | null>(null);
+  const revealTokenRef = useRef(0);
 
   const lines = useMemo(() => textLines(text), [text]);
   const preparedMarkdown = useMemo(
@@ -130,6 +132,13 @@ export function ProseDocumentView({
     [onAdd, path, picked],
   );
 
+  useEffect(() => {
+    if (pendingReveal === null || displayMode !== 'lines') return;
+    const target = scrollerRef.current?.querySelector<HTMLElement>(`[data-prose-line="${pendingReveal.line}"]`);
+    target?.scrollIntoView?.({ block: 'center' });
+    setPendingReveal(null);
+  }, [displayMode, pendingReveal]);
+
   useImperativeHandle(
     ref,
     () => ({
@@ -142,8 +151,8 @@ export function ProseDocumentView({
       currentChange: () => null,
       revealLines: (_side, startLine) => {
         setDisplayMode('lines');
-        const target = scrollerRef.current?.querySelector<HTMLElement>(`[data-prose-line="${startLine}"]`);
-        target?.scrollIntoView?.({ block: 'center' });
+        revealTokenRef.current += 1;
+        setPendingReveal({ line: startLine, token: revealTokenRef.current });
       },
       text: () => null,
       save: () => false,

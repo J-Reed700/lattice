@@ -56,3 +56,18 @@ pub async fn git_review_delete_lens(
     let id = args::lens_id(&id)?;
     Ok(container.git_review().lenses().delete(&id).await?)
 }
+
+/// Loads a user-picked rubric file from disk (`.md`, `.txt`, `.docx`, `.pdf`)
+/// bounded by `MAX_LENS_RUBRIC_BYTES`.
+#[tauri::command]
+#[specta::specta]
+pub async fn git_review_read_rubric_file(
+    path: String,
+    container: State<'_, Container>,
+) -> Result<String, ApiError> {
+    Ok(container
+        .git_review()
+        .lenses()
+        .read_rubric_file(&path)
+        .await?)
+}
