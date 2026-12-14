@@ -21,16 +21,6 @@ use super::pass::prompt::{REVIEW_SYSTEM, VERIFY_SYSTEM};
 use lattice_core::domain::git_review::{ContentKind, ReviewLens, ReviewLensKind};
 use std::borrow::Cow;
 
-/// Prompt-budget cap for custom rubrics in background AI review/verify passes
-/// and one-turn "Review with AI" handoff messages (8,000 UTF-8 bytes).
-///
-/// Documented model context-window protection: a saved rubric may be up to
-/// 256 KiB (`MAX_LENS_RUBRIC_BYTES`), so bounding what enters each pass call
-/// prevents a huge rubric from exhausting the model's context window alongside
-/// the system prompt and diff chunks while keeping the protective backtick
-/// fence intact.
-pub(in crate::features::git_review) const MAX_PASS_RUBRIC_CHARS: usize = 8_000;
-
 const RUBRIC_TRUNCATION_NOTICE: &str = "\n[rubric truncated to fit context budget]";
 const RUBRIC_OMITTED_NOTICE: &str = "[rubric omitted to fit context budget]";
 
@@ -77,12 +67,15 @@ const VERIFY_JSON_GUIDE: &str = "\
 Answer with only a JSON list and no other text, with one item for each comment: \
 {\"n\": 1, \"keep\": true, \"why\": \"a few words\"}.";
 
-/// System instructions for a background AI review pass call.
+/// System instructions for a background AI review pass call, sizing any custom
+/// rubric against `max_system_bytes` (derived from the model's context window
+/// via [`super::pass::plan::system_budget_chars`]).
 pub(in crate::features::git_review) fn pass_review_system(
     lens: &ReviewLens,
     content_kind: ContentKind,
     is_git: bool,
     is_single_document: bool,
+    max_system_bytes: usize,
 ) -> String {
     let effective = lens.effective_kind(content_kind, is_git);
     let rubric = trimmed_rubric(lens);
@@ -138,25 +131,27 @@ pub(in crate::features::git_review) fn pass_review_system(
         DIFF_FORMAT_GUIDE
     };
 
-    let mut out = format!("{role}\n\n{INJECTION_GUARD_REVIEW}\n\n{focus}");
+    let prefix = format!("{role}\n\n{INJECTION_GUARD_REVIEW}\n\n{focus}");
+    let suffix = format!("{format_guide}\n\n{JSON_RESPONSE_GUIDE}");
     if let Some(rubric_text) = rubric {
-        out.push_str("\n\n");
-        out.push_str(&rubric_block(lens, rubric_text, MAX_PASS_RUBRIC_CHARS));
+        let base_bytes = prefix.len().saturating_add(suffix.len()).saturating_add(4);
+        let rubric_room = max_system_bytes.saturating_sub(base_bytes);
+        let block = bounded_rubric_block(lens, rubric_text, rubric_room);
+        format!("{prefix}\n\n{block}\n\n{suffix}")
+    } else {
+        format!("{prefix}\n\n{suffix}")
     }
-    out.push_str("\n\n");
-    out.push_str(format_guide);
-    out.push_str("\n\n");
-    out.push_str(JSON_RESPONSE_GUIDE);
-    out
 }
 
 /// System instructions for the second-pass verification call that checks draft
-/// comments against the lines they point at and the active lens.
+/// comments against the lines they point at and the active lens, sizing any
+/// custom rubric against `max_system_bytes`.
 pub(in crate::features::git_review) fn pass_verify_system(
     lens: &ReviewLens,
     content_kind: ContentKind,
     is_git: bool,
     is_single_document: bool,
+    max_system_bytes: usize,
 ) -> String {
     let effective = lens.effective_kind(content_kind, is_git);
     let rubric = trimmed_rubric(lens);
@@ -171,7 +166,7 @@ pub(in crate::features::git_review) fn pass_verify_system(
         "reviewed material"
     };
     let lens_label = effective.label().to_ascii_lowercase();
-    let mut out = format!(
+    let prefix = format!(
         "You check review comments that someone else wrote about {subject} under a {lens_label} \
          review lens, against the exact lines they point at. For each numbered comment, decide \
          whether to keep it. Keep a comment only if what it says is true of the lines shown, it \
@@ -181,12 +176,48 @@ pub(in crate::features::git_review) fn pass_verify_system(
          on, or that is about material that is fine.\n\n{INJECTION_GUARD_VERIFY}"
     );
     if let Some(rubric_text) = rubric {
-        out.push_str("\n\n");
-        out.push_str(&rubric_block(lens, rubric_text, MAX_PASS_RUBRIC_CHARS));
+        let base_bytes = prefix
+            .len()
+            .saturating_add(VERIFY_JSON_GUIDE.len())
+            .saturating_add(4);
+        let rubric_room = max_system_bytes.saturating_sub(base_bytes);
+        let block = bounded_rubric_block(lens, rubric_text, rubric_room);
+        format!("{prefix}\n\n{block}\n\n{VERIFY_JSON_GUIDE}")
+    } else {
+        format!("{prefix}\n\n{VERIFY_JSON_GUIDE}")
     }
-    out.push_str("\n\n");
-    out.push_str(VERIFY_JSON_GUIDE);
-    out
+}
+
+/// Concise lens header for one-turn "Review with AI" user messages
+/// (`handoff.rs`).
+///
+/// The full custom rubric is already injected into the turn's review context
+/// block (`prompt/render.rs`) sized to the active chat model's context window
+/// via [`chat_lens_note_within`], so the user message only states the active
+/// lens (and references the context rubric when present) without duplicating
+/// or arbitrarily capping the rubric text.
+pub(in crate::features::git_review) fn chat_lens_summary(
+    lens: &ReviewLens,
+    content_kind: ContentKind,
+    is_git: bool,
+    is_single_document: bool,
+) -> Option<String> {
+    let effective = lens.effective_kind(content_kind, is_git);
+    let has_rubric = trimmed_rubric(lens).is_some();
+
+    if lens.kind == ReviewLensKind::Auto
+        && effective == ReviewLensKind::Code
+        && !is_single_document
+        && !has_rubric
+    {
+        return None;
+    }
+
+    let mut out = chat_lens_header(lens, effective, is_single_document);
+    if has_rubric {
+        out.push_str(" Apply the active custom review rubric provided in the review context.");
+    }
+    Some(out)
 }
 
 /// Concise lens framing injected into chat review turns (`prompt/render.rs`)
@@ -198,7 +229,7 @@ pub(in crate::features::git_review) fn pass_verify_system(
 ///
 /// Returns `None` for default `Auto` code reviews with no custom rubric so
 /// standard code review chats stay concise and unchanged.
-pub(in crate::features::git_review) fn chat_lens_note(
+fn chat_lens_note(
     lens: &ReviewLens,
     content_kind: ContentKind,
     is_git: bool,
@@ -323,6 +354,31 @@ fn truncate_rubric(rubric: &str, max_bytes: usize) -> Cow<'_, str> {
     let keep = max_bytes - RUBRIC_TRUNCATION_NOTICE.len();
     let prefix = clip_boundary(rubric, keep).trim_end();
     Cow::Owned(format!("{prefix}{RUBRIC_TRUNCATION_NOTICE}"))
+}
+
+/// Formats a custom rubric block guaranteed to fit within `max_block_bytes`
+/// bytes while keeping its protective backtick fence and closing tag intact.
+fn bounded_rubric_block(lens: &ReviewLens, rubric: &str, max_block_bytes: usize) -> String {
+    if max_block_bytes == 0 {
+        return RUBRIC_OMITTED_NOTICE.to_owned();
+    }
+    let empty_block = rubric_block(lens, "", 1);
+    if max_block_bytes <= empty_block.len() {
+        return RUBRIC_OMITTED_NOTICE.to_owned();
+    }
+    let mut budget = max_block_bytes.saturating_sub(empty_block.len());
+    for _ in 0..3 {
+        let candidate = rubric_block(lens, rubric, budget);
+        if candidate.len() <= max_block_bytes {
+            return candidate;
+        }
+        let excess = candidate.len().saturating_sub(max_block_bytes);
+        if excess >= budget {
+            return RUBRIC_OMITTED_NOTICE.to_owned();
+        }
+        budget -= excess;
+    }
+    RUBRIC_OMITTED_NOTICE.to_owned()
 }
 
 fn rubric_block(lens: &ReviewLens, rubric: &str, max_rubric_bytes: usize) -> String {

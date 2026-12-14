@@ -24,9 +24,11 @@ use lattice_core::application::contracts::git_review::{
 };
 use lattice_core::domain::git_review::comparison::default_title;
 use lattice_core::domain::git_review::{
-    BlobId, ComparisonSpec, DiscussionId, FileChange, ReviewId, ReviewLens, ReviewState, SnapshotId,
+    BlobId, ComparisonSpec, DiscussionId, FileChange, ReviewId, ReviewLens, ReviewState, Side,
+    SnapshotId,
 };
 use lattice_core::shared::{AppError, Result};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// What a refresh found.
@@ -114,12 +116,13 @@ impl GitReviewService {
         lens: ReviewLens,
     ) -> Result<GitReviewDto> {
         let documents = self.documents_port()?;
+        let sink = sources::BlobSink::for_new_review(self.kept_limits.folder_batch_bytes);
         let captured = sources::capture_non_git(
             &asked,
             documents.as_ref(),
             self.diff_port().as_ref(),
             None,
-            self.kept_limits.review_bytes,
+            sink,
         )
         .await?;
         let now = self.now();
@@ -145,12 +148,19 @@ impl GitReviewService {
             truncated: captured.truncated,
             created_at: now,
         };
+        let (inline_blobs, spooled_blobs) = captured.blobs.into_parts();
         let keep = Keep {
-            blobs: &captured.kept,
+            blobs: &inline_blobs,
             review_bytes: self.kept_limits.review_bytes,
         };
         repository::create_review(&self.database, &review, &snapshot, &captured.files, &keep)
             .await?;
+        if let Some(spool) = spooled_blobs {
+            if let Err(error) = spool.flush_to_database(&self.database, &review.id, now).await {
+                let _ = repository::delete_review(&self.database, &review.id).await;
+                return Err(error);
+            }
+        }
         self.review_dto(&review.id, StalenessDto::FRESH).await
     }
 
@@ -332,11 +342,10 @@ impl GitReviewService {
     ) -> Result<RefreshOutcomeDto> {
         let documents = self.documents_port()?;
         let stored = repository::review_discussions(&self.database, &review.id).await?;
-        let discussed_paths: std::collections::HashSet<lattice_core::domain::git_review::RepoPath> =
-            stored
-                .iter()
-                .map(|discussion| discussion.anchor.path.clone())
-                .collect();
+        let discussed_paths: HashSet<lattice_core::domain::git_review::RepoPath> = stored
+            .iter()
+            .map(|discussion| discussion.anchor.path.clone())
+            .collect();
         let same_folder_baseline = !comparison_changes
             && matches!(
                 (&review.comparison, &comparison),
@@ -345,36 +354,32 @@ impl GitReviewService {
                     ComparisonSpec::FolderBaseline { root: next },
                 ) if prev == next
             );
-        let baseline_data = if same_folder_baseline {
-            if let Some(baseline_files) =
-                repository::latest_folder_baseline_files(&self.database, &review.id).await?
-            {
-                let ids: Vec<BlobId> = baseline_files
-                    .iter()
-                    .filter_map(|file| file.new.as_ref().map(|blob| blob.id.clone()))
-                    .collect();
-                let kept = repository::kept_texts(&self.database, &review.id, &ids).await?;
-                Some((baseline_files, kept))
-            } else {
-                None
-            }
+        let baseline_files = if same_folder_baseline {
+            repository::latest_folder_baseline_files(&self.database, &review.id).await?
         } else {
             None
         };
-        let baseline_ref =
-            baseline_data
-                .as_ref()
-                .map(|(files, kept)| sources::FolderBaselineInput {
-                    files: files.as_slice(),
-                    kept,
-                    discussed_paths: &discussed_paths,
-                });
+        let baseline_ref = baseline_files
+            .as_deref()
+            .map(|files| sources::FolderBaselineInput {
+                files,
+                discussed_paths: &discussed_paths,
+                db: &self.database,
+                review_id: &review.id,
+            });
+        let now = self.now();
+        let sink = sources::BlobSink::for_existing_review(
+            &self.database,
+            &review.id,
+            now,
+            self.kept_limits.folder_batch_bytes,
+        );
         let captured = sources::capture_non_git(
             &comparison,
             documents.as_ref(),
             self.diff_port().as_ref(),
             baseline_ref,
-            self.kept_limits.review_bytes,
+            sink,
         )
         .await?;
         if !comparison_changes
@@ -388,45 +393,62 @@ impl GitReviewService {
             });
         }
 
+        let (inline_blobs, _) = captured.blobs.into_parts();
         let read: Vec<DiscussionId> = stored
             .iter()
             .map(|discussion| discussion.id.clone())
             .collect();
-        let mut needed_blobs: Vec<BlobId> = stored
-            .iter()
-            .filter_map(|discussion| discussion.anchor.blob.clone())
-            .collect();
-        for file in &captured.files {
-            if let Some(old) = &file.old {
-                needed_blobs.push(old.id.clone());
-            }
-            if let Some(new) = &file.new {
-                needed_blobs.push(new.id.clone());
-            }
-        }
-        let mut kept_texts =
-            repository::kept_texts(&self.database, &review.id, &needed_blobs).await?;
-        for blob in &captured.kept {
-            kept_texts.insert(blob.id.clone(), blob.text.clone());
-        }
         let next = fresh_id(SnapshotId::parse)?;
-        let session = self.kept_only_session(kept_texts);
-        let reanchoring = {
+        let reanchoring = if stored.is_empty() {
+            Reanchoring::default()
+        } else {
+            let anchored_blobs: HashSet<BlobId> = stored
+                .iter()
+                .filter_map(|discussion| discussion.anchor.blob.clone())
+                .collect();
+            let mut needed_set: HashSet<BlobId> = anchored_blobs.clone();
+            for file in &captured.files {
+                let touches_discussion = discussed_paths.contains(&file.path)
+                    || file
+                        .renamed_from()
+                        .is_some_and(|old| discussed_paths.contains(old))
+                    || discussed_paths.contains(file.path_on(Side::Base))
+                    || file
+                        .new
+                        .as_ref()
+                        .is_some_and(|new| anchored_blobs.contains(&new.id));
+                if touches_discussion {
+                    if let Some(old) = &file.old {
+                        needed_set.insert(old.id.clone());
+                    }
+                    if let Some(new) = &file.new {
+                        needed_set.insert(new.id.clone());
+                    }
+                }
+            }
+            let needed_blobs: Vec<BlobId> = needed_set.iter().cloned().collect();
+            let mut kept_texts =
+                repository::kept_texts(&self.database, &review.id, &needed_blobs).await?;
+            for blob in &inline_blobs {
+                if needed_set.contains(&blob.id) {
+                    kept_texts.insert(blob.id.clone(), blob.text.clone());
+                }
+            }
+            let session = self.kept_only_session(kept_texts);
             let files = captured.files.clone();
-            let next = next.clone();
+            let next_id = next.clone();
             blocking(move || {
                 Ok(reanchor_discussions(
                     &session,
                     &stored,
                     &files,
                     &sources::non_git_sources(),
-                    &next,
+                    &next_id,
                     None,
                 ))
             })
             .await?
         };
-        let now = self.now();
         let title = comparison_changes
             .then(|| retitled(review, &comparison, None))
             .flatten();
@@ -443,7 +465,7 @@ impl GitReviewService {
             created_at: now,
         };
         let keep = Keep {
-            blobs: &captured.kept,
+            blobs: &inline_blobs,
             review_bytes: self.kept_limits.review_bytes,
         };
         repository::append_snapshot(

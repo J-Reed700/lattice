@@ -128,16 +128,29 @@ impl PassRun {
         let lens = params.lens.unwrap_or(context.review.lens);
         let is_git = context.review.comparison.is_git();
         let single_doc = context.review.comparison.is_single_document();
-        let review_system =
-            lens_prompts::pass_review_system(&lens, content_kind, is_git, single_doc);
-        let verify_system =
-            lens_prompts::pass_verify_system(&lens, content_kind, is_git, single_doc);
+        let window_tokens = llm.max_context_tokens();
+        let chars_per_token = llm.chars_per_token();
+        let budget = plan::unit_chars(window_tokens, chars_per_token);
+        let system_budget = plan::system_budget_chars(window_tokens, chars_per_token);
+        let review_system = lens_prompts::pass_review_system(
+            &lens,
+            content_kind,
+            is_git,
+            single_doc,
+            system_budget,
+        );
+        let verify_system = lens_prompts::pass_verify_system(
+            &lens,
+            content_kind,
+            is_git,
+            single_doc,
+            system_budget,
+        );
         let files = listing
             .files
             .into_iter()
             .map(|file| (file.path.clone(), file))
             .collect();
-        let budget = plan::unit_chars(llm.max_context_tokens(), llm.chars_per_token());
         Ok(Self {
             service,
             llm,

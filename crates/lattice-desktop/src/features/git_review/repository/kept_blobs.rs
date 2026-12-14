@@ -20,20 +20,10 @@ fn save_error(error: impl std::fmt::Display) -> AppError {
     AppError::Database(format!("Failed to keep a version of a file: {error}"))
 }
 
-/// Keeps `blobs` for the review and drops what its bound `cap` no longer has
-/// room for. `latest` is the round being written: a version is needed while
-/// some round listed it for a file that this round lists too, since that is a
-/// comparison a person can still ask for.
-///
-/// For non-Git reviews (documents and git-less folders), blobs referenced by
-/// the active round or Round 1 baseline have no Git object database fallback,
-/// so they are protected from eviction.
-pub(super) async fn keep_in(
+async fn upsert_blobs_in(
     tx: &mut WriteTx,
     review: &ReviewId,
-    latest: &SnapshotId,
     blobs: &[KeptBlob],
-    cap: u64,
     now: i64,
 ) -> Result<()> {
     for blob in blobs {
@@ -53,6 +43,44 @@ pub(super) async fn keep_in(
         .await
         .map_err(save_error)?;
     }
+    Ok(())
+}
+
+/// Persists one bounded batch of kept blobs for an existing review in its own
+/// short write transaction, without running eviction. Streaming folder
+/// captures flush through this helper so peak RAM and per-transaction WAL
+/// growth stay bounded regardless of total folder size.
+pub async fn store_kept_blobs_batch(
+    db: &Database,
+    review: &ReviewId,
+    blobs: &[KeptBlob],
+    now: i64,
+) -> Result<()> {
+    if blobs.is_empty() {
+        return Ok(());
+    }
+    let mut tx = db.begin_write().await.map_err(save_error)?;
+    upsert_blobs_in(&mut tx, review, blobs, now).await?;
+    tx.commit().await.map_err(save_error)
+}
+
+/// Keeps `blobs` for the review and drops what its bound `cap` no longer has
+/// room for. `latest` is the round being written: a version is needed while
+/// some round listed it for a file that this round lists too, since that is a
+/// comparison a person can still ask for.
+///
+/// For non-Git reviews (documents and git-less folders), blobs referenced by
+/// the active round or Round 1 baseline have no Git object database fallback,
+/// so they are protected from eviction.
+pub(super) async fn keep_in(
+    tx: &mut WriteTx,
+    review: &ReviewId,
+    latest: &SnapshotId,
+    blobs: &[KeptBlob],
+    cap: u64,
+    now: i64,
+) -> Result<()> {
+    upsert_blobs_in(tx, review, blobs, now).await?;
     let protected = protected_non_git_blobs_in(tx, review, latest).await?;
     let held = held_in(tx, review, latest, &protected).await?;
     for blob in eviction_protecting(&held, &protected, cap) {
@@ -173,6 +201,27 @@ async fn held_in(
             })
         })
         .collect()
+}
+
+/// Loads the kept text for a single `blob` on demand (primary-key lookup),
+/// avoiding bulk-loading an entire folder's baseline blobs into RAM.
+pub async fn kept_text(db: &Database, review: &ReviewId, id: &BlobId) -> Result<Option<String>> {
+    let mut read = db
+        .begin_read()
+        .await
+        .map_err(db_error("read the kept version"))?;
+    let text: Option<String> = sqlx::query_scalar(
+        "SELECT text FROM git_review_kept_blobs WHERE review_id = ?1 AND blob = ?2",
+    )
+    .bind(review.as_str())
+    .bind(id.as_str())
+    .fetch_optional(&mut *read)
+    .await
+    .map_err(db_error("read the kept version"))?;
+    read.commit()
+        .await
+        .map_err(db_error("read the kept version"))?;
+    Ok(text)
 }
 
 /// The kept text of each of `ids` that the review kept.

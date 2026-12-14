@@ -48,7 +48,7 @@ import { useReviewThread } from '../hooks/useReviewThread';
 import { useReviewThreadHost } from '../hooks/useReviewThreadHost';
 import { useZoomFlip } from '../hooks/useZoomFlip';
 import { describeNoChanges } from '../model/comparison';
-import { defaultViewModeFor, isGitSource } from '../model/contentKind';
+import { defaultViewModeFor, isGitSource, isSingleDocumentReview } from '../model/contentKind';
 import { EMPTY_FILTER, type Filter } from '../model/filter';
 import { REVIEW_START_PATH } from '../model/paths';
 import { stepZoom, type ZoomLevel } from '../model/zoom';
@@ -356,6 +356,11 @@ function ReviewWorkspace({ reviewId }: { reviewId: string }) {
       cycleToolbar,
       toggleDiffMode: () => {
         const state = useReviewViewStore.getState();
+        if (reviewComparison && isSingleDocumentReview(reviewComparison)) {
+          const active = state.reviewModes[reviewId] === 'unified' ? 'unified' : 'document';
+          state.setReviewMode(reviewId, active === 'unified' ? 'document' : 'unified');
+          return;
+        }
         const activePath = state.focusedPath ?? shown[0]?.path ?? null;
         const currentMode =
           state.reviewModes[reviewId] ??

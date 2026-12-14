@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type MouseEvent, type ReactNode, type Ref } from 'react';
+import { useCallback, useImperativeHandle, useMemo, useRef, useState, type MouseEvent, type ReactNode, type Ref } from 'react';
 
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Plus } from 'lucide-react';
@@ -6,6 +6,7 @@ import { Plus } from 'lucide-react';
 import type * as Wire from '@/lib/bindings';
 import { cn } from '@/lib/utils';
 
+import { useVirtualizedBlockReveal } from '../hooks/useVirtualizedBlockReveal';
 import { selectedRange } from '../model/anchors';
 import { buildProseRedline, type RedlineRow } from '../model/proseDiff';
 import { useReviewViewStore, type LineSelection } from '../stores/reviewViewStore';
@@ -130,20 +131,26 @@ export function ProseRedlineView({
     overscan: VIRTUAL_OVERSCAN,
   });
 
-  useEffect(() => {
-    if (reveal === null) return;
-    const container = scrollerRef.current;
-    if (!container) return;
+  const virtualItems = virtualizer.getVirtualItems();
+  const virtualRangeKey =
+    virtualItems.length === 0
+      ? 'empty'
+      : `${virtualItems[0].index}:${virtualItems[virtualItems.length - 1].index}:${virtualItems.length}`;
+
+  const targetBlockIndex = useMemo(() => {
+    if (reveal === null || rows.length === 0) return null;
     const rowIndex = rows.findIndex((row) => blocksByRowKey.get(row.key)?.some((block) => block.key === reveal));
-    if (rowIndex >= 0) {
-      virtualizer.scrollToIndex(rowIndex, { align: 'center' });
-    }
-    const target = container.querySelector<HTMLElement>(`[data-block-key="${escapeAttr(reveal)}"]`);
-    if (target) {
-      target.scrollIntoView?.({ block: 'center' });
-      onRevealed?.(reveal);
-    }
-  }, [blocksByRowKey, onRevealed, reveal, rows, virtualizer]);
+    return rowIndex >= 0 ? rowIndex : null;
+  }, [blocksByRowKey, reveal, rows]);
+
+  useVirtualizedBlockReveal({
+    containerRef: scrollerRef,
+    reveal,
+    targetIndex: targetBlockIndex,
+    virtualizer,
+    virtualRangeKey,
+    onRevealed,
+  });
 
   const handleRowClick = useCallback(
     (row: RedlineRow, event: MouseEvent<HTMLButtonElement>) => {
@@ -229,8 +236,6 @@ export function ProseRedlineView({
     }),
     [changedIndices, path, rows, virtualizer],
   );
-
-  const virtualItems = virtualizer.getVirtualItems();
 
   return (
     <div

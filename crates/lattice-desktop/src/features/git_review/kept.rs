@@ -56,12 +56,19 @@ pub const REVIEW_MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// The wall-clock time a round spends reading versions to keep.
 pub const READ_BUDGET: Duration = Duration::from_secs(2);
 
+/// Physical RAM and SQLite write-transaction batch buffer for streaming
+/// non-Git folder text blobs (4 MiB). Keeps peak memory and per-transaction
+/// WAL growth bounded regardless of total folder size without imposing an
+/// arbitrary cap on total baseline or active blobs.
+pub const FOLDER_BATCH_BYTES: u64 = 4 * 1024 * 1024;
+
 /// The bounds on what is kept. A value, so a test can make the room small.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeptLimits {
     pub blob_bytes: u64,
     pub review_bytes: u64,
     pub read_budget: Duration,
+    pub folder_batch_bytes: u64,
 }
 
 impl Default for KeptLimits {
@@ -70,6 +77,7 @@ impl Default for KeptLimits {
             blob_bytes: BLOB_MAX_BYTES,
             review_bytes: REVIEW_MAX_BYTES,
             read_budget: READ_BUDGET,
+            folder_batch_bytes: FOLDER_BATCH_BYTES,
         }
     }
 }

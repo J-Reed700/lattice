@@ -8,6 +8,7 @@ import type { ChatFigure } from '@/components/TiptapEditor/extensions/chatImage'
 import { NavigationTabs } from '@/components/ui/NavigationTabs';
 import { cn } from '@/lib/utils';
 
+import { useVirtualizedBlockReveal } from '../hooks/useVirtualizedBlockReveal';
 import { selectedRange, textLines } from '../model/anchors';
 import { isMarkdownPath } from '../model/contentKind';
 import { prepareMarkdown } from '../model/forgeMarkdown';
@@ -27,11 +28,6 @@ const NO_PICTURES: readonly ChatFigure[] = [];
 const PAGE_OVERLAP_PX = 48;
 const INITIAL_VIRTUAL_RECT = { width: 760, height: 800 };
 const VIRTUAL_OVERSCAN = 20;
-
-const escapeAttr = (value: string): string =>
-  typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-    ? CSS.escape(value)
-    : value.replace(/["\\]/g, '\\$&');
 
 export interface ProseDocumentViewProps {
   path: string;
@@ -121,23 +117,34 @@ export function ProseDocumentView({
     overscan: VIRTUAL_OVERSCAN,
   });
 
+  const virtualItems = virtualizer.getVirtualItems();
+  const virtualRangeKey =
+    virtualItems.length === 0
+      ? 'empty'
+      : `${virtualItems[0].index}:${virtualItems[virtualItems.length - 1].index}:${virtualItems.length}`;
+
+  const targetBlockIndex = useMemo(() => {
+    if (reveal === null || lines.length === 0) return null;
+    const matched = blocks.find((block) => block.key === reveal);
+    if (!matched) return null;
+    return Math.min(Math.max(0, matched.endLine - 1), lines.length - 1);
+  }, [blocks, lines.length, reveal]);
+
   useEffect(() => {
-    if (reveal === null) return;
-    const container = scrollerRef.current;
-    if (!container) return;
-    if (displayMode === 'lines' && lines.length > 0) {
-      const matched = blocks.find((block) => block.key === reveal);
-      if (matched) {
-        const index = Math.min(Math.max(0, matched.endLine - 1), lines.length - 1);
-        virtualizer.scrollToIndex(index, { align: 'center' });
-      }
+    if (reveal !== null && displayMode === 'rendered' && targetBlockIndex !== null) {
+      setDisplayMode('lines');
     }
-    const target = container.querySelector<HTMLElement>(`[data-block-key="${escapeAttr(reveal)}"]`);
-    if (target) {
-      target.scrollIntoView?.({ block: 'center' });
-      onRevealed?.(reveal);
-    }
-  }, [blocks, displayMode, lines.length, onRevealed, reveal, virtualizer]);
+  }, [displayMode, reveal, targetBlockIndex]);
+
+  useVirtualizedBlockReveal({
+    containerRef: scrollerRef,
+    reveal,
+    targetIndex: targetBlockIndex,
+    virtualizer,
+    virtualRangeKey,
+    onRevealed,
+    enabled: displayMode === 'lines' || targetBlockIndex === null,
+  });
 
   const handleLineClick = useCallback(
     (lineNo: number, event: MouseEvent<HTMLButtonElement>) => {
@@ -201,8 +208,6 @@ export function ProseDocumentView({
     }),
     [],
   );
-
-  const virtualItems = virtualizer.getVirtualItems();
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg" data-testid="prose-document-view">

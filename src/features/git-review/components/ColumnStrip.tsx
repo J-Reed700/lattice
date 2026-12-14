@@ -14,7 +14,7 @@ import { useColumnNavigation } from '../hooks/useColumnNavigation';
 import { useColumnStripActions } from '../hooks/useColumnStripActions';
 import { sameSelection } from '../model/anchors';
 import { columnWidth, defaultColumnPx, dividersBefore, layoutColumns, orderColumns } from '../model/columns';
-import { defaultViewModeFor } from '../model/contentKind';
+import { defaultViewModeFor, isSingleDocumentReview } from '../model/contentKind';
 import { groupByColumn } from '../model/discussions';
 import { focusColumnPx, opensUnchangedLines, type ZoomLevel } from '../model/zoom';
 import { useDiscussionViewStore } from '../stores/discussionViewStore';
@@ -128,12 +128,22 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
   );
   // In focus every column is a page as wide as the strip, and none is folded or marked off by a divider.
   const focus = zoom === 'focus';
-  const widthMode =
-    reviewModeOverride === 'split'
-      ? 'split'
-      : reviewModeOverride === 'unified' || reviewModeOverride === 'redline' || reviewModeOverride === 'document'
+  const comparisonSpec = review.comparison as DomainComparisonSpecDto;
+  const singleDoc = isSingleDocumentReview(comparisonSpec);
+  const effectiveReviewMode =
+    singleDoc && reviewModeOverride !== undefined
+      ? reviewModeOverride === 'unified'
         ? 'unified'
-        : mode;
+        : 'document'
+      : reviewModeOverride;
+  const widthMode =
+    effectiveReviewMode === 'split'
+      ? 'split'
+      : effectiveReviewMode === 'unified' || effectiveReviewMode === 'redline' || effectiveReviewMode === 'document'
+        ? 'unified'
+        : singleDoc
+          ? 'unified'
+          : mode;
   const defaultPx = focus
     ? focusColumnPx(stripPx, defaultColumnPx(defaultWidth, widthMode, stripPx))
     : defaultColumnPx(defaultWidth, widthMode, stripPx);
@@ -293,9 +303,9 @@ export function ColumnStrip({ review, files, onAskChat, zoom = 'strip', changeRe
             const path = file.path;
             const choiceKey = `${snapshotId}|${path}`;
             const viewMode =
-              reviewModeOverride ??
+              effectiveReviewMode ??
               defaultViewModeFor({
-                comparison: review.comparison as DomainComparisonSpecDto,
+                comparison: comparisonSpec,
                 path,
                 storedDiffMode: mode,
               });

@@ -9,15 +9,19 @@
 
 mod document;
 mod folder;
+mod spool;
+
+pub use spool::{BlobSink, BlobSpoolFile, CapturedBlobs};
 
 use crate::features::git_review::fingerprint::Sources;
-use crate::features::git_review::kept::{KeptBlob, KeptTexts};
+use crate::features::git_review::kept::KeptTexts;
 use lattice_core::application::ports::git_repository::TreeSource;
 use lattice_core::application::ports::review_document::ReviewDocumentPort;
 use lattice_core::application::ports::text_diff::TextDiffPort;
 use lattice_core::domain::git_review::{
-    BlobId, ComparisonSpec, DiffOptions, FileChange, HeadKind, LineStats, RepoPath,
+    BlobId, ComparisonSpec, DiffOptions, FileChange, HeadKind, LineStats, RepoPath, ReviewId,
 };
+use lattice_core::shared::persistence::Database;
 use lattice_core::shared::{AppError, Result};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -36,7 +40,8 @@ pub struct NonGitCapture {
     /// document reviews.
     pub root: Option<String>,
     pub files: Vec<FileChange>,
-    pub kept: Vec<KeptBlob>,
+    /// Remaining in-memory blobs plus any overflow batches spooled to disk.
+    pub blobs: CapturedBlobs,
     /// Deterministic source fingerprint stored in `git_review_snapshots.fingerprint`.
     pub fingerprint: String,
     pub head_kind: HeadKind,
@@ -53,15 +58,19 @@ pub fn non_git_sources() -> Sources {
     }
 }
 
-/// Baseline data from Round 1 plus the paths that currently carry discussions,
-/// used when refreshing a [`ComparisonSpec::FolderBaseline`] review.
+/// Baseline metadata from Round 1 plus the paths that currently carry
+/// discussions, used when refreshing a [`ComparisonSpec::FolderBaseline`]
+/// review. Individual baseline texts are loaded on demand from `db` by blob id
+/// while streaming so a large folder never bulk-loads all baseline blobs into
+/// RAM.
 pub struct FolderBaselineInput<'a> {
     pub files: &'a [FileChange],
-    pub kept: &'a KeptTexts,
     pub discussed_paths: &'a HashSet<RepoPath>,
+    pub db: &'a Database,
+    pub review_id: &'a ReviewId,
 }
 
-/// Captures a non-Git [`ComparisonSpec`] into files, kept blobs, and a
+/// Captures a non-Git [`ComparisonSpec`] into files, streamed kept blobs, and a
 /// deterministic fingerprint.
 ///
 /// For [`ComparisonSpec::FolderBaseline`], `previous_baseline` is `None` on
@@ -69,15 +78,16 @@ pub struct FolderBaselineInput<'a> {
 /// (diffing current disk state against the baseline while preserving untouched
 /// files that still carry discussions).
 ///
-/// `kept_budget_bytes` mirrors `KeptLimits::review_bytes` (default 32 MiB): a
-/// physical OOM and SQLite write-transaction memory bound so capturing a huge
-/// folder never buffers gigabytes of file text in RAM.
+/// Extracted file texts are flushed through `sink` in bounded batches so peak
+/// RAM and per-transaction SQLite WAL growth stay bounded regardless of total
+/// folder size, while every file under [`MAX_FOLDER_FILE_BYTES`] still receives
+/// deterministic extraction and retained baseline text.
 pub async fn capture_non_git(
     spec: &ComparisonSpec,
     documents: &dyn ReviewDocumentPort,
     diff: &dyn TextDiffPort,
     previous_baseline: Option<FolderBaselineInput<'_>>,
-    kept_budget_bytes: u64,
+    sink: BlobSink<'_>,
 ) -> Result<NonGitCapture> {
     match spec {
         ComparisonSpec::Document { head } => document::capture_single(head, documents, diff).await,
@@ -85,16 +95,12 @@ pub async fn capture_non_git(
             document::capture_comparison(base, head, documents, diff).await
         }
         ComparisonSpec::FolderBaseline { root } => {
-            folder::capture_baseline(root, documents, diff, previous_baseline, kept_budget_bytes)
-                .await
+            folder::capture_baseline(root, documents, diff, previous_baseline, sink).await
         }
         ComparisonSpec::FolderComparison {
             base_root,
             head_root,
-        } => {
-            folder::capture_comparison(base_root, head_root, documents, diff, kept_budget_bytes)
-                .await
-        }
+        } => folder::capture_comparison(base_root, head_root, documents, diff, sink).await,
         _ => Err(AppError::InternalError(
             "capture_non_git was called with a Git comparison.".to_owned(),
         )),

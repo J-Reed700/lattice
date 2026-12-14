@@ -163,12 +163,11 @@ impl GitReviewService {
             .map(|hidden| format!("The filter leaves out {hidden}.\n\n"))
             .unwrap_or_default();
         let content_kind = classify_paths(list.files.iter().map(|file| file.path.as_str()));
-        let lens_section = lens_prompts::chat_lens_note(
+        let lens_section = lens_prompts::chat_lens_summary(
             &summary.review.lens,
             content_kind,
             summary.review.comparison.is_git(),
             summary.review.comparison.is_single_document(),
-            lens_prompts::MAX_PASS_RUBRIC_CHARS,
         )
         .map(|note| format!("{note}\n\n"))
         .unwrap_or_default();

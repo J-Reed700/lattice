@@ -1,6 +1,6 @@
 import { createRef } from 'react';
 
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -110,5 +110,129 @@ describe('ProseRedlineView', () => {
         ref.current?.revealLines('head', 4_501);
       });
     }).not.toThrow();
+  });
+
+  it('reveals an off-screen comment in a long virtualized redline once mounted, and supports repeated clicks', async () => {
+    const largeBase = Array.from({ length: 5_000 }, (_, i) => `Clause ${i + 1} original`).join('\n');
+    const largeHead = Array.from({ length: 5_000 }, (_, i) =>
+      i === 4_500 ? `Clause ${i + 1} revised` : `Clause ${i + 1} original`,
+    ).join('\n');
+    const largeDiff = {
+      changes: [{ old: { start: 4_501, count: 1 }, new: { start: 4_501, count: 1 }, inline: [] }],
+      added: 1,
+      removed: 1,
+      whitespaceOnly: false,
+    };
+    const blocks = [
+      {
+        key: 'd-redline-deep',
+        side: 'head' as const,
+        startLine: 4_501,
+        endLine: 4_501,
+        note: null,
+        content: <div data-testid="deep-redline-comment">Check revised clause 4501</div>,
+      },
+    ];
+
+    const scrollIntoView = vi.fn();
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const originalScrollTo = HTMLElement.prototype.scrollTo;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    HTMLElement.prototype.scrollTo = function (this: HTMLElement, optionsOrX?: ScrollToOptions | number, y?: number) {
+      const top = typeof optionsOrX === 'number' ? (y ?? 0) : (optionsOrX?.top ?? 0);
+      queueMicrotask(() => {
+        this.scrollTop = top;
+        this.dispatchEvent(new Event('scroll'));
+      });
+    };
+
+    try {
+      const onRevealed = vi.fn();
+      const { rerender } = render(
+        <ProseRedlineView
+          path="long-agreement.md"
+          base={largeBase}
+          head={largeHead}
+          diff={largeDiff}
+          selection={null}
+          onSelect={vi.fn()}
+          blocks={blocks}
+          reveal={null}
+          onRevealed={onRevealed}
+        />,
+      );
+
+      // Row 4501 is NOT initially mounted.
+      expect(document.querySelector('[data-block-key="d-redline-deep"]')).toBeNull();
+
+      rerender(
+        <ProseRedlineView
+          path="long-agreement.md"
+          base={largeBase}
+          head={largeHead}
+          diff={largeDiff}
+          selection={null}
+          onSelect={vi.fn()}
+          blocks={blocks}
+          reveal="d-redline-deep"
+          onRevealed={onRevealed}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(document.querySelector('[data-block-key="d-redline-deep"]')).not.toBeNull();
+        expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' });
+        expect(onRevealed).toHaveBeenCalledWith('d-redline-deep');
+      });
+
+      // Clear reveal, scroll back to top so row unmounts, and jump to the same comment a second time.
+      rerender(
+        <ProseRedlineView
+          path="long-agreement.md"
+          base={largeBase}
+          head={largeHead}
+          diff={largeDiff}
+          selection={null}
+          onSelect={vi.fn()}
+          blocks={blocks}
+          reveal={null}
+          onRevealed={onRevealed}
+        />,
+      );
+      const scroller = screen.getByTestId('prose-redline-view');
+      act(() => {
+        scroller.scrollTop = 0;
+        scroller.dispatchEvent(new Event('scroll'));
+      });
+      await waitFor(() => {
+        expect(document.querySelector('[data-block-key="d-redline-deep"]')).toBeNull();
+      });
+
+      scrollIntoView.mockClear();
+      onRevealed.mockClear();
+
+      rerender(
+        <ProseRedlineView
+          path="long-agreement.md"
+          base={largeBase}
+          head={largeHead}
+          diff={largeDiff}
+          selection={null}
+          onSelect={vi.fn()}
+          blocks={blocks}
+          reveal="d-redline-deep"
+          onRevealed={onRevealed}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(document.querySelector('[data-block-key="d-redline-deep"]')).not.toBeNull();
+        expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' });
+        expect(onRevealed).toHaveBeenCalledWith('d-redline-deep');
+      });
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+      HTMLElement.prototype.scrollTo = originalScrollTo;
+    }
   });
 });

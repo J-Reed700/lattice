@@ -1,7 +1,7 @@
 //! Single-document (`Document`) and two-document (`DocumentComparison`) review
 //! sources.
 
-use super::{hash_bytes, measure_text, sanitize_display_path, NonGitCapture};
+use super::{hash_bytes, measure_text, sanitize_display_path, CapturedBlobs, NonGitCapture};
 use crate::features::git_review::kept::KeptBlob;
 use lattice_core::application::ports::review_document::{
     ReviewDocumentContent, ReviewDocumentPort,
@@ -56,7 +56,7 @@ pub(super) async fn capture_single(
     Ok(NonGitCapture {
         root: None,
         files: vec![file],
-        kept,
+        blobs: CapturedBlobs::inline(kept),
         fingerprint: format!("doc:{head_hash}"),
         head_kind: HeadKind::Worktree,
         truncated: false,
@@ -126,7 +126,7 @@ pub(super) async fn capture_comparison(
     Ok(NonGitCapture {
         root: None,
         files: vec![file],
-        kept,
+        blobs: CapturedBlobs::inline(kept),
         fingerprint: format!("doccmp:{base_hash}:{head_hash}"),
         head_kind: HeadKind::Worktree,
         truncated: false,

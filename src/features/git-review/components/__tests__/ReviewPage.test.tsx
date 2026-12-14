@@ -490,6 +490,36 @@ describe('the keys', () => {
     expect(screen.getByRole('tab', { name: 'Unified', selected: true })).toBeInTheDocument();
   });
 
+  it('toggles only between Document and Diff on s in a single-document review without entering split or mutating global diffMode', async () => {
+    useReviewViewStore.setState({ diffMode: 'split', reviewModes: {} });
+    const singleDocReview = reviewFixture({
+      root: null,
+      comparison: { mode: 'document', head: { kind: 'file', path: '/docs/essay.md' } },
+      sourceKind: 'document',
+    });
+    renderPage({
+      gitReviewGet: vi.fn().mockResolvedValue(ok(singleDocReview)),
+      gitReviewFiles: vi.fn().mockResolvedValue(ok(listFixture(['essay.md']))),
+    });
+    await screen.findByTestId('strip');
+
+    expect(screen.getByRole('tab', { name: 'Document', selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Diff', selected: false })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Split' })).not.toBeInTheDocument();
+
+    press('s');
+    expect(useReviewViewStore.getState().reviewModes.r1).toBe('unified');
+    expect(useReviewViewStore.getState().diffMode).toBe('split');
+    expect(screen.getByRole('tab', { name: 'Diff', selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Document', selected: false })).toBeInTheDocument();
+
+    press('s');
+    expect(useReviewViewStore.getState().reviewModes.r1).toBe('document');
+    expect(useReviewViewStore.getState().diffMode).toBe('split');
+    expect(screen.getByRole('tab', { name: 'Document', selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Diff', selected: false })).toBeInTheDocument();
+  });
+
   it('hands every other key to the columns', async () => {
     renderPage();
     await screen.findByTestId('strip');

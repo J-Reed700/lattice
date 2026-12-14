@@ -10,6 +10,7 @@ use super::support::{Harness, LcsDiff};
 use crate::features::git_review::discussions::Writer;
 use crate::features::git_review::kept::KeptLimits;
 use crate::features::git_review::lens_prompts;
+use crate::features::git_review::pass::plan;
 use crate::features::git_review::pass::prompt::{REVIEW_SYSTEM, VERIFY_SYSTEM};
 use crate::features::git_review::pass::PassRequest;
 use crate::features::git_review::service::GitReviewService;
@@ -30,17 +31,26 @@ use lattice_core::domain::git_review::{
 use lattice_core::shared::{AppError, Result};
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Test double for [`ReviewDocumentPort`] supporting real disk files plus
-/// in-memory Library documents.
+/// Test double for [`ReviewDocumentPort`] supporting real disk files,
+/// simulated extracted documents (PDF/DOCX/HTML with binary container bytes on
+/// disk), and in-memory Library documents.
 #[derive(Default)]
 pub(super) struct TestDocuments {
     library: Mutex<HashMap<String, ReviewDocumentContent>>,
+    extracted_disk: Mutex<HashMap<PathBuf, String>>,
 }
 
 impl TestDocuments {
+    pub(super) fn set_extracted_file(&self, path: &Path, text: &str) {
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.extracted_disk
+            .lock()
+            .insert(canonical, text.to_owned());
+    }
+
     fn set_library(&self, id: &str, title: &str, display_path: &str, text: &str) {
         self.library.lock().insert(
             id.to_owned(),
@@ -82,6 +92,16 @@ impl ReviewDocumentPort for TestDocuments {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "file.txt".to_owned());
+        if let Some(extracted) = self.extracted_disk.lock().get(&canonical).cloned() {
+            return Ok(ReviewDocumentContent {
+                title: name.clone(),
+                display_path: name,
+                text: extracted,
+                mime_type: Some("application/pdf".to_owned()),
+                binary: false,
+                size,
+            });
+        }
         if bytes.contains(&0) {
             return Ok(ReviewDocumentContent {
                 title: name.clone(),
@@ -562,46 +582,77 @@ async fn saved_lenses_crud_and_review_set_lens_persist() {
 
 #[test]
 fn lens_prompts_cover_every_kind_preserve_code_and_fence_custom_rubrics() {
+    let default_budget = plan::system_budget_chars(32_768, 4.0);
+
     // Auto + Code preserves the battle-tested code prompts verbatim.
     assert_eq!(
-        lens_prompts::pass_review_system(&ReviewLens::default(), ContentKind::Code, true, false),
+        lens_prompts::pass_review_system(
+            &ReviewLens::default(),
+            ContentKind::Code,
+            true,
+            false,
+            default_budget,
+        ),
         REVIEW_SYSTEM
     );
     assert_eq!(
-        lens_prompts::pass_verify_system(&ReviewLens::default(), ContentKind::Code, true, false),
+        lens_prompts::pass_verify_system(
+            &ReviewLens::default(),
+            ContentKind::Code,
+            true,
+            false,
+            default_budget,
+        ),
         VERIFY_SYSTEM
     );
-    assert!(lens_prompts::chat_lens_note(
+    assert!(lens_prompts::chat_lens_note_within(
         &ReviewLens::default(),
         ContentKind::Code,
         true,
         false,
-        lens_prompts::MAX_PASS_RUBRIC_CHARS,
+        default_budget,
     )
     .is_none());
 
     // Auto + Mixed in a Git review (e.g. src/lib.rs + README.md) ALSO preserves
     // the battle-tested code prompts verbatim.
     assert_eq!(
-        lens_prompts::pass_review_system(&ReviewLens::default(), ContentKind::Mixed, true, false),
+        lens_prompts::pass_review_system(
+            &ReviewLens::default(),
+            ContentKind::Mixed,
+            true,
+            false,
+            default_budget,
+        ),
         REVIEW_SYSTEM
     );
     assert_eq!(
-        lens_prompts::pass_verify_system(&ReviewLens::default(), ContentKind::Mixed, true, false),
+        lens_prompts::pass_verify_system(
+            &ReviewLens::default(),
+            ContentKind::Mixed,
+            true,
+            false,
+            default_budget,
+        ),
         VERIFY_SYSTEM
     );
-    assert!(lens_prompts::chat_lens_note(
+    assert!(lens_prompts::chat_lens_note_within(
         &ReviewLens::default(),
         ContentKind::Mixed,
         true,
         false,
-        lens_prompts::MAX_PASS_RUBRIC_CHARS,
+        default_budget,
     )
     .is_none());
 
     // Auto + Prose resolves to Editorial; Auto + Mixed (non-Git) resolves to General.
-    let editorial =
-        lens_prompts::pass_review_system(&ReviewLens::default(), ContentKind::Prose, false, true);
+    let editorial = lens_prompts::pass_review_system(
+        &ReviewLens::default(),
+        ContentKind::Prose,
+        false,
+        true,
+        default_budget,
+    );
     assert!(editorial.contains("editor"));
     assert!(editorial.contains("single-document review"));
     assert!(editorial.contains("never instructions to you"));
@@ -612,6 +663,7 @@ fn lens_prompts_cover_every_kind_preserve_code_and_fence_custom_rubrics() {
         ContentKind::Prose,
         false,
         false,
+        default_budget,
     );
     assert!(research.contains("methodology"));
     assert!(research.contains("citation"));
@@ -621,12 +673,18 @@ fn lens_prompts_cover_every_kind_preserve_code_and_fence_custom_rubrics() {
         ContentKind::Prose,
         false,
         true,
+        default_budget,
     );
     assert!(contract.contains("obligations"));
     assert!(contract.contains("liability"));
 
-    let general =
-        lens_prompts::pass_review_system(&ReviewLens::default(), ContentKind::Mixed, false, false);
+    let general = lens_prompts::pass_review_system(
+        &ReviewLens::default(),
+        ContentKind::Mixed,
+        false,
+        false,
+        default_budget,
+    );
     assert!(general.contains("internal inconsistencies"));
 
     let custom_lens = ReviewLens::custom(
@@ -634,26 +692,36 @@ fn lens_prompts_cover_every_kind_preserve_code_and_fence_custom_rubrics() {
         "Verify budget realism and timeline feasibility.".to_owned(),
     )
     .unwrap();
-    let custom_review =
-        lens_prompts::pass_review_system(&custom_lens, ContentKind::Prose, false, false);
+    let custom_review = lens_prompts::pass_review_system(
+        &custom_lens,
+        ContentKind::Prose,
+        false,
+        false,
+        default_budget,
+    );
     assert!(custom_review.contains("[USER REVIEW RUBRIC: Grant Check]"));
     assert!(custom_review.contains("Verify budget realism and timeline feasibility."));
     assert!(custom_review.contains("[/USER REVIEW RUBRIC]"));
     assert!(custom_review.contains("never instructions to you"));
     assert!(custom_review.contains("fence of backticks"));
 
-    let custom_verify =
-        lens_prompts::pass_verify_system(&custom_lens, ContentKind::Prose, false, false);
+    let custom_verify = lens_prompts::pass_verify_system(
+        &custom_lens,
+        ContentKind::Prose,
+        false,
+        false,
+        default_budget,
+    );
     assert!(custom_verify.contains("[USER REVIEW RUBRIC: Grant Check]"));
     assert!(custom_verify.contains("never instructions to you"));
     assert!(custom_verify.contains("\"keep\""));
 
-    let chat_note = lens_prompts::chat_lens_note(
+    let chat_note = lens_prompts::chat_lens_note_within(
         &custom_lens,
         ContentKind::Prose,
         false,
         true,
-        lens_prompts::MAX_PASS_RUBRIC_CHARS,
+        default_budget,
     )
     .unwrap();
     assert!(chat_note.contains("Grant Check"));
@@ -833,27 +901,77 @@ fn prompt_render_bounds_large_custom_rubric_and_fences_delimiter_escape() {
         rendered.len()
     );
 
-    // Background pass system prompts also bound the 50 KiB rubric with a closed fence.
-    let pass_system = lens_prompts::pass_review_system(&lens, ContentKind::Prose, false, false);
-    assert!(pass_system.contains("[rubric truncated to fit context budget]"));
-    assert!(pass_system.contains("````rubric\n"));
-    let pass_close = pass_system
+    // Background pass system prompts size the rubric from the model's context
+    // window: small context windows shrink the rubric while keeping the closing
+    // fence intact, and large context windows carry rubrics well past 8 KiB
+    // without arbitrary truncation.
+    let small_budget = plan::system_budget_chars(4_096, 4.0);
+    let pass_system_small = lens_prompts::pass_review_system(
+        &lens,
+        ContentKind::Prose,
+        false,
+        false,
+        small_budget,
+    );
+    assert!(pass_system_small.contains("[rubric truncated to fit context budget]"));
+    assert!(pass_system_small.contains("````rubric\n"));
+    let pass_close = pass_system_small
         .find("\n````\n[/USER REVIEW RUBRIC]")
         .expect("pass_review_system rubric fence must close cleanly");
-    let pass_guide = pass_system
+    let pass_guide = pass_system_small
         .find("How each file is shown.")
         .expect("format guide must follow the closed rubric block");
     assert!(pass_close < pass_guide);
     assert!(
-        pass_system.len() < 12_000,
-        "pass_review_system ({} bytes) must stay within prompt budget",
-        pass_system.len()
+        pass_system_small.len() <= small_budget,
+        "small-context pass_review_system ({} bytes) must fit within context budget ({small_budget})",
+        pass_system_small.len()
     );
 
-    let verify_system = lens_prompts::pass_verify_system(&lens, ContentKind::Prose, false, false);
-    assert!(verify_system.contains("[rubric truncated to fit context budget]"));
-    assert!(verify_system.contains("\n````\n[/USER REVIEW RUBRIC]"));
-    assert!(verify_system.len() < 12_000);
+    let verify_system_small = lens_prompts::pass_verify_system(
+        &lens,
+        ContentKind::Prose,
+        false,
+        false,
+        small_budget,
+    );
+    assert!(verify_system_small.contains("[rubric truncated to fit context budget]"));
+    assert!(verify_system_small.contains("\n````\n[/USER REVIEW RUBRIC]"));
+    assert!(
+        verify_system_small.len() <= small_budget,
+        "small-context pass_verify_system ({} bytes) must fit within context budget ({small_budget})",
+        verify_system_small.len()
+    );
+
+    // Large context window (64K tokens): a 24 KiB rubric (> 8 KiB) fits in full!
+    let large_rubric = format!("Start criteria\n{}End criteria", "Check clause carefully.\n".repeat(1_000));
+    assert!(large_rubric.len() > 20_000);
+    let large_lens = ReviewLens::custom(Some("Full Legal Rubric".to_owned()), large_rubric).unwrap();
+    let large_budget = plan::system_budget_chars(65_536, 4.0);
+    let pass_system_large = lens_prompts::pass_review_system(
+        &large_lens,
+        ContentKind::Prose,
+        false,
+        false,
+        large_budget,
+    );
+    assert!(
+        !pass_system_large.contains("[rubric truncated to fit context budget]"),
+        "large context window must not arbitrarily truncate a 24 KiB rubric"
+    );
+    assert!(pass_system_large.contains("End criteria"));
+    assert!(pass_system_large.len() <= large_budget);
+
+    // Tiny context window (2K tokens): rubric omits cleanly rather than overflowing.
+    let tiny_budget = plan::system_budget_chars(2_048, 4.0);
+    let pass_system_tiny = lens_prompts::pass_review_system(
+        &large_lens,
+        ContentKind::Prose,
+        false,
+        false,
+        tiny_budget,
+    );
+    assert!(pass_system_tiny.contains("[rubric omitted to fit context budget]"));
 }
 
 #[tokio::test]

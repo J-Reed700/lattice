@@ -281,3 +281,34 @@ fn drafts_are_checked_in_runs_that_fit_the_budget_and_the_count() {
         [VERIFY_MAX_DRAFTS, VERIFY_MAX_DRAFTS, 1]
     );
 }
+
+#[test]
+fn system_budget_scales_with_context_window_without_arbitrary_ceiling() {
+    let small = system_budget_chars(4_096, 4.0);
+    let medium = system_budget_chars(8_192, 4.0);
+    let large = system_budget_chars(32_768, 4.0);
+    let huge = system_budget_chars(131_072, 4.0);
+
+    // Every size reserves room for unit_chars (diff) plus a quarter-window reply.
+    for (window, budget) in [
+        (4_096, small),
+        (8_192, medium),
+        (32_768, large),
+        (131_072, huge),
+    ] {
+        let total =
+            lattice_core::application::ports::llm_port::chars_within_tokens(window, 4.0);
+        assert!(
+            budget + unit_chars(window, 4.0) + total / 4 <= total,
+            "window {window}: system ({budget}) + diff + reply must fit inside total ({total})"
+        );
+    }
+
+    assert!(small < medium);
+    assert!(medium < large);
+    assert!(
+        large > 40_000,
+        "32K context models must get proportionally large instruction budgets, not an 8k cap (got {large})"
+    );
+    assert!(huge > 250_000);
+}

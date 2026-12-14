@@ -135,4 +135,169 @@ describe('ProseDocumentView', () => {
       });
     }).not.toThrow();
   });
+
+  it('reveals an off-screen comment in a long virtualized document once mounted, and supports repeated clicks', async () => {
+    const bigText = Array.from({ length: 5_000 }, (_, i) => `Paragraph line ${i + 1}`).join('\n');
+    const blocks = [
+      {
+        key: 'd-deep',
+        side: 'head' as const,
+        startLine: 4_500,
+        endLine: 4_500,
+        note: null,
+        content: <div data-testid="deep-comment">Deep discussion at line 4500</div>,
+      },
+    ];
+    const scrollIntoView = vi.fn();
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const originalScrollTo = HTMLElement.prototype.scrollTo;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    HTMLElement.prototype.scrollTo = function (this: HTMLElement, optionsOrX?: ScrollToOptions | number, y?: number) {
+      const top = typeof optionsOrX === 'number' ? (y ?? 0) : (optionsOrX?.top ?? 0);
+      queueMicrotask(() => {
+        this.scrollTop = top;
+        this.dispatchEvent(new Event('scroll'));
+      });
+    };
+
+    try {
+      const onRevealed = vi.fn();
+      const { rerender } = render(
+        <ProseDocumentView
+          path="book.md"
+          text={bigText}
+          selection={null}
+          onSelect={vi.fn()}
+          blocks={blocks}
+          reveal={null}
+          onRevealed={onRevealed}
+        />,
+      );
+
+      // Target row 4500 is NOT initially mounted.
+      expect(document.querySelector('[data-block-key="d-deep"]')).toBeNull();
+
+      // First jump to the deep comment.
+      rerender(
+        <ProseDocumentView
+          path="book.md"
+          text={bigText}
+          selection={null}
+          onSelect={vi.fn()}
+          blocks={blocks}
+          reveal="d-deep"
+          onRevealed={onRevealed}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(document.querySelector('[data-block-key="d-deep"]')).not.toBeNull();
+        expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' });
+        expect(onRevealed).toHaveBeenCalledWith('d-deep');
+      });
+
+      // Simulate parent clearing reveal after onRevealed, then user scrolling back to top.
+      rerender(
+        <ProseDocumentView
+          path="book.md"
+          text={bigText}
+          selection={null}
+          onSelect={vi.fn()}
+          blocks={blocks}
+          reveal={null}
+          onRevealed={onRevealed}
+        />,
+      );
+      const scroller = screen.getByTestId('prose-document-view').querySelector<HTMLElement>('.overflow-y-auto');
+      expect(scroller).not.toBeNull();
+      act(() => {
+        if (!scroller) return;
+        scroller.scrollTop = 0;
+        scroller.dispatchEvent(new Event('scroll'));
+      });
+      await waitFor(() => {
+        expect(document.querySelector('[data-block-key="d-deep"]')).toBeNull();
+      });
+
+      scrollIntoView.mockClear();
+      onRevealed.mockClear();
+
+      // Second click on the exact same comment must also scroll, mount, and invoke onRevealed.
+      rerender(
+        <ProseDocumentView
+          path="book.md"
+          text={bigText}
+          selection={null}
+          onSelect={vi.fn()}
+          blocks={blocks}
+          reveal="d-deep"
+          onRevealed={onRevealed}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(document.querySelector('[data-block-key="d-deep"]')).not.toBeNull();
+        expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' });
+        expect(onRevealed).toHaveBeenCalledWith('d-deep');
+      });
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+      HTMLElement.prototype.scrollTo = originalScrollTo;
+    }
+  });
+
+  it('switches from Rendered mode back to Lines when revealing a comment', async () => {
+    const user = userEvent.setup();
+    const scrollIntoView = vi.fn();
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+
+    try {
+      const onRevealed = vi.fn();
+      const blocks = [
+        {
+          key: 'd-rendered',
+          side: 'head' as const,
+          startLine: 3,
+          endLine: 3,
+          note: null,
+          content: <div data-testid="rendered-comment">Inline comment</div>,
+        },
+      ];
+      const { rerender } = render(
+        <ProseDocumentView
+          path="draft.md"
+          text={'# Heading\n\nTarget paragraph.\n'}
+          selection={null}
+          onSelect={vi.fn()}
+          blocks={blocks}
+          reveal={null}
+          onRevealed={onRevealed}
+        />,
+      );
+
+      await user.click(screen.getByRole('tab', { name: 'Rendered' }));
+      expect(screen.getByTestId('rendered-markdown')).toBeInTheDocument();
+
+      rerender(
+        <ProseDocumentView
+          path="draft.md"
+          text={'# Heading\n\nTarget paragraph.\n'}
+          selection={null}
+          onSelect={vi.fn()}
+          blocks={blocks}
+          reveal="d-rendered"
+          onRevealed={onRevealed}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(screen.queryByTestId('rendered-markdown')).not.toBeInTheDocument();
+        expect(document.querySelector('[data-prose-line="3"]')).not.toBeNull();
+        expect(onRevealed).toHaveBeenCalledWith('d-rendered');
+      });
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
 });

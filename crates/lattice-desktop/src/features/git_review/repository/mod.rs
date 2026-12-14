@@ -43,7 +43,7 @@ pub use forge_links::{
 pub use forge_publish::{finish_submission, save_pending_review};
 pub use forge_records::{PendingReview, StoredValidators};
 pub use forge_sync::{apply_sync, ThreadUpdate, ThreadWrites};
-pub use kept_blobs::kept_texts;
+pub use kept_blobs::{kept_text, kept_texts, store_kept_blobs_batch};
 pub use lenses::{delete_lens, list_lenses, save_lens, update_review_lens, SavedReviewLensRecord};
 pub use passes::queue_pass;
 pub use presets::{delete_preset, list_presets, reorder_presets, save_preset, Preset};

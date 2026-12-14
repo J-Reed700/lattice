@@ -1,12 +1,15 @@
 //! Hardening regression tests for non-Git folder reviews:
 //! - Same-size binary edits detected via streaming SHA-256 hashing
 //! - Switching `FolderBaseline` to a different folder starts a fresh baseline
-//! - Filesystem root (`/`) rejected for both baseline and comparison reviews
-//! - Folder capture respects `KeptLimits::review_bytes` without dropping files
+//! - Filesystem root rejected on all platforms for both baseline and comparison
+//! - Folder capture streams past batch and `review_bytes` thresholds without
+//!   losing deterministic extraction, false-positive `Modified` churn, or
+//!   Round 1 baseline diff text
 
 use super::non_git::TestDocuments;
 use super::support::{Harness, LcsDiff};
 use crate::features::git_review::kept::KeptLimits;
+use crate::features::git_review::repository;
 use crate::features::git_review::service::GitReviewService;
 use lattice_core::application::contracts::git_review::ChangeKindDto;
 use lattice_core::application::ports::git_repository::GitOpenerPort;
@@ -156,7 +159,6 @@ async fn switching_folder_baseline_to_different_folder_starts_clean_baseline() {
     assert!(!r3_map.contains_key("only_a.md"));
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn folder_review_rejects_filesystem_root() {
     let h = Harness::new().await;
@@ -166,13 +168,21 @@ async fn folder_review_rejects_filesystem_root() {
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.md"), "hello\n").unwrap();
+    // Cross-platform filesystem root: `/` on Unix, `<drive>:\` on Windows.
+    let fs_root = dir
+        .path()
+        .ancestors()
+        .last()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
 
     let baseline_err = h
         .service
         .create_with_lens(
             None,
             ComparisonSpec::FolderBaseline {
-                root: "/".to_owned(),
+                root: fs_root.clone(),
             },
             None,
             None,
@@ -189,7 +199,7 @@ async fn folder_review_rejects_filesystem_root() {
         .create_with_lens(
             None,
             ComparisonSpec::FolderComparison {
-                base_root: "/".to_owned(),
+                base_root: fs_root,
                 head_root: dir.path().to_string_lossy().into_owned(),
             },
             None,
@@ -204,32 +214,52 @@ async fn folder_review_rejects_filesystem_root() {
 }
 
 #[tokio::test]
-async fn folder_capture_bounds_kept_blobs_to_review_bytes_without_dropping_files() {
+async fn folder_streaming_past_batch_buffer_preserves_extraction_ids_and_baseline_diffs() {
     let h = Harness::new().await;
     let docs = Arc::new(TestDocuments::default());
-    let budget: u64 = 120;
-    let service = Arc::new(
+    let small_limits = KeptLimits {
+        review_bytes: 120,
+        folder_batch_bytes: 120,
+        ..KeptLimits::default()
+    };
+    let streaming_service = Arc::new(
         GitReviewService::new(
             h.database.clone(),
             Arc::clone(&h.opener) as Arc<dyn GitOpenerPort>,
             Arc::new(LcsDiff),
         )
-        .with_kept_limits(KeptLimits {
-            review_bytes: budget,
-            ..KeptLimits::default()
-        })
+        .with_kept_limits(small_limits)
+        .with_documents(Arc::clone(&docs) as Arc<dyn ReviewDocumentPort>),
+    );
+    let large_service = Arc::new(
+        GitReviewService::new(
+            h.database.clone(),
+            Arc::clone(&h.opener) as Arc<dyn GitOpenerPort>,
+            Arc::new(LcsDiff),
+        )
         .with_documents(Arc::clone(&docs) as Arc<dyn ReviewDocumentPort>),
     );
 
     let dir = tempfile::tempdir().unwrap();
-    let content_a = "A".repeat(80);
-    let content_b = "B".repeat(80);
-    let content_c = "C".repeat(80);
-    std::fs::write(dir.path().join("01_a.md"), &content_a).unwrap();
-    std::fs::write(dir.path().join("02_b.md"), &content_b).unwrap();
-    std::fs::write(dir.path().join("03_c.md"), &content_c).unwrap();
+    let path_a = dir.path().join("01_alpha.md");
+    let path_b = dir.path().join("02_beta.md");
+    let path_pdf = dir.path().join("03_contract.pdf");
+    let path_tail = dir.path().join("04_tail.md");
 
-    let created = service
+    let initial_a = "Alpha intro line\n";
+    let initial_b = format!("{}\n", "Beta padding ".repeat(10));
+    let pdf_v1 = "Clause 1: Payment is due within 30 days.\nClause 2: Governing law.\n";
+    let tail_v1 = "Tail line one\nTail line two\nTail line three\n";
+
+    std::fs::write(&path_a, initial_a).unwrap();
+    std::fs::write(&path_b, &initial_b).unwrap();
+    // Raw container bytes contain NUL bytes, just like real PDF/DOCX binaries.
+    std::fs::write(&path_pdf, b"%PDF-1.4\0\x01\x02binary-container-v1").unwrap();
+    docs.set_extracted_file(&path_pdf, pdf_v1);
+    std::fs::write(&path_tail, tail_v1).unwrap();
+
+    // 1. Capture the same folder with tiny streaming batch + review_bytes vs default limits.
+    let small_created = streaming_service
         .create_with_lens(
             None,
             ComparisonSpec::FolderBaseline {
@@ -240,42 +270,209 @@ async fn folder_capture_bounds_kept_blobs_to_review_bytes_without_dropping_files
         )
         .await
         .unwrap();
-    let review_id = ReviewId::parse(&created.id).unwrap();
-    let snap1 = SnapshotId::parse(&created.snapshot.id).unwrap();
-
-    // Every file is still listed in the snapshot (no arbitrary file cap).
-    let listed = service
-        .files(&review_id, &snap1, &Filter::default())
+    let large_created = large_service
+        .create_with_lens(
+            None,
+            ComparisonSpec::FolderBaseline {
+                root: dir.path().to_string_lossy().into_owned(),
+            },
+            None,
+            None,
+        )
         .await
         .unwrap();
-    assert_eq!(listed.files.len(), 3);
 
-    // Total persisted kept_blobs bytes stay within the physical OOM budget.
-    let stored_bytes: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(size), 0) FROM git_review_kept_blobs WHERE review_id = ?",
-    )
-    .bind(review_id.as_str())
-    .fetch_one(&h.pool)
-    .await
-    .unwrap();
-    assert!(
-        u64::try_from(stored_bytes).unwrap_or(u64::MAX) <= budget,
-        "kept_blobs ({stored_bytes} bytes) exceeded review_bytes budget ({budget})"
+    let review_id = ReviewId::parse(&small_created.id).unwrap();
+    let snap1 = SnapshotId::parse(&small_created.snapshot.id).unwrap();
+    let large_snap1 = SnapshotId::parse(&large_created.snapshot.id).unwrap();
+
+    let small_files = repository::snapshot_files(&h.database, &snap1)
+        .await
+        .unwrap();
+    let large_files = repository::snapshot_files(&h.database, &large_snap1)
+        .await
+        .unwrap();
+    assert_eq!(small_files.len(), 4);
+    assert_eq!(large_files.len(), 4);
+
+    // Every file past the batch/review threshold has the EXACT same BlobId and binary=false.
+    for (small_f, large_f) in small_files.iter().zip(large_files.iter()) {
+        assert_eq!(small_f.path, large_f.path);
+        assert!(
+            !small_f.binary,
+            "{} must stay non-binary past batch buffer",
+            small_f.path
+        );
+        assert_eq!(
+            small_f.new.as_ref().map(|b| &b.id),
+            large_f.new.as_ref().map(|b| &b.id),
+            "{} BlobId must be independent of batch/review budget",
+            small_f.path
+        );
+    }
+
+    // 2. Grow an earlier file well past the threshold; untouched later files (including the PDF)
+    //    must NOT falsely appear as Modified.
+    let grown_a = format!("{}\n", "Expanded alpha section ".repeat(15));
+    std::fs::write(&path_a, &grown_a).unwrap();
+    let round2 = streaming_service.refresh(&review_id).await.unwrap();
+    assert_eq!(round2.review.latest_sequence, 2);
+    let snap2 = SnapshotId::parse(&round2.review.snapshot.id).unwrap();
+    let r2_files = streaming_service
+        .files(&review_id, &snap2, &Filter::default())
+        .await
+        .unwrap();
+    let r2_paths: Vec<&str> = r2_files.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(
+        r2_paths,
+        vec!["01_alpha.md"],
+        "growing an earlier file must not falsely mark untouched later files Modified"
     );
 
-    // Files whose text was omitted from kept_blobs still open on demand via fallback_kept_texts.
-    let diff_c = service
+    // 3. Edit the later extracted PDF and tail markdown file in Round 3; baseline text from
+    //    Round 1 must still be retained so both produce real diff stats and diff hunks.
+    let pdf_v2 = "Clause 1: Payment is due within 45 days.\nClause 2: Governing law.\n";
+    let tail_v2 = "Tail line one\nTail line TWO edited\nTail line three\n";
+    std::fs::write(&path_pdf, b"%PDF-1.4\0\x01\x02binary-container-v2").unwrap();
+    docs.set_extracted_file(&path_pdf, pdf_v2);
+    std::fs::write(&path_tail, tail_v2).unwrap();
+
+    let round3 = streaming_service.refresh(&review_id).await.unwrap();
+    assert_eq!(round3.review.latest_sequence, 3);
+    let snap3 = SnapshotId::parse(&round3.review.snapshot.id).unwrap();
+
+    let r3_files = streaming_service
+        .files(&review_id, &snap3, &Filter::default())
+        .await
+        .unwrap();
+    let r3_by_path: HashMap<&str, _> = r3_files
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f))
+        .collect();
+    for edited in ["03_contract.pdf", "04_tail.md"] {
+        let entry = r3_by_path
+            .get(edited)
+            .unwrap_or_else(|| panic!("expected {edited} in Round 3"));
+        assert_eq!(entry.status, ChangeKindDto::Modified);
+        assert!(!entry.binary, "{edited} must remain text-diffable");
+        assert!(
+            entry.added.unwrap_or(0) > 0 && entry.removed.unwrap_or(0) > 0,
+            "{edited} must have real diff stats against Round 1 baseline: {entry:?}"
+        );
+    }
+
+    let pdf_diff = streaming_service
         .file_diff(
             &review_id,
-            &snap1,
-            &RepoPath::parse("03_c.md").unwrap(),
+            &snap3,
+            &RepoPath::parse("03_contract.pdf").unwrap(),
             DiffOptions::default(),
             false,
         )
         .await
         .unwrap();
     assert_eq!(
-        diff_c.head.as_ref().and_then(|s| s.text.as_deref()),
-        Some(content_c.as_str())
+        pdf_diff.base.as_ref().and_then(|s| s.text.as_deref()),
+        Some(pdf_v1)
     );
+    assert_eq!(
+        pdf_diff.head.as_ref().and_then(|s| s.text.as_deref()),
+        Some(pdf_v2)
+    );
+    assert!(
+        !pdf_diff.diff.hunks.is_empty(),
+        "PDF past batch threshold must produce real diff hunks"
+    );
+
+    let tail_diff = streaming_service
+        .file_diff(
+            &review_id,
+            &snap3,
+            &RepoPath::parse("04_tail.md").unwrap(),
+            DiffOptions::default(),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        tail_diff.base.as_ref().and_then(|s| s.text.as_deref()),
+        Some(tail_v1)
+    );
+    assert_eq!(
+        tail_diff.head.as_ref().and_then(|s| s.text.as_deref()),
+        Some(tail_v2)
+    );
+    assert!(
+        !tail_diff.diff.hunks.is_empty(),
+        "tail file past batch threshold must produce real diff hunks"
+    );
+}
+
+#[tokio::test]
+async fn folder_comparison_streams_past_batch_buffer_with_full_diffs() {
+    let h = Harness::new().await;
+    let docs = Arc::new(TestDocuments::default());
+    let service = Arc::new(
+        GitReviewService::new(
+            h.database.clone(),
+            Arc::clone(&h.opener) as Arc<dyn GitOpenerPort>,
+            Arc::new(LcsDiff),
+        )
+        .with_kept_limits(KeptLimits {
+            review_bytes: 100,
+            folder_batch_bytes: 100,
+            ..KeptLimits::default()
+        })
+        .with_documents(Arc::clone(&docs) as Arc<dyn ReviewDocumentPort>),
+    );
+
+    let base_dir = tempfile::tempdir().unwrap();
+    let head_dir = tempfile::tempdir().unwrap();
+
+    let pad = "Shared prefix content ".repeat(8);
+    std::fs::write(base_dir.path().join("01_pad.md"), format!("{pad}old\n")).unwrap();
+    std::fs::write(head_dir.path().join("01_pad.md"), format!("{pad}new\n")).unwrap();
+
+    let base_pdf = base_dir.path().join("02_spec.pdf");
+    let head_pdf = head_dir.path().join("02_spec.pdf");
+    std::fs::write(&base_pdf, b"%PDF-1.4\0base-bytes").unwrap();
+    std::fs::write(&head_pdf, b"%PDF-1.4\0head-bytes").unwrap();
+    docs.set_extracted_file(&base_pdf, "Spec version 1\nBody line\n");
+    docs.set_extracted_file(&head_pdf, "Spec version 2\nBody line\n");
+
+    let created = service
+        .create_with_lens(
+            None,
+            ComparisonSpec::FolderComparison {
+                base_root: base_dir.path().to_string_lossy().into_owned(),
+                head_root: head_dir.path().to_string_lossy().into_owned(),
+            },
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let review_id = ReviewId::parse(&created.id).unwrap();
+    let snap1 = SnapshotId::parse(&created.snapshot.id).unwrap();
+
+    let spec_diff = service
+        .file_diff(
+            &review_id,
+            &snap1,
+            &RepoPath::parse("02_spec.pdf").unwrap(),
+            DiffOptions::default(),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        spec_diff.base.as_ref().and_then(|s| s.text.as_deref()),
+        Some("Spec version 1\nBody line\n")
+    );
+    assert_eq!(
+        spec_diff.head.as_ref().and_then(|s| s.text.as_deref()),
+        Some("Spec version 2\nBody line\n")
+    );
+    assert!(!spec_diff.diff.hunks.is_empty());
 }
