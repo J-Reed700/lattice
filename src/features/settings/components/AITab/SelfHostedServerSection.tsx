@@ -1,0 +1,517 @@
+/**
+ * Unified self-hosted model server connection editor.
+ *
+ * Replaces the separate, inconsistent Ollama and llama.cpp cards with a single
+ * server connection workflow supporting both OpenAI-compatible (`/v1` —
+ * llama.cpp, vLLM, LM Studio, mlx_lm, LiteLLM) and Ollama (`/api/*`) servers,
+ * with automatic protocol detection on Test connection and unified Keychain auth.
+ */
+
+import { useEffect, useRef, useState } from 'react';
+
+import {
+  Button,
+  Input,
+  SettingsRow,
+  SettingsSection,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+} from '@/components/ui';
+import { useApi } from '@/contexts/ApiContext';
+import { probeSelfHostedServer } from '@/features/settings/hooks/connectionProbes';
+import { cn } from '@/lib/utils';
+import { toast } from '@/stores/toastStore';
+
+import { ServerAuthSection } from './ServerAuthSection';
+import { useLlmSettings } from './useLlmSettings';
+import {
+  buildServerSaveUpdates,
+  hasSavedConnectionDetails,
+  isOllamaConnectionSaved,
+  isOllamaModelSharedWithCloud,
+  isOpenAiCompatConnectionSaved,
+  isServerDraftDirty,
+  protocolDefaultUrl,
+  providerForProtocol,
+  readServerDraft,
+  remoteServerForProtocol,
+  SERVER_PROTOCOL_OPTIONS,
+  type SelfHostedServerDraft,
+  type ServerProtocol,
+} from '../../model/selfHostedServer';
+
+export interface SelfHostedServerSectionProps {
+  protocol: ServerProtocol;
+  onProtocolChange: (next: ServerProtocol) => void;
+}
+
+export function SelfHostedServerSection({
+  protocol,
+  onProtocolChange,
+}: SelfHostedServerSectionProps) {
+  const api = useApi();
+  const {
+    llmSettings,
+    authValueSet,
+    authValueStatus = 'ready',
+    saveLlmUpdates,
+    saveAuthHeaderValue,
+  } = useLlmSettings();
+
+  const [draft, setDraft] = useState<SelfHostedServerDraft>(() =>
+    readServerDraft(llmSettings, protocol),
+  );
+  const [headerValueDraft, setHeaderValueDraft] = useState('');
+  const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+  const [discoveredEndpoint, setDiscoveredEndpoint] = useState('');
+  const [isTesting, setIsTesting] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const skipNextProtocolResetRef = useRef(false);
+
+  useEffect(() => {
+    if (skipNextProtocolResetRef.current) {
+      skipNextProtocolResetRef.current = false;
+      return;
+    }
+    setDraft(readServerDraft(llmSettings, protocol));
+    setHeaderValueDraft('');
+    setDiscoveredModels([]);
+    setDiscoveredEndpoint('');
+  }, [llmSettings, protocol]);
+
+  if (!llmSettings) return null;
+
+  const remoteServer = remoteServerForProtocol(protocol);
+  const savedForProtocol = readServerDraft(llmSettings, protocol);
+  const savedHeaderName = savedForProtocol.authHeaderName;
+  const hasSavedHeaderName = Boolean(savedHeaderName.trim());
+  const headerValueStored =
+    protocol === 'openai_compat' ? authValueSet.llamaCpp : authValueSet.ollama;
+  const authStatusKnown = authValueStatus === 'ready';
+  const typedHeaderValue = headerValueDraft.trim();
+
+  const trimmedUrl = draft.url.trim();
+  const trimmedModel = draft.model.trim();
+  const trimmedHeaderName = draft.authHeaderName.trim();
+
+  const keepsExistingSavedHeader =
+    !authStatusKnown && hasSavedHeaderName && trimmedHeaderName === savedHeaderName.trim();
+  const hasConfiguredHeaderValue =
+    Boolean(typedHeaderValue) || headerValueStored || keepsExistingSavedHeader;
+  const hasHeaderMismatch = Boolean(trimmedHeaderName) !== hasConfiguredHeaderValue;
+
+  const hasSavedOpenAi =
+    isOpenAiCompatConnectionSaved(llmSettings) || Boolean(authValueSet.llamaCpp);
+  const hasSavedOllama = isOllamaConnectionSaved(llmSettings) || Boolean(authValueSet.ollama);
+  const ollamaModelSharedWithCloud =
+    protocol === 'ollama' && isOllamaModelSharedWithCloud(llmSettings);
+  const isSelfHostedChatSource =
+    llmSettings.provider === 'llamacpp' || llmSettings.provider === 'ollama';
+  const targetProvider = providerForProtocol(protocol);
+  const isActiveChatProtocol = isSelfHostedChatSource && llmSettings.provider === targetProvider;
+  const canActivateSavedProtocol =
+    isSelfHostedChatSource &&
+    !isActiveChatProtocol &&
+    hasSavedConnectionDetails(llmSettings, protocol);
+  const dirty = isServerDraftDirty(savedForProtocol, draft, headerValueDraft);
+  const protocolMeta =
+    SERVER_PROTOCOL_OPTIONS.find((item) => item.value === protocol) ?? SERVER_PROTOCOL_OPTIONS[0];
+
+  const updateField = (
+    field: keyof Omit<SelfHostedServerDraft, 'protocol'>,
+    value: string,
+  ) => {
+    setDraft((current) => ({ ...current, [field]: value }));
+    if (field === 'url' || field === 'authHeaderName') {
+      setDiscoveredModels([]);
+      setDiscoveredEndpoint('');
+    }
+  };
+
+  const handleProtocolSelect = (nextValue: string) => {
+    const nextProtocol = nextValue as ServerProtocol;
+    if (nextProtocol === protocol) return;
+    onProtocolChange(nextProtocol);
+  };
+
+  const handleTestConnection = async () => {
+    if (!trimmedUrl) {
+      toast.error('Enter a server URL first');
+      return;
+    }
+    if (hasHeaderMismatch) {
+      toast.error('Set both authentication header fields, or clear both');
+      return;
+    }
+
+    setIsTesting(true);
+    try {
+      const canFallbackAcrossProtocols = !headerValueStored || Boolean(typedHeaderValue);
+      const result = await probeSelfHostedServer(
+        {
+          protocol,
+          url: trimmedUrl,
+          model: trimmedModel,
+          authHeaderName: trimmedHeaderName,
+          authHeaderValue: typedHeaderValue,
+          allowProtocolFallback: canFallbackAcrossProtocols,
+        },
+        api,
+      );
+
+      if (!result.ok) {
+        setDiscoveredModels([]);
+        setDiscoveredEndpoint('');
+        toast.error("Couldn't reach the model server", {
+          message:
+            typeof result.details?.details === 'string' ? result.details.details : result.error,
+        });
+        return;
+      }
+
+      const detectedProtocol = result.data.protocol;
+      const models = result.data.models;
+
+      if (detectedProtocol !== protocol) {
+        skipNextProtocolResetRef.current = true;
+        onProtocolChange(detectedProtocol);
+      }
+
+      const detectedOllamaBlockedByCloud =
+        detectedProtocol === 'ollama' && isOllamaModelSharedWithCloud(llmSettings);
+      const detectedSavedDraft =
+        detectedProtocol !== protocol ? readServerDraft(llmSettings, detectedProtocol) : null;
+
+      setDraft((current) => {
+        const nextUtilityModel = detectedSavedDraft
+          ? detectedSavedDraft.utilityModel
+          : current.utilityModel;
+        if (detectedOllamaBlockedByCloud) {
+          return {
+            ...current,
+            protocol: detectedProtocol,
+            url: trimmedUrl,
+            model: '',
+            utilityModel: nextUtilityModel,
+          };
+        }
+        const currentModel = current.model.trim();
+        const nextModel =
+          currentModel && (models.length === 0 || models.includes(currentModel))
+            ? currentModel
+            : (models[0] ?? currentModel);
+        return {
+          ...current,
+          protocol: detectedProtocol,
+          url: trimmedUrl,
+          model: nextModel,
+          utilityModel: nextUtilityModel,
+        };
+      });
+      setDiscoveredModels(models);
+      setDiscoveredEndpoint(result.data.endpoint);
+
+      const protocolLabel =
+        detectedProtocol === 'ollama' ? 'Ollama' : 'OpenAI-compatible';
+      toast.success(
+        result.data.autoDetected
+          ? `Connected — detected ${protocolLabel} server (${models.length} ${models.length === 1 ? 'model' : 'models'})`
+          : `Connected — ${models.length} ${models.length === 1 ? 'model' : 'models'} available`,
+      );
+    } catch (error) {
+      setDiscoveredModels([]);
+      setDiscoveredEndpoint('');
+      toast.error("Couldn't reach the model server", { message: String(error) });
+    } finally {
+      setIsTesting(false);
+    }
+  };
+
+  const handleSaveConnection = async (options?: { activateForChat?: boolean }) => {
+    if (!trimmedUrl) {
+      toast.error('Enter a server URL first');
+      return;
+    }
+    if (hasHeaderMismatch) {
+      toast.error('Set both authentication header fields, or clear both');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      if (typedHeaderValue) {
+        if (!(await saveAuthHeaderValue(remoteServer, typedHeaderValue))) return;
+        setHeaderValueDraft('');
+      }
+      const updates = buildServerSaveUpdates(
+        llmSettings,
+        {
+          ...draft,
+          protocol,
+        },
+        options,
+      );
+      if (await saveLlmUpdates(updates)) {
+        toast.success(
+          options?.activateForChat ? 'Server saved and set for chat' : 'Server connection saved',
+        );
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleUseForChat = async () => {
+    if (dirty) {
+      await handleSaveConnection({ activateForChat: true });
+      return;
+    }
+    setIsSaving(true);
+    try {
+      if (await saveLlmUpdates({ provider: targetProvider })) {
+        toast.success(
+          protocol === 'ollama'
+            ? 'Using Ollama for default chat'
+            : 'Using OpenAI-compatible server for default chat',
+        );
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleApplyBasicAuth = async (encodedHeaderValue: string) => {
+    if (!(await saveAuthHeaderValue(remoteServer, encodedHeaderValue))) return;
+    setDraft((current) => ({ ...current, authHeaderName: 'Authorization' }));
+    setHeaderValueDraft('');
+    if (protocol === 'openai_compat') {
+      await saveLlmUpdates({
+        llamaCpp: {
+          url: trimmedUrl || savedForProtocol.url,
+          model: trimmedModel || savedForProtocol.model,
+          authHeaderName: 'Authorization',
+        },
+      });
+    } else {
+      await saveLlmUpdates({ ollamaAuthHeaderName: 'Authorization' });
+    }
+  };
+
+  const handleClearHeader = async () => {
+    const clearedHeaderUpdate =
+      protocol === 'openai_compat'
+        ? {
+            llamaCpp: {
+              url: trimmedUrl || savedForProtocol.url,
+              model: trimmedModel || savedForProtocol.model,
+              authHeaderName: '',
+            },
+          }
+        : { ollamaAuthHeaderName: '' };
+    if (!(await saveLlmUpdates(clearedHeaderUpdate))) return;
+    if (await saveAuthHeaderValue(remoteServer, null)) {
+      setDraft((current) => ({ ...current, authHeaderName: '' }));
+      setHeaderValueDraft('');
+    }
+  };
+
+  const busy = isTesting || isSaving;
+
+  return (
+    <SettingsSection
+      title="Self-hosted server"
+      description="Connect a local or remote server such as llama.cpp, Ollama, vLLM, or LM Studio."
+    >
+      <SettingsRow label="API format" hint={protocolMeta.hint}>
+        <Tabs variant="pill" value={protocol} onValueChange={handleProtocolSelect}>
+          <TabsList aria-label="Server API format">
+            {SERVER_PROTOCOL_OPTIONS.map((option) => {
+              const savedBadge =
+                (option.value === 'openai_compat' && hasSavedOpenAi) ||
+                (option.value === 'ollama' && hasSavedOllama);
+              return (
+                <TabsTrigger key={option.value} value={option.value} disabled={busy}>
+                  <span>{option.label}</span>
+                  {savedBadge ? (
+                    <span
+                      className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-accent"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                </TabsTrigger>
+              );
+            })}
+          </TabsList>
+        </Tabs>
+      </SettingsRow>
+
+      <SettingsRow label="Server URL" htmlFor="serverUrl">
+        <Input
+          id="serverUrl"
+          type="text"
+          value={draft.url}
+          placeholder={protocolDefaultUrl(protocol)}
+          onChange={(event) => updateField('url', event.target.value)}
+          disabled={busy}
+        />
+      </SettingsRow>
+
+      <SettingsRow
+        label="Model"
+        htmlFor={ollamaModelSharedWithCloud ? undefined : 'serverModel'}
+        hint={
+          ollamaModelSharedWithCloud
+            ? 'Your active cloud provider holds the default chat model slot. Switch Default chat source to Auto or Self-hosted server to set a default Ollama chat model, or assign Ollama models per role in Models & Roles.'
+            : 'Type a model ID or click Test connection to discover models from the server.'
+        }
+        stacked={discoveredModels.length > 0 || ollamaModelSharedWithCloud}
+      >
+        {ollamaModelSharedWithCloud ? (
+          <div className="w-full min-w-0 space-y-2">
+            <p className="text-xs text-text-muted">
+              Managed by your active cloud provider ({llmSettings.provider}). Editing Ollama URL,
+              utility model, or auth here leaves your cloud model untouched.
+            </p>
+            {discoveredModels.length > 0 ? (
+              <div
+                className="flex min-w-0 flex-wrap gap-1.5"
+                role="group"
+                aria-label="Models reported by server"
+              >
+                {discoveredModels.map((modelName) => (
+                  <span
+                    key={modelName}
+                    className="max-w-full truncate rounded-md border border-border-subtle bg-surface px-2.5 py-1 font-mono text-xs text-text-secondary"
+                  >
+                    {modelName}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <div className="w-full min-w-0 space-y-2">
+            <Input
+              id="serverModel"
+              type="text"
+              value={draft.model}
+              list="discoveredServerModels"
+              placeholder={protocol === 'ollama' ? 'e.g. qwen3:8b' : 'Model ID from the server'}
+              onChange={(event) => updateField('model', event.target.value)}
+              disabled={busy}
+            />
+            <datalist id="discoveredServerModels">
+              {discoveredModels.map((modelName) => (
+                <option key={modelName} value={modelName} />
+              ))}
+            </datalist>
+            {discoveredModels.length > 0 ? (
+              <div
+                className="flex min-w-0 flex-wrap gap-1.5"
+                role="group"
+                aria-label="Models reported by server"
+              >
+                {discoveredModels.map((modelName) => {
+                  const selected = trimmedModel === modelName;
+                  return (
+                    <button
+                      key={modelName}
+                      type="button"
+                      aria-pressed={selected}
+                      disabled={busy}
+                      onClick={() => updateField('model', modelName)}
+                      className={cn(
+                        'max-w-full truncate rounded-md border px-2.5 py-1 font-mono text-xs transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                        selected
+                          ? 'border-accent/35 bg-accent-muted font-medium text-accent'
+                          : 'border-border-subtle bg-surface text-text-secondary hover:border-border-default hover:text-text-primary',
+                      )}
+                    >
+                      {modelName}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        )}
+      </SettingsRow>
+
+      <SettingsRow
+        label="Utility model"
+        hint="Optional faster model on this server for routing and short background calls. Leave blank to reuse the chat model or your local utility assignment."
+        htmlFor="serverUtilityModel"
+      >
+        <Input
+          id="serverUtilityModel"
+          type="text"
+          value={draft.utilityModel}
+          list="discoveredServerModels"
+          placeholder="Optional — reuses chat model if blank"
+          onChange={(event) => updateField('utilityModel', event.target.value)}
+          disabled={busy}
+        />
+      </SettingsRow>
+
+      <ServerAuthSection
+        headerNameDraft={draft.authHeaderName}
+        headerValueDraft={headerValueDraft}
+        savedHeaderName={savedHeaderName}
+        headerValueStored={headerValueStored}
+        authValueStatus={authValueStatus}
+        disabled={busy}
+        onHeaderNameChange={(next) => updateField('authHeaderName', next)}
+        onHeaderValueChange={(next) => {
+          setHeaderValueDraft(next);
+          setDiscoveredModels([]);
+          setDiscoveredEndpoint('');
+        }}
+        onApplyBasicAuth={handleApplyBasicAuth}
+        onClearHeader={handleClearHeader}
+      />
+
+      <div className="flex flex-wrap items-center justify-between gap-2 py-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-text-muted">
+          {isActiveChatProtocol ? (
+            <span className="rounded-md bg-accent-muted px-2 py-0.5 font-medium text-accent">
+              Active for chat
+            </span>
+          ) : null}
+          {dirty ? <span className="text-text-secondary">Unsaved changes</span> : null}
+          {discoveredEndpoint
+            ? `${discoveredModels.length} ${discoveredModels.length === 1 ? 'model' : 'models'} from ${discoveredEndpoint}`
+            : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void handleTestConnection()}
+          >
+            {isTesting ? 'Testing…' : 'Test connection'}
+          </Button>
+          {isSelfHostedChatSource && !isActiveChatProtocol && (canActivateSavedProtocol || dirty) ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy || (dirty && !trimmedUrl)}
+              onClick={() => void handleUseForChat()}
+            >
+              {dirty ? 'Save & use for chat' : 'Use for chat'}
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy || !trimmedUrl}
+            onClick={() => void handleSaveConnection()}
+          >
+            {isSaving ? 'Saving…' : 'Save connection'}
+          </Button>
+        </div>
+      </div>
+    </SettingsSection>
+  );
+}

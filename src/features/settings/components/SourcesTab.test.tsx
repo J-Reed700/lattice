@@ -131,10 +131,11 @@ describe('SourcesTab', () => {
     vi.mocked(VaultAPI.checkSourcingAddress).mockResolvedValue({ ok: true, data: true });
   });
 
-  it('lists finders by group with their privacy line and why they are off', async () => {
+  it('lists finders by group with their privacy line, web page reading toggle, and why they are off', async () => {
+    const user = userEvent.setup();
     renderSourcesTab();
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Sources' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Web Sources' })).toBeInTheDocument();
     expect(await screen.findByText('Your query is sent to brave.com under your key.')).toBeInTheDocument();
     expect(screen.getByTestId('status-brave')).toHaveTextContent('Needs your Brave Search key');
     expect(screen.getByTestId('status-searxng')).toHaveTextContent('Needs your SearXNG address');
@@ -142,6 +143,20 @@ describe('SourcesTab', () => {
     expect(screen.getByRole('heading', { name: 'Code hosts' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Internet Archive' })).toBeInTheDocument();
     expect(screen.getByLabelText('Read pages from the Internet Archive')).toBeChecked();
+
+    const readWebPages = screen.getByLabelText('Read web pages');
+    expect(readWebPages).toBeChecked();
+    await user.click(readWebPages);
+    await waitFor(() =>
+      expect(VaultAPI.updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          category: 'search',
+          updates: expect.objectContaining({
+            retrievalTuning: expect.objectContaining({ readWebPages: false }),
+          }),
+        }),
+      ),
+    );
   });
 
   it('saves a key and shows that one is saved, never the key', async () => {

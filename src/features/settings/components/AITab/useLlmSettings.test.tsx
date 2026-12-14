@@ -166,10 +166,10 @@ describe('useLlmSettings', () => {
           <ChatTab />
         </Wrapper>,
       );
-      await waitFor(() => expect(screen.getByLabelText('llama.cpp auth header name')).toHaveValue('X-Llama-Key'));
+      await waitFor(() => expect(screen.getByLabelText('Auth header name')).toHaveValue('X-Llama-Key'));
       expect(screen.queryByText(/without a value in Keychain/)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Clear header' })).not.toBeInTheDocument();
-      expect(screen.getAllByText('Checking Keychain for the saved header value…')).toHaveLength(2);
+      expect(screen.getByText('Checking Keychain for the saved header value…')).toBeInTheDocument();
     });
 
     it('treats errored Keychain status as error, not missing', async () => {
@@ -190,7 +190,7 @@ describe('useLlmSettings', () => {
         </Wrapper>,
       );
       await waitFor(() =>
-        expect(screen.getAllByText('Couldn’t check Keychain status. Saved header settings are preserved.')).toHaveLength(2),
+        expect(screen.getByText('Couldn’t check Keychain status. Saved header settings are preserved.')).toBeInTheDocument(),
       );
       expect(screen.queryByText(/without a value in Keychain/)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Clear header' })).not.toBeInTheDocument();
@@ -213,9 +213,9 @@ describe('useLlmSettings', () => {
           <ChatTab />
         </Wrapper>,
       );
-      await waitFor(() => expect(screen.getAllByRole('button', { name: 'Clear header' })).toHaveLength(2));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Clear header' })).toBeInTheDocument());
       expect(screen.queryByText(/without a value in Keychain/)).not.toBeInTheDocument();
-      expect(screen.getAllByPlaceholderText('Value is set. Type to replace it')).toHaveLength(2);
+      expect(screen.getByPlaceholderText('Value is set. Type to replace it')).toBeInTheDocument();
     });
 
     it('shows the missing-value warning only when Keychain confirms the secret is absent', async () => {
@@ -238,8 +238,7 @@ describe('useLlmSettings', () => {
       await waitFor(() =>
         expect(screen.getByText('Auth header name is saved without a value in Keychain. Enter a value or click Clear header.')).toBeInTheDocument(),
       );
-      expect(screen.getByText('Header name is saved without a value in Keychain. Enter a value or click Clear header.')).toBeInTheDocument();
-      expect(screen.getAllByRole('button', { name: 'Clear header' })).toHaveLength(2);
+      expect(screen.getByRole('button', { name: 'Clear header' })).toBeInTheDocument();
     });
   });
 });
