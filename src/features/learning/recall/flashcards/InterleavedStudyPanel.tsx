@@ -11,6 +11,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { useApi } from '@/contexts/ApiContext';
 import { studyDeckKey } from '@/features/learning/api/learningQueryKeys';
+import { isCardActive, supportsQuiz } from '@/features/learning/recall/flashcards/cardForm';
 import {
   FlashcardSession,
   type FlashcardMode,
@@ -20,10 +21,6 @@ import { cn } from '@/lib/utils';
 
 export interface InterleavedStudyPanelProps {
   decks: StudyDeckSummaryDto[];
-}
-
-function supportsQuiz(card: StudyCardDto) {
-  return (card.format ?? 'multiple_choice') === 'multiple_choice' && card.options.length > 0;
 }
 
 /** What the selected decks have loaded so far, in a shape that stays the same until a deck's data changes. */
@@ -69,9 +66,9 @@ export function InterleavedStudyPanel({ decks }: InterleavedStudyPanelProps) {
     combine: loadedDecks,
   });
 
-  // Collect candidate cards from loaded decks
+  // Collect active candidate cards from loaded decks
   const candidateCards = useMemo(() => {
-    const allCards = loadedSelection.flatMap((d) => d.cards);
+    const allCards = loadedSelection.flatMap((d) => d.cards).filter(isCardActive);
 
     return allCards.filter((card) => {
       if (sessionMode === 'quiz' && !supportsQuiz(card)) {

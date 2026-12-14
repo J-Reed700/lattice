@@ -2,9 +2,7 @@
  * Shared constants and utilities for AI settings sub-tabs.
  */
 
-import type {
-  CustomToolSettings as ApiCustomToolSettings,
-} from '@/types/api/settings';
+import type { CustomToolSettings as ApiCustomToolSettings } from '@/types/api/settings';
 
 export type CustomToolPreset = {
   id: string;
@@ -14,67 +12,15 @@ export type CustomToolPreset = {
   tool: ApiCustomToolSettings;
 };
 
+/**
+ * Starter templates for custom JSON HTTP tools.
+ *
+ * Academic and web search engines (SearXNG, OpenAlex, Crossref, Semantic Scholar,
+ * Europe PMC, Brave, Tavily, Exa) are first-class native finders in
+ * `Settings -> Search & Indexing -> Web Sources`, so presets here focus on
+ * general JSON REST endpoints that are not built into Web Sources.
+ */
 export const CUSTOM_TOOL_PRESETS: CustomToolPreset[] = [
-  {
-    id: 'searxng_search',
-    label: 'SearXNG (self-hosted)',
-    summary: 'Meta-search through your own SearXNG instance (best for privacy and control)',
-    docsUrl: 'https://docs.searxng.org/dev/search_api.html',
-    tool: {
-      enabled: true,
-      name: 'searxng_search',
-      description: 'Search with your SearXNG instance (JSON endpoint)',
-      endpoint: 'https://your-searxng-domain.example/search?format=json',
-      queryParam: 'q',
-      maxResultsParam: null,
-      defaultMaxResults: 5,
-    },
-  },
-  {
-    id: 'openalex_search',
-    label: 'OpenAlex (works)',
-    summary: 'Scholarly works metadata and abstracts index',
-    docsUrl: 'https://docs.openalex.org/',
-    tool: {
-      enabled: true,
-      name: 'openalex_search',
-      description: 'Search scholarly works via OpenAlex (free, no API key)',
-      endpoint: 'https://api.openalex.org/works',
-      queryParam: 'search',
-      maxResultsParam: 'per-page',
-      defaultMaxResults: 10,
-    },
-  },
-  {
-    id: 'crossref_works',
-    label: 'Crossref (works)',
-    summary: 'Publication metadata and DOI discovery',
-    docsUrl: 'https://api.crossref.org/swagger-ui/index.html',
-    tool: {
-      enabled: true,
-      name: 'crossref_works',
-      description: 'Search publication metadata via Crossref (free, no API key)',
-      endpoint: 'https://api.crossref.org/works',
-      queryParam: 'query',
-      maxResultsParam: 'rows',
-      defaultMaxResults: 10,
-    },
-  },
-  {
-    id: 'europe_pmc_search',
-    label: 'Europe PMC',
-    summary: 'Biomedical literature and preprints',
-    docsUrl: 'https://europepmc.org/RestfulWebService',
-    tool: {
-      enabled: true,
-      name: 'europe_pmc_search',
-      description: 'Search biomedical literature via Europe PMC (free, no API key)',
-      endpoint: 'https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json',
-      queryParam: 'query',
-      maxResultsParam: 'pageSize',
-      defaultMaxResults: 10,
-    },
-  },
   {
     id: 'openlibrary_search',
     label: 'Open Library',
@@ -91,27 +37,53 @@ export const CUSTOM_TOOL_PRESETS: CustomToolPreset[] = [
     },
   },
   {
-    id: 'semantic_scholar_search',
-    label: 'Semantic Scholar',
-    summary: 'Academic paper search with paper metadata',
-    docsUrl: 'https://api.semanticscholar.org/api-docs/',
+    id: 'hn_algolia_search',
+    label: 'Hacker News (Algolia)',
+    summary: 'Technical stories and discussions via the public Algolia JSON API',
+    docsUrl: 'https://hn.algolia.com/api',
     tool: {
       enabled: true,
-      name: 'semantic_scholar_search',
-      description: 'Search papers via Semantic Scholar Graph API (free tier, no key required)',
-      endpoint: 'https://api.semanticscholar.org/graph/v1/paper/search',
+      name: 'hn_search',
+      description: 'Search Hacker News stories and discussions',
+      endpoint: 'https://hn.algolia.com/api/v1/search',
       queryParam: 'query',
-      maxResultsParam: 'limit',
+      maxResultsParam: 'hitsPerPage',
+      defaultMaxResults: 10,
+    },
+  },
+  {
+    id: 'npm_registry_search',
+    label: 'npm Registry',
+    summary: 'JavaScript and TypeScript package metadata from registry.npmjs.org',
+    docsUrl: 'https://github.com/npm/registry/blob/main/docs/REGISTRY-API.md',
+    tool: {
+      enabled: true,
+      name: 'npm_package_search',
+      description: 'Search npm packages and versions',
+      endpoint: 'https://registry.npmjs.org/-/v1/search',
+      queryParam: 'text',
+      maxResultsParam: 'size',
+      defaultMaxResults: 10,
+    },
+  },
+  {
+    id: 'crates_io_search',
+    label: 'crates.io Registry',
+    summary: 'Rust crate listings and metadata from crates.io',
+    docsUrl: 'https://crates.io/data-access',
+    tool: {
+      enabled: true,
+      name: 'crates_search',
+      description: 'Search Rust crates on crates.io',
+      endpoint: 'https://crates.io/api/v1/crates',
+      queryParam: 'q',
+      maxResultsParam: 'per_page',
       defaultMaxResults: 10,
     },
   },
 ];
 
-export {
-  NUMBER_FIELD_CLASS,
-  ROW_ACTION_CLASS,
-  SWITCH_CLASS,
-} from '../settingsStyles';
+export { NUMBER_FIELD_CLASS, ROW_ACTION_CLASS, SWITCH_CLASS } from '../settingsStyles';
 
 export const normalizeCustomTool = (tool: ApiCustomToolSettings): ApiCustomToolSettings => {
   const maxResults = Number.isFinite(tool.defaultMaxResults)

@@ -1,5 +1,8 @@
 /**
- * Prompts — system prompt, templates, and response verification.
+ * Prompts & Verification sections — response claim verification and prompt templates.
+ *
+ * Exported both as orthogonal sections composed inside `TuningTab` and via
+ * `PromptsTab` for standalone section rendering.
  */
 
 import { useEffect, useState } from 'react';
@@ -18,11 +21,6 @@ import {
 
 type VerificationSettings = ApiLLMSettings['verification'];
 
-/**
- * What the backend falls back to for a settings document written before the
- * judge had its own sampling. It exists so every write can spread the stored
- * verification block without a partial object standing in for it.
- */
 const VERIFICATION_DEFAULTS: VerificationSettings = {
   enabled: true,
   temperature: 0,
@@ -35,6 +33,7 @@ type VerificationNumericKey = 'temperature' | 'topP' | 'topK';
 type VerificationFieldConfig = NumericSettingSpec & {
   key: VerificationNumericKey;
   label: string;
+  toastLabel: string;
   inputId: string;
   min: number;
   step: number;
@@ -43,48 +42,60 @@ type VerificationFieldConfig = NumericSettingSpec & {
 const VERIFICATION_FIELDS: VerificationFieldConfig[] = [
   {
     key: 'temperature',
-    label: 'Temperature',
+    label: 'Verification temperature',
+    toastLabel: 'Temperature',
     inputId: 'verification-temperature',
     min: 0,
     max: 2,
     step: 0.05,
     decimals: 2,
   },
-  { key: 'topP', label: 'Top P', inputId: 'verification-top-p', min: 0, max: 1, step: 0.05, decimals: 2 },
-  { key: 'topK', label: 'Top K', inputId: 'verification-top-k', min: 0, step: 1, integer: true },
+  {
+    key: 'topP',
+    label: 'Verification top P',
+    toastLabel: 'Top P',
+    inputId: 'verification-top-p',
+    min: 0,
+    max: 1,
+    step: 0.05,
+    decimals: 2,
+  },
+  {
+    key: 'topK',
+    label: 'Verification top K',
+    toastLabel: 'Top K',
+    inputId: 'verification-top-k',
+    min: 0,
+    step: 1,
+    integer: true,
+  },
 ];
 
-export function PromptsTab() {
-  const { llmSettings, isLoading, saveLlmUpdates } = useLlmSettings();
-
-  const [systemPromptDraft, setSystemPromptDraft] = useState('');
-  const [greetingPromptDraft, setGreetingPromptDraft] = useState('');
-  const [ragPromptDraft, setRagPromptDraft] = useState('');
-  const [noContextPromptDraft, setNoContextPromptDraft] = useState('');
+export function VerificationSection({
+  llmSettings,
+  saveLlmUpdates,
+}: {
+  llmSettings: ApiLLMSettings;
+  saveLlmUpdates: (updates: Partial<ApiLLMSettings>) => Promise<boolean>;
+}) {
   const [verificationDraft, setVerificationDraft] = useState({
-    temperature: VERIFICATION_DEFAULTS.temperature,
-    topP: VERIFICATION_DEFAULTS.topP,
-    topK: VERIFICATION_DEFAULTS.topK,
+    temperature: llmSettings.verification?.temperature ?? VERIFICATION_DEFAULTS.temperature,
+    topP: llmSettings.verification?.topP ?? VERIFICATION_DEFAULTS.topP,
+    topK: llmSettings.verification?.topK ?? VERIFICATION_DEFAULTS.topK,
   });
 
   useEffect(() => {
-    if (!llmSettings) return;
-    setSystemPromptDraft(llmSettings.prompts.systemPrompt || '');
-    setGreetingPromptDraft(llmSettings.prompts.greetingPromptTemplate || '');
-    setRagPromptDraft(llmSettings.prompts.ragPromptTemplate || '');
-    setNoContextPromptDraft(llmSettings.prompts.noContextPromptTemplate || '');
     const verification = llmSettings.verification;
     setVerificationDraft({
       temperature: verification?.temperature ?? VERIFICATION_DEFAULTS.temperature,
       topP: verification?.topP ?? VERIFICATION_DEFAULTS.topP,
       topK: verification?.topK ?? VERIFICATION_DEFAULTS.topK,
     });
-  }, [llmSettings]);
+  }, [llmSettings.verification]);
 
-  const verificationEnabled = llmSettings?.verification?.enabled ?? true;
+  const verificationEnabled = llmSettings.verification?.enabled ?? true;
 
   const handleVerificationToggle = async (enabled: boolean) => {
-    if (!llmSettings) return;
     if ((llmSettings.verification?.enabled ?? true) === enabled) return;
 
     const ok = await saveLlmUpdates({
@@ -100,8 +111,6 @@ export function PromptsTab() {
   };
 
   const saveVerificationField = async (field: VerificationFieldConfig, normalized: number) => {
-    if (!llmSettings) return;
-
     setVerificationDraft((previous) => ({ ...previous, [field.key]: normalized }));
     if (llmSettings.verification?.[field.key] === normalized) return;
 
@@ -113,12 +122,102 @@ export function PromptsTab() {
     });
 
     if (ok) {
-      toast.success(`${field.label} saved`);
+      toast.success(`${field.toastLabel} saved`);
     }
   };
 
+  return (
+    <SettingsSection title="Verification">
+      <SettingsRow
+        label="Verify responses"
+        hint="Marks verified and unverified claims in assistant messages."
+      >
+        <Switch
+          className={SWITCH_CLASS}
+          checked={verificationEnabled}
+          onCheckedChange={(checked) => void handleVerificationToggle(checked)}
+          aria-label="Verify responses"
+        />
+      </SettingsRow>
+
+      {VERIFICATION_FIELDS.map((field) => (
+        <SettingsRow key={field.key} label={field.label} htmlFor={field.inputId}>
+          {field.max !== undefined ? (
+            <RangeStepperControl
+              id={field.inputId}
+              label={field.label}
+              min={field.min}
+              max={field.max}
+              step={field.step}
+              integer={field.integer}
+              decimals={field.decimals}
+              disabled={!verificationEnabled}
+              value={verificationDraft[field.key]}
+              onDraftChange={(next) =>
+                setVerificationDraft((previous) => ({ ...previous, [field.key]: next }))
+              }
+              onCommit={(next) => void saveVerificationField(field, next)}
+            />
+          ) : (
+            <SettingsNumberField
+              id={field.inputId}
+              min={field.min}
+              step={field.step}
+              integer={field.integer}
+              decimals={field.decimals}
+              disabled={!verificationEnabled}
+              value={verificationDraft[field.key]}
+              onDraftChange={(next) =>
+                setVerificationDraft((previous) => ({
+                  ...previous,
+                  [field.key]: next,
+                }))
+              }
+              onCommit={(next) => void saveVerificationField(field, next)}
+            />
+          )}
+        </SettingsRow>
+      ))}
+
+      <p className="py-2.5 text-xs leading-relaxed text-text-muted">
+        A verdict is a classification, not creative writing. Temperature 0 keeps the judge
+        deterministic so the same claim against the same passage gets a consistent answer.
+      </p>
+    </SettingsSection>
+  );
+}
+
+export function PromptTemplatesSection({
+  llmSettings,
+  saveLlmUpdates,
+}: {
+  llmSettings: ApiLLMSettings;
+  saveLlmUpdates: (updates: Partial<ApiLLMSettings>) => Promise<boolean>;
+}) {
+  const [systemPromptDraft, setSystemPromptDraft] = useState(
+    llmSettings.prompts?.systemPrompt || '',
+  );
+  const [greetingPromptDraft, setGreetingPromptDraft] = useState(
+    llmSettings.prompts?.greetingPromptTemplate || '',
+  );
+  const [ragPromptDraft, setRagPromptDraft] = useState(
+    llmSettings.prompts?.ragPromptTemplate || '',
+  );
+  const [noContextPromptDraft, setNoContextPromptDraft] = useState(
+    llmSettings.prompts?.noContextPromptTemplate || '',
+  );
+
+  useEffect(() => {
+    if (!llmSettings.prompts) return;
+    setSystemPromptDraft(llmSettings.prompts.systemPrompt || '');
+    setGreetingPromptDraft(llmSettings.prompts.greetingPromptTemplate || '');
+    setRagPromptDraft(llmSettings.prompts.ragPromptTemplate || '');
+    setNoContextPromptDraft(llmSettings.prompts.noContextPromptTemplate || '');
+  }, [llmSettings.prompts]);
+
+  if (!llmSettings.prompts) return null;
+
   const savePromptField = async (key: keyof ApiLLMSettings['prompts'], value: string) => {
-    if (!llmSettings) return;
     const trimmed = value.trim();
     if (trimmed === llmSettings.prompts[key]) return;
     await saveLlmUpdates({
@@ -128,18 +227,6 @@ export function PromptsTab() {
       },
     });
   };
-
-  if (isLoading || !llmSettings) {
-    return (
-      <>
-        <PageHeader
-          title="Prompts"
-          description="Guide how Lattice responds and checks its answers."
-        />
-        <p className="text-sm text-text-muted">Loading…</p>
-      </>
-    );
-  }
 
   const templates: Array<{
     key: keyof ApiLLMSettings['prompts'];
@@ -179,88 +266,49 @@ export function PromptsTab() {
   ];
 
   return (
+    <SettingsSection title="Prompt templates">
+      {templates.map((template) => {
+        const inputId = `prompt-${String(template.key)}`;
+        return (
+          <SettingsRow key={template.key} label={template.label} htmlFor={inputId} stacked>
+            <Textarea
+              id={inputId}
+              value={template.value}
+              onChange={(e) => template.setValue(e.target.value)}
+              onBlur={() => void savePromptField(template.key, template.value)}
+              rows={template.rows}
+              className="font-mono text-xs"
+            />
+          </SettingsRow>
+        );
+      })}
+    </SettingsSection>
+  );
+}
+
+export function PromptsTab() {
+  const { llmSettings, isLoading, saveLlmUpdates } = useLlmSettings();
+
+  if (isLoading || !llmSettings) {
+    return (
+      <>
+        <PageHeader
+          title="Prompts"
+          description="Guide how Lattice responds and checks its answers."
+        />
+        <p className="text-sm text-text-muted">Loading…</p>
+      </>
+    );
+  }
+
+  return (
     <>
       <PageHeader
         title="Prompts"
         description="Guide how Lattice responds and checks its answers."
       />
-
-      <SettingsSection title="Verification">
-        <SettingsRow
-          label="Verify responses"
-          hint="Marks verified and unverified claims in assistant messages."
-        >
-          <Switch
-            className={SWITCH_CLASS}
-            checked={verificationEnabled}
-            onCheckedChange={(checked) => void handleVerificationToggle(checked)}
-            aria-label="Verify responses"
-          />
-        </SettingsRow>
-
-        {VERIFICATION_FIELDS.map((field) => (
-          <SettingsRow key={field.key} label={field.label} htmlFor={field.inputId}>
-            {field.max !== undefined ? (
-              <RangeStepperControl
-                id={field.inputId}
-                label={field.label}
-                min={field.min}
-                max={field.max}
-                step={field.step}
-                integer={field.integer}
-                decimals={field.decimals}
-                disabled={!verificationEnabled}
-                value={verificationDraft[field.key]}
-                onDraftChange={(next) =>
-                  setVerificationDraft((previous) => ({ ...previous, [field.key]: next }))
-                }
-                onCommit={(next) => void saveVerificationField(field, next)}
-              />
-            ) : (
-              <SettingsNumberField
-                id={field.inputId}
-                min={field.min}
-                step={field.step}
-                integer={field.integer}
-                decimals={field.decimals}
-                disabled={!verificationEnabled}
-                value={verificationDraft[field.key]}
-                onDraftChange={(next) =>
-                  setVerificationDraft((previous) => ({
-                    ...previous,
-                    [field.key]: next,
-                  }))
-                }
-                onCommit={(next) => void saveVerificationField(field, next)}
-              />
-            )}
-          </SettingsRow>
-        ))}
-
-        <p className="py-2.5 text-xs leading-relaxed text-text-muted">
-          A verdict is a classification, not a piece of writing. Temperature 0 keeps the judge
-          greedy, so the same claim against the same passage gets the same answer on every turn
-          instead of a different one each time.
-        </p>
-      </SettingsSection>
-
-      <SettingsSection title="Templates">
-        {templates.map((template) => {
-          const inputId = `prompt-${String(template.key)}`;
-          return (
-            <SettingsRow key={template.key} label={template.label} htmlFor={inputId} stacked>
-              <Textarea
-                id={inputId}
-                value={template.value}
-                onChange={(e) => template.setValue(e.target.value)}
-                onBlur={() => void savePromptField(template.key, template.value)}
-                rows={template.rows}
-                className="font-mono text-xs"
-              />
-            </SettingsRow>
-          );
-        })}
-      </SettingsSection>
+      <VerificationSection llmSettings={llmSettings} saveLlmUpdates={saveLlmUpdates} />
+      <PromptTemplatesSection llmSettings={llmSettings} saveLlmUpdates={saveLlmUpdates} />
     </>
   );
 }

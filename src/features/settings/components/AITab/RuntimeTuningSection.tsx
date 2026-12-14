@@ -97,7 +97,7 @@ export function RuntimeTuningSection({
 
       <SettingsRow
         label="Presence penalty"
-        hint="Discourages repeating what was just said. Qwen 3.5 recommends 1.5; lower it if answers drift into another language."
+        hint="Discourages repeating tokens that already appeared. Lower this value if responses drift or switch languages unexpectedly."
         htmlFor="tuning-presence-penalty"
       >
         <RangeStepperControl
@@ -116,7 +116,7 @@ export function RuntimeTuningSection({
 
       <SettingsRow
         label="Max tokens"
-        hint="For downloaded models and models on your own llama.cpp or Ollama server. A cloud model writes up to its provider's limit unless one is set under Configure in Settings → Downloaded."
+        hint="For on-device models and self-hosted servers. Cloud models use their provider limit unless overridden under Configure in Settings → Models & Roles."
         htmlFor="tuning-max-tokens"
       >
         <SettingsNumberField

@@ -1,13 +1,9 @@
 /**
- * LlamaCppMetaRow
+ * LlamaCppMetaRow — OpenAI-compatible self-hosted server row in Models & Roles.
  *
- * The llama.cpp connection lives in LLM settings rather than the downloaded
- * models table. Selecting Chat updates the provider; selecting Utility,
- * Learning, or Verifier saves the served model reference in Settings.
- * Active roles are shown as compact badges on the row, while role assignment
- * lives in the model configuration menu. Connection details remain editable
- * on the Chat settings page; whether the served model sees pictures is
- * declared here.
+ * Represents the saved OpenAI-compatible (`/v1` — llama.cpp, vLLM, LM Studio,
+ * mlx_lm, LiteLLM) server connection. Supports assigning Chat, Utility,
+ * Learning, and Verifier roles, vision declaration, and context window limits.
  */
 
 import { useState } from 'react';
@@ -15,7 +11,10 @@ import { useState } from 'react';
 import { Network, SlidersHorizontal } from 'lucide-react';
 
 import { IconButton } from '@/components/ui';
-import { useSettingsQuery, useUpdateSettingsMutation } from '@/features/settings/hooks/useSettingsQuery';
+import {
+  useSettingsQuery,
+  useUpdateSettingsMutation,
+} from '@/features/settings/hooks/useSettingsQuery';
 import { cn } from '@/lib/utils';
 import { toast } from '@/stores/toastStore';
 import { modelRefLabel, sameModelRef } from '@/utils/chatModelSelection';
@@ -24,10 +23,15 @@ import { ConnectionRolesDialog } from './ConnectionRolesDialog';
 import { LearningWindowNotice } from './LearningWindowNotice';
 import { useModelRoles } from './ModelRolesContext';
 import { ActiveRoleBadge, RoleToggle } from './RoleButton';
-import { CONNECTION_ROLES, roleDescriptor, type ConnectionRole, type RoleId } from './roleConfig';
+import {
+  CONNECTION_ROLES,
+  roleDescriptor,
+  type ConnectionRole,
+  type RoleId,
+} from './roleConfig';
 import { ModelVisionDeclaration } from '../AITab/VisionDeclarationEditor';
 
-const NOT_CONFIGURED = 'Set a server URL and model in connection settings first';
+const NOT_CONFIGURED = 'Set a server URL and model in Connections first';
 
 export function LlamaCppMetaRow() {
   const { data: settings } = useSettingsQuery();
@@ -66,25 +70,32 @@ export function LlamaCppMetaRow() {
 
   // Chat switches the provider, so it turns off only by choosing another one.
   // The others toggle both ways, like the role buttons on a downloaded model.
-  const toggle = (role: ConnectionRole) => run(role, async () => {
-    if (!servedRef) return;
-    const on = !held[role];
-    switch (role) {
-      case 'chat':
-        await updateSettings({ category: 'llm', updates: { provider: 'llamacpp' } });
-        return;
-      case 'utility':
-        await assignUtilityReference(on ? servedRef : null);
-        return;
-      case 'learning':
-        await updateSettings({ category: 'llm', updates: { learningModel: on ? servedRef : null } });
-        return;
-      case 'verifier':
-        await updateSettings({ category: 'llm', updates: { verifierModel: on ? servedRef : null } });
-    }
-  });
+  const toggle = (role: ConnectionRole) =>
+    run(role, async () => {
+      if (!servedRef) return;
+      const on = !held[role];
+      switch (role) {
+        case 'chat':
+          await updateSettings({ category: 'llm', updates: { provider: 'llamacpp' } });
+          return;
+        case 'utility':
+          await assignUtilityReference(on ? servedRef : null);
+          return;
+        case 'learning':
+          await updateSettings({
+            category: 'llm',
+            updates: { learningModel: on ? servedRef : null },
+          });
+          return;
+        case 'verifier':
+          await updateSettings({
+            category: 'llm',
+            updates: { verifierModel: on ? servedRef : null },
+          });
+      }
+    });
 
-  const goToChatSettings = () => {
+  const goToConnections = () => {
     window.dispatchEvent(new CustomEvent('settings:navigate-tab', { detail: { tab: 'chat' } }));
   };
 
@@ -93,14 +104,19 @@ export function LlamaCppMetaRow() {
   return (
     <div className="border-b border-border-subtle py-4">
       <div className="connected-model-row group flex items-center gap-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-raised text-accent"><Network className="h-4 w-4" aria-hidden="true" /></span>
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-raised text-accent">
+          <Network className="h-4 w-4" aria-hidden="true" />
+        </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium text-text-primary">llama.cpp connection</div>
+          <div className="truncate text-sm font-medium text-text-primary">
+            OpenAI-compatible server
+          </div>
           {url ? <div className="truncate font-mono text-xs text-text-muted">{url}</div> : null}
           <p className="mt-1 wrap-break-word text-xs text-text-muted">{meta}</p>
           {settings?.llm.provider === 'auto' && !held.chat && chatRef ? (
             <p className="mt-1 text-xs text-text-muted">
-              Chat runs on {modelRefLabel(chatRef, models)} under Auto. Select Chat to always use this connection.
+              Chat runs on {modelRefLabel(chatRef, models)} under Auto. Select Chat to always use
+              this connection.
             </p>
           ) : null}
           {held.learning ? <LearningWindowNotice model={servedRef} savedWindow={null} /> : null}
@@ -111,7 +127,12 @@ export function LlamaCppMetaRow() {
             <ActiveRoleBadge key={role.id} roleId={role.id} label={role.label} />
           ))}
 
-          <div className={cn('flex items-center gap-1.5', activeRoles.length > 0 && 'ml-1 border-l border-border-subtle pl-1.5')}>
+          <div
+            className={cn(
+              'flex items-center gap-1.5',
+              activeRoles.length > 0 && 'ml-1 border-l border-border-subtle pl-1.5',
+            )}
+          >
             <IconButton
               label="Configure model"
               data-roles={CONNECTION_ROLES.join(' ')}
@@ -121,7 +142,7 @@ export function LlamaCppMetaRow() {
             </IconButton>
             <button
               type="button"
-              onClick={goToChatSettings}
+              onClick={goToConnections}
               className="shrink-0 text-xs text-text-secondary transition-colors duration-fast hover:text-text-primary"
             >
               Edit connection
@@ -137,7 +158,7 @@ export function LlamaCppMetaRow() {
 
       {showConfigModal ? (
         <ConnectionRolesDialog
-          title="llama.cpp connection"
+          title="OpenAI-compatible server"
           servedLabel="Connected model"
           served={model || 'No model selected'}
           detail={url || undefined}
@@ -151,7 +172,13 @@ export function LlamaCppMetaRow() {
               active={held[id]}
               disabled={!servedRef || (id === 'chat' && held.chat)}
               pending={pendingRole !== null}
-              title={!isConfigured ? NOT_CONFIGURED : id === 'chat' && held.chat ? 'Selected for chat' : undefined}
+              title={
+                !isConfigured
+                  ? NOT_CONFIGURED
+                  : id === 'chat' && held.chat
+                    ? 'Selected for chat'
+                    : undefined
+              }
               onToggle={() => void toggle(id)}
             />
           ))}

@@ -19,7 +19,11 @@ pub(super) async fn learning_memory(
             )
             .get(deck_id)
             .await?;
-            let due = deck.cards.iter().filter(|card| card.due_at <= now).count() as i64;
+            let due = deck
+                .cards
+                .iter()
+                .filter(|card| !card.suspended && card.due_at <= now)
+                .count() as i64;
             (Some(deck), due)
         }
         None => (None, 0),

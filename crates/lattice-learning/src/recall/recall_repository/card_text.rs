@@ -10,6 +10,7 @@ use sqlx::{Row, SqliteConnection};
 
 pub(crate) const CORRECTED: &str = "Corrected in place.";
 pub(crate) const UNDID: &str = "Undid a correction.";
+pub(crate) const FORMAT_CHANGED: &str = "Changed card format.";
 
 pub(crate) struct CardRow {
     pub deck_id: String,
@@ -19,6 +20,7 @@ pub(crate) struct CardRow {
     pub options: Vec<String>,
     pub correct_index: usize,
     pub explanation: String,
+    pub topic: String,
     pub profile: Option<CardProfile>,
 }
 
@@ -34,7 +36,7 @@ pub(crate) async fn card_row(
 ) -> Result<Option<CardRow>> {
     let Some(row) = sqlx::query(
         "SELECT c.deck_id, c.format AS study_format, c.question, c.answer, c.options_json, \
-         c.correct_index, c.explanation, p.program_id, p.format AS profile_format, p.answer_json \
+         c.correct_index, c.explanation, c.topic, p.program_id, p.format AS profile_format, p.answer_json \
          FROM study_cards c \
          LEFT JOIN learning_recall_card_profiles p ON p.card_id = c.id \
          WHERE c.id = ?",
@@ -73,6 +75,7 @@ pub(crate) async fn card_row(
         options,
         correct_index,
         explanation: row.get("explanation"),
+        topic: row.get("topic"),
         profile,
     }))
 }
@@ -83,6 +86,7 @@ pub(crate) struct CardText<'a> {
     pub options: &'a [String],
     pub correct_index: usize,
     pub explanation: &'a str,
+    pub topic: Option<&'a str>,
     pub profile: Option<(&'a LearningRecallContentDto, &'a str)>,
 }
 
@@ -96,7 +100,7 @@ pub(crate) async fn write_card_text(
     let options_json = json(text.options)?;
     sqlx::query(
         "UPDATE study_cards \
-         SET question=?, answer=?, options_json=?, correct_index=?, explanation=? \
+         SET question=?, answer=?, options_json=?, correct_index=?, explanation=?, topic=COALESCE(?, topic) \
          WHERE id=?",
     )
     .bind(text.question)
@@ -104,6 +108,7 @@ pub(crate) async fn write_card_text(
     .bind(options_json)
     .bind(i64::try_from(text.correct_index).unwrap_or(0))
     .bind(text.explanation)
+    .bind(text.topic)
     .bind(card_id)
     .execute(&mut **tx)
     .await?;
@@ -147,6 +152,30 @@ pub(crate) async fn write_card_text(
         }
         .insert_in(tx)
         .await?;
+    }
+    Ok(())
+}
+
+/// Switch a card's stored format on `study_cards` (and its recall profile if one exists).
+/// Callers follow this with [`write_card_text`] inside the same transaction so content
+/// and format stay consistent.
+pub(crate) async fn write_card_format(
+    tx: &mut WriteTx,
+    card_id: &str,
+    study_format: StudyCardFormat,
+    profile_format: Option<LearningRecallCardFormat>,
+) -> Result<()> {
+    sqlx::query("UPDATE study_cards SET format=? WHERE id=?")
+        .bind(study_format.as_str())
+        .bind(card_id)
+        .execute(&mut **tx)
+        .await?;
+    if let Some(format) = profile_format {
+        sqlx::query("UPDATE learning_recall_card_profiles SET format=? WHERE card_id=?")
+            .bind(format_name(format))
+            .bind(card_id)
+            .execute(&mut **tx)
+            .await?;
     }
     Ok(())
 }

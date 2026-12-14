@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, Check, ExternalLink, FileText, LoaderCircle, PencilLine, RotateCcw, Save, Shuffle, Sparkles, Trash2 } from 'lucide-react';
+import { BookOpen, Check, ExternalLink, FileText, LoaderCircle, Pause, PencilLine, Play, RotateCcw, Save, Shuffle, Sparkles, Trash2 } from 'lucide-react';
 import { useInRouterContext } from 'react-router';
 
 import { TiptapEditor } from '@/components/TiptapEditor';
@@ -19,7 +19,9 @@ import { editedNote, noteEditState, type NoteText, type NotebookDrafts } from '@
 import { recallGenerationKey, useRecallGenerationStore } from '@/features/learning/memory/recallGenerationStore';
 import { useAcceptLearningCardDraft, useDiscardLearningCardDraft, useEnsureLearningLessonNote, useSaveLearningCardDraft, useReviewLearningStudyCard } from '@/features/learning/memory/useLearningMemory';
 import { CardText, cardPreview } from '@/features/learning/recall/CardText';
+import { CardLifecycleDialogs, type CardTarget } from '@/features/learning/recall/flashcards/CardLifecycleDialogs';
 import { fromNow, MAX_ATTEMPTS, RELEARN_GAP } from '@/features/learning/recall/flashcards/retrieval';
+import { useSetFlashcardSuspended } from '@/features/learning/recall/flashcards/useFlashcards';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type { LearningCardDraftDto, LearningCardOriginDto, LearningMemoryDto, LearningProgramDto, StudyCardDto, WorkspaceNoteDto } from '@/lib/bindings';
 import { flushPendingSaves, registerPendingSave } from '@/lib/pendingSaves';
@@ -259,24 +261,79 @@ function DraftEditor({ draftId, lessonId, program, initial, origin = 'manual', p
   </form>;
 }
 
-function AcceptedCardEditor({ card, origin }: { card: StudyCardDto; origin: LearningCardOriginDto }) {
+function AcceptedCardEditor({
+  card,
+  origin,
+  busy,
+  onToggleSuspended,
+  onRequestReset,
+  onRequestDelete,
+}: {
+  card: StudyCardDto;
+  origin: LearningCardOriginDto;
+  busy: boolean;
+  onToggleSuspended: (card: StudyCardDto) => void;
+  onRequestReset: (card: StudyCardDto) => void;
+  onRequestDelete: (card: StudyCardDto) => void;
+}) {
+  const isPaused = Boolean(card.suspended);
+  const hasProgress = card.reviewCount > 0 || card.lapses > 0;
   return <Editable content={{ kind: 'study.card', key: card.id }} label={`card: ${card.question.split('\n')[0]}`}>
     <article className="rounded-xl border border-border-subtle bg-surface-sunken/40 p-4">
       <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="text-xxs font-semibold uppercase tracking-wider text-success-fg">Accepted · {origin.origin} source</div>
-          <div role="heading" aria-level={4} className="mt-1 font-medium leading-6 text-text-primary"><CardText text={card.question} /></div>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2 text-xxs font-semibold uppercase tracking-wider text-success-fg">
+            <span>Accepted · {origin.origin} source</span>
+            {isPaused && <span className="rounded-full bg-warning-muted px-2 py-0.5 text-warning-fg">Paused</span>}
+          </div>
+          <div role="heading" aria-level={4} className={`mt-1 font-medium leading-6 ${isPaused ? 'text-text-muted line-through' : 'text-text-primary'}`}><CardText text={card.question} /></div>
           <p className="mt-2 text-xs text-text-muted">Answer and supporting excerpts are available after revealing this card during review.</p>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          onClick={(event) => openEditor({ content: { kind: 'study.card', key: card.id }, path: null, fragment: null }, { returnFocusTo: event.currentTarget })}
-          aria-label={`Edit accepted card: ${cardPreview(card.question)}`}
-        >
-          <PencilLine size={14} />
-        </Button>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            disabled={busy}
+            onClick={(event) => openEditor({ content: { kind: 'study.card', key: card.id }, path: null, fragment: null }, { returnFocusTo: event.currentTarget })}
+            aria-label={`Edit accepted card: ${cardPreview(card.question)}`}
+          >
+            <PencilLine size={14} />
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            disabled={busy}
+            onClick={() => onToggleSuspended(card)}
+            aria-label={`${isPaused ? 'Resume' : 'Pause'} accepted card: ${cardPreview(card.question)}`}
+          >
+            {isPaused ? <Play size={14} /> : <Pause size={14} />}
+          </Button>
+          {hasProgress && (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              disabled={busy}
+              onClick={() => onRequestReset(card)}
+              aria-label={`Reset progress for accepted card: ${cardPreview(card.question)}`}
+            >
+              <RotateCcw size={14} />
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            disabled={busy}
+            onClick={() => onRequestDelete(card)}
+            aria-label={`Delete accepted card: ${cardPreview(card.question)}`}
+            className="text-danger-fg hover:text-danger-fg"
+          >
+            <Trash2 size={14} />
+          </Button>
+        </div>
       </div>
     </article>
   </Editable>;
@@ -306,8 +363,11 @@ export function RecallPanel({ program, lessonId, memory, memoryLoading, memoryEr
   const acceptDraft = useAcceptLearningCardDraft();
   const discardDraft = useDiscardLearningCardDraft();
   const review = useReviewLearningStudyCard();
+  const toggleSuspended = useSetFlashcardSuspended();
   const [count, setCount] = useState(3);
   const [manualOpen, setManualOpen] = useState(false);
+  const [resetTarget, setResetTarget] = useState<CardTarget | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<CardTarget | null>(null);
   const [draftSaveTarget, setDraftSaveTarget] = useState<string | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [attempt, setAttempt] = useState('');
@@ -323,7 +383,7 @@ export function RecallPanel({ program, lessonId, memory, memoryLoading, memoryEr
 
   const allDueCards = useMemo(
     () => (memory?.studyDeck?.cards ?? [])
-      .filter((card) => card.dueAt <= Date.now() && !reviewedIds.includes(card.id))
+      .filter((card) => !card.suspended && card.dueAt <= Date.now() && !reviewedIds.includes(card.id))
       .sort((a, b) => a.dueAt - b.dueAt),
     [memory?.studyDeck?.cards, reviewedIds],
   );
@@ -521,7 +581,14 @@ export function RecallPanel({ program, lessonId, memory, memoryLoading, memoryEr
           )}
         </div>
         {relearnItem && !revealed && <p className="mt-3 text-xs text-text-muted">Back again: you missed this earlier in this review. Answer it from memory once more.</p>}<CardText className="mt-3 font-serif text-xl leading-7 text-text-primary" text={currentCard.question} />{!revealed ? <div className="mt-5"><Textarea label="Your answer · commit to one before you look" value={attempt} onChange={(event) => setAttempt(event.target.value)} rows={3} placeholder="Type what you remember…" /><Button type="button" disabled={review.isPending} onClick={() => setRevealed(true)} className="mt-3">{attempt.trim() ? 'Check my answer' : "I don't know yet: show me"}</Button></div> : <div className="mt-5 border-t border-border-subtle pt-5">{attempt.trim() && <div className="mb-4 rounded-lg bg-surface p-3"><div className="text-xs font-semibold uppercase tracking-[.12em] text-text-muted">Your answer</div><p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-text-secondary">{attempt.trim()}</p></div>}<div className="text-xs font-semibold uppercase tracking-[.12em] text-accent">Answer</div><CardText className="mt-2 text-base font-medium leading-6 text-text-primary" text={currentCard.answer} />{currentCard.explanation && <CardText className="mt-2 text-sm leading-6 text-text-secondary" text={currentCard.explanation} />}<SourceProvenance sourceIds={memory?.acceptedCards?.find((origin) => origin.cardId === currentCard.id)?.sourceIds ?? []} program={program} /><div className="mt-5"><div className="mb-2 text-xs text-text-muted">How did recall feel?</div><div className="flex flex-wrap gap-2">{(['again', 'hard', 'good', 'easy'] as const).map((rating) => <Button key={rating} type="button" variant="outline" size="sm" disabled={review.isPending} onClick={() => rateCard(rating)} className="capitalize">{review.isPending ? 'Saving…' : rating}</Button>)}</div></div></div>}</article> : <div className="mt-5 rounded-xl border border-dashed border-border-default p-6 text-center"><h4 className="font-sans text-lg font-semibold tracking-tight text-text-primary">{memory?.studyDeck?.cards.length ? 'You are caught up' : 'No accepted cards yet'}</h4><p className="mt-1.5 text-sm leading-6 text-text-secondary">{memory?.studyDeck?.cards.length ? 'There are no due cards in this program right now.' : 'Accepted cards will appear here when their scheduled review is due.'}</p></div>}
-      {memory?.acceptedCards?.length ? <div className="mt-6 border-t border-border-subtle pt-5"><h4 className="font-sans text-base font-semibold tracking-tight text-text-primary">Accepted cards for this lesson</h4><div className="mt-3 space-y-2.5">{origins.map((origin) => { const card = memory.studyDeck?.cards.find((item) => item.id === origin.cardId); return card ? <AcceptedCardEditor key={card.id} card={card} origin={origin} /> : null; })}</div>{origins.length === 0 && <p className="mt-2 text-xs text-text-muted">No accepted cards yet for this lesson.</p>}</div> : null}
+      {memory?.acceptedCards?.length ? <div className="mt-6 border-t border-border-subtle pt-5"><h4 className="font-sans text-base font-semibold tracking-tight text-text-primary">Accepted cards for this lesson</h4>{toggleSuspended.isError && <p role="alert" className="mt-2 text-xs text-danger-fg">{toggleSuspended.error.message}</p>}<div className="mt-3 space-y-2.5">{origins.map((origin) => { const card = memory.studyDeck?.cards.find((item) => item.id === origin.cardId); return card ? <AcceptedCardEditor key={card.id} card={card} origin={origin} busy={toggleSuspended.isPending} onToggleSuspended={(target) => toggleSuspended.mutate({ cardId: target.id, suspended: !target.suspended })} onRequestReset={(target) => setResetTarget({ id: target.id, prompt: target.question })} onRequestDelete={(target) => setDeleteTarget({ id: target.id, prompt: target.question })} /> : null; })}</div>{origins.length === 0 && <p className="mt-2 text-xs text-text-muted">No accepted cards yet for this lesson.</p>}</div> : null}
     </section>
+
+    <CardLifecycleDialogs
+      resetTarget={resetTarget}
+      deleteTarget={deleteTarget}
+      onCloseReset={() => setResetTarget(null)}
+      onCloseDelete={() => setDeleteTarget(null)}
+    />
   </div>;
 }

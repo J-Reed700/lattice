@@ -108,9 +108,6 @@ const VIEW_BACKEND_ALLOWLIST = ratchet('VIEW_BACKEND_ALLOWLIST', [], (text) => v
 const VIEW_NATIVE_ALLOWLIST = ratchet('VIEW_NATIVE_ALLOWLIST', [
   'src/features/explorer/components/ExplorerPage.tsx',
   'src/features/files/components/Ingest/ImportHistory.tsx',
-  'src/features/settings/components/AITab/ModelsTab.tsx',
-  'src/features/settings/components/IndexingTab.tsx',
-  'src/features/settings/components/VaultTab.tsx',
 ], (text) =>
   /\bfrom\s+['"]@tauri-apps\/plugin-|\bimport\(\s*['"]@tauri-apps\/plugin-/.test(text) ||
   /import\s*\{[^}]*\bconvertFileSrc\b[^}]*\}\s*from\s*['"]@tauri-apps\/api\/core['"]/.test(text));

@@ -1,11 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
 
-import { Clock3, Copy, History, RotateCcw, Save, Sparkles } from 'lucide-react';
-
+import { Clock3, Copy, History, Pause, Play, RotateCcw, Save, Sparkles, Trash2 } from 'lucide-react';
 
 import { useDecideLearningRecallDuplicate, useLearningRecallV2, useReviewLearningRecallCard, useSaveLearningRecallCard } from '@/features/learning/portability/useLearningPortability';
 import { useRetry } from '@/features/learning/practice/shared/useRetry';
 import { CardText, cardPreview } from '@/features/learning/recall/CardText';
+import { CardLifecycleDialogs, type CardTarget } from '@/features/learning/recall/flashcards/CardLifecycleDialogs';
+import { useSetFlashcardSuspended } from '@/features/learning/recall/flashcards/useFlashcards';
 import { SpacedRepetitionCurve } from '@/features/learning/recall/SpacedRepetitionCurve';
 import { useLearningSourceWorkspace } from '@/features/learning/sources/useLearningSources';
 import { newId } from '@/lib/api';
@@ -33,8 +34,11 @@ export function RecallEvolutionPanel({ programId, active }: { programId: string;
   const saveCard = useSaveLearningRecallCard(programId);
   const decideDuplicate = useDecideLearningRecallDuplicate(programId);
   const reviewCard = useReviewLearningRecallCard(programId);
+  const toggleSuspended = useSetFlashcardSuspended();
   const [selectedId, setSelectedId] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
+  const [resetTarget, setResetTarget] = useState<CardTarget | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<CardTarget | null>(null);
   const [format, setFormat] = useState<LearningRecallCardFormat>('question_answer');
   const [content, setContent] = useState<LearningRecallContentDto>(emptyContent);
   const [sourceIds, setSourceIds] = useState<string[]>([]);
@@ -51,7 +55,9 @@ export function RecallEvolutionPanel({ programId, active }: { programId: string;
   const selectedCard = cards.find((card) => card.id === selectedId) ?? null;
   const keepingFormat = selectedCard?.format === format;
   const sourceOptions = useMemo(() => (sourceQuery.data?.sources ?? []).flatMap((source) => source.versions.map((version) => ({ id: version.id, title: version.title, number: version.versionNumber, sourceId: source.id, removed: Boolean(source.deletedAt) }))), [sourceQuery.data?.sources]);
-  const dueCards = cards.filter((card) => card.scheduler.dueAt <= Date.now());
+  const activeCards = cards.filter((card) => !card.suspended);
+  const dueCards = activeCards.filter((card) => card.scheduler.dueAt <= Date.now());
+  const cardActionBusy = toggleSuspended.isPending;
   const authoredOptions = content.options.map((option) => option.trim()).filter(Boolean);
   const multipleChoiceReady = authoredOptions.length >= 2 && new Set(authoredOptions.map((option) => option.toLocaleLowerCase())).size === authoredOptions.length && content.correctOptionIndex != null && Boolean(content.options[content.correctOptionIndex]?.trim());
 
@@ -150,7 +156,7 @@ export function RecallEvolutionPanel({ programId, active }: { programId: string;
     <section className="rounded-xl border border-border-subtle bg-surface p-4 shadow-sm sm:p-5"><div><p className="text-xxs font-semibold uppercase tracking-[.14em] text-text-muted">Schedules</p><h4 className="font-sans text-base font-semibold tracking-tight text-text-primary">Where each card stands</h4><p className="mt-1 text-xs leading-5 text-text-secondary">Every card is scheduled with FSRS 6. Its reviews stay in the review history.</p></div>
     <div className="mt-4">
       <SpacedRepetitionCurve
-        cards={cards.map((card) => ({
+        cards={activeCards.map((card) => ({
           id: card.id,
           dueAt: card.scheduler.dueAt,
           intervalDays: card.scheduler.intervalDays,
@@ -159,9 +165,65 @@ export function RecallEvolutionPanel({ programId, active }: { programId: string;
         }))}
       />
     </div>
-    {cards.length > 0 ? <div className="mt-4 divide-y divide-border-subtle border-t border-border-subtle">{cards.map((card) => <div key={card.id} className="min-w-0 py-3 last:pb-0"><Editable content={{ kind: 'study.card', key: card.id }} label={`card: ${card.content.prompt.split('\n')[0]}`}><p className="truncate text-xs font-medium text-text-primary">{cardPreview(card.content.prompt)}</p></Editable><p className="mt-1 text-xxs text-text-muted">{formatName(card.format)} · rev {card.contentRevision} · {card.scheduler.reviewCount} reviews · due {new Date(card.scheduler.dueAt).toLocaleDateString()}</p>{card.scheduler.stability != null && <p className="mt-0.5 text-xxs text-accent">FSRS 6 · stability {card.scheduler.stability.toFixed(1)} days</p>}</div>)}</div> : <p className="mt-3 rounded-lg border border-dashed border-border-default p-4 text-xs text-text-muted">Typed card versions will appear here as you author them.</p>}</section>
+    {toggleSuspended.isError && <p role="alert" className="mt-3 text-xs text-danger-fg">{toggleSuspended.error.message}</p>}
+    {cards.length > 0 ? <div className="mt-4 divide-y divide-border-subtle border-t border-border-subtle">{cards.map((card) => <div key={card.id} className="min-w-0 py-3 last:pb-0">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <Editable content={{ kind: 'study.card', key: card.id }} label={`card: ${card.content.prompt.split('\n')[0]}`}><p className={`truncate text-xs font-medium ${card.suspended ? 'text-text-muted line-through' : 'text-text-primary'}`}>{cardPreview(card.content.prompt)}</p></Editable>
+          <p className="mt-1 text-xxs text-text-muted">
+            {formatName(card.format)} · rev {card.contentRevision} · {card.scheduler.reviewCount} reviews
+            {card.suspended
+              ? <span className="ml-1.5 rounded-full bg-warning-muted px-2 py-0.5 font-medium text-warning-fg">Paused</span>
+              : ` · due ${new Date(card.scheduler.dueAt).toLocaleDateString()}`}
+          </p>
+          {card.scheduler.stability != null && <p className="mt-0.5 text-xxs text-accent">FSRS 6 · stability {card.scheduler.stability.toFixed(1)} days</p>}
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" onClick={() => editCard(card)} className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">Change format or sources</button>
+          <button type="button" onClick={(event) => openEditor({ content: { kind: 'study.card', key: card.id }, path: null, fragment: null }, { returnFocusTo: event.currentTarget })} className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">Edit text</button>
+          <button
+            type="button"
+            disabled={cardActionBusy}
+            onClick={() => toggleSuspended.mutate({ cardId: card.id, suspended: !card.suspended })}
+            className="inline-flex items-center gap-1 text-xs font-medium text-text-secondary hover:text-text-primary disabled:opacity-50"
+          >
+            {card.suspended ? <Play size={11} aria-hidden="true" /> : <Pause size={11} aria-hidden="true" />}
+            {card.suspended ? 'Resume' : 'Pause'}
+          </button>
+          {card.scheduler.reviewCount > 0 && (
+            <button
+              type="button"
+              disabled={cardActionBusy}
+              onClick={() => setResetTarget({ id: card.id, prompt: card.content.prompt })}
+              className="inline-flex items-center gap-1 text-xs font-medium text-text-secondary hover:text-text-primary disabled:opacity-50"
+            >
+              <RotateCcw size={11} aria-hidden="true" />
+              Reset
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={cardActionBusy}
+            onClick={() => setDeleteTarget({ id: card.id, prompt: card.content.prompt })}
+            className="inline-flex items-center gap-1 text-xs font-medium text-danger-fg hover:underline disabled:opacity-50"
+          >
+            <Trash2 size={11} aria-hidden="true" />
+            Delete
+          </button>
+        </div>
+      </div>
+    </div>)}</div> : <p className="mt-3 rounded-lg border border-dashed border-border-default p-4 text-xs text-text-muted">Typed card versions will appear here as you author them.</p>}</section>
 
     <section className="rounded-xl border border-border-subtle bg-surface p-4 shadow-sm sm:p-5"><div className="flex items-center gap-2"><Clock3 size={15} className="text-accent" /><h4 className="font-sans text-base font-semibold tracking-tight text-text-primary">Review and card history</h4><span className="ml-auto rounded-full bg-surface-sunken px-2.5 py-0.5 text-xxs text-text-muted">{dueCards.length} due</span></div>{dueCards.length ? <div className="mt-3 divide-y divide-border-subtle">{dueCards.map((card) => <article key={card.id} className="min-w-0 py-4 first:pt-1 last:pb-0"><div className="text-xxs font-semibold uppercase tracking-[.14em] text-text-muted">{formatName(card.format)} · due card</div>{card.format === 'code_prediction' ? <div className="mt-2 overflow-hidden rounded-lg border border-border-subtle bg-surface-sunken text-text-primary"><div className="border-b border-border-subtle px-3 py-1.5 text-xxs text-text-muted">{card.content.language || 'Code'}</div><pre className="overflow-x-auto whitespace-pre-wrap wrap-break-word p-3 font-mono text-xs leading-5">{card.content.prompt}</pre></div> : <div className="mt-2"><div className="text-xxs text-text-muted">{card.format === 'reverse' ? 'Recall the concept from its description' : card.format === 'reconstruction' ? 'Reconstruct the sequence or artifact' : card.format === 'cloze' ? `${card.content.clozeDeletions.length} omission${card.content.clozeDeletions.length === 1 ? '' : 's'}` : 'Recall prompt'}</div><CardText className="mt-1 font-serif text-base leading-6 text-text-primary" text={card.format === 'cloze' ? maskCloze(card.content.prompt, card.content.clozeDeletions) : card.content.prompt} /></div>}{card.format === 'multiple_choice' && revealedId !== card.id && <fieldset className="mt-3 space-y-2"><legend className="sr-only">Choose a recall answer</legend>{card.content.options.map((option, index) => <label key={`${card.id}:${index}`} className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-xs ${selectedReviewOptions[card.id] === index ? 'border-accent bg-accent-muted/45' : 'border-border-subtle bg-surface-sunken/40'}`}><input type="radio" name={`recall-${card.id}`} checked={selectedReviewOptions[card.id] === index} onChange={() => setSelectedReviewOptions((current) => ({ ...current, [card.id]: index }))} className="mt-0.5 accent-accent" /><span>{option}</span></label>)}</fieldset>}{revealedId !== card.id ? <>{card.format !== 'multiple_choice' && <label className="mt-3 block text-xs text-text-muted">Your answer · commit to one before you look<textarea value={attempts[card.id] ?? ''} onChange={(event) => setAttempts((current) => ({ ...current, [card.id]: event.target.value }))} rows={2} placeholder="Type what you remember…" className="mt-1 w-full resize-y rounded-lg border border-border-default bg-surface px-3 py-2 text-xs leading-5 text-text-primary shadow-control outline-hidden focus:border-accent" /></label>}<button type="button" onClick={() => setRevealedId(card.id)} className="mt-3 inline-flex h-8 items-center rounded-lg bg-action px-3.5 text-xs font-medium text-action-fg shadow-action transition-colors hover:bg-action-hover">{(card.format === 'multiple_choice' ? selectedReviewOptions[card.id] != null : Boolean(attempts[card.id]?.trim())) ? 'Check my answer' : "I don't know yet: show me"}</button></> : <div className="mt-3 border-t border-border-subtle pt-3">{attempts[card.id]?.trim() && <div className="mb-2 rounded-lg bg-surface-sunken p-2.5"><div className="text-xxs font-semibold uppercase tracking-[.12em] text-text-muted">Your answer</div><p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-text-secondary">{attempts[card.id].trim()}</p></div>}{card.format === 'multiple_choice' && card.content.correctOptionIndex != null && <p className={`mb-2 rounded-lg p-2 text-xs ${selectedReviewOptions[card.id] === card.content.correctOptionIndex ? 'bg-success-muted text-success-fg' : 'bg-warning-muted text-warning-fg'}`}>{selectedReviewOptions[card.id] === card.content.correctOptionIndex ? 'Your choice matches the saved answer.' : `Saved answer: ${card.content.options[card.content.correctOptionIndex]}`}</p>}<CardText className="text-sm font-medium text-text-primary" text={card.content.answer} />{card.format === 'cloze' && card.content.clozeDeletions.length > 0 && <p className="mt-2 text-xxs text-accent">Omissions: {card.content.clozeDeletions.join(' · ')}</p>}{card.content.explanation && <CardText className="mt-2 text-xs leading-5 text-text-secondary" text={card.content.explanation} />}<div className="mt-3 flex flex-wrap gap-2">{(['again', 'hard', 'good', 'easy'] as StudyRating[]).map((rating) => <button key={rating} type="button" disabled={reviewCard.isPending} onClick={() => review(card, rating)} className="inline-flex h-8 items-center rounded-lg border border-border-default bg-surface px-3 text-xs font-medium capitalize text-text-secondary shadow-control transition-colors hover:border-border-strong hover:bg-surface-raised hover:text-text-primary disabled:opacity-50">{reviewCard.isPending ? 'Saving…' : rating}</button>)}</div></div>}
-        <details className="mt-3 pt-1"><summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-text-muted hover:text-text-secondary"><History size={12} />Content history · {card.versions.length} version{card.versions.length === 1 ? '' : 's'}</summary><ol className="mt-2 space-y-1.5 border-l border-border-subtle pl-3">{card.versions.slice().reverse().map((version) => <li key={`${card.id}:${version.revision}`} className="py-1"><div className="flex flex-wrap justify-between gap-1 text-xxs text-text-muted"><span>Revision {version.revision} · {formatName(version.format)}</span><time>{Number.isFinite(version.createdAt) ? new Date(version.createdAt).toLocaleString() : 'Time unavailable'}</time></div><p className="mt-0.5 text-xs text-text-secondary">{cardPreview(version.content.prompt)}</p><p className="mt-0.5 text-xxs text-text-muted">{version.changeReason} · {version.sourceVersionIds.length} source versions</p></li>)}</ol></details><div className="mt-2.5 flex flex-wrap items-center gap-3"><button type="button" onClick={() => editCard(card)} className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">Change format or sources</button><button type="button" onClick={(event) => openEditor({ content: { kind: 'study.card', key: card.id }, path: null, fragment: null }, { returnFocusTo: event.currentTarget })} className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">Edit text</button></div></article>)}</div> : <p className="mt-3 rounded-lg border border-dashed border-border-default p-4 text-xs text-text-muted">No cards are currently due according to their stored schedules.</p>}</section>
+        <details className="mt-3 pt-1"><summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-text-muted hover:text-text-secondary"><History size={12} />Content history · {card.versions.length} version{card.versions.length === 1 ? '' : 's'}</summary><ol className="mt-2 space-y-1.5 border-l border-border-subtle pl-3">{card.versions.slice().reverse().map((version) => <li key={`${card.id}:${version.revision}`} className="py-1"><div className="flex flex-wrap justify-between gap-1 text-xxs text-text-muted"><span>Revision {version.revision} · {formatName(version.format)}</span><time>{Number.isFinite(version.createdAt) ? new Date(version.createdAt).toLocaleString() : 'Time unavailable'}</time></div><p className="mt-0.5 text-xs text-text-secondary">{cardPreview(version.content.prompt)}</p><p className="mt-0.5 text-xxs text-text-muted">{version.changeReason} · {version.sourceVersionIds.length} source versions</p></li>)}</ol></details></article>)}</div> : <p className="mt-3 rounded-lg border border-dashed border-border-default p-4 text-xs text-text-muted">No cards are currently due according to their stored schedules.</p>}</section>
+
+    <CardLifecycleDialogs
+      resetTarget={resetTarget}
+      deleteTarget={deleteTarget}
+      onCloseReset={() => setResetTarget(null)}
+      onCloseDelete={() => setDeleteTarget(null)}
+      onResetComplete={() => setResultMessage('Card progress reset.')}
+      onDeleteComplete={() => setResultMessage('Card deleted.')}
+    />
   </div>;
 }

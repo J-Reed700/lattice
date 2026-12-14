@@ -107,7 +107,7 @@ export function SettingsTransferActions() {
           className="h-8 w-full justify-start gap-2.5 px-2.5 text-xs font-medium text-text-secondary hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary"
         >
           <Archive className="h-3.5 w-3.5 text-text-muted" aria-hidden="true" />
-          {isExporting ? 'Exporting…' : 'Export'}
+          {isExporting ? 'Exporting…' : 'Export settings'}
         </Button>
         <Button
           type="button"
@@ -118,7 +118,7 @@ export function SettingsTransferActions() {
           className="h-8 w-full justify-start gap-2.5 px-2.5 text-xs font-medium text-text-secondary hover:bg-[hsl(var(--text-primary)/0.06)] hover:text-text-primary"
         >
           <Upload className="h-3.5 w-3.5 text-text-muted" aria-hidden="true" />
-          {isImporting ? 'Importing…' : 'Import'}
+          {isImporting ? 'Importing…' : 'Import settings'}
         </Button>
         <Button
           type="button"
@@ -128,7 +128,7 @@ export function SettingsTransferActions() {
           className="h-8 w-full justify-start gap-2.5 px-2.5 text-xs font-medium text-danger-fg hover:bg-danger-muted hover:text-danger-fg"
         >
           <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-          Reset all
+          Reset settings
         </Button>
       </div>
 

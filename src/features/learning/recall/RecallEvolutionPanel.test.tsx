@@ -9,13 +9,25 @@ import { RecallEvolutionPanel } from '@/features/learning/recall/RecallEvolution
 import { useEditMode } from '@/shared/edits/editMode';
 import { useEditorStore } from '@/shared/edits/editorStore';
 
-const mocks = vi.hoisted(() => ({ recall: vi.fn(), sources: vi.fn(), save: vi.fn(), duplicate: vi.fn(), review: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  recall: vi.fn(),
+  sources: vi.fn(),
+  save: vi.fn(),
+  duplicate: vi.fn(),
+  review: vi.fn(),
+  setSuspended: vi.fn(),
+  resetProgress: vi.fn(),
+  deleteCard: vi.fn(),
+}));
 vi.mock('@/lib/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/api')>()), default: {
   getLearningRecallWorkspace: mocks.recall,
   getLearningSourceWorkspace: mocks.sources,
   saveLearningRecallCard: mocks.save,
   decideLearningRecallDuplicate: mocks.duplicate,
   reviewLearningRecallCard: mocks.review,
+  setStudyCardSuspended: mocks.setSuspended,
+  resetStudyCardProgress: mocks.resetProgress,
+  deleteStudyCard: mocks.deleteCard,
 } }));
 const ok = <T,>(data: T) => ({ ok: true as const, data });
 const fail = (error: string, code?: string) => ({ ok: false as const, error, ...(code ? { details: { code } } : {}) });
@@ -222,5 +234,42 @@ describe('Learning Studio versioned recall', () => {
     await user.click(screen.getByRole('button', { name: 'Change format or sources' }));
     await user.selectOptions(screen.getByLabelText('Card format'), 'cloze');
     expect(screen.getByRole('textbox', { name: 'Card prompt' })).toBeVisible();
+  });
+
+  it('exposes format, pause, reset, and delete controls on non-due cards and excludes paused cards from due review', async () => {
+    const user = userEvent.setup();
+    const futureDue = Date.now() + 7 * 86_400_000;
+    mocks.recall.mockResolvedValue(ok(workspace({
+      cards: [
+        card({ id: 'future-card', scheduler: { stability: 4, difficulty: 5, lastReviewedAt: 1, dueAt: futureDue, intervalDays: 7, reviewCount: 2 } }),
+        card({ id: 'paused-card', suspended: true, content: { ...content, prompt: 'Paused recall prompt?' } }),
+      ],
+      dueCount: 0,
+    })));
+    mocks.setSuspended.mockResolvedValue(ok({ id: 'future-card', suspended: true }));
+    mocks.resetProgress.mockResolvedValue(ok({ id: 'future-card', reviewCount: 0 }));
+    mocks.deleteCard.mockResolvedValue(ok(null));
+
+    renderPanel();
+
+    expect(await screen.findByText('No cards are currently due according to their stored schedules.')).toBeVisible();
+    const pausedBadge = screen.getByText('Paused');
+    expect(pausedBadge).toBeVisible();
+    expect(pausedBadge.closest('p')?.textContent).not.toContain('due');
+
+    await user.click(screen.getAllByRole('button', { name: 'Change format or sources' })[0]);
+    expect(screen.getByLabelText('Card format')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    await user.click(screen.getByRole('button', { name: 'Pause' }));
+    await waitFor(() => expect(mocks.setSuspended).toHaveBeenCalledWith({ cardId: 'future-card', suspended: true }));
+
+    await user.click(screen.getAllByRole('button', { name: 'Reset' })[0]);
+    await user.click(screen.getByRole('button', { name: 'Reset progress' }));
+    await waitFor(() => expect(mocks.resetProgress).toHaveBeenCalledWith('future-card'));
+
+    await user.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
+    await user.click(screen.getByRole('button', { name: 'Delete card' }));
+    await waitFor(() => expect(mocks.deleteCard).toHaveBeenCalledWith('future-card'));
   });
 });

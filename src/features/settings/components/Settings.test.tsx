@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { toast } from '@/stores/toastStore';
 
@@ -81,7 +81,7 @@ describe('Settings', () => {
     mockResetSettings.mockResolvedValue({ ok: true, data: {} });
   });
 
-  it('renders the 6 minimalist sidebar domains and search input', () => {
+  it('renders the 6 balanced sidebar domains and lands on General without redundant sub-tabs', () => {
     renderSettings();
 
     expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
@@ -91,17 +91,15 @@ describe('Settings', () => {
       'General',
       'Models & AI',
       'Search & Indexing',
-      'Storage & Sync',
-      'Learning Studio',
-      'System & Diagnostics',
+      'Storage & Backups',
+      'Studio & Review',
+      'System',
     ]) {
       expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
     }
 
-    // Lands on General -> Display with underline sub-tabs for General
-    expect(screen.getByRole('heading', { level: 1, name: 'Display' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Display' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: 'Spaces' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'General' })).toBeInTheDocument();
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
   });
 
   it('switches between domains and underline sub-tabs when clicked', async () => {
@@ -109,45 +107,43 @@ describe('Settings', () => {
     renderSettings();
 
     await user.click(screen.getByRole('button', { name: 'Search & Indexing' }));
-    expect(screen.getByRole('heading', { level: 1, name: 'Search' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Retrieval' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: 'Indexing' }));
     expect(screen.getByRole('heading', { level: 1, name: 'Indexing' })).toBeInTheDocument();
   });
 
-  it('maps all 16 legacy ?tab= deep links to their exact domain and sub-tab', () => {
-    expect(SETTINGS_DOMAINS).toHaveLength(7);
-    expect(ALL_SETTINGS_TABS).toHaveLength(17);
+  it('resolves all canonical tab IDs, domain IDs, and legacy ?tab= aliases cleanly', () => {
+    expect(SETTINGS_DOMAINS).toHaveLength(6);
+    expect(ALL_SETTINGS_TABS).toHaveLength(15);
 
-    const legacyIds = [
-      'search',
-      'indexing',
-      'vault',
-      'spaces',
-      'chat',
-      'models',
-      'downloaded-models',
-      'prompts',
-      'tuning',
-      'tools',
-      'source-trust',
-      'sources',
-      'display',
-      'read-aloud',
-      'privacy',
-      'logs',
-    ] as const;
-
-    for (const legacyId of legacyIds) {
-      const resolved = resolveSettingsTab(legacyId);
-      expect(resolved).toBe(legacyId);
+    for (const tab of ALL_SETTINGS_TABS) {
+      const resolved = resolveSettingsTab(tab.id);
+      expect(resolved).toBe(tab.id);
       const domain = getDomainForTab(resolved!);
-      expect(domain.tabs.some((tab) => tab.id === legacyId)).toBe(true);
+      expect(domain.tabs.some((candidate) => candidate.id === tab.id)).toBe(true);
     }
 
-    // Domain IDs also resolve cleanly to their first sub-tab
+    // Legacy and friendly aliases map deterministically
+    expect(resolveSettingsTab('spaces')).toBe('display');
+    expect(resolveSettingsTab('prompts')).toBe('tuning');
+    expect(resolveSettingsTab('models-roles')).toBe('downloaded-models');
+    expect(resolveSettingsTab('catalog')).toBe('models');
+    expect(resolveSettingsTab('connections')).toBe('chat');
+    expect(resolveSettingsTab('voice')).toBe('read-aloud');
+    expect(resolveSettingsTab('retrieval')).toBe('search');
+    expect(resolveSettingsTab('web-sources')).toBe('sources');
+    // Legacy domain IDs preserve their historical default targets
     expect(resolveSettingsTab('general')).toBe('display');
+    expect(resolveSettingsTab('models-ai')).toBe('models');
+    expect(resolveSettingsTab('search-indexing')).toBe('search');
+    expect(resolveSettingsTab('storage-sync')).toBe('vault');
+    expect(resolveSettingsTab('learning-studio')).toBe('source-trust');
+    expect(resolveSettingsTab('review')).toBe('code-hosts');
     expect(resolveSettingsTab('system-diagnostics')).toBe('tuning');
+    // Friendly aliases for new domain/tab names
+    expect(resolveSettingsTab('studio-review')).toBe('source-trust');
+    expect(resolveSettingsTab('system')).toBe('privacy');
     expect(resolveSettingsTab('nonexistent')).toBeNull();
   });
 
@@ -184,7 +180,7 @@ describe('Settings', () => {
       expect(screen.getByRole('status', { name: 'settings-location' })).toHaveTextContent('/settings'),
     );
 
-    await user.click(screen.getByRole('button', { name: 'Storage & Sync' }));
+    await user.click(screen.getByRole('button', { name: 'Storage & Backups' }));
     expect(screen.getByRole('heading', { level: 1, name: 'Vault' })).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'settings-location' })).toHaveTextContent('/settings');
 
@@ -209,14 +205,12 @@ describe('Settings', () => {
       await user.type(searchInput, 'reranker');
 
       expect(screen.getByRole('heading', { level: 1, name: 'Search results' })).toBeInTheDocument();
-      // Only Search & Indexing remains in the filtered sidebar
       const nav = screen.getByRole('navigation', { name: 'Settings sections' });
       expect(within(nav).getByRole('button', { name: /Search & Indexing/ })).toBeInTheDocument();
       expect(within(nav).queryByRole('button', { name: /^General$/ })).not.toBeInTheDocument();
 
-      // Clicking the matching setting jumps to Search & Indexing -> Search and clears search
       await user.click(screen.getByRole('button', { name: /Reranker/i }));
-      expect(screen.getByRole('heading', { level: 1, name: 'Search' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 1, name: 'Retrieval' })).toBeInTheDocument();
       expect(searchInput).toHaveValue('');
     });
 
@@ -230,7 +224,7 @@ describe('Settings', () => {
 
       await user.keyboard('{Escape}');
       expect(searchInput).toHaveValue('');
-      expect(screen.getByRole('heading', { level: 1, name: 'Display' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 1, name: 'General' })).toBeInTheDocument();
 
       await user.type(searchInput, 'telemetry{Enter}');
       expect(screen.getByRole('heading', { level: 1, name: 'Privacy' })).toBeInTheDocument();
@@ -255,8 +249,7 @@ describe('Settings', () => {
 
       renderSettings();
 
-      const exportButton = screen.getByRole('button', { name: /export/i });
-      await user.click(exportButton);
+      await user.click(screen.getByRole('button', { name: 'Export settings' }));
 
       await waitFor(() => {
         expect(toast.success).toHaveBeenCalledWith('Settings exported successfully', {
@@ -278,11 +271,12 @@ describe('Settings', () => {
 
       renderSettings();
 
-      const exportButton = screen.getByRole('button', { name: /export/i });
-      await user.click(exportButton);
+      await user.click(screen.getByRole('button', { name: 'Export settings' }));
 
       await waitFor(() => expect(mockSaveTextFile).toHaveBeenCalled());
-      await waitFor(() => expect(screen.getByRole('button', { name: /^export$/i })).toBeEnabled());
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Export settings' })).toBeEnabled(),
+      );
       expect(toast.success).not.toHaveBeenCalled();
       expect(errorsBesidesTheSettingsLoad()).toEqual([]);
     });
@@ -297,7 +291,7 @@ describe('Settings', () => {
 
       renderSettings();
 
-      await user.click(screen.getByRole('button', { name: /export/i }));
+      await user.click(screen.getByRole('button', { name: 'Export settings' }));
 
       await waitFor(() => {
         expect(toast.error).toHaveBeenCalledWith(
@@ -317,7 +311,7 @@ describe('Settings', () => {
 
       renderSettings();
 
-      await user.click(screen.getByRole('button', { name: /export/i }));
+      await user.click(screen.getByRole('button', { name: 'Export settings' }));
 
       await waitFor(() => {
         expect(toast.error).toHaveBeenCalledWith(
@@ -336,8 +330,7 @@ describe('Settings', () => {
 
       renderSettings();
 
-      const importButton = screen.getByRole('button', { name: /^import$/i });
-      await user.click(importButton);
+      await user.click(screen.getByRole('button', { name: 'Import settings' }));
 
       await waitFor(() => {
         expect(mockImportSettings).toHaveBeenCalledWith('{"foo":"bar"}', false);
@@ -356,8 +349,7 @@ describe('Settings', () => {
 
       renderSettings();
 
-      const importButton = screen.getByRole('button', { name: /^import$/i });
-      await user.click(importButton);
+      await user.click(screen.getByRole('button', { name: 'Import settings' }));
 
       await waitFor(() => {
         expect(toast.error).toHaveBeenCalledWith(
@@ -373,10 +365,12 @@ describe('Settings', () => {
 
       renderSettings();
 
-      await user.click(screen.getByRole('button', { name: /^import$/i }));
+      await user.click(screen.getByRole('button', { name: 'Import settings' }));
 
       await waitFor(() => expect(mockOpenTextFile).toHaveBeenCalled());
-      await waitFor(() => expect(screen.getByRole('button', { name: /^import$/i })).toBeEnabled());
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Import settings' })).toBeEnabled(),
+      );
       expect(mockImportSettings).not.toHaveBeenCalled();
       expect(toast.success).not.toHaveBeenCalled();
       expect(errorsBesidesTheSettingsLoad()).toEqual([]);
@@ -396,7 +390,7 @@ describe('Settings', () => {
 
       renderSettings();
 
-      await user.click(screen.getByRole('button', { name: /^import$/i }));
+      await user.click(screen.getByRole('button', { name: 'Import settings' }));
 
       await waitFor(() => {
         expect(toast.error).toHaveBeenCalledWith(
@@ -416,8 +410,7 @@ describe('Settings', () => {
       const user = userEvent.setup();
       renderSettings();
 
-      const resetButton = screen.getByRole('button', { name: /reset all/i });
-      await user.click(resetButton);
+      await user.click(screen.getByRole('button', { name: 'Reset settings' }));
 
       expect(screen.getByText('Reset all settings?')).toBeInTheDocument();
     });
@@ -426,11 +419,8 @@ describe('Settings', () => {
       const user = userEvent.setup();
       renderSettings();
 
-      const resetButton = screen.getByRole('button', { name: /reset all/i });
-      await user.click(resetButton);
-
-      const confirmButton = screen.getByRole('button', { name: /^reset$/i });
-      await user.click(confirmButton);
+      await user.click(screen.getByRole('button', { name: 'Reset settings' }));
+      await user.click(screen.getByRole('button', { name: /^reset$/i }));
 
       await waitFor(() => {
         expect(mockResetSettings).toHaveBeenCalled();
@@ -442,7 +432,7 @@ describe('Settings', () => {
       const user = userEvent.setup();
       renderSettings();
 
-      await user.click(screen.getByRole('button', { name: /reset all/i }));
+      await user.click(screen.getByRole('button', { name: 'Reset settings' }));
       expect(screen.getByRole('dialog', { name: 'Reset all settings?' })).toBeInTheDocument();
       await user.keyboard('{Escape}');
 
@@ -454,20 +444,21 @@ describe('Settings', () => {
       const user = userEvent.setup();
       renderSettings();
 
-      const resetButton = screen.getByRole('button', { name: /reset all/i });
-      await user.click(resetButton);
-
-      const cancelButton = screen.getByRole('button', { name: /cancel/i });
-      await user.click(cancelButton);
+      await user.click(screen.getByRole('button', { name: 'Reset settings' }));
+      await user.click(screen.getByRole('button', { name: /cancel/i }));
 
       expect(mockResetSettings).not.toHaveBeenCalled();
       expect(screen.queryByText('Reset all settings?')).not.toBeInTheDocument();
     });
   });
 
-  it('keeps the model role pickers on the tab labelled Downloaded, which the guidance sentences name', () => {
-    expect(ALL_SETTINGS_TABS.find((tab) => tab.id === 'downloaded-models')?.label).toBe('Downloaded');
-    expect(ALL_SETTINGS_TABS.find((tab) => tab.id === 'models')?.label).toBe('Models');
+  it('names the Models & AI sub-tabs honestly by their single responsibilities', () => {
+    expect(ALL_SETTINGS_TABS.find((tab) => tab.id === 'downloaded-models')?.label).toBe(
+      'Models & Roles',
+    );
+    expect(ALL_SETTINGS_TABS.find((tab) => tab.id === 'models')?.label).toBe('Catalog');
+    expect(ALL_SETTINGS_TABS.find((tab) => tab.id === 'chat')?.label).toBe('Connections');
+    expect(ALL_SETTINGS_TABS.find((tab) => tab.id === 'read-aloud')?.label).toBe('Voice');
   });
 
   it('does not announce autosave', () => {

@@ -10,7 +10,7 @@ use super::super::types::{
     EditOp, FieldChange, NewestEdit, ReadMark,
 };
 use super::apply::{extract_edited_field_paths, extract_paths};
-use super::revert::{standing_edits, unbroken_from};
+use super::revert::{matches_revision, standing_edits, unbroken_from};
 use super::{push_unique, require_kind, MISSING_ENTITY};
 use crate::shared::error::{AppError, Result};
 use crate::shared::persistence::Reading;
@@ -19,12 +19,13 @@ pub(super) async fn edited_paths_at(
     unit: &mut Reading<'_>,
     content: &ContentRef,
     current_revision: &str,
+    compatible: &[String],
 ) -> Result<Vec<String>> {
     let rows = store::load_entity_edits(unit, content).await?;
     let standing = standing_edits(&rows);
     let mut paths = Vec::new();
     for idx in standing {
-        if !unbroken_from(&rows, idx, current_revision) {
+        if !unbroken_from(&rows, idx, current_revision, compatible) {
             continue;
         }
         if let Some(row) = rows.get(idx) {
@@ -94,6 +95,7 @@ pub(in crate::shared::edits) async fn history(
         .await?
         .ok_or_else(|| AppError::NotFound(MISSING_ENTITY.into()))?;
     let current_revision = revision_of(&loaded.document);
+    let compatible = kind.compatible_revisions(&loaded.document);
     let rows = store::load_entity_edits(unit, content).await?;
     let standing_indices: HashSet<usize> = standing_edits(&rows).into_iter().collect();
 
@@ -108,9 +110,10 @@ pub(in crate::shared::edits) async fn history(
     for (index, row) in rows.iter().enumerate().rev() {
         let standing = standing_indices.contains(&index);
         let rev_by = reverted_by.get(row.id.as_str()).map(|&id| id.to_owned());
-        let unbroken = unbroken_from(&rows, index, &current_revision);
-        let revertible =
-            unbroken && rev_by.is_none() && (standing || row.after_revision == current_revision);
+        let unbroken = unbroken_from(&rows, index, &current_revision, &compatible);
+        let revertible = unbroken
+            && rev_by.is_none()
+            && (standing || matches_revision(&row.after_revision, &current_revision, &compatible));
         let later = if revertible && standing {
             u32::try_from(standing_indices.iter().filter(|&&idx| idx > index).count())
                 .unwrap_or(u32::MAX)
@@ -181,7 +184,8 @@ pub(in crate::shared::edits) async fn newest(
         let (revision, unbroken) = match kind.load(unit, &content.key).await? {
             Some(loaded) => {
                 let rev = revision_of(&loaded.document);
-                let ok = unbroken_from(&rows, newest_idx, &rev);
+                let compatible = kind.compatible_revisions(&loaded.document);
+                let ok = unbroken_from(&rows, newest_idx, &rev, &compatible);
                 (rev, ok)
             }
             None => (String::new(), false),
@@ -209,7 +213,8 @@ pub(in crate::shared::edits) async fn edited_paths(
         return Ok(Vec::new());
     };
     let rev = revision_of(&loaded.document);
-    edited_paths_at(unit, content, &rev).await
+    let compatible = kind.compatible_revisions(&loaded.document);
+    edited_paths_at(unit, content, &rev, &compatible).await
 }
 
 pub(in crate::shared::edits) async fn marks(
