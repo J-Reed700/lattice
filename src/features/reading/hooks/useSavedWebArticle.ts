@@ -22,7 +22,11 @@ export function useSavedWebArticle(
   const api = useApi();
   const filePath = path ?? '';
   const enabled =
-    path !== undefined && filePath !== '' && !isHttpUrl(filePath) && !isCourseSource(source);
+    path !== undefined &&
+    filePath !== '' &&
+    !isHttpUrl(filePath) &&
+    !isCourseSource(source) &&
+    !source.corpusRef;
   const query = useQuery({
     queryKey: readingKeys.savedWebArticle(filePath),
     queryFn: async () => {

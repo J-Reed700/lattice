@@ -508,6 +508,49 @@ export function createVaultAPIMock() {
       },
     }),
 
+    corpusListSources: vi.fn().mockResolvedValue({ ok: true, data: [] }),
+    corpusListEntries: vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        sourceId: 'explorer:mock',
+        parentPath: '',
+        entries: [],
+        nextCursor: null,
+        totalEstimate: 0,
+      },
+    }),
+    corpusReadEntry: vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        sourceId: 'explorer:mock',
+        path: 'README.md',
+        name: 'README.md',
+        mimeType: 'text/markdown',
+        language: 'markdown',
+        sizeBytes: 0,
+        modifiedAt: null,
+        text: '',
+        lineCount: 0,
+        binary: false,
+        tooLarge: false,
+        rootPath: null,
+      },
+    }),
+    corpusReadEntryBytes: vi.fn().mockResolvedValue({
+      ok: true,
+      data: new Uint8Array(),
+    }),
+    corpusSearchSource: vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        sourceId: 'explorer:mock',
+        hits: [],
+        nextCursor: null,
+        indexState: 'indexed',
+      },
+    }),
+    corpusRevealEntry: vi.fn().mockResolvedValue({ ok: true, data: null }),
+
     __reset: vi.fn(() => {
       Object.values(api).forEach((value) => {
         const maybeMock = value as { mockReset?: () => void };

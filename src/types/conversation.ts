@@ -6,6 +6,7 @@
 
 import { z } from 'zod';
 
+import type { CorpusSourceRef } from './corpus';
 import type { SearchResult } from './searchResult';
 import type {
   CompactionRecordDto,
@@ -79,6 +80,8 @@ export interface SourceWithMetadata {
   anchoredBy?: AnchoredOccurrence[];
   /** The byte of the saved version where the text this source shows begins; absent means 0. */
   anchorBase?: number;
+  /** Capability-gated reference when opened from a unified CorpusSource. */
+  corpusRef?: CorpusSourceRef;
 }
 
 export interface SourceChunkExcerpt {
@@ -158,6 +161,14 @@ export const SourceWithMetadataSchema = z.object({
   conversationId: z.string().optional(),
   anchoredBy: z.array(AnchoredOccurrenceSchema).optional(),
   anchorBase: z.number().int().min(0).optional(),
+  corpusRef: z.object({
+    sourceId: z.string().min(1),
+    entryPath: z.string().min(1),
+    rootPath: z.string().nullable().optional(),
+    line: z.number().int().min(1).nullable().optional(),
+    canOpenInExplorer: z.boolean().optional(),
+    canRevealInFileManager: z.boolean().optional(),
+  }).optional(),
 }).strip(); // Ignore additive fields from newer persisted metadata versions
 
 /**

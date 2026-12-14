@@ -1,26 +1,31 @@
-import { FolderOpen, FolderTree } from 'lucide-react';
+import { useMemo } from 'react';
+
+import { Folder, FolderOpen, FolderTree } from 'lucide-react';
 
 import { Button, PageHeader } from '@/components/ui';
+import { useCorpusSourcesQuery, type CorpusSourceDto } from '@/features/corpus';
 import { cn } from '@/lib/utils';
 
 import { YourFolders } from './ExplorerFolders';
 import { useExplorerFolders, type ExplorerFolder } from '../hooks/useExplorerFolders';
+import { count, tildePath } from '../model/indexProgress';
 
 export interface ExplorerStartProps {
   /** The root being opened, if any. */
   opening: string | null;
   /** Opens the system folder picker, starting at `defaultPath` when given. */
   onChoose: (_defaultPath?: string) => void;
-  onOpen: (_folder: ExplorerFolder) => void;
+  onOpen: (_folder: Pick<ExplorerFolder, 'root' | 'name'>) => void;
 }
 
 /**
  * Explorer start screen: editorial PageHeader with a calm `--action` primary
  * "Choose a folder" CTA and a structured 2-column grid of indexed folder
- * workspace cards.
+ * workspace cards, plus a capability-driven "From your Library" section.
  */
 export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps) {
   const list = useExplorerFolders();
+  const corpusSourcesQuery = useCorpusSourcesQuery();
   const hasFolders = (list.folders?.length ?? 0) > 0;
   // Held back for the moment the list takes, so the page does not jump from
   // one layout to the other.
@@ -28,16 +33,36 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
   const recent = list.folders?.find((folder) => folder.exists)?.root;
   const busy = opening !== null;
 
+  const explorerRoots = useMemo(
+    () => new Set((list.folders ?? []).map((folder) => folder.root)),
+    [list.folders],
+  );
+
+  const librarySources = useMemo(
+    () =>
+      (corpusSourcesQuery.data ?? []).filter(
+        (source): source is CorpusSourceDto & { rootPath: string } =>
+          source.capabilities.openInExplorer &&
+          source.capabilities.inVaultSearch &&
+          source.exists &&
+          Boolean(source.rootPath) &&
+          !explorerRoots.has(source.rootPath),
+      ),
+    [corpusSourcesQuery.data, explorerRoots],
+  );
+
+  const hasAnySection = hasFolders || librarySources.length > 0;
+
   return (
     <div
       aria-busy={loading || undefined}
       className={cn(
         'flex flex-1 justify-center overflow-y-auto bg-bg px-6',
-        hasFolders ? 'py-10' : 'items-center py-10',
+        hasAnySection ? 'py-10' : 'items-center py-10',
         loading && 'invisible'
       )}
     >
-      <div className={cn('w-full', hasFolders ? 'max-w-[960px]' : 'max-w-[640px]')}>
+      <div className={cn('w-full', hasAnySection ? 'max-w-[960px]' : 'max-w-[640px]')}>
         <PageHeader
           title="Folder Explorer"
           description="Browse and chat inside a single folder. Lattice reads only below it and never modifies files on disk."
@@ -77,6 +102,69 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
         )}
 
         <YourFolders list={list} opening={opening} onOpen={onOpen} />
+
+        {librarySources.length > 0 && (
+          <section aria-labelledby="explorer-library-folders" className="mt-8">
+            <div className="flex items-baseline justify-between gap-3 px-0.5">
+              <h2
+                id="explorer-library-folders"
+                className="text-[11px] font-medium uppercase tracking-[.08em] text-text-muted"
+              >
+                From your Library
+              </h2>
+              <p className="text-xs tabular-nums text-text-muted">
+                {count(librarySources.length)} {librarySources.length === 1 ? 'folder' : 'folders'}
+              </p>
+            </div>
+
+            <ul className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {librarySources.map((source) => {
+                const display = tildePath(source.rootPath, list.home);
+                const isOpening = opening === source.rootPath;
+                return (
+                  <li
+                    key={source.id}
+                    className="flex flex-col rounded-xl border border-border-subtle bg-surface transition-[border-color,background-color] duration-fast hover:border-border-default hover:bg-surface-raised/50"
+                  >
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-busy={isOpening || undefined}
+                      onClick={() => onOpen({ root: source.rootPath, name: source.name })}
+                      title={`Open ${source.rootPath}`}
+                      className="flex flex-1 rounded-xl p-4 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default"
+                    >
+                      <div className="flex min-w-0 flex-1 flex-col gap-3">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <span
+                            aria-hidden="true"
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-sunken text-text-muted ring-1 ring-inset ring-border-subtle"
+                          >
+                            <Folder className="h-[18px] w-[18px]" strokeWidth={1.5} />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-sans text-[14.5px] font-semibold leading-snug tracking-[-0.02em] text-text-primary">
+                              {source.name}
+                            </div>
+                            <div className="mt-0.5 truncate text-xs text-text-muted" title={source.rootPath}>
+                              {display}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 border-t border-border-subtle pt-2.5">
+                          <span className="inline-flex h-5 items-center rounded-full bg-[hsl(var(--text-primary)/0.055)] px-2 text-[11px] font-medium tabular-nums leading-none text-text-secondary">
+                            Library · {count(source.entryCount)} {source.entryCount === 1 ? 'file' : 'files'}
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
 
         {hasFolders && (
           <p className="mt-4 px-0.5 text-xs leading-5 text-text-muted">

@@ -38,6 +38,15 @@ const { stub } = vi.hoisted(() => ({
 
 vi.mock('react-router', () => ({ useNavigate: () => h.navigate }));
 vi.mock('@/stores/toastStore', () => ({ toast: h.toast }));
+vi.mock('@/features/corpus', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/corpus')>();
+  return {
+    ...actual,
+    useCorpusSourcesQuery: () => ({ data: [], isSuccess: true }),
+    useRefreshCorpusQueries: () => vi.fn().mockResolvedValue(undefined),
+  };
+});
+vi.mock('./CorpusBrowserView', () => ({ CorpusBrowserView: stub('CorpusBrowserView') }));
 vi.mock('@/features/files/hooks/useLibraryDocumentsQuery', () => ({ useLibraryDocumentsQuery: () => h.query }));
 vi.mock('@/features/files/stores/fileBrowserStore', () => ({
   useFileBrowserStore: (selector: (state: unknown) => unknown) => selector(h.store),

@@ -12,6 +12,8 @@ export function LibraryViewActions({
   focusedDocumentId,
   toggleNeighborhood,
   handleRefresh,
+  showGridOption = true,
+  showNeighborhoodToggle = true,
 }: {
   viewMode: ViewMode;
   setViewMode: (mode: ViewMode) => void;
@@ -19,6 +21,8 @@ export function LibraryViewActions({
   focusedDocumentId: string | null;
   toggleNeighborhood: () => void;
   handleRefresh: () => Promise<void>;
+  showGridOption?: boolean;
+  showNeighborhoodToggle?: boolean;
 }) {
   return (
     <div className="flex items-center gap-1.5">
@@ -35,14 +39,16 @@ export function LibraryViewActions({
         >
           <List strokeWidth={1.75} />
         </IconButton>
-        <IconButton
-          label="Grid view"
-          active={viewMode === 'grid'}
-          onClick={() => setViewMode('grid')}
-          className={viewMode === 'grid' ? 'h-full w-7 rounded-md bg-surface shadow-sm ring-1 ring-border-subtle' : 'h-full w-7 rounded-md'}
-        >
-          <LayoutGrid strokeWidth={1.75} />
-        </IconButton>
+        {showGridOption ? (
+          <IconButton
+            label="Grid view"
+            active={viewMode === 'grid'}
+            onClick={() => setViewMode('grid')}
+            className={viewMode === 'grid' ? 'h-full w-7 rounded-md bg-surface shadow-sm ring-1 ring-border-subtle' : 'h-full w-7 rounded-md'}
+          >
+            <LayoutGrid strokeWidth={1.75} />
+          </IconButton>
+        ) : null}
         <IconButton
           label="Tree view"
           active={viewMode === 'tree'}
@@ -53,17 +59,21 @@ export function LibraryViewActions({
         </IconButton>
       </div>
 
-      <span className="h-4 w-px bg-border-subtle" aria-hidden="true" />
+      {showNeighborhoodToggle ? (
+        <>
+          <span className="h-4 w-px bg-border-subtle" aria-hidden="true" />
 
-      <IconButton
-        label="Related"
-        active={isNeighborhoodOpen}
-        disabled={focusedDocumentId === null}
-        onClick={toggleNeighborhood}
-        className="h-8 w-8 rounded-lg"
-      >
-        <PanelRight strokeWidth={1.75} />
-      </IconButton>
+          <IconButton
+            label="Related"
+            active={isNeighborhoodOpen}
+            disabled={focusedDocumentId === null}
+            onClick={toggleNeighborhood}
+            className="h-8 w-8 rounded-lg"
+          >
+            <PanelRight strokeWidth={1.75} />
+          </IconButton>
+        </>
+      ) : null}
 
       <span className="h-4 w-px bg-border-subtle" aria-hidden="true" />
 
