@@ -1,5 +1,13 @@
 import type * as Wire from '@/lib/bindings';
 
+import {
+  DEFAULT_REVIEW_LENS,
+  sourceKindFromComparison,
+  type DomainComparisonSpecDto,
+  type ReviewLensDto,
+  type ReviewSourceKindDto,
+  type SavedReviewLensDto,
+} from '../api/reviewTypes';
 import { EMPTY_FILTER } from '../model/filter';
 
 /** A command's success, as the client hands it to a query. */
@@ -20,41 +28,77 @@ export const repositoryFixture = (overrides: Partial<Wire.GitRepositoryDto> = {}
   ...overrides,
 });
 
-export const reviewFixture = (overrides: Partial<Wire.GitReviewDto> = {}): Wire.GitReviewDto => ({
-  id: 'r1',
-  root: ROOT,
-  title: 'Uncommitted changes',
-  comparison: { mode: 'uncommitted', untracked: true },
-  state: 'open',
-  latestSequence: 1,
-  filesChanged: 2,
-  added: 10,
-  removed: 4,
-  statsComplete: true,
-  openDiscussions: 0,
-  draftComments: 0,
-  unsentComments: 0,
-  updatedAt: 1_700_000_000_000,
-  snapshot: {
-    id: 's1',
-    sequence: 1,
-    baseCommit: null,
-    mergeBase: null,
-    headKind: 'worktree',
-    headCommit: null,
-    createdAt: 1_700_000_000_000,
-    truncated: false,
-  },
-  staleness: { stale: false, headMoved: false, filesChanged: false, newCommits: null },
-  changeRequest: null,
-  source: 'local',
+export const lensFixture = (overrides: Partial<ReviewLensDto> = {}): ReviewLensDto => ({
+  ...DEFAULT_REVIEW_LENS,
   ...overrides,
 });
 
+export const savedLensFixture = (overrides: Partial<SavedReviewLensDto> = {}): SavedReviewLensDto => ({
+  id: 'lens-1',
+  name: 'Editorial Rubric',
+  kind: 'editorial',
+  rubric: 'Check clarity, argument structure, and active voice.',
+  position: 0,
+  createdAt: 1_700_000_000_000,
+  updatedAt: 1_700_000_000_000,
+  ...overrides,
+});
+
+export type ReviewFixtureOverrides = Omit<Partial<Wire.GitReviewDto>, 'comparison'> & {
+  comparison?: DomainComparisonSpecDto;
+  lens?: ReviewLensDto;
+  sourceKind?: ReviewSourceKindDto;
+};
+
+export const reviewFixture = (overrides: ReviewFixtureOverrides = {}): Wire.GitReviewDto => {
+  const comparison: DomainComparisonSpecDto = overrides.comparison ?? { mode: 'uncommitted', untracked: true };
+  const sourceKind: ReviewSourceKindDto = overrides.sourceKind ?? sourceKindFromComparison(comparison);
+  const lens: ReviewLensDto = overrides.lens ?? DEFAULT_REVIEW_LENS;
+  return {
+    id: 'r1',
+    root: ROOT,
+    title: 'Uncommitted changes',
+    state: 'open',
+    latestSequence: 1,
+    filesChanged: 2,
+    added: 10,
+    removed: 4,
+    statsComplete: true,
+    openDiscussions: 0,
+    draftComments: 0,
+    unsentComments: 0,
+    updatedAt: 1_700_000_000_000,
+    snapshot: {
+      id: 's1',
+      sequence: 1,
+      baseCommit: null,
+      mergeBase: null,
+      headKind: 'worktree',
+      headCommit: null,
+      createdAt: 1_700_000_000_000,
+      truncated: false,
+    },
+    staleness: { stale: false, headMoved: false, filesChanged: false, newCommits: null },
+    changeRequest: null,
+    source: 'local',
+    ...overrides,
+    // Keep derived comparison/lens/sourceKind consistent when overrides omitted them.
+    comparison,
+    lens,
+    sourceKind,
+  };
+};
+
+export type SummaryFixtureOverrides = Omit<Partial<Wire.GitReviewSummaryDto>, 'comparison'> & {
+  comparison?: DomainComparisonSpecDto;
+  lens?: ReviewLensDto;
+  sourceKind?: ReviewSourceKindDto;
+};
+
 /** A review as the lists show it: the detail without its round and staleness. */
-export const summaryFixture = (overrides: Partial<Wire.GitReviewSummaryDto> = {}): Wire.GitReviewSummaryDto => {
-  const { snapshot: _snapshot, staleness: _staleness, ...summary } = reviewFixture();
-  return { ...summary, ...overrides };
+export const summaryFixture = (overrides: SummaryFixtureOverrides = {}): Wire.GitReviewSummaryDto => {
+  const { snapshot: _snapshot, staleness: _staleness, changeRequest: _cr, source: _src, ...summary } = reviewFixture(overrides);
+  return summary as Wire.GitReviewSummaryDto;
 };
 
 export const fileFixture = (path: string, overrides: Partial<Wire.FileChangeDto> = {}): Wire.FileChangeDto => ({

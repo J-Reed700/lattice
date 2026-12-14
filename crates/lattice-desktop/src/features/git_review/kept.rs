@@ -22,10 +22,12 @@
 //!   discussion on such a version is placed by the lines it quotes instead
 //!   (design §7.1, rule 5), and a comparison of it says it was not kept.
 //! - At most [`REVIEW_MAX_BYTES`] of older, unanchored comparison history for a
-//!   review. Blobs belonging to the latest round or referenced by discussions
-//!   are never evicted; past the bound the review drops versions no discussion
-//!   is anchored to and no comparison of the latest round's files can use, then
-//!   the oldest unanchored earlier-round versions. [`eviction`] is that rule.
+//!   review. Blobs belonging to the latest round, referenced by discussions, or
+//!   explicitly protected (such as non-Git baseline/active blobs) are never
+//!   evicted and do not count against the bound; past it the review drops
+//!   versions no discussion is anchored to and no comparison of the latest
+//!   round's files can use, then the oldest unanchored earlier-round versions.
+//!   [`eviction_protecting`] is that rule.
 //!
 //! Every bound that cuts a version says so where the version is asked for: the
 //! comparison of two rounds names the version it could not read and why.
@@ -56,12 +58,19 @@ pub const REVIEW_MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// reading working-tree versions to keep, matching the round's line-stats budget.
 pub const READ_BUDGET: Duration = Duration::from_secs(2);
 
+/// Physical RAM and SQLite write-transaction batch buffer for streaming
+/// non-Git folder text blobs (4 MiB). Keeps peak memory and per-transaction
+/// WAL growth bounded regardless of total folder size without imposing an
+/// arbitrary cap on total baseline or active blobs.
+pub const FOLDER_BATCH_BYTES: u64 = 4 * 1024 * 1024;
+
 /// The bounds on what is kept. A value, so a test can make the room small.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeptLimits {
     pub blob_bytes: u64,
     pub review_bytes: u64,
     pub read_budget: Duration,
+    pub folder_batch_bytes: u64,
 }
 
 impl Default for KeptLimits {
@@ -70,6 +79,7 @@ impl Default for KeptLimits {
             blob_bytes: BLOB_MAX_BYTES,
             review_bytes: REVIEW_MAX_BYTES,
             read_budget: READ_BUDGET,
+            folder_batch_bytes: FOLDER_BATCH_BYTES,
         }
     }
 }
@@ -166,30 +176,40 @@ pub struct Held {
     pub needed: bool,
 }
 
-/// The versions a review drops, in the order it drops them, so that unanchored
-/// earlier-round versions fit alongside protected versions in `cap` bytes.
-///
-/// Versions belonging to the latest snapshot (`version.latest`) or referenced
-/// by discussions (`version.anchored`) are never evicted. Unneeded versions go
-/// immediately; if total bytes still exceed `cap`, the oldest unanchored
-/// earlier-round comparison versions go first.
+/// The versions a review drops, in the order it drops them, so that evictable
+/// unanchored earlier-round versions fit in `cap` bytes.
+#[cfg(test)]
 pub fn eviction(held: &[Held], cap: u64) -> Vec<BlobId> {
+    eviction_protecting(held, &HashSet::new(), cap)
+}
+
+/// Drops versions in priority order so that evictable earlier-round versions
+/// kept by a review fit in `cap` bytes.
+///
+/// Versions belonging to the latest snapshot (`version.latest`), referenced by
+/// discussions (`version.anchored`), or listed in `protected` (such as the
+/// active round and Round 1 baseline of a non-Git review, whose content has no
+/// Git object database fallback) are never evicted and do not count against
+/// `cap`, so intermediate rounds retain their full `cap` budget even on large
+/// folders or reviews with many anchored discussions.
+///
+/// Unneeded non-protected versions go immediately; if evictable bytes still
+/// exceed `cap`, the oldest evictable versions go first.
+pub fn eviction_protecting(held: &[Held], protected: &HashSet<BlobId>, cap: u64) -> Vec<BlobId> {
+    let is_protected =
+        |version: &Held| version.latest || version.anchored || protected.contains(&version.blob);
     let mut dropped: Vec<BlobId> = held
         .iter()
-        .filter(|version| !version.latest && !version.anchored && !version.needed)
+        .filter(|version| !is_protected(version) && !version.needed)
         .map(|version| version.blob.clone())
         .collect();
-    let protected_bytes = held
-        .iter()
-        .filter(|version| version.latest || version.anchored)
-        .fold(0u64, |total, version| total.saturating_add(version.size));
     let mut evictable: Vec<&Held> = held
         .iter()
-        .filter(|version| !version.latest && !version.anchored && version.needed)
+        .filter(|version| !is_protected(version) && version.needed)
         .collect();
-    let mut total = evictable.iter().fold(protected_bytes, |total, version| {
-        total.saturating_add(version.size)
-    });
+    let mut total = evictable
+        .iter()
+        .fold(0u64, |total, version| total.saturating_add(version.size));
     evictable.sort_by(|a, b| (a.kept_at, a.blob.as_str()).cmp(&(b.kept_at, b.blob.as_str())));
     for version in evictable {
         if total <= cap {

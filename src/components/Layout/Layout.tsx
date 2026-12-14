@@ -3,13 +3,13 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   Bookmark,
-  Command,
-  LibraryBig,
   BookOpenCheck,
+  Command,
+  FileCheck2,
   FolderTree,
-  GitCompareArrows,
   Home,
   Layers3,
+  LibraryBig,
   MessageCircle,
   NotebookPen,
   PanelLeftClose,
@@ -82,7 +82,7 @@ const PRIMARY_NAV: NavItem[] = [
   { view: 'references', label: 'References', shortcut: '⌘5', icon: <Bookmark className={ICON_CLASS} strokeWidth={STROKE} /> },
   { view: 'explorer', label: 'Explorer', shortcut: '⌘6', icon: <FolderTree className={ICON_CLASS} strokeWidth={STROKE} /> },
   { view: 'studio', label: 'Studio', shortcut: '⌘7', icon: <BookOpenCheck className={ICON_CLASS} strokeWidth={STROKE} /> },
-  { view: 'review', label: 'Review', shortcut: '⌘8', icon: <GitCompareArrows className={ICON_CLASS} strokeWidth={STROKE} /> },
+  { view: 'review', label: 'Review', shortcut: '⌘8', icon: <FileCheck2 className={ICON_CLASS} strokeWidth={STROKE} /> },
 ];
 
 const IMPORT_NAV: NavItem = {

@@ -14,12 +14,15 @@ import { ComparisonTrigger } from './ComparisonTrigger';
 import { FilterBar, type FilterEditRequest } from './FilterBar';
 import { useForgeSyncState, useLinkedReview } from './forge/ForgeReviewContext';
 import { ForgeToolbarItems } from './forge/ForgeToolbarItems';
+import { LensPicker } from './LensPicker';
 import { PresetMenu, PresetMenuDialogs, type PresetDialog } from './PresetMenu';
 import { ReviewMenu, ReviewMenuDialogs, type ReviewDialog } from './ReviewMenu';
 import { ViewControls } from './ViewControls';
 import { useAcceptDrafts, useDiscussions } from '../api/discussions';
 import { useReviewFiles } from '../api/queries';
-import { baseName } from '../model/comparison';
+import { reviewLensOf, reviewSourceKindOf, type DomainComparisonSpecDto, type ReviewSourceKindDto } from '../api/reviewTypes';
+import { baseName, describeComparison } from '../model/comparison';
+import { isGitSource, isSingleDocumentReview, sourceKindLabel } from '../model/contentKind';
 import { draftIdsOf } from '../model/discussions';
 import { activeRules, summarizeHidden, type Filter } from '../model/filter';
 import { plural } from '../model/format';
@@ -161,6 +164,16 @@ export function ReviewToolbar({
     for (const file of choosable) if (file.language) seen.add(file.language);
     return [...seen].sort((a, b) => a.localeCompare(b));
   }, [choosable]);
+  const comparison = review.comparison as DomainComparisonSpecDto;
+  const sourceKind = reviewSourceKindOf({
+    sourceKind: (review as { sourceKind?: ReviewSourceKindDto }).sourceKind,
+    comparison,
+  });
+  const lens = reviewLensOf(review as { lens?: ReturnType<typeof reviewLensOf> });
+  const gitSource = isGitSource(sourceKind);
+  const singleDoc = isSingleDocumentReview(comparison);
+  const comparisonSummary = describeComparison(comparison);
+
   const viewed = files.filter((file) => file.viewed === 'yes').length;
   const linked = useLinkedReview();
   // A linked review is out of date too when its host has new commits, though nothing on disk moved.
@@ -168,7 +181,7 @@ export function ReviewToolbar({
   const localStale = describeStaleness(review.staleness);
   const stale = localStale ?? (forgeMoved ? 'The change request has new commits' : null);
   const staleBannerVisible = localStale !== null && toolbar !== 'hidden';
-  const hasWorkflowActions = Boolean(linked || drafting || onReviewWithAi);
+  const hasWorkflowActions = Boolean((gitSource && linked) || drafting || onReviewWithAi);
   const rules = activeRules(filter).length;
   const hidden = summarizeHidden(hiddenBy).total;
   const refreshKey = shortcutFor('refresh');
@@ -198,17 +211,45 @@ export function ReviewToolbar({
         <PanelLeft />
       </IconButton>
       {divider}
-      <span
-        className="max-w-[140px] shrink-0 truncate text-ui font-medium text-text-secondary"
-        title={review.root ?? undefined}
-      >
-        {baseName(review.root)}
-      </span>
-      <span aria-hidden="true" className="shrink-0 text-text-disabled">
-        /
-      </span>
-      <ComparisonTrigger review={review} />
-      <Totals review={review} truncated={review.snapshot.truncated || (list?.truncated ?? false)} />
+      {gitSource ? (
+        <>
+          <span
+            className="max-w-[140px] shrink-0 truncate text-ui font-medium text-text-secondary"
+            title={review.root ?? undefined}
+          >
+            {baseName(review.root)}
+          </span>
+          <span aria-hidden="true" className="shrink-0 text-text-disabled">
+            /
+          </span>
+          <ComparisonTrigger review={review} />
+          <Totals review={review} truncated={review.snapshot.truncated || (list?.truncated ?? false)} />
+        </>
+      ) : (
+        <>
+          <span className="shrink-0 rounded-full bg-accent-muted px-2 py-0.5 text-[11px] font-medium text-accent">
+            {sourceKindLabel(sourceKind)}
+          </span>
+          <span
+            className="min-w-0 max-w-[260px] shrink truncate text-ui font-medium text-text-primary @6xl:max-w-[360px]"
+            title={comparisonSummary}
+          >
+            {review.title}
+          </span>
+          {comparisonSummary !== review.title && (
+            <span className="hidden max-w-[220px] truncate text-xs text-text-muted @5xl:inline" title={comparisonSummary}>
+              {comparisonSummary}
+            </span>
+          )}
+          {singleDoc ? (
+            <p className="shrink-0 text-xs tabular-nums text-text-muted">
+              {plural(review.filesChanged, 'document', 'documents')}
+            </p>
+          ) : (
+            <Totals review={review} truncated={review.snapshot.truncated || (list?.truncated ?? false)} />
+          )}
+        </>
+      )}
       {list && (
         // What a filter hides is not counted here: the backend counts files, not which of them were viewed.
         // Kept in DOM for toolbar screen-reader / text parity; visible on wide bars (ReviewFooter always displays it below).
@@ -219,7 +260,7 @@ export function ReviewToolbar({
           {viewed.toLocaleString()} of {files.length.toLocaleString()} {hidden > 0 && 'shown '}viewed
         </p>
       )}
-      <ForgeToolbarItems part="status" onRefresh={onRefresh} refreshing={refreshing} />
+      {gitSource && <ForgeToolbarItems part="status" onRefresh={onRefresh} refreshing={refreshing} />}
       {toolbar === 'compact' && (
         <p className="min-w-0 truncate text-xs text-text-muted">
           {rules === 0 ? 'No filter' : `Filter: ${plural(rules, 'rule', 'rules')}`}
@@ -227,9 +268,10 @@ export function ReviewToolbar({
         </p>
       )}
       <span className="flex-1" aria-hidden="true" />
+      <LensPicker reviewId={review.id} value={lens} />
       {hasWorkflowActions && (
         <>
-          <ForgeToolbarItems part="overview" onRefresh={onRefresh} refreshing={refreshing} />
+          {gitSource && <ForgeToolbarItems part="overview" onRefresh={onRefresh} refreshing={refreshing} />}
           {drafting && (
             <Button
               type="button"
@@ -270,7 +312,9 @@ export function ReviewToolbar({
         </span>
       </Button>
       {divider}
-      <SurfaceSwitch current="reviewer" target={{ root: review.root, path: flipPath, line: flipLine }} />
+      {(gitSource || review.root !== null) && (
+        <SurfaceSwitch current="reviewer" target={{ root: review.root, path: flipPath, line: flipLine }} />
+      )}
       {onToggleEdit && <EditToggle editing={editing} onToggle={onToggleEdit} disabledReason={editBlocked} dirty={editDirty} />}
       {onToggleChat && (
         <Button
@@ -303,7 +347,7 @@ export function ReviewToolbar({
         {divider}
         <PresetMenu root={review.root} filter={filter} onApply={onPresetApply} onOpen={setPresetDialog} />
       </div>
-      <ViewControls className="shrink-0" />
+      <ViewControls review={review} activePath={focusedFile?.path ?? files[0]?.path ?? null} className="shrink-0" />
     </div>
   );
 

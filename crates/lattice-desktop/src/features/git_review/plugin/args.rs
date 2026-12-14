@@ -5,7 +5,7 @@
 
 use lattice_core::application::contracts::git_review::ReviewStateDto;
 use lattice_core::domain::git_review::{
-    PresetId, RepoPath, RevSpec, ReviewId, ReviewState, SnapshotId,
+    PresetId, RepoPath, RevSpec, ReviewId, ReviewLensId, ReviewState, SnapshotId,
 };
 use lattice_core::shared::Result;
 
@@ -19,6 +19,10 @@ pub(super) fn snapshot_id(value: &str) -> Result<SnapshotId> {
 
 pub(super) fn preset_id(value: &str) -> Result<PresetId> {
     Ok(PresetId::parse(value)?)
+}
+
+pub(super) fn lens_id(value: &str) -> Result<ReviewLensId> {
+    Ok(ReviewLensId::parse(value)?)
 }
 
 /// A path inside the repository, as git names it.

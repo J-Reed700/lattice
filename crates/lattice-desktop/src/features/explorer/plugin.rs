@@ -53,10 +53,64 @@ pub async fn explorer_list_dir(root: String, path: String) -> Result<ExplorerLis
     blocking(move || fs::list_dir(&Scope::open(&root)?, &path)).await
 }
 
+/// Raw binary IPC payload for Explorer file previews, exposed to Specta as
+/// `ArrayBuffer` (matching `plugin:file|read_file_bytes`).
+pub struct ExplorerBinaryResponse(tauri::ipc::Response);
+
+impl ExplorerBinaryResponse {
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self(tauri::ipc::Response::new(bytes))
+    }
+}
+
+impl tauri::ipc::IpcResponse for ExplorerBinaryResponse {
+    fn body(self) -> tauri::Result<tauri::ipc::InvokeResponseBody> {
+        self.0.body()
+    }
+}
+
+impl specta::Type for ExplorerBinaryResponse {
+    fn inline(_type_map: &mut specta::TypeMap, _generics: specta::Generics) -> specta::DataType {
+        specta::datatype::GenericType::from(std::borrow::Cow::Borrowed("ArrayBuffer")).into()
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn explorer_read_file(root: String, path: String) -> Result<ExplorerFileDto, ApiError> {
     blocking(move || fs::read_file(&Scope::open(&root)?, &path)).await
+}
+
+/// Reads raw binary bytes for a file inside an opened Explorer folder root
+/// (images, PDFs, DOCX) with Explorer's known-folder, root-containment, and
+/// symlink checks.
+#[tauri::command]
+#[specta::specta]
+pub async fn explorer_read_file_bytes(
+    root: String,
+    path: String,
+    container: State<'_, Container>,
+) -> Result<ExplorerBinaryResponse, ApiError> {
+    let bytes = read_known_folder_file_bytes(container.database(), root, path).await?;
+    Ok(ExplorerBinaryResponse::new(bytes))
+}
+
+pub(super) async fn read_known_folder_file_bytes(
+    database: &lattice_core::shared::persistence::Database,
+    root: String,
+    path: String,
+) -> Result<Vec<u8>, ApiError> {
+    let scope = blocking(move || Scope::open(&root)).await?;
+    let known = folders::is_known(database, &scope.root_string())
+        .await
+        .map_err(ApiError::from)?;
+    if !known {
+        return Err(ApiError::from(AppError::PermissionDenied(
+            "Lattice only reads binary previews from folders you've opened in Explorer."
+                .to_string(),
+        )));
+    }
+    blocking(move || fs::read_file_bytes(&scope, &path)).await
 }
 
 /// Saves the text of an edited file, if the file is still the version the
@@ -326,6 +380,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             explorer_resolve_root,
             explorer_list_dir,
             explorer_read_file,
+            explorer_read_file_bytes,
             explorer_save_file,
             explorer_locate_file,
             explorer_search,

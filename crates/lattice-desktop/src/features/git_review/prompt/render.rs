@@ -2,7 +2,9 @@
 
 use super::focus::Focus;
 use super::{DATA_HEADING, FILES_LISTED, FRAMING_CHARS, QUOTED_COMMENT_CHARS};
+use crate::features::git_review::lens_prompts;
 use crate::features::git_review::notes::fenced;
+use lattice_core::domain::git_review::{ContentKind, ReviewLens};
 
 /// One open discussion in the block.
 pub(in crate::features::git_review) struct DiscussionNote {
@@ -42,9 +44,21 @@ impl DiscussionNote {
     }
 }
 
+/// Structured lens metadata rendered inside [`render`] with a rubric budget
+/// derived from `max_chars` so raw rubrics are truncated BEFORE backtick
+/// fencing.
+pub(in crate::features::git_review) struct LensPrompt {
+    pub lens: ReviewLens,
+    pub content_kind: ContentKind,
+    pub is_git: bool,
+    pub is_single_document: bool,
+}
+
 /// What a block is made of, section by section.
 pub(in crate::features::git_review) struct Sections {
     pub header: String,
+    /// Active lens & rubric framing for non-default or non-code reviews.
+    pub lens: Option<LensPrompt>,
     pub working_tree: Option<String>,
     /// The changed files the filter shows, as lines.
     pub files: Vec<String>,
@@ -161,10 +175,24 @@ pub(in crate::features::git_review) fn render(sections: &Sections, max_chars: us
         sections.history_tools,
         sections.folder_tools,
     );
+    let lens_note = sections
+        .lens
+        .as_ref()
+        .and_then(|lens| {
+            lens_prompts::chat_lens_note_within(
+                &lens.lens,
+                lens.content_kind,
+                lens.is_git,
+                lens.is_single_document,
+                max_chars / 4,
+            )
+        })
+        .unwrap_or_default();
     let note = sections.working_tree.as_deref().unwrap_or_default();
     let top = &sections.header;
-    let room = max_chars
-        .saturating_sub(top.len() + rules.len() + note.len() + DATA_HEADING.len() + FRAMING_CHARS);
+    let room = max_chars.saturating_sub(
+        top.len() + rules.len() + lens_note.len() + note.len() + DATA_HEADING.len() + FRAMING_CHARS,
+    );
 
     let discussions: Vec<String> = sections
         .discussions
@@ -224,6 +252,10 @@ pub(in crate::features::git_review) fn render(sections: &Sections, max_chars: us
     );
 
     let mut out = rules;
+    if !lens_note.is_empty() {
+        out.push_str("\n\n");
+        out.push_str(&lens_note);
+    }
     if !note.is_empty() {
         out.push_str("\n\n");
         out.push_str(note);

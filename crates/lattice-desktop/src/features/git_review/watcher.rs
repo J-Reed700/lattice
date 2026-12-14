@@ -186,6 +186,9 @@ impl GitReviewService {
         let (record, snapshot) = repository::review_with_latest(&self.database, review)
             .await?
             .ok_or_else(review_not_found)?;
+        if !record.comparison.is_git() {
+            return Ok(());
+        }
         let Some(arming) = self.watches.join(review) else {
             return Ok(());
         };
@@ -270,6 +273,9 @@ impl GitReviewService {
         record: &ReviewRecord,
         head: HeadKind,
     ) -> Option<Armed> {
+        if !record.comparison.is_git() {
+            return None;
+        }
         record.root.as_deref()?;
         let session = match self.session_for(record).await {
             Ok(session) => session,
@@ -389,6 +395,9 @@ impl GitReviewService {
 
     /// A digest of the repository's refs; `None` when they can't be read now.
     async fn refs_digest(&self, record: &ReviewRecord) -> Option<String> {
+        if !record.comparison.is_git() {
+            return None;
+        }
         let session = self.session_for(record).await.ok()?;
         session.root()?;
         blocking(move || {

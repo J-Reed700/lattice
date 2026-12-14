@@ -184,7 +184,7 @@ describe('IndexingTab', () => {
       });
       renderTab();
 
-      const input = await screen.findByPlaceholderText('*.tmp, node_modules, .git');
+      const input = await screen.findByPlaceholderText('*.tmp, Drafts/, node_modules');
       await user.type(input, '*.log');
 
       const addButton = screen.getByRole('button', { name: /^add$/i });
@@ -211,7 +211,7 @@ describe('IndexingTab', () => {
       const user = userEvent.setup();
       renderTab();
 
-      const input = await screen.findByPlaceholderText('*.tmp, node_modules, .git');
+      const input = await screen.findByPlaceholderText('*.tmp, Drafts/, node_modules');
       await user.type(input, '   ');
 
       const addButton = screen.getByRole('button', { name: /^add$/i });

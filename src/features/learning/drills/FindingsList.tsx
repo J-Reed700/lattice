@@ -27,7 +27,9 @@ export function FindingsList({ findings, material = 'code', editingId, onShow, o
         Your comments <span className="font-normal text-text-muted">({findings.length})</span>
       </h3>
       <p className="mt-1 text-xs leading-5 text-text-secondary">
-        Put what you would fix first at the top: leading with the most severe issue counts.
+        {material === 'passage'
+          ? 'Put what you would fix first at the top: leading with the most severe error counts.'
+          : 'Put what you would fix first at the top: leading with the most severe issue counts.'}
       </p>
       {findings.length === 0 ? (
         <p className="mt-3 text-sm text-text-muted">

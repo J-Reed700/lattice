@@ -205,6 +205,7 @@ pub async fn append_linked_snapshot(
         &mut tx,
         append.review,
         append.comparison,
+        append.root,
         append.title,
         append.now,
     )

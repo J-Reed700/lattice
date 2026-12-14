@@ -96,7 +96,7 @@ export function ExplorerCode({ root, path, text, language, editing = false, onCa
     () => placed.map(({ tangent, at }) => ({
       id: tangent.id,
       line: at?.startLine ?? tangent.anchor.startLine,
-      label: at ? `Tangent: ${tangent.title}` : `Tangent: ${tangent.title}. The code has changed since it was asked.`,
+      label: at ? `Tangent: ${tangent.title}` : `Tangent: ${tangent.title}. The file has changed since it was asked.`,
       muted: at === null,
       pressed: open.has(tangent.id),
     })),

@@ -8,7 +8,7 @@ import { directoryOf } from '../model/columns';
 import type { DiffViewHandle, DiffViewMemory } from './DiffView';
 import type { SelectionAction } from '../model/selectionActions';
 import type { RoundRevisions } from '../model/tangents';
-import type { DiffMode, LineSelection } from '../stores/reviewViewStore';
+import type { ColumnViewMode, DiffMode, LineSelection } from '../stores/reviewViewStore';
 
 export interface ColumnStripSlotProps {
   index: number;
@@ -25,6 +25,7 @@ export interface ColumnStripSlotProps {
   collapsed: boolean;
   focused: boolean;
   mode: DiffMode;
+  viewMode?: ColumnViewMode;
   wrap: boolean;
   options: Wire.DiffOptionsDto;
   selection: LineSelection | null;
@@ -65,6 +66,7 @@ function ColumnStripSlotView({
   collapsed,
   focused,
   mode,
+  viewMode,
   wrap,
   options,
   selection,
@@ -113,6 +115,7 @@ function ColumnStripSlotView({
         collapsed={collapsed}
         focused={focused}
         mode={mode}
+        viewMode={viewMode}
         wrap={wrap}
         options={options}
         selection={selection}
