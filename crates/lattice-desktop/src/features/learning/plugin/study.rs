@@ -110,3 +110,69 @@ pub async fn create_interview_study_deck(
         .await
         .map_err(ApiError::from)
 }
+
+#[tauri::command]
+#[specta::specta]
+pub async fn create_study_deck(
+    request: CreateStudyDeckRequestDto,
+    container: State<'_, Container>,
+) -> Result<StudyDeckDto, ApiError> {
+    service::create_deck(&StudyRepository::new(container.database().clone()), request)
+        .await
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn add_study_card(
+    request: AddStudyCardRequestDto,
+    container: State<'_, Container>,
+) -> Result<StudyCardDto, ApiError> {
+    service::add_card(&StudyRepository::new(container.database().clone()), request)
+        .await
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_study_card(
+    id: String,
+    container: State<'_, Container>,
+) -> Result<(), ApiError> {
+    service::delete_card(&StudyRepository::new(container.database().clone()), &id)
+        .await
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_study_card_format(
+    request: SetStudyCardFormatRequestDto,
+    container: State<'_, Container>,
+) -> Result<StudyCardDto, ApiError> {
+    service::set_card_format(&StudyRepository::new(container.database().clone()), request)
+        .await
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_study_card_suspended(
+    request: SetStudyCardSuspendedRequestDto,
+    container: State<'_, Container>,
+) -> Result<StudyCardDto, ApiError> {
+    service::set_card_suspended(&StudyRepository::new(container.database().clone()), request)
+        .await
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn reset_study_card_progress(
+    id: String,
+    container: State<'_, Container>,
+) -> Result<StudyCardDto, ApiError> {
+    service::reset_card_progress(&StudyRepository::new(container.database().clone()), &id)
+        .await
+        .map_err(ApiError::from)
+}

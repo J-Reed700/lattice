@@ -48,7 +48,7 @@ export function DisplayTab() {
       {
         id: 'app.checkUpdates',
         label: 'Check for updates',
-        group: 'Vault',
+        group: 'General',
         icon: RefreshCw,
         enabled: !isChecking,
         run: () => checkMutate(),
@@ -70,7 +70,10 @@ export function DisplayTab() {
 
   return (
     <>
-      <PageHeader title="Display" description="Make Lattice feel at home on your screen." />
+      <PageHeader
+        title="General"
+        description="Appearance, sidebar activity indicator, and application updates."
+      />
 
       <SettingsSection title="Appearance">
         <SettingsRow label="Theme" hint="Choose a look, or follow your system appearance." stacked>

@@ -7,6 +7,7 @@ pub const QUESTION: &str = "learning.question";
 pub const LESSON: &str = "learning.lesson";
 pub const MODULE: &str = "learning.module";
 pub const CARD: &str = "study.card";
+pub const DECK: &str = "study.deck";
 
 pub const CLAIMS_REACTOR: &str = "learning.claims";
 pub const QUIZ_BANK_REACTOR: &str = "learning.quiz_bank";
@@ -63,6 +64,13 @@ pub fn card_ref(card_id: &str) -> ContentRef {
     ContentRef {
         kind: CARD.into(),
         key: card_id.into(),
+    }
+}
+
+pub fn deck_ref(deck_id: &str) -> ContentRef {
+    ContentRef {
+        kind: DECK.into(),
+        key: deck_id.into(),
     }
 }
 

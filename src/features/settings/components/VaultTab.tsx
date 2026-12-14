@@ -2,16 +2,13 @@
  * Vault settings — the plain-markdown mirror of your notes on disk.
  */
 
-import { useState } from 'react';
-
-import { open } from '@tauri-apps/plugin-dialog';
-
 import { Button, PageHeader, SettingsRow, SettingsSection, Switch } from '@/components/ui';
 import { toast } from '@/stores/toastStore';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
 import { BackupSection } from './BackupSection';
 import { SWITCH_CLASS } from './settingsStyles';
+import { usePickDirectoryDialog } from '../hooks/usePickDirectoryDialog';
 import {
   useSettingsQuery,
   useUpdateSettingsMutation,
@@ -20,7 +17,7 @@ import {
 export function VaultTab() {
   const { data: settings, isLoading } = useSettingsQuery();
   const updateSettingsMutation = useUpdateSettingsMutation();
-  const [isPicking, setIsPicking] = useState(false);
+  const { isPicking, pickDirectory } = usePickDirectoryDialog();
 
   const vault = settings?.vault;
   const vaultPath = vault?.vaultPath ?? '';
@@ -31,28 +28,19 @@ export function VaultTab() {
   const isSaving = updateSettingsMutation.isPending;
 
   const handlePickFolder = async () => {
-    setIsPicking(true);
-    try {
-      const selected = await open({
-        directory: true,
-        multiple: false,
-        title: 'Select Vault Folder',
-      });
-      if (typeof selected === 'string' && selected.trim()) {
-        updateSettingsMutation.mutate(
-          { category: 'vault', updates: { vaultPath: selected } },
-          {
-            onError: (error) => {
-              toast.error("Couldn't save vault folder", { message: error.message });
-            },
-            onSuccess: () => {
-              toast.success('Vault folder updated');
-            },
+    const selected = await pickDirectory('Select Vault Folder');
+    if (selected) {
+      updateSettingsMutation.mutate(
+        { category: 'vault', updates: { vaultPath: selected } },
+        {
+          onError: (error) => {
+            toast.error("Couldn't save vault folder", { message: error.message });
           },
-        );
-      }
-    } finally {
-      setIsPicking(false);
+          onSuccess: () => {
+            toast.success('Vault folder updated');
+          },
+        },
+      );
     }
   };
 

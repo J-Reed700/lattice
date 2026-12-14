@@ -89,11 +89,11 @@ describe('ReadAloudTab', () => {
     useSpeechPrefsStore.setState({ voice: 'bf_emma', speed: 1 });
   });
 
-  it('offers the voice model download with its size and licence', async () => {
+  it('offers the voice model download with its size and license', async () => {
     const { user } = setup(false);
     const download = await screen.findByRole('button', { name: 'Download Kokoro 82M' });
     await waitFor(() => expect(download).toBeEnabled());
-    expect(screen.getByText('323.14 MB once, then it works offline. Apache-2.0 licence.')).toBeInTheDocument();
+    expect(screen.getByText('323.14 MB download, runs offline. Apache-2.0 license.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Preview Emma' })).toBeDisabled();
 
     await user.click(download);
@@ -117,7 +117,7 @@ describe('ReadAloudTab', () => {
     const download = await screen.findByRole('button', { name: 'Download Kokoro 82M: more voices' });
     await waitFor(() => expect(download).toBeEnabled());
     expect(screen.getByText('Downloaded')).toBeInTheDocument();
-    expect(screen.getByText(/20\.65 MB more\. Kokoro 82M is not fetched again\./)).toBeInTheDocument();
+    expect(screen.getByText(/20\.65 MB additional download; Kokoro 82M is reused/)).toBeInTheDocument();
 
     await user.click(download);
     expect(startModelDownload).toHaveBeenCalledTimes(1);
@@ -136,7 +136,7 @@ describe('ReadAloudTab', () => {
   it('removes only the pack’s record when the voice pack is removed', async () => {
     const { api, user } = setup(true, true);
     await user.click(await screen.findByRole('button', { name: 'Remove Kokoro 82M: more voices' }));
-    expect(await screen.findByText(/The four British women stay\./)).toBeInTheDocument();
+    expect(await screen.findByText(/default British female voices remain\./)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /^Remove\s*⌘/ }));
 
     await waitFor(() => expect(api.deleteDownloadedModel).toHaveBeenCalledTimes(1));

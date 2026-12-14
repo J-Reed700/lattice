@@ -43,4 +43,36 @@ export const studyApi = {
     request: Wire.CreateInterviewStudyDeckRequestDto,
   ): Promise<ApiResult<Wire.StudyDeckDto>> =>
     studyCall('create_interview_study_deck', { request }),
+
+  /** Creates a blank learner-authored flashcard deck. */
+  createStudyDeck: (
+    request: Wire.CreateStudyDeckRequestDto,
+  ): Promise<ApiResult<Wire.StudyDeckDto>> =>
+    studyCall('create_study_deck', { request }),
+
+  /** Adds a learner-authored card directly to an existing deck. */
+  addStudyCard: (
+    request: Wire.AddStudyCardRequestDto,
+  ): Promise<ApiResult<Wire.StudyCardDto>> =>
+    studyCall('add_study_card', { request }),
+
+  /** Deletes one card and cascades its review history and edits. */
+  deleteStudyCard: (id: string): Promise<ApiResult<null>> =>
+    studyCall('delete_study_card', { id }),
+
+  /** Switches a card between question-answer and multiple-choice formats. */
+  setStudyCardFormat: (
+    request: Wire.SetStudyCardFormatRequestDto,
+  ): Promise<ApiResult<Wire.StudyCardDto>> =>
+    studyCall('set_study_card_format', { request }),
+
+  /** Pauses or resumes a single card without deleting it. */
+  setStudyCardSuspended: (
+    request: Wire.SetStudyCardSuspendedRequestDto,
+  ): Promise<ApiResult<Wire.StudyCardDto>> =>
+    studyCall('set_study_card_suspended', { request }),
+
+  /** Clears a card's review history and resets its schedule to due now. */
+  resetStudyCardProgress: (id: string): Promise<ApiResult<Wire.StudyCardDto>> =>
+    studyCall('reset_study_card_progress', { id }),
 };

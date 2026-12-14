@@ -4,7 +4,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 
-import { X } from 'lucide-react';
+import { ArrowUpRight, X } from 'lucide-react';
 
 import { Button, Input, PageHeader, SettingsRow, SettingsSection, Switch } from '@/components/ui';
 import { useApi } from '@/contexts/ApiContext';
@@ -18,8 +18,6 @@ import { handleAsyncEvent } from '@/utils/promiseHandlers';
 import { CUSTOM_TOOL_PRESETS, ROW_ACTION_CLASS, SWITCH_CLASS, normalizeCustomTool } from './shared';
 import { useLlmSettings } from './useLlmSettings';
 import { SettingsNumberField, SettingsSelect } from '../SettingControls';
-
-const BUILT_IN_TOOLS = ['web_search', 'fetch_url_content', 'wiki_search', 'wiki_summary'];
 
 export function ToolsTab() {
   const api = useApi();
@@ -285,23 +283,26 @@ export function ToolsTab() {
     <>
       <PageHeader
         title="Tools"
-        description="Choose the capabilities available to your conversations."
+        description="Add custom JSON HTTP endpoints that conversations can call alongside built-in search."
+        actions={
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() =>
+              window.dispatchEvent(
+                new CustomEvent('settings:navigate-tab', { detail: { tab: 'sources' } }),
+              )
+            }
+          >
+            Web Sources
+            <ArrowUpRight className="ml-2 h-4 w-4" aria-hidden="true" />
+          </Button>
+        }
       />
 
-      <SettingsSection title="Built in">
-        {BUILT_IN_TOOLS.map((toolName) => (
-          <div
-            key={toolName}
-            className="flex items-center justify-between gap-4 border-b border-border-subtle py-2.5"
-          >
-            <span className="font-mono text-xs text-text-primary">{toolName}</span>
-            <span className="text-xs text-text-muted">Always on</span>
-          </div>
-        ))}
-      </SettingsSection>
-
       <SettingsSection
-        title="Presets"
+        title="Starter templates"
+        description="For web and academic search engines (SearXNG, OpenAlex, Crossref, Brave, Tavily, Exa), use Web Sources instead."
         actions={
           <Button type="button" variant="outline" onClick={addPresetTool}>
             Add as tool

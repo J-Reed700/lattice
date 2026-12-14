@@ -64,7 +64,7 @@ async function renderModels() {
   );
   await screen.findByText('Local model', { exact: true });
   const active = activeFor(settings.llm, models);
-  if (active.llama_cpp) await screen.findByText('llama.cpp connection', { exact: true });
+  if (active.llama_cpp) await screen.findByText('OpenAI-compatible server', { exact: true });
   if (active.ollama) await screen.findByText('Ollama connection', { exact: true });
   return userEvent.setup();
 }
@@ -116,14 +116,14 @@ describe('Downloaded model chat selection', () => {
     await waitFor(() => expect(row('Local model').getByText('Chat')).toHaveAttribute('data-active-role', 'chat'));
     expect(row('Local model').getByText('Utility')).toHaveAttribute('data-active-role', 'utility');
 
-    const llamaDialog = await openRowConfig(user, 'llama.cpp connection');
+    const llamaDialog = await openRowConfig(user, 'OpenAI-compatible server');
     await user.click(llamaDialog.getByRole('button', { name: 'Chat' }));
     await waitFor(() => expect(settings.llm.provider).toBe('llamacpp'));
     expect(resolveDefaultChatOption(settings.llm, models, {}, activeFor(settings.llm, models))?.ref).toEqual({ kind: 'llama_cpp', model: 'remote-model.gguf' });
     await waitFor(() => expect(llamaDialog.getByRole('button', { name: 'Chat' })).toHaveAttribute('aria-pressed', 'true'));
     await closeRowConfig(user);
 
-    await waitFor(() => expect(row('llama.cpp connection').getByText('Chat')).toHaveAttribute('data-active-role', 'chat'));
+    await waitFor(() => expect(row('OpenAI-compatible server').getByText('Chat')).toHaveAttribute('data-active-role', 'chat'));
     expect(row('Local model').queryByText('Chat')).not.toBeInTheDocument();
     expect(row('Local model').getByText('Utility')).toHaveAttribute('data-active-role', 'utility');
 
@@ -135,18 +135,18 @@ describe('Downloaded model chat selection', () => {
     expect(VaultAPI.setActiveChatModel).toHaveBeenCalledWith('local-model');
     expect(resolveDefaultChatOption(settings.llm, models, {}, activeFor(settings.llm, models))?.ref).toEqual({ kind: 'local', model_id: 'local-model' });
     await waitFor(() => expect(row('Local model').getByText('Chat')).toHaveAttribute('data-active-role', 'chat'));
-    expect(row('llama.cpp connection').queryByText('Chat')).not.toBeInTheDocument();
+    expect(row('OpenAI-compatible server').queryByText('Chat')).not.toBeInTheDocument();
     expect(settings.llm.llamaCpp).toEqual(connection);
     expect(settings.llm.model).toBe(ollamaModel);
     expect(models[0].is_active_for_utility).toBe(true);
   });
 
-  it('allows assigning llama.cpp connection to Utility and Verifier', async () => {
+  it('allows assigning OpenAI-compatible server to Utility and Verifier', async () => {
     const user = await renderModels();
     expect(screen.getByText(/Lesson statement audits/)).toBeInTheDocument();
     expect(row('Local model').getByText('Utility')).toHaveAttribute('data-active-role', 'utility');
 
-    const llamaDialog = await openRowConfig(user, 'llama.cpp connection');
+    const llamaDialog = await openRowConfig(user, 'OpenAI-compatible server');
     await user.click(llamaDialog.getByRole('button', { name: 'Utility' }));
     await waitFor(() => expect(settings.llm.utilityModel).toEqual({ kind: 'llama_cpp', model: 'remote-model.gguf' }));
     expect(VaultAPI.clearActiveUtilityModel).toHaveBeenCalledOnce();
@@ -155,8 +155,8 @@ describe('Downloaded model chat selection', () => {
     await waitFor(() => expect(settings.llm.verifierModel).toEqual({ kind: 'llama_cpp', model: 'remote-model.gguf' }));
     await closeRowConfig(user);
 
-    expect(row('llama.cpp connection').getByText('Utility')).toHaveAttribute('data-active-role', 'utility');
-    expect(row('llama.cpp connection').getByText('Verifier')).toHaveAttribute('data-active-role', 'verifier');
+    expect(row('OpenAI-compatible server').getByText('Utility')).toHaveAttribute('data-active-role', 'utility');
+    expect(row('OpenAI-compatible server').getByText('Verifier')).toHaveAttribute('data-active-role', 'verifier');
     expect(row('Local model').queryByText('Utility')).not.toBeInTheDocument();
   });
 
@@ -215,7 +215,7 @@ describe('Downloaded model chat selection', () => {
       return { ok: true as const, data: null };
     });
     const user = await renderModels();
-    expect(row('llama.cpp connection').getByText('Utility')).toHaveAttribute('data-active-role', 'utility');
+    expect(row('OpenAI-compatible server').getByText('Utility')).toHaveAttribute('data-active-role', 'utility');
 
     const localDialog = await openRowConfig(user, 'Local model');
     await user.click(localDialog.getByRole('button', { name: 'Utility' }));
@@ -224,7 +224,7 @@ describe('Downloaded model chat selection', () => {
 
     expect(VaultAPI.setActiveUtilityModel).toHaveBeenCalledWith('local-model');
     expect(row('Local model').getByText('Utility')).toHaveAttribute('data-active-role', 'utility');
-    expect(row('llama.cpp connection').queryByText('Utility')).not.toBeInTheDocument();
+    expect(row('OpenAI-compatible server').queryByText('Utility')).not.toBeInTheDocument();
   });
 
   it('keeps both configured remote connections accessible when Ollama is selected', async () => {
@@ -234,7 +234,7 @@ describe('Downloaded model chat selection', () => {
     const user = await renderModels();
     await waitFor(() => expect(row('Ollama connection').getByText('Chat')).toHaveAttribute('data-active-role', 'chat'));
 
-    const llamaDialog = await openRowConfig(user, 'llama.cpp connection');
+    const llamaDialog = await openRowConfig(user, 'OpenAI-compatible server');
     await user.click(llamaDialog.getByRole('button', { name: 'Chat' }));
     await waitFor(() => expect(settings.llm.provider).toBe('llamacpp'));
     await closeRowConfig(user);
@@ -248,11 +248,11 @@ describe('Downloaded model chat selection', () => {
     expect(resolveDefaultChatOption(settings.llm, models, {}, activeFor(settings.llm, models))?.ref).toEqual({ kind: 'ollama', model: settings.llm.model });
   });
 
-  it.each(['url', 'model'] as const)('hides an incomplete llama.cpp connection with no %s', async field => {
+  it.each(['url', 'model'] as const)('hides an incomplete OpenAI-compatible server with no %s', async field => {
     settings.llm.provider = 'llamacpp';
     settings.llm.llamaCpp[field] = ' ';
     await renderModels();
-    expect(screen.queryByText('llama.cpp connection')).not.toBeInTheDocument();
+    expect(screen.queryByText('OpenAI-compatible server')).not.toBeInTheDocument();
   });
 
   it('provides a visible editor for a configured connection', async () => {
@@ -260,7 +260,7 @@ describe('Downloaded model chat selection', () => {
     window.addEventListener('settings:navigate-tab', navigate);
     try {
       const user = await renderModels();
-      await user.click(row('llama.cpp connection').getByRole('button', { name: 'Edit connection' }));
+      await user.click(row('OpenAI-compatible server').getByRole('button', { name: 'Edit connection' }));
       expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ detail: { tab: 'chat' } }));
       expect(VaultAPI.updateSettings).not.toHaveBeenCalled();
     } finally {
@@ -274,7 +274,7 @@ describe('Downloaded model chat selection', () => {
     models[1].is_active_for_chat = true;
     models[1].is_active_for_utility = true;
     await renderModels();
-    expect(screen.getByText('llama.cpp connection')).toBeInTheDocument();
+    expect(screen.getByText('OpenAI-compatible server')).toBeInTheDocument();
     expect(screen.queryByText('Ollama connection')).not.toBeInTheDocument();
   });
 
@@ -282,7 +282,7 @@ describe('Downloaded model chat selection', () => {
     settings.llm = makeAppSettings().llm;
     settings.llm.model = 'llama3.2:latest';
     await renderModels();
-    expect(screen.queryByText('llama.cpp connection')).not.toBeInTheDocument();
+    expect(screen.queryByText('OpenAI-compatible server')).not.toBeInTheDocument();
     expect(screen.queryByText('Ollama connection')).not.toBeInTheDocument();
   });
 
@@ -298,7 +298,7 @@ describe('Downloaded model chat selection', () => {
   it('keeps the current selection and reports a failed provider change', async () => {
     vi.spyOn(VaultAPI, 'updateSettings').mockResolvedValue({ ok: false, error: 'Settings could not be saved' });
     const user = await renderModels();
-    const llamaDialog = await openRowConfig(user, 'llama.cpp connection');
+    const llamaDialog = await openRowConfig(user, 'OpenAI-compatible server');
     await user.click(llamaDialog.getByRole('button', { name: 'Chat' }));
     await waitFor(() => expect(useToastStore.getState().toasts).toEqual([
       expect.objectContaining({ type: 'error', title: 'Failed to set chat role' }),
@@ -319,7 +319,7 @@ describe('Downloaded model chat selection', () => {
     await closeRowConfig(user);
     expect(VaultAPI.updateSettings).not.toHaveBeenCalled();
     expect(settings.llm.provider).toBe('llamacpp');
-    await waitFor(() => expect(row('llama.cpp connection').getByText('Chat')).toHaveAttribute('data-active-role', 'chat'));
+    await waitFor(() => expect(row('OpenAI-compatible server').getByText('Chat')).toHaveAttribute('data-active-role', 'chat'));
   });
 
   it('warms only the local utility assignment while llama.cpp is selected for chat', async () => {
@@ -345,7 +345,7 @@ describe('Downloaded model chat selection', () => {
     await screen.findByText('Local model', { exact: true });
     expect(VaultAPI.setActiveChatModel).toHaveBeenCalledWith('local-model');
     expect(row('Local model').queryByText('Chat')).not.toBeInTheDocument();
-    await waitFor(() => expect(row('llama.cpp connection').getByText('Chat')).toHaveAttribute('data-active-role', 'chat'));
+    await waitFor(() => expect(row('OpenAI-compatible server').getByText('Chat')).toHaveAttribute('data-active-role', 'chat'));
   });
 
   describe('Vision', () => {
@@ -408,7 +408,7 @@ describe('Downloaded model chat selection', () => {
       settings.llm.ollamaConfigured = true;
       settings.llm.model = 'qwen3:8b';
       const user = await renderModels();
-      const llamaDialog = await openRowConfig(user, 'llama.cpp connection');
+      const llamaDialog = await openRowConfig(user, 'OpenAI-compatible server');
       await user.click(llamaDialog.getByRole('button', { name: 'Learning' }));
       await waitFor(() => expect(settings.llm.learningModel).toEqual({ kind: 'llama_cpp', model: 'remote-model.gguf' }));
       await waitFor(() => expect(llamaDialog.getByRole('button', { name: 'Learning' })).toHaveAttribute('aria-pressed', 'true'));

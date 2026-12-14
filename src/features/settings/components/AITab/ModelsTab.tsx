@@ -1,17 +1,20 @@
 /**
- * Models — where model files live, extra folders to scan, and the catalog.
+ * Catalog — browse & download models, manage model directories, and store a
+ * Hugging Face token for gated downloads.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef } from 'react';
 
-import { open } from '@tauri-apps/plugin-dialog';
-import { ArrowDownToLine, Boxes, FolderPlus, X } from 'lucide-react';
+import { QueryClientContext } from '@tanstack/react-query';
+import { ArrowUpRight, Boxes, FolderPlus, X } from 'lucide-react';
 
 import { Button, PageHeader, SettingsRow, SettingsSection } from '@/components/ui';
+import { DOWNLOADED_MODELS_QUERY_KEY } from '@/features/model/hooks/useDownloadedModels';
 import { useModelDownloadPath } from '@/features/model/hooks/useModelDownloadPath';
 import { useModelCatalogStore } from '@/features/model/stores/modelCatalogStore';
 import { useRegisterPaletteCommands } from '@/features/palette/hooks/useRegisterPaletteCommands';
 import type { PaletteCommand } from '@/features/palette/stores/paletteCommandsStore';
+import { usePickDirectoryDialog } from '@/features/settings/hooks/usePickDirectoryDialog';
 import { toast } from '@/stores/toastStore';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
@@ -20,13 +23,13 @@ import { useLlmSettings } from './useLlmSettings';
 import { HuggingFaceSettings } from '../HuggingFaceSettings';
 import { ModelCatalogBrowser } from '../ModelCatalog';
 
-
 export function ModelsTab() {
+  const queryClient = useContext(QueryClientContext);
   const { llmSettings, saveLlmUpdates } = useLlmSettings();
+  const { isPicking: isAddingExternalDirectory, pickDirectory } = usePickDirectoryDialog();
 
-  const { modelDownloadPath, isLoadingModelDownloadPath, loadModelDownloadPath } = useModelDownloadPath();
-  const [isModelCatalogExpanded, setIsModelCatalogExpanded] = useState(true);
-  const [isAddingExternalDirectory, setIsAddingExternalDirectory] = useState(false);
+  const { modelDownloadPath, isLoadingModelDownloadPath, loadModelDownloadPath } =
+    useModelDownloadPath();
   const selectedCatalogModel = useModelCatalogStore((state) => state.selectedModel);
   const catalogSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -34,7 +37,6 @@ export function ModelsTab() {
 
   useEffect(() => {
     if (selectedCatalogModel && catalogSectionRef.current) {
-      setIsModelCatalogExpanded(true);
       catalogSectionRef.current.scrollIntoView({
         block: 'start',
         behavior: 'smooth',
@@ -42,28 +44,26 @@ export function ModelsTab() {
     }
   }, [selectedCatalogModel]);
 
-  const persistExternalDirectories = async (directories: string[]) => {
-    if (!llmSettings) return;
+  const persistExternalDirectories = async (directories: string[]): Promise<boolean> => {
+    if (!llmSettings) return false;
 
     const normalized = Array.from(
-      new Set(directories.map((dir) => dir.trim()).filter((dir) => dir.length > 0))
+      new Set(directories.map((dir) => dir.trim()).filter((dir) => dir.length > 0)),
     );
 
-    await saveLlmUpdates({
+    const saved = await saveLlmUpdates({
       externalModelDirectories: normalized,
     });
+    if (saved) {
+      void queryClient?.invalidateQueries({ queryKey: DOWNLOADED_MODELS_QUERY_KEY });
+    }
+    return saved;
   };
 
   const handleAddExternalDirectory = async () => {
-    setIsAddingExternalDirectory(true);
     try {
-      const selected = await open({
-        directory: true,
-        multiple: false,
-        title: 'Select Model Folder',
-      });
-
-      if (!selected || typeof selected !== 'string') {
+      const selected = await pickDirectory('Select Model Folder');
+      if (!selected) {
         return;
       }
 
@@ -72,20 +72,20 @@ export function ModelsTab() {
         return;
       }
 
-      await persistExternalDirectories([...externalModelDirectories, selected]);
-      toast.success('External model folder added');
+      const saved = await persistExternalDirectories([...externalModelDirectories, selected]);
+      if (saved) {
+        toast.success('External model folder added');
+      }
     } catch (error) {
       toast.error("Couldn't add that folder", {
         message: String(error),
       });
-    } finally {
-      setIsAddingExternalDirectory(false);
     }
   };
 
   const handleRemoveExternalDirectory = async (path: string) => {
     await persistExternalDirectories(
-      externalModelDirectories.filter((directory) => directory !== path)
+      externalModelDirectories.filter((directory) => directory !== path),
     );
   };
 
@@ -97,7 +97,6 @@ export function ModelsTab() {
         group: 'Models',
         icon: Boxes,
         run: () => {
-          setIsModelCatalogExpanded(true);
           catalogSectionRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
         },
       },
@@ -109,57 +108,40 @@ export function ModelsTab() {
   return (
     <>
       <PageHeader
-        title="Models"
-        description="Find and download models for the way you work."
+        title="Catalog"
+        description="Browse and download models to run on this computer."
         actions={
-          <>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setIsModelCatalogExpanded((previous) => !previous)}
-              aria-expanded={isModelCatalogExpanded}
-            >
-              {isModelCatalogExpanded ? 'Hide catalog' : 'Browse catalog'}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() =>
-                window.dispatchEvent(
-                  new CustomEvent('settings:navigate-tab', {
-                    detail: { tab: 'downloaded-models' },
-                  }),
-                )
-              }
-            >
-              <ArrowDownToLine className="h-3.5 w-3.5" aria-hidden="true" />
-              Downloaded models
-            </Button>
-          </>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() =>
+              window.dispatchEvent(
+                new CustomEvent('settings:navigate-tab', {
+                  detail: { tab: 'downloaded-models' },
+                }),
+              )
+            }
+          >
+            Models &amp; Roles
+            <ArrowUpRight className="ml-2 h-4 w-4" aria-hidden="true" />
+          </Button>
         }
       />
 
       <div ref={catalogSectionRef}>
-        <SettingsSection
-          title="Catalog"
-          className="model-catalog-section"
-        >
-          {isModelCatalogExpanded ? (
-            <div>
-              <ModelCatalogBrowser
-                routerModelId={llmSettings?.router?.model}
-                onSetRouterModel={async (modelId) => {
-                  if (!llmSettings) return;
-                  await saveLlmUpdates({
-                    router: {
-                      ...llmSettings.router,
-                      model: modelId,
-                    },
-                  });
-                }}
-              />
-            </div>
-          ) : null}
+        <SettingsSection title="Browse models" className="model-catalog-section">
+          <ModelCatalogBrowser
+            routerModelId={llmSettings?.router?.model}
+            onSetRouterModel={async (modelId) => {
+              if (!llmSettings) return;
+              await saveLlmUpdates({
+                router: {
+                  ...llmSettings.router,
+                  model: modelId,
+                },
+              });
+            }}
+          />
         </SettingsSection>
       </div>
 
@@ -202,7 +184,7 @@ export function ModelsTab() {
       >
         {externalModelDirectories.length === 0 ? (
           <div className="border-b border-border-subtle py-3 text-sm text-text-muted">
-            Already have model files? Add a folder to make them available in Lattice.
+            Already have GGUF files on disk? Add a folder to make them available in Lattice.
           </div>
         ) : (
           externalModelDirectories.map((directory) => (

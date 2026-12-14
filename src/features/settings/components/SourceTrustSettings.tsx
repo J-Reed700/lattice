@@ -6,7 +6,7 @@
  * reliability, and the provenance eval export.
  */
 
-import { Check, Minus } from 'lucide-react';
+import { Check, ChevronRight, Minus } from 'lucide-react';
 
 import { Button, PageHeader, SettingsSection } from '@/components/ui';
 import { accuracyLine } from '@/features/learning/lessons/review/CheckerAccuracy';
@@ -243,29 +243,9 @@ export function SourceTrustSettings() {
         )}
       </SettingsSection>
 
-      {calibration.data && (
-        <SettingsSection
-          title="Policy"
-          description="The stated parameters these rules compare against, and where each comes from."
-        >
-          <dl className="divide-y divide-border-subtle text-sm">
-            {calibration.data.parameters.map((parameter) => (
-              <div key={parameter.name} className="py-3">
-                <dt className="font-mono text-xs text-text-primary">
-                  {parameter.name} = {parameter.value}
-                </dt>
-                <dd className="mt-0.5 text-xs leading-relaxed text-text-secondary">
-                  {parameter.derivation}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </SettingsSection>
-      )}
-
       <SettingsSection
         title="Checker reliability"
-        description="How often the local checker was wrong on statements you labelled, per checker model."
+        description="How often the local checker was wrong on statements you labeled, per checker model."
       >
         <div className="space-y-2 py-3">
           {checker.isLoading && (
@@ -280,7 +260,7 @@ export function SourceTrustSettings() {
           )}
           {checker.data?.length === 0 && (
             <p className="text-sm text-text-secondary">
-              No labelled statements yet. Each confirmation, removal, edit or added source labels
+              No labeled statements yet. Each confirmation, removal, edit, or added source labels
               one.
             </p>
           )}
@@ -293,37 +273,73 @@ export function SourceTrustSettings() {
         </div>
       </SettingsSection>
 
-      <SettingsSection
-        title="Evaluation"
-        description="Your overrides as labelled examples for the provenance eval (evals/provenance)."
-      >
-        <div className="py-3">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={exported.isPending}
-            onClick={() => exported.mutate()}
+      <details className="group mt-6 rounded-xl border border-border-subtle bg-surface/40 px-5 py-3">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-1.5 text-sm font-medium text-text-primary select-none">
+          <div>
+            <div>Advanced policy &amp; evaluation</div>
+            <p className="mt-0.5 text-xs font-normal text-text-muted">
+              Calibration rule parameters and labeled dataset export for provenance evaluation.
+            </p>
+          </div>
+          <ChevronRight
+            className="h-4 w-4 shrink-0 text-text-muted transition-transform duration-fast group-open:rotate-90"
+            aria-hidden="true"
+          />
+        </summary>
+        <div className="pt-4">
+          {calibration.data && (
+            <SettingsSection
+              title="Policy"
+              description="The stated parameters these rules compare against, and where each comes from."
+            >
+              <dl className="divide-y divide-border-subtle text-sm">
+                {calibration.data.parameters.map((parameter) => (
+                  <div key={parameter.name} className="py-3">
+                    <dt className="font-mono text-xs text-text-primary">
+                      {parameter.name} = {parameter.value}
+                    </dt>
+                    <dd className="mt-0.5 text-xs leading-relaxed text-text-secondary">
+                      {parameter.derivation}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </SettingsSection>
+          )}
+
+          <SettingsSection
+            title="Evaluation"
+            description="Export your overrides as labeled examples for the provenance benchmark."
           >
-            {exported.isPending ? 'Exporting…' : 'Export provenance eval'}
-          </Button>
-          {exported.data && (
-            <p role="status" className="mt-2 text-sm text-text-secondary">
-              Saved {exported.data.examples}{' '}
-              {exported.data.examples === 1 ? 'example' : 'examples'} to {exported.data.path}.
-            </p>
-          )}
-          {exported.isSuccess && exported.data === null && (
-            <p role="status" className="mt-2 text-sm text-text-secondary">
-              Export cancelled.
-            </p>
-          )}
-          {exported.error && (
-            <p role="alert" className="mt-2 text-sm text-danger-fg">
-              {exported.error.message}
-            </p>
-          )}
+            <div className="py-3">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={exported.isPending}
+                onClick={() => exported.mutate()}
+              >
+                {exported.isPending ? 'Exporting…' : 'Export provenance eval'}
+              </Button>
+              {exported.data && (
+                <p role="status" className="mt-2 text-sm text-text-secondary">
+                  Saved {exported.data.examples}{' '}
+                  {exported.data.examples === 1 ? 'example' : 'examples'} to {exported.data.path}.
+                </p>
+              )}
+              {exported.isSuccess && exported.data === null && (
+                <p role="status" className="mt-2 text-sm text-text-secondary">
+                  Export cancelled.
+                </p>
+              )}
+              {exported.error && (
+                <p role="alert" className="mt-2 text-sm text-danger-fg">
+                  {exported.error.message}
+                </p>
+              )}
+            </div>
+          </SettingsSection>
         </div>
-      </SettingsSection>
+      </details>
     </>
   );
 }

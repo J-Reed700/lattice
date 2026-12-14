@@ -82,7 +82,7 @@ function IrisPresence({ compact }: IrisProps) {
   const hide = () => {
     close();
     setEnabled(false);
-    toast.info('Iris is hidden', { message: 'Bring her back from ⌘K or Settings → Display.' });
+    toast.info('Iris is hidden', { message: 'Bring her back from ⌘K or Settings → General.' });
   };
 
   return (

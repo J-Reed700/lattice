@@ -14,6 +14,61 @@ fn not_blank(value: &str, label: &str) -> Result<()> {
     }
     Ok(())
 }
+
+/// Normalized, validated answer fields shared by card creation and format switching.
+pub(crate) struct NormalizedCardAnswer {
+    pub answer: String,
+    pub options: Vec<String>,
+    pub correct_index: usize,
+}
+
+/// Validate and normalize the answer / multiple-choice options for a study card.
+/// Multiple-choice questions require at least 2 distinct non-empty options and
+/// a valid `correct_index` (no upper ceiling on option count).
+pub(crate) fn validate_card_answer(
+    format: StudyCardFormat,
+    answer: &str,
+    options: &[String],
+    correct_index: usize,
+) -> Result<NormalizedCardAnswer> {
+    match format {
+        StudyCardFormat::MultipleChoice => {
+            let trimmed: Vec<String> = options
+                .iter()
+                .map(|option| option.trim().to_owned())
+                .collect();
+            if trimmed.len() < 2 || trimmed.iter().any(|option| option.is_empty()) {
+                return Err(AppError::InvalidInput(
+                    "Multiple-choice cards need at least 2 non-empty options.".into(),
+                ));
+            }
+            let unique: std::collections::HashSet<String> =
+                trimmed.iter().map(|option| option.to_lowercase()).collect();
+            if unique.len() != trimmed.len() {
+                return Err(AppError::InvalidInput(
+                    "Multiple-choice options must be distinct.".into(),
+                ));
+            }
+            let chosen = trimmed.get(correct_index).cloned().ok_or_else(|| {
+                AppError::InvalidInput("Choose a valid right answer option.".into())
+            })?;
+            Ok(NormalizedCardAnswer {
+                answer: chosen,
+                options: trimmed,
+                correct_index,
+            })
+        }
+        StudyCardFormat::QuestionAnswer => {
+            not_blank(answer, "Answer")?;
+            Ok(NormalizedCardAnswer {
+                answer: answer.trim().to_owned(),
+                options: Vec::new(),
+                correct_index: 0,
+            })
+        }
+    }
+}
+
 pub fn validate_generation(request: &GenerateStudyDeckRequestDto) -> Result<()> {
     not_blank(&request.title, "Deck title")?;
     if request.document_ids.is_empty() {
@@ -225,5 +280,121 @@ pub async fn create_interview_deck(
         super::interview_deck::load(database, &request.program_id, &request.activity_id).await?;
     let deck = super::interview_deck::deck(&material, now);
     repo.ensure_interview_deck(&deck, request.target_at, now)
+        .await
+}
+
+/// Create an empty, learner-authored deck ready for manual cards.
+pub async fn create_deck(
+    repo: &StudyRepository,
+    request: CreateStudyDeckRequestDto,
+) -> Result<StudyDeckDto> {
+    not_blank(&request.title, "Deck title")?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let deck = StudyDeckDto {
+        id: uuid::Uuid::new_v4().to_string(),
+        title: request.title.trim().into(),
+        focus: request.focus.trim().into(),
+        study_goal: request.study_goal.trim().into(),
+        model_name: "manual".into(),
+        created_at: now,
+        target_at: None,
+        cards: Vec::new(),
+    };
+    repo.save(&deck).await?;
+    Ok(deck)
+}
+
+/// Add a learner-authored card directly to an existing deck.
+pub async fn add_card(
+    repo: &StudyRepository,
+    request: AddStudyCardRequestDto,
+) -> Result<StudyCardDto> {
+    not_blank(&request.deck_id, "Deck ID")?;
+    not_blank(&request.question, "Question")?;
+    let normalized = validate_card_answer(
+        request.format,
+        &request.answer,
+        &request.options,
+        request.correct_index,
+    )?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let card_id = uuid::Uuid::new_v4().to_string();
+    let mut source = StudySourceDto::cited(
+        format!("manual-card:{card_id}"),
+        String::new(),
+        "Personal card",
+        String::new(),
+        "Learner-authored flashcard.",
+        None,
+        None,
+    );
+    StudySourceDto::number_all(std::slice::from_mut(&mut source));
+    let citations = vec![source.clone()];
+    let card = StudyCardDto {
+        id: card_id,
+        format: request.format,
+        recall_format: None,
+        deck_id: request.deck_id,
+        question: request.question.trim().to_owned(),
+        answer: normalized.answer,
+        options: normalized.options,
+        correct_index: normalized.correct_index,
+        explanation: request.explanation.trim().to_owned(),
+        source,
+        citations,
+        topic: request.topic.trim().to_owned(),
+        due_at: now,
+        interval_days: 0,
+        review_count: 0,
+        lapses: 0,
+        suspended: false,
+    };
+    repo.add_card(&card).await
+}
+
+/// Delete a single card from its deck.
+pub async fn delete_card(repo: &StudyRepository, card_id: &str) -> Result<()> {
+    not_blank(card_id, "Card ID")?;
+    repo.delete_card(card_id).await
+}
+
+/// Switch a card between question-answer and multiple-choice formats.
+pub async fn set_card_format(
+    repo: &StudyRepository,
+    request: SetStudyCardFormatRequestDto,
+) -> Result<StudyCardDto> {
+    not_blank(&request.card_id, "Card ID")?;
+    let normalized = validate_card_answer(
+        request.format,
+        &request.answer,
+        &request.options,
+        request.correct_index,
+    )?;
+    let now = chrono::Utc::now().timestamp_millis();
+    repo.set_card_format(
+        &request.card_id,
+        request.format,
+        &normalized.answer,
+        &normalized.options,
+        normalized.correct_index,
+        now,
+    )
+    .await
+}
+
+/// Pause or resume a single card.
+pub async fn set_card_suspended(
+    repo: &StudyRepository,
+    request: SetStudyCardSuspendedRequestDto,
+) -> Result<StudyCardDto> {
+    not_blank(&request.card_id, "Card ID")?;
+    repo.set_card_suspended(&request.card_id, request.suspended)
+        .await
+}
+
+/// Reset a card's review history and FSRS schedule back to due now.
+pub async fn reset_card_progress(repo: &StudyRepository, card_id: &str) -> Result<StudyCardDto> {
+    not_blank(card_id, "Card ID")?;
+    repo.reset_card_progress(card_id, chrono::Utc::now().timestamp_millis())
         .await
 }
