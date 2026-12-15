@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { FolderTree, Loader2, MoreHorizontal } from 'lucide-react';
@@ -70,11 +70,16 @@ export function CorpusListView({
   onOpenInExplorer,
 }: CorpusListViewProps) {
   const parentRef = useRef<HTMLDivElement>(null);
+  const [retryingInitial, setRetryingInitial] = useState<{
+    sourceId: string;
+    message: string;
+  } | null>(null);
 
   const query = useCorpusEntriesInfiniteQuery(source.id, {
     mode: 'flat',
   });
-  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
+  const { hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage } =
+    query;
 
   const entries = useMemo(
     () => query.data?.pages.flatMap((page) => page.entries) ?? [],
@@ -97,30 +102,58 @@ export function CorpusListView({
   useEffect(() => {
     if (
       hasNextPage &&
+      !isFetching &&
       !isFetchingNextPage &&
       !isFetchNextPageError &&
       entries.length > 0 &&
       lastVisibleIndex >= 0 &&
       lastVisibleIndex >= entries.length - PREFETCH_THRESHOLD
     ) {
-      void fetchNextPage();
+      void fetchNextPage({ cancelRefetch: false });
     }
   }, [
     entries.length,
     fetchNextPage,
     hasNextPage,
     isFetchNextPageError,
+    isFetching,
     isFetchingNextPage,
     lastVisibleIndex,
   ]);
 
+  const handleRetryInitial = () => {
+    if (query.isFetching) return;
+    const message = query.error instanceof Error ? query.error.message : 'Failed to load entries.';
+    setRetryingInitial({ sourceId: source.id, message });
+    void query.refetch().finally(() => {
+      setRetryingInitial((current) => (current?.sourceId === source.id ? null : current));
+    });
+  };
+
   if (query.isPending) {
+    const activeRetryMessage =
+      retryingInitial?.sourceId === source.id ? retryingInitial.message : null;
+    if (activeRetryMessage !== null) {
+      return (
+        <ErrorState
+          message={activeRetryMessage}
+          onRetry={handleRetryInitial}
+          isRetrying
+        />
+      );
+    }
     return <FileBrowserSkeleton view="list" count={10} />;
   }
 
   if (query.isError && entries.length === 0) {
     const message = query.error instanceof Error ? query.error.message : 'Failed to load entries.';
-    return <ErrorState message={message} />;
+    return (
+      <ErrorState
+        message={message}
+        onRetry={handleRetryInitial}
+        isRetrying={query.isRefetching}
+      />
+    );
   }
 
   const refreshErrorMessage =
@@ -166,12 +199,14 @@ export function CorpusListView({
           <span>{refreshErrorMessage}</span>
           <button
             type="button"
+            disabled={isFetching}
             onClick={() => {
+              if (isFetching) return;
               void query.refetch();
             }}
-            className="shrink-0 font-medium underline underline-offset-2"
+            className="shrink-0 font-medium underline underline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Retry
+            {query.isRefetching ? 'Retrying…' : 'Retry'}
           </button>
         </div>
       ) : null}
@@ -203,10 +238,12 @@ export function CorpusListView({
                       <span>Could not load more files.</span>
                       <button
                         type="button"
+                        disabled={isFetching}
                         onClick={() => {
-                          void fetchNextPage();
+                          if (isFetching) return;
+                          void fetchNextPage({ cancelRefetch: false });
                         }}
-                        className="font-medium text-accent underline underline-offset-2 hover:text-accent/80"
+                        className="font-medium text-accent underline underline-offset-2 hover:text-accent/80 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         Retry
                       </button>

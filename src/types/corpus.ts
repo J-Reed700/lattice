@@ -63,6 +63,16 @@ export interface CorpusSourceDto {
   capabilities: CorpusCapabilities;
 }
 
+export interface CorpusProviderErrorDto {
+  provider: string;
+  message: string;
+}
+
+export interface CorpusSourceListDto {
+  sources: CorpusSourceDto[];
+  providerErrors: CorpusProviderErrorDto[];
+}
+
 export interface CorpusEntryDto {
   sourceId: CorpusSourceId;
   path: string;

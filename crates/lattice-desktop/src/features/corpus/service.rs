@@ -6,13 +6,14 @@
 
 use futures::future::join_all;
 use lattice_core::application::contracts::corpus::{
-    CorpusEntryContentDto, CorpusEntryPageDto, CorpusListRequestDto, CorpusSearchPageDto,
-    CorpusSearchRequestDto, CorpusSourceDto,
+    CorpusEntryContentDto, CorpusEntryPageDto, CorpusListRequestDto, CorpusProviderErrorDto,
+    CorpusSearchPageDto, CorpusSearchRequestDto, CorpusSourceDto, CorpusSourceListDto,
 };
 use lattice_core::application::ports::corpus::{
     CorpusActionPort, CorpusBrowserPort, CorpusCatalogPort, CorpusSearchPort,
 };
 use lattice_core::domain::corpus::CorpusSourceId;
+use lattice_core::shared::ipc::ApiError;
 use lattice_core::shared::{AppError, Result};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -65,12 +66,13 @@ impl CompositeCorpusService {
     /// Aggregates all registered catalogs concurrently, ordered by provider
     /// registration group, pinned sources first, then most recent activity.
     ///
-    /// Failing catalog providers are logged and skipped so one unhealthy
-    /// provider never breaks healthy ones; an error is returned only when
-    /// every registered catalog provider fails.
-    pub async fn list_sources(&self) -> Result<Vec<CorpusSourceDto>> {
+    /// Failing catalog providers are logged and surfaced in `provider_errors`
+    /// so one unhealthy provider never breaks healthy ones while callers still
+    /// know which provider failed; an error is returned when every registered
+    /// catalog provider fails.
+    pub async fn list_sources(&self) -> Result<CorpusSourceListDto> {
         if self.catalogs.is_empty() {
-            return Ok(Vec::new());
+            return Ok(CorpusSourceListDto::default());
         }
         let futures = self.catalogs.iter().enumerate().map(|(group, catalog)| {
             let catalog = Arc::clone(catalog);
@@ -84,7 +86,7 @@ impl CompositeCorpusService {
                             error = %error,
                             "Corpus catalog provider failed while listing sources; skipping provider"
                         );
-                        return Err(error);
+                        return Err((provider, error));
                     }
                 };
                 sources.sort_by(|a, b| {
@@ -94,28 +96,46 @@ impl CompositeCorpusService {
                         .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
                         .then_with(|| a.id.cmp(&b.id))
                 });
-                Ok::<(usize, Vec<CorpusSourceDto>), AppError>((group, sources))
+                Ok::<(usize, Vec<CorpusSourceDto>), (&'static str, AppError)>((group, sources))
             }
         });
         let results = join_all(futures).await;
         let mut grouped = Vec::with_capacity(results.len());
-        let mut last_error: Option<AppError> = None;
+        let mut provider_errors = Vec::new();
+        let mut first_error: Option<AppError> = None;
         for result in results {
             match result {
                 Ok(group_sources) => grouped.push(group_sources),
-                Err(error) => last_error = Some(error),
+                Err((provider, error)) => {
+                    let sanitized_message = ApiError::from(error.clone()).message;
+                    provider_errors.push(CorpusProviderErrorDto {
+                        provider: provider.to_string(),
+                        message: sanitized_message,
+                    });
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
             }
         }
         if grouped.is_empty() {
-            if let Some(error) = last_error {
+            if let Some(error) = first_error {
                 return Err(error);
             }
         }
         grouped.sort_by_key(|(group, _)| *group);
-        Ok(grouped
-            .into_iter()
-            .flat_map(|(_, sources)| sources)
-            .collect())
+        provider_errors.sort_by(|a, b| {
+            a.provider
+                .cmp(&b.provider)
+                .then_with(|| a.message.cmp(&b.message))
+        });
+        Ok(CorpusSourceListDto {
+            sources: grouped
+                .into_iter()
+                .flat_map(|(_, sources)| sources)
+                .collect(),
+            provider_errors,
+        })
     }
 
     pub async fn list_entries(&self, req: &CorpusListRequestDto) -> Result<CorpusEntryPageDto> {

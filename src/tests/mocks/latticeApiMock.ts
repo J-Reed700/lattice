@@ -508,7 +508,10 @@ export function createVaultAPIMock() {
       },
     }),
 
-    corpusListSources: vi.fn().mockResolvedValue({ ok: true, data: [] }),
+    corpusListSources: vi.fn().mockResolvedValue({
+      ok: true,
+      data: { sources: [], providerErrors: [] },
+    }),
     corpusListEntries: vi.fn().mockResolvedValue({
       ok: true,
       data: {

@@ -210,9 +210,9 @@ describe('SourceReaderBody with corpusRef', () => {
     expect(screen.queryByRole('button', { name: /Ask about/i })).not.toBeInTheDocument();
   });
 
-  it('surfaces tooLarge corpus text responses with the accurate 2 MB preview limit message', async () => {
+  it('surfaces tooLarge corpus text responses with the provider maxTextBytes preview limit message', async () => {
     const threeMb = 3 * 1024 * 1024;
-    const twoMb = 2 * 1024 * 1024;
+    const oneMb = 1 * 1024 * 1024;
     mocks.corpusReadEntry.mockResolvedValueOnce({
       ok: true,
       data: {
@@ -227,7 +227,7 @@ describe('SourceReaderBody with corpusRef', () => {
         lineCount: null,
         binary: false,
         tooLarge: true,
-        maxTextBytes: twoMb,
+        maxTextBytes: oneMb,
         rootPath: '/Users/ada/repo',
       },
     });
@@ -237,7 +237,7 @@ describe('SourceReaderBody with corpusRef', () => {
       expect(screen.getByText('File too large to preview')).toBeInTheDocument();
     });
     expect(
-      screen.getByText('This file is 3 MB. Preview limit is 2 MB.'),
+      screen.getByText('This file is 3 MB. Preview limit is 1 MB.'),
     ).toBeInTheDocument();
   });
 

@@ -91,8 +91,10 @@ type CheckedHandler<Handler, Key> = Handler extends (...args: never[]) => infer 
 
 /** The page-side bridge, available to handlers and as `window.__LATTICE_IPC__`. */
 export interface MockIpc {
-  /** Handlers by command name; the latest registration wins. */
+  /** Explicit page-side handlers registered by `mockCommands`; latest wins. */
   handlers: MockHandlers;
+  /** Fallback default handlers installed by `installTauriMock`, checked after `handlers` and `served`. */
+  defaultHandlers: MockHandlers;
   /** Answer an invoke the way the renderer's would be answered. */
   invoke(command: string, args?: MockArgs): Promise<unknown>;
   /** Deliver an event to the renderer's listeners, as the backend would. */
@@ -139,6 +141,7 @@ export async function installTauriMock(page: Page) {
 
     const ipc: MockIpc = {
       handlers: {},
+      defaultHandlers: {},
       calls: [],
       emitted: [],
       unsupported: [],
@@ -192,6 +195,16 @@ export async function installTauriMock(page: Page) {
             throw error instanceof Error ? error.message : error;
           }
         }
+        const defaultHandler = (
+          ipc.defaultHandlers as Record<string, ((args: MockArgs, ipc: MockIpc) => unknown) | undefined>
+        )[key];
+        if (defaultHandler) {
+          try {
+            return await defaultHandler(args, ipc);
+          } catch (error) {
+            throw error instanceof Error ? error.message : error;
+          }
+        }
         ipc.unsupported.push(key);
         void window.__latticeReportUnsupported?.(key);
         throw new Error(`No e2e fixture answers ${command}`);
@@ -220,7 +233,7 @@ export async function installTauriMock(page: Page) {
       value: { unregisterListener: (_event: string, id: number) => listeners.delete(id) },
     });
   });
-  await mockCommands(page, () => ({
+  await mockDefaultCommands(page, () => ({
     // Every renderer waits for the native bridge before mounting routes.
     initialize_database: () => 'ready',
     list_vault_conflicts: () => [],
@@ -230,8 +243,9 @@ export async function installTauriMock(page: Page) {
       recommended_model_name: null,
       estimated_size_bytes: null,
     }),
-    // Default handlers for the unified corpus plugin; route fixtures can override.
-    corpus_list_sources: () => [],
+    // Default fallback handlers for the unified corpus plugin; both `mockCommands`
+    // and `serveCommands` take precedence over these defaults.
+    corpus_list_sources: () => ({ sources: [], providerErrors: [] }),
     corpus_list_entries: (args) => {
       const request = (args.request ?? {}) as { sourceId?: string; parentPath?: string };
       return {
@@ -274,6 +288,20 @@ export async function installTauriMock(page: Page) {
     corpus_reveal_entry: () => null,
   }), undefined);
   return { unsupported };
+}
+
+async function mockDefaultCommands<Arg, H extends MockHandlers>(
+  page: Page,
+  factory: (arg: Arg, ipc: MockIpc) => H & Checked<H>,
+  arg: Arg,
+) {
+  const serializedArg = arg === undefined ? 'undefined' : JSON.stringify(arg);
+  await page.addInitScript({
+    content: `(() => {
+      const ipc = window.__LATTICE_IPC__;
+      Object.assign(ipc.defaultHandlers, (${factory.toString()})(${serializedArg}, ipc));
+    })();`,
+  });
 }
 
 /**

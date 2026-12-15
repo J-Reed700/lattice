@@ -5235,7 +5235,7 @@ async getVersionInfo() : Promise<Result<VersionInfoDto, ApiError>> {
 /**
  * List all corpus sources across registered providers.
  */
-async corpusListSources() : Promise<Result<CorpusSourceDto[], ApiError>> {
+async corpusListSources() : Promise<Result<CorpusSourceListDto, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:corpus|corpus_list_sources") };
 } catch (e) {
@@ -7713,6 +7713,11 @@ export type CorpusListMode = "flat" | "directory"
  */
 export type CorpusListRequestDto = { sourceId: CorpusSourceId; parentPath: string; mode: CorpusListMode; query: string | null; extension: string | null; cursor: string | null; pageSize: number | null }
 /**
+ * Non-fatal failure reported by one corpus catalog provider while other
+ * providers succeeded.
+ */
+export type CorpusProviderErrorDto = { provider: string; message: string }
+/**
  * One ranked match returned from `search_source`.
  */
 export type CorpusSearchHitDto = { sourceId: CorpusSourceId; path: string; name: string; language: string | null; startLine: number | null; endLine: number | null; snippet: string; score: number; matchKind: CorpusSearchMatchKind }
@@ -7769,6 +7774,11 @@ lastActivityAt: string | null; indexStatus: CorpusIndexSummaryDto; capabilities:
  * exclusively against their authoritative registries.
  */
 export type CorpusSourceId = string
+/**
+ * Aggregated result of listing corpus sources across all registered providers,
+ * including any degraded/failing provider diagnostics.
+ */
+export type CorpusSourceListDto = { sources: CorpusSourceDto[]; providerErrors: CorpusProviderErrorDto[] }
 /**
  * One row of the vault's type mix.
  */
@@ -15708,7 +15718,7 @@ export type CommandResults = {
 	contest_learning_quiz_grade: LearningAssessmentFormDto;
 	continue_in_new_conversation: ContinueInNewConversationResponseDto;
 	corpus_list_entries: CorpusEntryPageDto;
-	corpus_list_sources: CorpusSourceDto[];
+	corpus_list_sources: CorpusSourceListDto;
 	corpus_read_entry: CorpusEntryContentDto;
 	corpus_read_entry_bytes: ArrayBuffer;
 	corpus_reveal_entry: null;

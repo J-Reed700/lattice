@@ -29,6 +29,7 @@ export type {
   CorpusListMode,
   CorpusListRequestDto,
   CorpusListRequestInput,
+  CorpusProviderErrorDto,
   CorpusSearchHitDto,
   CorpusSearchMatchKind,
   CorpusSearchPageDto,
@@ -36,5 +37,6 @@ export type {
   CorpusSearchRequestInput,
   CorpusSourceDto,
   CorpusSourceId,
+  CorpusSourceListDto,
   CorpusSourceRef,
 } from './model/types';

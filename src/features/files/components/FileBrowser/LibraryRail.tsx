@@ -91,9 +91,43 @@ export function LibraryRail({
   const foldersQuery = useIndexedFoldersQuery();
   const folders = foldersQuery.data ?? [];
   const corpusSourcesQuery = useCorpusSourcesQuery();
-  const externalSources = (corpusSourcesQuery.data ?? []).filter(
+  const [retryingSources, setRetryingSources] = useState<{
+    isError: boolean;
+    detail: string;
+  } | null>(null);
+  const corpusSources = corpusSourcesQuery.data?.sources ?? [];
+  const providerErrors = corpusSourcesQuery.data?.providerErrors ?? [];
+  const workspaceProviderErrors = providerErrors.filter((err) => err.provider !== 'library');
+  const externalSources = corpusSources.filter(
     (source) => !source.capabilities.inVaultSearch && source.capabilities.browseable,
   );
+  const liveHasWorkspaceWarning = corpusSourcesQuery.isError || workspaceProviderErrors.length > 0;
+  const liveWorkspaceWarningDetail = corpusSourcesQuery.isError
+    ? corpusSourcesQuery.error instanceof Error
+      ? corpusSourcesQuery.error.message
+      : 'Workspaces couldn\u2019t be loaded.'
+    : Array.from(new Set(workspaceProviderErrors.map((err) => err.message).filter(Boolean))).join(
+        '; ',
+      );
+  const isRetryingWorkspaceWarning = retryingSources !== null || corpusSourcesQuery.isRefetching;
+  const hasWorkspaceWarning = liveHasWorkspaceWarning || retryingSources !== null;
+  const workspaceWarningIsError = liveHasWorkspaceWarning
+    ? corpusSourcesQuery.isError
+    : (retryingSources?.isError ?? false);
+  const workspaceWarningDetail = liveHasWorkspaceWarning
+    ? liveWorkspaceWarningDetail
+    : (retryingSources?.detail ?? 'Workspaces couldn\u2019t be loaded.');
+
+  const handleRetrySources = () => {
+    if (corpusSourcesQuery.isFetching) return;
+    setRetryingSources({
+      isError: workspaceWarningIsError,
+      detail: workspaceWarningDetail,
+    });
+    void corpusSourcesQuery.refetch().finally(() => {
+      setRetryingSources(null);
+    });
+  };
 
   return (
     <aside className="flex h-full w-[236px] shrink-0 flex-col gap-6 overflow-y-auto border-r border-border-subtle bg-surface-sunken/70 px-3 py-5">
@@ -115,7 +149,7 @@ export function LibraryRail({
         ))}
       </RailSection>
 
-      {externalSources.length > 0 ? (
+      {externalSources.length > 0 || hasWorkspaceWarning ? (
         <RailSection heading="Workspaces">
           {externalSources.map((source) => (
             <WorkspaceRow
@@ -130,6 +164,27 @@ export function LibraryRail({
               }
             />
           ))}
+          {hasWorkspaceWarning ? (
+            <div
+              role={workspaceWarningIsError ? 'alert' : 'status'}
+              title={workspaceWarningDetail}
+              className="mt-1 flex items-start justify-between gap-2 rounded-lg border border-border-subtle bg-surface/80 px-2.5 py-1.5 text-xs text-text-secondary"
+            >
+              <span className="min-w-0 leading-snug">
+                {workspaceWarningIsError
+                  ? 'Workspaces couldn\u2019t be loaded.'
+                  : 'Couldn\u2019t load all workspaces.'}
+              </span>
+              <button
+                type="button"
+                disabled={isRetryingWorkspaceWarning || corpusSourcesQuery.isFetching}
+                onClick={handleRetrySources}
+                className="shrink-0 font-medium text-text-primary underline underline-offset-2 transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isRetryingWorkspaceWarning ? 'Retrying…' : 'Retry'}
+              </button>
+            </div>
+          ) : null}
         </RailSection>
       ) : null}
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronRight, Folder, FolderTree, Loader2, MoreHorizontal } from 'lucide-react';
@@ -30,6 +30,8 @@ const INDENT_PX = 14;
 interface DirectoryState {
   entries: CorpusEntryDto[];
   isLoading: boolean;
+  isFetching: boolean;
+  isRefetching: boolean;
   error: string | null;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
@@ -42,13 +44,22 @@ type CorpusTreeRow =
   | { key: string; kind: 'dir'; entry: CorpusEntryDto; depth: number; expanded: boolean }
   | { key: string; kind: 'file'; entry: CorpusEntryDto; depth: number }
   | { key: string; kind: 'loading'; parentPath: string; depth: number }
-  | { key: string; kind: 'error'; parentPath: string; message: string; depth: number; onRetry: () => void }
+  | {
+      key: string;
+      kind: 'error';
+      parentPath: string;
+      message: string;
+      depth: number;
+      isRetrying: boolean;
+      onRetry: () => void;
+    }
   | {
       key: string;
       kind: 'load-more';
       parentPath: string;
       depth: number;
       isFetching: boolean;
+      isFetchingNextPage: boolean;
       hasError: boolean;
       onLoadMore: () => void;
     };
@@ -85,6 +96,8 @@ function DirectoryLevelLoader({
   const {
     data,
     isPending,
+    isFetching,
+    isRefetching,
     isError,
     error,
     hasNextPage,
@@ -103,14 +116,18 @@ function DirectoryLevelLoader({
     onUpdate(parentPath, {
       entries,
       isLoading: isPending,
+      isFetching,
+      isRefetching,
       error: isError ? (error instanceof Error ? error.message : 'Failed to load directory') : null,
       hasNextPage: Boolean(hasNextPage),
       isFetchingNextPage,
       isFetchNextPageError,
       fetchNextPage: () => {
-        void fetchNextPage();
+        if (isFetching) return;
+        void fetchNextPage({ cancelRefetch: false });
       },
       refetch: () => {
+        if (isFetching) return;
         void refetch();
       },
     });
@@ -121,8 +138,10 @@ function DirectoryLevelLoader({
     hasNextPage,
     isError,
     isFetchNextPageError,
+    isFetching,
     isFetchingNextPage,
     isPending,
+    isRefetching,
     onUpdate,
     parentPath,
     refetch,
@@ -158,6 +177,7 @@ function flattenDirectory(
       parentPath,
       message: state.error,
       depth,
+      isRetrying: state.isRefetching,
       onRetry: state.refetch,
     });
     return;
@@ -170,6 +190,7 @@ function flattenDirectory(
       parentPath,
       message: state.error,
       depth,
+      isRetrying: state.isRefetching,
       onRetry: state.refetch,
     });
   }
@@ -192,7 +213,8 @@ function flattenDirectory(
       kind: 'load-more',
       parentPath,
       depth,
-      isFetching: state.isFetchingNextPage,
+      isFetching: state.isFetching,
+      isFetchingNextPage: state.isFetchingNextPage,
       hasError: state.isFetchNextPageError,
       onLoadMore: state.fetchNextPage,
     });
@@ -223,6 +245,8 @@ export function CorpusTreeView({
   const {
     data: rootData,
     isPending: rootIsPending,
+    isFetching: rootIsFetching,
+    isRefetching: rootIsRefetching,
     isError: rootIsError,
     error: rootError,
     hasNextPage: rootHasNextPage,
@@ -261,6 +285,8 @@ export function CorpusTreeView({
     next.set('', {
       entries: rootEntries,
       isLoading: rootIsPending,
+      isFetching: rootIsFetching,
+      isRefetching: rootIsRefetching,
       error: rootIsError
         ? rootError instanceof Error
           ? rootError.message
@@ -270,9 +296,11 @@ export function CorpusTreeView({
       isFetchingNextPage: rootIsFetchingNextPage,
       isFetchNextPageError: rootIsFetchNextPageError,
       fetchNextPage: () => {
-        void rootFetchNextPage();
+        if (rootIsFetching) return;
+        void rootFetchNextPage({ cancelRefetch: false });
       },
       refetch: () => {
+        if (rootIsFetching) return;
         void rootRefetch();
       },
     });
@@ -285,8 +313,10 @@ export function CorpusTreeView({
     rootHasNextPage,
     rootIsError,
     rootIsFetchNextPageError,
+    rootIsFetching,
     rootIsFetchingNextPage,
     rootIsPending,
+    rootIsRefetching,
     rootRefetch,
   ]);
 
@@ -296,39 +326,58 @@ export function CorpusTreeView({
     return result;
   }, [combinedDirStates, expanded]);
 
+  const getItemKey = useCallback((index: number) => rows[index]?.key ?? index, [rows]);
+  const estimateSize = useCallback(
+    (index: number) => (rows[index]?.kind === 'file' ? ROW_HEIGHT : FOLDER_ROW_HEIGHT),
+    [rows],
+  );
+
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => parentRef.current,
-    getItemKey: (index) => rows[index]?.key ?? index,
-    estimateSize: (index) => (rows[index]?.kind === 'file' ? ROW_HEIGHT : FOLDER_ROW_HEIGHT),
+    getItemKey,
+    estimateSize,
     overscan: 10,
   });
 
-  // TanStack Virtual caches estimated sizes by index and only invalidates on
-  // `count` changes. When an expanded folder's single 34px loading row turns
-  // into a single 56px file row (count unchanged), force re-measurement so the
-  // following row shifts down cleanly without overlapping.
-  const layoutSignature = useMemo(
-    () => rows.map((row) => `${row.key}:${row.kind === 'file' ? ROW_HEIGHT : FOLDER_ROW_HEIGHT}`).join('\n'),
-    [rows],
-  );
-  const prevLayoutSignatureRef = useRef(layoutSignature);
-  useLayoutEffect(() => {
-    if (prevLayoutSignatureRef.current !== layoutSignature) {
-      prevLayoutSignatureRef.current = layoutSignature;
-      virtualizer.measure();
-    }
-  }, [layoutSignature, virtualizer]);
-
   const expandedList = useMemo(() => Array.from(expanded), [expanded]);
+  const [retryingRoot, setRetryingRoot] = useState<{
+    sourceId: string;
+    message: string;
+  } | null>(null);
+
+  const handleRetryRoot = () => {
+    if (rootQuery.isFetching) return;
+    const message = rootQuery.error instanceof Error ? rootQuery.error.message : 'Failed to load entries.';
+    setRetryingRoot({ sourceId: source.id, message });
+    void rootRefetch().finally(() => {
+      setRetryingRoot((current) => (current?.sourceId === source.id ? null : current));
+    });
+  };
 
   if (rootQuery.isPending) {
+    const activeRetryMessage = retryingRoot?.sourceId === source.id ? retryingRoot.message : null;
+    if (activeRetryMessage !== null) {
+      return (
+        <ErrorState
+          message={activeRetryMessage}
+          onRetry={handleRetryRoot}
+          isRetrying
+        />
+      );
+    }
     return <FileBrowserSkeleton view="list" count={10} />;
   }
 
   if (rootQuery.isError && rootEntries.length === 0) {
     const message = rootQuery.error instanceof Error ? rootQuery.error.message : 'Failed to load entries.';
-    return <ErrorState message={message} />;
+    return (
+      <ErrorState
+        message={message}
+        onRetry={handleRetryRoot}
+        isRetrying={rootIsRefetching}
+      />
+    );
   }
 
   const rootRefreshErrorMessage =
@@ -384,12 +433,14 @@ export function CorpusTreeView({
             <span>{rootRefreshErrorMessage}</span>
             <button
               type="button"
+              disabled={rootIsFetching}
               onClick={() => {
+                if (rootIsFetching) return;
                 void rootRefetch();
               }}
-              className="shrink-0 font-medium underline underline-offset-2"
+              className="shrink-0 font-medium underline underline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Retry
+              {rootIsRefetching ? 'Retrying…' : 'Retry'}
             </button>
           </div>
         ) : null}
@@ -523,13 +574,14 @@ export function CorpusTreeView({
                     <span className="truncate">{row.message}</span>
                     <button
                       type="button"
+                      disabled={row.isRetrying}
                       onClick={row.onRetry}
-                      className="shrink-0 font-medium underline underline-offset-2"
+                      className="shrink-0 font-medium underline underline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      Retry
+                      {row.isRetrying ? 'Retrying…' : 'Retry'}
                     </button>
                   </div>
-                ) : row.hasError && !row.isFetching ? (
+                ) : row.hasError && !row.isFetchingNextPage ? (
                   <div
                     role="alert"
                     className="flex items-center gap-2 text-xs text-text-muted"
@@ -538,8 +590,9 @@ export function CorpusTreeView({
                     <span>Could not load more items.</span>
                     <button
                       type="button"
+                      disabled={row.isFetching}
                       onClick={row.onLoadMore}
-                      className="font-medium text-accent underline underline-offset-2 hover:text-accent/80"
+                      className="font-medium text-accent underline underline-offset-2 hover:text-accent/80 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       Retry
                     </button>
@@ -552,7 +605,7 @@ export function CorpusTreeView({
                     className="row-hover flex w-full items-center gap-2 text-left text-xs font-medium text-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
                     style={{ height: FOLDER_ROW_HEIGHT, paddingLeft: 16 + row.depth * INDENT_PX }}
                   >
-                    {row.isFetching ? (
+                    {row.isFetchingNextPage ? (
                       <>
                         <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                         <span>Loading more…</span>

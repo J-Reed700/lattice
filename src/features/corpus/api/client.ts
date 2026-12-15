@@ -9,8 +9,8 @@ import type {
   CorpusSearchPageDto,
   CorpusSearchRequestDto,
   CorpusSearchRequestInput,
-  CorpusSourceDto,
   CorpusSourceId,
+  CorpusSourceListDto,
 } from '../model/types';
 
 function toListRequestDto(input: CorpusListRequestInput): CorpusListRequestDto {
@@ -42,8 +42,8 @@ function toSearchRequestDto(input: CorpusSearchRequestInput): CorpusSearchReques
  * `@/lib/bindings`, keeping initial-bundle JS overhead at zero.
  */
 export const corpusApi = {
-  /** Lists all registered corpus sources (Library folders, Explorer workspaces, etc.). */
-  listSources: (): Promise<ApiResult<CorpusSourceDto[]>> =>
+  /** Lists all registered corpus sources (Library folders, Explorer workspaces, etc.) and any degraded provider errors. */
+  listSources: (): Promise<ApiResult<CorpusSourceListDto>> =>
     apiCall('corpus_list_sources'),
 
   /** Streams paginated entries (`flat` or `directory` mode) for a single corpus source. */

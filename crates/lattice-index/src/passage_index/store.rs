@@ -268,21 +268,29 @@ pub async fn read_documents_page_of(
     page.map_err(db_error("list indexed documents"))
 }
 
-/// Keyset-paginated read of filename/path matches under `prefix` in `dir`'s
-/// store, excluding any document that already matches `query` in `passages_fts`.
-pub async fn read_path_matches_excluding_fts_of(
+#[cfg(test)]
+pub(super) async fn read_documents_page_of_with_batch_size(
     dir: &Path,
     prefix: &str,
-    query: &str,
+    query_substring: Option<&str>,
+    extension: Option<&str>,
     cursor: Option<&str>,
     page_size: u32,
+    batch_size: usize,
 ) -> Result<DocumentPage> {
     let mut connection = connect_read_only(dir).await?;
-    let page =
-        browse::query_path_matches_excluding_fts(&mut connection, prefix, query, cursor, page_size)
-            .await;
+    let page = browse::query_documents_page_with_batch_size(
+        &mut connection,
+        prefix,
+        query_substring,
+        extension,
+        cursor,
+        page_size,
+        batch_size,
+    )
+    .await;
     let _ = connection.close().await;
-    page.map_err(db_error("list path matches"))
+    page.map_err(db_error("list indexed documents"))
 }
 
 /// Two-phase keyset-paginated read of immediate child directories (`"d:<name>"`)

@@ -7,8 +7,9 @@ import type { CorpusEntryDto, CorpusSearchHitDto, CorpusSourceDto } from '@/feat
 
 import { CorpusBrowserView } from './CorpusBrowserView';
 
-// Simulates TanStack Virtual v3.13.19's real index-based size cache: sizes are
-// recomputed only when `count` changes or `measure()` is explicitly invoked.
+// Simulates TanStack Virtual v3.13's `getMeasurementOptions` cache: sizes are
+// recomputed when `count` or `getItemKey` identity changes, or when `measure()`
+// is explicitly invoked.
 vi.mock('@tanstack/react-virtual', async () => {
   const React = await import('react');
   return {
@@ -22,15 +23,20 @@ vi.mock('@tanstack/react-virtual', async () => {
       getItemKey?: (i: number) => string | number;
     }) => {
       const [, bump] = React.useState(0);
-      const cacheRef = React.useRef<{ count: number; sizes: number[] }>({ count: -1, sizes: [] });
-      if (cacheRef.current.count !== count) {
+      const cacheRef = React.useRef<{
+        count: number;
+        getItemKey: ((i: number) => string | number) | undefined;
+        sizes: number[];
+      }>({ count: -1, getItemKey: undefined, sizes: [] });
+      if (cacheRef.current.count !== count || cacheRef.current.getItemKey !== getItemKey) {
         cacheRef.current = {
           count,
+          getItemKey,
           sizes: Array.from({ length: count }, (_, index) => estimateSize(index)),
         };
       }
       const measure = React.useCallback(() => {
-        cacheRef.current = { count: -1, sizes: [] };
+        cacheRef.current = { count: -1, getItemKey: undefined, sizes: [] };
         bump((n) => n + 1);
       }, []);
       let start = 0;
@@ -145,7 +151,7 @@ function renderView(props: Partial<React.ComponentProps<typeof CorpusBrowserView
       </QueryClientProvider>
     </ApiProvider>,
   );
-  return { onEntryOpen, onOpenInExplorer };
+  return { client, onEntryOpen, onOpenInExplorer };
 }
 
 describe('CorpusBrowserView', () => {
@@ -370,7 +376,7 @@ describe('CorpusBrowserView', () => {
         data: {
           sourceId: 'explorer:abc',
           hits: [hit1],
-          nextCursor: 'c:1',
+          nextCursor: 'f:1',
           indexState: 'indexed',
           truncated: false,
         },
@@ -500,5 +506,216 @@ describe('CorpusBrowserView', () => {
     await waitFor(() => {
       expect(getRowOffset('README.md')).toBe('translateY(90px)');
     });
+  });
+
+  it('renders a Retry button on failed first load that triggers refetch and disables while refetching', async () => {
+    let resolveRetry!: (value: unknown) => void;
+    const retryPromise = new Promise((resolve) => {
+      resolveRetry = resolve;
+    });
+
+    mocks.corpusListEntries
+      .mockResolvedValueOnce({ ok: false, error: 'Initial load failed' })
+      .mockImplementationOnce(() => retryPromise);
+
+    renderView({ viewMode: 'list' });
+
+    expect(await screen.findByText('Initial load failed')).toBeInTheDocument();
+    const retryButton = screen.getByRole('button', { name: 'Retry' });
+    expect(retryButton).not.toBeDisabled();
+
+    fireEvent.click(retryButton);
+    expect(await screen.findByRole('button', { name: 'Retrying…' })).toBeDisabled();
+
+    await act(async () => {
+      resolveRetry({
+        ok: true,
+        data: {
+          sourceId: 'explorer:abc',
+          parentPath: '',
+          entries: [fileEntry('recovered.ts')],
+          nextCursor: null,
+          totalEstimate: 1,
+        },
+      });
+    });
+
+    expect(await screen.findByText('recovered.ts')).toBeInTheDocument();
+  });
+
+  it('disables the refresh-error Retry button while refetching', async () => {
+    let resolveSecondRetry!: (value: unknown) => void;
+    const secondRetryPromise = new Promise((resolve) => {
+      resolveSecondRetry = resolve;
+    });
+
+    mocks.corpusListEntries
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          sourceId: 'explorer:abc',
+          parentPath: '',
+          entries: [fileEntry('loaded.ts')],
+          nextCursor: null,
+          totalEstimate: 1,
+        },
+      })
+      .mockResolvedValueOnce({ ok: false, error: 'Refresh failed' })
+      .mockImplementationOnce(() => secondRetryPromise);
+
+    const { client } = renderView({ viewMode: 'list' });
+
+    expect(await screen.findByText('loaded.ts')).toBeInTheDocument();
+    // Trigger a refresh that fails so the refresh-error alert banner appears.
+    await act(async () => {
+      await client.refetchQueries();
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Refresh failed');
+    const retryButton = screen.getByRole('button', { name: 'Retry' });
+    expect(retryButton).not.toBeDisabled();
+
+    fireEvent.click(retryButton);
+    expect(await screen.findByRole('button', { name: 'Retrying…' })).toBeDisabled();
+
+    await act(async () => {
+      resolveSecondRetry({
+        ok: true,
+        data: {
+          sourceId: 'explorer:abc',
+          parentPath: '',
+          entries: [fileEntry('loaded.ts')],
+          nextCursor: null,
+          totalEstimate: 1,
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
+
+  it('offers Restart search on expired search session pagination error and refetches from page 1', async () => {
+    const hit1: CorpusSearchHitDto = {
+      sourceId: 'explorer:abc',
+      path: 'src/one.rs',
+      name: 'one.rs',
+      language: 'rust',
+      startLine: 1,
+      endLine: 2,
+      snippet: 'fn first_hit() {}',
+      score: 0.9,
+      matchKind: 'hybrid',
+    };
+    const hitFresh: CorpusSearchHitDto = {
+      sourceId: 'explorer:abc',
+      path: 'src/fresh.rs',
+      name: 'fresh.rs',
+      language: 'rust',
+      startLine: 3,
+      endLine: 4,
+      snippet: 'fn restarted_hit() {}',
+      score: 0.95,
+      matchKind: 'hybrid',
+    };
+
+    mocks.corpusSearchSource
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          sourceId: 'explorer:abc',
+          hits: [hit1],
+          nextCursor: 'h:1:1',
+          indexState: 'indexed',
+          truncated: false,
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        error: 'Search session expired. Restart the search to continue.',
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          sourceId: 'explorer:abc',
+          hits: [hitFresh],
+          nextCursor: 'h:2:1',
+          indexState: 'indexed',
+          truncated: false,
+        },
+      });
+
+    renderView({ searchQuery: 'hit' });
+
+    expect(await screen.findByText('fn first_hit() {}')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Load more results' }));
+
+    expect(await screen.findByText('Search session expired.')).toBeInTheDocument();
+    const restartButton = screen.getByRole('button', { name: 'Restart search' });
+    fireEvent.click(restartButton);
+
+    expect(await screen.findByText('fn restarted_hit() {}')).toBeInTheDocument();
+    // Third call must restart cleanly from page 1 (`cursor: null`), NOT resend dead `h:1:1`.
+    expect(mocks.corpusSearchSource).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({ cursor: null, query: 'hit' }),
+    );
+  });
+
+  it('does not auto-prefetch the next page while a list refresh is already fetching', async () => {
+    let resolveRefresh!: (value: unknown) => void;
+    const refreshPromise = new Promise((resolve) => {
+      resolveRefresh = resolve;
+    });
+
+    mocks.corpusListEntries
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          sourceId: 'explorer:abc',
+          parentPath: '',
+          entries: [fileEntry('a/first.ts')],
+          nextCursor: 'a/first.ts',
+          totalEstimate: 2,
+        },
+      })
+      .mockResolvedValueOnce({ ok: false, error: 'Page 2 failed' })
+      .mockImplementationOnce(() => refreshPromise);
+
+    const { client } = renderView({ viewMode: 'list' });
+
+    // Initial page 1 loads, auto-prefetch tries page 2 and hits an error so prefetch settles.
+    expect(await screen.findByText('first.ts')).toBeInTheDocument();
+    expect(await screen.findByText('Could not load more files.')).toBeInTheDocument();
+    expect(mocks.corpusListEntries).toHaveBeenCalledTimes(2);
+
+    // Start an in-flight refresh (which resets isFetchNextPageError while isFetching=true).
+    const refetchPromise = client.refetchQueries();
+    await waitFor(() => {
+      expect(mocks.corpusListEntries).toHaveBeenCalledTimes(3);
+    });
+    // The 3rd call must be the refresh from cursor: null, and auto-prefetch must NOT
+    // fire a 4th call while refresh is still in flight.
+    expect(mocks.corpusListEntries).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({ cursor: null }),
+    );
+    expect(mocks.corpusListEntries).toHaveBeenCalledTimes(3);
+
+    await act(async () => {
+      resolveRefresh({
+        ok: true,
+        data: {
+          sourceId: 'explorer:abc',
+          parentPath: '',
+          entries: [fileEntry('a/first.ts')],
+          nextCursor: null,
+          totalEstimate: 1,
+        },
+      });
+      await refetchPromise;
+    });
+    expect(mocks.corpusListEntries).toHaveBeenCalledTimes(3);
   });
 });

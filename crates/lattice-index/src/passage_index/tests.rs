@@ -776,10 +776,19 @@ mod browse {
     }
 
     #[tokio::test]
-    async fn documents_page_matches_non_ascii_filenames_with_sqlite_ascii_lower() {
+    async fn documents_page_matches_non_ascii_filenames_case_insensitively_across_pages() {
         let temp = tempfile::tempdir().unwrap();
         let store = PassageStore::open(temp.path()).await.unwrap();
-        for key in ["docs/Übersicht.md", "docs/notes.md", "Résumé.txt"] {
+        for key in [
+            "docs/Übersicht.md",
+            "docs/notes.md",
+            "docs/école.md",
+            "docs/École_avancee.md",
+            "docs/ÉCOLE_notes.md",
+            "docs/école_intro.md",
+            "docs/école_outro.md",
+            "Résumé.txt",
+        ] {
             store
                 .replace(key, "10:1700000000000000000", "h", &[])
                 .await
@@ -787,32 +796,230 @@ mod browse {
         }
         store.close().await;
 
-        let exact_case =
-            registry::list_documents_page(temp.path(), "", Some("Übersicht"), None, None, 20)
+        // Exact case and lowercased Unicode queries both find Übersicht.md.
+        for query in ["Übersicht", "übersicht", "ÜBERSICHT"] {
+            let page = registry::list_documents_page(temp.path(), "", Some(query), None, None, 20)
                 .await
                 .unwrap()
                 .unwrap();
+            assert_eq!(
+                page.items.into_iter().map(|r| r.key).collect::<Vec<_>>(),
+                vec!["docs/Übersicht.md"],
+                "query `{query}` should find Übersicht.md"
+            );
+        }
+
+        // Uppercase query finds lowercase filename and lowercase query finds uppercase filename.
+        let ecole_upper =
+            registry::list_documents_page(temp.path(), "", Some("École"), None, None, 20)
+                .await
+                .unwrap()
+                .unwrap();
+        let expected_ecole = vec![
+            "docs/ÉCOLE_notes.md".to_string(),
+            "docs/École_avancee.md".to_string(),
+            "docs/école.md".to_string(),
+            "docs/école_intro.md".to_string(),
+            "docs/école_outro.md".to_string(),
+        ];
         assert_eq!(
-            exact_case
+            ecole_upper
                 .items
                 .into_iter()
                 .map(|r| r.key)
                 .collect::<Vec<_>>(),
-            vec!["docs/Übersicht.md"]
+            expected_ecole
         );
 
-        let mixed_ascii =
-            registry::list_documents_page(temp.path(), "", Some("ÜBERSICHT"), None, None, 20)
+        let resume = registry::list_documents_page(temp.path(), "", Some("résumé"), None, None, 20)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            resume.items.into_iter().map(|r| r.key).collect::<Vec<_>>(),
+            vec!["Résumé.txt"]
+        );
+
+        // Multi-page keyset pagination across Unicode filename matches (page_size = 2)
+        // yields every match in key order with zero overlap and zero missed files.
+        let mut collected = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let page = registry::list_documents_page(
+                temp.path(),
+                "docs",
+                Some("école"),
+                None,
+                cursor.as_deref(),
+                2,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            pages += 1;
+            assert!(page.items.len() <= 2);
+            collected.extend(page.items.into_iter().map(|r| r.key));
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(pages, 3);
+        assert_eq!(collected, expected_ecole);
+
+        // Prefix itself is excluded from substring matching.
+        let prefix_only =
+            registry::list_documents_page(temp.path(), "docs", Some("docs"), None, None, 20)
+                .await
+                .unwrap()
+                .unwrap();
+        assert!(prefix_only.items.is_empty());
+    }
+
+    #[tokio::test]
+    async fn documents_page_matches_basename_by_default_and_relative_path_when_query_contains_slash(
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        let store = PassageStore::open(temp.path()).await.unwrap();
+        for key in [
+            "src/auth/login.rs",
+            "src/auth.rs",
+            "src/docs/Übersicht.md",
+            "src/other.rs",
+        ] {
+            store
+                .replace(key, "10:1700000000000000000", "h", &[])
+                .await
+                .unwrap();
+        }
+        store.close().await;
+
+        // Without `/`, only the basename is matched (`src/auth/login.rs` is NOT matched by `"auth"`).
+        let auth_base =
+            registry::list_documents_page(temp.path(), "", Some("auth"), None, None, 20)
                 .await
                 .unwrap()
                 .unwrap();
         assert_eq!(
-            mixed_ascii
+            auth_base
                 .items
                 .into_iter()
                 .map(|r| r.key)
                 .collect::<Vec<_>>(),
-            vec!["docs/Übersicht.md"]
+            vec!["src/auth.rs"]
+        );
+
+        // With `/`, the post-prefix relative path is matched (`"auth/login"` finds `src/auth/login.rs`).
+        let auth_path =
+            registry::list_documents_page(temp.path(), "", Some("auth/login"), None, None, 20)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            auth_path
+                .items
+                .into_iter()
+                .map(|r| r.key)
+                .collect::<Vec<_>>(),
+            vec!["src/auth/login.rs"]
+        );
+
+        // Unicode basename and `/`-path matching, while directory name alone without `/` does not match.
+        let unicode_base =
+            registry::list_documents_page(temp.path(), "", Some("übersicht"), None, None, 20)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            unicode_base
+                .items
+                .into_iter()
+                .map(|r| r.key)
+                .collect::<Vec<_>>(),
+            vec!["src/docs/Übersicht.md"]
+        );
+
+        let unicode_path =
+            registry::list_documents_page(temp.path(), "", Some("docs/übersicht"), None, None, 20)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            unicode_path
+                .items
+                .into_iter()
+                .map(|r| r.key)
+                .collect::<Vec<_>>(),
+            vec!["src/docs/Übersicht.md"]
+        );
+
+        let dir_only = registry::list_documents_page(temp.path(), "", Some("docs"), None, None, 20)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            dir_only.items.is_empty(),
+            "bare directory name without `/` must not match files inside it"
+        );
+    }
+
+    #[tokio::test]
+    async fn documents_page_multi_batch_continuation_skips_and_duplicates_nothing() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = PassageStore::open(temp.path()).await.unwrap();
+        let files = [
+            "a/01_match.rs",
+            "a/02_skip.rs",
+            "a/03_skip.rs",
+            "a/04_match.rs",
+            "a/05_skip.rs",
+            "a/06_match.rs",
+            "a/07_match.rs",
+            "a/08_skip.rs",
+            "a/09_match.rs",
+        ];
+        for key in files {
+            store
+                .replace(key, "10:1700000000000000000", "h", &[])
+                .await
+                .unwrap();
+        }
+        store.close().await;
+
+        let mut collected = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0usize;
+        loop {
+            let page = super::super::store::read_documents_page_of_with_batch_size(
+                temp.path(),
+                "",
+                Some("match"),
+                None,
+                cursor.as_deref(),
+                2,
+                2,
+            )
+            .await
+            .unwrap();
+            pages += 1;
+            assert!(page.items.len() <= 2);
+            collected.extend(page.items.into_iter().map(|r| r.key));
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(pages, 3);
+        assert_eq!(
+            collected,
+            vec![
+                "a/01_match.rs",
+                "a/04_match.rs",
+                "a/06_match.rs",
+                "a/07_match.rs",
+                "a/09_match.rs",
+            ]
         );
     }
 
@@ -944,46 +1151,5 @@ mod browse {
             .unwrap();
         assert!(empty.hits.is_empty());
         assert!(!empty.has_more);
-    }
-
-    #[tokio::test]
-    async fn path_matches_excluding_fts_drops_content_matched_documents_across_pages() {
-        let temp = tempfile::tempdir().unwrap();
-        let store = store_with(
-            temp.path(),
-            &[
-                ("src/retry.rs", &["fn retry_policy() {}"]),
-                ("src/retry_notes.md", &["unrelated text only"]),
-                ("docs/retry_guide.txt", &[]),
-            ],
-        )
-        .await;
-        store.close().await;
-
-        let p1 = registry::list_path_matches_excluding_fts(temp.path(), "", "retry", None, 1)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            p1.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
-            vec!["docs/retry_guide.txt"]
-        );
-        assert_eq!(p1.next_cursor.as_deref(), Some("docs/retry_guide.txt"));
-
-        let p2 = registry::list_path_matches_excluding_fts(
-            temp.path(),
-            "",
-            "retry",
-            p1.next_cursor.as_deref(),
-            10,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert_eq!(
-            p2.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
-            vec!["src/retry_notes.md"]
-        );
-        assert!(p2.next_cursor.is_none());
     }
 }

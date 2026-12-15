@@ -11,13 +11,16 @@
 //! - Searches closed folders via read-only `passage_index::registry` FTS5
 //!   without closing or hijacking the currently open Explorer folder.
 
+mod search;
+mod search_support;
+
+use self::search_support::HybridSearchSnapshotCache;
 use super::folders;
 use super::fs;
 use super::index::dto::{FolderIndexSummaryDto, FolderIndexSummaryState};
 use super::index::manager::FolderIndexManager;
 use super::index::search::join_relative;
 use super::repository::{self, FolderRow};
-use crate::infrastructure::passage_index::chunking::lines as chunker;
 use crate::infrastructure::passage_index::registry::{self, IndexedDocumentRow};
 use crate::infrastructure::services::memory_admission::{
     check_read_bytes_admission, MemoryOperation, MemoryProbe, SysinfoMemoryProbe,
@@ -26,16 +29,14 @@ use async_trait::async_trait;
 use chrono::{DateTime, SecondsFormat, Utc};
 use lattice_core::application::contracts::corpus::{
     CorpusEntryContentDto, CorpusEntryDto, CorpusEntryPageDto, CorpusIndexSummaryDto,
-    CorpusListRequestDto, CorpusSearchHitDto, CorpusSearchPageDto, CorpusSearchRequestDto,
-    CorpusSourceDto,
+    CorpusListRequestDto, CorpusSourceDto,
 };
 use lattice_core::application::ports::corpus::{
-    CorpusActionPort, CorpusBrowserPort, CorpusCatalogPort, CorpusSearchPort,
+    CorpusActionPort, CorpusBrowserPort, CorpusCatalogPort,
 };
 use lattice_core::application::ports::FileSystemPort;
 use lattice_core::domain::corpus::{
-    CorpusCapabilities, CorpusEntryKind, CorpusIndexState, CorpusListMode, CorpusSearchMatchKind,
-    CorpusSourceId,
+    CorpusCapabilities, CorpusEntryKind, CorpusIndexState, CorpusListMode, CorpusSourceId,
 };
 use lattice_core::domain::value_objects::file_type::FileFormat;
 use lattice_core::shared::fs::language::language_for;
@@ -43,6 +44,7 @@ use lattice_core::shared::fs::scope::Scope;
 use lattice_core::shared::path_safety::reject_parent_components;
 use lattice_core::shared::persistence::Database;
 use lattice_core::shared::{AppError, Result};
+use parking_lot::Mutex;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -61,9 +63,10 @@ const DEFAULT_SEARCH_PAGE_SIZE: u32 = 50;
 /// arbitrarily large corpora by following `next_cursor`.
 const MAX_PAGE_SIZE: u32 = 1_000;
 
-/// Upper bound on the in-memory ranked `top_k` candidate buffer requested from
-/// hybrid folder search so crafted search cursors cannot exhaust process memory.
-const MAX_SEARCH_TOP_K: usize = 10_000;
+/// Upper bound on in-memory hybrid vector+BM25 candidate scoring per search
+/// session, bounding interactive search latency and RAM while allowing deep
+/// progressive pagination on demand.
+const DEFAULT_MAX_SEARCH_TOP_K: usize = 10_000;
 
 /// Corpus source adapter backed by Explorer's `explorer_folders` table and
 /// per-folder `passage_index` directories.
@@ -73,6 +76,7 @@ pub struct ExplorerCorpusAdapter {
     file_system: Arc<dyn FileSystemPort>,
     memory_probe: Arc<dyn MemoryProbe>,
     max_search_top_k: usize,
+    hybrid_snapshots: Mutex<HybridSearchSnapshotCache>,
 }
 
 impl ExplorerCorpusAdapter {
@@ -86,7 +90,8 @@ impl ExplorerCorpusAdapter {
             manager,
             file_system,
             memory_probe: Arc::new(SysinfoMemoryProbe),
-            max_search_top_k: MAX_SEARCH_TOP_K,
+            max_search_top_k: DEFAULT_MAX_SEARCH_TOP_K,
+            hybrid_snapshots: Mutex::new(HybridSearchSnapshotCache::default()),
         }
     }
 
@@ -98,11 +103,21 @@ impl ExplorerCorpusAdapter {
     }
 
     /// Override the ranked-search candidate buffer guard (for deterministic
-    /// truncation testing without indexing `MAX_SEARCH_TOP_K` passages).
+    /// truncation testing without indexing `DEFAULT_MAX_SEARCH_TOP_K` passages).
     #[cfg(test)]
     #[must_use]
     pub fn with_max_search_top_k(mut self, max_search_top_k: usize) -> Self {
         self.max_search_top_k = max_search_top_k;
+        self
+    }
+
+    /// Override the hybrid snapshot cache byte budget (for deterministic LRU
+    /// eviction testing without allocating `MAX_CACHE_BYTES`).
+    #[cfg(test)]
+    #[must_use]
+    pub fn with_max_cache_bytes(mut self, max_cache_bytes: usize) -> Self {
+        self.hybrid_snapshots =
+            Mutex::new(HybridSearchSnapshotCache::with_max_bytes(max_cache_bytes));
         self
     }
 
@@ -195,13 +210,15 @@ fn normalize_relative_path(raw: &str) -> Result<String> {
     Ok(parts.join("/"))
 }
 
-fn strip_offset(offset: &str, key: &str) -> Option<String> {
+fn strip_offset_ref<'a>(offset: &str, key: &'a str) -> Option<&'a str> {
     if offset.is_empty() {
-        return Some(key.to_string());
+        return Some(key);
     }
-    key.strip_prefix(offset)?
-        .strip_prefix('/')
-        .map(str::to_string)
+    key.strip_prefix(offset)?.strip_prefix('/')
+}
+
+fn strip_offset(offset: &str, key: &str) -> Option<String> {
+    strip_offset_ref(offset, key).map(str::to_string)
 }
 
 fn basename(path: &str) -> String {
@@ -284,84 +301,6 @@ const fn explorer_capabilities(exists: bool) -> CorpusCapabilities {
         has_web_items: false,
         renamable: false,
         deletable: false,
-    }
-}
-
-/// Page-independent monotonic mapping from SQLite FTS5 `bm25` (where more
-/// negative values are better matches) to `(0, 1]`/`[0, 1]` so scores never
-/// jump or re-normalize across page slices.
-fn stable_bm25_score(bm25: f64) -> f32 {
-    let raw = (-bm25).max(0.0);
-    if !raw.is_finite() {
-        1.0
-    } else {
-        (raw / (1.0 + raw)) as f32
-    }
-}
-
-fn cmp_search_hits(a: &CorpusSearchHitDto, b: &CorpusSearchHitDto) -> std::cmp::Ordering {
-    b.score
-        .total_cmp(&a.score)
-        .then_with(|| a.path.cmp(&b.path))
-        .then_with(|| a.start_line.cmp(&b.start_line))
-        .then_with(|| a.end_line.cmp(&b.end_line))
-}
-
-enum SearchCursor<'a> {
-    Content(u32),
-    Path(Option<&'a str>),
-}
-
-fn parse_search_cursor(cursor: Option<&str>) -> Result<SearchCursor<'_>> {
-    match cursor {
-        None => Ok(SearchCursor::Content(0)),
-        Some(raw) => {
-            if let Some(rest) = raw.strip_prefix("c:") {
-                let offset = rest
-                    .parse::<u32>()
-                    .map_err(|_| AppError::InvalidInput(format!("Invalid search cursor: {raw}")))?;
-                Ok(SearchCursor::Content(offset))
-            } else if let Some(rel_key) = raw.strip_prefix("p:") {
-                let key = (!rel_key.is_empty()).then_some(rel_key);
-                Ok(SearchCursor::Path(key))
-            } else if let Ok(offset) = raw.parse::<u32>() {
-                Ok(SearchCursor::Content(offset))
-            } else {
-                Err(AppError::InvalidInput(format!(
-                    "Invalid search cursor: {raw}"
-                )))
-            }
-        }
-    }
-}
-
-fn map_path_cursor_in(offset: &str, rel_key: Option<&str>) -> Option<String> {
-    let rel_key = rel_key?;
-    if offset.is_empty() {
-        Some(rel_key.to_string())
-    } else {
-        Some(join_relative(offset, rel_key))
-    }
-}
-
-fn map_path_cursor_out(offset: &str, cursor: Option<String>) -> Option<String> {
-    let key = cursor?;
-    strip_offset(offset, &key).map(|rel| format!("p:{rel}"))
-}
-
-fn path_hit(source_id: &CorpusSourceId, path: String) -> CorpusSearchHitDto {
-    let name = basename(&path);
-    let language = language_for(&path);
-    CorpusSearchHitDto {
-        source_id: source_id.clone(),
-        path: path.clone(),
-        name,
-        language,
-        start_line: None,
-        end_line: None,
-        snippet: path,
-        score: 0.5,
-        match_kind: CorpusSearchMatchKind::Path,
     }
 }
 
@@ -610,247 +549,6 @@ impl CorpusBrowserPort for ExplorerCorpusAdapter {
         .map_err(|error| {
             AppError::InternalError(format!("Explorer corpus binary read failed: {error}"))
         })?
-    }
-}
-
-#[async_trait]
-impl CorpusSearchPort for ExplorerCorpusAdapter {
-    fn provider_id(&self) -> &'static str {
-        PROVIDER_ID
-    }
-
-    async fn search(&self, req: &CorpusSearchRequestDto) -> Result<CorpusSearchPageDto> {
-        let row = self.resolve_folder(&req.source_id).await?;
-        let root_path = PathBuf::from(&row.root);
-        let index_state = self.folder_index_state(&root_path).await;
-        let query = req.query.trim();
-        if query.is_empty() {
-            return Ok(CorpusSearchPageDto {
-                source_id: req.source_id.clone(),
-                hits: Vec::new(),
-                next_cursor: None,
-                index_state,
-                truncated: false,
-            });
-        }
-
-        let page_size = req
-            .page_size
-            .unwrap_or(DEFAULT_SEARCH_PAGE_SIZE)
-            .clamp(1, MAX_PAGE_SIZE);
-        let phase = parse_search_cursor(req.cursor.as_deref())?;
-        let path_prefix = normalize_relative_path(req.path_prefix.as_deref().unwrap_or(""))?;
-        let (_, index_dir, index_offset) = self.manager.resolve_index(&root_path).await;
-        let full_prefix = join_relative(&index_offset, &path_prefix);
-
-        let offset = match phase {
-            SearchCursor::Path(rel_cursor) => {
-                let mapped_cursor = map_path_cursor_in(&index_offset, rel_cursor);
-                let Some(path_page) = registry::list_path_matches_excluding_fts(
-                    &index_dir,
-                    &full_prefix,
-                    query,
-                    mapped_cursor.as_deref(),
-                    page_size,
-                )
-                .await?
-                else {
-                    return Ok(CorpusSearchPageDto {
-                        source_id: req.source_id.clone(),
-                        hits: Vec::new(),
-                        next_cursor: None,
-                        index_state,
-                        truncated: false,
-                    });
-                };
-
-                let hits = path_page
-                    .items
-                    .into_iter()
-                    .filter_map(|item| strip_offset(&index_offset, &item.key))
-                    .map(|path| path_hit(&req.source_id, path))
-                    .collect();
-                let next_cursor = map_path_cursor_out(&index_offset, path_page.next_cursor);
-                return Ok(CorpusSearchPageDto {
-                    source_id: req.source_id.clone(),
-                    hits,
-                    next_cursor,
-                    index_state,
-                    truncated: false,
-                });
-            }
-            SearchCursor::Content(offset) => offset,
-        };
-
-        let (mut hits, has_more_content, truncated, raw_consumed, hybrid_seen_paths) =
-            if let Some(folder_search) = self.manager.search_for(&root_path).await {
-                let offset_usize = offset as usize;
-                let max_top_k = self.max_search_top_k;
-                if offset_usize >= max_top_k {
-                    (
-                        Vec::new(),
-                        false,
-                        true,
-                        0usize,
-                        std::collections::HashSet::new(),
-                    )
-                } else {
-                    let end = offset_usize
-                        .saturating_add(page_size as usize)
-                        .min(max_top_k);
-                    let top_k = end.saturating_add(1);
-                    let raw_hits = folder_search
-                        .search(
-                            query,
-                            (!path_prefix.is_empty()).then_some(path_prefix.as_str()),
-                            top_k,
-                        )
-                        .await?;
-                    let mut mapped: Vec<CorpusSearchHitDto> = raw_hits
-                        .into_iter()
-                        .map(|hit| {
-                            let name = basename(&hit.path);
-                            let language = language_for(&hit.path);
-                            CorpusSearchHitDto {
-                                source_id: req.source_id.clone(),
-                                path: hit.path,
-                                name,
-                                language,
-                                start_line: Some(hit.start_line),
-                                end_line: Some(hit.end_line),
-                                snippet: hit.text,
-                                score: hit.score,
-                                match_kind: CorpusSearchMatchKind::Hybrid,
-                            }
-                        })
-                        .collect();
-                    let more_beyond_end = mapped.len() > end;
-                    let truncated = end >= max_top_k && more_beyond_end;
-                    let has_more = end < max_top_k && more_beyond_end;
-                    mapped.sort_by(cmp_search_hits);
-                    let seen_paths: std::collections::HashSet<String> = if !has_more && !truncated {
-                        mapped.iter().map(|hit| hit.path.clone()).collect()
-                    } else {
-                        std::collections::HashSet::new()
-                    };
-                    let take_count = end.saturating_sub(offset_usize);
-                    let page_hits: Vec<CorpusSearchHitDto> = mapped
-                        .into_iter()
-                        .skip(offset_usize)
-                        .take(take_count)
-                        .collect();
-                    let consumed = page_hits.len();
-                    (page_hits, has_more, truncated, consumed, seen_paths)
-                }
-            } else if let Some(fts_page) =
-                registry::search_passages_fts(&index_dir, &full_prefix, query, offset, page_size)
-                    .await?
-            {
-                let raw_fts_len = fts_page.hits.len();
-                let mut page_hits: Vec<CorpusSearchHitDto> = fts_page
-                    .hits
-                    .into_iter()
-                    .filter_map(|hit| {
-                        let path = strip_offset(&index_offset, &hit.passage.document)?;
-                        let name = basename(&path);
-                        let language = language_for(&path);
-                        let start_line = u32::try_from(hit.passage.start).unwrap_or(u32::MAX);
-                        let end_line = u32::try_from(hit.passage.end).unwrap_or(u32::MAX);
-                        Some(CorpusSearchHitDto {
-                            source_id: req.source_id.clone(),
-                            path,
-                            name,
-                            language,
-                            start_line: Some(start_line),
-                            end_line: Some(end_line),
-                            snippet: chunker::body_of(&hit.passage.text).to_string(),
-                            score: stable_bm25_score(hit.bm25),
-                            match_kind: CorpusSearchMatchKind::Lexical,
-                        })
-                    })
-                    .collect();
-                page_hits.sort_by(cmp_search_hits);
-                (
-                    page_hits,
-                    fts_page.has_more,
-                    false,
-                    raw_fts_len,
-                    std::collections::HashSet::new(),
-                )
-            } else {
-                (
-                    Vec::new(),
-                    false,
-                    false,
-                    0usize,
-                    std::collections::HashSet::new(),
-                )
-            };
-
-        if has_more_content {
-            let next_offset =
-                offset.saturating_add(u32::try_from(raw_consumed).unwrap_or(page_size));
-            return Ok(CorpusSearchPageDto {
-                source_id: req.source_id.clone(),
-                hits,
-                next_cursor: Some(format!("c:{next_offset}")),
-                index_state,
-                truncated: false,
-            });
-        }
-
-        // When hybrid content search hits `max_search_top_k`, stop explicitly
-        // with `truncated: true` rather than jumping over unreturned content
-        // matches into filename-only hits.
-        if truncated {
-            return Ok(CorpusSearchPageDto {
-                source_id: req.source_id.clone(),
-                hits,
-                next_cursor: None,
-                index_state,
-                truncated: true,
-            });
-        }
-
-        // Content hits are exhausted without truncation: transition cleanly to
-        // keyset-paginated filename/path matches excluding documents that
-        // already matched in FTS so no file is ever duplicated within or across
-        // pages.
-        let remaining = (page_size as usize).saturating_sub(hits.len());
-        let next_cursor = if remaining == 0 {
-            let has_path_hits =
-                registry::list_path_matches_excluding_fts(&index_dir, &full_prefix, query, None, 1)
-                    .await?
-                    .is_some_and(|page| !page.items.is_empty());
-            has_path_hits.then(|| "p:".to_string())
-        } else if let Some(path_page) = registry::list_path_matches_excluding_fts(
-            &index_dir,
-            &full_prefix,
-            query,
-            None,
-            u32::try_from(remaining).unwrap_or(page_size),
-        )
-        .await?
-        {
-            for item in path_page.items {
-                if let Some(path) = strip_offset(&index_offset, &item.key) {
-                    if !hybrid_seen_paths.contains(&path) {
-                        hits.push(path_hit(&req.source_id, path));
-                    }
-                }
-            }
-            map_path_cursor_out(&index_offset, path_page.next_cursor)
-        } else {
-            None
-        };
-
-        Ok(CorpusSearchPageDto {
-            source_id: req.source_id.clone(),
-            hits,
-            next_cursor,
-            index_state,
-            truncated: false,
-        })
     }
 }
 

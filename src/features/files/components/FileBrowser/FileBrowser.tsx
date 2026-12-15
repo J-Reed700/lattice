@@ -106,20 +106,61 @@ export function FileBrowser() {
   const [renameDocument, setRenameDocument] = useState<DocumentMetadata | null>(null);
   const corpusSourcesQuery = useCorpusSourcesQuery();
   const refreshCorpusQueries = useRefreshCorpusQueries();
+  const [retryingCorpusSources, setRetryingCorpusSources] = useState<{
+    sourceId: string;
+    message: string;
+  } | null>(null);
+  const corpusProviderErrors = useMemo(
+    () => corpusSourcesQuery.data?.providerErrors ?? [],
+    [corpusSourcesQuery.data?.providerErrors],
+  );
+  const corpusScopeId = scope.kind === 'corpus' ? scope.sourceId : null;
   const activeCorpusSource = useMemo(
     () =>
-      scope.kind === 'corpus'
-        ? (corpusSourcesQuery.data ?? []).find((source) => source.id === scope.sourceId) ?? null
+      corpusScopeId
+        ? (corpusSourcesQuery.data?.sources ?? []).find((source) => source.id === corpusScopeId) ?? null
         : null,
-    [corpusSourcesQuery.data, scope],
+    [corpusScopeId, corpusSourcesQuery.data?.sources],
   );
-  const isCorpusScope = scope.kind === 'corpus';
+  const isCorpusScope = corpusScopeId !== null;
+
+  const corpusLoadErrorMessage = useMemo(() => {
+    if (!corpusScopeId) return null;
+    if (corpusSourcesQuery.isError) {
+      return corpusSourcesQuery.error instanceof Error
+        ? corpusSourcesQuery.error.message
+        : 'Failed to load workspaces.';
+    }
+    if (corpusProviderErrors.length === 0) return null;
+    const sourceProvider = corpusScopeId.split(':')[0];
+    const matching = corpusProviderErrors.filter((err) => err.provider === sourceProvider);
+    const relevant = matching.length > 0 ? matching : corpusProviderErrors;
+    const uniqueMessages = Array.from(new Set(relevant.map((err) => err.message).filter(Boolean)));
+    return uniqueMessages.join('; ') || 'Failed to load workspaces.';
+  }, [corpusProviderErrors, corpusScopeId, corpusSourcesQuery.error, corpusSourcesQuery.isError]);
+
+  const { isFetching: corpusSourcesFetching, refetch: refetchCorpusSources } = corpusSourcesQuery;
+  const handleRetryCorpusSources = useCallback(() => {
+    if (!corpusScopeId || corpusSourcesFetching) return;
+    const message = corpusLoadErrorMessage ?? 'Failed to load workspaces.';
+    setRetryingCorpusSources({ sourceId: corpusScopeId, message });
+    void refetchCorpusSources().finally(() => {
+      setRetryingCorpusSources((current) =>
+        current?.sourceId === corpusScopeId ? null : current,
+      );
+    });
+  }, [corpusLoadErrorMessage, corpusScopeId, corpusSourcesFetching, refetchCorpusSources]);
 
   useEffect(() => {
-    if (scope.kind === 'corpus' && corpusSourcesQuery.isSuccess && !activeCorpusSource) {
+    if (
+      scope.kind === 'corpus' &&
+      corpusSourcesQuery.isSuccess &&
+      !activeCorpusSource &&
+      corpusProviderErrors.length === 0
+    ) {
       setScope({ kind: 'all' });
     }
-  }, [activeCorpusSource, corpusSourcesQuery.isSuccess, scope.kind, setScope]);
+  }, [activeCorpusSource, corpusProviderErrors.length, corpusSourcesQuery.isSuccess, scope.kind, setScope]);
   const {
     savedSearchNameDialogMode,
     savedSearchNameDialogValue,
@@ -442,13 +483,22 @@ export function FileBrowser() {
                 onOpenInExplorer={handleOpenInExplorer}
               />
             ) : corpusSourcesQuery.isPending ? (
-              <FileBrowserSkeleton view="list" count={8} />
-            ) : corpusSourcesQuery.isError ? (
+              retryingCorpusSources?.sourceId === corpusScopeId ? (
+                <ErrorState
+                  message={retryingCorpusSources.message}
+                  onRetry={handleRetryCorpusSources}
+                  isRetrying
+                />
+              ) : (
+                <FileBrowserSkeleton view="list" count={8} />
+              )
+            ) : corpusLoadErrorMessage !== null ? (
               <ErrorState
-                message={
-                  corpusSourcesQuery.error instanceof Error
-                    ? corpusSourcesQuery.error.message
-                    : 'Failed to load workspaces.'
+                message={corpusLoadErrorMessage}
+                onRetry={handleRetryCorpusSources}
+                isRetrying={
+                  retryingCorpusSources?.sourceId === corpusScopeId ||
+                  corpusSourcesQuery.isRefetching
                 }
               />
             ) : null

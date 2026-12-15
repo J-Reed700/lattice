@@ -16,9 +16,11 @@ import type {
   CorpusEntryPageDto,
   CorpusListMode,
   CorpusSearchPageDto,
-  CorpusSourceDto,
   CorpusSourceId,
+  CorpusSourceListDto,
 } from '../model/types';
+
+const EMPTY_SOURCE_LIST: CorpusSourceListDto = { sources: [], providerErrors: [] };
 
 /** Default batch/page size for cursor-streamed entry listings (never a total-item cap). */
 export const CORPUS_ENTRIES_PAGE_SIZE = 200;
@@ -64,16 +66,16 @@ export const corpusKeys = {
 export const corpusSourcesQueryOptions = (api: ApiClient = VaultAPI) =>
   queryOptions({
     queryKey: corpusKeys.sources,
-    queryFn: async (): Promise<CorpusSourceDto[]> => {
+    queryFn: async (): Promise<CorpusSourceListDto> => {
       if (typeof api.corpusListSources !== 'function') {
-        return [];
+        return EMPTY_SOURCE_LIST;
       }
       return unwrapApiResult(await api.corpusListSources());
     },
     staleTime: 15_000,
   });
 
-/** Lists every available `CorpusSourceDto` across registered providers. */
+/** Lists every available `CorpusSourceDto` and any degraded provider diagnostics. */
 export function useCorpusSourcesQuery() {
   const api = useApi();
   return useQuery(corpusSourcesQueryOptions(api));

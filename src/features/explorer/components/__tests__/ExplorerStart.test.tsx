@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiProvider, type ApiClient } from '@/contexts/ApiContext';
@@ -122,43 +122,46 @@ describe('ExplorerStart "From your Library" section', () => {
 
     mocks.corpusListSources.mockResolvedValue({
       ok: true,
-      data: [
-        // Eligible Library folder not yet in Explorer -> shown
-        makeCorpusSource({
-          id: 'library:research',
-          name: 'Research Notes',
-          rootPath: libraryOnlyRoot,
-          entryCount: 48,
-        }),
-        // Duplicate of an Explorer folder -> deduplicated out
-        makeCorpusSource({
-          id: 'library:dup',
-          name: 'already-open',
-          rootPath: existingRoot,
-        }),
-        // Non-vault Explorer source (`inVaultSearch: false`) -> excluded
-        makeCorpusSource({
-          id: 'explorer:other',
-          provider: 'explorer',
-          name: 'Other Repo',
-          rootPath: `${HOME}/Code/other`,
-          capabilities: { ...makeCorpusSource().capabilities, inVaultSearch: false },
-        }),
-        // Internal/virtual Library source (`openInExplorer: false`) -> excluded
-        makeCorpusSource({
-          id: 'library:web',
-          name: 'Web Archives',
-          rootPath: null,
-          capabilities: { ...makeCorpusSource().capabilities, openInExplorer: false },
-        }),
-        // Missing on disk -> excluded
-        makeCorpusSource({
-          id: 'library:missing',
-          name: 'Unmounted Drive',
-          rootPath: '/Volumes/Gone',
-          exists: false,
-        }),
-      ],
+      data: {
+        sources: [
+          // Eligible Library folder not yet in Explorer -> shown
+          makeCorpusSource({
+            id: 'library:research',
+            name: 'Research Notes',
+            rootPath: libraryOnlyRoot,
+            entryCount: 48,
+          }),
+          // Duplicate of an Explorer folder -> deduplicated out
+          makeCorpusSource({
+            id: 'library:dup',
+            name: 'already-open',
+            rootPath: existingRoot,
+          }),
+          // Non-vault Explorer source (`inVaultSearch: false`) -> excluded
+          makeCorpusSource({
+            id: 'explorer:other',
+            provider: 'explorer',
+            name: 'Other Repo',
+            rootPath: `${HOME}/Code/other`,
+            capabilities: { ...makeCorpusSource().capabilities, inVaultSearch: false },
+          }),
+          // Internal/virtual Library source (`openInExplorer: false`) -> excluded
+          makeCorpusSource({
+            id: 'library:web',
+            name: 'Web Archives',
+            rootPath: null,
+            capabilities: { ...makeCorpusSource().capabilities, openInExplorer: false },
+          }),
+          // Missing on disk -> excluded
+          makeCorpusSource({
+            id: 'library:missing',
+            name: 'Unmounted Drive',
+            rootPath: '/Volumes/Gone',
+            exists: false,
+          }),
+        ],
+        providerErrors: [],
+      },
     });
 
     const { onOpen } = renderStart();
@@ -182,7 +185,7 @@ describe('ExplorerStart "From your Library" section', () => {
     });
     mocks.corpusListSources.mockResolvedValue({
       ok: true,
-      data: [],
+      data: { sources: [], providerErrors: [] },
     });
 
     renderStart();
@@ -191,5 +194,94 @@ describe('ExplorerStart "From your Library" section', () => {
       expect(screen.getByRole('heading', { name: 'Folder Explorer' })).toBeInTheDocument();
     });
     expect(screen.queryByRole('heading', { name: 'From your Library' })).not.toBeInTheDocument();
+  });
+
+  it('shows a degraded-provider warning with Retry instead of silently vanishing and omits provider prefixes', async () => {
+    mocks.explorerFoldersList.mockResolvedValue({
+      ok: true,
+      data: { home: HOME, folders: [] },
+    });
+    mocks.corpusListSources.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        sources: [],
+        providerErrors: [{ provider: 'library', message: 'Database error' }],
+      },
+    });
+    mocks.corpusListSources.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        sources: [makeCorpusSource({ id: 'library:recovered', name: 'Recovered Notes' })],
+        providerErrors: [],
+      },
+    });
+
+    renderStart();
+
+    expect(await screen.findByRole('heading', { name: 'From your Library' })).toBeInTheDocument();
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('Couldn\u2019t load all Library folders.');
+    expect(status).toHaveAttribute('title', 'Database error');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Recovered Notes')).toBeInTheDocument();
+  });
+
+  it('ignores explorer-only provider errors in the From your Library section', async () => {
+    mocks.explorerFoldersList.mockResolvedValue({
+      ok: true,
+      data: { home: HOME, folders: [] },
+    });
+    mocks.corpusListSources.mockResolvedValue({
+      ok: true,
+      data: {
+        sources: [],
+        providerErrors: [{ provider: 'explorer', message: 'Database error' }],
+      },
+    });
+
+    renderStart();
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Folder Explorer' })).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('heading', { name: 'From your Library' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('retains the Library warning with disabled Retrying… while initial-load Retry is pending', async () => {
+    let resolveRetry!: (value: unknown) => void;
+    const retryPromise = new Promise((resolve) => {
+      resolveRetry = resolve;
+    });
+
+    mocks.explorerFoldersList.mockResolvedValue({
+      ok: true,
+      data: { home: HOME, folders: [] },
+    });
+    mocks.corpusListSources
+      .mockResolvedValueOnce({ ok: false, error: 'Database error' })
+      .mockImplementationOnce(() => retryPromise);
+
+    renderStart();
+
+    expect(await screen.findByRole('heading', { name: 'From your Library' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Library folders couldn\u2019t be loaded.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('button', { name: 'Retrying…' })).toBeDisabled();
+    expect(screen.getByRole('heading', { name: 'From your Library' })).toBeInTheDocument();
+
+    await act(async () => {
+      resolveRetry({
+        ok: true,
+        data: {
+          sources: [makeCorpusSource({ id: 'library:restored', name: 'Restored Notes' })],
+          providerErrors: [],
+        },
+      });
+    });
+
+    expect(await screen.findByText('Restored Notes')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

@@ -6,7 +6,7 @@
 use crate::interfaces::di::Container;
 use lattice_core::application::contracts::corpus::{
     CorpusEntryContentDto, CorpusEntryPageDto, CorpusListRequestDto, CorpusSearchPageDto,
-    CorpusSearchRequestDto, CorpusSourceDto,
+    CorpusSearchRequestDto, CorpusSourceListDto,
 };
 use lattice_core::domain::corpus::CorpusSourceId;
 use lattice_core::shared::ipc::ApiError;
@@ -42,7 +42,7 @@ impl specta::Type for BinaryIpcResponse {
 #[specta::specta]
 pub async fn corpus_list_sources(
     container: State<'_, Container>,
-) -> Result<Vec<CorpusSourceDto>, ApiError> {
+) -> Result<CorpusSourceListDto, ApiError> {
     container
         .corpus()
         .list_sources()

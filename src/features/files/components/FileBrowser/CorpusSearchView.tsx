@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 import { FolderTree, Loader2 } from 'lucide-react';
 
@@ -35,6 +35,12 @@ function formatLineRange(startLine: number | null, endLine: number | null): stri
   return `L${startLine}`;
 }
 
+function isSearchSessionExpiredError(error: unknown): boolean {
+  const message =
+    error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  return /search session expired/i.test(message);
+}
+
 function hitToEntry(hit: CorpusSearchHitDto): CorpusEntryDto {
   const dot = hit.name.lastIndexOf('.');
   const extension = dot > 0 ? hit.name.slice(dot + 1).toLowerCase() : null;
@@ -66,6 +72,11 @@ export function CorpusSearchView({
   const query = useCorpusSearchQuery(source.id, searchQuery, {
     enabled: source.capabilities.searchable,
   });
+  const [retryingInitial, setRetryingInitial] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
+  const retryKey = `${source.id}\0${query.debouncedQuery}`;
 
   const hits = useMemo(
     () => query.data?.pages.flatMap((page) => page.hits) ?? [],
@@ -77,13 +88,39 @@ export function CorpusSearchView({
     [query.data],
   );
 
+  const handleRetryInitial = () => {
+    if (query.isFetching) return;
+    const message = query.error instanceof Error ? query.error.message : 'Search failed.';
+    setRetryingInitial({ key: retryKey, message });
+    void query.refetch().finally(() => {
+      setRetryingInitial((current) => (current?.key === retryKey ? null : current));
+    });
+  };
+
   if (query.isDebouncing || (query.isPending && query.debouncedQuery.length > 0)) {
+    const activeRetryMessage =
+      !query.isDebouncing && retryingInitial?.key === retryKey ? retryingInitial.message : null;
+    if (activeRetryMessage !== null) {
+      return (
+        <ErrorState
+          message={activeRetryMessage}
+          onRetry={handleRetryInitial}
+          isRetrying
+        />
+      );
+    }
     return <FileBrowserSkeleton view="list" count={6} />;
   }
 
   if (query.isError && hits.length === 0) {
     const message = query.error instanceof Error ? query.error.message : 'Search failed.';
-    return <ErrorState message={message} />;
+    return (
+      <ErrorState
+        message={message}
+        onRetry={handleRetryInitial}
+        isRetrying={query.isRefetching}
+      />
+    );
   }
 
   const refreshErrorMessage =
@@ -118,12 +155,14 @@ export function CorpusSearchView({
           <span>{refreshErrorMessage}</span>
           <button
             type="button"
+            disabled={query.isFetching}
             onClick={() => {
+              if (query.isFetching) return;
               void query.refetch();
             }}
-            className="shrink-0 font-medium underline underline-offset-2"
+            className="shrink-0 font-medium underline underline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Retry
+            {query.isRefetching ? 'Retrying…' : 'Retry'}
           </button>
         </div>
       ) : null}
@@ -197,28 +236,51 @@ export function CorpusSearchView({
       </ul>
 
       {query.isFetchNextPageError && !query.isFetchingNextPage ? (
-        <div
-          role="alert"
-          className="flex items-center justify-center gap-2 border-t border-border-subtle p-2.5 text-xs text-text-muted"
-        >
-          <span>Could not load more results.</span>
-          <button
-            type="button"
-            onClick={() => {
-              void query.fetchNextPage();
-            }}
-            className="font-medium text-accent underline underline-offset-2 hover:text-accent/80"
+        isSearchSessionExpiredError(query.error) ? (
+          <div
+            role="alert"
+            className="flex items-center justify-center gap-2 border-t border-border-subtle p-2.5 text-xs text-text-muted"
           >
-            Retry
-          </button>
-        </div>
+            <span>Search session expired.</span>
+            <button
+              type="button"
+              disabled={query.isFetching}
+              onClick={() => {
+                if (query.isFetching) return;
+                void query.refetch();
+              }}
+              className="font-medium text-accent underline underline-offset-2 hover:text-accent/80 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Restart search
+            </button>
+          </div>
+        ) : (
+          <div
+            role="alert"
+            className="flex items-center justify-center gap-2 border-t border-border-subtle p-2.5 text-xs text-text-muted"
+          >
+            <span>Could not load more results.</span>
+            <button
+              type="button"
+              disabled={query.isFetching}
+              onClick={() => {
+                if (query.isFetching) return;
+                void query.fetchNextPage({ cancelRefetch: false });
+              }}
+              className="font-medium text-accent underline underline-offset-2 hover:text-accent/80 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Retry
+            </button>
+          </div>
+        )
       ) : query.hasNextPage ? (
         <div className="border-t border-border-subtle p-2 text-center">
           <button
             type="button"
-            disabled={query.isFetchingNextPage}
+            disabled={query.isFetching}
             onClick={() => {
-              void query.fetchNextPage();
+              if (query.isFetching) return;
+              void query.fetchNextPage({ cancelRefetch: false });
             }}
             className="inline-flex h-8 items-center gap-2 rounded-lg px-3 text-xs font-medium text-accent transition-colors duration-fast hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
           >

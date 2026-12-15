@@ -15,6 +15,12 @@ use sqlx::{Row, SqliteConnection};
 /// arbitrarily large indexes by following `next_cursor` or `offset`.
 const MAX_PAGE_SIZE: u32 = 1_000;
 
+/// Bounded SQLite scan batch size for streaming Rust-side Unicode
+/// case-insensitive substring matching. Bounds per-round-trip memory/IO only;
+/// keyset pagination advances across batches until `page_size + 1` matches are
+/// collected or the range is exhausted.
+const SCAN_BATCH_SIZE: usize = 512;
+
 /// One document row read from `index_documents`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexedDocumentRow {
@@ -97,59 +103,34 @@ pub(super) async fn query_documents_page(
     cursor: Option<&str>,
     page_size: u32,
 ) -> std::result::Result<DocumentPage, sqlx::Error> {
-    query_documents_page_inner(
+    query_documents_page_with_batch_size(
         connection,
         prefix,
         query_substring,
         extension,
-        None,
         cursor,
         page_size,
+        SCAN_BATCH_SIZE,
     )
     .await
 }
 
-/// Keyset-paginated filename/path matches under `prefix`, excluding any
-/// document that already has a full-text passage match for `query` so 2-phase
-/// content -> path search never duplicates a file across or within pages.
-pub(super) async fn query_path_matches_excluding_fts(
-    connection: &mut SqliteConnection,
-    prefix: &str,
-    query: &str,
-    cursor: Option<&str>,
-    page_size: u32,
-) -> std::result::Result<DocumentPage, sqlx::Error> {
-    let exclude_fts_expr = match_expression(query);
-    query_documents_page_inner(
-        connection,
-        prefix,
-        Some(query),
-        None,
-        exclude_fts_expr.as_deref(),
-        cursor,
-        page_size,
-    )
-    .await
-}
-
-async fn query_documents_page_inner(
+pub(super) async fn query_documents_page_with_batch_size(
     connection: &mut SqliteConnection,
     prefix: &str,
     query_substring: Option<&str>,
     extension: Option<&str>,
-    exclude_fts_expr: Option<&str>,
     cursor: Option<&str>,
     page_size: u32,
+    batch_size: usize,
 ) -> std::result::Result<DocumentPage, sqlx::Error> {
     let page_size = page_size.clamp(1, MAX_PAGE_SIZE) as usize;
-    let limit = i64::try_from(page_size.saturating_add(1)).unwrap_or(i64::MAX);
-    let (lo, hi, rest_offset) = prefix_range(prefix);
-    // Match SQLite's built-in ASCII-only `lower()` so non-ASCII filenames
-    // (e.g. "Übersicht.md") compare consistently with non-ASCII queries.
-    let query_lower = query_substring
+    let batch_size = batch_size.max(1);
+    let (lo, hi, _rest_offset) = prefix_range(prefix);
+    let needle = query_substring
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_ascii_lowercase);
+        .map(str::to_lowercase);
     let ext_cleaned = extension
         .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
         .filter(|e| !e.is_empty());
@@ -161,38 +142,109 @@ async fn query_documents_page_inner(
     }
     let ext_suffix = ext_cleaned.map(|e| format!(".{e}"));
 
-    let rows = sqlx::query(
-        "SELECT key, stamp, embedded
-         FROM index_documents
-         WHERE (?1 IS NULL OR (key >= ?1 AND key < ?2))
-           AND (?3 IS NULL OR instr(lower(substr(key, ?7)), ?3) > 0)
-           AND (?4 IS NULL OR (
-               length(key) > length(?4)
-               AND lower(substr(key, -length(?4))) = ?4
-               AND substr(key, length(key) - length(?4), 1) != '/'
-           ))
-           AND (?5 IS NULL OR key > ?5)
-           AND (?8 IS NULL OR key NOT IN (
-               SELECT p.document
-               FROM passages_fts
-               JOIN passages p ON p.id = passages_fts.rowid
-               WHERE passages_fts MATCH ?8
-           ))
-         ORDER BY key ASC
-         LIMIT ?6",
-    )
-    .bind(lo)
-    .bind(hi)
-    .bind(query_lower)
-    .bind(ext_suffix)
-    .bind(cursor)
-    .bind(limit)
-    .bind(rest_offset)
-    .bind(exclude_fts_expr)
-    .fetch_all(&mut *connection)
-    .await?;
+    let Some(needle) = needle else {
+        let limit = i64::try_from(page_size.saturating_add(1)).unwrap_or(i64::MAX);
+        let rows = sqlx::query(
+            "SELECT key, stamp, embedded
+             FROM index_documents
+             WHERE (?1 IS NULL OR (key >= ?1 AND key < ?2))
+               AND (?3 IS NULL OR (
+                   length(key) > length(?3)
+                   AND lower(substr(key, -length(?3))) = ?3
+                   AND substr(key, length(key) - length(?3), 1) != '/'
+               ))
+               AND (?4 IS NULL OR key > ?4)
+             ORDER BY key ASC
+             LIMIT ?5",
+        )
+        .bind(lo.as_deref())
+        .bind(hi.as_deref())
+        .bind(ext_suffix.as_deref())
+        .bind(cursor)
+        .bind(limit)
+        .fetch_all(&mut *connection)
+        .await?;
 
-    let mut items: Vec<IndexedDocumentRow> = rows.into_iter().map(document_row).collect();
+        let mut items: Vec<IndexedDocumentRow> = rows.into_iter().map(document_row).collect();
+        let next_cursor = if items.len() > page_size {
+            items.truncate(page_size);
+            items.last().map(|row| row.key.clone())
+        } else {
+            None
+        };
+
+        return Ok(DocumentPage { items, next_cursor });
+    };
+
+    // SQLite's built-in `lower()` only folds ASCII bytes. Stream in bounded
+    // keyset batches, yielding cooperatively between batches so scanning large
+    // repositories stays responsive and cancels promptly if dropped, and apply
+    // Rust's full Unicode `to_lowercase()` against:
+    // - the filename (basename) when `needle` contains no `/`, or
+    // - the post-prefix relative path when `needle` explicitly includes `/`.
+    let match_path = needle.contains('/');
+    let target = page_size.saturating_add(1);
+    let batch_limit = i64::try_from(batch_size).unwrap_or(i64::MAX);
+    let mut batch_cursor: Option<String> = cursor.map(str::to_string);
+    let mut items = Vec::with_capacity(target.min(batch_size));
+
+    loop {
+        let rows = sqlx::query(
+            "SELECT key, stamp, embedded
+             FROM index_documents
+             WHERE (?1 IS NULL OR (key >= ?1 AND key < ?2))
+               AND (?3 IS NULL OR (
+                   length(key) > length(?3)
+                   AND lower(substr(key, -length(?3))) = ?3
+                   AND substr(key, length(key) - length(?3), 1) != '/'
+               ))
+               AND (?4 IS NULL OR key > ?4)
+             ORDER BY key ASC
+             LIMIT ?5",
+        )
+        .bind(lo.as_deref())
+        .bind(hi.as_deref())
+        .bind(ext_suffix.as_deref())
+        .bind(batch_cursor.as_deref())
+        .bind(batch_limit)
+        .fetch_all(&mut *connection)
+        .await?;
+
+        let fetched = rows.len();
+        if fetched == 0 {
+            break;
+        }
+
+        let mut last_key: Option<String> = None;
+        for row in rows {
+            let doc = document_row(row);
+            last_key = Some(doc.key.clone());
+            let rel = match lo.as_deref() {
+                Some(prefix_with_slash) => {
+                    doc.key.strip_prefix(prefix_with_slash).unwrap_or(&doc.key)
+                }
+                None => doc.key.as_str(),
+            };
+            let haystack = if match_path {
+                rel
+            } else {
+                rel.rsplit('/').next().unwrap_or(rel)
+            };
+            if haystack.to_lowercase().contains(&needle) {
+                items.push(doc);
+                if items.len() >= target {
+                    break;
+                }
+            }
+        }
+
+        if items.len() >= target || fetched < batch_size {
+            break;
+        }
+        batch_cursor = last_key;
+        tokio::task::yield_now().await;
+    }
+
     let next_cursor = if items.len() > page_size {
         items.truncate(page_size);
         items.last().map(|row| row.key.clone())

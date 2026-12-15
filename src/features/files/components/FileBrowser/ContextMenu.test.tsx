@@ -11,7 +11,7 @@ const h = vi.hoisted(() => ({
   navigate: vi.fn(),
   openDocumentFile: vi.fn(),
   showDocumentInFolder: vi.fn(),
-  corpusSources: { data: [] as unknown[] },
+  corpusSources: { data: { sources: [] as unknown[], providerErrors: [] as unknown[] } },
   spaces: { data: undefined as unknown[] | undefined, isPending: false },
   memberships: { data: undefined as unknown[] | undefined, isPending: false },
   actions: {
@@ -67,7 +67,7 @@ const item = (name: string) => screen.getByRole('menuitem', { name });
 describe('ContextMenu', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    h.corpusSources = { data: [] };
+    h.corpusSources = { data: { sources: [], providerErrors: [] } };
     h.spaces = {
       data: [
         { id: 's2', name: 'Medicine', isArchived: false },
@@ -318,42 +318,45 @@ describe('ContextMenu', () => {
 
   it('offers Open in Explorer for local documents under an indexed folder', () => {
     h.corpusSources = {
-      data: [
-        {
-          id: 'library:abc',
-          provider: 'library',
-          name: 'library',
-          displayPath: '/library',
-          rootPath: '/library',
-          exists: true,
-          pinned: false,
-          entryCount: 4,
-          lastActivityAt: null,
-          indexStatus: {
-            state: 'indexed',
-            filesTotal: 4,
-            filesIndexed: 4,
-            passagesTotal: 10,
-            passagesEmbedded: 10,
-            etaSeconds: null,
-            message: null,
+      data: {
+        sources: [
+          {
+            id: 'library:abc',
+            provider: 'library',
+            name: 'library',
+            displayPath: '/library',
+            rootPath: '/library',
+            exists: true,
+            pinned: false,
+            entryCount: 4,
+            lastActivityAt: null,
+            indexStatus: {
+              state: 'indexed',
+              filesTotal: 4,
+              filesIndexed: 4,
+              passagesTotal: 10,
+              passagesEmbedded: 10,
+              etaSeconds: null,
+              message: null,
+            },
+            capabilities: {
+              browseable: true,
+              readable: true,
+              searchable: true,
+              inVaultSearch: true,
+              openInExplorer: true,
+              revealInFileManager: true,
+              supportsCollections: true,
+              supportsSpaces: true,
+              supportsNeighborhood: true,
+              hasWebItems: true,
+              renamable: true,
+              deletable: true,
+            },
           },
-          capabilities: {
-            browseable: true,
-            readable: true,
-            searchable: true,
-            inVaultSearch: true,
-            openInExplorer: true,
-            revealInFileManager: true,
-            supportsCollections: true,
-            supportsSpaces: true,
-            supportsNeighborhood: true,
-            hasWebItems: true,
-            renamable: true,
-            deletable: true,
-          },
-        },
-      ],
+        ],
+        providerErrors: [],
+      },
     };
 
     const { onClose } = renderMenu({ doc: herbal });
@@ -364,42 +367,45 @@ describe('ContextMenu', () => {
 
   it('omits Open in Explorer for web articles', () => {
     h.corpusSources = {
-      data: [
-        {
-          id: 'library:abc',
-          provider: 'library',
-          name: 'library',
-          displayPath: '/library',
-          rootPath: '/library',
-          exists: true,
-          pinned: false,
-          entryCount: 4,
-          lastActivityAt: null,
-          indexStatus: {
-            state: 'indexed',
-            filesTotal: 4,
-            filesIndexed: 4,
-            passagesTotal: 10,
-            passagesEmbedded: 10,
-            etaSeconds: null,
-            message: null,
+      data: {
+        sources: [
+          {
+            id: 'library:abc',
+            provider: 'library',
+            name: 'library',
+            displayPath: '/library',
+            rootPath: '/library',
+            exists: true,
+            pinned: false,
+            entryCount: 4,
+            lastActivityAt: null,
+            indexStatus: {
+              state: 'indexed',
+              filesTotal: 4,
+              filesIndexed: 4,
+              passagesTotal: 10,
+              passagesEmbedded: 10,
+              etaSeconds: null,
+              message: null,
+            },
+            capabilities: {
+              browseable: true,
+              readable: true,
+              searchable: true,
+              inVaultSearch: true,
+              openInExplorer: true,
+              revealInFileManager: true,
+              supportsCollections: true,
+              supportsSpaces: true,
+              supportsNeighborhood: true,
+              hasWebItems: true,
+              renamable: true,
+              deletable: true,
+            },
           },
-          capabilities: {
-            browseable: true,
-            readable: true,
-            searchable: true,
-            inVaultSearch: true,
-            openInExplorer: true,
-            revealInFileManager: true,
-            supportsCollections: true,
-            supportsSpaces: true,
-            supportsNeighborhood: true,
-            hasWebItems: true,
-            renamable: true,
-            deletable: true,
-          },
-        },
-      ],
+        ],
+        providerErrors: [],
+      },
     };
 
     renderMenu({ doc: article });

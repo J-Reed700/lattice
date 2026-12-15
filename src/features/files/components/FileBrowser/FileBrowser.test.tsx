@@ -27,6 +27,18 @@ const h = vi.hoisted(() => ({
   savedSearchDialog: {} as Record<string, any>,
   paletteArgs: {} as Props,
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+  corpusSources: {
+    data: { sources: [] as unknown[], providerErrors: [] as Array<{ provider: string; message: string }> } as
+      | { sources: unknown[]; providerErrors: Array<{ provider: string; message: string }> }
+      | undefined,
+    isSuccess: true,
+    isError: false,
+    error: null as Error | null,
+    isPending: false,
+    isFetching: false,
+    isRefetching: false,
+    refetch: vi.fn(),
+  },
 }));
 
 const { stub } = vi.hoisted(() => ({
@@ -42,7 +54,7 @@ vi.mock('@/features/corpus', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/features/corpus')>();
   return {
     ...actual,
-    useCorpusSourcesQuery: () => ({ data: [], isSuccess: true }),
+    useCorpusSourcesQuery: () => h.corpusSources,
     useRefreshCorpusQueries: () => vi.fn().mockResolvedValue(undefined),
   };
 });
@@ -174,6 +186,16 @@ describe('FileBrowser', () => {
       openSavedSearchNameDialog: vi.fn(),
       closeSavedSearchNameDialog: vi.fn(),
       submitSavedSearchNameDialog: vi.fn(),
+    };
+    h.corpusSources = {
+      data: { sources: [], providerErrors: [] },
+      isSuccess: true,
+      isError: false,
+      error: null,
+      isPending: false,
+      isFetching: false,
+      isRefetching: false,
+      refetch: vi.fn().mockResolvedValue(undefined),
     };
   });
 
@@ -460,6 +482,55 @@ describe('FileBrowser', () => {
       render(<FileBrowser />);
       h.props.ContextMenu.onRemoveFromCollection(docs[0]);
       expect(h.collections.handleRemoveFromCollection).toHaveBeenCalledWith(['herbs']);
+    });
+  });
+
+  describe('corpus source errors', () => {
+    it('prefers matching provider error without provider prefix and retains ErrorState during initial-load Retry', async () => {
+      let resolveRetry!: () => void;
+      h.store = makeStore({ scope: { kind: 'corpus', sourceId: 'explorer:repo1' } });
+      h.corpusSources = {
+        data: {
+          sources: [],
+          providerErrors: [
+            { provider: 'library', message: 'Library unavailable' },
+            { provider: 'explorer', message: 'Database error' },
+          ],
+        },
+        isSuccess: true,
+        isError: false,
+        error: null,
+        isPending: false,
+        isFetching: false,
+        isRefetching: false,
+        refetch: vi.fn(
+          () =>
+            new Promise<void>((resolve) => {
+              resolveRetry = resolve;
+            }),
+        ),
+      };
+
+      const { rerender } = render(<FileBrowser />);
+      expect(screen.getByText('Database error')).toBeInTheDocument();
+      expect(screen.queryByText(/explorer:/)).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      // Simulate pending state during retry: ErrorState stays mounted with disabled Retrying… instead of flashing skeleton.
+      h.corpusSources = {
+        ...h.corpusSources,
+        data: undefined,
+        isSuccess: false,
+        isPending: true,
+        isFetching: true,
+      };
+      rerender(<FileBrowser />);
+      expect(screen.getByText('Database error')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Retrying…' })).toBeDisabled();
+
+      await act(async () => {
+        resolveRetry();
+      });
     });
   });
 });

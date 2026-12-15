@@ -83,7 +83,7 @@ export function ContextMenu({
 
   const explorerTarget = useMemo(() => {
     if (doc.web) return null;
-    for (const source of corpusSourcesQuery.data ?? []) {
+    for (const source of corpusSourcesQuery.data?.sources ?? []) {
       if (!source.capabilities.openInExplorer || !source.rootPath) continue;
       const relativePath = relativePathUnderRoot(doc.filePath, source.rootPath);
       if (relativePath) {
@@ -91,7 +91,7 @@ export function ContextMenu({
       }
     }
     return null;
-  }, [corpusSourcesQuery.data, doc.filePath, doc.web]);
+  }, [corpusSourcesQuery.data?.sources, doc.filePath, doc.web]);
   // Open spaces first, then archived ones, each by name.
   const spaces = useMemo(
     () => (spacesQuery.data ?? [])

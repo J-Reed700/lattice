@@ -17,9 +17,9 @@ beforeEach(() => {
 
 describe('corpusApi', () => {
   it('calls corpus_list_sources with no arguments', async () => {
-    mocks.apiCall.mockResolvedValueOnce({ ok: true, data: [] });
+    mocks.apiCall.mockResolvedValueOnce({ ok: true, data: { sources: [], providerErrors: [] } });
     const result = await corpusApi.listSources();
-    expect(result).toEqual({ ok: true, data: [] });
+    expect(result).toEqual({ ok: true, data: { sources: [], providerErrors: [] } });
     expect(mocks.apiCall).toHaveBeenCalledWith('corpus_list_sources');
   });
 

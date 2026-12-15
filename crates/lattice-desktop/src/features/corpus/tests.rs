@@ -226,6 +226,7 @@ fn test_capabilities(in_vault_search: bool) -> CorpusCapabilities {
 
 struct FailingCatalog {
     provider: &'static str,
+    raw_error: &'static str,
 }
 
 #[async_trait]
@@ -235,7 +236,7 @@ impl CorpusCatalogPort for FailingCatalog {
     }
 
     async fn list_sources(&self) -> Result<Vec<CorpusSourceDto>> {
-        Err(AppError::Database("simulated provider outage".into()))
+        Err(AppError::Database(self.raw_error.into()))
     }
 }
 
@@ -291,7 +292,9 @@ async fn composite_service_aggregates_orders_and_dispatches_by_provider() {
     service.register_provider(Arc::clone(&exp_provider));
 
     // Ordering: provider group order (library then explorer), pinned first, then last_activity_at desc.
-    let sources = service.list_sources().await.unwrap();
+    let listed = service.list_sources().await.unwrap();
+    assert!(listed.provider_errors.is_empty());
+    let sources = listed.sources;
     let ids: Vec<&str> = sources.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(
         ids,
@@ -543,7 +546,9 @@ async fn explorer_adapter_enforces_registry_trust_boundary_pagination_fts_and_sy
     service.register_provider(Arc::clone(&adapter));
 
     // 1. Catalog lists the registered folder with exact capability invariants.
-    let sources = service.list_sources().await.unwrap();
+    let listed = service.list_sources().await.unwrap();
+    assert!(listed.provider_errors.is_empty());
+    let sources = listed.sources;
     assert_eq!(sources.len(), 1);
     let source = &sources[0];
     assert_eq!(
@@ -711,15 +716,25 @@ async fn composite_service_isolates_failing_catalog_provider() {
     ));
     let failing = Arc::new(FailingCatalog {
         provider: "library",
+        raw_error: "SQLITE_CORRUPT: /secret/path/lattice.db",
     });
 
     let mut mixed = CompositeCorpusService::new();
     mixed.register_catalog(failing.clone());
     mixed.register_catalog(healthy);
 
-    let sources = mixed.list_sources().await.unwrap();
-    assert_eq!(sources.len(), 1);
-    assert_eq!(sources[0].id.as_str(), "explorer:ok");
+    let listed = mixed.list_sources().await.unwrap();
+    assert_eq!(listed.sources.len(), 1);
+    assert_eq!(listed.sources[0].id.as_str(), "explorer:ok");
+    assert_eq!(listed.provider_errors.len(), 1);
+    assert_eq!(listed.provider_errors[0].provider, "library");
+    assert_eq!(listed.provider_errors[0].message, "Database error");
+    assert!(
+        !listed.provider_errors[0].message.contains("SQLITE_CORRUPT")
+            && !listed.provider_errors[0].message.contains("/secret/path"),
+        "raw internal database details must be sanitized, got: {}",
+        listed.provider_errors[0].message
+    );
 
     let mut all_failing = CompositeCorpusService::new();
     all_failing.register_catalog(failing);
@@ -844,10 +859,12 @@ async fn explorer_adapter_search_keeps_stable_scores_and_paginates_path_hits_wit
         .unwrap();
     assert!(!single.truncated);
     assert!(single.next_cursor.is_none());
-    assert_eq!(single.hits.len(), 5);
+    // 3 Path hits + all 3 Lexical content passages (including `b_needle_both.rs`).
+    assert_eq!(single.hits.len(), 6);
 
     let mut paged = Vec::new();
     let mut cursor = None;
+    let mut saw_fts_cursor = false;
     loop {
         let page = adapter
             .search(&CorpusSearchRequestDto {
@@ -860,12 +877,20 @@ async fn explorer_adapter_search_keeps_stable_scores_and_paginates_path_hits_wit
             .await
             .unwrap();
         assert!(!page.truncated);
+        if page
+            .next_cursor
+            .as_deref()
+            .is_some_and(|c| c.starts_with("f:"))
+        {
+            saw_fts_cursor = true;
+        }
         paged.extend(page.hits);
         cursor = page.next_cursor;
         if cursor.is_none() {
             break;
         }
     }
+    assert!(saw_fts_cursor, "closed-folder Phase 2 must emit f: cursors");
 
     assert_eq!(paged.len(), single.hits.len());
     for (p, s) in paged.iter().zip(single.hits.iter()) {
@@ -878,22 +903,33 @@ async fn explorer_adapter_search_keeps_stable_scores_and_paginates_path_hits_wit
             s.score
         );
     }
-    // Lexical hits are monotonically non-increasing in score and strictly in (0, 1).
-    let lexical: Vec<&CorpusSearchHitDto> = paged
+    // Phase 1 (Path) hits come first in deterministic key order.
+    let path_hits: Vec<&str> = paged
         .iter()
-        .filter(|h| h.match_kind == CorpusSearchMatchKind::Lexical)
+        .take(3)
+        .map(|h| {
+            assert_eq!(h.match_kind, CorpusSearchMatchKind::Path);
+            h.path.as_str()
+        })
         .collect();
+    assert_eq!(
+        path_hits,
+        vec!["b_needle_both.rs", "needle_one.txt", "needle_two.txt"]
+    );
+    // Phase 2 (Lexical) hits follow and MUST still include `b_needle_both.rs`
+    // alongside other content passages, with monotonically non-increasing scores in (0, 1).
+    let lexical: Vec<&CorpusSearchHitDto> = paged.iter().skip(3).collect();
     assert_eq!(lexical.len(), 3);
+    assert!(lexical
+        .iter()
+        .all(|h| h.match_kind == CorpusSearchMatchKind::Lexical));
+    assert!(
+        lexical.iter().any(|h| h.path == "b_needle_both.rs"),
+        "content passages from filename-matched files must not be hidden"
+    );
     assert!(lexical[0].score >= lexical[1].score);
     assert!(lexical[1].score >= lexical[2].score);
     assert!(lexical[0].score > 0.0 && lexical[0].score < 1.0);
-    // Both path hits are present in deterministic order with zero duplicates.
-    let path_hits: Vec<&str> = paged
-        .iter()
-        .filter(|h| h.match_kind == CorpusSearchMatchKind::Path)
-        .map(|h| h.path.as_str())
-        .collect();
-    assert_eq!(path_hits, vec!["needle_one.txt", "needle_two.txt"]);
 }
 
 struct FixedEmbedderSource(Arc<FakeEmbedder>);
@@ -957,7 +993,7 @@ async fn explorer_adapter_search_sets_truncated_only_when_hitting_max_search_top
     .with_max_search_top_k(2);
     let source_id = CorpusSourceId::from_canonical_root("explorer", &root_str);
 
-    // Page 1 (offset 0, page_size 1): 1 of 2 allowed -> has next cursor, not truncated yet.
+    // Page 1 (offset 0, page_size 1): 1 of 2 allowed -> cached hybrid snapshot cursor, not truncated yet.
     let p1 = adapter
         .search(&CorpusSearchRequestDto {
             source_id: source_id.clone(),
@@ -969,7 +1005,13 @@ async fn explorer_adapter_search_sets_truncated_only_when_hitting_max_search_top
         .await
         .unwrap();
     assert_eq!(p1.hits.len(), 1);
-    assert_eq!(p1.next_cursor.as_deref(), Some("c:1"));
+    assert!(
+        p1.next_cursor
+            .as_deref()
+            .is_some_and(|c| c.starts_with("h:") && c.ends_with(":1")),
+        "expected hybrid snapshot cursor h:<id>:1, got {:?}",
+        p1.next_cursor
+    );
     assert!(!p1.truncated);
 
     // Page 2 (offset 1, page_size 1): reaches max_search_top_k = 2 while 3rd hit exists -> truncated!
@@ -986,6 +1028,791 @@ async fn explorer_adapter_search_sets_truncated_only_when_hitting_max_search_top
     assert_eq!(p2.hits.len(), 1);
     assert!(p2.next_cursor.is_none());
     assert!(p2.truncated);
+
+    manager.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn explorer_adapter_open_folder_search_paginates_stably_with_exact_cross_phase_dedup() {
+    let temp = tempfile::tempdir().unwrap();
+    let canonical_temp = std::fs::canonicalize(temp.path()).unwrap();
+    let repo_dir = canonical_temp.join("open-stable-repo");
+    let base_index_dir = canonical_temp.join("data").join("folder-index");
+    std::fs::create_dir_all(repo_dir.join("src")).unwrap();
+    std::fs::create_dir_all(repo_dir.join("docs")).unwrap();
+
+    // 3 filename matches (exact page_size = 3 boundary!):
+    // - binary/zero-passage file
+    // - dual match (both filename AND content contain "beacon")
+    // - third filename-only file
+    std::fs::write(repo_dir.join("beacon_binary.bin"), [0u8, 1, 2, 3, 4]).unwrap();
+    std::fs::write(
+        repo_dir.join("beacon_dual.rs"),
+        "pub fn beacon() { /* beacon beacon beacon */ }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo_dir.join("beacon_plain.md"),
+        "# Unrelated title\njust prose with no target token\n",
+    )
+    .unwrap();
+
+    // 9 content-only files with distinct densities of "beacon" so multi-page
+    // hybrid pagination spans 4 total pages at page_size = 3.
+    for i in 1..=9 {
+        let repeated = "beacon ".repeat(10 - i);
+        let padding = "filler ".repeat(i * 3);
+        std::fs::write(
+            repo_dir.join(format!("src/module_{i:02}.rs")),
+            format!("pub fn handler_{i}() {{ /* {repeated}{padding} */ }}\n"),
+        )
+        .unwrap();
+    }
+
+    // Scoped prefix test file: path starts with `docs/`, content mentions `docs`.
+    std::fs::write(
+        repo_dir.join("docs/guide.md"),
+        "# Architecture\nThe docs describe every invariant clearly.\n",
+    )
+    .unwrap();
+
+    let pool = lattice_core::shared::testing::sqlite::migrated_in_memory()
+        .await
+        .unwrap();
+    let db = Database::new(pool);
+    let root_str = repo_dir.to_string_lossy().into_owned();
+    explorer_repo::record_folder_opened(
+        &db,
+        &root_str,
+        "Open Stable Repo",
+        "2026-04-01T10:00:00.000Z",
+    )
+    .await
+    .unwrap();
+
+    let jobs = JobRuntime::with_poll_interval(db.clone(), Duration::from_millis(25));
+    let embedder = FakeEmbedder::new("test-model");
+    let manager = FolderIndexManager::new(
+        ManagerConfig {
+            base_dir: base_index_dir,
+            home: Some(canonical_temp.join("fake-home")),
+            limits: Limits {
+                batch_size: 16,
+                save_every: 16,
+            },
+            debounce: Duration::from_millis(50),
+        },
+        Arc::new(FixedEmbedderSource(embedder)),
+        Arc::new(HybridSearchUseCaseFactory),
+        Arc::clone(&jobs),
+        Arc::default(),
+        Arc::default(),
+    );
+    let failures = jobs.register_all(vec![manager.job_kind()]).await;
+    assert!(failures.is_empty(), "{failures:?}");
+    manager.open(&root_str).await.unwrap();
+    manager.settled().await;
+    assert!(manager.search_for(&repo_dir).await.is_some());
+
+    let adapter = ExplorerCorpusAdapter::new(
+        db.clone(),
+        Arc::clone(&manager),
+        Arc::new(RecordingFileSystem::new()) as Arc<dyn FileSystemPort>,
+    );
+    let source_id = CorpusSourceId::from_canonical_root("explorer", &root_str);
+
+    // Paginate all pages with page_size = 3.
+    let mut pages = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut first_hybrid_cursor: Option<String> = None;
+    loop {
+        let page = adapter
+            .search(&CorpusSearchRequestDto {
+                source_id: source_id.clone(),
+                query: "beacon".into(),
+                path_prefix: None,
+                cursor: cursor.clone(),
+                page_size: Some(3),
+            })
+            .await
+            .unwrap();
+        assert!(!page.truncated);
+        if first_hybrid_cursor.is_none()
+            && page
+                .next_cursor
+                .as_deref()
+                .is_some_and(|c| c.starts_with("h:"))
+        {
+            first_hybrid_cursor = page.next_cursor.clone();
+        }
+        cursor = page.next_cursor.clone();
+        pages.push(page);
+        if cursor.is_none() {
+            break;
+        }
+    }
+
+    // Expect at least 4 pages: page 1 = 3 Path hits (exact page boundary -> cursor "c:0"),
+    // pages 2+ = Hybrid content hits (3 per page, zero duplicates).
+    assert!(
+        pages.len() >= 4,
+        "expected at least 4 pages at page_size=3, got {}",
+        pages.len()
+    );
+    assert_eq!(pages[0].next_cursor.as_deref(), Some("c:0"));
+    assert_eq!(
+        pages[0]
+            .hits
+            .iter()
+            .map(|h| (h.path.as_str(), h.match_kind))
+            .collect::<Vec<_>>(),
+        vec![
+            ("beacon_binary.bin", CorpusSearchMatchKind::Path),
+            ("beacon_dual.rs", CorpusSearchMatchKind::Path),
+            ("beacon_plain.md", CorpusSearchMatchKind::Path),
+        ]
+    );
+
+    // Verify zero overlap across pages and that `beacon_dual.rs` appears as both
+    // a Phase 1 filename hit AND a Phase 2 content passage hit.
+    let mut seen_keys = std::collections::HashSet::new();
+    let mut hybrid_hits = Vec::new();
+    let mut hybrid_snapshot_ids = std::collections::HashSet::new();
+    for (page_idx, page) in pages.iter().enumerate() {
+        if let Some(raw_cursor) = page.next_cursor.as_deref() {
+            if let Some(rest) = raw_cursor.strip_prefix("h:") {
+                let id_str = rest.split_once(':').unwrap().0;
+                hybrid_snapshot_ids.insert(id_str.to_string());
+            }
+        }
+        for hit in &page.hits {
+            assert!(
+                seen_keys.insert((
+                    hit.path.clone(),
+                    hit.match_kind,
+                    hit.start_line,
+                    hit.end_line
+                )),
+                "duplicate hit across pages: {:?}",
+                hit.path
+            );
+            if page_idx >= 1 {
+                assert_eq!(hit.match_kind, CorpusSearchMatchKind::Hybrid);
+                hybrid_hits.push(hit.clone());
+            }
+        }
+    }
+    assert_eq!(
+        hybrid_snapshot_ids.len(),
+        1,
+        "all hybrid pages must reuse the exact same snapshot_id, got {hybrid_snapshot_ids:?}"
+    );
+    assert!(
+        hybrid_hits.iter().any(|h| h.path == "beacon_dual.rs"),
+        "content passages from filename-matched beacon_dual.rs must appear in Phase 2"
+    );
+    assert!(
+        hybrid_hits.len() >= 10,
+        "expected at least 10 hybrid hits (beacon_dual + 9 modules), got {}",
+        hybrid_hits.len()
+    );
+    for i in 1..=9 {
+        let expected_path = format!("src/module_{i:02}.rs");
+        assert!(
+            hybrid_hits.iter().any(|h| h.path == expected_path),
+            "missing expected hybrid hit {expected_path}"
+        );
+    }
+
+    // Progressive grow-on-demand test: page_size = 1 over 10 hybrid passages
+    // starts with initial_window = 4, grows seamlessly past page 4 under the
+    // EXACT SAME snapshot_id, and preserves identical scores/order for pages 1..4.
+    let mut one_by_one = Vec::new();
+    let mut one_cursor: Option<String> = Some("c:0".into());
+    let mut one_snapshot_id: Option<String> = None;
+    loop {
+        let page = adapter
+            .search(&CorpusSearchRequestDto {
+                source_id: source_id.clone(),
+                query: "beacon".into(),
+                path_prefix: None,
+                cursor: one_cursor,
+                page_size: Some(1),
+            })
+            .await
+            .unwrap();
+        assert!(!page.truncated);
+        if let Some(raw_cursor) = page.next_cursor.as_deref() {
+            let rest = raw_cursor
+                .strip_prefix("h:")
+                .expect("expected h:<id>:<offset> cursor");
+            let id_str = rest.split_once(':').unwrap().0.to_string();
+            if let Some(expected_id) = one_snapshot_id.as_ref() {
+                assert_eq!(
+                    &id_str, expected_id,
+                    "progressive grow must preserve the same snapshot_id"
+                );
+            } else {
+                one_snapshot_id = Some(id_str);
+            }
+        }
+        one_by_one.extend(page.hits);
+        one_cursor = page.next_cursor;
+        if one_cursor.is_none() {
+            break;
+        }
+    }
+    assert!(one_by_one.len() >= 10);
+    let mut one_seen = std::collections::HashSet::new();
+    for hit in &one_by_one {
+        assert!(
+            one_seen.insert((hit.path.clone(), hit.start_line, hit.end_line)),
+            "duplicate hit during progressive grow: {}",
+            hit.path
+        );
+    }
+    for (p, ref_hit) in one_by_one.iter().take(4).zip(hybrid_hits.iter().take(4)) {
+        assert_eq!(p.path, ref_hit.path);
+        assert!((p.score - ref_hit.score).abs() < 1e-6);
+    }
+
+    // Hybrid scores are monotonically non-increasing across pages and match a single-page fetch.
+    for pair in hybrid_hits.windows(2) {
+        assert!(
+            pair[0].score >= pair[1].score,
+            "hybrid scores must be monotonically non-increasing: {} < {}",
+            pair[0].score,
+            pair[1].score
+        );
+    }
+    let single = adapter
+        .search(&CorpusSearchRequestDto {
+            source_id: source_id.clone(),
+            query: "beacon".into(),
+            path_prefix: None,
+            cursor: None,
+            page_size: Some(50),
+        })
+        .await
+        .unwrap();
+    let single_hybrid: Vec<&CorpusSearchHitDto> = single
+        .hits
+        .iter()
+        .filter(|h| h.match_kind == CorpusSearchMatchKind::Hybrid)
+        .collect();
+    assert_eq!(single_hybrid.len(), hybrid_hits.len());
+    for (p, s) in hybrid_hits.iter().zip(single_hybrid.iter()) {
+        assert_eq!(p.path, s.path);
+        assert!(
+            (p.score - s.score).abs() < 1e-6,
+            "snapshot scores must match single-page fetch: {} vs {}",
+            p.score,
+            s.score
+        );
+    }
+
+    // Scoped path_prefix = "docs" with query = "docs" must NOT exclude `docs/guide.md`.
+    let scoped = adapter
+        .search(&CorpusSearchRequestDto {
+            source_id: source_id.clone(),
+            query: "docs".into(),
+            path_prefix: Some("docs".into()),
+            cursor: None,
+            page_size: Some(10),
+        })
+        .await
+        .unwrap();
+    assert!(
+        scoped
+            .hits
+            .iter()
+            .any(|h| h.path == "docs/guide.md" && h.match_kind == CorpusSearchMatchKind::Hybrid),
+        "docs/guide.md must be returned as a content hit under path_prefix='docs', got {:?}",
+        scoped.hits
+    );
+
+    // Forged and mismatched `h:<snapshot_id>:<offset>` cursors return InvalidInput.
+    let forged = adapter
+        .search(&CorpusSearchRequestDto {
+            source_id: source_id.clone(),
+            query: "beacon".into(),
+            path_prefix: None,
+            cursor: Some("h:999999:0".into()),
+            page_size: Some(3),
+        })
+        .await;
+    assert!(matches!(forged, Err(AppError::InvalidInput(_))));
+
+    let valid_h_cursor = first_hybrid_cursor.expect("expected a live hybrid snapshot cursor");
+    let mismatched = adapter
+        .search(&CorpusSearchRequestDto {
+            source_id: source_id.clone(),
+            query: "different_query".into(),
+            path_prefix: None,
+            cursor: Some(valid_h_cursor),
+            page_size: Some(3),
+        })
+        .await;
+    assert!(matches!(mismatched, Err(AppError::InvalidInput(_))));
+
+    // Evicted `h:` cursor MUST return "Search session expired" even while the folder IS OPEN.
+    let tight_cache_adapter = ExplorerCorpusAdapter::new(
+        db,
+        Arc::clone(&manager),
+        Arc::new(RecordingFileSystem::new()) as Arc<dyn FileSystemPort>,
+    )
+    .with_max_cache_bytes(450);
+    let open_p1 = tight_cache_adapter
+        .search(&CorpusSearchRequestDto {
+            source_id: source_id.clone(),
+            query: "beacon".into(),
+            path_prefix: None,
+            cursor: Some("c:0".into()),
+            page_size: Some(1),
+        })
+        .await
+        .unwrap();
+    let live_open_cursor = open_p1
+        .next_cursor
+        .expect("expected cached h: cursor from open-folder search");
+    assert!(live_open_cursor.starts_with("h:"));
+    // Confirm the snapshot is genuinely cached and usable before eviction.
+    let open_p2 = tight_cache_adapter
+        .search(&CorpusSearchRequestDto {
+            source_id: source_id.clone(),
+            query: "beacon".into(),
+            path_prefix: None,
+            cursor: Some(live_open_cursor),
+            page_size: Some(1),
+        })
+        .await
+        .unwrap();
+    let evicted_open_cursor = open_p2
+        .next_cursor
+        .expect("expected page-2 h: cursor before eviction");
+    // Fresh searches evict the first snapshot from the 450-byte budget while folder stays open.
+    for _ in 0..2 {
+        let _ = tight_cache_adapter
+            .search(&CorpusSearchRequestDto {
+                source_id: source_id.clone(),
+                query: "beacon".into(),
+                path_prefix: None,
+                cursor: Some("c:0".into()),
+                page_size: Some(1),
+            })
+            .await
+            .unwrap();
+    }
+    match tight_cache_adapter
+        .search(&CorpusSearchRequestDto {
+            source_id,
+            query: "beacon".into(),
+            path_prefix: None,
+            cursor: Some(evicted_open_cursor),
+            page_size: Some(1),
+        })
+        .await
+    {
+        Err(AppError::InvalidInput(msg)) => {
+            assert!(
+                msg.contains("Search session expired"),
+                "expected expired session error while folder is open, got: {msg}"
+            );
+        }
+        other => panic!("expected InvalidInput for evicted open-folder cursor, got {other:?}"),
+    }
+
+    manager.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn explorer_adapter_rejects_unknown_or_evicted_hybrid_cursor_on_closed_folder() {
+    let temp = tempfile::tempdir().unwrap();
+    let canonical_temp = std::fs::canonicalize(temp.path()).unwrap();
+    let repo_dir = canonical_temp.join("closed-cursor-repo");
+    let base_index_dir = canonical_temp.join("data").join("folder-index");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    std::fs::write(repo_dir.join("one.rs"), "pub fn delta_token() {}\n").unwrap();
+    std::fs::write(repo_dir.join("two.rs"), "pub fn delta_token() {}\n").unwrap();
+    std::fs::write(repo_dir.join("three.rs"), "pub fn delta_token() {}\n").unwrap();
+
+    let pool = lattice_core::shared::testing::sqlite::migrated_in_memory()
+        .await
+        .unwrap();
+    let db = Database::new(pool);
+    let root_str = repo_dir.to_string_lossy().into_owned();
+    explorer_repo::record_folder_opened(
+        &db,
+        &root_str,
+        "Closed Cursor Repo",
+        "2026-04-01T10:00:00.000Z",
+    )
+    .await
+    .unwrap();
+
+    let jobs = JobRuntime::with_poll_interval(db.clone(), Duration::from_millis(25));
+    let embedder = FakeEmbedder::new("test-model");
+    let manager = FolderIndexManager::new(
+        ManagerConfig {
+            base_dir: base_index_dir,
+            home: Some(canonical_temp.join("fake-home")),
+            limits: Limits {
+                batch_size: 8,
+                save_every: 8,
+            },
+            debounce: Duration::from_millis(50),
+        },
+        Arc::new(FixedEmbedderSource(embedder)),
+        Arc::new(HybridSearchUseCaseFactory),
+        Arc::clone(&jobs),
+        Arc::default(),
+        Arc::default(),
+    );
+    let failures = jobs.register_all(vec![manager.job_kind()]).await;
+    assert!(failures.is_empty(), "{failures:?}");
+    manager.open(&root_str).await.unwrap();
+    manager.settled().await;
+    assert!(manager.search_for(&repo_dir).await.is_some());
+
+    let adapter = ExplorerCorpusAdapter::new(
+        db,
+        Arc::clone(&manager),
+        Arc::new(RecordingFileSystem::new()) as Arc<dyn FileSystemPort>,
+    )
+    .with_max_cache_bytes(450);
+    let source_id = CorpusSourceId::from_canonical_root("explorer", &root_str);
+
+    // Mint a hybrid snapshot cursor while the folder is open.
+    let first = adapter
+        .search(&CorpusSearchRequestDto {
+            source_id: source_id.clone(),
+            query: "delta_token".into(),
+            path_prefix: None,
+            cursor: None,
+            page_size: Some(1),
+        })
+        .await
+        .unwrap();
+    let live_cursor = first
+        .next_cursor
+        .expect("expected cached hybrid snapshot cursor from open-folder search");
+    assert!(live_cursor.starts_with("h:"));
+    // Confirm the snapshot is genuinely cached and usable before eviction.
+    let second = adapter
+        .search(&CorpusSearchRequestDto {
+            source_id: source_id.clone(),
+            query: "delta_token".into(),
+            path_prefix: None,
+            cursor: Some(live_cursor),
+            page_size: Some(1),
+        })
+        .await
+        .unwrap();
+    let evicted_cursor = second
+        .next_cursor
+        .expect("expected page-2 hybrid snapshot cursor before eviction");
+
+    // Evict that snapshot from the byte-budgeted LRU cache.
+    for _ in 0..3 {
+        let _ = adapter
+            .search(&CorpusSearchRequestDto {
+                source_id: source_id.clone(),
+                query: "delta_token".into(),
+                path_prefix: None,
+                cursor: None,
+                page_size: Some(1),
+            })
+            .await
+            .unwrap();
+    }
+
+    // Close the folder so `manager.search_for(&repo_dir)` returns `None`.
+    manager.close().await;
+    assert!(manager.search_for(&repo_dir).await.is_none());
+
+    // An evicted hybrid cursor must fail with InvalidInput instead of falling through to FTS5.
+    let evicted = adapter
+        .search(&CorpusSearchRequestDto {
+            source_id: source_id.clone(),
+            query: "delta_token".into(),
+            path_prefix: None,
+            cursor: Some(evicted_cursor),
+            page_size: Some(1),
+        })
+        .await;
+    match evicted {
+        Err(AppError::InvalidInput(message)) => {
+            assert!(
+                message.contains("Search session expired"),
+                "unexpected error message: {message}"
+            );
+        }
+        other => panic!("expected InvalidInput for evicted hybrid cursor, got {other:?}"),
+    }
+
+    // An unknown hybrid cursor against a closed folder must also fail with InvalidInput.
+    let unknown = adapter
+        .search(&CorpusSearchRequestDto {
+            source_id,
+            query: "delta_token".into(),
+            path_prefix: None,
+            cursor: Some("h:999999:1".into()),
+            page_size: Some(1),
+        })
+        .await;
+    assert!(matches!(unknown, Err(AppError::InvalidInput(_))));
+
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn explorer_adapter_search_matches_basename_by_default_and_never_hides_content_passages() {
+    let temp = tempfile::tempdir().unwrap();
+    let canonical_temp = std::fs::canonicalize(temp.path()).unwrap();
+    let repo_dir = canonical_temp.join("auth-repo");
+    let base_index_dir = canonical_temp.join("data").join("folder-index");
+    std::fs::create_dir_all(repo_dir.join("src/auth")).unwrap();
+
+    let pool = lattice_core::shared::testing::sqlite::migrated_in_memory()
+        .await
+        .unwrap();
+    let db = Database::new(pool);
+    let root_str = repo_dir.to_string_lossy().into_owned();
+    explorer_repo::record_folder_opened(&db, &root_str, "Auth Repo", "2026-04-01T10:00:00.000Z")
+        .await
+        .unwrap();
+
+    let index_dir = explorer_store::index_dir(&base_index_dir, &repo_dir);
+    let store = PassageStore::open(&index_dir).await.unwrap();
+    store
+        .set_meta(explorer_store::META_ROOT, &root_str)
+        .await
+        .unwrap();
+    store
+        .set_meta(explorer_store::META_COMPLETE, "1")
+        .await
+        .unwrap();
+    store
+        .replace(
+            "src/auth/login.rs",
+            "10:1700000000000000000",
+            "h1",
+            &[NewPassage {
+                start: 1,
+                end: 2,
+                text: "src/auth/login.rs:1-2\npub fn login() { // auth token verification }".into(),
+            }],
+        )
+        .await
+        .unwrap();
+    store
+        .replace(
+            "src/auth.rs",
+            "10:1700000000000000000",
+            "h2",
+            &[NewPassage {
+                start: 1,
+                end: 2,
+                text: "src/auth.rs:1-2\npub mod auth; // auth entry point".into(),
+            }],
+        )
+        .await
+        .unwrap();
+    store.close().await;
+
+    let manager = FolderIndexManager::new(
+        ManagerConfig {
+            base_dir: base_index_dir,
+            home: Some(canonical_temp.join("fake-home")),
+            limits: Limits {
+                batch_size: 4,
+                save_every: 8,
+            },
+            debounce: Duration::from_millis(100),
+        },
+        Arc::new(NoopEmbedderSource),
+        Arc::new(HybridSearchUseCaseFactory),
+        JobRuntime::with_poll_interval(db.clone(), Duration::from_millis(50)),
+        Arc::default(),
+        Arc::default(),
+    );
+    let adapter = ExplorerCorpusAdapter::new(
+        db,
+        manager,
+        Arc::new(RecordingFileSystem::new()) as Arc<dyn FileSystemPort>,
+    );
+    let source_id = CorpusSourceId::from_canonical_root("explorer", &root_str);
+
+    // Querying "auth" matches `src/auth.rs` as a filename hit (NOT `src/auth/login.rs`),
+    // AND returns content passages from BOTH `src/auth/login.rs` and `src/auth.rs`.
+    let auth_page = adapter
+        .search(&CorpusSearchRequestDto {
+            source_id: source_id.clone(),
+            query: "auth".into(),
+            path_prefix: None,
+            cursor: None,
+            page_size: Some(20),
+        })
+        .await
+        .unwrap();
+    let path_hits: Vec<&str> = auth_page
+        .hits
+        .iter()
+        .filter(|h| h.match_kind == CorpusSearchMatchKind::Path)
+        .map(|h| h.path.as_str())
+        .collect();
+    assert_eq!(path_hits, vec!["src/auth.rs"]);
+    let content_paths: std::collections::HashSet<&str> = auth_page
+        .hits
+        .iter()
+        .filter(|h| h.match_kind == CorpusSearchMatchKind::Lexical)
+        .map(|h| h.path.as_str())
+        .collect();
+    assert!(
+        content_paths.contains("src/auth/login.rs"),
+        "expected passage from src/auth/login.rs, got {content_paths:?}"
+    );
+    assert!(
+        content_paths.contains("src/auth.rs"),
+        "expected passage from src/auth.rs, got {content_paths:?}"
+    );
+
+    // Querying "auth/login" explicitly matches the relative path `src/auth/login.rs`.
+    let slash_page = adapter
+        .search(&CorpusSearchRequestDto {
+            source_id,
+            query: "auth/login".into(),
+            path_prefix: None,
+            cursor: None,
+            page_size: Some(20),
+        })
+        .await
+        .unwrap();
+    assert!(slash_page
+        .hits
+        .iter()
+        .any(|h| h.path == "src/auth/login.rs" && h.match_kind == CorpusSearchMatchKind::Path));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn explorer_adapter_keeps_fts_cursor_isolated_when_folder_opens_and_rejects_nonzero_c_cursor()
+{
+    let temp = tempfile::tempdir().unwrap();
+    let canonical_temp = std::fs::canonicalize(temp.path()).unwrap();
+    let repo_dir = canonical_temp.join("fts-iso-repo");
+    let base_index_dir = canonical_temp.join("data").join("folder-index");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    std::fs::write(
+        repo_dir.join("one.rs"),
+        "pub fn isolate_token() { /* isolate_token isolate_token */ }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo_dir.join("two.rs"),
+        "pub fn isolate_token() { /* isolate_token */ }\n",
+    )
+    .unwrap();
+    std::fs::write(repo_dir.join("three.rs"), "pub fn isolate_token() {}\n").unwrap();
+
+    let pool = lattice_core::shared::testing::sqlite::migrated_in_memory()
+        .await
+        .unwrap();
+    let db = Database::new(pool);
+    let root_str = repo_dir.to_string_lossy().into_owned();
+    explorer_repo::record_folder_opened(&db, &root_str, "FTS Iso Repo", "2026-04-01T10:00:00.000Z")
+        .await
+        .unwrap();
+
+    let jobs = JobRuntime::with_poll_interval(db.clone(), Duration::from_millis(25));
+    let embedder = FakeEmbedder::new("test-model");
+    let manager = FolderIndexManager::new(
+        ManagerConfig {
+            base_dir: base_index_dir,
+            home: Some(canonical_temp.join("fake-home")),
+            limits: Limits {
+                batch_size: 8,
+                save_every: 8,
+            },
+            debounce: Duration::from_millis(50),
+        },
+        Arc::new(FixedEmbedderSource(embedder)),
+        Arc::new(HybridSearchUseCaseFactory),
+        Arc::clone(&jobs),
+        Arc::default(),
+        Arc::default(),
+    );
+    let failures = jobs.register_all(vec![manager.job_kind()]).await;
+    assert!(failures.is_empty(), "{failures:?}");
+
+    // Build the index, then close the folder so page 1 runs closed-store FTS5.
+    manager.open(&root_str).await.unwrap();
+    manager.settled().await;
+    manager.close().await;
+    assert!(manager.search_for(&repo_dir).await.is_none());
+
+    let adapter = ExplorerCorpusAdapter::new(
+        db,
+        Arc::clone(&manager),
+        Arc::new(RecordingFileSystem::new()) as Arc<dyn FileSystemPort>,
+    );
+    let source_id = CorpusSourceId::from_canonical_root("explorer", &root_str);
+
+    // Non-zero `c:1` cursor is rejected with InvalidInput.
+    assert!(matches!(
+        adapter
+            .search(&CorpusSearchRequestDto {
+                source_id: source_id.clone(),
+                query: "isolate_token".into(),
+                path_prefix: None,
+                cursor: Some("c:1".into()),
+                page_size: Some(1),
+            })
+            .await,
+        Err(AppError::InvalidInput(_))
+    ));
+
+    // Page 1 while closed yields `f:1`.
+    let p1 = adapter
+        .search(&CorpusSearchRequestDto {
+            source_id: source_id.clone(),
+            query: "isolate_token".into(),
+            path_prefix: None,
+            cursor: None,
+            page_size: Some(1),
+        })
+        .await
+        .unwrap();
+    assert_eq!(p1.hits.len(), 1);
+    assert_eq!(p1.hits[0].match_kind, CorpusSearchMatchKind::Lexical);
+    assert_eq!(p1.next_cursor.as_deref(), Some("f:1"));
+
+    // Open the folder between pages so `manager.search_for(&repo_dir)` becomes `Some`.
+    manager.open(&root_str).await.unwrap();
+    manager.settled().await;
+    assert!(manager.search_for(&repo_dir).await.is_some());
+
+    // Continuing with `f:1` MUST stay on closed-store FTS5 with zero duplicates or skips.
+    let mut all_paths = vec![p1.hits[0].path.clone()];
+    let mut cursor = p1.next_cursor;
+    while let Some(next) = cursor {
+        assert!(next.starts_with("f:"), "expected f: cursor, got {next}");
+        let page = adapter
+            .search(&CorpusSearchRequestDto {
+                source_id: source_id.clone(),
+                query: "isolate_token".into(),
+                path_prefix: None,
+                cursor: Some(next),
+                page_size: Some(1),
+            })
+            .await
+            .unwrap();
+        assert_eq!(page.hits.len(), 1);
+        assert_eq!(page.hits[0].match_kind, CorpusSearchMatchKind::Lexical);
+        all_paths.push(page.hits[0].path.clone());
+        cursor = page.next_cursor;
+    }
+    all_paths.sort();
+    assert_eq!(all_paths, vec!["one.rs", "three.rs", "two.rs"]);
 
     manager.shutdown().await;
 }

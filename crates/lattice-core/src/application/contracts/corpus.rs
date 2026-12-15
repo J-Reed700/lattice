@@ -45,6 +45,24 @@ pub struct CorpusSourceDto {
     pub capabilities: CorpusCapabilities,
 }
 
+/// Non-fatal failure reported by one corpus catalog provider while other
+/// providers succeeded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CorpusProviderErrorDto {
+    pub provider: String,
+    pub message: String,
+}
+
+/// Aggregated result of listing corpus sources across all registered providers,
+/// including any degraded/failing provider diagnostics.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CorpusSourceListDto {
+    pub sources: Vec<CorpusSourceDto>,
+    pub provider_errors: Vec<CorpusProviderErrorDto>,
+}
+
 /// One file or directory row returned from `list_entries`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
