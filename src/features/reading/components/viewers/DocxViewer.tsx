@@ -7,9 +7,11 @@ import { readingKeys, readSourceBytes } from '@/features/reading/hooks/readSourc
 import { useEffectiveTheme } from '@/hooks/useApplyTheme';
 import type { ApiClient } from '@/lib/api';
 import type { ApiResult } from '@/types';
+import type { CorpusSourceRef } from '@/types/corpus';
 
 interface DocxViewerProps {
   filePath: string;
+  corpusRef?: CorpusSourceRef;
   title?: string;
   /** Optional custom byte loader (e.g. Explorer root-scoped binary IPC). */
   loadBytes?: () => Promise<ApiResult<Uint8Array>>;
@@ -19,9 +21,10 @@ interface DocxViewerProps {
 async function loadDocxHtml(
   filePath: string,
   api: ApiClient,
+  corpusRef?: CorpusSourceRef,
   loadBytes?: () => Promise<ApiResult<Uint8Array>>,
 ): Promise<string> {
-  const fileResult = loadBytes ? await loadBytes() : await readSourceBytes(filePath, api);
+  const fileResult = loadBytes ? await loadBytes() : await readSourceBytes(filePath, api, corpusRef);
   if (!fileResult.ok) {
     throw new Error(fileResult.error || 'Failed to read DOCX bytes');
   }
@@ -55,12 +58,14 @@ ${sanitized}
   return wrapped;
 }
 
-export function DocxViewer({ filePath, title, loadBytes }: DocxViewerProps) {
+export function DocxViewer({ filePath, corpusRef, title, loadBytes }: DocxViewerProps) {
   const api = useApi();
   const theme = useEffectiveTheme();
   const docxQuery = useQuery({
-    queryKey: readingKeys.docxHtml(filePath),
-    queryFn: () => loadDocxHtml(filePath, api, loadBytes),
+    queryKey: corpusRef
+      ? readingKeys.corpusDocxHtml(corpusRef.sourceId, corpusRef.entryPath)
+      : readingKeys.docxHtml(filePath),
+    queryFn: () => loadDocxHtml(filePath, api, corpusRef, loadBytes),
     retry: false,
     staleTime: 0,
   });

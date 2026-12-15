@@ -149,6 +149,10 @@ pub struct Container {
     /// root alone constructs.
     pub(crate) git_review: Arc<crate::features::git_review::service::GitReviewService>,
 
+    /// Unified corpus source service aggregating Library and (when attached)
+    /// Explorer corpus providers behind `lattice-core` ports.
+    pub(crate) corpus: Arc<crate::features::corpus::service::CompositeCorpusService>,
+
     /// The Explorer's folder indexes: the open folder and its builds, which
     /// run as jobs. Built with the app handle, which it loads the embedder
     /// through; `None` in test fixtures.
@@ -512,6 +516,13 @@ impl Container {
             Arc::new(crate::features::learning::outline_draft::DraftRunRegistry::new());
         let practical_run_registry =
             Arc::new(crate::features::learning::practical_runs::PracticalRunRegistry::new());
+        let corpus = super::modules::corpus::corpus_service(
+            &core,
+            &file_ops,
+            Arc::clone(indexing.web_archive())
+                as Arc<dyn lattice_core::domain::ports::article_archive::ArticleArchive>,
+            None,
+        );
 
         Ok(Self {
             core,
@@ -550,6 +561,7 @@ impl Container {
             summary_tier,
             llm_runtime,
             git_review,
+            corpus,
             folder_index: None,
             course_indexes: None,
             index_turns: None,
@@ -651,18 +663,24 @@ impl Container {
         // One turn order for every index's embedding, so a course someone
         // waits on goes ahead of folder builds as well as other courses'.
         let turns: Arc<crate::infrastructure::passage_index::EmbedTurns> = Arc::default();
-        self.folder_index = Some(
-            crate::features::explorer::index::manager::FolderIndexManager::new(
-                crate::features::explorer::index::manager::ManagerConfig::for_data_dir(
-                    self.core.data_dir(),
-                ),
-                Arc::clone(&embedders),
-                Arc::clone(&searches),
-                Arc::clone(&self.jobs),
-                Arc::clone(self.core.background()),
-                Arc::clone(&turns),
+        let folder_index = crate::features::explorer::index::manager::FolderIndexManager::new(
+            crate::features::explorer::index::manager::ManagerConfig::for_data_dir(
+                self.core.data_dir(),
             ),
+            Arc::clone(&embedders),
+            Arc::clone(&searches),
+            Arc::clone(&self.jobs),
+            Arc::clone(self.core.background()),
+            Arc::clone(&turns),
         );
+        self.corpus = super::modules::corpus::corpus_service(
+            &self.core,
+            &self.file_ops,
+            Arc::clone(self.indexing.web_archive())
+                as Arc<dyn lattice_core::domain::ports::article_archive::ArticleArchive>,
+            Some(Arc::clone(&folder_index)),
+        );
+        self.folder_index = Some(folder_index);
         self.course_indexes = Some(
             crate::features::learning::references::course_index::CourseIndexes::new(
                 self.core.data_dir().join("course-index"),

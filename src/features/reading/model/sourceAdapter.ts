@@ -21,6 +21,7 @@ import { displayHostname } from '@/shared/sources/libraryPaths';
 import { formatSourceLocation } from '@/shared/sources/passageLocator';
 import type { DocumentMetadata, SearchResult } from '@/types';
 import type { PassageLocator, SourceWithMetadata } from '@/types/conversation';
+import type { CorpusEntryDto, CorpusSearchHitDto, CorpusSourceDto } from '@/types/corpus';
 import { mimeTypeForPath } from '@/utils/mimeTypes';
 import { getSourceExternalUrl, isHttpUrl } from '@/utils/sourcePreview';
 
@@ -99,6 +100,74 @@ export function fromDocumentMetadata(doc: DocumentMetadata): ResolvedReaderTarge
     },
     locator: null,
   };
+}
+
+function joinCorpusPath(rootPath: string | null, entryPath: string, sourceId: string): string {
+  const cleanedEntry = entryPath.replace(/^\/+/, '');
+  if (rootPath) {
+    const cleanedRoot = rootPath.replace(/[/\\]+$/, '');
+    return cleanedEntry ? `${cleanedRoot}/${cleanedEntry}` : cleanedRoot;
+  }
+  return `corpus:${sourceId}/${cleanedEntry}`;
+}
+
+/**
+ * Unified `CorpusSource` entry (optionally from a search hit) -> unified reader target.
+ *
+ * Carries capability-gated `corpusRef` metadata so the reader streams text/bytes
+ * through the corpus plugin without widening `AllowedRoots` or `asset://` scope.
+ */
+export function fromCorpusEntry(
+  corpusSource: CorpusSourceDto,
+  entry: CorpusEntryDto,
+  hit?: CorpusSearchHitDto,
+): ResolvedReaderTarget {
+  const entryPath = entry.path.replace(/^\/+/, '');
+  const filePath = joinCorpusPath(corpusSource.rootPath, entryPath, corpusSource.id);
+  const fileName = entry.name || fileNameFromPathOrUrl(entryPath);
+  const documentId = `corpus:${corpusSource.id}:${entryPath}`;
+  const line = hit?.startLine ?? null;
+  const chunkId = line !== null ? `${documentId}#L${line}` : `${documentId}#0`;
+  const snippet = hit?.snippet?.trim() ?? '';
+  const lineLabel =
+    hit?.startLine != null
+      ? hit.endLine != null && hit.endLine !== hit.startLine
+        ? `L${hit.startLine}–L${hit.endLine}`
+        : `L${hit.startLine}`
+      : undefined;
+
+  const source: SourceWithMetadata = {
+    documentId,
+    chunkId,
+    fileName,
+    filePath,
+    mimeType: resolveMimeType(entry.extension, entryPath, 'document'),
+    category: entry.language || corpusSource.name || 'document',
+    content: snippet,
+    excerpt: snippet || undefined,
+    score: hit ? Math.max(0, hit.score) : 1,
+    fileSizeBytes: Math.max(0, entry.sizeBytes ?? 0),
+    modifiedAt: entry.modifiedAt ?? new Date(0).toISOString(),
+    corpusRef: {
+      sourceId: corpusSource.id,
+      entryPath,
+      rootPath: corpusSource.rootPath,
+      line,
+      canOpenInExplorer: Boolean(corpusSource.capabilities.openInExplorer && corpusSource.rootPath),
+      canRevealInFileManager: Boolean(corpusSource.capabilities.revealInFileManager),
+    },
+  };
+
+  const locator: PassageLocator | null =
+    snippet || lineLabel
+      ? {
+          text: snippet,
+          chunkId,
+          label: lineLabel,
+        }
+      : null;
+
+  return { source, locator };
 }
 
 /** Global Search (`SearchInterface`) result -> unified reader target with passage locator. */

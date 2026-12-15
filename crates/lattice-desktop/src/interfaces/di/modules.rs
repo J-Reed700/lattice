@@ -21,6 +21,7 @@
 
 mod ai;
 mod core;
+pub(crate) mod corpus;
 pub(crate) mod current_server;
 pub mod embedding;
 mod file_ops;

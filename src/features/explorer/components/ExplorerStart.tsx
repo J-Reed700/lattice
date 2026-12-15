@@ -1,26 +1,35 @@
-import { FolderOpen, FolderTree } from 'lucide-react';
+import { useMemo, useState } from 'react';
+
+import { Folder, FolderOpen, FolderTree } from 'lucide-react';
 
 import { Button, PageHeader } from '@/components/ui';
+import {
+  normalizePathForCompare,
+  useCorpusSourcesQuery,
+  type CorpusSourceDto,
+} from '@/features/corpus';
 import { cn } from '@/lib/utils';
 
 import { YourFolders } from './ExplorerFolders';
 import { useExplorerFolders, type ExplorerFolder } from '../hooks/useExplorerFolders';
+import { count, tildePath } from '../model/indexProgress';
 
 export interface ExplorerStartProps {
   /** The root being opened, if any. */
   opening: string | null;
   /** Opens the system folder picker, starting at `defaultPath` when given. */
   onChoose: (_defaultPath?: string) => void;
-  onOpen: (_folder: ExplorerFolder) => void;
+  onOpen: (_folder: Pick<ExplorerFolder, 'root' | 'name'>) => void;
 }
 
 /**
  * Explorer start screen: editorial PageHeader with a calm `--action` primary
  * "Choose a folder" CTA and a structured 2-column grid of indexed folder
- * workspace cards.
+ * workspace cards, plus a capability-driven "From your Library" section.
  */
 export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps) {
   const list = useExplorerFolders();
+  const corpusSourcesQuery = useCorpusSourcesQuery();
   const hasFolders = (list.folders?.length ?? 0) > 0;
   // Held back for the moment the list takes, so the page does not jump from
   // one layout to the other.
@@ -28,16 +37,72 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
   const recent = list.folders?.find((folder) => folder.exists)?.root;
   const busy = opening !== null;
 
+  const explorerRoots = useMemo(
+    () => new Set((list.folders ?? []).map((folder) => normalizePathForCompare(folder.root))),
+    [list.folders],
+  );
+
+  const [retryingLibrary, setRetryingLibrary] = useState<{
+    isError: boolean;
+    detail: string;
+  } | null>(null);
+  const providerErrors = corpusSourcesQuery.data?.providerErrors ?? [];
+  const libraryProviderErrors = providerErrors.filter((err) => err.provider !== 'explorer');
+  const liveHasLibraryWarning = corpusSourcesQuery.isError || libraryProviderErrors.length > 0;
+  const liveLibraryWarningDetail = corpusSourcesQuery.isError
+    ? corpusSourcesQuery.error instanceof Error
+      ? corpusSourcesQuery.error.message
+      : 'Library folders couldn\u2019t be loaded.'
+    : Array.from(new Set(libraryProviderErrors.map((err) => err.message).filter(Boolean))).join(
+        '; ',
+      );
+  const isRetryingLibraryWarning = retryingLibrary !== null || corpusSourcesQuery.isRefetching;
+  const hasLibraryWarning = liveHasLibraryWarning || retryingLibrary !== null;
+  const libraryWarningIsError = liveHasLibraryWarning
+    ? corpusSourcesQuery.isError
+    : (retryingLibrary?.isError ?? false);
+  const libraryWarningDetail = liveHasLibraryWarning
+    ? liveLibraryWarningDetail
+    : (retryingLibrary?.detail ?? 'Library folders couldn\u2019t be loaded.');
+
+  const handleRetryLibrary = () => {
+    if (corpusSourcesQuery.isFetching) return;
+    setRetryingLibrary({
+      isError: libraryWarningIsError,
+      detail: libraryWarningDetail,
+    });
+    void corpusSourcesQuery.refetch().finally(() => {
+      setRetryingLibrary(null);
+    });
+  };
+
+  const librarySources = useMemo(
+    () =>
+      (corpusSourcesQuery.data?.sources ?? []).filter(
+        (source): source is CorpusSourceDto & { rootPath: string } =>
+          source.capabilities.openInExplorer &&
+          source.capabilities.inVaultSearch &&
+          source.exists &&
+          typeof source.rootPath === 'string' &&
+          source.rootPath.length > 0 &&
+          !explorerRoots.has(normalizePathForCompare(source.rootPath)),
+      ),
+    [corpusSourcesQuery.data?.sources, explorerRoots],
+  );
+
+  const showLibrarySection = librarySources.length > 0 || hasLibraryWarning;
+  const hasAnySection = hasFolders || showLibrarySection;
+
   return (
     <div
       aria-busy={loading || undefined}
       className={cn(
         'flex flex-1 justify-center overflow-y-auto bg-bg px-6',
-        hasFolders ? 'py-10' : 'items-center py-10',
+        hasAnySection ? 'py-10' : 'items-center py-10',
         loading && 'invisible'
       )}
     >
-      <div className={cn('w-full', hasFolders ? 'max-w-[960px]' : 'max-w-[640px]')}>
+      <div className={cn('w-full', hasAnySection ? 'max-w-[960px]' : 'max-w-[640px]')}>
         <PageHeader
           title="Folder Explorer"
           description="Browse, preview, and chat inside a single folder of documents, notes, or code. Lattice stays inside the folder you pick."
@@ -77,6 +142,95 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
         )}
 
         <YourFolders list={list} opening={opening} onOpen={onOpen} />
+
+        {showLibrarySection && (
+          <section aria-labelledby="explorer-library-folders" className="mt-8">
+            <div className="flex items-baseline justify-between gap-3 px-0.5">
+              <h2
+                id="explorer-library-folders"
+                className="text-[11px] font-medium uppercase tracking-[.08em] text-text-muted"
+              >
+                From your Library
+              </h2>
+              {librarySources.length > 0 ? (
+                <p className="text-xs tabular-nums text-text-muted">
+                  {count(librarySources.length)} {librarySources.length === 1 ? 'folder' : 'folders'}
+                </p>
+              ) : null}
+            </div>
+
+            {hasLibraryWarning ? (
+              <div
+                role={libraryWarningIsError ? 'alert' : 'status'}
+                title={libraryWarningDetail}
+                className="mt-2.5 flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs text-text-secondary"
+              >
+                <span className="min-w-0">
+                  {libraryWarningIsError
+                    ? 'Library folders couldn\u2019t be loaded.'
+                    : 'Couldn\u2019t load all Library folders.'}
+                </span>
+                <button
+                  type="button"
+                  disabled={isRetryingLibraryWarning || corpusSourcesQuery.isFetching}
+                  onClick={handleRetryLibrary}
+                  className="shrink-0 font-medium text-text-primary underline underline-offset-2 transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isRetryingLibraryWarning ? 'Retrying…' : 'Retry'}
+                </button>
+              </div>
+            ) : null}
+
+            {librarySources.length > 0 ? (
+              <ul className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {librarySources.map((source) => {
+                  const display = tildePath(source.rootPath, list.home);
+                  const isOpening = opening === source.rootPath;
+                  return (
+                    <li
+                      key={source.id}
+                      className="flex flex-col rounded-xl border border-border-subtle bg-surface transition-[border-color,background-color] duration-fast hover:border-border-default hover:bg-surface-raised/50"
+                    >
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-busy={isOpening || undefined}
+                        onClick={() => onOpen({ root: source.rootPath, name: source.name })}
+                        title={`Open ${source.rootPath}`}
+                        className="flex flex-1 rounded-xl p-4 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default"
+                      >
+                        <div className="flex min-w-0 flex-1 flex-col gap-3">
+                          <div className="flex min-w-0 items-start gap-3">
+                            <span
+                              aria-hidden="true"
+                              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-sunken text-text-muted ring-1 ring-inset ring-border-subtle"
+                            >
+                              <Folder className="h-[18px] w-[18px]" strokeWidth={1.5} />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate font-sans text-[14.5px] font-semibold leading-snug tracking-[-0.02em] text-text-primary">
+                                {source.name}
+                              </div>
+                              <div className="mt-0.5 truncate text-xs text-text-muted" title={source.rootPath}>
+                                {display}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 border-t border-border-subtle pt-2.5">
+                            <span className="inline-flex h-5 items-center rounded-full bg-[hsl(var(--text-primary)/0.055)] px-2 text-[11px] font-medium tabular-nums leading-none text-text-secondary">
+                              Library · {count(source.entryCount)} {source.entryCount === 1 ? 'file' : 'files'}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+          </section>
+        )}
 
         {hasFolders && (
           <p className="mt-4 px-0.5 text-xs leading-5 text-text-muted">
