@@ -56,6 +56,15 @@ impl Matrix {
             1.0
         }
     }
+
+    /// Whether the linear part rotates the baseline significantly away from
+    /// horizontal (e.g. a 90° vertical margin stamp or 45° diagonal watermark),
+    /// while leaving typical italic/oblique shears (~12° → 0.21) upright.
+    fn is_rotated(&self) -> bool {
+        let diag = self.a.abs().max(self.d.abs());
+        let off_diag = self.b.abs().max(self.c.abs());
+        off_diag > diag * 0.25
+    }
 }
 
 fn number(operands: &[Object], index: usize) -> f32 {
@@ -301,6 +310,7 @@ fn show_text(
             size: state.size * scale,
             bold: font.bold,
             measured: font.widths.measured,
+            rotated: render_matrix.is_rotated(),
             text,
         },
         advance,

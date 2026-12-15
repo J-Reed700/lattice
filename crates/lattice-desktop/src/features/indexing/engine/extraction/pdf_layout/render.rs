@@ -20,7 +20,9 @@ pub(super) fn group_lines(runs: Vec<Run>) -> Vec<Line> {
     for run in runs {
         let tolerance = (run.size * 0.35).max(1.0);
         match lines.last_mut() {
-            Some(line) if (line.y - run.y).abs() <= tolerance => line.runs.push(run),
+            Some(line) if line.rotated() == run.rotated && (line.y - run.y).abs() <= tolerance => {
+                line.runs.push(run)
+            }
             _ => lines.push(Line {
                 y: run.y,
                 runs: vec![run],
@@ -33,6 +35,25 @@ pub(super) fn group_lines(runs: Vec<Run>) -> Vec<Line> {
     lines
 }
 
+/// Whether upright horizontal text dominates the document.
+///
+/// When true, rotated lines (vertical arXiv margin stamps, diagonal watermarks)
+/// are decorative overlays and must not distort body size or hijack heading
+/// tiers. When false (e.g. a landscape PDF whose entire content stream is
+/// rotated 90°), rotated lines are treated as normal text.
+pub(super) fn upright_dominates(pages: &[PageLayout]) -> bool {
+    let (mut upright, mut rotated) = (0usize, 0usize);
+    for line in pages.iter().flat_map(|page| page.lines.iter()) {
+        let chars = line.char_count();
+        if line.rotated() {
+            rotated += chars;
+        } else {
+            upright += chars;
+        }
+    }
+    upright > rotated
+}
+
 /// Round a size into half-point buckets so that 11.999 and 12.0 are one tier.
 fn bucket(size: f32) -> u32 {
     (size.max(0.0) * 2.0).round() as u32
@@ -43,9 +64,13 @@ fn bucket(size: f32) -> u32 {
 /// A mode rather than a mean, because a mean is dragged upward by title pages
 /// and downward by footnotes, and the body size is what every other decision
 /// here is relative to.
-pub(super) fn body_size(pages: &[PageLayout]) -> f32 {
+pub(super) fn body_size(pages: &[PageLayout], ignore_rotated: bool) -> f32 {
     let mut weights: BTreeMap<u32, usize> = BTreeMap::new();
-    for line in pages.iter().flat_map(|page| page.lines.iter()) {
+    for line in pages
+        .iter()
+        .flat_map(|page| page.lines.iter())
+        .filter(|line| !(ignore_rotated && line.rotated()))
+    {
         *weights.entry(bucket(line.size())).or_default() += line.char_count();
     }
     weights
@@ -58,14 +83,18 @@ pub(super) fn body_size(pages: &[PageLayout]) -> f32 {
 }
 
 /// Size buckets that count as headings, largest first.
-pub(super) fn heading_tiers(pages: &[PageLayout], body: f32) -> Vec<u32> {
+pub(super) fn heading_tiers(pages: &[PageLayout], body: f32, ignore_rotated: bool) -> Vec<u32> {
     if body <= 0.0 {
         return Vec::new();
     }
     let mut tiers: Vec<u32> = pages
         .iter()
         .flat_map(|page| page.lines.iter())
-        .filter(|line| line.size() >= body * HEADING_RATIO && is_heading_shaped(line))
+        .filter(|line| {
+            !(ignore_rotated && line.rotated())
+                && line.size() >= body * HEADING_RATIO
+                && is_heading_shaped(line)
+        })
         .map(|line| bucket(line.size()))
         .collect();
     tiers.sort_unstable();
@@ -77,11 +106,12 @@ pub(super) fn heading_tiers(pages: &[PageLayout], body: f32) -> Vec<u32> {
 /// Whether bold marks anything at body size: bold sets less than half of the
 /// body-size characters. A body that reads as bold throughout, as one does in
 /// a typeface whose regular stems pass the bold-stem bar, marks nothing by it.
-pub(super) fn bold_stands_out(pages: &[PageLayout], body: f32) -> bool {
+pub(super) fn bold_stands_out(pages: &[PageLayout], body: f32, ignore_rotated: bool) -> bool {
     let (mut bold, mut all) = (0usize, 0usize);
     for run in pages
         .iter()
         .flat_map(|page| page.lines.iter())
+        .filter(|line| !(ignore_rotated && line.rotated()))
         .flat_map(|line| line.runs.iter())
         .filter(|run| bucket(run.size) == bucket(body))
     {
@@ -104,8 +134,14 @@ fn is_heading_shaped(line: &Line) -> bool {
 ///
 /// Known failure mode: a document typeset entirely in one size, and with no
 /// bold that stands out, has no headings (correctly — there is nothing to find).
-fn heading_level(line: &Line, body: f32, tiers: &[u32], bold_marks: bool) -> Option<usize> {
-    if body <= 0.0 || !is_heading_shaped(line) {
+fn heading_level(
+    line: &Line,
+    body: f32,
+    tiers: &[u32],
+    bold_marks: bool,
+    ignore_rotated: bool,
+) -> Option<usize> {
+    if body <= 0.0 || (ignore_rotated && line.rotated()) || !is_heading_shaped(line) {
         return None;
     }
     let size = line.size();
@@ -231,6 +267,7 @@ pub(super) fn render_page(
     body: f32,
     tiers: &[u32],
     bold_marks: bool,
+    ignore_rotated: bool,
     tolerance: f32,
 ) -> String {
     if let Some(text) = &page.fallback_text {
@@ -239,7 +276,7 @@ pub(super) fn render_page(
     let levels: Vec<Option<usize>> = page
         .lines
         .iter()
-        .map(|line| heading_level(line, body, tiers, bold_marks))
+        .map(|line| heading_level(line, body, tiers, bold_marks, ignore_rotated))
         .collect();
     let headings: Vec<bool> = levels.iter().map(Option::is_some).collect();
     let mut out = String::new();

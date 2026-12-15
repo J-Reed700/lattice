@@ -15,7 +15,10 @@ pub use dto::{
     CacheStatsDto, EnhancedSearchResponse, RecencySearchOptions, SearchModeDto, SearchOptions,
     SearchRequestDto, SearchResponseDto, SearchResultDto,
 };
-pub use fusion::{FusionResult, ReciprocalRankFusion, WeightedRanking};
+pub use fusion::{
+    fuse_convex, fuse_scored, FusionResult, FusionStrategy, ReciprocalRankFusion, ScoredBranch,
+    ScoredEntry, WeightedRanking,
+};
 pub use ranking::{BranchKind, QueryBranches, RankedBranch, RerankOptions, Reranked};
 
 /// Bounded catalog evidence for planning document retrieval. The preview is

@@ -32,15 +32,18 @@ mod fonts;
 mod render;
 
 use content::{page_has_image, page_runs};
-use render::{body_size, bold_stands_out, group_lines, heading_tiers, render_page};
+use render::{
+    body_size, bold_stands_out, group_lines, heading_tiers, render_page, upright_dominates,
+};
 
 /// A line at or above this multiple of the body size is a heading.
 const HEADING_RATIO: f32 = 1.2;
 
 /// Deepest markdown level a size tier can produce. `embedding_input` accepts
-/// `#`..`######`; capping at 4 keeps a document with many near-body sizes from
-/// producing a heading hierarchy nobody wrote.
-const DEEPEST_HEADING_LEVEL: usize = 4;
+/// `#`..`######`; allowing up to 5 preserves four distinct levels (document
+/// title `##`, section `###`, subsection `####`, and bold sub-subsection
+/// `#####`) without inventing an unbounded heading hierarchy from noisy sizes.
+const DEEPEST_HEADING_LEVEL: usize = 5;
 
 /// A heading is a title, not a paragraph. Matches the length ceiling in
 /// `embedding_input::heading`, which would otherwise ignore the marker we emit
@@ -86,6 +89,9 @@ struct Run {
     /// The font declared real advances, so `width` is exact rather than a
     /// per-character guess.
     measured: bool,
+    /// True when the rendering matrix rotates the baseline away from
+    /// horizontal (e.g. a 90° vertical margin stamp or diagonal watermark).
+    rotated: bool,
     text: String,
 }
 
@@ -104,6 +110,10 @@ impl Line {
 
     fn bold(&self) -> bool {
         !self.runs.is_empty() && self.runs.iter().all(|r| r.bold)
+    }
+
+    fn rotated(&self) -> bool {
+        !self.runs.is_empty() && self.runs.iter().all(|r| r.rotated)
     }
 
     fn char_count(&self) -> usize {
@@ -207,14 +217,22 @@ pub(super) fn read_page(
 }
 
 /// Render every page to markdown, using document-wide type sizes.
+///
+/// Typographic ligatures and non-breaking spaces are normalized once here across
+/// both layout-reconstructed and plain-fallback pages so stored chunk text,
+/// byte offsets, embeddings, and SQLite FTS5 tokens agree exactly.
 pub(super) fn render(pages: &[PageLayout]) -> Vec<String> {
-    let body = body_size(pages);
-    let tiers = heading_tiers(pages, body);
-    let bold_marks = bold_stands_out(pages, body);
+    let ignore_rotated = upright_dominates(pages);
+    let body = body_size(pages, ignore_rotated);
+    let tiers = heading_tiers(pages, body, ignore_rotated);
+    let bold_marks = bold_stands_out(pages, body, ignore_rotated);
     let tolerance = (body * 0.6).max(4.0);
     pages
         .iter()
-        .map(|page| render_page(page, body, &tiers, bold_marks, tolerance))
+        .map(|page| {
+            let raw = render_page(page, body, &tiers, bold_marks, ignore_rotated, tolerance);
+            lattice_core::shared::text::normalize_typographic_text(&raw).into_owned()
+        })
         .collect()
 }
 

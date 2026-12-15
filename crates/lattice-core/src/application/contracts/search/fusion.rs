@@ -19,6 +19,9 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
+mod convex;
+pub use convex::{fuse_convex, fuse_scored, FusionStrategy, ScoredBranch, ScoredEntry};
+
 /// One branch's ranked ids and the weight its ranks carry in the fusion.
 ///
 /// Only rank is fused. Branch scores are on incomparable scales — cosine

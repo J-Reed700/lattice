@@ -12,6 +12,7 @@ fn run(x: f32, y: f32, size: f32, text: &str) -> Run {
         size,
         bold: false,
         measured: false,
+        rotated: false,
         text: text.into(),
     }
 }
@@ -33,7 +34,7 @@ fn body_size_is_the_size_that_sets_the_most_characters() {
         run(50.0, 640.0, 10.0, "another paragraph of body text here"),
     ]))];
 
-    assert_eq!(body_size(&pages), 10.0);
+    assert_eq!(body_size(&pages, true), 10.0);
 }
 
 #[test]
@@ -255,4 +256,67 @@ fn a_font_without_metrics_falls_back_to_estimates() {
 fn bold_names_are_recognised_through_subset_prefixes() {
     assert!(looks_bold(b"ABCDEF+Helvetica-Bold"));
     assert!(!looks_bold(b"Helvetica"));
+}
+
+#[test]
+fn rotated_margin_stamp_does_not_steal_top_heading_tier() {
+    let mut stamp = run(20.0, 300.0, 24.0, "arXiv:2407.21783v3 [cs.AI]");
+    stamp.rotated = true;
+    let pages = vec![page(group_lines(vec![
+        stamp,
+        run(50.0, 700.0, 18.0, "The Llama 3 Herd of Models"),
+        run(50.0, 660.0, 13.0, "1 Introduction"),
+        run(
+            50.0,
+            640.0,
+            10.0,
+            "Body text establishing the upright document body size clearly.",
+        ),
+        run(
+            50.0,
+            620.0,
+            10.0,
+            "More upright body text so rotated watermarks never dominate.",
+        ),
+    ]))];
+
+    let rendered = render(&pages).first().cloned().unwrap_or_default();
+
+    assert!(
+        rendered.contains("arXiv:2407.21783v3 [cs.AI]"),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("# arXiv:2407.21783v3"),
+        "rotated margin stamp must not become a heading: {rendered}"
+    );
+    assert!(
+        rendered.contains("## The Llama 3 Herd of Models"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("### 1 Introduction"), "{rendered}");
+}
+
+#[test]
+fn render_normalizes_pdf_typographic_ligatures_on_layout_and_fallback_pages() {
+    let layout_page = page(group_lines(vec![run(
+        50.0,
+        700.0,
+        10.0,
+        "Modern artiﬁcial ﬂagship efﬁcient classiﬁcation",
+    )]));
+    let fallback_page = PageLayout {
+        page: 2,
+        lines: Vec::new(),
+        fallback_text: Some("diﬀerent baﬄe ﬁne-tuning".into()),
+        has_image: false,
+    };
+
+    let rendered = render(&[layout_page, fallback_page]);
+
+    assert_eq!(
+        rendered[0],
+        "Modern artificial flagship efficient classification"
+    );
+    assert_eq!(rendered[1], "different baffle fine-tuning");
 }

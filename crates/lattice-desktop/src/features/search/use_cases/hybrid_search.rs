@@ -30,8 +30,9 @@ use std::sync::Arc;
 use crate::features::search::engine::reranker::Reranker;
 use crate::features::search::mapper::SearchMapper;
 use lattice_core::application::contracts::search::{
-    BranchKind, QueryBranches, RankedBranch, ReciprocalRankFusion, SearchModeDto, SearchRequestDto,
-    SearchResponseDto, SearchResultDto, SearchResultRecord, WeightedRanking,
+    fuse_scored, BranchKind, FusionStrategy, QueryBranches, RankedBranch, ScoredBranch,
+    ScoredEntry, SearchModeDto, SearchRequestDto, SearchResponseDto, SearchResultDto,
+    SearchResultRecord,
 };
 use lattice_core::application::ports::{
     ChunkRepositoryPort, EmbeddingPort, TextSearchPort, VectorSearchPort,
@@ -65,6 +66,7 @@ pub struct HybridSearchUseCase {
     chunk_repository: Option<Arc<dyn ChunkRepositoryPort>>,
     reranker: Option<Arc<dyn Reranker>>,
     rrf_k: f32,
+    fusion_strategy: FusionStrategy,
 }
 
 impl HybridSearchUseCase {
@@ -81,6 +83,7 @@ impl HybridSearchUseCase {
             chunk_repository: None,
             reranker: None,
             rrf_k: lattice_core::shared::constants::DEFAULT_RRF_K,
+            fusion_strategy: FusionStrategy::default(),
         }
     }
 
@@ -105,6 +108,13 @@ impl HybridSearchUseCase {
     #[must_use]
     pub fn with_rrf_k(mut self, rrf_k: f32) -> Self {
         self.rrf_k = rrf_k;
+        self
+    }
+
+    /// Select the branch fusion strategy.
+    #[must_use]
+    pub fn with_fusion_strategy(mut self, strategy: FusionStrategy) -> Self {
+        self.fusion_strategy = strategy;
         self
     }
 
@@ -360,12 +370,14 @@ impl HybridSearchUseCase {
     pub fn fuse(&self, branches: Vec<RankedBranch>, limit: usize) -> Vec<SearchResultDto> {
         let mut payloads: HashMap<String, SearchResultDto> = HashMap::new();
         let mut signals: HashMap<String, BranchSignals> = HashMap::new();
-        let mut rankings = Vec::with_capacity(branches.len());
+        let mut scored_branches = Vec::with_capacity(branches.len());
+        let all_fused_pass =
+            !branches.is_empty() && branches.iter().all(|b| b.kind == BranchKind::Fused);
         for branch in branches {
-            let mut ids = Vec::with_capacity(branch.results.len());
+            let mut entries = Vec::with_capacity(branch.results.len());
             let mut seen = HashSet::new();
             for (rank, result) in branch.results.into_iter().enumerate() {
-                ids.push(result.id.clone());
+                entries.push(ScoredEntry::new(result.id.clone(), result.score));
                 if !seen.insert(result.id.clone()) {
                     continue;
                 }
@@ -376,12 +388,20 @@ impl HybridSearchUseCase {
                 );
                 payloads.entry(result.id.clone()).or_insert(result);
             }
-            rankings.push(WeightedRanking::new(branch.weight, ids));
+            scored_branches.push(ScoredBranch::new(branch.weight, 0.0, entries));
         }
+
+        // Re-fusing already-fused passes (e.g. multi-pass chat union) stays on
+        // rank fusion so prior RRF pass order is preserved cleanly.
+        let strategy = if all_fused_pass {
+            FusionStrategy::ReciprocalRank
+        } else {
+            self.fusion_strategy
+        };
 
         let mut placed_texts = HashSet::new();
         let mut fused = Vec::new();
-        for entry in ReciprocalRankFusion::new(self.rrf_k).fuse_ranked(rankings) {
+        for entry in fuse_scored(strategy, self.rrf_k, scored_branches) {
             if fused.len() >= limit {
                 break;
             }
