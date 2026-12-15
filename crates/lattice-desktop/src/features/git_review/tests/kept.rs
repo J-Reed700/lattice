@@ -233,11 +233,11 @@ async fn past_the_reviews_room_the_oldest_versions_go_first() {
     let c1 = h.repo.add_commit(None, &[("a.rs", "x\n")]);
     h.repo.set_branch("main", &c1);
     h.repo.set_worktree(&[("a.rs", "aaaaaaaa\n")]);
-    // Room for two of these three-line versions, not three.
+    // Room for one earlier-round 9-byte version alongside the protected latest round, not two.
     let service = keeping(
         &h,
         KeptLimits {
-            review_bytes: 25,
+            review_bytes: 15,
             ..KeptLimits::default()
         },
     );
@@ -259,10 +259,12 @@ async fn past_the_room_a_version_a_discussion_holds_outlasts_newer_ones_nobody_d
     let c1 = h.repo.add_commit(None, &[("a.rs", "x\n")]);
     h.repo.set_branch("main", &c1);
     h.repo.set_worktree(&[("a.rs", "aaaaaaaa\n")]);
+    // Smaller than one 9-byte earlier unanchored version, so only protected
+    // (latest + anchored) versions survive past round 3.
     let service = keeping(
         &h,
         KeptLimits {
-            review_bytes: 25,
+            review_bytes: 5,
             ..KeptLimits::default()
         },
     );

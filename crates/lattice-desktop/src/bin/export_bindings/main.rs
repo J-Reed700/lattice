@@ -110,6 +110,7 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             lattice::features::explorer::plugin::explorer_resolve_root,
             lattice::features::explorer::plugin::explorer_list_dir,
             lattice::features::explorer::plugin::explorer_read_file,
+            lattice::features::explorer::plugin::explorer_read_file_bytes,
             lattice::features::explorer::plugin::explorer_save_file,
             lattice::features::explorer::plugin::explorer_locate_file,
             lattice::features::explorer::plugin::explorer_search,
@@ -136,6 +137,11 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
             lattice::features::git_review::plugin::git_review_rename,
             lattice::features::git_review::plugin::git_review_set_state,
             lattice::features::git_review::plugin::git_review_delete,
+            lattice::features::git_review::plugin::git_review_set_lens,
+            lattice::features::git_review::plugin::git_review_lenses,
+            lattice::features::git_review::plugin::git_review_save_lens,
+            lattice::features::git_review::plugin::git_review_delete_lens,
+            lattice::features::git_review::plugin::git_review_read_rubric_file,
             lattice::features::git_review::plugin::git_review_files,
             lattice::features::git_review::plugin::git_review_file_diff,
             lattice::features::git_review::plugin::git_review_file_at,
@@ -696,6 +702,10 @@ fn render(workspace_root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         .typ::<lattice::features::web::snapshots::WebPageSnapshotLinkEvent>()
         // The payload of `git-review://changed`: an event, so no command returns it.
         .typ::<lattice_core::application::contracts::git_review::ReviewChangedDto>()
+        // Review lens DTOs for lens configuration and saved-lens management.
+        .typ::<lattice_core::application::contracts::git_review::ReviewLensDto>()
+        .typ::<lattice_core::application::contracts::git_review::SavedReviewLensDto>()
+        .typ::<lattice_core::application::contracts::git_review::SaveReviewLensInputDto>()
         // Persisted in `metadata.turn` rather than returned by a command, so it
         // reaches no signature on its own and has to be named here.
         .typ::<lattice::features::conversation::chat::TurnRecordDto>()

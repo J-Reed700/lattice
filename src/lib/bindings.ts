@@ -35,6 +35,19 @@ async explorerReadFile(root: string, path: string) : Promise<Result<ExplorerFile
 }
 },
 /**
+ * Reads raw binary bytes for a file inside an opened Explorer folder root
+ * (images, PDFs, DOCX) with Explorer's known-folder, root-containment, and
+ * symlink checks.
+ */
+async explorerReadFileBytes(root: string, path: string) : Promise<Result<ArrayBuffer, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:explorer|explorer_read_file_bytes", { root, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Saves the text of an edited file, if the file is still the version the
  * editor started from (`expected_fingerprint`); otherwise writes nothing and
  * returns the disk's version. Only a folder in the Explorer's list can be
@@ -247,12 +260,13 @@ async gitReviewListCommits(root: string, head: string, exclude: string | null, p
 }
 },
 /**
- * Makes a review of `comparison` in the repository at `root`, with its first
- * round. A title left out is made from the comparison.
+ * Makes a review of `comparison` (Git repository, document, document
+ * comparison, or Git-less folder), with its first round and optional review
+ * lens. A title left out is made from the comparison.
  */
-async gitReviewCreate(root: string, comparison: ComparisonSpecDto, title: string | null) : Promise<Result<GitReviewDto, ApiError>> {
+async gitReviewCreate(root: string | null, comparison: ComparisonSpecDto, title: string | null, lens: ReviewLensDto | null) : Promise<Result<GitReviewDto, ApiError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_create", { root, comparison, title }) };
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_create", { root, comparison, title, lens }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -332,6 +346,63 @@ async gitReviewSetState(reviewId: string, state: ReviewStateDto) : Promise<Resul
 async gitReviewDelete(reviewId: string, withConversations: boolean) : Promise<Result<null, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_delete", { reviewId, withConversations }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Updates the review lens attached to `review_id` and returns the refreshed
+ * review summary.
+ */
+async gitReviewSetLens(reviewId: string, lens: ReviewLensDto) : Promise<Result<GitReviewDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_set_lens", { reviewId, lens }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Lists all saved reusable review lenses in display order.
+ */
+async gitReviewLenses() : Promise<Result<SavedReviewLensDto[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_lenses") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Creates or updates a saved reusable review lens.
+ */
+async gitReviewSaveLens(input: SaveReviewLensInputDto) : Promise<Result<SavedReviewLensDto, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_save_lens", { input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes a saved reusable review lens by id.
+ */
+async gitReviewDeleteLens(id: string) : Promise<Result<null, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_delete_lens", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Loads a user-picked rubric file from disk (`.md`, `.txt`, `.docx`, `.pdf`)
+ * bounded by `MAX_LENS_RUBRIC_BYTES`.
+ */
+async gitReviewReadRubricFile(path: string) : Promise<Result<string, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin:git-review|git_review_read_rubric_file", { path }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -7199,7 +7270,8 @@ error: string | null;
 degraded: string | null }
 export type CompareTableDto = { columns: string[]; rows: CompareRowDto[]; modelName: string; generatedAt: string }
 /**
- * A comparison as the user asked it: refs and modes, not object ids.
+ * A comparison as the user asked it: refs, documents, folders, or change
+ * requests — not resolved object ids.
  */
 export type ComparisonSpecDto =
 /**
@@ -7231,7 +7303,24 @@ export type ComparisonSpecDto =
 /**
  * A pull or merge request, by its host, project and number.
  */
-{ mode: "change_request"; host: string; project: string; number: number }
+{ mode: "change_request"; host: string; project: string; number: number } |
+/**
+ * Single document review/annotation with no base.
+ */
+{ mode: "document"; head: DocumentSourceDto } |
+/**
+ * Two-document comparison / redline.
+ */
+{ mode: "document_comparison"; base: DocumentSourceDto; head: DocumentSourceDto } |
+/**
+ * Git-less folder review: round 1 snapshots the folder, later rounds
+ * compare against the baseline.
+ */
+{ mode: "folder_baseline"; root: string } |
+/**
+ * Git-less comparison of two folders.
+ */
+{ mode: "folder_comparison"; baseRoot: string; headRoot: string }
 export type CompleteLearningLessonRequestDto = { programId: string; lessonId: string; expectedRevision: number }
 export type ConfirmArchiveSetupRequestDto = { confirmations: WordConfirmationDto[];
 /**
@@ -8048,6 +8137,10 @@ web: boolean;
  */
 typeBucket: string }
 export type DocumentRefDto = { documentId: string; filePath: string; title: string | null }
+/**
+ * Where a reviewed document comes from, on the wire.
+ */
+export type DocumentSourceDto = { kind: "file"; path: string } | { kind: "library"; documentId: string; title: string }
 export type DocumentSpaceMembershipDto = { spaceId: string; spaceName: string; isArchived: boolean; createdAt: string | null }
 /**
  * Domain errors representing business rule violations and entity state problems.
@@ -9284,7 +9377,15 @@ detectedDefaultBranch: string | null; objectFormat: ObjectFormatDto }
  * spelled out rather than flattened so the generated TypeScript stays one
  * plain object type.
  */
-export type GitReviewDto = { id: string; root: string | null; title: string; comparison: ComparisonSpecDto; state: ReviewStateDto; latestSequence: number; filesChanged: number; added: number; removed: number; statsComplete: boolean; openDiscussions: number; draftComments: number; unsentComments: number; updatedAt: number; snapshot: SnapshotDto; staleness: StalenessDto;
+export type GitReviewDto = { id: string; root: string | null; title: string; comparison: ComparisonSpecDto;
+/**
+ * Review lens framing AI passes and checklists for this review.
+ */
+lens?: ReviewLensDto;
+/**
+ * The high-level source family this review reads from.
+ */
+sourceKind?: ReviewSourceKindDto; state: ReviewStateDto; latestSequence: number; filesChanged: number; added: number; removed: number; statsComplete: boolean; openDiscussions: number; draftComments: number; unsentComments: number; updatedAt: number; snapshot: SnapshotDto; staleness: StalenessDto;
 /**
  * The pull or merge request the review is linked to, as it was last
  * read from its host.
@@ -9326,7 +9427,15 @@ export type GitReviewSummaryDto = { id: string;
  * The repository's canonical root; `None` for a change request reviewed
  * without a clone.
  */
-root: string | null; title: string; comparison: ComparisonSpecDto; state: ReviewStateDto;
+root: string | null; title: string; comparison: ComparisonSpecDto;
+/**
+ * Review lens framing AI passes and checklists for this review.
+ */
+lens?: ReviewLensDto;
+/**
+ * The high-level source family this review reads from.
+ */
+sourceKind?: ReviewSourceKindDto; state: ReviewStateDto;
 /**
  * The latest round's number; rounds count from 1.
  */
@@ -12824,6 +12933,14 @@ discussionsChanged: boolean;
 forgeChanged: boolean }
 export type ReviewLearningRecallCardRequestDto = { reviewId: string; programId: string; cardId: string; expectedReviewCount: number; rating: StudyRating; selectedOption: number | null }
 /**
+ * The lens attached to a review, on the wire.
+ */
+export type ReviewLensDto = { kind: ReviewLensKindDto; name: string | null; rubric: string | null }
+/**
+ * Which review framing applies to a review, on the wire.
+ */
+export type ReviewLensKindDto = "auto" | "general" | "code" | "editorial" | "research" | "contract" | "custom"
+/**
  * A section of the lesson: its index and title.
  */
 export type ReviewSectionDto = { index: number; title: string }
@@ -12839,6 +12956,10 @@ export type ReviewSourceDto =
  * The code host's API.
  */
 "forge"
+/**
+ * The high-level source family a review reads from, on the wire.
+ */
+export type ReviewSourceKindDto = "git" | "change_request" | "document" | "document_comparison" | "folder_baseline" | "folder_comparison"
 export type ReviewStateDto = "open" | "done"
 export type ReviewStudyCardRequestDto = { reviewId: string; cardId: string; expectedReviews: number;
 /**
@@ -12969,6 +13090,35 @@ export type SaveOutcomeDto =
  * was written. `text` and `fingerprint` are the disk's version now.
  */
 { kind: "conflict"; fingerprint: string; text: string }
+/**
+ * Input for creating or updating a saved reusable review lens.
+ */
+export type SaveReviewLensInputDto = {
+/**
+ * When present, updates that saved lens; when `None`, creates a new one.
+ */
+id?: string | null; name: string; kind: ReviewLensKindDto; rubric?: string;
+/**
+ * Optional explicit ordering position; when `None`, appends on create or
+ * preserves the existing position on update.
+ */
+position?: number | null }
+/**
+ * A saved reusable review lens stored in `review_lenses`.
+ */
+export type SavedReviewLensDto = { id: string; name: string; kind: ReviewLensKindDto; rubric: string;
+/**
+ * Where it sits in the list; lower comes first.
+ */
+position: number;
+/**
+ * Unix milliseconds.
+ */
+createdAt: number;
+/**
+ * Unix milliseconds.
+ */
+updatedAt: number }
 /**
  * A saved web article's files and the facts the archive keeps about it.
  */
@@ -15067,6 +15217,7 @@ export type CommandArgs = {
 	explorer_list_dir: { root: string; path: string };
 	explorer_locate_file: { root: string; path: string };
 	explorer_read_file: { root: string; path: string };
+	explorer_read_file_bytes: { root: string; path: string };
 	explorer_resolve_root: { path: string };
 	explorer_save_file: { root: string; path: string; expectedFingerprint: string; text: string };
 	explorer_search: { root: string; query: string; regex: boolean; pathPrefix?: string | null; maxResults?: number | null };
@@ -15187,9 +15338,10 @@ export type CommandArgs = {
 	git_review_comment_now: { commentId: string; asFile?: boolean | null };
 	git_review_compose_ai_pass: { reviewId: string; filter: FilterDto };
 	git_review_compose_handoff: { reviewId: string; scope: HandoffScopeDto };
-	git_review_create: { root: string; comparison: ComparisonSpecDto; title?: string | null };
+	git_review_create: { root?: string | null; comparison: ComparisonSpecDto; title?: string | null; lens?: ReviewLensDto | null };
 	git_review_delete: { reviewId: string; withConversations: boolean };
 	git_review_delete_comment: { commentId: string };
+	git_review_delete_lens: { id: string };
 	git_review_delete_preset: { id: string };
 	git_review_discussions: { reviewId: string; path?: string | null };
 	git_review_dismiss_drafts: { commentIds: string[] };
@@ -15202,6 +15354,7 @@ export type CommandArgs = {
 	git_review_forge_projects: { root: string };
 	git_review_get: { reviewId: string };
 	git_review_interdiff: { reviewId: string; path: string; fromSequence: number; options: DiffOptionsDto; extended: boolean };
+	git_review_lenses: void;
 	git_review_list: void | { root?: string | null };
 	git_review_list_change_requests: { project: ForgeProjectDto; query: ChangeRequestQueryDto };
 	git_review_list_commits: { root: string; head: string; exclude?: string | null; path?: string | null; limit?: number | null };
@@ -15212,16 +15365,19 @@ export type CommandArgs = {
 	git_review_open_repository: { path: string };
 	git_review_post_timeline_comment: { reviewId: string; body: string };
 	git_review_presets: void | { root?: string | null };
+	git_review_read_rubric_file: { path: string };
 	git_review_refresh: { reviewId: string };
 	git_review_remove_forge_host: { host: string };
 	git_review_rename: { reviewId: string; title: string };
 	git_review_reorder_presets: { root?: string | null; ids: string[] };
 	git_review_repository_settings: { root: string };
 	git_review_save_forge_host: { host: string; kind: ForgeKindDto; apiBase?: string | null; aliases: string[]; token?: string | null; readOnly?: boolean | null };
+	git_review_save_lens: { input: SaveReviewLensInputDto };
 	git_review_save_preset: { id?: string | null; root?: string | null; name: string; filter: FilterDto };
 	git_review_set_comparison: { reviewId: string; comparison: ComparisonSpecDto };
 	git_review_set_discussion_state: { discussionId: string; state: DiscussionStateDto };
 	git_review_set_forge_resolved: { discussionId: string; resolved: boolean };
+	git_review_set_lens: { reviewId: string; lens: ReviewLensDto };
 	git_review_set_publish_mode: { commentIds: string[]; mode: PublishModeDto };
 	git_review_set_repository_settings: { settings: RepositorySettingsDto };
 	git_review_set_state: { reviewId: string; state: ReviewStateDto };
@@ -15621,6 +15777,7 @@ export type CommandResults = {
 	explorer_list_dir: ExplorerListingDto;
 	explorer_locate_file: string[];
 	explorer_read_file: ExplorerFileDto;
+	explorer_read_file_bytes: ArrayBuffer;
 	explorer_resolve_root: ExplorerRootDto;
 	explorer_save_file: SaveOutcomeDto;
 	explorer_search: ExplorerSearchResultDto;
@@ -15744,6 +15901,7 @@ export type CommandResults = {
 	git_review_create: GitReviewDto;
 	git_review_delete: null;
 	git_review_delete_comment: null;
+	git_review_delete_lens: null;
 	git_review_delete_preset: null;
 	git_review_discussions: DiscussionDto[];
 	git_review_dismiss_drafts: null;
@@ -15756,6 +15914,7 @@ export type CommandResults = {
 	git_review_forge_projects: ForgeProjectDto[];
 	git_review_get: GitReviewDto;
 	git_review_interdiff: FileDiffDto;
+	git_review_lenses: SavedReviewLensDto[];
 	git_review_list: GitReviewSummaryDto[];
 	git_review_list_change_requests: ChangeRequestSummaryDto[];
 	git_review_list_commits: CommitSummaryDto[];
@@ -15766,16 +15925,19 @@ export type CommandResults = {
 	git_review_open_repository: GitRepositoryDto;
 	git_review_post_timeline_comment: TimelineItemDto;
 	git_review_presets: PresetDto[];
+	git_review_read_rubric_file: string;
 	git_review_refresh: RefreshOutcomeDto;
 	git_review_remove_forge_host: null;
 	git_review_rename: null;
 	git_review_reorder_presets: null;
 	git_review_repository_settings: RepositorySettingsDto;
 	git_review_save_forge_host: ForgeHostDto;
+	git_review_save_lens: SavedReviewLensDto;
 	git_review_save_preset: PresetDto;
 	git_review_set_comparison: RefreshOutcomeDto;
 	git_review_set_discussion_state: DiscussionDto;
 	git_review_set_forge_resolved: DiscussionDto;
+	git_review_set_lens: GitReviewDto;
 	git_review_set_publish_mode: null;
 	git_review_set_repository_settings: RepositorySettingsDto;
 	git_review_set_state: null;

@@ -5,8 +5,11 @@ import { IconButton } from '@/components/ui/IconButton';
 import { NavigationTabs } from '@/components/ui/NavigationTabs';
 import { NumberStepper } from '@/components/ui/number-stepper';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import type * as Wire from '@/lib/bindings';
 import { cn } from '@/lib/utils';
 
+import { reviewSourceKindOf, type DomainComparisonSpecDto, type ReviewSourceKindDto } from '../api/reviewTypes';
+import { defaultViewModeFor, isGitSource, isSingleDocumentReview } from '../model/contentKind';
 import { WHITESPACE_PRESETS, whitespacePresetFor } from '../model/diffOptions';
 import { shortcutFor } from '../model/keymap';
 import {
@@ -15,13 +18,31 @@ import {
   MIN_COLUMN_PX,
   useReviewViewStore,
   type ColumnOrder,
+  type ColumnViewMode,
   type ColumnWidth,
   type DiffMode,
 } from '../stores/reviewViewStore';
 
-const DIFF_MODES: ReadonlyArray<{ id: DiffMode; label: string }> = [
+const LEGACY_DIFF_MODES: ReadonlyArray<{ id: DiffMode; label: string }> = [
   { id: 'unified', label: 'Unified' },
   { id: 'split', label: 'Split' },
+];
+
+const SINGLE_DOC_MODES: ReadonlyArray<{ id: ColumnViewMode; label: string }> = [
+  { id: 'document', label: 'Document' },
+  { id: 'unified', label: 'Diff' },
+];
+
+const NON_GIT_COMPARISON_MODES: ReadonlyArray<{ id: ColumnViewMode; label: string }> = [
+  { id: 'redline', label: 'Redline' },
+  { id: 'unified', label: 'Unified' },
+  { id: 'split', label: 'Split' },
+];
+
+const GIT_COMPARISON_MODES: ReadonlyArray<{ id: ColumnViewMode; label: string }> = [
+  { id: 'unified', label: 'Unified' },
+  { id: 'split', label: 'Split' },
+  { id: 'redline', label: 'Redline' },
 ];
 
 const ORDERS: ReadonlyArray<{ value: ColumnOrder; label: string }> = [
@@ -61,16 +82,25 @@ function widthFor(choice: WidthChoice, current: ColumnWidth): ColumnWidth {
   }
 }
 
+export interface ViewControlsProps {
+  /** Active review, used to tailor view modes (Document/Diff, Redline/Unified/Split). */
+  review?: Wire.GitReviewDto;
+  /** Path of the active/focused file so the default mode matches ColumnStrip's `defaultViewModeFor`. */
+  activePath?: string | null;
+  className?: string;
+}
+
 /**
- * How the columns read: unified or split, wrapped or not, how wide they are,
- * what whitespace counts, in which order they come. Presentation only: the
- * diff's content comes from the backend, and these reorder or resize it.
+ * How the columns read: document, redline, unified or split, wrapped or not,
+ * how wide they are, what whitespace counts, in which order they come.
  */
-export function ViewControls({ className }: { className?: string }) {
+export function ViewControls({ review, activePath = null, className }: ViewControlsProps) {
   const view = useReviewViewStore(
     useShallow((state) => ({
       diffMode: state.diffMode,
       setDiffMode: state.setDiffMode,
+      reviewModes: state.reviewModes,
+      setReviewMode: state.setReviewMode,
       wrap: state.wrap,
       toggleWrap: state.toggleWrap,
       diffOptions: state.diffOptions,
@@ -84,15 +114,67 @@ export function ViewControls({ className }: { className?: string }) {
     })),
   );
 
-  return (
-    <div role="group" aria-label="View" className={cn('review-view-controls flex flex-wrap items-center gap-1.5', className)}>
-      <NavigationTabs<DiffMode>
+  const comparison = review ? (review.comparison as DomainComparisonSpecDto) : null;
+  const sourceKind = comparison
+    ? reviewSourceKindOf({
+        sourceKind: (review as { sourceKind?: ReviewSourceKindDto } | undefined)?.sourceKind,
+        comparison,
+      })
+    : null;
+  const singleDoc = comparison !== null && isSingleDocumentReview(comparison);
+  const gitSource = sourceKind === null || isGitSource(sourceKind);
+
+  const reviewOverride = review ? view.reviewModes[review.id] : undefined;
+  const computedDefault: ColumnViewMode =
+    comparison && activePath
+      ? defaultViewModeFor({ comparison, path: activePath, storedDiffMode: view.diffMode })
+      : singleDoc
+        ? 'document'
+        : !gitSource
+          ? 'redline'
+          : view.diffMode;
+  const modeSwitcher = review ? (
+    singleDoc ? (
+      <NavigationTabs<ColumnViewMode>
         label="Diff layout"
         appearance="segmented"
-        value={view.diffMode}
-        options={DIFF_MODES}
-        onValueChange={view.setDiffMode}
+        value={reviewOverride === 'unified' ? 'unified' : 'document'}
+        options={SINGLE_DOC_MODES}
+        onValueChange={(next) => view.setReviewMode(review.id, next)}
       />
+    ) : !gitSource ? (
+      <NavigationTabs<ColumnViewMode>
+        label="Diff layout"
+        appearance="segmented"
+        value={reviewOverride ?? computedDefault}
+        options={NON_GIT_COMPARISON_MODES}
+        onValueChange={(next) => view.setReviewMode(review.id, next)}
+      />
+    ) : (
+      <NavigationTabs<ColumnViewMode>
+        label="Diff layout"
+        appearance="segmented"
+        value={reviewOverride ?? computedDefault}
+        options={GIT_COMPARISON_MODES}
+        onValueChange={(next) => {
+          view.setReviewMode(review.id, next);
+          if (next === 'unified' || next === 'split') view.setDiffMode(next);
+        }}
+      />
+    )
+  ) : (
+    <NavigationTabs<DiffMode>
+      label="Diff layout"
+      appearance="segmented"
+      value={view.diffMode}
+      options={LEGACY_DIFF_MODES}
+      onValueChange={view.setDiffMode}
+    />
+  );
+
+  return (
+    <div role="group" aria-label="View" className={cn('review-view-controls flex flex-wrap items-center gap-1.5', className)}>
+      {modeSwitcher}
       {DIVIDER}
       <div className="flex items-center gap-0.5">
         <IconButton
@@ -148,24 +230,26 @@ export function ViewControls({ className }: { className?: string }) {
         />
       )}
 
-      <Select
-        value={whitespacePresetFor(view.diffOptions).id}
-        onValueChange={(id) => {
-          const preset = WHITESPACE_PRESETS.find((candidate) => candidate.id === id);
-          if (preset) view.setDiffOptions(preset.options);
-        }}
-      >
-        <SelectTrigger aria-label="Whitespace" className={SELECT_CLASS}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {WHITESPACE_PRESETS.map((preset) => (
-            <SelectItem key={preset.id} value={preset.id}>
-              {preset.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      {!singleDoc && (
+        <Select
+          value={whitespacePresetFor(view.diffOptions).id}
+          onValueChange={(id) => {
+            const preset = WHITESPACE_PRESETS.find((candidate) => candidate.id === id);
+            if (preset) view.setDiffOptions(preset.options);
+          }}
+        >
+          <SelectTrigger aria-label="Whitespace" className={SELECT_CLASS}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {WHITESPACE_PRESETS.map((preset) => (
+              <SelectItem key={preset.id} value={preset.id}>
+                {preset.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
 
       <Select
         value={view.columnOrder}

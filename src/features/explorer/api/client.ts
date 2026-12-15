@@ -22,6 +22,16 @@ export const explorerApi = {
   ): Promise<ApiResult<Wire.ExplorerFileDto>> =>
     apiCall('explorer_read_file', { root, path }),
 
+  /** Reads raw bytes of a file inside an Explorer folder root for binary previews. */
+  explorerReadFileBytes: async (
+    root: string,
+    path: string,
+  ): Promise<ApiResult<Uint8Array>> => {
+    const result = await apiCall('explorer_read_file_bytes', { root, path });
+    if (!result.ok) return result;
+    return { ok: true, data: new Uint8Array(result.data) };
+  },
+
   /**
    * Saves the edited text of a file, if the file is still the version `expectedFingerprint`
    * names. When the disk's version has moved on nothing is written, and the reply carries it.

@@ -188,7 +188,7 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
   {
     id: 'studio-review',
     label: 'Studio & Review',
-    description: 'Learning Studio source provenance trust and code review host integrations.',
+    description: 'Learning Studio source provenance trust and optional Review host connections.',
     icon: GraduationCap,
     tabs: [
       {
@@ -200,7 +200,7 @@ export const SETTINGS_DOMAINS: SettingsDomain[] = [
       {
         id: 'code-hosts',
         label: 'Code hosts',
-        description: 'Hosts, tokens kept in the keychain, and whether Lattice may write back.',
+        description: 'Optional GitHub and GitLab hosts, keychain tokens, and write-back permissions for pull and merge requests.',
         component: ForgeHostsTab,
       },
     ],
@@ -577,8 +577,8 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     tabId: 'indexing',
     section: 'Excluded patterns',
     label: 'Excluded patterns',
-    description: 'Skip matching glob patterns such as node_modules, .git, or temp files.',
-    keywords: ['exclude', 'ignore', 'glob', 'patterns', 'node_modules'],
+    description: 'Skip matching file or folder patterns such as drafts, temp files, or node_modules.',
+    keywords: ['exclude', 'ignore', 'glob', 'patterns', 'drafts', 'temp', 'node_modules'],
     elementId: 'excludePattern',
   },
 
@@ -651,9 +651,9 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     id: 'review.codeHosts',
     tabId: 'code-hosts',
     section: 'Code hosts',
-    label: 'Code hosts & review tokens',
-    description: 'Configure GitHub and GitLab hosts, keychain tokens, and review publish permissions.',
-    keywords: ['code hosts', 'forge', 'github', 'gitlab', 'pull request', 'merge request', 'token', 'review'],
+    label: 'Code hosts (optional)',
+    description: 'Optional GitHub and GitLab connections, keychain tokens, and write-back permissions for pull and merge requests.',
+    keywords: ['code hosts', 'forge', 'github', 'gitlab', 'pull request', 'merge request', 'pr', 'mr', 'token', 'keychain', 'review'],
   },
 
   // System — Privacy

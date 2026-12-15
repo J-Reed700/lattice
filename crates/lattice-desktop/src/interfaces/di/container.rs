@@ -312,6 +312,7 @@ impl Container {
             core.database().clone(),
             Arc::clone(core.credentials()),
             core.data_dir(),
+            extraction_workers.clone(),
         );
 
         // Each module builds its own dependencies. Stack frames are independent.

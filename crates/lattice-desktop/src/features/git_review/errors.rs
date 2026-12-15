@@ -21,6 +21,10 @@ pub fn preset_not_found() -> AppError {
     AppError::NotFound("That preset no longer exists.".to_owned())
 }
 
+pub fn lens_not_found() -> AppError {
+    AppError::NotFound("That review lens no longer exists.".to_owned())
+}
+
 /// A review made for a change request needs the code host's API, which PR 3
 /// of the build does not have yet.
 pub fn needs_code_host() -> AppError {

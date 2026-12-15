@@ -23,11 +23,12 @@ mod focus;
 mod forge;
 mod forge_publish;
 mod handoff;
+mod lens;
 mod pass;
 mod repository;
 mod review;
 
-pub use comparison::ComparisonSpecDto;
+pub use comparison::{ComparisonSpecDto, DocumentSourceDto};
 pub use diff::{
     DiffOptionsDto, EolDto, FileDiffDto, FileSideDto, InlineEditDto, LineChangeDto, LineEndingDto,
     LineSpanDto, TextDiffDto, WhitespaceDto,
@@ -50,6 +51,10 @@ pub use forge_publish::{
     FailedCommentDto, PublishModeDto, PublishStateDto, ReviewVerdictDto, SubmitOutcomeDto,
 };
 pub use handoff::{HandoffDto, HandoffScopeDto};
+pub use lens::{
+    ReviewLensDto, ReviewLensKindDto, ReviewSourceKindDto, SaveReviewLensInputDto,
+    SavedReviewLensDto,
+};
 pub use pass::{AiPassDto, AiPassModeDto};
 pub use repository::{
     CommitSummaryDto, GitRepositoryDto, HeadStateDto, ObjectFormatDto, RefKindDto, RefSummaryDto,

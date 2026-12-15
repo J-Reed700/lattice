@@ -120,7 +120,7 @@ export function useAskCodeTangent(): { ask: (anchor: CodeAnchor, question?: stri
       const parentConversationId = await parentThread(api, anchor);
       const dto = unwrapApiResult(await api.createCodeTangent({ parentConversationId, anchor: toWireAnchor(anchor) }));
       const tangent = toCodeTangent(dto);
-      if (!tangent) throw new Error('The tangent was made but is not about code.');
+      if (!tangent) throw new Error('The tangent was made but has no anchored lines.');
       recordTangent(queryClient, dto, tangent);
       const asked = question?.trim();
       if (asked) void sendMessage(asked, tangent.id);

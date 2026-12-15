@@ -7,6 +7,7 @@ import { polyfillRadixSelect } from '@/features/settings/components/radixSelectT
 
 import '@/tests/interactionDom';
 
+import { reviewFixture } from '../../__tests__/fixtures';
 import { useReviewViewStore } from '../../stores/reviewViewStore';
 import { ViewControls } from '../ViewControls';
 
@@ -103,5 +104,58 @@ describe('how the columns read', () => {
     });
     expect(screen.getByRole('combobox', { name: 'Column order' })).toHaveTextContent('Unviewed first');
     expect(screen.getByRole('combobox', { name: 'Whitespace' })).toHaveTextContent('Ignore all whitespace');
+  });
+
+  it('syncs active layout pill with defaultViewModeFor on non-Git folders containing code files', async () => {
+    const user = userEvent.setup();
+    const folderReview = reviewFixture({
+      id: 'r-folder-code',
+      root: '/tmp/scripts',
+      comparison: { mode: 'folder_baseline', root: '/tmp/scripts' },
+      sourceKind: 'folder_baseline',
+    });
+
+    render(
+      <TooltipProvider>
+        <ViewControls review={folderReview} activePath="src/main.rs" />
+      </TooltipProvider>,
+    );
+
+    // Code files in a non-Git folder render in Unified by default, so Unified is selected and Redline is clickable.
+    expect(screen.getByRole('tab', { name: 'Unified', selected: true })).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Redline' }));
+    expect(state().reviewModes['r-folder-code']).toBe('redline');
+    expect(screen.getByRole('tab', { name: 'Redline', selected: true })).toBeInTheDocument();
+  });
+
+  it('keeps Redline session-scoped to one Git review without altering global diffMode or other Git reviews', async () => {
+    const user = userEvent.setup();
+    const reviewA = reviewFixture({ id: 'r-git-a', sourceKind: 'git' });
+    const reviewB = reviewFixture({ id: 'r-git-b', sourceKind: 'git' });
+
+    const { rerender } = render(
+      <TooltipProvider>
+        <ViewControls review={reviewA} activePath="src/lib.rs" />
+      </TooltipProvider>,
+    );
+
+    expect(screen.getByRole('tab', { name: 'Unified', selected: true })).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Redline' }));
+    expect(state().reviewModes['r-git-a']).toBe('redline');
+    expect(state().diffMode).toBe('unified');
+    const persisted = JSON.parse(localStorage.getItem('review.view') ?? 'null') as {
+      state?: Record<string, unknown>;
+    } | null;
+    expect(persisted?.state?.diffMode).toBe('unified');
+    expect(persisted?.state).not.toHaveProperty('reviewModes');
+
+    // Opening another Git review stays on Unified (unaffected by reviewA's Redline choice).
+    rerender(
+      <TooltipProvider>
+        <ViewControls review={reviewB} activePath="src/main.rs" />
+      </TooltipProvider>,
+    );
+    expect(screen.getByRole('tab', { name: 'Unified', selected: true })).toBeInTheDocument();
+    expect(state().reviewModes['r-git-b']).toBeUndefined();
   });
 });

@@ -97,7 +97,7 @@ describe('ExplorerCode: the file\'s tangents', () => {
     h.tangents = [tangent('t1', 2, 1, '    gone();')];
     showCode();
 
-    expect(marks()[0]?.getAttribute('aria-label')).toBe('Tangent: Tangent t1. The code has changed since it was asked.');
+    expect(marks()[0]?.getAttribute('aria-label')).toBe('Tangent: Tangent t1. The file has changed since it was asked.');
     expect(marks()[0]).toHaveAttribute('data-muted', 'true');
   });
 

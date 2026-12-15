@@ -18,14 +18,17 @@ use super::reanchor::{reanchor_discussions, Reanchoring};
 use super::repository::{self, ReviewRecord, SnapshotAppend, SnapshotRecord};
 use super::service::{blocking, folder_key, fresh_id, root_key, validated_title, GitReviewService};
 use super::session::{Captured, ReviewSession};
+use super::sources;
 use lattice_core::application::contracts::git_review::{
     GitReviewDto, RefreshOutcomeDto, StalenessDto,
 };
 use lattice_core::domain::git_review::comparison::default_title;
 use lattice_core::domain::git_review::{
-    BlobId, ComparisonSpec, DiscussionId, FileChange, ReviewId, ReviewState, SnapshotId,
+    BlobId, ComparisonSpec, DiscussionId, FileChange, ReviewId, ReviewLens, ReviewState, Side,
+    SnapshotId,
 };
-use lattice_core::shared::Result;
+use lattice_core::shared::{AppError, Result};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// What a refresh found.
@@ -44,19 +47,42 @@ enum Round {
 
 impl GitReviewService {
     /// Makes a review of `asked` in the repository at `root`, with its first
-    /// round.
+    /// round and the default [`ReviewLens::default`].
     pub async fn create(
         &self,
         root: &str,
         asked: ComparisonSpec,
         title: Option<String>,
     ) -> Result<GitReviewDto> {
+        self.create_with_lens(Some(root), asked, title, None).await
+    }
+
+    /// Makes a review of `asked` (Git repository, document, document
+    /// comparison, or Git-less folder), with its first round and optional
+    /// [`ReviewLens`].
+    pub async fn create_with_lens(
+        &self,
+        root: Option<&str>,
+        asked: ComparisonSpec,
+        title: Option<String>,
+        lens: Option<ReviewLens>,
+    ) -> Result<GitReviewDto> {
         asked.validate()?;
         refuse_change_request(&asked)?;
+        let lens = lens.unwrap_or_default();
+        lens.validate()?;
         let title = title
             .filter(|title| !title.trim().is_empty())
             .map(|title| validated_title(&title))
             .transpose()?;
+        if !asked.is_git() {
+            return self.create_non_git(asked, title, lens).await;
+        }
+        let Some(root) = root.filter(|value| !value.trim().is_empty()) else {
+            return Err(AppError::InvalidInput(
+                "Choose a folder by its full path.".to_owned(),
+            ));
+        };
         let session = self.session(root).await?;
         let root = folder_key(&session)?;
         let settings = self.settings(&root).await?;
@@ -68,6 +94,7 @@ impl GitReviewService {
             title: title
                 .unwrap_or_else(|| default_title(&asked, captured.default_branch.as_deref())),
             comparison: asked,
+            lens,
             state: ReviewState::Open,
             created_at: now,
             updated_at: now,
@@ -79,6 +106,64 @@ impl GitReviewService {
         };
         repository::create_review(&self.database, &review, &snapshot, &captured.files, &keep)
             .await?;
+        self.review_dto(&review.id, StalenessDto::FRESH).await
+    }
+
+    async fn create_non_git(
+        &self,
+        asked: ComparisonSpec,
+        title: Option<String>,
+        lens: ReviewLens,
+    ) -> Result<GitReviewDto> {
+        let documents = self.documents_port()?;
+        let sink = sources::BlobSink::for_new_review(self.kept_limits.folder_batch_bytes);
+        let captured = sources::capture_non_git(
+            &asked,
+            documents.as_ref(),
+            self.diff_port().as_ref(),
+            None,
+            sink,
+        )
+        .await?;
+        let now = self.now();
+        let review = ReviewRecord {
+            id: fresh_id(ReviewId::parse)?,
+            root: captured.root,
+            title: title.unwrap_or_else(|| default_title(&asked, None)),
+            comparison: asked,
+            lens,
+            state: ReviewState::Open,
+            created_at: now,
+            updated_at: now,
+        };
+        let snapshot = SnapshotRecord {
+            id: fresh_id(SnapshotId::parse)?,
+            review_id: review.id.clone(),
+            sequence: 1,
+            base_commit: None,
+            merge_base: None,
+            head_kind: captured.head_kind,
+            head_commit: None,
+            fingerprint: captured.fingerprint,
+            truncated: captured.truncated,
+            created_at: now,
+        };
+        let (inline_blobs, spooled_blobs) = captured.blobs.into_parts();
+        let keep = Keep {
+            blobs: &inline_blobs,
+            review_bytes: self.kept_limits.review_bytes,
+        };
+        repository::create_review(&self.database, &review, &snapshot, &captured.files, &keep)
+            .await?;
+        if let Some(spool) = spooled_blobs {
+            if let Err(error) = spool
+                .flush_to_database(&self.database, &review.id, now)
+                .await
+            {
+                let _ = repository::delete_review(&self.database, &review.id).await;
+                return Err(error);
+            }
+        }
         self.review_dto(&review.id, StalenessDto::FRESH).await
     }
 
@@ -114,11 +199,16 @@ impl GitReviewService {
         let (review, latest) = repository::review_with_latest(&self.database, id)
             .await?
             .ok_or_else(review_not_found)?;
-        if asked.is_some() {
-            review.comparison.check_replaceable()?;
+        if let Some(next_spec) = asked.as_ref() {
+            review.comparison.check_replaceable_with(next_spec)?;
         }
         let comparison = asked.unwrap_or_else(|| review.comparison.clone());
         let comparison_changes = comparison != review.comparison;
+        if !comparison.is_git() {
+            return self
+                .next_non_git_round(&review, &latest, comparison, comparison_changes)
+                .await;
+        }
         let session = self.session_for(&review).await?;
         let settings = self.settings(&folder_key(&session)?).await?;
         let stored = repository::review_discussions(&self.database, id).await?;
@@ -200,6 +290,7 @@ impl GitReviewService {
                 snapshot: &snapshot,
                 files: &captured.files,
                 comparison: comparison_changes.then_some(&comparison),
+                root: None,
                 title: title.as_deref(),
                 anchors: &reanchoring.updates,
                 discussions_read: &read,
@@ -242,6 +333,168 @@ impl GitReviewService {
         .await
     }
 
+    /// Refreshes or switches a non-Git review (document, document comparison,
+    /// folder baseline, or folder comparison) and re-anchors its discussions
+    /// atomically using `kept_blobs`.
+    async fn next_non_git_round(
+        &self,
+        review: &ReviewRecord,
+        latest: &SnapshotRecord,
+        comparison: ComparisonSpec,
+        comparison_changes: bool,
+    ) -> Result<RefreshOutcomeDto> {
+        let documents = self.documents_port()?;
+        let stored = repository::review_discussions(&self.database, &review.id).await?;
+        let discussed_paths: HashSet<lattice_core::domain::git_review::RepoPath> = stored
+            .iter()
+            .map(|discussion| discussion.anchor.path.clone())
+            .collect();
+        let same_folder_baseline = !comparison_changes
+            && matches!(
+                (&review.comparison, &comparison),
+                (
+                    ComparisonSpec::FolderBaseline { root: prev },
+                    ComparisonSpec::FolderBaseline { root: next },
+                ) if prev == next
+            );
+        let baseline_files = if same_folder_baseline {
+            repository::latest_folder_baseline_files(&self.database, &review.id).await?
+        } else {
+            None
+        };
+        let baseline_ref = baseline_files
+            .as_deref()
+            .map(|files| sources::FolderBaselineInput {
+                files,
+                discussed_paths: &discussed_paths,
+                db: &self.database,
+                review_id: &review.id,
+            });
+        let now = self.now();
+        let sink = sources::BlobSink::for_existing_review(
+            &self.database,
+            &review.id,
+            now,
+            self.kept_limits.folder_batch_bytes,
+        );
+        let captured = sources::capture_non_git(
+            &comparison,
+            documents.as_ref(),
+            self.diff_port().as_ref(),
+            baseline_ref,
+            sink,
+        )
+        .await?;
+        if !comparison_changes
+            && same_non_git_fingerprint(&latest.fingerprint, &captured.fingerprint)
+        {
+            return Ok(RefreshOutcomeDto {
+                review: self.review_dto(&review.id, StalenessDto::FRESH).await?,
+                moved: 0,
+                outdated: 0,
+                file_gone: 0,
+            });
+        }
+
+        let (inline_blobs, _) = captured.blobs.into_parts();
+        let read: Vec<DiscussionId> = stored
+            .iter()
+            .map(|discussion| discussion.id.clone())
+            .collect();
+        let next = fresh_id(SnapshotId::parse)?;
+        let reanchoring = if stored.is_empty() {
+            Reanchoring::default()
+        } else {
+            let anchored_blobs: HashSet<BlobId> = stored
+                .iter()
+                .filter_map(|discussion| discussion.anchor.blob.clone())
+                .collect();
+            let mut needed_set: HashSet<BlobId> = anchored_blobs.clone();
+            for file in &captured.files {
+                let touches_discussion = discussed_paths.contains(&file.path)
+                    || file
+                        .renamed_from()
+                        .is_some_and(|old| discussed_paths.contains(old))
+                    || discussed_paths.contains(file.path_on(Side::Base))
+                    || file
+                        .new
+                        .as_ref()
+                        .is_some_and(|new| anchored_blobs.contains(&new.id));
+                if touches_discussion {
+                    if let Some(old) = &file.old {
+                        needed_set.insert(old.id.clone());
+                    }
+                    if let Some(new) = &file.new {
+                        needed_set.insert(new.id.clone());
+                    }
+                }
+            }
+            let needed_blobs: Vec<BlobId> = needed_set.iter().cloned().collect();
+            let mut kept_texts =
+                repository::kept_texts(&self.database, &review.id, &needed_blobs).await?;
+            for blob in &inline_blobs {
+                if needed_set.contains(&blob.id) {
+                    kept_texts.insert(blob.id.clone(), blob.text.clone());
+                }
+            }
+            let session = self.kept_only_session(kept_texts);
+            let files = captured.files.clone();
+            let next_id = next.clone();
+            blocking(move || {
+                Ok(reanchor_discussions(
+                    &session,
+                    &stored,
+                    &files,
+                    &sources::non_git_sources(),
+                    &next_id,
+                    None,
+                ))
+            })
+            .await?
+        };
+        let title = comparison_changes
+            .then(|| retitled(review, &comparison, None))
+            .flatten();
+        let snapshot = SnapshotRecord {
+            id: next,
+            review_id: review.id.clone(),
+            sequence: latest.sequence.saturating_add(1),
+            base_commit: None,
+            merge_base: None,
+            head_kind: captured.head_kind,
+            head_commit: None,
+            fingerprint: captured.fingerprint,
+            truncated: captured.truncated,
+            created_at: now,
+        };
+        let keep = Keep {
+            blobs: &inline_blobs,
+            review_bytes: self.kept_limits.review_bytes,
+        };
+        repository::append_snapshot(
+            &self.database,
+            &SnapshotAppend {
+                review: &review.id,
+                snapshot: &snapshot,
+                files: &captured.files,
+                comparison: comparison_changes.then_some(&comparison),
+                root: comparison_changes.then_some(captured.root.as_deref()),
+                title: title.as_deref(),
+                anchors: &reanchoring.updates,
+                discussions_read: &read,
+                keep: &keep,
+                now,
+            },
+        )
+        .await?;
+        Ok(RefreshOutcomeDto {
+            review: self.review_dto(&review.id, StalenessDto::FRESH).await?,
+            moved: reanchoring.moved,
+            outdated: reanchoring.outdated,
+            file_gone: reanchoring.file_gone,
+        })
+    }
+
     /// Whether the repository has moved on from the round, and how: a head
     /// that is another commit (with how many new commits it has), or a base,
     /// staged files or files on disk that differ.
@@ -254,6 +507,9 @@ impl GitReviewService {
         review: &ReviewRecord,
         snapshot: &SnapshotRecord,
     ) -> Result<StalenessDto> {
+        if !review.comparison.is_git() {
+            return Ok(StalenessDto::FRESH);
+        }
         if let ComparisonSpec::ChangeRequest(request) = &review.comparison {
             return self
                 .change_request_staleness(review, snapshot, request)
@@ -301,6 +557,21 @@ impl GitReviewService {
             })
         })
         .await
+    }
+}
+
+/// Compares two non-Git snapshot fingerprints, treating `folder-base:<hash>`
+/// (clean baseline capture) and `folder:<hash>` (refresh capture) as identical
+/// when the tree hash matches so an unchanged refresh stays on the current
+/// round.
+fn same_non_git_fingerprint(stored: &str, current: &str) -> bool {
+    fn normalize(fp: &str) -> Option<&str> {
+        fp.strip_prefix("folder-base:")
+            .or_else(|| fp.strip_prefix("folder:"))
+    }
+    match (normalize(stored), normalize(current)) {
+        (Some(a), Some(b)) => a == b,
+        _ => stored == current,
     }
 }
 

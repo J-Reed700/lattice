@@ -1,14 +1,14 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
-import { FolderOpen, GitCompareArrows } from 'lucide-react';
+import { ArrowRight, FileText, FolderOpen, GitCompareArrows, Table2 } from 'lucide-react';
 
-import { Button } from '@/components/ui/button';
 import { PageHeader, SectionHeading } from '@/components/ui/PageHeader';
 import { useExplorerFolders } from '@/features/explorer';
 import { useAppNavigate } from '@/hooks/useAppNavigate';
 import type * as Wire from '@/lib/bindings';
-import { cn } from '@/lib/utils';
 
+import { DocumentReviewDialog } from './DocumentReviewDialog';
+import { FolderReviewDialog } from './FolderReviewDialog';
 import { RecentReviews } from './RecentReviews';
 import { RepositoryRow } from './RepositoryRow';
 import { useRepositories, useReviews } from '../api/queries';
@@ -26,17 +26,20 @@ interface Listed {
   asked: boolean;
 }
 
+type StartDialog = 'document' | 'folder' | null;
+
 /**
- * Review with no review open: the repositories among the folders Explorer
- * knows (each asked whether it is one, and left out quietly when it isn't),
- * one click to review either uncommitted changes or the branch, and the
- * reviews already made.
+ * Domain-agnostic Review start screen: launch a document/draft review or
+ * redline, a Git-less folder review, or a Git repository review; resume recent
+ * reviews across every source kind; and open Explorer's Git repositories when
+ * any are present.
  */
 export function ReviewStart({ root }: ReviewStartProps) {
   const navigate = useAppNavigate();
   const folders = useExplorerFolders();
   const reviews = useReviews(null);
   const { choose, choosing } = useChooseRepository();
+  const [dialog, setDialog] = useState<StartDialog>(null);
 
   const candidates = useMemo(() => {
     const picked = (folders.folders ?? []).filter((folder) => folder.exists).map((folder) => folder.root);
@@ -57,27 +60,16 @@ export function ReviewStart({ root }: ReviewStartProps) {
   const looking = reviews.isPending || probes.some((probe) => probe.isPending);
   const unopened = root !== null ? probes[candidates.indexOf(root)] : undefined;
   const recent = reviews.data ?? [];
-  const empty = !looking && repositories.length === 0 && recent.length === 0;
 
-  // The page's own height, so a long list scrolls here (as the Dashboard does) and is not clipped by the window.
   return (
     <div
       aria-busy={looking || undefined}
-      className={cn(
-        'flex h-full min-h-0 justify-center overflow-y-auto bg-bg px-6 py-10',
-        empty ? 'items-center' : 'items-start',
-      )}
+      className="flex h-full min-h-0 items-start justify-center overflow-y-auto bg-bg px-6 py-10"
     >
-      <div className={cn('w-full', empty ? 'max-w-[640px]' : 'max-w-[960px]')}>
+      <div className="w-full max-w-[960px]">
         <PageHeader
           title="Review"
-          description="Read a repository's changes the way a wide screen allows: one column per file, side by side. Lattice only reads the repository and never changes it."
-          actions={
-            <Button type="button" disabled={choosing} onClick={() => void choose()}>
-              <FolderOpen aria-hidden="true" />
-              {choosing ? 'Opening…' : 'Choose a folder…'}
-            </Button>
-          }
+          description="Read, redline, and annotate documents, folders, or code changes side by side."
         />
 
         {unopened?.isError && root !== null && (
@@ -86,27 +78,73 @@ export function ReviewStart({ root }: ReviewStartProps) {
           </p>
         )}
 
-        {empty && (
-          <div className="rounded-xl border border-border-subtle bg-surface p-6">
-            <div className="flex items-start gap-4">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-muted text-accent ring-1 ring-inset ring-accent/12">
-                <GitCompareArrows className="h-5 w-5" strokeWidth={1.65} aria-hidden="true" />
+        <section aria-label="Start a review">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <button
+              type="button"
+              onClick={() => setDialog('document')}
+              className="group flex flex-col items-start rounded-xl border border-border-subtle bg-surface p-5 text-left transition-colors duration-fast hover:border-border-strong hover:bg-surface-raised/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent-muted text-accent ring-1 ring-inset ring-accent/12">
+                <FileText className="h-4.5 w-4.5" strokeWidth={1.7} aria-hidden="true" />
               </span>
-              <div className="min-w-0 flex-1">
-                <h2 className="font-sans text-[15px] font-semibold tracking-[-0.02em] text-text-primary">
-                  Pick a repository to review
-                </h2>
-                <p className="mt-1.5 text-sm leading-relaxed text-text-secondary">
-                  Choose a folder that is a git repository, or one inside it. Folders you have opened in Explorer show here when they
-                  are repositories.
-                </p>
-              </div>
-            </div>
+              <span className="mt-3.5 font-sans text-[15px] font-semibold tracking-[-0.015em] text-text-primary">
+                Document or Draft
+              </span>{' '}
+              <span className="mt-1 text-xs leading-relaxed text-text-secondary">
+                Read and annotate a single document, or redline two versions from disk or your Library.
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDialog('folder')}
+              className="group flex flex-col items-start rounded-xl border border-border-subtle bg-surface p-5 text-left transition-colors duration-fast hover:border-border-strong hover:bg-surface-raised/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent-muted text-accent ring-1 ring-inset ring-accent/12">
+                <FolderOpen className="h-4.5 w-4.5" strokeWidth={1.7} aria-hidden="true" />
+              </span>
+              <span className="mt-3.5 font-sans text-[15px] font-semibold tracking-[-0.015em] text-text-primary">
+                Folder
+              </span>{' '}
+              <span className="mt-1 text-xs leading-relaxed text-text-secondary">
+                Snapshot a folder to track edits across rounds without Git, or compare two folders.
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={choosing}
+              onClick={() => void choose()}
+              className="group flex flex-col items-start rounded-xl border border-border-subtle bg-surface p-5 text-left transition-colors duration-fast hover:border-border-strong hover:bg-surface-raised/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent-muted text-accent ring-1 ring-inset ring-accent/12">
+                <GitCompareArrows className="h-4.5 w-4.5" strokeWidth={1.7} aria-hidden="true" />
+              </span>
+              <span className="mt-3.5 font-sans text-[15px] font-semibold tracking-[-0.015em] text-text-primary">
+                {choosing ? 'Opening…' : 'Choose a repository…'}
+              </span>{' '}
+              <span className="mt-1 text-xs leading-relaxed text-text-secondary">
+                Open a local repository to inspect diffs, branches, commits, or linked change requests.
+              </span>
+            </button>
           </div>
-        )}
+
+          <div className="mt-3 flex justify-end">
+            <button
+              type="button"
+              onClick={() => navigate('/compare')}
+              className="inline-flex items-center gap-1.5 rounded-sm px-1 py-0.5 text-xs text-text-muted transition-colors hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Compare documents in a table
+              <ArrowRight className="h-3 w-3" aria-hidden="true" />
+            </button>
+          </div>
+        </section>
 
         {repositories.length > 0 && (
-          <section aria-label="Repositories">
+          <section aria-label="Repositories" className="mt-8">
             <SectionHeading>Repositories</SectionHeading>
             <ul className="border-t border-border-subtle">
               {repositories.map(({ repository, asked }) => (
@@ -129,6 +167,9 @@ export function ReviewStart({ root }: ReviewStartProps) {
           </section>
         )}
       </div>
+
+      {dialog === 'document' && <DocumentReviewDialog onClose={() => setDialog(null)} />}
+      {dialog === 'folder' && <FolderReviewDialog onClose={() => setDialog(null)} />}
     </div>
   );
 }

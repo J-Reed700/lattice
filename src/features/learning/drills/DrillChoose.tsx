@@ -52,10 +52,14 @@ function Choice({ name, value, checked, disabled = false, onSelect, title, detai
   );
 }
 
-const MODES: readonly { id: DrillMode; title: string; detail: string }[] = [
-  { id: 'practice', title: 'Practice', detail: 'Untimed. Take the time to find each issue and say why it matters.' },
-  { id: 'interview', title: 'Timed', detail: 'Against the clock, as in an interview: find the issue that matters most first, and say it clearly.' },
-];
+function modesFor(passage: boolean): readonly { id: DrillMode; title: string; detail: string }[] {
+  const thing = passage ? 'error' : 'issue';
+  const setting = passage ? 'an exam' : 'an interview';
+  return [
+    { id: 'practice', title: 'Practice', detail: `Untimed. Take the time to find each ${thing} and say why it matters.` },
+    { id: 'interview', title: 'Timed', detail: `Against the clock, as in ${setting}: find the ${thing} that matters most first, and say it clearly.` },
+  ];
+}
 
 const READING = 'Reading the course’s lessons…';
 const CODE_DETAIL = 'Code you did not write, built on the lesson’s ideas, as you would review a pull request.';
@@ -277,7 +281,7 @@ export function DrillChoose({ programId, options, onChange, onStart, onOpenAttem
         <fieldset>
           <legend className="text-xs font-semibold text-text-primary">Mode</legend>
           <div className="mt-2 grid gap-3 sm:grid-cols-2">
-            {MODES.map((mode) => (
+            {modesFor(passage).map((mode) => (
               <Choice
                 key={mode.id}
                 name="drill-mode"

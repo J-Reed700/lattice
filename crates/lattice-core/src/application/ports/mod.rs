@@ -56,6 +56,7 @@ pub mod query_interpreter;
 pub mod recent_documents_port;
 pub mod reference_snapshots;
 pub mod repository_port;
+pub mod review_document;
 pub mod search_engines;
 pub mod settings_port;
 pub mod settings_reader;
@@ -129,6 +130,7 @@ pub use ocr_port::{NoopOcr, OcrError, OcrPort};
 pub use recent_documents_port::RecentDocumentsRepositoryPort;
 pub use reference_snapshots::{ReferenceSnapshot, ReferenceSnapshotPort};
 pub use repository_port::RepositoryPort;
+pub use review_document::{ReviewDocumentContent, ReviewDocumentPort};
 pub use search_engines::{BM25SearchTrait, SearchServiceTrait};
 pub use settings_port::merge_json_update;
 #[cfg(any(test, feature = "test-support"))]

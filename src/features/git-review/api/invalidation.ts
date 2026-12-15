@@ -29,6 +29,11 @@ export function reviewListed(client: QueryClient, reviewId: string): Promise<voi
   return invalidate(client, [gitReviewKeys.reviewLists, gitReviewKeys.review(reviewId)]);
 }
 
+/** Saved reusable review lenses changed (created, edited, or deleted). */
+export function lensesChanged(client: QueryClient): Promise<void> {
+  return invalidate(client, [gitReviewKeys.lenses]);
+}
+
 /**
  * A review was deleted. The lists lose it, and its chats go with it when asked,
  * so the conversation lists change too, and the tangents on code, which hang

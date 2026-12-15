@@ -5,7 +5,7 @@ use super::{is_submodule, Measured, ReviewSession};
 use crate::features::git_review::diff_cache::{DiffKey, FileDiff};
 use crate::features::git_review::fingerprint::{is_kept, Sources};
 use lattice_core::application::ports::git_repository::{
-    BlobSource, FileText, ReadLimits, TreeSource,
+    BlobSource, FileText, LineEnding, ReadLimits, TreeSource,
 };
 use lattice_core::domain::git_review::{
     BlobId, BlobRef, CommitId, DiffOptions, FileChange, FileMode, LineMap, LineStats, RepoPath,
@@ -153,6 +153,28 @@ impl ReviewSession {
             let recorded = file.blob_on(side);
             if let Some(version) = recorded.and_then(|recorded| self.kept.file_text(&recorded.id)) {
                 return Ok(Some(version));
+            }
+            // Non-Git review session (no repository and no remote): serve
+            // binary metadata directly instead of falling through to git().
+            if self.repository.is_none() && self.remote.is_none() {
+                if let Some(recorded) = recorded {
+                    if file.binary {
+                        return Ok(Some(FileText {
+                            id: recorded.id.clone(),
+                            text: None,
+                            binary: true,
+                            too_large: false,
+                            lossy: false,
+                            line_ending: LineEnding::Lf,
+                            line_count: 0,
+                            size: recorded.size.unwrap_or(0),
+                        }));
+                    }
+                    return Err(AppError::InvalidState(format!(
+                        "The stored text for {} is no longer available. Refresh to reload it.",
+                        file.path
+                    )));
+                }
             }
         }
         let text = match self.git().and_then(|git| git.read(&source, limits)) {

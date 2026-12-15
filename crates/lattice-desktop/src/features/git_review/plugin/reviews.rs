@@ -6,9 +6,9 @@ use super::args;
 use crate::interfaces::di::Container;
 use lattice_core::application::contracts::git_review::{
     CommitSummaryDto, ComparisonSpecDto, GitRepositoryDto, GitReviewDto, GitReviewSummaryDto,
-    RefSummaryDto, RefreshOutcomeDto, ReviewStateDto,
+    RefSummaryDto, RefreshOutcomeDto, ReviewLensDto, ReviewStateDto,
 };
-use lattice_core::domain::git_review::ComparisonSpec;
+use lattice_core::domain::git_review::{ComparisonSpec, ReviewLens};
 use lattice_core::shared::ipc::ApiError;
 use tauri::State;
 
@@ -60,21 +60,24 @@ pub async fn git_review_list_commits(
         .await?)
 }
 
-/// Makes a review of `comparison` in the repository at `root`, with its first
-/// round. A title left out is made from the comparison.
+/// Makes a review of `comparison` (Git repository, document, document
+/// comparison, or Git-less folder), with its first round and optional review
+/// lens. A title left out is made from the comparison.
 #[tauri::command]
 #[specta::specta]
 pub async fn git_review_create(
-    root: String,
+    root: Option<String>,
     comparison: ComparisonSpecDto,
     title: Option<String>,
+    lens: Option<ReviewLensDto>,
     container: State<'_, Container>,
 ) -> Result<GitReviewDto, ApiError> {
     let comparison = ComparisonSpec::try_from(comparison)?;
+    let lens = lens.map(ReviewLens::try_from).transpose()?;
     Ok(container
         .git_review()
         .snapshots()
-        .create(&root, comparison, title)
+        .create(root.as_deref(), comparison, title, lens)
         .await?)
 }
 
