@@ -9,9 +9,47 @@ import {
   type RefObject,
 } from 'react';
 
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
 
 import { registerMessageMountRequester } from '@/utils/chatMessageNavigation';
+
+type MeasureInternals = {
+  _measureElement?: (node: Element, entry: ResizeObserverEntry | undefined) => void;
+};
+const guardedVirtualizers = new WeakSet<object>();
+
+/**
+ * Stop a row React has already removed from taking over the live row now at
+ * its index.
+ *
+ * In @tanstack/virtual-core 3.13, a ResizeObserver entry is handled a frame
+ * after it arrives (`useAnimationFrameWithResizeObserver`), and the library
+ * finds the row by reading the node's `data-index` at that point. When React
+ * has swapped the row out in the meantime (the streamed reply replaced by the
+ * saved one, a message regenerated or deleted), the detached node still holds
+ * the old index. The library then took it for the row now at that index: it
+ * stopped observing the live row and cached the detached one under its key.
+ * The live row never got measured again, so as it grew (the rest of the
+ * answer, its actions, the next question's "Thinking…") the rows below it were
+ * drawn on top of it until a resize or a remount. Newer releases skip detached
+ * nodes the same way (`measureEntry` in virtual-core 3.21); this can go once
+ * we upgrade.
+ */
+function ignoreDetachedRows(virtualizer: Virtualizer<HTMLElement, Element>) {
+  if (guardedVirtualizers.has(virtualizer)) return;
+  guardedVirtualizers.add(virtualizer);
+  const internals = virtualizer as unknown as MeasureInternals;
+  const measure = internals._measureElement;
+  if (typeof measure !== 'function') return;
+  internals._measureElement = (node, entry) => {
+    if (!node.isConnected) {
+      // Let the library stop observing every detached row and drop them from its cache.
+      virtualizer.measureElement(null);
+      return;
+    }
+    measure(node, entry);
+  };
+}
 
 export interface VirtualizedMessageListHandle {
   scrollToIndex: (index: number, options?: { align?: 'auto' | 'center' | 'end' | 'start'; behavior?: 'auto' | 'smooth' }) => void;
@@ -48,6 +86,7 @@ function VirtualizedMessageListImpl<T>(
     // so the browser never reports a resize loop to the global error handler.
     useAnimationFrameWithResizeObserver: true,
   });
+  ignoreDetachedRows(virtualizer);
   const refreshFrameRef = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [, rerender] = useReducer((count: number) => count + 1, 0);

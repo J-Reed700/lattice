@@ -45,9 +45,10 @@ export function ScopeBar({
   const line = useExplorerStore((state) => state.selection?.startLine ?? null);
   const divider = <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border-subtle" />;
   return (
-    // A container, so a narrow bar keeps its controls in reach: the folder's name gives way, and the
-    // switch and Close folder show only their icons.
-    <div className="@container flex h-11 shrink-0 items-center gap-1.5 border-b border-border-subtle bg-surface px-3">
+    // A container, so a narrow bar keeps its controls in reach: the folder's name gives way, the index
+    // pill shortens to a word, and the switch and Close folder show only their icons. Whatever still
+    // does not fit is clipped here, never drawn over the chat header beside the bar.
+    <div className="@container flex h-11 min-w-0 shrink-0 items-center gap-1.5 overflow-hidden border-b border-border-subtle bg-surface px-3">
       {onToggleTree && (
         <button
           type="button"
