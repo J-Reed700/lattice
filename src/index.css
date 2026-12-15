@@ -505,11 +505,14 @@
   }
   .claim-contradicted.is-lit { background: hsl(var(--danger-muted) / 0.7); }
 
-  /* The chat thread: a page, and where the panel is wide enough, a margin
-     beside it that holds each answer's evidence. The margin exists only once
-     there is a thread, so an empty chat stays centred. */
-  .chat-panel { container: chat-panel / inline-size; }
-  .chat-column { max-width: clamp(680px, 72vw, 900px); }
+  /* The chat thread: a centered reading column (always aligned at 50% with the
+     composer), with an evidence margin in the right gutter once the panel is
+     wide enough to hold it symmetrically without shifting the prose off-center. */
+  .chat-panel {
+    container: chat-panel / inline-size;
+    --chat-measure: clamp(680px, 72vw, 900px);
+  }
+  .chat-column { max-width: var(--chat-measure); }
   /* The thread scrolls up under the bar above it (citations, tangents). Fade
      its top edge so a half-scrolled action row dissolves instead of being cut
      off hard against the bar's border. */
@@ -558,15 +561,20 @@
   .evidence-note:hover .evidence-note-number,
   .evidence-note[data-active] .evidence-note-number { background: hsl(var(--accent)); color: hsl(var(--accent-fg)); }
 
-  @container chat-panel (min-width: 1100px) {
-    .chat-panel[data-thread] .chat-column { max-width: 1180px; }
+  @container chat-panel (min-width: 1500px) {
+    .chat-panel[data-thread] .chat-thread-column { max-width: none; }
     .chat-panel[data-thread] .chat-turn-grid {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 272px;
-      column-gap: 32px;
+      grid-template-columns: minmax(0, 1fr) minmax(0, var(--chat-measure)) minmax(0, 1fr);
     }
-    .chat-panel[data-thread] .chat-beside-margin { padding-right: 328px; }
-    .chat-panel[data-thread] .evidence-margin { display: block; }
+    .chat-panel[data-thread] .chat-turn-main { grid-column: 2; }
+    .chat-panel[data-thread] .evidence-margin {
+      grid-column: 3;
+      display: block;
+      width: min(272px, calc(100% - 2rem));
+      margin-left: 0.75rem;
+      margin-right: 1.25rem;
+    }
     .chat-panel[data-thread] .chat-turn:has(.evidence-margin) .evidence-inline { display: none; }
   }
 
