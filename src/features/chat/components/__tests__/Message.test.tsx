@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Message } from '@/features/chat/components/Message';
@@ -27,6 +27,8 @@ const regenerateResponse = vi.fn().mockResolvedValue('answered');
 const sendMessage = vi.fn().mockResolvedValue(undefined);
 const retryFailedMessage = vi.fn().mockResolvedValue(undefined);
 const dismissFailedMessage = vi.fn();
+const deleteMessage = vi.fn().mockResolvedValue(undefined);
+let latestOnDelete: (() => void | Promise<void>) | undefined;
 
 vi.mock('@/shared/conversations/conversationsStore', () => ({
   useConversationsStore: (selector: (_state: unknown) => unknown) => selector({
@@ -37,6 +39,7 @@ vi.mock('@/shared/conversations/conversationsStore', () => ({
     sendMessage,
     retryFailedMessage,
     dismissFailedMessage,
+    deleteMessage,
   }),
 }));
 vi.mock('react-router', async () => {
@@ -86,7 +89,12 @@ vi.mock('@/features/chat/components/actions/ClaimActionsPopover', () => ({
     <div role="dialog" aria-label="Claim actions">{verdict.sentence}</div>
   ),
 }));
-vi.mock('@/features/chat/components/MessageActions', () => ({ MessageActions: () => null }));
+vi.mock('@/features/chat/components/MessageActions', () => ({
+  MessageActions: ({ onDelete }: { onDelete?: () => void | Promise<void> }) => {
+    latestOnDelete = onDelete;
+    return null;
+  },
+}));
 vi.mock('@/features/chat/components/turn/TurnRecord', () => ({ TurnRecord: () => null }));
 // Owned by another track; this file is about what the answer itself does.
 vi.mock('@/features/chat/components/EvidenceMargin', () => ({ EvidenceMargin: () => null }));
@@ -115,6 +123,8 @@ beforeEach(() => {
   explorerRoot = null;
   reviewId = null;
   chipRevision = null;
+  deleteMessage.mockClear();
+  latestOnDelete = undefined;
   useReaderStore.setState({ session: null, resolvedLocations: new Map() });
   useCitationDisplayStore.setState({ visible: true });
 });
@@ -668,5 +678,34 @@ describe('the files a message brought in', () => {
 
     render(<Message message={userMessage('not json')} />);
     expect(screen.queryByText('Transect.md')).not.toBeInTheDocument();
+  });
+});
+
+describe('deleting a message', () => {
+  it('asks in a themed dialog and deletes only after confirmation', async () => {
+    const nativeConfirm = vi.spyOn(window, 'confirm');
+    try {
+      renderAnswer();
+      expect(latestOnDelete).toBeTypeOf('function');
+
+      act(() => { void latestOnDelete?.(); });
+      expect(nativeConfirm).not.toHaveBeenCalled();
+      expect(deleteMessage).not.toHaveBeenCalled();
+
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText('Delete message?')).toBeInTheDocument();
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(deleteMessage).not.toHaveBeenCalled();
+
+      act(() => { void latestOnDelete?.(); });
+      await act(async () => {
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Delete/ }));
+      });
+      expect(deleteMessage).toHaveBeenCalledWith('conversation', 'answer');
+    } finally {
+      nativeConfirm.mockRestore();
+    }
   });
 });

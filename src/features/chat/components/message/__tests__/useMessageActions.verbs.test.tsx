@@ -191,22 +191,37 @@ describe('useMessageActions verbs', () => {
   });
 
   describe('delete', () => {
-    it('deletes only after confirmation', async () => {
-      vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    it('opens confirmation before deleting and deletes only when confirmed', async () => {
+      const nativeConfirm = vi.spyOn(window, 'confirm');
       const result = render();
-      await act(() => result.current.handleDeleteMessage());
+      expect(result.current.isDeleteDialogOpen).toBe(false);
+
+      act(() => result.current.requestDeleteMessage());
+      expect(result.current.isDeleteDialogOpen).toBe(true);
+      expect(nativeConfirm).not.toHaveBeenCalled();
       expect(h.state.deleteMessage).not.toHaveBeenCalled();
-      await act(() => result.current.handleDeleteMessage());
+
+      act(() => result.current.cancelDeleteMessage());
+      expect(result.current.isDeleteDialogOpen).toBe(false);
+      expect(h.state.deleteMessage).not.toHaveBeenCalled();
+
+      act(() => result.current.requestDeleteMessage());
+      await act(() => result.current.confirmDeleteMessage());
+      expect(nativeConfirm).not.toHaveBeenCalled();
       expect(h.state.deleteMessage).toHaveBeenCalledWith('c1', 'm2');
     });
 
     it('cannot delete a message that is not saved yet', async () => {
-      const confirm = vi.spyOn(window, 'confirm');
       const r15 = render({ messageId: undefined });
-      await act(() => r15.current.handleDeleteMessage());
+      act(() => r15.current.requestDeleteMessage());
+      await act(() => r15.current.confirmDeleteMessage());
+      expect(r15.current.isDeleteDialogOpen).toBe(false);
+
       const r16 = render({ message: { tempId: 't', role: 'user', content: 'x' } as unknown as DisplayMessage });
-      await act(() => r16.current.handleDeleteMessage());
-      expect(confirm).not.toHaveBeenCalled();
+      act(() => r16.current.requestDeleteMessage());
+      await act(() => r16.current.confirmDeleteMessage());
+      expect(r16.current.isDeleteDialogOpen).toBe(false);
+      expect(h.state.deleteMessage).not.toHaveBeenCalled();
     });
   });
 });
