@@ -50,8 +50,11 @@
   .tangent-sidebar[data-expanded] { width: calc(100% - 320px); }
 }
 
+.tangent-sidebar .chat-thread-column { max-width: var(--chat-measure); }
 .tangent-sidebar .chat-turn-grid { display: block; }
-.tangent-sidebar .chat-turn { padding-inline: 16px; }
+.tangent-sidebar .chat-turn-main { padding-inline: 16px; }
+.tangent-sidebar .evidence-margin { display: none; }
+.tangent-sidebar .chat-turn:has(.evidence-margin) .evidence-inline { display: block; }
 .tangent-sidebar .chat-answer { font-size: 15px; }
 
 .tangent-menu-item {

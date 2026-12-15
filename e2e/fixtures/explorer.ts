@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { ChatModelChoice, DownloadedModelResponse, ExplorerFileDto, ExplorerFolderDto, ExplorerEntryDto } from '../../src/lib/bindings';
+import type { ChatModelChoice, DownloadedModelResponse, ExplorerFileDto, ExplorerFolderDto, ExplorerEntryDto, MessageDto } from '../../src/lib/bindings';
 import { makeAppSettings } from '../../src/tests/fixtures/appSettings';
 import { mockActiveModels } from './activeModels';
 import { installTauriMock, serveCommands, type MockArgs } from './tauri';
@@ -10,7 +10,14 @@ export const OTHER_ROOT = '/fixtures/Other project';
 /** State lives outside the renderer so a reload cannot reset the simulated backend. */
 export async function installExplorerFixture(page: Page) {
   const pageErrors: string[] = [];
-  const state = { failOpen: false, failSearch: false, closeCount: 0, picker: ROOT as string | null, models: [] as DownloadedModelResponse[] };
+  const state = {
+    failOpen: false,
+    failSearch: false,
+    closeCount: 0,
+    picker: ROOT as string | null,
+    models: [] as DownloadedModelResponse[],
+    messages: [] as MessageDto[],
+  };
   const settings = makeAppSettings();
   const stamp = '2026-10-08T12:00:00Z';
   const folders: ExplorerFolderDto[] = [ROOT, OTHER_ROOT].map(root => ({
@@ -77,8 +84,9 @@ export async function installExplorerFixture(page: Page) {
       target.modelChoice = args.choice as ChatModelChoice;
       return target;
     },
-    get_conversation_messages: () => ({ messages: [], total: 0 }),
+    get_conversation_messages: () => ({ messages: state.messages, total: state.messages.length }),
     list_message_bookmarks: () => ({ bookmarks: [] }),
+    list_passage_references: () => [],
     explorer_folders_list: () => ({ home: '/fixtures', folders }),
     explorer_folder_set_last_thread: (args) => {
       const folder = folders.find(item => item.root === args.root);

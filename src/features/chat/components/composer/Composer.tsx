@@ -93,7 +93,7 @@ export function Composer({
       <ChatModelNotice {...modelNotice} />
       {notice}
 
-      <form onSubmit={handleAsyncEvent(composer.handleSubmit)} className="chat-column chat-beside-margin mx-auto w-full px-3 pb-3 pt-1 @md:px-6 @md:pb-5">
+      <form onSubmit={handleAsyncEvent(composer.handleSubmit)} className="chat-column mx-auto w-full px-3 pb-3 pt-1 @md:px-6 @md:pb-5">
         {/* One object: the page you write on, with its tools along the bottom edge. */}
         <div className="rounded-2xl border border-border-default bg-surface shadow-md transition-shadow duration-base focus-within:border-accent/45 focus-within:ring-2 focus-within:ring-ring/20">
           {chips}
