@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::features::conversation::chat::ports::ChatStorage;
+use crate::features::conversation::chat::ports::{ChatStorage, TangentFocus};
 use crate::features::conversation::chat::reply_text::ReplyText;
 use crate::features::conversation::chat::retrieval::source_names::{label, name_sources};
 use lattice_core::application::contracts::sources::{SourceDto, COURSE_SOURCE_PREFIX};
@@ -41,6 +41,7 @@ pub(super) async fn recall(
     container: &dyn ChatStorage,
     conversation_id: &str,
     question: &str,
+    tangent_focus: Option<&TangentFocus>,
     allowed_documents: &HashSet<String>,
     existing: &[SourceDto],
     token_budget: usize,
@@ -54,17 +55,7 @@ pub(super) async fn recall(
     else {
         return Ok(Recalled::default());
     };
-    let mut terms = query_terms(question);
-    if terms.len() < 3 {
-        if let Some(previous) = aggregate
-            .messages()
-            .iter()
-            .rev()
-            .find(|message| message.is_completed() && message.role == MessageRole::User)
-        {
-            terms.extend(query_terms(&previous.content));
-        }
-    }
+    let terms = recall_query_terms(question, aggregate.messages(), tangent_focus);
     let candidates = rank_sources(
         aggregate.messages(),
         &terms,
@@ -114,6 +105,31 @@ pub(super) async fn recall(
         left_out: matched - recalled.len(),
         sources: recalled,
     })
+}
+
+/// Terms used to rank prior cited sources for `question`.
+///
+/// Short referential questions (such as "can you go more into this?") inherit
+/// terms from the highlighted tangent passage on a tangent's opening turn
+/// instead of falling back to the parent conversation's initial question.
+fn recall_query_terms(
+    question: &str,
+    messages: &[ConversationMessage],
+    tangent_focus: Option<&TangentFocus>,
+) -> Vec<String> {
+    let mut terms = query_terms(question);
+    if terms.len() < 3 {
+        if let Some(focus) = tangent_focus.filter(|focus| focus.is_opening_turn) {
+            terms.extend(query_terms(&focus.selected_text));
+        } else if let Some(previous) = messages
+            .iter()
+            .rev()
+            .find(|message| message.is_completed() && message.role == MessageRole::User)
+        {
+            terms.extend(query_terms(&previous.content));
+        }
+    }
+    terms
 }
 
 /// How many of `sources`, from the front, `budget_chars` gives every one a
@@ -665,5 +681,31 @@ mod tests {
         }
         let many: Vec<SourceDto> = (0..2_000).map(|_| source("doc", "short note")).collect();
         assert_eq!(useful_count(&many, 2_000 * 10), 2_000);
+    }
+
+    #[test]
+    fn opening_tangent_turn_expands_prior_evidence_terms_from_highlighted_passage() {
+        let parent_question = ConversationMessage {
+            id: "q1".into(),
+            conversation_id: Default::default(),
+            role: MessageRole::User,
+            content: "Compare medieval feudal taxation across England and France".into(),
+            tokens: 10,
+            created_at: chrono::Utc::now(),
+            metadata: None,
+            status: "completed".into(),
+        };
+        let focus = TangentFocus {
+            selected_text: "Hanseatic kontor privileges in Bruges".into(),
+            is_opening_turn: true,
+        };
+        let terms = recall_query_terms(
+            "can you go more into this?",
+            &[parent_question],
+            Some(&focus),
+        );
+        assert!(terms.contains(&"hanseatic".to_string()), "{terms:?}");
+        assert!(terms.contains(&"bruges".to_string()), "{terms:?}");
+        assert!(!terms.contains(&"feudal".to_string()), "{terms:?}");
     }
 }

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use tracing::{debug, warn};
 
-use crate::features::conversation::chat::ports::ChatRuntime;
+use crate::features::conversation::chat::ports::{ChatRuntime, TangentFocus};
 use crate::features::conversation::ConversationServiceTrait;
 use lattice_core::application::contracts::search::SearchResultDto;
 use lattice_core::application::contracts::tools::FunctionResult;
@@ -44,6 +44,7 @@ pub(super) async fn build_hyde_context_window_for_conversation(
     question: &str,
     planner: &dyn lattice_core::application::ports::LLMPort,
     within_tokens: Option<usize>,
+    tangent_focus: Option<&TangentFocus>,
 ) -> Option<String> {
     let aggregate = match conv_service.get_conversation(conversation_id).await {
         Ok(Some(aggregate)) => aggregate,
@@ -63,23 +64,39 @@ pub(super) async fn build_hyde_context_window_for_conversation(
         planner, question,
     );
     let room = within_tokens.map_or(room, |within| room.min(within));
-    query_planning_context(aggregate.messages(), question, room, &|text| {
-        planner.count_tokens(text)
-    })
+    query_planning_context(
+        aggregate.messages(),
+        question,
+        room,
+        tangent_focus,
+        &|text| planner.count_tokens(text),
+    )
 }
 
 /// The query planner's view of the conversation, within `room` tokens: a share
 /// of the planner's own window, not the answering model's memory. The newest
 /// turns come whole in up to half the room, then older turns sharing the
-/// question's terms; a line counts what is left out.
+/// question's terms; a line counts what is left out. When `tangent_focus` is
+/// present, its highlighted passage is reserved first and placed last so a long
+/// parent reply never pushes it out of the planner's view.
 fn query_planning_context(
     messages: &[lattice_core::domain::conversation::ConversationMessage],
     question: &str,
     room: usize,
+    tangent_focus: Option<&TangentFocus>,
     count_tokens: &dyn Fn(&str) -> usize,
 ) -> Option<String> {
     let cleaned = super::search_text_without_url_tracking(question);
-    let terms = super::select_informative_terms(super::tokenize_keyword_terms(&cleaned), 16);
+    let mut terms = super::select_informative_terms(super::tokenize_keyword_terms(&cleaned), 16);
+    if let Some(focus) = tangent_focus.filter(|focus| focus.is_opening_turn) {
+        for term in
+            super::select_informative_terms(super::tokenize_keyword_terms(&focus.selected_text), 16)
+        {
+            if !terms.contains(&term) {
+                terms.push(term);
+            }
+        }
+    }
     let eligible: Vec<_> = messages
         .iter()
         .filter_map(|message| {
@@ -90,9 +107,27 @@ fn query_planning_context(
         .collect();
     let cost = |text: &String| count_tokens(text).saturating_add(1);
 
+    let focus_entry = tangent_focus.and_then(|focus| {
+        if room == 0 {
+            return None;
+        }
+        let entry = focus.classifier_context_entry();
+        if cost(&entry) <= room {
+            Some(entry)
+        } else {
+            let chars = lattice_core::application::ports::llm_port::chars_within_tokens(room, 4.0);
+            let excerpt = lattice_core::shared::text::safe_truncate(&entry, chars);
+            (!excerpt.is_empty()).then_some(excerpt)
+        }
+    });
+    let history_room = match &focus_entry {
+        Some(entry) => room.saturating_sub(cost(entry)),
+        None => room,
+    };
+
     let (recent, _) = lattice_core::application::services::history_share::newest_that_fit(
         &eligible,
-        room / 2,
+        history_room / 2,
         cost,
     );
     let first_recent = eligible.len() - recent.len();
@@ -102,17 +137,18 @@ fn query_planning_context(
         .enumerate()
         .map(|(offset, text)| (first_recent + offset, text.clone()))
         .collect();
-    if selected.is_empty() {
+    if selected.is_empty() && history_room > 0 {
         if let Some(newest) = eligible.last() {
             let chars = lattice_core::application::ports::llm_port::chars_within_tokens(
-                room.saturating_sub(used),
+                history_room.saturating_sub(used),
                 4.0,
             );
             let excerpt = lattice_core::shared::text::build_excerpt(newest, &terms, chars);
             if !excerpt.is_empty() {
                 debug!(
                     chars = newest.chars().count(),
-                    room, "The newest turn is longer than the planner's room; carrying an excerpt"
+                    room = history_room,
+                    "The newest turn is longer than the planner's room; carrying an excerpt"
                 );
                 used = used.saturating_add(count_tokens(&excerpt));
                 selected.push((eligible.len() - 1, excerpt));
@@ -137,12 +173,12 @@ fn query_planning_context(
     older.sort_by_key(|(score, index, _)| (std::cmp::Reverse(*score), std::cmp::Reverse(*index)));
     for (_, index, text) in older {
         let next = used.saturating_add(cost(text));
-        if next <= room {
+        if next <= history_room {
             used = next;
             selected.push((index, text.clone()));
         }
     }
-    if selected.is_empty() {
+    if selected.is_empty() && focus_entry.is_none() {
         return None;
     }
     selected.sort_by_key(|(index, _)| *index);
@@ -151,6 +187,7 @@ fn query_planning_context(
         lattice_core::application::services::history_share::omitted_note(omitted)
             .into_iter()
             .chain(selected.into_iter().map(|(_, text)| text))
+            .chain(focus_entry)
             .collect();
     Some(entries.join("\n"))
 }
@@ -325,7 +362,8 @@ mod planning_context_tests {
             .unwrap();
         let count = |text: &str| text.chars().count() / 4 + 1;
         let context =
-            query_planning_context(aggregate.messages(), "blueberry light", 3_000, &count).unwrap();
+            query_planning_context(aggregate.messages(), "blueberry light", 3_000, None, &count)
+                .unwrap();
         assert!(context.contains("SANSI blueberry grow light setup"));
         assert!(context.contains("latest question"));
         assert!(context.contains("earlier messages not shown"), "{context}");
@@ -343,7 +381,8 @@ mod planning_context_tests {
         }
         let count = |text: &str| text.chars().count() / 4 + 1;
         let context =
-            query_planning_context(aggregate.messages(), "anything", 100_000, &count).unwrap();
+            query_planning_context(aggregate.messages(), "anything", 100_000, None, &count)
+                .unwrap();
         assert!(
             (0..20).all(|index| context.contains(&format!("turn {index}\n"))
                 || context.ends_with(&format!("turn {index}")))
@@ -381,13 +420,43 @@ mod planning_context_tests {
         );
         let older = saved_message(MessageRole::Assistant, "Open in May [1].", None);
         let count = |text: &str| text.chars().count() / 4 + 1;
-        let context = query_planning_context(&[older, saved], "pass", 100_000, &count).unwrap();
+        let context =
+            query_planning_context(&[older, saved], "pass", 100_000, None, &count).unwrap();
         assert!(
             context.contains("assistant: The pass is open in May."),
             "{context}"
         );
         assert!(!context.contains("[s1]"));
         assert!(context.contains("assistant: Open in May [1]."));
+    }
+
+    #[test]
+    fn planning_preserves_highlighted_tangent_passage_when_parent_reply_overflows() {
+        let long_reply = saved_message(
+            MessageRole::Assistant,
+            &format!(
+                "{} The user selected this passage for a separate follow-up:\n\n> Hanseatic kontor privileges in Bruges",
+                "Feudal manors and crop rotation across Europe. ".repeat(400)
+            ),
+            None,
+        );
+        let focus = TangentFocus {
+            selected_text: "Hanseatic kontor privileges in Bruges".into(),
+            is_opening_turn: true,
+        };
+        let count = |text: &str| text.chars().count() / 4 + 1;
+        let context = query_planning_context(
+            &[long_reply],
+            "can you go more into this?",
+            200,
+            Some(&focus),
+            &count,
+        )
+        .expect("planner context contains tangent passage");
+        assert!(
+            context.contains("Hanseatic kontor privileges in Bruges"),
+            "{context}"
+        );
     }
 }
 

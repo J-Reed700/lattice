@@ -21,16 +21,16 @@ describe('usePromoteTangentMutation', () => {
     client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   });
 
-  it('seeds the new conversation and refreshes the lists', async () => {
+  it('seeds the copied conversation and refreshes the lists without dropping code tangents', async () => {
     vi.spyOn(client, 'invalidateQueries');
-    h.api.promoteConversationTangent.mockResolvedValueOnce({ ok: true, data: { id: 't1', title: 'Silk Road' } });
+    h.api.promoteConversationTangent.mockResolvedValueOnce({ ok: true, data: { id: 'c-copy', title: 'Silk Road' } });
     const { result } = renderHook(() => usePromoteTangentMutation(), { wrapper });
     await act(async () => { await result.current.mutateAsync(tangent); });
     expect(h.api.promoteConversationTangent).toHaveBeenCalledWith('t1');
-    expect(client.getQueryData(conversationKeys.detail('t1'))).toEqual({ id: 't1', title: 'Silk Road' });
+    expect(client.getQueryData(conversationKeys.detail('c-copy'))).toEqual({ id: 'c-copy', title: 'Silk Road' });
+    expect(client.getQueryData(conversationKeys.detail('t1'))).toBeUndefined();
     expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: conversationKeys.lists });
-    // A tangent on code that became a conversation has left the code it was marked on.
-    expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: conversationKeys.codeTangents });
+    expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: conversationKeys.codeTangents });
   });
 
   it('throws a refused promotion', async () => {

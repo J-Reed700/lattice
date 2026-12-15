@@ -27,6 +27,7 @@ pub(super) async fn triage_turn(
             document_context: &turn.document_context,
             scope: &turn.scope,
             source: turn.source.as_ref().map(|source| source.policy()),
+            tangent_focus: turn.tangent_focus.as_ref(),
             router_settings: &turn.settings.llm.router,
             recorder: &turn.recorder,
             cancel: turn.cancel_token(),

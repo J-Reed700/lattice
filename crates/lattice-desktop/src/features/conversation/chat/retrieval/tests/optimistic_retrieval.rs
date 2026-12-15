@@ -318,6 +318,7 @@ async fn run_turn_in_conversation(
             llm: &llm,
             highlight_terms: &[],
             focus: &crate::features::conversation::chat::focus::FocusScope::default(),
+            tangent_focus: None,
             recorder: &recorder,
             names: &Arc::new(
                 lattice_core::application::services::model_contract::kept::TurnNames::unstored(),
@@ -624,6 +625,7 @@ async fn resolved_scope_snapshot_is_reused_without_querying_document_scope() {
             llm: &llm,
             highlight_terms: &[],
             focus: &crate::features::conversation::chat::focus::FocusScope::default(),
+            tangent_focus: None,
             recorder: &valid_recorder,
             names: &Arc::new(
                 lattice_core::application::services::model_contract::kept::TurnNames::unstored(),

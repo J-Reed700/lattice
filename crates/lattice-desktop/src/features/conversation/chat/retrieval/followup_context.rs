@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use tracing::warn;
 
-use crate::features::conversation::chat::ports::ChatRuntime;
+use crate::features::conversation::chat::ports::{ChatRuntime, TangentFocus};
 use crate::features::conversation::ConversationServiceTrait;
 use lattice_core::application::contracts::sources::SourceDto;
 use lattice_core::application::ports::LLMPort;
@@ -127,6 +127,7 @@ pub(super) async fn build_followup_context(
     token_budget: usize,
     llm: &Arc<dyn LLMPort>,
     excerpt_chars: usize,
+    tangent_focus: Option<&TangentFocus>,
 ) -> Option<(FollowupDocument, Vec<SourceDto>)> {
     // No room for the document means no document.
     if token_budget == 0 {
@@ -135,7 +136,7 @@ pub(super) async fn build_followup_context(
     let last_ref = super::conversation_helpers::followup_reference(document_context)?;
     let doc_id = last_ref.document_id.clone();
     let followup_anchor_terms =
-        load_followup_turn_anchor_terms(conv_service, conversation_id).await;
+        load_followup_turn_anchor_terms(conv_service, conversation_id, tangent_focus).await;
 
     let document = match container.document_repository().find_by_id(&doc_id).await {
         Ok(Some(doc)) => doc,
@@ -262,7 +263,18 @@ pub(super) fn extract_turn_anchor_terms(user_text: &str, assistant_text: &str) -
 pub(super) async fn load_followup_turn_anchor_terms(
     conv_service: &Arc<dyn ConversationServiceTrait>,
     conversation_id: &str,
+    tangent_focus: Option<&TangentFocus>,
 ) -> HashSet<String> {
+    if let Some(focus) = tangent_focus.filter(|focus| focus.is_opening_turn) {
+        // On a tangent's opening turn, the last stored (user, assistant) pair
+        // is the parent conversation's turn rather than the tangent's subject.
+        // Anchor follow-up retrieval directly to the highlighted passage.
+        return select_informative_terms(tokenize_keyword_terms(&focus.selected_text), 12)
+            .into_iter()
+            .filter(|term| term.len() >= 4 && term.chars().any(|c| c.is_ascii_alphabetic()))
+            .collect();
+    }
+
     let aggregate = match conv_service.get_conversation(conversation_id).await {
         Ok(Some(value)) => value,
         _ => return HashSet::new(),

@@ -61,14 +61,14 @@ async fn tangent_captures_context_without_changing_parent_or_entering_lists() {
 }
 
 #[tokio::test]
-async fn tangent_promotion_keeps_transcript_and_survives_parent_deletion() {
+async fn tangent_promotion_deep_copies_transcript_keeps_tangent_and_survives_parent_deletion() {
     let pool = create_test_pool().await;
     setup_schema(&pool).await;
     let parent = seed_thread(&pool).await;
     let db = Database::new(pool.clone());
     let repo = ConversationRepository::new(db.clone());
     let branches = branching(&pool);
-    let promoted = branches
+    let tangent = branches
         .create_tangent(request(&parent, "m2"))
         .await
         .unwrap();
@@ -78,7 +78,7 @@ async fn tangent_promotion_keeps_transcript_and_survives_parent_deletion() {
         .unwrap();
     seed_message(
         &pool,
-        &promoted.conversation_id,
+        &tangent.conversation_id,
         "tangent-question",
         "user",
         "Why?",
@@ -86,17 +86,46 @@ async fn tangent_promotion_keeps_transcript_and_survives_parent_deletion() {
         "2026-10-06T01:00:00Z",
     )
     .await;
-    let ids = message_ids(&pool, &promoted.conversation_id).await;
-    repo.promote_tangent(&promoted.conversation_id)
+    let original_messages = repo.get_messages(&tangent.conversation_id).await.unwrap();
+    let original_contents: Vec<String> = original_messages
+        .iter()
+        .map(|m| m.content.clone())
+        .collect();
+    let original_ids = message_ids(&pool, &tangent.conversation_id).await;
+
+    let first_copy_id = branches
+        .promote_tangent(&tangent.conversation_id)
         .await
         .unwrap();
-    repo.promote_tangent(&promoted.conversation_id)
+    assert_ne!(first_copy_id, tangent.conversation_id);
+    let second_copy_id = branches
+        .promote_tangent(&tangent.conversation_id)
         .await
         .unwrap();
-    assert_eq!(repo.find_all(None, None).await.unwrap().len(), 2);
-    assert_eq!(repo.list_tangents(&parent).await.unwrap().len(), 1);
-    assert_eq!(message_ids(&pool, &promoted.conversation_id).await, ids);
+    assert_ne!(second_copy_id, tangent.conversation_id);
+    assert_ne!(second_copy_id, first_copy_id);
+
+    // Top-level conversations now include parent + both deep copies, while BOTH
+    // original tangents remain attached to the parent conversation.
+    assert_eq!(repo.find_all(None, None).await.unwrap().len(), 3);
+    assert_eq!(repo.list_tangents(&parent).await.unwrap().len(), 2);
+
+    // The copied conversation has the full transcript with fresh message IDs.
+    let copied_messages = repo.get_messages(&first_copy_id).await.unwrap();
+    let copied_contents: Vec<String> = copied_messages.iter().map(|m| m.content.clone()).collect();
+    assert_eq!(copied_contents, original_contents);
+    let copied_ids = message_ids(&pool, &first_copy_id).await;
+    assert_eq!(copied_ids.len(), original_ids.len());
+    assert!(copied_ids.iter().all(|id| !original_ids.contains(id)));
+
+    // Deleting the parent removes its attached tangents, while the deep-copied
+    // standalone conversations survive intact.
     repo.delete(&parent).await.unwrap();
+    assert!(repo
+        .find_by_id(&tangent.conversation_id)
+        .await
+        .unwrap()
+        .is_none());
     assert!(repo
         .find_by_id(&child.conversation_id)
         .await
@@ -107,7 +136,16 @@ async fn tangent_promotion_keeps_transcript_and_survives_parent_deletion() {
         .await
         .unwrap()
         .is_empty());
-    assert_eq!(message_ids(&pool, &promoted.conversation_id).await, ids);
+    assert_eq!(message_ids(&pool, &first_copy_id).await, copied_ids);
+    assert_eq!(
+        repo.get_messages(&first_copy_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.content)
+            .collect::<Vec<_>>(),
+        original_contents
+    );
 }
 
 #[tokio::test]
@@ -376,11 +414,22 @@ async fn explorer_tangent_preserves_folder_prompt_and_sources() {
         crate::features::explorer::repository::folder_threads(&db, "/project")
             .await
             .unwrap(),
-        vec![parent]
+        vec![parent.clone()]
     );
-    repo.promote_tangent(&tangent.conversation_id)
+    let copied_id = branches
+        .promote_tangent(&tangent.conversation_id)
         .await
         .unwrap();
+    assert_ne!(copied_id, tangent.conversation_id);
+    // Original tangent stays attached to parent while the copy joins folder threads.
+    assert_eq!(repo.list_tangents(&parent).await.unwrap().len(), 1);
+    assert_eq!(
+        repo.get_document_references(&copied_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
     let counts = crate::features::explorer::repository::thread_counts(&db)
         .await
         .unwrap();
@@ -417,18 +466,18 @@ async fn a_review_tangent_stays_a_thread_of_its_review() {
         .create_tangent(request(&parent, "m2"))
         .await
         .unwrap();
-    repo.promote_tangent(&tangent.conversation_id)
+    let copied_id = branches
+        .promote_tangent(&tangent.conversation_id)
         .await
         .unwrap();
+    assert_ne!(copied_id, tangent.conversation_id);
+    assert_eq!(repo.list_tangents(&parent).await.unwrap().len(), 1);
 
-    let detail = repo
-        .find_by_id(&tangent.conversation_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let detail = repo.find_by_id(&copied_id).await.unwrap().unwrap();
     let projected = repo.project_conversation(&detail).await.unwrap();
     assert_eq!(projected.review_id.as_deref(), Some("review"));
     assert_eq!(projected.explorer_root.as_deref(), Some("/project"));
+    assert_eq!(projected.tangent_parent_id, None);
     let counts = crate::features::explorer::repository::thread_counts(&db)
         .await
         .unwrap();
@@ -444,4 +493,81 @@ async fn a_review_tangent_stays_a_thread_of_its_review() {
             .is_empty(),
         "removing the folder leaves a review's threads to the review"
     );
+}
+
+#[tokio::test]
+async fn tangent_focus_reads_highlighted_passage_and_tracks_opening_turn() {
+    let pool = create_test_pool().await;
+    setup_schema(&pool).await;
+    let parent = seed_thread(&pool).await;
+    let db = Database::new(pool.clone());
+    let repo = ConversationRepository::new(db.clone());
+    let branches = branching(&pool);
+
+    // Ordinary conversations have no tangent focus.
+    assert_eq!(repo.tangent_focus(&parent).await.unwrap(), None);
+
+    let tangent = branches
+        .create_tangent(CreateTangentRequestDto {
+            selected_text: "  the Hanseatic League controlled Baltic trade  ".into(),
+            ..request(&parent, "m2")
+        })
+        .await
+        .unwrap();
+
+    let opening = repo
+        .tangent_focus(&tangent.conversation_id)
+        .await
+        .unwrap()
+        .expect("fresh message tangent has a focus");
+    assert_eq!(
+        opening.selected_text,
+        "the Hanseatic League controlled Baltic trade"
+    );
+    assert!(opening.is_opening_turn);
+
+    // Promoting an untouched tangent preserves the focus on the copy too.
+    let copied_id = branches
+        .promote_tangent(&tangent.conversation_id)
+        .await
+        .unwrap();
+    let copied_focus = repo
+        .tangent_focus(&copied_id)
+        .await
+        .unwrap()
+        .expect("copied message tangent preserves its highlighted passage");
+    assert_eq!(copied_focus, opening);
+
+    // Once the tangent has a completed turn of its own beyond the inherited
+    // context, is_opening_turn flips to false while keeping selected_text.
+    seed_message(
+        &pool,
+        &tangent.conversation_id,
+        "own-user",
+        "user",
+        "Can you go more into this?",
+        3,
+        "2026-10-06T01:00:00Z",
+    )
+    .await;
+    seed_message(
+        &pool,
+        &tangent.conversation_id,
+        "own-assistant",
+        "assistant",
+        "The Hanseatic League was a commercial confederation.",
+        4,
+        "2026-10-06T01:01:00Z",
+    )
+    .await;
+    let followup = repo
+        .tangent_focus(&tangent.conversation_id)
+        .await
+        .unwrap()
+        .expect("tangent keeps its focus on later turns");
+    assert_eq!(
+        followup.selected_text,
+        "the Hanseatic League controlled Baltic trade"
+    );
+    assert!(!followup.is_opening_turn);
 }

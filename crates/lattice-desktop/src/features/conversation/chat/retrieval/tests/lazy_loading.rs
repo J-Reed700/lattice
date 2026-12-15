@@ -160,6 +160,7 @@ pub(super) async fn invoke_pipeline(
             llm: &llm,
             highlight_terms: &[],
             focus: &crate::features::conversation::chat::focus::FocusScope::default(),
+            tangent_focus: None,
             recorder: &recorder,
             names: &Arc::new(
                 lattice_core::application::services::model_contract::kept::TurnNames::unstored(),
@@ -457,6 +458,7 @@ async fn kb_retrieval_skips_embedding_load_when_already_cancelled() {
             llm: &llm,
             highlight_terms: &[],
             focus: &crate::features::conversation::chat::focus::FocusScope::default(),
+            tangent_focus: None,
             recorder: &recorder,
             names: &Arc::new(
                 lattice_core::application::services::model_contract::kept::TurnNames::unstored(),
@@ -525,6 +527,7 @@ async fn web_fallback_skips_external_utility_load_and_interpretation_when_kb_is_
             llm: &llm,
             highlight_terms: &[],
             focus: &crate::features::conversation::chat::focus::FocusScope::default(),
+            tangent_focus: None,
             recorder: &recorder,
             names: &Arc::new(
                 lattice_core::application::services::model_contract::kept::TurnNames::unstored(),
