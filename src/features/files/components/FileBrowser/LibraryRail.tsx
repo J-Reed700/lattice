@@ -4,7 +4,7 @@ import { ArrowUpRight, MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
 
 import { IconButton } from '@/components/ui/IconButton';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { useCorpusSourcesQuery, type CorpusSourceDto } from '@/features/corpus';
+import { CORPUS_PROVIDER, useCorpusSourcesQuery, type CorpusSourceDto } from '@/features/corpus';
 import { useIndexedFoldersQuery } from '@/features/files/hooks/useIndexedFoldersQuery';
 import { formatFolderDisplayName } from '@/features/files/model/documentMetadata';
 import { type ClusterDto, type ClusterProgressPayload } from '@/types';
@@ -97,7 +97,7 @@ export function LibraryRail({
   } | null>(null);
   const corpusSources = corpusSourcesQuery.data?.sources ?? [];
   const providerErrors = corpusSourcesQuery.data?.providerErrors ?? [];
-  const workspaceProviderErrors = providerErrors.filter((err) => err.provider !== 'library');
+  const workspaceProviderErrors = providerErrors.filter((err) => err.provider !== CORPUS_PROVIDER.library);
   const externalSources = corpusSources.filter(
     (source) => !source.capabilities.inVaultSearch && source.capabilities.browseable,
   );

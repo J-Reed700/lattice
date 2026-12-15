@@ -140,9 +140,12 @@ fn binary_and_too_large_constructors_preserve_id_and_size() {
 }
 
 #[test]
-fn default_change_options_do_not_truncate_and_extended_read_limit_is_32_mib() {
+fn default_change_options_keep_their_documented_guards_and_extended_read_limit_is_32_mib() {
+    // The defaults bound one snapshot's hashing, write transaction and IPC
+    // payload (see `ChangeOptions::default`); past them the set is marked
+    // truncated rather than silently cut.
     let options = ChangeOptions::default();
-    assert_eq!(options.max_files, usize::MAX);
-    assert_eq!(options.max_untracked, usize::MAX);
+    assert_eq!(options.max_files, 5_000);
+    assert_eq!(options.max_untracked, 2_000);
     assert_eq!(ReadLimits::EXTENDED.max_bytes, 32 * 1024 * 1024);
 }

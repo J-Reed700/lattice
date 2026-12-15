@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { useApi } from '@/contexts/ApiContext';
 import {
+  corpusSourceProvider,
   buildExplorerUrl,
   useCorpusSourcesQuery,
   useRefreshCorpusQueries,
@@ -132,7 +133,7 @@ export function FileBrowser() {
         : 'Failed to load workspaces.';
     }
     if (corpusProviderErrors.length === 0) return null;
-    const sourceProvider = corpusScopeId.split(':')[0];
+    const sourceProvider = corpusSourceProvider(corpusScopeId);
     const matching = corpusProviderErrors.filter((err) => err.provider === sourceProvider);
     const relevant = matching.length > 0 ? matching : corpusProviderErrors;
     const uniqueMessages = Array.from(new Set(relevant.map((err) => err.message).filter(Boolean)));

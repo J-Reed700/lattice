@@ -222,10 +222,10 @@ for (const [width, entry] of [[1440, 'menu'], [620, 'selection'], [1440, 'reply'
       await panel.getByRole('button', { name: `${expectedPassage} ${expectedPassage}` }).click();
     }
     await expect(panel.getByText('You can explore that idea on its own.')).toBeVisible();
-    await panel.getByRole('button', { name: 'Make conversation' }).click();
-    await expect(page.getByText("Couldn't make this a conversation")).toBeVisible();
+    await panel.getByRole('button', { name: 'Copy to new conversation' }).click();
+    await expect(page.getByText("Couldn't copy the tangent to a new conversation")).toBeVisible();
     await expect(panel).toBeVisible();
-    await panel.getByRole('button', { name: 'Make conversation' }).click();
+    await panel.getByRole('button', { name: 'Copy to new conversation' }).click();
     await expect(page.getByText('Copied tangent to a new conversation')).toBeVisible();
     await expect(panel).toBeVisible();
     await expect(page.getByRole('button', { name: 'Tangents · 1', exact: true })).toBeVisible();
