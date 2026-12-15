@@ -1,6 +1,6 @@
 # Desktop-specific Cargo aliases.
-# Shared `[env]` (`RUST_MIN_STACK`, `SQLX_OFFLINE`) and test rustflags live in
-# the workspace root `.cargo/config.toml` and are inherited automatically.
+# Shared `[env]` (`RUST_MIN_STACK`, `SQLX_OFFLINE`) lives in the workspace root
+# `.cargo/config.toml` and is inherited automatically.
 
 [alias]
 # Snapshot test aliases

@@ -9,10 +9,3 @@ RUST_MIN_STACK = "33554432"
 # Enable SQLx offline mode - use pre-generated query metadata from .sqlx/
 # so compilation succeeds without a live database connection.
 SQLX_OFFLINE = "true"
-
-[target.'cfg(test)']
-rustflags = [
-    # Allow unwraps in tests
-    "-A", "clippy::unwrap_used",
-    "-A", "clippy::expect_used",
-]

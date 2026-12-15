@@ -17,7 +17,7 @@ exclude = ["crates/vendor"]
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/J-Reed700/lattice"
-rust-version = "1.99"
+rust-version = "1.100.0"
 
 # One pin and one feature set for every crate the core and the app share, so
 # a core-only build resolves the same features as the app.

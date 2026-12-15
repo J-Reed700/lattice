@@ -207,7 +207,7 @@ npm run lint
 npm run contracts:check
 npm run test:unit
 cargo fmt --all -- --check
-cargo clippy --workspace --lib --tests -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --lib
 bash scripts/check-repository-barrier.sh
 bash scripts/check-rust-layer-boundaries.sh

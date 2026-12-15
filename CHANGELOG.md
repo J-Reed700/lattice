@@ -55,7 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Search and download failures say what went wrong**: the four search commands return a real error instead of a failure inside a successful reply, so the command palette and search show the backend's reason; download, Hugging Face and search messages add the detail after a generic message ("Network error: connection reset")
 - **Backend structure**: the dependency cycle between 16 features is down to 4 (conversation, daily notes, explorer, vault), and a `feature-cycle` rule in `scripts/rust-architecture-check` fails CI when a new one forms. Shared types moved into `domain/` and `application/`, the twelve largest backend files were split by responsibility, and `Result<_, String>` errors were replaced with `AppError` and `ApiError`
 - **Smaller files**: 38 more large backend files (search, indexing, downloads, models, tags, Learning repositories, DTOs, lesson generation and curriculum planning, settings contracts, IPC, the explorer index, the web archive, Whisper transcription, document storage) and 9 of the largest React components and hooks (chat panel, composer, message, library browser, practical workbench, search and tuning settings) were split by responsibility; behaviour and import paths are unchanged
-- **FTS5 schema changed from chunk-level to document-level**: existing databases are automatically migrated on startup and the FTS5 index is rebuilt from existing chunks with no manual steps required
+- **BREAKING**: FTS5 schema changed from chunk-level to document-level; existing databases are automatically migrated on startup and the FTS5 index is rebuilt from existing chunks with no manual steps required
 
 ### Fixed
 - **Deleting or regenerating a message erased the summary of the rest of a long chat**: the summary ends on the latest answer, so a regenerate, a delete inside it, or a memory correct/forget dropped it, and the next compaction summarised only what came after; the earlier conversation then reached the model only through memory items and recall. Compaction now folds those earlier messages back into the summary without re-extracting memory items: after each answer, page by page until it has caught up or its time runs out, and one page per `/compact`
@@ -84,7 +84,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Hybrid search (BM25 + vector) now merges correctly without duplicates
   - BM25 scoring is now calculated per document rather than per chunk, eliminating chunk-level index bloat
 
-## [1.0.0] - Initial Release
+## [1.0.0] - 2026-04-27
 
 Initial release of Lattice, a local-first AI knowledge base and study studio.
 

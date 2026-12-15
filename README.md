@@ -204,11 +204,11 @@ npx playwright install --with-deps chromium webkit
 npm run test:e2e
 ```
 
-Desktop backend (run from the repository root — `.cargo/config.toml` enables offline SQLx and test stack sizing automatically; run `npx vite build` or `mkdir -p dist` before checking the desktop binary target):
+Desktop backend (run from the repository root — `.cargo/config.toml` enables offline SQLx and test stack sizing automatically; run `npx vite build` or `mkdir -p dist` once so the desktop binary target compiles):
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --lib --tests -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --lib
 ```
 

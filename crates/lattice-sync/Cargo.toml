@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/J-Reed700/lattice"
-rust-version = "1.99"
+rust-version = "1.100.0"
 publish = false
 description = "Experimental PostgreSQL-backed sync service for Lattice (standalone workspace)."
 
