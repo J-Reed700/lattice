@@ -417,6 +417,9 @@ pub(super) async fn resume_turn(
     let source = container
         .turn_source(&conv_id, &turn_focus(preferences), Arc::clone(&names))
         .await?;
+    // A resumed turn answers in the same tangent, so it stays on the passage
+    // the tangent was opened on.
+    let tangent_focus = container.chat_records().tangent_focus(&conv_id).await?;
     let settings = container.settings().await.unwrap_or_default();
     let prompt_settings = normalize_prompt_settings(settings.llm.prompts.clone());
     let highlight_terms = extract_highlight_terms(
@@ -446,7 +449,7 @@ pub(super) async fn resume_turn(
         scope: ScopeSnapshot::default(),
         focus,
         source,
-        tangent_focus: None,
+        tangent_focus,
         names,
         conv_service: container.conversation_service(),
         settings,

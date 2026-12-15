@@ -13,6 +13,7 @@ export {
   useRevealCorpusEntryMutation,
   type CorpusEntriesParams,
 } from './api/queries';
+export { CORPUS_PROVIDER, corpusSourceProvider } from './model/providers';
 export {
   buildExplorerUrl,
   normalizePathForCompare,

@@ -20,7 +20,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/features/files/hooks/useIndexedFoldersQuery', () => ({
   useIndexedFoldersQuery: () => ({ data: [] }),
 }));
-vi.mock('@/features/corpus', () => ({
+vi.mock('@/features/corpus', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/corpus')>()),
   useCorpusSourcesQuery: () => ({
     data: mocks.data,
     isError: mocks.isError,

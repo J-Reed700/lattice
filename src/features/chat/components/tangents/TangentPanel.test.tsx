@@ -217,7 +217,7 @@ describe('TangentPanel', () => {
       await ready();
       expect(screen.queryByText('The lines, quoted')).not.toBeInTheDocument();
 
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Make conversation/ })); });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Copy to new conversation/ })); });
 
       expect(h.promote).toHaveBeenCalledWith(codeTangent);
       expect(onDeleted).not.toHaveBeenCalled();
@@ -229,7 +229,7 @@ describe('TangentPanel', () => {
       queryClient.setQueryData(conversationKeys.tangents('p1'), [{ conversationId: 't1' }, { conversationId: 't2' }]);
       const { onDeleted } = renderPanel();
       await ready();
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Make conversation/ })); });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Copy to new conversation/ })); });
       expect(h.promote).toHaveBeenCalledWith(tangent);
       expect(onDeleted).not.toHaveBeenCalled();
       expect(queryClient.getQueryData(conversationKeys.tangents('p1'))).toEqual([{ conversationId: 't1' }, { conversationId: 't2' }]);
@@ -243,8 +243,8 @@ describe('TangentPanel', () => {
       h.promote.mockRejectedValueOnce(new Error('title taken'));
       const { onDeleted } = renderPanel();
       await ready();
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Make conversation/ })); });
-      expect(h.toast.error).toHaveBeenCalledWith("Couldn't make this a conversation", { message: 'title taken' });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Copy to new conversation/ })); });
+      expect(h.toast.error).toHaveBeenCalledWith("Couldn't copy the tangent to a new conversation", { message: 'title taken' });
       expect(onDeleted).not.toHaveBeenCalled();
     });
 
@@ -300,7 +300,7 @@ describe('TangentPanel', () => {
       h.base.inFlightGenerations = new Map([['t1', 'r1']]);
       renderPanel();
       await ready();
-      expect(screen.getByRole('button', { name: /Make conversation/ })).toBeDisabled();
+      expect(screen.getByRole('button', { name: /Copy to new conversation/ })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Delete tangent' })).toBeDisabled();
     });
   });
