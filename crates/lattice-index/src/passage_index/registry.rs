@@ -5,7 +5,14 @@
 //! the meta keys mean is the owner's: the registry hands them over as they
 //! are stored.
 
-use super::store::{read_counts_and_meta_of, read_document_keys_of, read_meta_of, Counts, DB_FILE};
+use super::store::{
+    read_counts_and_meta_of, read_directory_page_of, read_document_keys_of, read_documents_page_of,
+    read_meta_of, search_passages_fts_of, Counts, DB_FILE,
+};
+pub use super::store::{
+    DirectoryChildRow, DirectoryPage, DocumentPage, FtsPassageHit, FtsPassagePage,
+    IndexedDocumentRow,
+};
 use lattice_core::shared::Result;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -60,6 +67,58 @@ pub async fn document_keys(dir: &Path) -> Result<Option<Vec<String>>> {
         return Ok(None);
     }
     read_document_keys_of(dir).await.map(Some)
+}
+
+/// Keyset-paginated indexed documents under `prefix`, read without opening the
+/// store for writing. `Ok(None)` when the directory has no `passages.db`.
+pub async fn list_documents_page(
+    dir: &Path,
+    prefix: &str,
+    query_substring: Option<&str>,
+    extension: Option<&str>,
+    cursor: Option<&str>,
+    page_size: u32,
+) -> Result<Option<DocumentPage>> {
+    if !dir.join(DB_FILE).exists() {
+        return Ok(None);
+    }
+    read_documents_page_of(dir, prefix, query_substring, extension, cursor, page_size)
+        .await
+        .map(Some)
+}
+
+/// Keyset-paginated immediate child directories (with recursive file counts)
+/// and immediate child files under `prefix`, read without opening the store for
+/// writing. `Ok(None)` when the directory has no `passages.db`.
+pub async fn list_directory_page(
+    dir: &Path,
+    prefix: &str,
+    cursor: Option<&str>,
+    page_size: u32,
+) -> Result<Option<DirectoryPage>> {
+    if !dir.join(DB_FILE).exists() {
+        return Ok(None);
+    }
+    read_directory_page_of(dir, prefix, cursor, page_size)
+        .await
+        .map(Some)
+}
+
+/// BM25 full-text passage search over a closed store under `prefix`.
+/// `Ok(None)` when the directory has no `passages.db`.
+pub async fn search_passages_fts(
+    dir: &Path,
+    prefix: &str,
+    query: &str,
+    offset: u32,
+    page_size: u32,
+) -> Result<Option<FtsPassagePage>> {
+    if !dir.join(DB_FILE).exists() {
+        return Ok(None);
+    }
+    search_passages_fts_of(dir, prefix, query, offset, page_size)
+        .await
+        .map(Some)
 }
 
 /// Bytes on disk of the files directly in `dir`: `passages.db` with its

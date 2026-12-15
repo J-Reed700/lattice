@@ -25,7 +25,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 it.each([undefined, ''])('does not read an absent path (%s)', filePath => {
   const { result } = renderWithClient(() => useFileContent(filePath));
-  expect(result.current).toEqual({ content: '', isLoading: false, error: null });
+  expect(result.current).toEqual({ content: '', isLoading: false, error: null, isBinary: false, isTooLarge: false, maxTextBytes: null });
   expect(VaultAPI.readFileContent).not.toHaveBeenCalled();
 });
 
@@ -35,7 +35,7 @@ it('does not load until enabled, including empty files and Unicode paths', async
   expect(VaultAPI.readFileContent).not.toHaveBeenCalled();
   rerender({ enabled: true });
   await waitFor(() => expect(result.current.isLoading).toBe(false));
-  expect(result.current).toEqual({ content: '', isLoading: false, error: null });
+  expect(result.current).toEqual({ content: '', isLoading: false, error: null, isBinary: false, isTooLarge: false, maxTextBytes: null });
   expect(VaultAPI.readFileContent).toHaveBeenCalledWith('/café/空白.md');
 });
 
@@ -46,9 +46,9 @@ it.each(['success', 'failure'] as const)('ignores stale %s after switching files
   const { result, rerender } = renderWithClient(({ path }) => useFileContent(path), { initialProps: { path: '/old.md' } });
   rerender({ path: '/current.md' });
   await act(async () => { old.resolve(kind === 'success' ? { ok: true, data: 'Wrong file' } : { ok: false, error: 'Old failure' }); });
-  expect(result.current).toEqual({ content: '', isLoading: true, error: null });
+  expect(result.current).toEqual({ content: '', isLoading: true, error: null, isBinary: false, isTooLarge: false, maxTextBytes: null });
   await act(async () => { current.resolve({ ok: true, data: 'Current file' }); });
-  await waitFor(() => expect(result.current).toEqual({ content: 'Current file', isLoading: false, error: null }));
+  await waitFor(() => expect(result.current).toEqual({ content: 'Current file', isLoading: false, error: null, isBinary: false, isTooLarge: false, maxTextBytes: null }));
 });
 
 it('clears content while changing paths and discards a response after disabling', async () => {
@@ -60,7 +60,7 @@ it('clears content while changing paths and discards a response after disabling'
   expect(result.current.content).toBe('');
   rerender({ path: '/second', enabled: false });
   await act(async () => { pending.resolve({ ok: true, data: 'Too late' }); });
-  expect(result.current).toEqual({ content: '', isLoading: false, error: null });
+  expect(result.current).toEqual({ content: '', isLoading: false, error: null, isBinary: false, isTooLarge: false, maxTextBytes: null });
 });
 
 it.each([

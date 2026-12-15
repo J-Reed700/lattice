@@ -8,6 +8,7 @@
 
 pub mod citation;
 pub mod conversation;
+pub mod corpus;
 pub mod download;
 pub mod entities;
 pub mod error;

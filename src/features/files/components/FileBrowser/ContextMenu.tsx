@@ -28,9 +28,15 @@ import {
   RefreshCw,
   FolderPlus,
   FolderMinus,
+  FolderTree,
 } from 'lucide-react';
 
 import { useApi } from '@/contexts/ApiContext';
+import {
+  buildExplorerUrl,
+  relativePathUnderRoot,
+  useCorpusSourcesQuery,
+} from '@/features/corpus';
 import {
   openDocumentFile,
   showDocumentInFolder,
@@ -70,9 +76,22 @@ export function ContextMenu({
   const api = useApi();
   const menuRef = useRef<HTMLDivElement>(null);
   const navigate = useAppNavigate();
+  const corpusSourcesQuery = useCorpusSourcesQuery();
   const spacesQuery = useSpacesQuery();
   const membershipsQuery = useDocumentSpaceMembershipsQuery(doc.id);
   const { reindex, removeFromIndex, setSpaceMembership } = useLibraryDocumentActions();
+
+  const explorerTarget = useMemo(() => {
+    if (doc.web) return null;
+    for (const source of corpusSourcesQuery.data?.sources ?? []) {
+      if (!source.capabilities.openInExplorer || !source.rootPath) continue;
+      const relativePath = relativePathUnderRoot(doc.filePath, source.rootPath);
+      if (relativePath) {
+        return { rootPath: source.rootPath, relativePath };
+      }
+    }
+    return null;
+  }, [corpusSourcesQuery.data?.sources, doc.filePath, doc.web]);
   // Open spaces first, then archived ones, each by name.
   const spaces = useMemo(
     () => (spacesQuery.data ?? [])
@@ -213,6 +232,16 @@ export function ContextMenu({
       },
       disabled: /^https?:\/\//i.test(doc.filePath),
     },
+    ...(explorerTarget ? [{
+      id: 'open-in-explorer',
+      label: 'Open in Explorer',
+      icon: <FolderTree className="w-4 h-4" />,
+      action: () => {
+        navigate(buildExplorerUrl(explorerTarget.rootPath, explorerTarget.relativePath));
+        onClose();
+      },
+      disabled: false,
+    }] : []),
     {
       id: 'separator-1',
       label: '',
