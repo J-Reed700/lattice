@@ -69,7 +69,7 @@ export function TangentPanel({ tangent, chat: Chat, onDeleted }: {
       queryClient.setQueryData<ConversationTangentDto[]>(conversationKeys.tangents(tangent.parentConversationId), current => current?.filter(item => item.conversationId !== id));
       onDeleted();
     } catch (error) {
-      toast.error(action === 'promote' ? "Couldn't make this a conversation" : "Couldn't delete the tangent", { message: error instanceof Error ? error.message : String(error) });
+      toast.error(action === 'promote' ? "Couldn't copy the tangent to a new conversation" : "Couldn't delete the tangent", { message: error instanceof Error ? error.message : String(error) });
     } finally {
       mutationPending.current = false;
       setMutating(false);
@@ -90,7 +90,7 @@ export function TangentPanel({ tangent, chat: Chat, onDeleted }: {
       <div className="mt-3 flex items-center justify-between gap-2">
         <button type="button" onClick={() => void finish('promote')} disabled={isSending || mutating}
           className="inline-flex items-center gap-1.5 rounded px-1 py-1 text-xs text-text-secondary hover:text-accent disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">
-          <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />Make conversation
+          <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />Copy to new conversation
         </button>
         <IconButton label="Delete tangent" disabled={isSending || mutating} onClick={requestDelete}><Trash2 /></IconButton>
       </div>
