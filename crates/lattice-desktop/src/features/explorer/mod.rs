@@ -22,6 +22,7 @@
 //! - `index` — the open folder's semantic index and `search_folder`
 //! - `plugin::init()` — the `explorer` Tauri plugin
 
+pub mod corpus_adapter;
 pub mod dto;
 pub mod edit;
 pub mod file_refs;

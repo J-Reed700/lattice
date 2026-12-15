@@ -19,6 +19,7 @@ pub mod conversation_history_port;
 pub mod conversation_memory;
 pub mod conversation_names;
 pub mod conversation_repository;
+pub mod corpus;
 pub mod corpus_listeners;
 pub mod credentials_port;
 pub mod database_stats_port;
@@ -95,6 +96,7 @@ pub use conversation_memory::{
     MemoryCommitCandidate, MemoryCommitError, MemoryCommitPreconditions, RecallCandidate,
     RecallCandidates, ResolvedSpan, SourcePage, SourceReadLimits, SourceSpanRef, SummaryUpdate,
 };
+pub use corpus::{CorpusActionPort, CorpusBrowserPort, CorpusCatalogPort, CorpusSearchPort};
 pub use corpus_listeners::{DocumentIndexObserver, SearchResultCachePort};
 pub use credentials_port::CredentialsPort;
 pub use database_stats_port::DatabaseStatsPort;

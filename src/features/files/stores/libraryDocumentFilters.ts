@@ -95,6 +95,10 @@ export const filterLibraryDocuments = (
   documents: DocumentMetadata[],
   state: LibraryFilterState
 ): DocumentMetadata[] => {
+  if (state.scope.kind === 'corpus') {
+    return [];
+  }
+
   const query = normalizeToken(state.searchQuery);
 
   let scopedDocIds: Set<string> | null = null;

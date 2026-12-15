@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { MessageSquarePlus, Trash2 } from 'lucide-react';
 
 import { CodeExcerpt } from '@/components/CodeExcerpt';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { IconButton } from '@/components/ui/IconButton';
 import type { ChatPanelProps } from '@/features/chat/components/ChatPanel';
 import { usePromoteTangentMutation } from '@/features/chat/hooks/useConversationTangents';
@@ -45,6 +46,7 @@ export function TangentPanel({ tangent, chat: Chat, onDeleted }: {
   const queryClient = useQueryClient();
   const { mutateAsync: promoteTangent } = usePromoteTangentMutation();
   const [mutating, setMutating] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const mutationPending = useRef(false);
   const refreshTangents = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: conversationKeys.tangents(tangent.parentConversationId) });
@@ -52,7 +54,6 @@ export function TangentPanel({ tangent, chat: Chat, onDeleted }: {
 
   const finish = async (action: 'promote' | 'delete') => {
     if (mutationPending.current || isSending) return;
-    if (action === 'delete' && !window.confirm('Delete this tangent and its messages?')) return;
     mutationPending.current = true;
     setMutating(true);
     try {
@@ -75,6 +76,11 @@ export function TangentPanel({ tangent, chat: Chat, onDeleted }: {
     }
   };
 
+  const requestDelete = () => {
+    if (mutationPending.current || isSending) return;
+    setConfirmingDelete(true);
+  };
+
   return <>
     <div className="shrink-0 border-b border-border-subtle p-4">
       <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-text-muted">Starting point</p>
@@ -86,11 +92,21 @@ export function TangentPanel({ tangent, chat: Chat, onDeleted }: {
           className="inline-flex items-center gap-1.5 rounded px-1 py-1 text-xs text-text-secondary hover:text-accent disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">
           <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />Make conversation
         </button>
-        <IconButton label="Delete tangent" disabled={isSending || mutating} onClick={() => void finish('delete')}><Trash2 /></IconButton>
+        <IconButton label="Delete tangent" disabled={isSending || mutating} onClick={requestDelete}><Trash2 /></IconButton>
       </div>
     </div>
     <TangentConversation conversationId={id} inheritedCount={tangent.contextMessageCount} onTurnEnd={refreshTangents}>
       <Chat embedded showErrorBanner autoFocus startersNote={tangent.code ? CODE_STARTERS_NOTE : STARTERS_NOTE} />
     </TangentConversation>
+    <ConfirmDialog
+      isOpen={confirmingDelete}
+      variant="danger"
+      title="Delete tangent?"
+      message="Delete this tangent and its messages? This can’t be undone."
+      confirmLabel="Delete"
+      confirmDisabled={isSending}
+      onConfirm={() => finish('delete')}
+      onCancel={() => setConfirmingDelete(false)}
+    />
   </>;
 }

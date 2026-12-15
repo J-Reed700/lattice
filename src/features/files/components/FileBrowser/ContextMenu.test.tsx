@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   navigate: vi.fn(),
   openDocumentFile: vi.fn(),
   showDocumentInFolder: vi.fn(),
+  corpusSources: { data: { sources: [] as unknown[], providerErrors: [] as unknown[] } },
   spaces: { data: undefined as unknown[] | undefined, isPending: false },
   memberships: { data: undefined as unknown[] | undefined, isPending: false },
   actions: {
@@ -29,6 +30,13 @@ vi.mock('@/features/files/hooks/useLibraryDocumentActions', () => ({
   useLibraryDocumentActions: () => h.actions,
 }));
 vi.mock('@/features/spaces/api/queries', () => ({ useSpacesQuery: () => h.spaces }));
+vi.mock('@/features/corpus', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/corpus')>();
+  return {
+    ...actual,
+    useCorpusSourcesQuery: () => h.corpusSources,
+  };
+});
 vi.mock('@/stores/toastStore', () => ({ toast: h.toast }));
 
 const herbal = {
@@ -59,6 +67,7 @@ const item = (name: string) => screen.getByRole('menuitem', { name });
 describe('ContextMenu', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    h.corpusSources = { data: { sources: [], providerErrors: [] } };
     h.spaces = {
       data: [
         { id: 's2', name: 'Medicine', isArchived: false },
@@ -305,5 +314,101 @@ describe('ContextMenu', () => {
         top: `${window.innerHeight - 408}px`,
       });
     });
+  });
+
+  it('offers Open in Explorer for local documents under an indexed folder', () => {
+    h.corpusSources = {
+      data: {
+        sources: [
+          {
+            id: 'library:abc',
+            provider: 'library',
+            name: 'library',
+            displayPath: '/library',
+            rootPath: '/library',
+            exists: true,
+            pinned: false,
+            entryCount: 4,
+            lastActivityAt: null,
+            indexStatus: {
+              state: 'indexed',
+              filesTotal: 4,
+              filesIndexed: 4,
+              passagesTotal: 10,
+              passagesEmbedded: 10,
+              etaSeconds: null,
+              message: null,
+            },
+            capabilities: {
+              browseable: true,
+              readable: true,
+              searchable: true,
+              inVaultSearch: true,
+              openInExplorer: true,
+              revealInFileManager: true,
+              supportsCollections: true,
+              supportsSpaces: true,
+              supportsNeighborhood: true,
+              hasWebItems: true,
+              renamable: true,
+              deletable: true,
+            },
+          },
+        ],
+        providerErrors: [],
+      },
+    };
+
+    const { onClose } = renderMenu({ doc: herbal });
+    fireEvent.click(item('Open in Explorer'));
+    expect(h.navigate).toHaveBeenCalledWith('/explorer?root=%2Flibrary&path=herbal.pdf');
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('omits Open in Explorer for web articles', () => {
+    h.corpusSources = {
+      data: {
+        sources: [
+          {
+            id: 'library:abc',
+            provider: 'library',
+            name: 'library',
+            displayPath: '/library',
+            rootPath: '/library',
+            exists: true,
+            pinned: false,
+            entryCount: 4,
+            lastActivityAt: null,
+            indexStatus: {
+              state: 'indexed',
+              filesTotal: 4,
+              filesIndexed: 4,
+              passagesTotal: 10,
+              passagesEmbedded: 10,
+              etaSeconds: null,
+              message: null,
+            },
+            capabilities: {
+              browseable: true,
+              readable: true,
+              searchable: true,
+              inVaultSearch: true,
+              openInExplorer: true,
+              revealInFileManager: true,
+              supportsCollections: true,
+              supportsSpaces: true,
+              supportsNeighborhood: true,
+              hasWebItems: true,
+              renamable: true,
+              deletable: true,
+            },
+          },
+        ],
+        providerErrors: [],
+      },
+    };
+
+    renderMenu({ doc: article });
+    expect(screen.queryByRole('menuitem', { name: 'Open in Explorer' })).not.toBeInTheDocument();
   });
 });

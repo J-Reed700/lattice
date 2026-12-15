@@ -60,6 +60,7 @@ export function useMessageActions({
 }) {
   const queryClient = useContext(QueryClientContext);
   const [isEditing, setIsEditing] = useState(false);
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const bookmarkMessage = useConversationsStore((s) => s.bookmarkMessage);
   const unbookmarkMessage = useConversationsStore((s) => s.unbookmarkMessage);
   const deleteMessage = useConversationsStore((s) => s.deleteMessage);
@@ -218,20 +219,24 @@ export function useMessageActions({
     [conversationId, conversationSpaceId, previousMessageId, forkConversation, createConversation, sendMessage]
   );
 
-  const handleDeleteMessage = async () => {
+  const requestDeleteMessage = useCallback(() => {
     if (!messageId || !('conversationId' in message)) return;
+    setIsDeleteDialogOpen(true);
+  }, [message, messageId]);
 
-    const confirmed = window.confirm(
-      "Delete this message? This can't be undone."
-    );
-    if (!confirmed) return;
+  const cancelDeleteMessage = useCallback(() => {
+    setIsDeleteDialogOpen(false);
+  }, []);
 
+  const confirmDeleteMessage = useCallback(async () => {
+    if (!messageId || !('conversationId' in message)) return;
     await deleteMessage(message.conversationId, messageId);
-  };
+  }, [deleteMessage, message, messageId]);
 
   return {
     isEditing,
     setIsEditing,
+    isDeleteDialogOpen,
     modelChoice: modelChoice ?? DEFAULT_CHOICE,
     handleCopy,
     handleBookmarkToggle,
@@ -240,6 +245,8 @@ export function useMessageActions({
     handleBranch,
     handleEditSend,
     handleEditSendAsBranch,
-    handleDeleteMessage,
+    requestDeleteMessage,
+    cancelDeleteMessage,
+    confirmDeleteMessage,
   };
 }

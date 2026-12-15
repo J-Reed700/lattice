@@ -13,6 +13,7 @@ import {
   Unlock,
 } from 'lucide-react';
 
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import type {
   LearningLessonDto,
   LearningProgramDto,
@@ -77,6 +78,7 @@ function BrainDump({
   const [copiedConceptId, setCopiedConceptId] = useState<string | null>(null);
   const [savingConceptId, setSavingConceptId] = useState<string | null>(null);
   const [draftErrors, setDraftErrors] = useState<Record<string, string>>({});
+  const [confirmingClear, setConfirmingClear] = useState(false);
 
   // Sync to localStorage
   useEffect(() => {
@@ -221,16 +223,14 @@ function BrainDump({
   };
 
   const handleReset = () => {
-    if (window.confirm('Clear your brain dump for this lesson?')) {
-      setDumpText('');
-      setRevealed(false);
-      setTimerSeconds(0);
-      setTimerRunning(false);
-      try {
-        localStorage.removeItem(storageKey);
-      } catch {
-        // LocalStorage unavailable
-      }
+    setDumpText('');
+    setRevealed(false);
+    setTimerSeconds(0);
+    setTimerRunning(false);
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {
+      // LocalStorage unavailable
     }
   };
 
@@ -347,7 +347,7 @@ function BrainDump({
           {dumpText && (
             <button
               type="button"
-              onClick={handleReset}
+              onClick={() => setConfirmingClear(true)}
               className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs text-text-muted transition-colors hover:bg-surface-raised hover:text-text-primary"
             >
               <RotateCcw size={12} /> Clear
@@ -499,6 +499,15 @@ function BrainDump({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        isOpen={confirmingClear}
+        variant="warning"
+        title="Clear brain dump?"
+        message={lesson ? 'Clear your brain dump for this lesson?' : 'Clear your brain dump for this program?'}
+        confirmLabel="Clear"
+        onConfirm={handleReset}
+        onCancel={() => setConfirmingClear(false)}
+      />
     </section>
   );
 }

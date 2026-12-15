@@ -6,8 +6,18 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 import { DocxViewer } from '../DocxViewer';
 
-const mocks = vi.hoisted(() => ({ readFileBytes: vi.fn(), convertToHtml: vi.fn(), theme: 'dark' }));
-vi.mock('@/lib/api', () => ({ default: { readFileBytes: mocks.readFileBytes } }));
+const mocks = vi.hoisted(() => ({
+  readFileBytes: vi.fn(),
+  corpusReadEntryBytes: vi.fn(),
+  convertToHtml: vi.fn(),
+  theme: 'dark',
+}));
+vi.mock('@/lib/api', () => ({
+  default: {
+    readFileBytes: mocks.readFileBytes,
+    corpusReadEntryBytes: mocks.corpusReadEntryBytes,
+  },
+}));
 vi.mock('@/hooks/useApplyTheme', () => ({ useEffectiveTheme: () => mocks.theme }));
 vi.mock('mammoth', () => ({ convertToHtml: mocks.convertToHtml }));
 
@@ -67,4 +77,28 @@ it('explains a document the converter rejected', async () => {
   mocks.convertToHtml.mockRejectedValue(new Error('Could not find main document part'));
   renderWithClient(<DocxViewer filePath="/broken.docx" />);
   expect(await screen.findByText('Could not find main document part')).toBeInTheDocument();
+});
+
+it('prefers custom loadBytes over corpusRef and falls back to corpusRef when loadBytes is absent', async () => {
+  const loadBytes = vi.fn().mockResolvedValue({ ok: true, data: new Uint8Array([7, 8, 9]) });
+  mocks.convertToHtml.mockResolvedValue({ value: '<p>From loadBytes</p>' });
+  const corpusRef = { sourceId: 'explorer:abc', entryPath: 'docs/spec.docx' };
+
+  const first = renderWithClient(
+    <DocxViewer filePath="/repo/docs/spec.docx" corpusRef={corpusRef} loadBytes={loadBytes} />,
+  );
+  const frame1 = await screen.findByTitle<HTMLIFrameElement>('DOCX Document');
+  expect(frame1.srcdoc).toContain('From loadBytes');
+  expect(loadBytes).toHaveBeenCalledTimes(1);
+  expect(mocks.corpusReadEntryBytes).not.toHaveBeenCalled();
+  expect(mocks.readFileBytes).not.toHaveBeenCalled();
+  first.unmount();
+
+  mocks.corpusReadEntryBytes.mockResolvedValue({ ok: true, data: new Uint8Array([4, 5, 6]) });
+  mocks.convertToHtml.mockResolvedValue({ value: '<p>From corpusRef</p>' });
+  renderWithClient(<DocxViewer filePath="/repo/docs/spec.docx" corpusRef={corpusRef} />);
+  const frame2 = await screen.findByTitle<HTMLIFrameElement>('DOCX Document');
+  expect(frame2.srcdoc).toContain('From corpusRef');
+  expect(mocks.corpusReadEntryBytes).toHaveBeenCalledWith('explorer:abc', 'docs/spec.docx');
+  expect(mocks.readFileBytes).not.toHaveBeenCalled();
 });

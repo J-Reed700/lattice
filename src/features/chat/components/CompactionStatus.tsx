@@ -46,7 +46,7 @@ export function CompactionStatus({
 
   if (run.state === 'running') {
     return (
-      <div className="chat-beside-margin px-3.5 py-3 @md:px-6" role="status" aria-live="polite">
+      <div className="chat-column mx-auto w-full px-3.5 py-3 @md:px-6" role="status" aria-live="polite">
         <div className="flex items-center gap-3 rounded-lg border border-[hsl(var(--accent)/0.3)] bg-[hsl(var(--accent)/0.06)] px-3.5 py-2.5">
           <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[hsl(var(--accent))]" strokeWidth={2} aria-hidden="true" />
           <div className="min-w-0 flex-1">
@@ -77,7 +77,7 @@ export function CompactionStatus({
 
   if (run.state === 'cancelled') {
     return (
-      <div className="chat-beside-margin px-3.5 py-3 @md:px-6" role="status" aria-live="polite">
+      <div className="chat-column mx-auto w-full px-3.5 py-3 @md:px-6" role="status" aria-live="polite">
         <div className="flex items-start gap-3 rounded-lg border border-[hsl(var(--border-default))] bg-[hsl(var(--surface-raised))] px-3.5 py-2.5">
           <X className="mt-0.5 h-4 w-4 shrink-0 text-[hsl(var(--text-muted))]" strokeWidth={2} aria-hidden="true" />
           <div className="min-w-0 flex-1">
@@ -96,7 +96,7 @@ export function CompactionStatus({
 
   if (run.state === 'failed') {
     return (
-      <div className="chat-beside-margin px-3.5 py-3 @md:px-6" role="alert">
+      <div className="chat-column mx-auto w-full px-3.5 py-3 @md:px-6" role="alert">
         <div className="flex items-start gap-3 rounded-lg border border-[hsl(var(--danger)/0.3)] bg-[hsl(var(--danger)/0.06)] px-3.5 py-2.5">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[hsl(var(--danger))]" strokeWidth={2} aria-hidden="true" />
           <div className="min-w-0 flex-1">
@@ -114,7 +114,7 @@ export function CompactionStatus({
   const { record } = run;
   const count = record.originalMessageCount;
   return (
-    <div className="chat-beside-margin px-3.5 py-3 @md:px-6" role="status" aria-live="polite">
+    <div className="chat-column mx-auto w-full px-3.5 py-3 @md:px-6" role="status" aria-live="polite">
       <div className="rounded-lg border border-[hsl(var(--border-default))] bg-[hsl(var(--surface-raised))] px-3.5 py-2.5">
         <div className="flex items-start gap-3">
           <Check className="mt-0.5 h-4 w-4 shrink-0 text-[hsl(var(--success))]" strokeWidth={2.2} aria-hidden="true" />

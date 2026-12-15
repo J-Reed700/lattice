@@ -9,6 +9,14 @@ import { LibraryRail, isFallbackLabel, rebuildLabel } from './LibraryRail';
 vi.mock('@/features/files/hooks/useIndexedFoldersQuery', () => ({
   useIndexedFoldersQuery: () => ({ data: [] }),
 }));
+vi.mock('@/features/corpus', () => ({
+  useCorpusSourcesQuery: () => ({
+    data: { sources: [], providerErrors: [] },
+    isError: false,
+    isRefetching: false,
+    refetch: vi.fn(),
+  }),
+}));
 
 const theme = (overrides: Partial<ClusterDto>): ClusterDto => ({
   id: 'theme-1',

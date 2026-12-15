@@ -17,7 +17,9 @@ export type LibraryScope =
   | { kind: 'folder'; path: string }
   | { kind: 'collection'; id: string }
   /** One automatic theme from the most recent clustering run. */
-  | { kind: 'theme'; id: string };
+  | { kind: 'theme'; id: string }
+  /** A unified CorpusSource workspace outside the vault search scope. */
+  | { kind: 'corpus'; sourceId: string };
 
 export interface SavedSearchPreset {
   id: string;

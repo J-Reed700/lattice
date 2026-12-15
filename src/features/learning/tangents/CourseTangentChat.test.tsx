@@ -204,15 +204,27 @@ describe('CourseTangentChat', () => {
     await sharedChat();
   });
 
-  it('deletes the tangent only after confirmation', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  it('deletes the tangent only after confirmation in the themed dialog', async () => {
+    const nativeConfirm = vi.spyOn(window, 'confirm');
     const { onBackToList, invalidate } = renderChat();
     await sharedChat();
+
     fireEvent.click(screen.getByRole('button', { name: 'Delete tangent' }));
-    expect(confirm).toHaveBeenCalledWith('Delete this tangent and its messages?');
+    expect(nativeConfirm).not.toHaveBeenCalled();
     expect(mocks.store.deleteConversation).not.toHaveBeenCalled();
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Delete tangent?')).toBeInTheDocument();
+    expect(within(dialog).getByText(/Delete this tangent and its messages\?/)).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mocks.store.deleteConversation).not.toHaveBeenCalled();
+
     fireEvent.click(screen.getByRole('button', { name: 'Delete tangent' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Delete/ }));
     await waitFor(() => expect(onBackToList).toHaveBeenCalled());
+    expect(nativeConfirm).not.toHaveBeenCalled();
     expect(mocks.store.deleteConversation).toHaveBeenCalledWith('tangent-1');
     expect(toast.success).toHaveBeenCalledWith('Tangent deleted');
     expect(invalidate).toHaveBeenCalledWith({ queryKey: learningCourseTangentsKey('course-1') });
@@ -220,11 +232,11 @@ describe('CourseTangentChat', () => {
   });
 
   it('says why a tangent could not be deleted', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     mocks.store.deleteConversation.mockResolvedValue(false);
     conversationUiStore.setState({ error: 'Conversation is generating' } as never);
     const { onBackToList } = renderChat();
     fireEvent.click(screen.getByRole('button', { name: 'Delete tangent' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Delete/ }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn't delete the tangent", { message: 'Conversation is generating' }));
     expect(onBackToList).not.toHaveBeenCalled();
     await sharedChat();

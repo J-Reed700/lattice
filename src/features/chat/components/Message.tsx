@@ -2,6 +2,7 @@ import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { Paperclip } from 'lucide-react';
 
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { TiptapViewer, textWithFormulas } from '@/components/TiptapEditor';
 import { ClaimActionsPopover } from '@/features/chat/components/actions/ClaimActionsPopover';
 import { ClaimHoverCard } from '@/features/chat/components/ClaimHoverCard';
@@ -217,6 +218,7 @@ export const Message = memo(({
   const {
     isEditing,
     setIsEditing,
+    isDeleteDialogOpen,
     modelChoice,
     handleCopy,
     handleBookmarkToggle,
@@ -225,7 +227,9 @@ export const Message = memo(({
     handleBranch,
     handleEditSend,
     handleEditSendAsBranch,
-    handleDeleteMessage,
+    requestDeleteMessage,
+    cancelDeleteMessage,
+    confirmDeleteMessage,
   } = useMessageActions({
     message,
     messageId,
@@ -305,10 +309,10 @@ export const Message = memo(({
         ref={articleRef}
         id={domMessageId}
         data-role={message.role}
-        className={`chat-turn group px-3.5 @md:px-6 ${isUser ? 'pb-2 pt-7' : 'pb-5 pt-3'}${isFresh ? ' animate-in fade-in-0 slide-in-from-bottom-1 duration-base ease-out' : ''}`}
+        className={`chat-turn group ${isUser ? 'pb-2 pt-7' : 'pb-5 pt-3'}${isFresh ? ' animate-in fade-in-0 slide-in-from-bottom-1 duration-base ease-out' : ''}`}
       >
         <div className="chat-turn-grid">
-        <div className="chat-turn-main min-w-0">
+        <div className="chat-turn-main min-w-0 px-3.5 @md:px-6">
         <MessageHeader
           message={message}
           isUser={isUser}
@@ -452,7 +456,7 @@ export const Message = memo(({
           modelChoice={modelChoice}
           onCopy={handleCopy}
           onBookmarkToggle={handleBookmarkToggle}
-          onDelete={handleDeleteMessage}
+          onDelete={requestDeleteMessage}
           onRegenerate={handleRegenerate}
           onTryWithModel={handleTryWithModel}
           onEdit={() => setIsEditing(true)}
@@ -509,6 +513,16 @@ export const Message = memo(({
           onClose={() => setClaimActions(null)}
         />
       )}
+      <ConfirmDialog
+        isOpen={isDeleteDialogOpen}
+        variant="danger"
+        title="Delete message?"
+        message="Delete this message? This can’t be undone."
+        confirmLabel="Delete"
+        confirmDisabled={isBusy}
+        onConfirm={confirmDeleteMessage}
+        onCancel={cancelDeleteMessage}
+      />
     </>
   );
 });

@@ -254,6 +254,19 @@ impl FolderIndexManager {
         store::list_indexes(&self.config.base_dir).await
     }
 
+    /// Resolves the passage index covering `root` as `(index_root, index_dir, offset)`.
+    ///
+    /// When `root` has its own index, `offset` is `""`. When it reuses an
+    /// enclosing folder's index, `offset` is the `/`-separated relative path
+    /// from `index_root` to `root` so callers can apply and strip it
+    /// transparently.
+    pub async fn resolve_index(&self, root: &Path) -> (PathBuf, PathBuf, String) {
+        let indexes = store::list_indexes(&self.config.base_dir).await;
+        let (index_root, dir) = self.choose_index(root, &indexes);
+        let offset = relative_below(&index_root, root).unwrap_or_default();
+        (index_root, dir, offset)
+    }
+
     /// Opens the index in `dir` for one more user, sharing it with the open
     /// folder or a build that already has it. A new index records its root,
     /// which the folders list and sub-folder reuse read.

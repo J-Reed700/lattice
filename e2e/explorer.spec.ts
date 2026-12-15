@@ -142,3 +142,41 @@ test("a model picked in a folder chat changes that chat only", async ({ page, ba
   expect(backend.calls.filter(call => globalWrites.includes(call.command))).toEqual([]);
 });
 
+for (const width of [1440, 1760]) {
+  test(`expanded Explorer chat keeps messages centered at 50% and aligned with the composer at ${width}px`, async ({ page, backend }) => {
+    const stamp = '2026-10-08T12:00:00Z';
+    backend.state.messages = [
+      { id: 'msg-1', conversationId: 'thread-0', role: 'user', content: 'How is answer computed in src/hello.ts?', tokens: 10, status: 'completed', createdAt: stamp, metadata: null },
+      { id: 'msg-2', conversationId: 'thread-0', role: 'assistant', content: 'It exports `answer = 42` directly in `src/hello.ts` with no extra transformation.', tokens: 18, status: 'completed', createdAt: stamp, metadata: null },
+    ];
+    await page.setViewportSize({ width, height: 900 });
+    await openFolder(page);
+    await expect(page.getByText('How is answer computed in src/hello.ts?')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Expand chat', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Restore chat width', exact: true })).toBeVisible();
+
+    const geometry = await page.evaluate(() => {
+      const panel = document.querySelector<HTMLElement>('.chat-panel')?.getBoundingClientRect();
+      const message = document.querySelector<HTMLElement>('.chat-turn[data-role="assistant"] .chat-turn-main')?.getBoundingClientRect();
+      const composer = document.querySelector<HTMLElement>('.chat-panel form.chat-column')?.getBoundingClientRect();
+      if (!panel || !message || !composer) return null;
+      return {
+        panelCenter: panel.left + panel.width / 2,
+        messageLeft: message.left,
+        messageRight: message.right,
+        messageCenter: message.left + message.width / 2,
+        composerLeft: composer.left,
+        composerRight: composer.right,
+        composerCenter: composer.left + composer.width / 2,
+      };
+    });
+
+    expect(geometry).not.toBeNull();
+    expect(Math.abs(geometry!.messageCenter - geometry!.panelCenter)).toBeLessThanOrEqual(2);
+    expect(Math.abs(geometry!.composerCenter - geometry!.panelCenter)).toBeLessThanOrEqual(2);
+    expect(Math.abs(geometry!.messageLeft - geometry!.composerLeft)).toBeLessThanOrEqual(2);
+    expect(Math.abs(geometry!.messageRight - geometry!.composerRight)).toBeLessThanOrEqual(2);
+  });
+}
+

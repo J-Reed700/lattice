@@ -15,6 +15,7 @@ import {
 } from '@/features/reading/model/pdfPassageSearch';
 import type { ApiResult } from '@/types';
 import type { PassageLocator, PassageMatchTier } from '@/types/conversation';
+import type { CorpusSourceRef } from '@/types/corpus';
 import { assetUrl } from '@/utils/assetUrl';
 import { isRemoteFileSource, resolveLocalPathFromViewerSource } from '@/utils/fileSources';
 
@@ -34,6 +35,7 @@ type DestroyablePdfProxy = Parameters<typeof findPassagePage>[0] & {
 
 export interface PDFViewerProps {
   filePath: string;
+  corpusRef?: CorpusSourceRef;
   title?: string;
   /** Optional custom byte loader (e.g. Explorer root-scoped binary IPC). */
   loadBytes?: () => Promise<ApiResult<Uint8Array>>;
@@ -49,6 +51,7 @@ export interface PDFViewerProps {
 
 export function PDFViewer({
   filePath,
+  corpusRef,
   title: _title,
   loadBytes,
   highlight,
@@ -88,14 +91,24 @@ export function PDFViewer({
     }
   }, []);
 
+  const corpusSourceId = corpusRef?.sourceId;
+  const corpusEntryPath = corpusRef?.entryPath;
+  const hasCorpusRef = Boolean(corpusSourceId && corpusEntryPath);
+
   const loadPdfBytes = useCallback(async (resolvedPath: string, loadId: number, preferIpc = false) => {
     try {
       const customLoader = loadBytesRef.current;
+      const activeCorpusRef =
+        corpusSourceId && corpusEntryPath
+          ? { sourceId: corpusSourceId, entryPath: corpusEntryPath }
+          : undefined;
       const fileResult = customLoader
         ? await customLoader()
-        : preferIpc
-          ? await api.readFileBytes(resolvedPath)
-          : await readSourceBytes(resolvedPath, api);
+        : activeCorpusRef
+          ? await readSourceBytes(resolvedPath, api, activeCorpusRef)
+          : preferIpc
+            ? await api.readFileBytes(resolvedPath)
+            : await readSourceBytes(resolvedPath, api);
       if (!fileResult.ok) {
         throw new Error(fileResult.error || 'Failed to read PDF bytes');
       }
@@ -108,7 +121,7 @@ export function PDFViewer({
         setIsLoading(false);
       }
     }
-  }, [api]);
+  }, [api, corpusEntryPath, corpusSourceId]);
 
   useEffect(() => {
     loadIdRef.current += 1;
@@ -123,7 +136,15 @@ export function PDFViewer({
     destroyCurrentProxy();
     setPassageHit(null);
 
-    if (isRemoteSource && !hasCustomLoader) {
+    if (hasCustomLoader || hasCorpusRef) {
+      void loadPdfBytes(filePath, loadId, !hasCustomLoader);
+      return () => {
+        loadIdRef.current += 1;
+        destroyCurrentProxy();
+      };
+    }
+
+    if (isRemoteSource) {
       return () => {
         loadIdRef.current += 1;
         destroyCurrentProxy();
@@ -131,7 +152,7 @@ export function PDFViewer({
     }
 
     const resolvedPath = resolveLocalPathFromViewerSource(filePath);
-    if (!hasCustomLoader && hasTauriAssetProtocol() && isScopedAssetPath(resolvedPath)) {
+    if (hasTauriAssetProtocol() && isScopedAssetPath(resolvedPath)) {
       setAssetSrc(assetUrl(resolvedPath));
     } else {
       void loadPdfBytes(resolvedPath, loadId);
@@ -141,7 +162,7 @@ export function PDFViewer({
       loadIdRef.current += 1;
       destroyCurrentProxy();
     };
-  }, [destroyCurrentProxy, filePath, hasCustomLoader, isRemoteSource, loadPdfBytes]);
+  }, [destroyCurrentProxy, filePath, hasCorpusRef, hasCustomLoader, isRemoteSource, loadPdfBytes]);
 
   const onDocumentLoadSuccess = useCallback((proxy: { numPages: number }) => {
     const nextProxy = proxy as DestroyablePdfProxy;
@@ -220,8 +241,11 @@ export function PDFViewer({
   const zoomIn = () => setScale((s) => Math.min(3.0, s + 0.2));
   const zoomOut = () => setScale((s) => Math.max(0.5, s - 0.2));
   const pdfSource = useMemo(
-    () => (isRemoteSource ? filePath : (assetSrc ?? (pdfBytes ? { data: pdfBytes } : null))),
-    [assetSrc, filePath, isRemoteSource, pdfBytes]
+    () =>
+      !hasCustomLoader && !hasCorpusRef && isRemoteSource
+        ? filePath
+        : (assetSrc ?? (pdfBytes ? { data: pdfBytes } : null)),
+    [assetSrc, filePath, hasCorpusRef, hasCustomLoader, isRemoteSource, pdfBytes]
   );
 
   if (error) {

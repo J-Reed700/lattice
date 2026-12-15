@@ -17,9 +17,9 @@ import type { TextSelectionState } from '../hooks/useTextSelection';
 
 export interface SelectionToolbarProps {
   selection: TextSelectionState;
-  onReference: (_text: string) => void | Promise<void>;
+  onReference?: (_text: string) => void | Promise<void>;
   onAddToJournal: (_text: string) => void | Promise<void>;
-  onAskAbout: (_text: string) => void;
+  onAskAbout?: (_text: string) => void;
 }
 
 const BUTTON_CLASS =
@@ -55,15 +55,17 @@ export function SelectionToolbar({
           }}
           className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-border-default bg-surface-overlay p-1 shadow-lg"
         >
-          <button
-            type="button"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => void onReference(selection.text)}
-            className={BUTTON_CLASS}
-          >
-            <Bookmark className="h-3 w-3" strokeWidth={1.75} />
-            Reference
-          </button>
+          {onReference && (
+            <button
+              type="button"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => void onReference(selection.text)}
+              className={BUTTON_CLASS}
+            >
+              <Bookmark className="h-3 w-3" strokeWidth={1.75} />
+              Reference
+            </button>
+          )}
           <button
             type="button"
             onMouseDown={(event) => event.preventDefault()}
@@ -73,15 +75,17 @@ export function SelectionToolbar({
             <NotebookPen className="h-3 w-3" strokeWidth={1.75} />
             Add to journal
           </button>
-          <button
-            type="button"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => onAskAbout(selection.text)}
-            className={BUTTON_CLASS}
-          >
-            <MessageSquare className="h-3 w-3" strokeWidth={1.75} />
-            Ask about this
-          </button>
+          {onAskAbout && (
+            <button
+              type="button"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => onAskAbout(selection.text)}
+              className={BUTTON_CLASS}
+            >
+              <MessageSquare className="h-3 w-3" strokeWidth={1.75} />
+              Ask about this
+            </button>
+          )}
         </motion.div>
       )}
     </AnimatePresence>,
