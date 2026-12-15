@@ -42,8 +42,6 @@ export function describeIndexStatusShort(status: FolderIndexStatus): string {
       return `${indexPercent(status.passagesEmbedded, status.passagesTotal)}%`;
     case 'ready':
       return 'Indexed';
-    case 'tooLarge':
-      return 'Partial';
     case 'refused':
       return 'Not indexed';
     case 'unavailable':
