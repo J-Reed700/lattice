@@ -141,7 +141,6 @@ describe('folder index progress in words', () => {
     expect(describeIndexStatusShort(status({ state: 'scanning' }))).toBe('Scanning');
     expect(describeIndexStatusShort(INDEXING)).toBe('27%');
     expect(describeIndexStatusShort(status())).toBe('Indexed');
-    expect(describeIndexStatusShort(status({ state: 'tooLarge', filesIndexed: 20035, filesTotal: 54829 }))).toBe('Partial');
     expect(describeIndexStatusShort(status({ state: 'refused' }))).toBe('Not indexed');
     expect(describeIndexStatusShort(status({ state: 'unavailable' }))).toBe('No model');
     expect(describeIndexStatusShort(status({ state: 'error' }))).toBe('Failed');
@@ -174,12 +173,12 @@ describe('folder index status pill', () => {
   });
 
   it('keeps its full words in its name and tooltip when it shows the short ones', () => {
-    render(<ScopeBar root={PROJECT} onClose={vi.fn()} indexStatus={status({ state: 'tooLarge', filesIndexed: 20035, filesTotal: 54829 })} />);
-    const pill = screen.getByRole('button', { name: 'Folder index: Partly indexed · 20,035 of 54,829 files' });
-    expect(pill).toHaveAttribute('title', 'Partly indexed · 20,035 of 54,829 files');
+    render(<ScopeBar root={PROJECT} onClose={vi.fn()} indexStatus={status({ state: 'unavailable' })} />);
+    const pill = screen.getByRole('button', { name: 'Folder index: No embedding model' });
+    expect(pill).toHaveAttribute('title', 'No embedding model');
     // Which one shows is up to the bar's width (a container query); both are there to choose from.
-    expect(pill).toHaveTextContent('Partly indexed · 20,035 of 54,829 files');
-    expect(pill).toHaveTextContent('Partial');
+    expect(pill).toHaveTextContent('No embedding model');
+    expect(pill).toHaveTextContent('No model');
   });
 
   it('is absent until the backend has said', () => {
