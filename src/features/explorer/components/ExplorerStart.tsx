@@ -4,6 +4,7 @@ import { Folder, FolderOpen, FolderTree } from 'lucide-react';
 
 import { Button, PageHeader } from '@/components/ui';
 import {
+  CORPUS_PROVIDER,
   normalizePathForCompare,
   useCorpusSourcesQuery,
   type CorpusSourceDto,
@@ -47,7 +48,7 @@ export function ExplorerStart({ opening, onChoose, onOpen }: ExplorerStartProps)
     detail: string;
   } | null>(null);
   const providerErrors = corpusSourcesQuery.data?.providerErrors ?? [];
-  const libraryProviderErrors = providerErrors.filter((err) => err.provider !== 'explorer');
+  const libraryProviderErrors = providerErrors.filter((err) => err.provider !== CORPUS_PROVIDER.explorer);
   const liveHasLibraryWarning = corpusSourcesQuery.isError || libraryProviderErrors.length > 0;
   const liveLibraryWarningDetail = corpusSourcesQuery.isError
     ? corpusSourcesQuery.error instanceof Error
