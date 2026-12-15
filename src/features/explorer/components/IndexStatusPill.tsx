@@ -29,6 +29,30 @@ export function describeIndexStatus(status: FolderIndexStatus): string {
   }
 }
 
+/**
+ * The pill's words when the header is narrow, as when the chat beside it is
+ * dragged wide: a word or a percentage. The full words stay in its label and
+ * tooltip, and the counts in the panel it opens. Exported for tests.
+ */
+export function describeIndexStatusShort(status: FolderIndexStatus): string {
+  switch (status.state) {
+    case 'scanning':
+      return 'Scanning';
+    case 'indexing':
+      return `${indexPercent(status.passagesEmbedded, status.passagesTotal)}%`;
+    case 'ready':
+      return 'Indexed';
+    case 'tooLarge':
+      return 'Partial';
+    case 'refused':
+      return 'Not indexed';
+    case 'unavailable':
+      return 'No model';
+    case 'error':
+      return 'Failed';
+  }
+}
+
 /** "3,067 of 10,958 passages · 489 of 1,379 files", once there is anything to count. */
 export function describeIndexCounts(status: FolderIndexStatus): string | null {
   if (status.passagesTotal === 0 && status.filesTotal === 0) return null;
@@ -46,29 +70,33 @@ export interface IndexStatusPillProps {
  * Where the folder's search index stands, after the path in the scope bar.
  * While it builds, a thin bar under the words shows how many passages are in;
  * the pill opens a small panel with the counts, the rate and "Rebuild index".
- * A failed index offers Retry beside it.
+ * A failed index offers Retry beside it. In a header container under 56rem it
+ * shows its short words, and in one too narrow even for those it truncates.
  */
 export function IndexStatusPill({ status, onRebuild, onRetry }: IndexStatusPillProps) {
   const [open, setOpen] = useState(false);
   const label = describeIndexStatus(status);
+  const short = describeIndexStatusShort(status);
   const counts = describeIndexCounts(status);
   const busy = status.state === 'scanning' || status.state === 'indexing';
   const failed = status.state === 'error';
   const progress = indexPercent(status.passagesEmbedded, status.passagesTotal);
 
   return (
-    <div className="flex shrink-0 items-center gap-1.5">
+    <div className="flex min-w-0 items-center gap-1.5">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
             type="button"
             aria-label={`Folder index: ${label}`}
+            title={label}
             data-state-index={status.state}
-            className={`relative inline-flex h-6 max-w-68 items-center overflow-hidden rounded-full border px-2.5 text-[11.5px] tabular-nums transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.05)] ${
+            className={`relative inline-flex h-6 min-w-0 max-w-68 items-center overflow-hidden rounded-full border px-2.5 text-[11.5px] tabular-nums transition-colors duration-fast hover:bg-[hsl(var(--text-primary)/0.05)] ${
               failed ? 'border-[hsl(var(--danger)/0.4)] text-[hsl(var(--danger))]' : 'border-border-subtle text-text-secondary'
             }`}
           >
-            <span className="truncate">{label}</span>
+            <span className="truncate @max-4xl:hidden">{label}</span>
+            <span aria-hidden="true" className="hidden truncate @max-4xl:inline">{short}</span>
             {status.state === 'indexing' && (
               <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[2px] bg-[hsl(var(--text-primary)/0.06)]">
                 <span className="block h-full bg-accent transition-[width] duration-300" style={{ width: `${progress}%` }} />
