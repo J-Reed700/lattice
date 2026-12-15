@@ -7,9 +7,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
+use parking_lot::Mutex;
 
 use crate::features::summaries::repository::{SqliteSummaryRepository, SummaryRepositoryPort};
 use crate::features::summaries::runtime::SummaryRuntimePort;
@@ -46,21 +47,69 @@ impl SummaryTier {
         &self.trigger
     }
 
-    /// The one summary index for `path`, opened on first use.
-    fn shared_index(&self, path: PathBuf, dimension: usize) -> Result<Arc<dyn VectorSearchPort>> {
-        let mut cache = self
-            .indexes
-            .lock()
-            .map_err(|_| AppError::InternalError("summary index cache poisoned".into()))?;
-        cache.retain(|_, index| index.strong_count() > 0);
-        if let Some(index) = cache.get(&path).and_then(Weak::upgrade) {
-            return Ok(index as Arc<dyn VectorSearchPort>);
+    /// The one summary index for `path`, opened on first use off the async
+    /// worker thread.
+    async fn shared_index(
+        &self,
+        path: PathBuf,
+        dimension: usize,
+    ) -> Result<Arc<dyn VectorSearchPort>> {
+        {
+            let mut cache = self.indexes.lock();
+            cache.retain(|_, index| index.strong_count() > 0);
+            if let Some(index) = cache.get(&path).and_then(Weak::upgrade) {
+                return Ok(index as Arc<dyn VectorSearchPort>);
+            }
         }
-        let index = Arc::new(
-            USearchVectorIndex::open_or_create(dimension, path.clone())?.with_coalesced_saves(),
-        );
+        let open_path = path.clone();
+        let opened = tokio::task::spawn_blocking(move || {
+            USearchVectorIndex::open_or_create(dimension, open_path)
+                .map(USearchVectorIndex::with_coalesced_saves)
+        })
+        .await
+        .map_err(|error| {
+            AppError::InternalError(format!("summary index open failed: {error}"))
+        })??;
+
+        let mut cache = self.indexes.lock();
+        cache.retain(|_, index| index.strong_count() > 0);
+        if let Some(existing) = cache.get(&path).and_then(Weak::upgrade) {
+            return Ok(existing as Arc<dyn VectorSearchPort>);
+        }
+        let index = Arc::new(opened);
         cache.insert(path, Arc::downgrade(&index));
         Ok(index as Arc<dyn VectorSearchPort>)
+    }
+
+    /// Persist every open, dirty summary index to disk before process exit.
+    ///
+    /// Summary indexes use `SavePolicy::Coalesced` so batch indexing does not
+    /// rewrite the HNSW graph after every summary; shutdown calls this so those
+    /// vectors are never silently lost when Tauri exits without dropping
+    /// managed state.
+    pub async fn flush_all(&self) -> Result<usize> {
+        let dirty: Vec<Arc<USearchVectorIndex>> = {
+            let mut cache = self.indexes.lock();
+            cache.retain(|_, index| index.strong_count() > 0);
+            cache
+                .values()
+                .filter_map(Weak::upgrade)
+                .filter(|index| index.is_dirty())
+                .collect()
+        };
+        if dirty.is_empty() {
+            return Ok(0);
+        }
+        tokio::task::spawn_blocking(move || {
+            let mut flushed = 0usize;
+            for index in dirty {
+                index.save_to_disk()?;
+                flushed += 1;
+            }
+            Ok(flushed)
+        })
+        .await
+        .map_err(|error| AppError::InternalError(format!("summary index flush failed: {error}")))?
     }
 }
 
@@ -115,10 +164,12 @@ pub async fn register(app: tauri::AppHandle, enabled: bool) -> Result<()> {
     if pruned > 0 {
         tracing::info!(pruned, "Dropped summaries from a previous embedding model");
     }
-    let index = tier.shared_index(
-        summary_index_path(container.core.data_dir(), &identity),
-        container.search.vector_search().dimension(),
-    )?;
+    let index = tier
+        .shared_index(
+            summary_index_path(container.core.data_dir(), &identity),
+            container.search.vector_search().dimension(),
+        )
+        .await?;
     tier.trigger().register_post_index_hook(
         Arc::new(GenerateDocumentSummariesUseCase::new(
             true,
@@ -166,6 +217,7 @@ impl Container {
                 summary_index_path(self.core.data_dir(), &identity),
                 self.search.vector_search().dimension(),
             )
+            .await
             .map_err(|error| tracing::warn!(%error, "Could not open the summary index"))
             .ok()?;
         let embedder = self
@@ -174,5 +226,34 @@ impl Container {
             .map_err(|error| tracing::warn!(%error, "Summary tier has no embedder"))
             .ok()?;
         Some(Arc::new(SummarySearch::new(index, repository, embedder)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn flush_all_persists_coalesced_summary_vectors_to_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = summary_index_path(dir.path(), "test-model:v1");
+        let tier = SummaryTier::new();
+        let index = tier.shared_index(path.clone(), 4).await.unwrap();
+        index
+            .add_embedding_with_content(
+                "summary-1".to_string(),
+                vec![1.0, 0.0, 0.0, 0.0],
+                "summary text".to_string(),
+                "summary-1".to_string(),
+                "doc-1".to_string(),
+            )
+            .unwrap();
+
+        let flushed = tier.flush_all().await.unwrap();
+        assert_eq!(flushed, 1);
+
+        // Re-opening from disk must see the persisted summary vector.
+        let reopened = USearchVectorIndex::open_or_create(4, path).unwrap();
+        assert_eq!(reopened.count(), 1);
     }
 }

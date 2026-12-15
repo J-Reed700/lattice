@@ -10,6 +10,7 @@ use super::super::embedded_runtime::BuiltinLabExecutionSpec;
 use super::super::lab_runtime::{self, LearningLabExecutionResult, LearningLabRunStatus};
 use super::super::python_runtime::{self, PythonBundle, WASM_NAME};
 use lattice_core::shared::error::{AppError, Result};
+use sha2::{Digest, Sha256};
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -35,6 +36,7 @@ const FUEL_EXHAUSTED_MARKER: &str = "__LATTICE_PYTHON_FUEL_EXHAUSTED__";
 /// Physical sandboxed WASI guest workspace budget (matches `lab_runtime::MAX_TOTAL_BYTES`).
 const MAX_TEMP_INPUT_BYTES: usize = lab_runtime::MAX_TOTAL_BYTES;
 const COMPILED_EXTENSION: &str = "cwasm";
+const COMPILED_DIGEST_EXTENSION: &str = "sha256";
 
 /// Execute a protected `checks.py` entry point under Wasmtime. `ready` is
 /// called once the interpreter module is loaded, when the lab's clock starts.
@@ -276,22 +278,22 @@ fn engine() -> std::result::Result<Engine, String> {
 }
 
 /// The compiled interpreter: from the cache when an artifact for this exact
-/// bundle and engine is there, otherwise compiled and cached for later runs.
+/// bundle and engine is there and passes SHA-256 verification, otherwise
+/// compiled and cached for later runs.
 fn load_module(engine: &Engine, bundle: &PythonBundle) -> std::result::Result<Module, String> {
     let wasm = bundle.root.join(WASM_NAME);
     let Some(cached) = compiled_module_path(engine, bundle) else {
         return Module::from_file(engine, &wasm).map_err(|error| error.to_string());
     };
-    if cached.is_file() {
-        // SAFETY: the artifact is one this executable's own engine wrote from
-        // the digest-verified bundle into the app's cache directory, under a
-        // name bound to that digest and to the engine's compatibility hash;
-        // Wasmtime still rejects one from another version or configuration,
-        // and a rejected one is recompiled below. Artifacts are only ever
-        // replaced by rename, never rewritten in place, so the mapped file
-        // cannot change under the module.
+    if let Some(bytes) = read_verified_compiled_module(&cached) {
+        // SAFETY: `bytes` was written by this executable's own Wasmtime engine
+        // from the digest-verified Python bundle under a filename bound to that
+        // bundle digest and engine compatibility hash, and its SHA-256 digest
+        // was verified in memory immediately above (eliminating disk-corruption
+        // UB and file-swap TOCTOU). Wasmtime still validates engine/config
+        // compatibility and rejects mismatches, which fall through to recompile.
         #[allow(unsafe_code)]
-        let loaded = unsafe { Module::deserialize_file(engine, &cached) };
+        let loaded = unsafe { Module::deserialize(engine, &bytes) };
         if let Ok(module) = loaded {
             return Ok(module);
         }
@@ -301,6 +303,46 @@ fn load_module(engine: &Engine, bundle: &PythonBundle) -> std::result::Result<Mo
         tracing::warn!(%error, "The compiled Python module could not be cached");
     }
     Ok(module)
+}
+
+fn compiled_digest_path(compiled: &Path) -> PathBuf {
+    let mut os = compiled.as_os_str().to_os_string();
+    os.push(".");
+    os.push(COMPILED_DIGEST_EXTENSION);
+    PathBuf::from(os)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+/// Reads the cached `.cwasm` into memory and verifies its SHA-256 against the
+/// companion digest file before any `unsafe` deserialization occurs.
+fn read_verified_compiled_module(cached: &Path) -> Option<Vec<u8>> {
+    if !cached.is_file() {
+        return None;
+    }
+    let expected = fs::read_to_string(compiled_digest_path(cached)).ok()?;
+    let expected = expected.trim();
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let bytes = fs::read(cached).ok()?;
+    let actual = sha256_hex(&bytes);
+    if actual != expected {
+        tracing::warn!(
+            path = %cached.display(),
+            "Compiled Python module cache digest mismatch; recompiling from verified bundle"
+        );
+        return None;
+    }
+    Some(bytes)
 }
 
 fn compiled_module_path(engine: &Engine, bundle: &PythonBundle) -> Option<PathBuf> {
@@ -322,15 +364,26 @@ fn store_compiled_module(module: &Module, path: &Path) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("The module cache path has no directory"))?;
     fs::create_dir_all(directory)?;
     let bytes = module.serialize().map_err(io::Error::other)?;
+    let digest_hex = sha256_hex(&bytes);
+    let digest_path = compiled_digest_path(path);
+
     let mut staged = tempfile::NamedTempFile::new_in(directory)?;
     staged.write_all(&bytes)?;
     staged.persist(path).map_err(|error| error.error)?;
+
+    let mut staged_digest = tempfile::NamedTempFile::new_in(directory)?;
+    staged_digest.write_all(digest_hex.as_bytes())?;
+    staged_digest
+        .persist(&digest_path)
+        .map_err(|error| error.error)?;
+
     for entry in fs::read_dir(directory)?.flatten() {
         let stale = entry.path();
         if stale != path
-            && stale
-                .extension()
-                .is_some_and(|extension| extension == COMPILED_EXTENSION)
+            && stale != digest_path
+            && stale.extension().is_some_and(|extension| {
+                extension == COMPILED_EXTENSION || extension == COMPILED_DIGEST_EXTENSION
+            })
         {
             let _ = fs::remove_file(stale);
         }
@@ -670,5 +723,27 @@ mod tests {
             LearningLabRunStatus::Cancelled
         );
         Ok(())
+    }
+
+    #[test]
+    fn compiled_module_cache_rejects_missing_or_tampered_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let cached = dir.path().join("python-test.cwasm");
+        let payload = b"compiled-module-bytes";
+        fs::write(&cached, payload).unwrap();
+
+        // Missing companion digest is rejected.
+        assert!(read_verified_compiled_module(&cached).is_none());
+
+        // Matching digest succeeds.
+        fs::write(compiled_digest_path(&cached), sha256_hex(payload)).unwrap();
+        assert_eq!(
+            read_verified_compiled_module(&cached).as_deref(),
+            Some(payload.as_slice())
+        );
+
+        // Tampered binary is rejected.
+        fs::write(&cached, b"tampered-module-bytes").unwrap();
+        assert!(read_verified_compiled_module(&cached).is_none());
     }
 }

@@ -14,7 +14,8 @@ use lattice_core::application::services::credentials::CredentialKey;
 use lattice_core::shared::error::{AppError, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tracing::info;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -24,14 +25,14 @@ struct EndpointConfig {
 
 /// Credentials adapter using OS keyring
 pub struct CredentialsAdapter {
-    storage: SecureStorage,
+    storage: Arc<SecureStorage>,
     config_path: PathBuf,
 }
 
 impl CredentialsAdapter {
     pub fn new(config_path: PathBuf) -> Self {
         Self {
-            storage: SecureStorage::new(),
+            storage: Arc::new(SecureStorage::new()),
             config_path,
         }
     }
@@ -39,34 +40,34 @@ impl CredentialsAdapter {
     /// Explicit OS-keyring constructor for manual `#[ignore]` live evals.
     pub fn os_keyring(config_path: PathBuf) -> Self {
         Self {
-            storage: SecureStorage::os_keyring(),
+            storage: Arc::new(SecureStorage::os_keyring()),
             config_path,
         }
     }
 
     pub fn with_service(service: String, config_path: PathBuf) -> Self {
         Self {
-            storage: SecureStorage::with_service(service),
+            storage: Arc::new(SecureStorage::with_service(service)),
             config_path,
         }
     }
 
-    fn load_endpoint_config(&self) -> Result<EndpointConfig> {
-        if !self.config_path.exists() {
+    fn load_endpoint_config(config_path: &Path) -> Result<EndpointConfig> {
+        if !config_path.exists() {
             return Ok(EndpointConfig {
                 custom_endpoint: None,
             });
         }
 
-        let content = fs::read_to_string(&self.config_path)
+        let content = fs::read_to_string(config_path)
             .map_err(|e| AppError::FileSystem(format!("Failed to read config: {}", e)))?;
 
         serde_json::from_str(&content)
             .map_err(|e| AppError::Serialization(format!("Failed to parse config: {}", e)))
     }
 
-    fn save_endpoint_config(&self, config: &EndpointConfig) -> Result<()> {
-        if let Some(parent) = self.config_path.parent() {
+    fn save_endpoint_config(config_path: &Path, config: &EndpointConfig) -> Result<()> {
+        if let Some(parent) = config_path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| AppError::FileSystem(format!("Failed to create config dir: {}", e)))?;
         }
@@ -74,7 +75,7 @@ impl CredentialsAdapter {
         let content = serde_json::to_string_pretty(config)
             .map_err(|e| AppError::Serialization(format!("Failed to serialize config: {}", e)))?;
 
-        fs::write(&self.config_path, content)
+        fs::write(config_path, content)
             .map_err(|e| AppError::FileSystem(format!("Failed to write config: {}", e)))
     }
 }
@@ -82,53 +83,81 @@ impl CredentialsAdapter {
 #[async_trait]
 impl CredentialsPort for CredentialsAdapter {
     async fn set_api_key(&self, service: &str, key: &str) -> Result<(), AppError> {
-        self.storage.store_api_key(service, key)
+        let storage = Arc::clone(&self.storage);
+        let service = service.to_owned();
+        let key = key.to_owned();
+        tokio::task::spawn_blocking(move || storage.store_api_key(&service, &key))
+            .await
+            .map_err(|e| AppError::InternalError(format!("Keyring task failed: {e}")))?
     }
 
     async fn get_api_key(&self, service: &str) -> Result<Option<String>, AppError> {
-        self.storage.get_api_key(service)
+        let storage = Arc::clone(&self.storage);
+        let service = service.to_owned();
+        tokio::task::spawn_blocking(move || storage.get_api_key(&service))
+            .await
+            .map_err(|e| AppError::InternalError(format!("Keyring task failed: {e}")))?
     }
 
     async fn delete_api_key(&self, service: &str) -> Result<(), AppError> {
-        self.storage.delete_api_key(service)
+        let storage = Arc::clone(&self.storage);
+        let service = service.to_owned();
+        tokio::task::spawn_blocking(move || storage.delete_api_key(&service))
+            .await
+            .map_err(|e| AppError::InternalError(format!("Keyring task failed: {e}")))?
     }
 
     async fn has_api_key(&self, service: &str) -> Result<bool, AppError> {
-        self.storage.has_api_key(service)
+        let storage = Arc::clone(&self.storage);
+        let service = service.to_owned();
+        tokio::task::spawn_blocking(move || storage.has_api_key(&service))
+            .await
+            .map_err(|e| AppError::InternalError(format!("Keyring task failed: {e}")))?
     }
 
     async fn clear_all_credentials(&self) -> Result<(), AppError> {
-        // The OS keyring API doesn't support enumeration, so the names are
-        // listed: the legacy cloud names and every `CredentialKey`.
-        let legacy_services = [
-            "anthropic_api_key",
-            "openai_api_key",
-            "google_api_key",
-            "anthropic",
-            "openai",
-            "google",
-        ];
+        let storage = Arc::clone(&self.storage);
+        tokio::task::spawn_blocking(move || {
+            // The OS keyring API doesn't support enumeration, so the names are
+            // listed: the legacy cloud names and every `CredentialKey`.
+            let legacy_services = [
+                "anthropic_api_key",
+                "openai_api_key",
+                "google_api_key",
+                "anthropic",
+                "openai",
+                "google",
+            ];
 
-        for service in legacy_services
-            .into_iter()
-            .chain(CredentialKey::ALL.into_iter().map(CredentialKey::as_str))
-        {
-            let _ = self.storage.delete_api_key(service);
-        }
+            for service in legacy_services
+                .into_iter()
+                .chain(CredentialKey::ALL.into_iter().map(CredentialKey::as_str))
+            {
+                let _ = storage.delete_api_key(service);
+            }
+        })
+        .await
+        .map_err(|e| AppError::InternalError(format!("Keyring clear task failed: {e}")))?;
 
         info!("All credentials cleared");
         Ok(())
     }
 
     async fn set_custom_endpoint(&self, endpoint: &str) -> Result<(), AppError> {
+        let config_path = self.config_path.clone();
         let config = EndpointConfig {
             custom_endpoint: Some(endpoint.to_string()),
         };
-        self.save_endpoint_config(&config)
+        tokio::task::spawn_blocking(move || Self::save_endpoint_config(&config_path, &config))
+            .await
+            .map_err(|e| AppError::InternalError(format!("Config save task failed: {e}")))?
     }
 
     async fn get_custom_endpoint(&self) -> Result<Option<String>, AppError> {
-        let config = self.load_endpoint_config()?;
+        let config_path = self.config_path.clone();
+        let config = tokio::task::spawn_blocking(move || Self::load_endpoint_config(&config_path))
+            .await
+            .map_err(|e| AppError::InternalError(format!("Config load task failed: {e}")))??;
         Ok(config.custom_endpoint)
     }
 }

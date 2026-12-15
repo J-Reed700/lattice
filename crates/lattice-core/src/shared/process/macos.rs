@@ -24,10 +24,14 @@ fn bind(command: &mut Command, lattice: libc::pid_t) {
 
 #[allow(unsafe_code)]
 fn fork_watcher(lattice: libc::pid_t) -> io::Result<()> {
-    // SAFETY: fork is async-signal-safe.
+    // Capture the spawned child's PID *before* forking the watcher so that if the
+    // child exits before the watcher starts, `watch` never observes a reparented
+    // `getppid() == 1` (`launchd`) and attempts to signal PID 1.
+    // SAFETY: `getpid` and `fork` are async-signal-safe in this post-fork pre_exec hook.
+    let child = unsafe { libc::getpid() };
     let pid = unsafe { libc::fork() };
     if pid == 0 {
-        watch(lattice)
+        watch(lattice, child)
     } else if pid < 0 {
         Err(io::Error::last_os_error())
     } else {
@@ -38,11 +42,12 @@ fn fork_watcher(lattice: libc::pid_t) -> io::Result<()> {
 /// Runs in the forked watcher: no allocation, no std I/O, no panics. A setup failure kills the
 /// child, so a child is never left running unbound.
 #[allow(unsafe_code)]
-fn watch(lattice: libc::pid_t) -> ! {
+fn watch(lattice: libc::pid_t, child: libc::pid_t) -> ! {
     // SAFETY: only async-signal-safe libc calls, on values owned by this process.
     unsafe {
-        let child = libc::getppid();
-        let limit = libc::getdtablesize();
+        // Bound the close loop to `min(getdtablesize(), 10_240)` if RLIMIT_NOFILE is raised
+        // far above macOS's historical OPEN_MAX; any fd above `getdtablesize()` is closed.
+        let limit = libc::getdtablesize().clamp(0, 65_536);
         let mut fd = 0;
         while fd < limit {
             libc::close(fd);
@@ -57,6 +62,11 @@ fn watch(lattice: libc::pid_t) -> ! {
         }
         if let Err(errno) = register(kq, child) {
             end(child, errno != libc::ESRCH);
+        }
+        // Close the race window if `child` exited before `EVFILT_PROC` was registered and
+        // we were already reparented away from `child`.
+        if libc::getppid() != child {
+            end(child, false);
         }
         let mut events: [libc::kevent; 2] = std::mem::zeroed();
         loop {
@@ -107,7 +117,8 @@ unsafe fn register(kq: libc::c_int, pid: libc::pid_t) -> Result<(), libc::c_int>
 
 #[allow(unsafe_code)]
 unsafe fn end(child: libc::pid_t, kill_child: bool) -> ! {
-    if kill_child {
+    // Guard against signalling PID 0/1/negative process groups under any race.
+    if kill_child && child > 1 {
         libc::kill(child, libc::SIGKILL);
     }
     libc::_exit(0)

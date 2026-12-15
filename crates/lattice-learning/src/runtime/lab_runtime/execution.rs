@@ -171,6 +171,40 @@ pub async fn detect_container_engine(
     }
 }
 
+/// Cleans up pipe reader tasks and removes the external container daemon entry
+/// if `execute_container_lab` is dropped before completing normally.
+struct ContainerLabGuard {
+    engine: LearningContainerEngine,
+    name: String,
+    stdout_abort: tokio::task::AbortHandle,
+    stderr_abort: tokio::task::AbortHandle,
+    armed: bool,
+}
+
+impl ContainerLabGuard {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for ContainerLabGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        self.stdout_abort.abort();
+        self.stderr_abort.abort();
+        let engine = self.engine;
+        let name = self.name.clone();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            // raw-spawn: best-effort container removal when the executing future is dropped mid-run
+            handle.spawn(async move {
+                force_remove(engine, &name).await;
+            });
+        }
+    }
+}
+
 pub async fn execute_container_lab(
     engine: LearningContainerEngine,
     workspace: &Path,
@@ -202,12 +236,19 @@ pub async fn execute_container_lab(
         .take()
         .ok_or_else(|| AppError::InternalError("Lab runtime did not provide stderr.".into()))?;
     let output_limit = spec.limits.output_bytes;
-    // raw-spawn: both pipe readers are joined below, before this returns
+    // raw-spawn: both pipe readers are joined below or aborted by `guard` on drop
     let (stdout_task, stderr_task) = (
         tokio::spawn(bounded_read(stdout, output_limit)),
         tokio::spawn(bounded_read(stderr, output_limit)),
     );
     let name = container_name(&spec.run_id);
+    let mut guard = ContainerLabGuard {
+        engine,
+        name: name.clone(),
+        stdout_abort: stdout_task.abort_handle(),
+        stderr_abort: stderr_task.abort_handle(),
+        armed: true,
+    };
     let deadline = tokio::time::sleep(Duration::from_secs(spec.limits.timeout_seconds));
     tokio::pin!(deadline);
     let (status, exit_code) = tokio::select! {
@@ -232,6 +273,7 @@ pub async fn execute_container_lab(
     let (stderr, stderr_truncated) = stderr_task
         .await
         .map_err(|error| AppError::InternalError(error.to_string()))??;
+    guard.disarm();
     let mut stdout = String::from_utf8_lossy(&stdout).into_owned();
     let mut stderr = String::from_utf8_lossy(&stderr).into_owned();
     let combined_truncated =

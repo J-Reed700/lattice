@@ -123,9 +123,10 @@ impl OwnerResolver {
                                 Some("github") => Some(OwnerSource::GitHub),
                                 _ => None,
                             };
-                            self.cache
-                                .lock()
-                                .insert(key.clone(), (stored_at, origins.clone(), source));
+                            let mut cache = self.cache.lock();
+                            let ttl = self.policy.owner_ttl;
+                            cache.retain(|_, (ts, _, _)| cache_policy::is_fresh(*ts, now, ttl));
+                            cache.insert(key.clone(), (stored_at, origins.clone(), source));
                             return OwnerResolution {
                                 origins,
                                 resolved_by: source,
@@ -146,9 +147,12 @@ impl OwnerResolver {
         };
 
         if let Some(source) = source {
-            self.cache
-                .lock()
-                .insert(key.clone(), (now, origins.clone(), Some(source)));
+            {
+                let mut cache = self.cache.lock();
+                let ttl = self.policy.owner_ttl;
+                cache.retain(|_, (ts, _, _)| cache_policy::is_fresh(*ts, now, ttl));
+                cache.insert(key.clone(), (now, origins.clone(), Some(source)));
+            }
             if let Some(ref database) = self.database {
                 let origin_strs: Vec<String> = origins.iter().map(|o| o.to_string()).collect();
                 if let Ok(json) = serde_json::to_string(&origin_strs) {

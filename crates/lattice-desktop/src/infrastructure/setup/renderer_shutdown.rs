@@ -110,10 +110,18 @@ pub fn mark_unready(app: &tauri::AppHandle) {
 /// Returns true when native destruction must be prevented. A repeated quit
 /// resends the pending request, allowing recovery from an IPC delivery failure.
 pub fn defer(app: &tauri::AppHandle) -> bool {
-    let request = app.state::<State>().lock().request();
+    let Some(state) = app.try_state::<State>() else {
+        return false;
+    };
+    let request = state.lock().request();
     let Some(id) = request else { return false };
     if let Err(error) = app.emit_to("main", "lattice:shutdown-requested", id) {
-        tracing::error!(%error, "Could not request renderer save; keeping app open");
+        tracing::error!(
+            %error,
+            "Could not reach main webview for shutdown save; allowing shutdown to proceed"
+        );
+        state.lock().mark_unready();
+        return false;
     }
     true
 }
