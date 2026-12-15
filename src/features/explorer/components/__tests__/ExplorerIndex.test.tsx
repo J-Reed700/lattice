@@ -14,7 +14,7 @@ import { folderBuildFixture } from '@/tests/fixtures/jobs';
 
 import { describeIndexNotice, ExplorerIndexNotice } from '../ExplorerIndexNotice';
 import { ExplorerPage } from '../ExplorerPage';
-import { describeIndexCounts, describeIndexStatus } from '../IndexStatusPill';
+import { describeIndexCounts, describeIndexStatus, describeIndexStatusShort } from '../IndexStatusPill';
 import { ScopeBar } from '../ScopeBar';
 
 const mocks = vi.hoisted(() => ({
@@ -137,6 +137,16 @@ describe('folder index progress in words', () => {
     expect(describeIndexCounts(INDEXING)).toBe('3,067 of 10,958 passages · 489 of 1,379 files');
     expect(describeIndexCounts(status({ state: 'scanning', filesTotal: 0, filesIndexed: 0, passagesTotal: 0, passagesEmbedded: 0 }))).toBeNull();
   });
+
+  it('gives a narrow header the pill\'s short words', () => {
+    expect(describeIndexStatusShort(status({ state: 'scanning' }))).toBe('Scanning');
+    expect(describeIndexStatusShort(INDEXING)).toBe('27%');
+    expect(describeIndexStatusShort(status())).toBe('Indexed');
+    expect(describeIndexStatusShort(status({ state: 'tooLarge', filesIndexed: 20035, filesTotal: 54829 }))).toBe('Partial');
+    expect(describeIndexStatusShort(status({ state: 'refused' }))).toBe('Not indexed');
+    expect(describeIndexStatusShort(status({ state: 'unavailable' }))).toBe('No model');
+    expect(describeIndexStatusShort(status({ state: 'error' }))).toBe('Failed');
+  });
 });
 
 describe('folder index status pill', () => {
@@ -162,6 +172,15 @@ describe('folder index status pill', () => {
     expect(screen.getByRole('button', { name: 'Folder index: Index failed' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     expect(onRetry).toHaveBeenCalledOnce();
+  });
+
+  it('keeps its full words in its name and tooltip when it shows the short ones', () => {
+    render(<ScopeBar root={PROJECT} onClose={vi.fn()} indexStatus={status({ state: 'tooLarge', filesIndexed: 20035, filesTotal: 54829 })} />);
+    const pill = screen.getByRole('button', { name: 'Folder index: Partly indexed · 20,035 of 54,829 files' });
+    expect(pill).toHaveAttribute('title', 'Partly indexed · 20,035 of 54,829 files');
+    // Which one shows is up to the bar's width (a container query); both are there to choose from.
+    expect(pill).toHaveTextContent('Partly indexed · 20,035 of 54,829 files');
+    expect(pill).toHaveTextContent('Partial');
   });
 
   it('is absent until the backend has said', () => {
