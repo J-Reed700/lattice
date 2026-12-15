@@ -133,13 +133,13 @@ async fn detect_capabilities_inner(
     // Detect RAM
     let total_ram_gb = SystemCapabilities::bytes_to_gb(sys.total_memory());
 
-    // Total RAM, not "available": the OS manages memory, and available-memory
-    // reporting is unreliable on some platforms (macOS).
-    let available_ram_gb = total_ram_gb;
-
-    // The context window, unlike a download, does care what is available
-    // *now*: its KV cache is allocated when the server loads.
+    // Measured available memory from the OS; fall back to total RAM only when
+    // the platform reports 0.
     let available_memory_bytes = Some(sys.available_memory()).filter(|bytes| *bytes > 0);
+    let available_ram_gb = available_memory_bytes
+        .map(SystemCapabilities::bytes_to_gb)
+        .unwrap_or(total_ram_gb)
+        .min(total_ram_gb);
 
     // Detect CPU
     let cpu_cores = sys.physical_core_count().unwrap_or(1);

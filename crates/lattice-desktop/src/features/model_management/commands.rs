@@ -508,6 +508,31 @@ fn map_gpu_type(
             lattice_core::application::ports::ComputeType::Rocm => {
                 lattice_core::domain::GpuType::AMD
             }
+            lattice_core::application::ports::ComputeType::Vulkan => {
+                let lower = info.name.to_ascii_lowercase();
+                if lower.contains("nvidia")
+                    || lower.contains("geforce")
+                    || lower.contains("rtx")
+                    || lower.contains("gtx")
+                    || lower.contains("quadro")
+                    || lower.contains("tesla")
+                {
+                    lattice_core::domain::GpuType::Nvidia
+                } else if lower.contains("amd")
+                    || lower.contains("radeon")
+                    || lower.contains("vega")
+                {
+                    lattice_core::domain::GpuType::AMD
+                } else if lower.contains("intel")
+                    || lower.contains("arc")
+                    || lower.contains("iris")
+                    || lower.contains("uhd")
+                {
+                    lattice_core::domain::GpuType::Intel
+                } else {
+                    lattice_core::domain::GpuType::None
+                }
+            }
             lattice_core::application::ports::ComputeType::None => {
                 lattice_core::domain::GpuType::None
             }
@@ -530,6 +555,9 @@ fn map_gpu_acceleration(
             }
             lattice_core::application::ports::ComputeType::Rocm => {
                 lattice_core::domain::GpuAcceleration::ROCm
+            }
+            lattice_core::application::ports::ComputeType::Vulkan => {
+                lattice_core::domain::GpuAcceleration::Vulkan
             }
             lattice_core::application::ports::ComputeType::None => {
                 lattice_core::domain::GpuAcceleration::None

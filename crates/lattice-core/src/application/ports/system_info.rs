@@ -47,6 +47,8 @@ pub enum ComputeType {
     Cuda,
     /// AMD ROCm
     Rocm,
+    /// Vulkan / SYCL / OpenCL (cross-platform GPU offload)
+    Vulkan,
     /// No GPU acceleration
     None,
 }
@@ -58,6 +60,7 @@ impl ComputeType {
             ComputeType::Metal => "Metal",
             ComputeType::Cuda => "CUDA",
             ComputeType::Rocm => "ROCm",
+            ComputeType::Vulkan => "Vulkan",
             ComputeType::None => "None",
         }
     }

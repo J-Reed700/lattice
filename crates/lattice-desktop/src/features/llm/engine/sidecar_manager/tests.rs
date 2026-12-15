@@ -29,7 +29,7 @@ fn reserve_free_port_never_hands_out_a_live_reservation() {
 #[test]
 fn sidecar_config_for_model_offloads_everything_at_the_trained_window() {
     let cfg = SidecarConfig::for_model(PathBuf::from("/tmp/model.gguf"));
-    assert_eq!(cfg.n_gpu_layers, 99);
+    assert_eq!(cfg.n_gpu_layers, config::ALL_GPU_LAYERS);
     assert_eq!(
         cfg.context_size, 0,
         "an unreadable header leaves the window to llama-server, which reads it from the model"
@@ -105,9 +105,9 @@ fn the_same_model_on_one_machine_is_one_key() {
 fn from_capabilities_takes_the_window_as_given_on_every_machine() {
     use crate::features::llm::engine::system::GPUVendor;
     for (vendor, ram_gb, offloaded) in [
-        (Some(GPUVendor::Apple), 16.0, 99),
-        (Some(GPUVendor::Nvidia), 32.0, 99),
-        (Some(GPUVendor::Apple), 4.0, 99),
+        (Some(GPUVendor::Apple), 16.0, config::ALL_GPU_LAYERS),
+        (Some(GPUVendor::Nvidia), 32.0, config::ALL_GPU_LAYERS),
+        (Some(GPUVendor::Apple), 4.0, config::ALL_GPU_LAYERS),
         (None, 16.0, 0),
         (None, 4.0, 0),
         (Some(GPUVendor::Unknown), 16.0, 0),
@@ -1346,8 +1346,36 @@ fn build_server_args_includes_required_flags() {
     assert!(args.iter().any(|a| a == "--host"));
     assert!(args.iter().any(|a| a == "127.0.0.1"));
     assert!(args.iter().any(|a| a == "-ngl"));
-    assert!(args.iter().any(|a| a == "99"));
+    assert!(args
+        .iter()
+        .any(|a| a == &config::ALL_GPU_LAYERS.to_string()));
     assert!(args.iter().any(|a| a == "--jinja"));
+}
+
+#[test]
+fn build_server_args_enables_flash_attention_with_kv_cache_quantization() {
+    let cfg = SidecarConfig {
+        kv_cache_quantization: true,
+        ..SidecarConfig::for_model(PathBuf::from("/models/llama.gguf"))
+    };
+    let args = build_server_args(&cfg, 12345);
+    assert_eq!(flag_value(&args, "-fa"), Some("auto"));
+    assert_eq!(flag_value(&args, "-ctk"), Some("q8_0"));
+    assert_eq!(flag_value(&args, "-ctv"), Some("q8_0"));
+}
+
+#[test]
+fn footprint_of_sums_all_sibling_shards_for_split_gguf() {
+    let dir = tempfile::tempdir().unwrap();
+    let shard1 = dir.path().join("Llama-405B-Q4_K_M-00001-of-00003.gguf");
+    let shard2 = dir.path().join("Llama-405B-Q4_K_M-00002-of-00003.gguf");
+    let shard3 = dir.path().join("Llama-405B-Q4_K_M-00003-of-00003.gguf");
+    std::fs::write(&shard1, vec![0u8; 1024]).unwrap();
+    std::fs::write(&shard2, vec![0u8; 2048]).unwrap();
+    std::fs::write(&shard3, vec![0u8; 4096]).unwrap();
+
+    let fp = config::footprint_of(&shard1, 4096, ServerBuffers::chat(false));
+    assert_eq!(fp.weights, 1024 + 2048 + 4096);
 }
 
 /// An unauthenticated loopback port is reachable from every other process
