@@ -110,15 +110,17 @@ for (const [width, entry] of [[1440, 'menu'], [620, 'selection'], [1440, 'reply'
       let cancelPending: ((_reason: unknown) => void) | null = null;
       const persist = () => localStorage.setItem('test:tangents', JSON.stringify(state));
       const expectedPassage = entry === 'reply' ? sourceMessages[1].content : 'explores one idea';
-      const conversation = () => ({ ...parent, id: 'tangent-1', title: expectedPassage, messageCount: state.messages.length, tangentParentId: state.promoted ? null : parent.id });
+      const conversation = () => ({ ...parent, id: 'tangent-1', title: expectedPassage, messageCount: state.messages.length, tangentParentId: parent.id });
+      const copiedConversation = () => ({ ...parent, id: 'tangent-copy-1', title: expectedPassage, messageCount: state.messages.length, tangentParentId: null });
       return {
         get_settings: () => settings,
         list_conversation_spaces: () => [{ id: 'space_general', name: 'General', isArchived: false }],
-        list_conversations_explorer: () => ({ conversations: state.promoted ? [conversation(), parent] : [parent] }),
-        list_conversations: () => ({ conversations: state.promoted ? [conversation(), parent] : [parent] }),
+        list_conversations_explorer: () => ({ conversations: state.promoted ? [copiedConversation(), parent] : [parent] }),
+        list_conversations: () => ({ conversations: state.promoted ? [copiedConversation(), parent] : [parent] }),
         get_conversation: (args) => {
           const request = (args as { request?: { conversationId?: string; messageId?: string; selectedText?: string } })?.request;
-          return { conversation: request?.conversationId === parent.id ? parent : conversation() };
+          if (request?.conversationId === parent.id) return { conversation: parent };
+          return { conversation: request?.conversationId === 'tangent-copy-1' ? copiedConversation() : conversation() };
         },
         get_conversation_messages: (args) => {
           const request = (args as { request?: { conversationId?: string; messageId?: string; selectedText?: string } })?.request;
@@ -151,7 +153,7 @@ for (const [width, entry] of [[1440, 'menu'], [620, 'selection'], [1440, 'reply'
         },
         promote_conversation_tangent: () => {
           if (state.failPromotion) { state.failPromotion = false; persist(); throw new Error('Promotion temporarily unavailable'); }
-          state.promoted = true; state.tangents = []; persist(); return conversation();
+          state.promoted = true; persist(); return copiedConversation();
         },
         list_journals: () => [],
         list_conversation_linked_documents: () => [],
@@ -224,9 +226,12 @@ for (const [width, entry] of [[1440, 'menu'], [620, 'selection'], [1440, 'reply'
     await expect(page.getByText("Couldn't make this a conversation")).toBeVisible();
     await expect(panel).toBeVisible();
     await panel.getByRole('button', { name: 'Make conversation' }).click();
-    await expect(panel).not.toBeVisible();
+    await expect(page.getByText('Copied tangent to a new conversation')).toBeVisible();
+    await expect(panel).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Tangents · 1', exact: true })).toBeVisible();
     const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('test:tangents')!));
     expect(stored.promoted).toBe(true);
+    expect(stored.tangents).toHaveLength(1);
     expect(stored.messages).toHaveLength(4);
     await page.getByRole('button', { name: 'Show sidebar' }).click();
     await expect(page.getByText(expectedPassage, { exact: true }).first()).toBeVisible();

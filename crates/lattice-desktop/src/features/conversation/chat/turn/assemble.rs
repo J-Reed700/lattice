@@ -314,6 +314,10 @@ pub(super) fn render_prompt(
         question: turn.message.clone(),
         is_greeting: retrieval.interpretation.query_type == QueryType::Greeting,
         source: turn.source.as_ref().map(|source| source.policy()),
+        tangent_focus: turn
+            .tangent_focus
+            .as_ref()
+            .map(|focus| focus.render_for_model(turn.llm.as_ref())),
         flags,
         deep_research_searches: searches_again.then(|| retrieval.web_queries.clone()),
         web_search_error: retrieval.web_search_error.clone(),

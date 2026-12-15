@@ -35,6 +35,7 @@ pub(super) async fn run_retrieval_pipeline(
         message: validated_message,
         llm,
         highlight_terms,
+        tangent_focus,
         recorder,
         ..
     } = turn;
@@ -105,6 +106,7 @@ pub(super) async fn run_retrieval_pipeline(
             evidence.allowance(EvidenceShare::ATTACHMENTS),
             llm,
             tool_output_settings.excerpt_chars as usize,
+            tangent_focus,
         )
         .await;
     }
@@ -138,6 +140,7 @@ pub(super) async fn run_retrieval_pipeline(
         wiki_planned: retrieval_plan.should_search_wiki,
         web_planned: retrieval_plan.should_search_web,
         attachment_digest,
+        tangent_focus,
         recorder,
     };
     let kb_search = async {
@@ -471,6 +474,8 @@ struct ExternalLookup<'a> {
     /// points at an attachment ("reference this chat I attached") carries no
     /// subject of its own.
     attachment_digest: Option<&'a str>,
+    /// Highlighted passage when this turn belongs to a message tangent.
+    tangent_focus: Option<&'a TangentFocus>,
     /// Every lookup below says what it is doing and what came of it.
     recorder: &'a TurnRecorder,
 }

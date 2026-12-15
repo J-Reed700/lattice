@@ -637,3 +637,31 @@ fn the_two_schemas_share_the_intent_fields_in_the_measured_order() {
     assert_eq!(intent["additionalProperties"], false);
     assert_eq!(triage["additionalProperties"], false);
 }
+
+#[test]
+fn tangent_focus_is_preserved_in_classifier_input_even_when_parent_reply_overflows() {
+    let long_parent_reply = format!(
+        "Assistant: {} The user selected this passage for a separate follow-up:\n\n> Hanseatic kontor privileges in Bruges",
+        "Broad overview of medieval agriculture and feudal manors. ".repeat(250)
+    );
+    let context = vec![
+        "User: Tell me about medieval European economics".to_string(),
+        long_parent_reply,
+    ];
+    let focus = TangentFocus {
+        selected_text: "Hanseatic kontor privileges in Bruges".to_string(),
+        is_opening_turn: true,
+    };
+    let classifier = IntentClassifier::new(MockLLM::new("{}"));
+    let input =
+        classifier.input_for_with_tangent("Can you go more into this?", &context, Some(&focus));
+    let last = input
+        .recent_context
+        .last()
+        .expect("tangent focus entry is present");
+    assert!(
+        last.contains("Hanseatic kontor privileges in Bruges"),
+        "expected highlighted tangent passage at end of classifier context: {:?}",
+        input.recent_context
+    );
+}

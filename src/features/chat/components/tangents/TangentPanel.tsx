@@ -32,11 +32,11 @@ function CodeStart({ code }: { code: CodeAnchorDto }) {
   );
 }
 
-export function TangentPanel({ tangent, chat: Chat, onPromoted }: {
+export function TangentPanel({ tangent, chat: Chat, onDeleted }: {
   tangent: ConversationTangentDto;
   /** The shared chat, which the tangent shows in place of a composer of its own. */
   chat: ComponentType<ChatPanelProps>;
-  onPromoted: () => void;
+  onDeleted: () => void;
 }) {
   const id = tangent.conversationId;
   const isSending = useConversationsStore((state) => state.inFlightGenerations.has(id));
@@ -57,14 +57,16 @@ export function TangentPanel({ tangent, chat: Chat, onPromoted }: {
     setMutating(true);
     try {
       if (action === 'promote') {
-        await promoteTangent(tangent);
-        toast.success('Tangent is now a conversation', { action: { label: 'Open conversation', onClick: () => { void selectConversation(id); } } });
-      } else {
-        // The shared delete action also cancels listeners and evicts caches.
-        if (!await deleteConversation(id)) throw new Error(conversationUiStore.getState().error ?? 'Please try again.');
+        const created = await promoteTangent(tangent);
+        toast.success('Copied tangent to a new conversation', {
+          action: { label: 'Open conversation', onClick: () => { void selectConversation(created.id); } },
+        });
+        return;
       }
+      // The shared delete action also cancels listeners and evicts caches.
+      if (!await deleteConversation(id)) throw new Error(conversationUiStore.getState().error ?? 'Please try again.');
       queryClient.setQueryData<ConversationTangentDto[]>(conversationKeys.tangents(tangent.parentConversationId), current => current?.filter(item => item.conversationId !== id));
-      onPromoted();
+      onDeleted();
     } catch (error) {
       toast.error(action === 'promote' ? "Couldn't make this a conversation" : "Couldn't delete the tangent", { message: error instanceof Error ? error.message : String(error) });
     } finally {

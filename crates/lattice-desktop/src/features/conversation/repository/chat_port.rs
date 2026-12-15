@@ -1,6 +1,6 @@
 //! The chat turn's records port over this repository.
 use super::ConversationRepository;
-use crate::features::conversation::chat::ports::{ChatRecords, MemoryVector};
+use crate::features::conversation::chat::ports::{ChatRecords, MemoryVector, TangentFocus};
 use crate::features::conversation::workspace_dto::ConversationWebSourceSnapshotDto;
 use async_trait::async_trait;
 use lattice_core::application::contracts::search::{CorpusDocument, CorpusPassage};
@@ -138,6 +138,10 @@ impl ChatRecords for ConversationRepository {
             vector.created_at,
         )
         .await
+    }
+
+    async fn tangent_focus(&self, conversation_id: &str) -> Result<Option<TangentFocus>> {
+        ConversationRepository::tangent_focus(self, conversation_id).await
     }
 
     fn with_recall_embedding(
