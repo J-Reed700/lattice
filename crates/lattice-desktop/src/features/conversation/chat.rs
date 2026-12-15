@@ -155,6 +155,9 @@ struct ChatTurn<'a> {
     llm: &'a Arc<dyn lattice_core::application::ports::LLMPort>,
     highlight_terms: &'a [String],
     focus: &'a FocusScope,
+    /// Highlighted passage this tangent was opened on, when this turn belongs
+    /// to a message tangent (or a standalone copy made from one).
+    tangent_focus: Option<&'a ports::TangentFocus>,
     recorder: &'a TurnRecorder,
     /// The conversation's scope for this turn: everything the turn shows or reads is named in it.
     names: &'a Arc<lattice_core::application::services::model_contract::kept::TurnNames>,

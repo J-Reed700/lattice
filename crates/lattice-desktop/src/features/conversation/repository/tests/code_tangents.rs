@@ -301,34 +301,46 @@ async fn a_tangent_is_stored_under_the_folder_as_its_thread_names_it() {
 }
 
 #[tokio::test]
-async fn a_tangent_made_a_conversation_leaves_the_code_it_was_about() {
+async fn a_code_tangent_copied_to_a_conversation_keeps_its_code_anchor_and_creates_a_standalone_thread(
+) {
     let pool = create_test_pool().await;
     setup_schema(&pool).await;
     let parent = bound_thread(&pool).await;
     let repo = ConversationRepository::new(Database::new(pool.clone()));
+    let branches = branching(&pool);
     let tangent = repo
         .create_code_tangent(&parent, &anchor("src/a.rs", 10, 2, None))
         .await
         .unwrap();
 
-    repo.promote_tangent(&tangent.conversation_id)
+    let copied_id = branches
+        .promote_tangent(&tangent.conversation_id)
         .await
         .unwrap();
+    assert_ne!(copied_id, tangent.conversation_id);
 
-    assert!(repo
-        .list_code_tangents(ROOT, "src/a.rs")
-        .await
-        .unwrap()
-        .is_empty());
-    assert!(repo.code_tangent_summaries(ROOT).await.unwrap().is_empty());
-    // Its turns follow the screen again, not the lines it was asked about.
+    // Original code tangent stays anchored on the code with its gutter mark and focus.
+    assert_eq!(
+        repo.list_code_tangents(ROOT, "src/a.rs")
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(repo.code_tangent_summaries(ROOT).await.unwrap().len(), 1);
     assert!(repo
         .code_tangent_focus(&tangent.conversation_id)
         .await
         .unwrap()
-        .is_none());
-    assert!(repo.list_tangents(&parent).await.unwrap().is_empty());
+        .is_some());
+    assert_eq!(repo.list_tangents(&parent).await.unwrap().len(), 1);
+
+    // The standalone copy is a top-level Explorer thread whose turns follow the
+    // screen again and carries the quoted code lines in its transcript.
     assert_eq!(repo.find_all(None, None).await.unwrap().len(), 2);
+    assert!(repo.code_tangent_focus(&copied_id).await.unwrap().is_none());
+    assert!(repo.tangent_focus(&copied_id).await.unwrap().is_none());
+    assert_eq!(repo.get_messages(&copied_id).await.unwrap().len(), 1);
 }
 
 #[tokio::test]

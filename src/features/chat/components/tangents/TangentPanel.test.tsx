@@ -70,7 +70,7 @@ const message = (id: string, role: 'user' | 'assistant', content: string) => ({ 
 const context = [message('c1', 'user', 'Tell me about medieval trade'), message('c2', 'assistant', 'Trade routes grew…')];
 
 let queryClient: QueryClient;
-const panel = (onPromoted: () => void) => <TangentPanel tangent={tangent} chat={Chat} onPromoted={onPromoted} />;
+const panel = (onDeleted: () => void) => <TangentPanel tangent={tangent} chat={Chat} onDeleted={onDeleted} />;
 const wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
@@ -79,9 +79,9 @@ const wrapper = ({ children }: { children: ReactNode }) => (
   </QueryClientProvider>
 );
 const renderPanel = () => {
-  const onPromoted = vi.fn();
-  const view = render(panel(onPromoted), { wrapper });
-  return { ...view, onPromoted };
+  const onDeleted = vi.fn();
+  const view = render(panel(onDeleted), { wrapper });
+  return { ...view, onDeleted };
 };
 
 const ready = () => screen.findByRole('region', { name: 'Shared chat' });
@@ -102,7 +102,7 @@ describe('TangentPanel', () => {
     h.fetchMessages.mockResolvedValue(context);
     h.fetchConversationDetail.mockResolvedValue({ id: 't1', title: 'Hansa' });
     h.fetchBookmarks.mockResolvedValue([]);
-    h.promote.mockResolvedValue(undefined);
+    h.promote.mockResolvedValue({ id: 'c-copy', title: 'Hansa' });
     conversationUiStore.setState({ optimisticMessages: new Map(), error: null } as never);
   });
 
@@ -130,7 +130,7 @@ describe('TangentPanel', () => {
     });
 
     it('has its thread follow the last message the tangent inherited, where a branch before the first question forks', async () => {
-      render(<TangentPanel tangent={tangent} chat={FollowingChat} onPromoted={vi.fn()} />, { wrapper });
+      render(<TangentPanel tangent={tangent} chat={FollowingChat} onDeleted={vi.fn()} />, { wrapper });
       expect(await screen.findByText('Chat inside')).toHaveAttribute('data-follows', 'c2');
     });
 
@@ -185,7 +185,7 @@ describe('TangentPanel', () => {
     } as never;
 
     it('quotes the lines with the file, where in it they are and their numbers, not a passage', async () => {
-      render(<TangentPanel tangent={codeTangent} chat={Chat} onPromoted={vi.fn()} />, { wrapper });
+      render(<TangentPanel tangent={codeTangent} chat={Chat} onDeleted={vi.fn()} />, { wrapper });
       await ready();
 
       expect(screen.getByText('src/app.rs')).toBeInTheDocument();
@@ -197,59 +197,60 @@ describe('TangentPanel', () => {
 
     it('names the commit the lines are from', async () => {
       const atCommit = { ...(codeTangent as object), code: { ...(codeTangent as { code: object }).code, revision: '3fa9c1d0e7b2' } } as never;
-      render(<TangentPanel tangent={atCommit} chat={Chat} onPromoted={vi.fn()} />, { wrapper });
+      render(<TangentPanel tangent={atCommit} chat={Chat} onDeleted={vi.fn()} />, { wrapper });
       await ready();
 
       expect(screen.getByText(/commit 3fa9c1d/)).toBeInTheDocument();
     });
 
     it('invites a question about the lines, not about a passage', async () => {
-      render(<TangentPanel tangent={codeTangent} chat={Chat} onPromoted={vi.fn()} />, { wrapper });
+      render(<TangentPanel tangent={codeTangent} chat={Chat} onDeleted={vi.fn()} />, { wrapper });
       await ready();
 
       expect(h.chatProps).toMatchObject({ startersNote: 'Ask about these lines. You can return to the code whenever you’re ready.' });
     });
 
-    it('is still the tangent of its thread: it starts after the lines it opened with, and can be made a conversation', async () => {
+    it('is still the tangent of its thread: it starts after the lines it opened with, and copies to a conversation without closing', async () => {
       h.fetchMessages.mockResolvedValue([message('c1', 'assistant', 'The lines, quoted')]);
-      const onPromoted = vi.fn();
-      render(<TangentPanel tangent={codeTangent} chat={Chat} onPromoted={onPromoted} />, { wrapper });
+      const onDeleted = vi.fn();
+      render(<TangentPanel tangent={codeTangent} chat={Chat} onDeleted={onDeleted} />, { wrapper });
       await ready();
       expect(screen.queryByText('The lines, quoted')).not.toBeInTheDocument();
 
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Make conversation/ })); });
 
       expect(h.promote).toHaveBeenCalledWith(codeTangent);
-      expect(onPromoted).toHaveBeenCalled();
+      expect(onDeleted).not.toHaveBeenCalled();
     });
   });
 
   describe('finishing', () => {
-    it('makes the tangent a conversation and drops it from the list', async () => {
+    it('copies the tangent to a new conversation while keeping the tangent open and in the list', async () => {
       queryClient.setQueryData(conversationKeys.tangents('p1'), [{ conversationId: 't1' }, { conversationId: 't2' }]);
-      const { onPromoted } = renderPanel();
+      const { onDeleted } = renderPanel();
       await ready();
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Make conversation/ })); });
       expect(h.promote).toHaveBeenCalledWith(tangent);
-      expect(onPromoted).toHaveBeenCalled();
-      expect(queryClient.getQueryData(conversationKeys.tangents('p1'))).toEqual([{ conversationId: 't2' }]);
-      const [, options] = h.toast.success.mock.calls[0];
+      expect(onDeleted).not.toHaveBeenCalled();
+      expect(queryClient.getQueryData(conversationKeys.tangents('p1'))).toEqual([{ conversationId: 't1' }, { conversationId: 't2' }]);
+      const [messageText, options] = h.toast.success.mock.calls[0];
+      expect(messageText).toBe('Copied tangent to a new conversation');
       options.action.onClick();
-      expect(h.base.selectConversation).toHaveBeenCalledWith('t1');
+      expect(h.base.selectConversation).toHaveBeenCalledWith('c-copy');
     });
 
     it('reports a promotion that failed', async () => {
       h.promote.mockRejectedValueOnce(new Error('title taken'));
-      const { onPromoted } = renderPanel();
+      const { onDeleted } = renderPanel();
       await ready();
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Make conversation/ })); });
       expect(h.toast.error).toHaveBeenCalledWith("Couldn't make this a conversation", { message: 'title taken' });
-      expect(onPromoted).not.toHaveBeenCalled();
+      expect(onDeleted).not.toHaveBeenCalled();
     });
 
     it('deletes only after confirmation in the themed dialog', async () => {
       const nativeConfirm = vi.spyOn(window, 'confirm');
-      const { onPromoted } = renderPanel();
+      const { onDeleted } = renderPanel();
       await ready();
 
       fireEvent.click(screen.getByRole('button', { name: 'Delete tangent' }));
@@ -271,7 +272,7 @@ describe('TangentPanel', () => {
       });
       expect(nativeConfirm).not.toHaveBeenCalled();
       expect(h.base.deleteConversation).toHaveBeenCalledWith('t1');
-      expect(onPromoted).toHaveBeenCalled();
+      expect(onDeleted).toHaveBeenCalled();
     });
 
     it('reports a delete the store refused, with its reason', async () => {

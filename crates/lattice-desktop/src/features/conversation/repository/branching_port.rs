@@ -46,8 +46,8 @@ impl ConversationBranches for BranchRepository {
         ConversationRepository::list_tangents(&self.repository, conversation_id).await
     }
 
-    async fn promote_tangent(&self, conversation_id: &str) -> Result<()> {
-        ConversationRepository::promote_tangent(&self.repository, conversation_id).await
+    async fn promote_tangent(&self, conversation_id: &str) -> Result<String> {
+        BranchRepository::promote_tangent(self, conversation_id).await
     }
 
     async fn create_code_tangent(

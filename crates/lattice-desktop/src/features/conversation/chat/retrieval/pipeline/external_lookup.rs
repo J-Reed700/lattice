@@ -41,6 +41,7 @@ impl ExternalLookup<'_> {
                 self.validated_message,
                 utility_llm.as_ref(),
                 None,
+                self.tangent_focus,
             )
             .await;
             // The attachment leads: it is this turn's subject, and on a first
@@ -103,8 +104,12 @@ impl ExternalLookup<'_> {
             && (self.search_flags.force_followup_mode
                 || matches!(effective_interpretation.query_type, QueryType::Followup))
         {
-            let terms =
-                load_followup_turn_anchor_terms(self.conv_service, self.conversation_id).await;
+            let terms = load_followup_turn_anchor_terms(
+                self.conv_service,
+                self.conversation_id,
+                self.tangent_focus,
+            )
+            .await;
             if terms.is_empty() {
                 None
             } else {

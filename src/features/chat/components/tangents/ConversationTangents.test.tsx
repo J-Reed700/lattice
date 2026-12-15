@@ -29,7 +29,7 @@ vi.mock('@/features/reading/components/CitationVisibilityToggle', () => ({ Citat
 vi.mock('./TangentPanel', () => ({
   TangentPanel: (props: Record<string, any>) => {
     h.panelProps = props;
-    return <button type="button" onClick={props.onPromoted}>Promote {props.tangent.title}</button>;
+    return <button type="button" onClick={props.onDeleted}>Delete {props.tangent.title}</button>;
   },
 }));
 
@@ -147,11 +147,11 @@ describe('ConversationTangents', () => {
     expect(await screen.findByRole('heading', { name: 'Baltic amber' })).toBeInTheDocument();
   });
 
-  it('closes the panel after a promotion, and on Escape or the close button', async () => {
+  it('closes the panel after a deletion, and on Escape or the close button', async () => {
     renderTangents();
     fireEvent.click(toggle());
     fireEvent.click(await screen.findByRole('button', { name: /Silk Road/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Promote Silk Road' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Silk Road' }));
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
     expect(toggle()).toHaveFocus();
     fireEvent.click(toggle());
@@ -188,7 +188,7 @@ describe('ConversationTangents', () => {
     renderTangents();
     await waitFor(() => expect(toggle()).toHaveTextContent('Tangents · 2'));
     act(() => conversationUiStore.setState({ requestedTangent: { parentId: 'p1', tangentId: 't2' } } as never));
-    expect(await screen.findByRole('button', { name: 'Promote Amber Road' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Delete Amber Road' })).toBeInTheDocument();
     expect(conversationUiStore.getState().requestedTangent).toBeNull();
   });
 
@@ -243,7 +243,7 @@ describe('ConversationTangents', () => {
       await waitFor(() => expect(h.api.createConversationTangent).toHaveBeenCalledTimes(1));
       expect(h.api.createConversationTangent).toHaveBeenCalledWith({ conversationId: 'p1', messageId: 'm1', selectedText: 'Spice routes' });
       await act(async () => { created.resolve({ ok: true, data: tangent('t3', 'Spice routes') }); await created.promise; });
-      expect(await screen.findByRole('button', { name: 'Promote Spice routes' })).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'Delete Spice routes' })).toBeInTheDocument();
       expect((queryClient.getQueryData(conversationKeys.tangents('p1')) as Array<{ conversationId: string }>).map((item) => item.conversationId)).toEqual(['t3', 't1', 't2']);
     });
 

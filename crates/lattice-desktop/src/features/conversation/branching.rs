@@ -165,15 +165,20 @@ pub async fn promote_conversation_tangent_impl(
     runtime: &dyn ChatRuntime,
 ) -> Result<crate::features::conversation::dto::ConversationDto, ApiError> {
     let branches = runtime.conversation_branches();
-    branches
+    let new_id = branches
         .promote_tangent(&conversation_id)
         .await
         .map_err(ApiError::from)?;
+    copy_branch_pictures(runtime, &new_id).await;
     let conversation = branches
-        .find_by_id(&conversation_id)
+        .find_by_id(&new_id)
         .await
         .map_err(ApiError::from)?
-        .ok_or_else(|| ApiError::from(AppError::NotFound("Tangent no longer exists.".into())))?;
+        .ok_or_else(|| {
+            ApiError::from(AppError::NotFound(
+                "Copied conversation no longer exists.".into(),
+            ))
+        })?;
     branches
         .project_conversation(&conversation)
         .await

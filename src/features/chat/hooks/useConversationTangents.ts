@@ -29,21 +29,17 @@ export function useCreateTangentMutation(conversationId: string) {
 }
 
 /**
- * Makes a tangent a conversation of its own: its detail is seeded, the lists
- * refresh, and it leaves its parent's tangents.
+ * Deep-copies a tangent into an independent standalone conversation while
+ * keeping the original tangent attached to its parent thread.
  */
 export function usePromoteTangentMutation() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (tangent: ConversationTangentDto) => unwrap(await api.promoteConversationTangent(tangent.conversationId)),
-    onSuccess: async (conversation, tangent) => {
-      queryClient.setQueryData(conversationKeys.detail(tangent.conversationId), conversation);
-      // A tangent on code that became a conversation has left the code, and its mark with it.
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: conversationKeys.lists }),
-        queryClient.invalidateQueries({ queryKey: conversationKeys.codeTangents }),
-      ]);
+    onSuccess: async (conversation) => {
+      queryClient.setQueryData(conversationKeys.detail(conversation.id), conversation);
+      await queryClient.invalidateQueries({ queryKey: conversationKeys.lists });
     },
   });
 }

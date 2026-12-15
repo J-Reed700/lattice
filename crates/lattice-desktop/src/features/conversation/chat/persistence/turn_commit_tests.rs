@@ -199,6 +199,7 @@ async fn a_finished_turn_hands_back_an_earlier_answer_saved_before_references_wi
             llm: &llm,
             highlight_terms: &[],
             focus: &focus,
+            tangent_focus: None,
             recorder: &recorder,
             names: &std::sync::Arc::new(
                 lattice_core::application::services::model_contract::kept::TurnNames::unstored(),
@@ -285,6 +286,7 @@ async fn the_pictures_an_answer_shows_are_attached_and_recorded() {
             llm: &llm,
             highlight_terms: &[],
             focus: &focus,
+            tangent_focus: None,
             recorder: &recorder,
             names: &std::sync::Arc::new(
                 lattice_core::application::services::model_contract::kept::TurnNames::unstored(),
@@ -470,6 +472,7 @@ async fn cancelled_partial_turn_with_empty_reply_marks_user_cancelled_instead_of
             llm: &llm,
             highlight_terms: &[],
             focus: &focus,
+            tangent_focus: None,
             recorder: &recorder,
             names: &names,
         },

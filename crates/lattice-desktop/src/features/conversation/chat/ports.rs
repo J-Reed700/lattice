@@ -122,11 +122,95 @@ pub trait ChatRecords: ConversationMemoryPort + ConversationMemoryReadPort {
         score: Option<f32>,
     ) -> Result<()>;
     async fn persist_memory_vector(&self, vector: MemoryVector<'_>) -> Result<u64>;
+    /// The highlighted passage a tangent was opened on, when this conversation
+    /// is a message tangent (or a standalone copy made from one). `None` for
+    /// ordinary chats and code tangents (whose lines travel via `code_tangent_focus`).
+    async fn tangent_focus(&self, _conversation_id: &str) -> Result<Option<TangentFocus>> {
+        Ok(None)
+    }
     /// The same records, recalling by meaning as well as by words.
     fn with_recall_embedding(
         &self,
         embedding: Option<Arc<dyn EmbeddingPort>>,
     ) -> Arc<dyn ChatRecords>;
+}
+
+/// Share of the model's context window the focused-passage reminder block may
+/// occupy inside the current user turn (the full passage is also preserved in
+/// the inherited history). Bound to model context-window capacity so normal
+/// selections pass verbatim while multi-page highlights never crowd out small
+/// local windows.
+const TANGENT_FOCUS_CONTEXT_WINDOW_DIVISOR: usize = 4;
+
+/// The passage the user highlighted to start a message tangent.
+///
+/// Carried as conversational data in the user turn, intent triage, and
+/// retrieval helpers — never in the system prompt — so pronouns like "this" or
+/// "that" resolve against the highlighted passage instead of the parent
+/// conversation's initial question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TangentFocus {
+    /// The exact trimmed passage the user highlighted.
+    pub selected_text: String,
+    /// True before the tangent has any completed turns of its own beyond the
+    /// inherited parent context.
+    pub is_opening_turn: bool,
+}
+
+impl TangentFocus {
+    /// Prompt framing for the answering model, bounded only by a share of its
+    /// context window.
+    pub fn render_for_model(&self, llm: &dyn LLMPort) -> String {
+        let max_tokens = llm.max_context_tokens() / TANGENT_FOCUS_CONTEXT_WINDOW_DIVISOR;
+        let max_chars = (max_tokens > 0).then(|| {
+            lattice_core::application::ports::llm_port::chars_within_tokens(
+                max_tokens,
+                llm.chars_per_token(),
+            )
+            .max(1)
+        });
+        self.render_prompt_block(max_chars)
+    }
+
+    /// Prompt framing for the answering model, optionally bounded to `max_chars`
+    /// of passage text.
+    pub fn render_prompt_block(&self, max_chars: Option<usize>) -> String {
+        let passage = match max_chars {
+            Some(limit) if self.selected_text.chars().count() > limit => {
+                let truncated =
+                    lattice_core::shared::text::safe_truncate(&self.selected_text, limit);
+                format!("{truncated}\n[Passage continues in the quoted earlier message.]")
+            }
+            _ => self.selected_text.clone(),
+        };
+        let quoted = passage
+            .lines()
+            .map(|line| format!("> {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if self.is_opening_turn {
+            format!(
+                "Focused tangent passage (the user highlighted this passage from an earlier reply to open this tangent):\n\
+                 {quoted}\n\n\
+                 Treat the earlier conversation messages only as background context. Answer the user's message below specifically about this highlighted passage — references like \"this\", \"that\", or \"it\" refer to the passage above, not the broader earlier question."
+            )
+        } else {
+            format!(
+                "Focused tangent passage (this tangent was opened on the following highlighted passage from an earlier reply):\n\
+                 {quoted}\n\n\
+                 Keep earlier parent conversation turns as background context and stay anchored to this passage and the tangent discussion following it unless the user shifts topics."
+            )
+        }
+    }
+
+    /// Single-entry context line for auxiliary classifiers and query planners
+    /// so the highlighted passage is never truncated away by a long parent reply.
+    pub fn classifier_context_entry(&self) -> String {
+        format!(
+            "Highlighted tangent passage (the user opened this tangent specifically on this passage): {}",
+            self.selected_text.trim()
+        )
+    }
 }
 
 /// One message's embedding, as the memory index stores it.
@@ -212,8 +296,10 @@ pub trait ConversationBranches: Send + Sync {
         &self,
         conversation_id: &str,
     ) -> Result<Vec<crate::features::conversation::tangent_dto::ConversationTangentDto>>;
-    /// Promote a side thread to a full conversation.
-    async fn promote_tangent(&self, conversation_id: &str) -> Result<()>;
+    /// Deep-copy a side thread into a standalone top-level conversation while
+    /// leaving the original tangent intact on its parent thread. Returns the
+    /// new conversation's id.
+    async fn promote_tangent(&self, conversation_id: &str) -> Result<String>;
     /// Open a side thread about a range of code, off the thread it was asked in.
     async fn create_code_tangent(
         &self,

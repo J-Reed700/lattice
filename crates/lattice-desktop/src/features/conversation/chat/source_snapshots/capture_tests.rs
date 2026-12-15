@@ -120,6 +120,7 @@ async fn save_answer_citing_an_unread_page(
         llm: &llm,
         highlight_terms: &[],
         focus: &focus,
+        tangent_focus: None,
         recorder: &recorder,
         names: &names,
     };
