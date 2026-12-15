@@ -425,7 +425,7 @@ export function ChatPanel({
       <div className="relative flex min-h-0 flex-1">
       <div
         ref={scrollContainerRef}
-        className={`min-h-0 min-w-0 flex-1 overflow-y-auto ${messages.length >= 2 ? '@md:pr-12' : ''}`}
+        className={`min-h-0 min-w-0 flex-1 overflow-y-auto ${messages.length >= 2 ? '@md:px-8' : ''}`}
         onScroll={(event) => {
           const container = event.currentTarget;
           const distanceFromBottom =
@@ -433,7 +433,7 @@ export function ChatPanel({
           shouldAutoScrollRef.current = distanceFromBottom <= 96;
         }}
       >
-        <div className="chat-column mx-auto w-full">
+        <div className="chat-column chat-thread-column mx-auto w-full">
           {messages.length === 0 ? (
             <div className="flex min-h-[50vh] flex-col items-center justify-center px-3.5 @md:px-6">
               <div className="w-full max-w-[520px]">
@@ -486,7 +486,7 @@ export function ChatPanel({
                     />
                     {showCompactionDivider && compactionRecord && (
                       <div
-                        className="chat-beside-margin flex items-center gap-3 px-3.5 py-2 @md:px-6"
+                        className="chat-column mx-auto flex w-full items-center gap-3 px-3.5 py-2 @md:px-6"
                         role="separator"
                         aria-label="Context compacted"
                       >
@@ -515,7 +515,7 @@ export function ChatPanel({
           )}
 
           {/* Sticky sources-in-this-conversation footer, above the composer */}
-          <div className="chat-beside-margin px-3.5 @md:px-6">
+          <div className="chat-column mx-auto w-full px-3.5 @md:px-6">
             <ConversationLinkedDocumentsPanel
               conversationId={activeConversationId}
               scopedSpaceName={isScopedToLinkedFiles ? conversationSpaceName : null}
