@@ -40,6 +40,11 @@ fn branch(kind: BranchKind, weight: f32, results: Vec<SearchResultDto>) -> Ranke
     RankedBranch {
         kind,
         weight,
+        score_floor: if kind == BranchKind::Vector {
+            super::HYBRID_VECTOR_FLOOR
+        } else {
+            0.0
+        },
         results,
     }
 }
@@ -394,6 +399,51 @@ async fn each_branch_carries_its_normalized_weight() {
     };
     assert!(close(weight(BranchKind::Vector).unwrap(), 0.7));
     assert!(close(weight(BranchKind::Lexical).unwrap(), 0.3));
+    let floor = |kind| {
+        query
+            .branches
+            .iter()
+            .find(|branch| branch.kind == kind)
+            .map(|branch| branch.score_floor)
+    };
+    assert!(close(
+        floor(BranchKind::Vector).unwrap(),
+        super::HYBRID_VECTOR_FLOOR
+    ));
+    assert!(close(floor(BranchKind::Lexical).unwrap(), 0.0));
+}
+
+#[test]
+fn fuse_ranked_uses_plain_rrf_even_under_convex_or_adaptive_strategy() {
+    // Pass 1 carries cross-encoder probabilities (sharp 0.99 vs 0.05); Pass 2
+    // carries flat RRF weights (0.09 vs 0.088). Plain rank fusion treats both
+    // passes' rank-0 entries equally, so `pass2_top` ties `pass1_top` by score
+    // and is not crushed by score-dispersion modulation or TMM rescaling.
+    let pass1 = branch(
+        BranchKind::Fused,
+        1.0,
+        vec![hit("z_pass1", "a", 0.99), hit("shared", "b", 0.05)],
+    );
+    let pass2 = branch(
+        BranchKind::Fused,
+        1.0,
+        vec![hit("a_pass2", "c", 0.090), hit("shared", "b", 0.088)],
+    );
+
+    for strategy in [
+        lattice_core::application::contracts::search::FusionStrategy::AdaptiveReciprocalRank {
+            k: 10.0,
+        },
+        lattice_core::application::contracts::search::FusionStrategy::ConvexCombination,
+        lattice_core::application::contracts::search::FusionStrategy::AdaptiveConvexCombination,
+    ] {
+        let search = use_case(Vec::new(), Vec::new()).with_fusion_strategy(strategy);
+        let fused = search.fuse_ranked(vec![pass1.clone(), pass2.clone()], 3);
+        assert_eq!(fused[0].id, "shared", "failed for {strategy:?}");
+        // Equal-weight rank-0 tie breaks deterministically by id (`a_pass2` < `z_pass1`).
+        assert_eq!(fused[1].id, "a_pass2", "failed for {strategy:?}");
+        assert_eq!(fused[2].id, "z_pass1", "failed for {strategy:?}");
+    }
 }
 
 // ---------------------------------------------------------------------------

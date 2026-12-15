@@ -333,9 +333,10 @@ pub(in super::super) fn fuse_passes(
     let pass = |results| RankedBranch {
         kind: BranchKind::Fused,
         weight: 1.0,
+        score_floor: 0.0,
         results,
     };
-    hybrid.fuse(vec![pass(first), pass(second)], limit)
+    hybrid.fuse_ranked(vec![pass(first), pass(second)], limit)
 }
 
 #[cfg(test)]

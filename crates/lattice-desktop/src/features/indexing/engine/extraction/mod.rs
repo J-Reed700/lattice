@@ -28,6 +28,7 @@ mod text;
 mod types;
 mod xlsx;
 
+pub(crate) use pdf_layout::MAX_HEADING_CHARS;
 pub use types::{ContentMetadata, ExtractedContent};
 
 pub use streaming::extract_text_streaming;
@@ -129,7 +130,7 @@ impl ContentExtractor {
         };
         let mime_type = format.mime_type;
 
-        match format.route {
+        let mut extracted = match format.route {
             Some(ExtractionRoute::PlainText) => text::extract_text_file(path).await,
             Some(ExtractionRoute::Pdf) => {
                 pdf::extract_pdf(path, self.ocr.as_ref(), &self.workers).await
@@ -144,7 +145,9 @@ impl ContentExtractor {
             Some(ExtractionRoute::Code) => html::extract_code_file(path, mime_type).await,
             // Audio is transcribed by `ContentExtractionAdapter`, not parsed here.
             Some(ExtractionRoute::Audio) | None => Err(unsupported(path, mime_type.to_string())),
-        }
+        }?;
+        extracted.normalize_typographic_text();
+        Ok(extracted)
     }
 
     /// Extract text from a stream.
@@ -298,5 +301,31 @@ mod tests {
         file.set_len(60 * 1024 * 1024).unwrap();
 
         assert!(check_file_readable(&path).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn extract_from_file_normalizes_typographic_text_across_formats() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("paper-notes.md");
+        std::fs::write(
+            &path,
+            "# Efﬁcient\n\nModern artiﬁcial ﬂagship\u{00A0}trans\u{00AD}former\n",
+        )
+        .unwrap();
+
+        let extracted = ContentExtractor::new()
+            .extract_from_file(&path)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            extracted.text,
+            "# Efficient\n\nModern artificial flagship transformer\n"
+        );
+        assert_eq!(extracted.metadata.word_count, 6);
+        assert_eq!(
+            extracted.metadata.char_count,
+            extracted.text.chars().count()
+        );
     }
 }

@@ -34,7 +34,7 @@ fn body_size_is_the_size_that_sets_the_most_characters() {
         run(50.0, 640.0, 10.0, "another paragraph of body text here"),
     ]))];
 
-    assert_eq!(body_size(&pages, true), 10.0);
+    assert_eq!(DocumentTypography::analyze(&pages).body, 10.0);
 }
 
 #[test]
@@ -298,25 +298,101 @@ fn rotated_margin_stamp_does_not_steal_top_heading_tier() {
 }
 
 #[test]
-fn render_normalizes_pdf_typographic_ligatures_on_layout_and_fallback_pages() {
-    let layout_page = page(group_lines(vec![run(
-        50.0,
-        700.0,
-        10.0,
-        "Modern artiﬁcial ﬂagship efﬁcient classiﬁcation",
-    )]));
-    let fallback_page = PageLayout {
-        page: 2,
-        lines: Vec::new(),
-        fallback_text: Some("diﬀerent baﬄe ﬁne-tuning".into()),
-        has_image: false,
+fn landscape_pdf_keeps_rotated_headings_when_rotated_text_dominates() {
+    let rotated_run = |y: f32, size: f32, text: &str| {
+        let mut r = run(50.0, y, size, text);
+        r.rotated = true;
+        r
     };
+    let pages = vec![page(group_lines(vec![
+        rotated_run(700.0, 18.0, "Quarterly Landscape Report"),
+        rotated_run(660.0, 14.0, "1 Revenue Breakdown"),
+        rotated_run(
+            640.0,
+            10.0,
+            "Every line on this landscape page is rotated ninety degrees in the PDF stream.",
+        ),
+        rotated_run(
+            620.0,
+            10.0,
+            "Because rotated text dominates the document, headings and body size must stay intact.",
+        ),
+    ]))];
 
-    let rendered = render(&[layout_page, fallback_page]);
+    let rendered = render(&pages).first().cloned().unwrap_or_default();
 
-    assert_eq!(
-        rendered[0],
-        "Modern artificial flagship efficient classification"
+    assert!(
+        rendered.contains("## Quarterly Landscape Report"),
+        "{rendered}"
     );
-    assert_eq!(rendered[1], "different baffle fine-tuning");
+    assert!(rendered.contains("### 1 Revenue Breakdown"), "{rendered}");
+    assert!(!rendered.contains("# Every line"), "{rendered}");
+}
+
+#[test]
+fn same_tier_numbered_pdf_headings_nest_monotonically() {
+    let pages = vec![page(group_lines(vec![
+        run(50.0, 720.0, 20.0, "Technical Paper"),
+        run(50.0, 680.0, 13.0, "3 Pre-Training"),
+        run(50.0, 660.0, 13.0, "3.1 Pre-Training Data"),
+        run(50.0, 640.0, 13.0, "3.1.1 Web Data Curation"),
+        run(50.0, 620.0, 13.0, "References"),
+        run(
+            50.0,
+            580.0,
+            10.0,
+            "Ordinary body text establishing ten point as the document body size.",
+        ),
+        run(
+            50.0,
+            560.0,
+            10.0,
+            "More body text so the ten point bucket clearly dominates character count.",
+        ),
+    ]))];
+
+    let rendered = render(&pages).first().cloned().unwrap_or_default();
+
+    assert!(rendered.contains("## Technical Paper\n"), "{rendered}");
+    assert!(rendered.contains("### 3 Pre-Training\n"), "{rendered}");
+    assert!(
+        rendered.contains("#### 3.1 Pre-Training Data\n"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("##### 3.1.1 Web Data Curation\n"),
+        "{rendered}"
+    );
+    // Unnumbered sibling at the same font tier stays at the base tier.
+    assert!(rendered.contains("### References"), "{rendered}");
+}
+
+#[test]
+fn distinct_tier_numbered_pdf_headings_preserve_unnumbered_child_nesting() {
+    let mut bold_child = run(50.0, 630.0, 10.0, "Sources");
+    bold_child.bold = true;
+    let pages = vec![page(group_lines(vec![
+        run(50.0, 720.0, 20.0, "Report"),
+        run(50.0, 680.0, 14.0, "3 Pre-Training"),
+        run(50.0, 655.0, 12.0, "3.1 Data"),
+        bold_child,
+        run(
+            50.0,
+            600.0,
+            10.0,
+            "Ordinary body text establishing ten point as the document body size.",
+        ),
+        run(
+            50.0,
+            580.0,
+            10.0,
+            "More ordinary body text so bold stands out and body size is ten point.",
+        ),
+    ]))];
+
+    let rendered = render(&pages).first().cloned().unwrap_or_default();
+
+    assert!(rendered.contains("### 3 Pre-Training\n"), "{rendered}");
+    assert!(rendered.contains("#### 3.1 Data\n"), "{rendered}");
+    assert!(rendered.contains("##### Sources\n"), "{rendered}");
 }

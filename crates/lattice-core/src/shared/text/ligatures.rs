@@ -22,10 +22,11 @@ fn replacement(ch: char) -> Option<&'static str> {
         '\u{FB03}' => Some("ffi"),
         '\u{FB04}' => Some("ffl"),
         '\u{FB05}' | '\u{FB06}' => Some("st"),
-        // Soft hyphen (invisible line-break hint in typeset PDFs).
+        // Soft hyphen (invisible line-break hint in typeset PDFs that splits
+        // words into broken tokens in lexical search).
         '\u{00AD}' => Some(""),
-        // Non-breaking / figure / narrow non-breaking spaces that otherwise
-        // glue adjacent tokens together in lexical search.
+        // Non-breaking / figure / narrow non-breaking spaces normalized to
+        // ASCII spaces for consistent plain-text matching and copy-paste.
         '\u{00A0}' | '\u{2007}' | '\u{202F}' => Some(" "),
         _ => None,
     }
@@ -41,7 +42,8 @@ pub fn normalize_typographic_text(text: &str) -> Cow<'_, str> {
         return Cow::Borrowed(text);
     }
 
-    let mut out = String::with_capacity(text.len() + 16);
+    // Every replacement is no longer in UTF-8 bytes than the code point it replaces.
+    let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         match replacement(ch) {
             Some(expanded) => out.push_str(expanded),

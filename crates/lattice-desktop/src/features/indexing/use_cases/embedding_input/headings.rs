@@ -6,11 +6,8 @@
 //! notation (`1.5 × 10`), and wrapped prose lines starting with a decimal
 //! (`0.2 − 1 for diverse generations...`).
 
+use crate::features::indexing::engine::extraction::MAX_HEADING_CHARS;
 use lattice_core::domain::value_objects::section_identifier::SectionIdentifier;
-
-/// Maximum characters a line may have to be treated as a structural heading.
-/// Matches `pdf_layout::MAX_HEADING_CHARS`.
-const MAX_HEADING_CHARS: usize = 140;
 
 /// Conservative structural headings. Ordinary prose, numeric table rows, and
 /// math expressions are not promoted into headings. A heading's text always
@@ -26,8 +23,7 @@ pub(super) fn parse_heading(line: &str) -> Option<(usize, String)> {
         if title.is_empty() {
             return None;
         }
-        let level = refine_markdown_level(hashes, &title);
-        return Some((level, title));
+        return Some((hashes, title));
     }
 
     let lower = line.to_lowercase();
@@ -44,45 +40,28 @@ pub(super) fn parse_heading(line: &str) -> Option<(usize, String)> {
     parse_bare_numbered_heading(line)
 }
 
-/// Refine a Markdown heading's depth when its title begins with a dotted
-/// section number (`3.1 Data`, `3.1.2 Mix`).
-///
-/// PDF layout reconstruction assigns heading levels from font-size tiers, which
-/// frequently map both `3 Pre-Training` and `3.1 Pre-Training Data` to the same
-/// tier when a paper typesets sections and subsections in similar sizes. Adding
-/// `extra_dot_segments` (`3` → +0, `3.1` → +1, `3.1.1` → +2) restores the true
-/// parent-child hierarchy while preserving sibling boundaries with unnumbered
-/// headings at the base tier.
-fn refine_markdown_level(hashes: usize, title: &str) -> usize {
-    if hashes < 2 {
-        return hashes;
+/// Whether `text` contains a sentence break (`? `, `! `, or `. ` immediately
+/// after a multi-letter word such as `generations. With`), while sparing short
+/// title abbreviations (`Dr. Smith`, `U.S. Code`, `St. Louis`, `No. 4`).
+fn has_sentence_break(text: &str) -> bool {
+    if text.contains("? ") || text.contains("! ") {
+        return true;
     }
-    let mut words = title.split_whitespace();
-    let Some(first) = words.next() else {
-        return hashes;
-    };
-    let rest_count = words.clone().count();
-    if rest_count == 0 {
-        return hashes;
+    for (dot_pos, _) in text.match_indices(". ") {
+        let before = &text[..dot_pos];
+        let token = before
+            .rsplit(|c: char| c.is_whitespace())
+            .next()
+            .unwrap_or("");
+        // Abbreviations like `Dr.`, `St.`, `U.S.`, `No.` are short or contain
+        // internal periods; a real sentence-ending word has >= 4 letters and
+        // no internal period.
+        let alpha_count = token.chars().filter(|c| c.is_alphabetic()).count();
+        if alpha_count >= 4 && !token.contains('.') {
+            return true;
+        }
     }
-    let cleaned = first.trim_start_matches('§').trim_end_matches('.');
-    let Some(id) = SectionIdentifier::parse(cleaned) else {
-        return hashes;
-    };
-    // Only refine genuine section numbers (not leading `0.x` decimals) followed
-    // by an alphabetic title word.
-    let first_seg = cleaned.split('.').next().unwrap_or("");
-    let next_starts_alpha = words
-        .next()
-        .and_then(|w| w.chars().next())
-        .is_some_and(char::is_alphabetic);
-    if first_seg == "0" || !next_starts_alpha {
-        return hashes;
-    }
-    // `SectionIdentifier::depth` is `segments.len() + 1 + suffix_depth`
-    // (`101` → 2, `3.1` → 3, `3.1.1` → 4), so `depth.saturating_sub(2)` is 0 for
-    // single-segment numbers, 1 for `N.M`, 2 for `N.M.K`, etc.
-    hashes + id.depth.saturating_sub(2)
+    false
 }
 
 /// Parse an unmarked numbered heading (`101 Access`, `3.1.2 Determining the
@@ -101,12 +80,13 @@ fn parse_bare_numbered_heading(line: &str) -> Option<(usize, String)> {
     if line.ends_with(['.', ';', ',']) || line.contains("....") {
         return None;
     }
-    // Headings do not span multiple sentences.
-    if line.contains(". ") || line.contains("? ") || line.contains("! ") {
-        return None;
-    }
 
     if !has_explicit_cue {
+        // Headings without an explicit `Section`/`§` cue do not span multiple
+        // sentences.
+        if has_sentence_break(line) {
+            return None;
+        }
         let first_seg = raw_id.split('.').next().unwrap_or("");
         // No document uses section `0.x` without an explicit cue; leading `0.`
         // in body text is a decimal probability, threshold, or table cell.
@@ -164,6 +144,7 @@ mod tests {
             "94.2 96.1 96.4",
             "1.5 × 10",
             "0.2 − 1 for diverse generations in early rounds of post-training. With high temperature, responses",
+            "3.2 Results of the trial. Next we explain the protocol",
             "0.05 significance threshold",
             "1.5 million tokens were processed",
             "3.14 = pi approximation",
@@ -186,6 +167,8 @@ mod tests {
             "706.07 Rejection on Prior Art",
             "706.07(a) First action",
             "§ 706.07(b) Second action",
+            "§ 706.07(a) U.S. Code",
+            "3.2 Dr. Smith's Findings",
             "3.1.2 Determining the Data Mix",
             "3.2 Model Architecture",
             "Section 0.1 Overview",
@@ -198,14 +181,14 @@ mod tests {
     }
 
     #[test]
-    fn refines_markdown_numbered_subsections_into_parent_child_depths() {
-        let h_sec = parse_heading("#### 3 Pre-Training").unwrap();
-        let h_sub = parse_heading("#### 3.1 Pre-Training Data").unwrap();
-        let h_subsub = parse_heading("#### 3.1.1 Web Data Curation").unwrap();
-        let h_next = parse_heading("#### 4 Post-Training").unwrap();
-
-        assert!(h_sec.0 < h_sub.0, "{h_sec:?} vs {h_sub:?}");
-        assert!(h_sub.0 < h_subsub.0, "{h_sub:?} vs {h_subsub:?}");
-        assert_eq!(h_sec.0, h_next.0);
+    fn preserves_explicit_markdown_heading_levels_verbatim() {
+        assert_eq!(
+            parse_heading("## 3.1 Data"),
+            Some((2, "3.1 Data".to_owned()))
+        );
+        assert_eq!(
+            parse_heading("### Sources"),
+            Some((3, "Sources".to_owned()))
+        );
     }
 }

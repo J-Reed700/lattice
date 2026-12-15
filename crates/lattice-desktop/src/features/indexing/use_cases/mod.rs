@@ -21,4 +21,7 @@ pub use index_file::IndexFileUseCase;
 pub use reindex_document::ReindexDocumentUseCase;
 pub use rename_document::RenameDocumentUseCase;
 
-pub mod embedding_input;
+pub(crate) mod embedding_input;
+
+#[doc(hidden)]
+pub use embedding_input::prepare_structured;

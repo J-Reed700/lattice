@@ -32,9 +32,7 @@ mod fonts;
 mod render;
 
 use content::{page_has_image, page_runs};
-use render::{
-    body_size, bold_stands_out, group_lines, heading_tiers, render_page, upright_dominates,
-};
+use render::{group_lines, render_page, DocumentTypography};
 
 /// A line at or above this multiple of the body size is a heading.
 const HEADING_RATIO: f32 = 1.2;
@@ -45,10 +43,13 @@ const HEADING_RATIO: f32 = 1.2;
 /// `#####`) without inventing an unbounded heading hierarchy from noisy sizes.
 const DEEPEST_HEADING_LEVEL: usize = 5;
 
-/// A heading is a title, not a paragraph. Matches the length ceiling in
-/// `embedding_input::heading`, which would otherwise ignore the marker we emit
-/// and leave a stray `## ` in the indexed text.
-const MAX_HEADING_CHARS: usize = 140;
+/// Deepest markdown heading level allowed after numbered-subsection depth
+/// refinement (`#`..`######`).
+const MAX_MARKDOWN_HEADING_LEVEL: usize = 6;
+
+/// A heading is a title, not a paragraph. Shared with `embedding_input` so
+/// neither side emits or ignores headings past this length ceiling.
+pub(crate) const MAX_HEADING_CHARS: usize = 140;
 
 /// Minimum columns for a line to look like a table row.
 const MIN_TABLE_COLUMNS: usize = 3;
@@ -216,23 +217,12 @@ pub(super) fn read_page(
     }
 }
 
-/// Render every page to markdown, using document-wide type sizes.
-///
-/// Typographic ligatures and non-breaking spaces are normalized once here across
-/// both layout-reconstructed and plain-fallback pages so stored chunk text,
-/// byte offsets, embeddings, and SQLite FTS5 tokens agree exactly.
+/// Render every page to markdown, using document-wide typography.
 pub(super) fn render(pages: &[PageLayout]) -> Vec<String> {
-    let ignore_rotated = upright_dominates(pages);
-    let body = body_size(pages, ignore_rotated);
-    let tiers = heading_tiers(pages, body, ignore_rotated);
-    let bold_marks = bold_stands_out(pages, body, ignore_rotated);
-    let tolerance = (body * 0.6).max(4.0);
+    let typography = DocumentTypography::analyze(pages);
     pages
         .iter()
-        .map(|page| {
-            let raw = render_page(page, body, &tiers, bold_marks, ignore_rotated, tolerance);
-            lattice_core::shared::text::normalize_typographic_text(&raw).into_owned()
-        })
+        .map(|page| render_page(page, &typography))
         .collect()
 }
 

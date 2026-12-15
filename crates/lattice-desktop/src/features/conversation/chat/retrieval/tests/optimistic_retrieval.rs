@@ -94,6 +94,7 @@ impl HybridSearchTrait for EscalatingSearch {
             branches: vec![RankedBranch {
                 kind: lattice_core::application::contracts::search::BranchKind::Lexical,
                 weight: 1.0,
+                score_floor: 0.0,
                 results,
             }],
             answered: 2,

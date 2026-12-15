@@ -1,11 +1,174 @@
 //! Grouping runs into lines and rendering them as markdown headings, tables and text.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+
+use lattice_core::domain::value_objects::section_identifier::SectionIdentifier;
 
 use super::{
     Line, PageLayout, Run, DEEPEST_HEADING_LEVEL, HEADING_RATIO, MAX_HEADING_CHARS,
-    MIN_TABLE_COLUMNS, MIN_TABLE_ROWS,
+    MAX_MARKDOWN_HEADING_LEVEL, MIN_TABLE_COLUMNS, MIN_TABLE_ROWS,
 };
+
+/// Document-wide typographic measurements computed once across every page.
+pub(super) struct DocumentTypography {
+    pub(super) body: f32,
+    tiers: Vec<u32>,
+    bold_marks: bool,
+    ignore_rotated: bool,
+    tolerance: f32,
+    /// Resolved markdown levels for numbered headings whose dotted parent also
+    /// appears as a heading in the same PDF, so subsections sharing a font tier
+    /// with their parent still nest underneath it.
+    numbered_levels: HashMap<String, usize>,
+}
+
+impl DocumentTypography {
+    pub(super) fn analyze(pages: &[PageLayout]) -> Self {
+        let ignore_rotated = upright_dominates(pages);
+        let body = body_size(pages, ignore_rotated);
+        let tiers = heading_tiers(pages, body, ignore_rotated);
+        let bold_marks = bold_stands_out(pages, body, ignore_rotated);
+        let tolerance = (body * 0.6).max(4.0);
+        let mut typography = Self {
+            body,
+            tiers,
+            bold_marks,
+            ignore_rotated,
+            tolerance,
+            numbered_levels: HashMap::new(),
+        };
+        typography.numbered_levels = typography.resolve_numbered_levels(pages);
+        typography
+    }
+
+    /// Whether `line` participates in normal document typography rather than
+    /// being a rotated decorative overlay (margin stamp, diagonal watermark).
+    fn counts(&self, line: &Line) -> bool {
+        line_counts(line, self.ignore_rotated)
+    }
+
+    /// Font-tier / bold markdown level for a line, before dotted-section
+    /// parent-child refinement.
+    fn base_heading_level(&self, line: &Line) -> Option<usize> {
+        if self.body <= 0.0 || !self.counts(line) || !is_heading_shaped(line) {
+            return None;
+        }
+        let size = line.size();
+        // Bold body-size lines sit below every size tier.
+        let deepest = (2 + self.tiers.len()).min(DEEPEST_HEADING_LEVEL);
+        if size >= self.body * HEADING_RATIO && !self.tiers.is_empty() {
+            let tier = self
+                .tiers
+                .iter()
+                .position(|tier| *tier == bucket(size))
+                .unwrap_or(self.tiers.len());
+            return Some((2 + tier).min(DEEPEST_HEADING_LEVEL));
+        }
+        // A bold run at body size is the other way documents mark a subheading.
+        if self.bold_marks && line.bold() && size >= self.body {
+            return Some(deepest);
+        }
+        None
+    }
+
+    /// Compute monotonic markdown depths for numbered PDF headings so a
+    /// subsection (`3.1 Data`, `3.1.1 Web`) that shares a font tier with its
+    /// parent (`3 Pre-Training`) nests strictly beneath it, while leaving
+    /// unnumbered headings and already-nested font tiers untouched.
+    fn resolve_numbered_levels(&self, pages: &[PageLayout]) -> HashMap<String, usize> {
+        let mut base_by_id: HashMap<String, (usize, usize)> = HashMap::new();
+        for line in pages.iter().flat_map(|page| page.lines.iter()) {
+            let Some(base_level) = self.base_heading_level(line) else {
+                continue;
+            };
+            let Some((id, depth)) = heading_section_id(&line.text()) else {
+                continue;
+            };
+            base_by_id
+                .entry(id)
+                .and_modify(|(existing_level, _)| {
+                    *existing_level = (*existing_level).min(base_level)
+                })
+                .or_insert((base_level, depth));
+        }
+
+        let mut ordered: Vec<(String, usize, usize)> = base_by_id
+            .into_iter()
+            .map(|(id, (base_level, depth))| (id, base_level, depth))
+            .collect();
+        ordered.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
+
+        let mut resolved: HashMap<String, usize> = HashMap::with_capacity(ordered.len());
+        for (id, base_level, _) in ordered {
+            let mut level = base_level;
+            let mut ancestor = parent_section_id(&id);
+            while let Some(parent) = ancestor {
+                if let Some(&parent_level) = resolved.get(parent) {
+                    level = level.max(parent_level + 1).min(MAX_MARKDOWN_HEADING_LEVEL);
+                    break;
+                }
+                ancestor = parent_section_id(parent);
+            }
+            resolved.insert(id, level);
+        }
+        resolved
+    }
+
+    /// The markdown level for a line, or `None` if it is body text.
+    ///
+    /// Known failure mode: a document typeset entirely in one size, and with no
+    /// bold that stands out, has no headings (correctly — there is nothing to find).
+    fn heading_level(&self, line: &Line) -> Option<usize> {
+        let base_level = self.base_heading_level(line)?;
+        if let Some((id, _)) = heading_section_id(&line.text()) {
+            if let Some(&resolved) = self.numbered_levels.get(&id) {
+                return Some(resolved.max(base_level).min(MAX_MARKDOWN_HEADING_LEVEL));
+            }
+        }
+        Some(base_level)
+    }
+}
+
+/// Extract a leading numbered section identifier (`3`, `3.1`, `3.1.2`,
+/// `706.07(a)`) and its structural depth from a PDF heading line, ignoring
+/// leading `0.x` decimals and lines without a following alphabetic title word.
+fn heading_section_id(text: &str) -> Option<(String, usize)> {
+    let mut words = text.split_whitespace();
+    let first = words.next()?;
+    let second = words.next()?;
+    if !second.chars().next().is_some_and(char::is_alphabetic) {
+        return None;
+    }
+    let cleaned = first.trim_start_matches('§').trim_end_matches('.');
+    if cleaned.split('.').next() == Some("0") {
+        return None;
+    }
+    if let Some(parsed) = SectionIdentifier::parse(cleaned) {
+        return Some((cleaned.to_owned(), parsed.depth));
+    }
+    // `SectionIdentifier::parse` rejects 1–2 digit single-segment numbers to
+    // avoid matching prose counts, whereas a font-promoted PDF heading like
+    // `3 Pre-Training` is a genuine top-level section (depth 2).
+    if !cleaned.is_empty()
+        && cleaned.len() <= 2
+        && cleaned.bytes().all(|b| b.is_ascii_digit())
+        && cleaned.bytes().any(|b| b != b'0')
+    {
+        return Some((cleaned.to_owned(), 2));
+    }
+    None
+}
+
+/// Strip one structural level from a section identifier (`3.1.2` → `3.1`,
+/// `3.1` → `3`, `706.07(a)(1)` → `706.07(a)`, `706.07(a)` → `706.07`).
+fn parent_section_id(id: &str) -> Option<&str> {
+    if id.ends_with(')') {
+        let open = id.rfind('(')?;
+        return (open > 0).then_some(&id[..open]);
+    }
+    let dot = id.rfind('.')?;
+    (dot > 0).then_some(&id[..dot])
+}
 
 /// Group runs into visual lines, keeping the order the producer wrote them in.
 ///
@@ -41,7 +204,7 @@ pub(super) fn group_lines(runs: Vec<Run>) -> Vec<Line> {
 /// are decorative overlays and must not distort body size or hijack heading
 /// tiers. When false (e.g. a landscape PDF whose entire content stream is
 /// rotated 90°), rotated lines are treated as normal text.
-pub(super) fn upright_dominates(pages: &[PageLayout]) -> bool {
+fn upright_dominates(pages: &[PageLayout]) -> bool {
     let (mut upright, mut rotated) = (0usize, 0usize);
     for line in pages.iter().flat_map(|page| page.lines.iter()) {
         let chars = line.char_count();
@@ -59,18 +222,26 @@ fn bucket(size: f32) -> u32 {
     (size.max(0.0) * 2.0).round() as u32
 }
 
+fn line_counts(line: &Line, ignore_rotated: bool) -> bool {
+    !(ignore_rotated && line.rotated())
+}
+
+/// Iterate lines that participate in document-wide typography measurements.
+fn countable_lines(pages: &[PageLayout], ignore_rotated: bool) -> impl Iterator<Item = &Line> {
+    pages
+        .iter()
+        .flat_map(|page| page.lines.iter())
+        .filter(move |line| line_counts(line, ignore_rotated))
+}
+
 /// The document's body size: the size that sets the most characters.
 ///
 /// A mode rather than a mean, because a mean is dragged upward by title pages
 /// and downward by footnotes, and the body size is what every other decision
 /// here is relative to.
-pub(super) fn body_size(pages: &[PageLayout], ignore_rotated: bool) -> f32 {
+fn body_size(pages: &[PageLayout], ignore_rotated: bool) -> f32 {
     let mut weights: BTreeMap<u32, usize> = BTreeMap::new();
-    for line in pages
-        .iter()
-        .flat_map(|page| page.lines.iter())
-        .filter(|line| !(ignore_rotated && line.rotated()))
-    {
+    for line in countable_lines(pages, ignore_rotated) {
         *weights.entry(bucket(line.size())).or_default() += line.char_count();
     }
     weights
@@ -83,18 +254,12 @@ pub(super) fn body_size(pages: &[PageLayout], ignore_rotated: bool) -> f32 {
 }
 
 /// Size buckets that count as headings, largest first.
-pub(super) fn heading_tiers(pages: &[PageLayout], body: f32, ignore_rotated: bool) -> Vec<u32> {
+fn heading_tiers(pages: &[PageLayout], body: f32, ignore_rotated: bool) -> Vec<u32> {
     if body <= 0.0 {
         return Vec::new();
     }
-    let mut tiers: Vec<u32> = pages
-        .iter()
-        .flat_map(|page| page.lines.iter())
-        .filter(|line| {
-            !(ignore_rotated && line.rotated())
-                && line.size() >= body * HEADING_RATIO
-                && is_heading_shaped(line)
-        })
+    let mut tiers: Vec<u32> = countable_lines(pages, ignore_rotated)
+        .filter(|line| line.size() >= body * HEADING_RATIO && is_heading_shaped(line))
         .map(|line| bucket(line.size()))
         .collect();
     tiers.sort_unstable();
@@ -106,12 +271,9 @@ pub(super) fn heading_tiers(pages: &[PageLayout], body: f32, ignore_rotated: boo
 /// Whether bold marks anything at body size: bold sets less than half of the
 /// body-size characters. A body that reads as bold throughout, as one does in
 /// a typeface whose regular stems pass the bold-stem bar, marks nothing by it.
-pub(super) fn bold_stands_out(pages: &[PageLayout], body: f32, ignore_rotated: bool) -> bool {
+fn bold_stands_out(pages: &[PageLayout], body: f32, ignore_rotated: bool) -> bool {
     let (mut bold, mut all) = (0usize, 0usize);
-    for run in pages
-        .iter()
-        .flat_map(|page| page.lines.iter())
-        .filter(|line| !(ignore_rotated && line.rotated()))
+    for run in countable_lines(pages, ignore_rotated)
         .flat_map(|line| line.runs.iter())
         .filter(|run| bucket(run.size) == bucket(body))
     {
@@ -128,37 +290,6 @@ pub(super) fn bold_stands_out(pages: &[PageLayout], body: f32, ignore_rotated: b
 fn is_heading_shaped(line: &Line) -> bool {
     let text = line.text();
     !text.is_empty() && text.chars().count() <= MAX_HEADING_CHARS
-}
-
-/// The markdown level for a line, or `None` if it is body text.
-///
-/// Known failure mode: a document typeset entirely in one size, and with no
-/// bold that stands out, has no headings (correctly — there is nothing to find).
-fn heading_level(
-    line: &Line,
-    body: f32,
-    tiers: &[u32],
-    bold_marks: bool,
-    ignore_rotated: bool,
-) -> Option<usize> {
-    if body <= 0.0 || (ignore_rotated && line.rotated()) || !is_heading_shaped(line) {
-        return None;
-    }
-    let size = line.size();
-    // Bold body-size lines sit below every size tier.
-    let deepest = (2 + tiers.len()).min(DEEPEST_HEADING_LEVEL);
-    if size >= body * HEADING_RATIO && !tiers.is_empty() {
-        let tier = tiers
-            .iter()
-            .position(|tier| *tier == bucket(size))
-            .unwrap_or(tiers.len());
-        return Some((2 + tier).min(DEEPEST_HEADING_LEVEL));
-    }
-    // A bold run at body size is the other way documents mark a subheading.
-    if bold_marks && line.bold() && size >= body {
-        return Some(deepest);
-    }
-    None
 }
 
 /// Longest cell text a table row may carry. A cell is a datum; a sentence
@@ -262,21 +393,14 @@ fn table_row(line: &Line, columns: &[f32]) -> String {
     format!("| {} |", cells.join(" | "))
 }
 
-pub(super) fn render_page(
-    page: &PageLayout,
-    body: f32,
-    tiers: &[u32],
-    bold_marks: bool,
-    ignore_rotated: bool,
-    tolerance: f32,
-) -> String {
+pub(super) fn render_page(page: &PageLayout, typography: &DocumentTypography) -> String {
     if let Some(text) = &page.fallback_text {
         return text.clone();
     }
     let levels: Vec<Option<usize>> = page
         .lines
         .iter()
-        .map(|line| heading_level(line, body, tiers, bold_marks, ignore_rotated))
+        .map(|line| typography.heading_level(line))
         .collect();
     let headings: Vec<bool> = levels.iter().map(Option::is_some).collect();
     let mut out = String::new();
@@ -286,7 +410,9 @@ pub(super) fn render_page(
         // A heading is never a table row, even when it happens to have three
         // runs: promoting it would hide the structure the chunker wants most.
         if level.is_none() {
-            if let Some((end, columns)) = table_block(&page.lines, &headings, index, tolerance) {
+            if let Some((end, columns)) =
+                table_block(&page.lines, &headings, index, typography.tolerance)
+            {
                 for row_index in index..end {
                     let Some(row) = page.lines.get(row_index) else {
                         break;

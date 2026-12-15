@@ -47,7 +47,7 @@ use lattice::features::indexing::engine::chunker::{
     context_prefix, ChunkerConfig, SemanticChunker,
 };
 use lattice::features::indexing::engine::metadata_extractor::extract_metadata;
-use lattice::features::indexing::use_cases::embedding_input::prepare_structured;
+use lattice::features::indexing::use_cases::prepare_structured;
 use lattice::features::search::engine::reranker::Reranker;
 use lattice::features::search::engine::text_search::SqliteTextSearch;
 use lattice::features::search::use_cases::HybridSearchUseCase;
@@ -343,9 +343,7 @@ impl ProductionIndex {
                 Some(chunker) => {
                     prepare_chunks(&model, chunker, &title, &file_name, &document.text).await?
                 }
-                None => {
-                    prepare_structured_chunks(&model, &title, &file_name, &document.text).await?
-                }
+                None => prepare_structured_chunks(&model, &title, &document.text).await?,
             };
             // The texts `IndexingActor` hands the embedder: prefix plus chunk, once each.
             let contextualized: Vec<ContextualizedChunk> =
@@ -754,7 +752,6 @@ async fn embed_chunks(
 async fn prepare_structured_chunks(
     model: &LlamaEmbeddingService,
     title: &str,
-    _file_name: &str,
     text: &str,
 ) -> Result<Vec<PreparedChunk>, Box<dyn std::error::Error>> {
     use sha2::{Digest, Sha256};

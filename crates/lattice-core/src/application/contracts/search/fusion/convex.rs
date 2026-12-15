@@ -16,10 +16,12 @@
 //!    flat noisy lexical pool paired with a confident semantic peak preserves
 //!    the dense branch's lead.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
 use std::hash::Hash;
 
 use super::{FusionResult, ReciprocalRankFusion, WeightedRanking};
+use crate::shared::constants::DEFAULT_RRF_K;
 
 /// Number of leading entries inspected when estimating a branch's score
 /// dispersion (NQC). Keeps dispersion focused on the top candidate band rather
@@ -39,20 +41,37 @@ const NQC_EXPONENT: f32 = 0.75;
 /// competitors has high selectivity, comparable to a sharp multi-hit peak).
 const SINGLE_HIT_DISPERSION: f32 = 0.25;
 
-/// Strategy used by [`HybridSearchUseCase`] to combine multiple retrieval
-/// branches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Strategy used to combine multiple retrieval branches.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FusionStrategy {
     /// Weighted reciprocal-rank fusion (`weight / (k + rank + 1)`).
-    ReciprocalRank,
+    ReciprocalRank { k: f32 },
     /// Weighted reciprocal-rank fusion whose per-query branch weights are
     /// modulated by each branch's top-window score dispersion (NQC).
-    #[default]
-    AdaptiveReciprocalRank,
+    AdaptiveReciprocalRank { k: f32 },
     /// Convex combination over Theoretical Min-Max (`TM2C2`) normalized scores.
     ConvexCombination,
     /// `TM2C2` convex combination with NQC score-dispersion weight modulation.
     AdaptiveConvexCombination,
+}
+
+impl Default for FusionStrategy {
+    fn default() -> Self {
+        Self::AdaptiveReciprocalRank { k: DEFAULT_RRF_K }
+    }
+}
+
+impl FusionStrategy {
+    /// Return a copy of this strategy with `k` applied when it is a
+    /// reciprocal-rank variant; score-based strategies are unchanged.
+    #[must_use]
+    pub fn with_rrf_k(self, k: f32) -> Self {
+        match self {
+            Self::ReciprocalRank { .. } => Self::ReciprocalRank { k },
+            Self::AdaptiveReciprocalRank { .. } => Self::AdaptiveReciprocalRank { k },
+            other => other,
+        }
+    }
 }
 
 /// One scored candidate inside a retrieval branch.
@@ -72,8 +91,8 @@ impl<Id> ScoredEntry<Id> {
 #[derive(Debug, Clone)]
 pub struct ScoredBranch<Id> {
     pub weight: f32,
-    /// Theoretical minimum of this branch's scoring function (`0.0` for BM25
-    /// and positive-floored cosine similarity).
+    /// Theoretical minimum of this branch's scoring function (for example the
+    /// branch's configured cosine floor for dense search, or `0.0` for BM25).
     pub theoretical_min: f32,
     pub entries: Vec<ScoredEntry<Id>>,
 }
@@ -88,16 +107,19 @@ impl<Id> ScoredBranch<Id> {
     }
 }
 
+/// Deduplicated branch entries paired with their original rank and TMM
+/// normalized score in `[0.0, 1.0]`.
+type NormalizedBranch<Id> = Vec<(Id, usize, f32)>;
+
 /// Compute Theoretical Min-Max (`φ_tmm`) normalized scores in `[0.0, 1.0]` for
 /// deduplicated branch entries, preserving input order (best score wins on
 /// duplicate ids).
-fn tmm_normalize<Id>(branch: &ScoredBranch<Id>) -> Vec<(Id, usize, f32)>
+fn tmm_normalize<Id>(branch: &ScoredBranch<Id>) -> NormalizedBranch<Id>
 where
     Id: Eq + Hash + Clone,
 {
-    let mut best_by_id: HashMap<Id, (usize, f32)> = HashMap::new();
-    let mut order: Vec<Id> = Vec::with_capacity(branch.entries.len());
-    let mut seen = HashSet::new();
+    let mut index_by_id: HashMap<&Id, usize> = HashMap::with_capacity(branch.entries.len());
+    let mut entries: Vec<(Id, usize, f32)> = Vec::with_capacity(branch.entries.len());
 
     for (rank, entry) in branch.entries.iter().enumerate() {
         let score = if entry.score.is_finite() {
@@ -105,36 +127,38 @@ where
         } else {
             branch.theoretical_min
         };
-        if seen.insert(entry.id.clone()) {
-            order.push(entry.id.clone());
-            best_by_id.insert(entry.id.clone(), (rank, score));
-        } else if let Some((_, existing)) = best_by_id.get_mut(&entry.id) {
-            if score > *existing {
-                *existing = score;
+        match index_by_id.entry(&entry.id) {
+            Entry::Vacant(vacant) => {
+                vacant.insert(entries.len());
+                entries.push((entry.id.clone(), rank, score));
+            }
+            Entry::Occupied(occupied) => {
+                if let Some((_, _, existing)) = entries.get_mut(*occupied.get()) {
+                    if score > *existing {
+                        *existing = score;
+                    }
+                }
             }
         }
     }
 
-    let observed_max = best_by_id
-        .values()
-        .map(|(_, score)| *score)
+    let observed_max = entries
+        .iter()
+        .map(|(_, _, score)| *score)
         .fold(f32::NEG_INFINITY, f32::max);
     let denom = observed_max - branch.theoretical_min;
 
-    order
-        .into_iter()
-        .filter_map(|id| {
-            let (rank, raw) = best_by_id.get(&id).copied()?;
-            let normalized = if denom > f32::EPSILON {
-                ((raw - branch.theoretical_min) / denom).clamp(0.0, 1.0)
-            } else if raw > branch.theoretical_min {
-                1.0
-            } else {
-                0.0
-            };
-            Some((id, rank, normalized))
-        })
-        .collect()
+    for (_, _, raw) in &mut entries {
+        *raw = if denom > f32::EPSILON {
+            ((*raw - branch.theoretical_min) / denom).clamp(0.0, 1.0)
+        } else if *raw > branch.theoretical_min {
+            1.0
+        } else {
+            0.0
+        };
+    }
+
+    entries
 }
 
 /// Top-window score dispersion (NQC-inspired standard deviation over TMM
@@ -165,9 +189,28 @@ fn top_window_dispersion<Id>(normalized: &[(Id, usize, f32)]) -> f32 {
     variance.sqrt()
 }
 
+/// Normalize branch scores via TMM and compute either static or NQC-modulated
+/// weights preserving the sum of prior weights.
+fn prepare_weighted_branches<Id>(
+    branches: &[ScoredBranch<Id>],
+    adaptive: bool,
+) -> (Vec<NormalizedBranch<Id>>, Vec<f32>)
+where
+    Id: Eq + Hash + Clone,
+{
+    let priors: Vec<f32> = branches.iter().map(|b| b.weight.max(0.0)).collect();
+    let normalized: Vec<NormalizedBranch<Id>> = branches.iter().map(tmm_normalize).collect();
+    let weights = if adaptive {
+        adaptive_weights(&priors, &normalized)
+    } else {
+        priors
+    };
+    (normalized, weights)
+}
+
 /// Modulate prior branch weights by each branch's score-distribution
 /// dispersion, preserving the sum of prior weights.
-fn adaptive_weights<Id>(priors: &[f32], normalized_branches: &[Vec<(Id, usize, f32)>]) -> Vec<f32> {
+fn adaptive_weights<Id>(priors: &[f32], normalized_branches: &[NormalizedBranch<Id>]) -> Vec<f32> {
     let prior_sum: f32 = priors.iter().map(|w| w.max(0.0)).sum();
     let modulated: Vec<f32> = priors
         .iter()
@@ -190,32 +233,24 @@ fn adaptive_weights<Id>(priors: &[f32], normalized_branches: &[Vec<(Id, usize, f
     modulated.into_iter().map(|w| w * scale).collect()
 }
 
+fn unit_weights(weights: Vec<f32>) -> Vec<f32> {
+    let total: f32 = weights.iter().sum();
+    if total > f32::EPSILON {
+        weights.into_iter().map(|w| w / total).collect()
+    } else {
+        weights
+    }
+}
+
 /// Fuse scored branches using Theoretical Min-Max Convex Combination (`TM2C2`),
 /// optionally modulating branch weights by score dispersion (NQC).
-pub fn fuse_convex<Id>(branches: Vec<ScoredBranch<Id>>, adaptive: bool) -> Vec<FusionResult<Id>>
+fn fuse_convex<Id>(branches: Vec<ScoredBranch<Id>>, adaptive: bool) -> Vec<FusionResult<Id>>
 where
     Id: Eq + Hash + Clone + Ord,
 {
     let branch_count = branches.len();
-    let priors: Vec<f32> = branches.iter().map(|b| b.weight.max(0.0)).collect();
-    let normalized: Vec<Vec<(Id, usize, f32)>> = branches.iter().map(tmm_normalize).collect();
-
-    let weights = if adaptive {
-        adaptive_weights(&priors, &normalized)
-    } else {
-        let total: f32 = priors.iter().sum();
-        if total > f32::EPSILON {
-            priors.iter().map(|w| w / total).collect()
-        } else {
-            priors
-        }
-    };
-    let weight_sum: f32 = weights.iter().sum();
-    let weights: Vec<f32> = if weight_sum > f32::EPSILON {
-        weights.into_iter().map(|w| w / weight_sum).collect()
-    } else {
-        weights
-    };
+    let (normalized, raw_weights) = prepare_weighted_branches(&branches, adaptive);
+    let weights = unit_weights(raw_weights);
 
     let mut scores: HashMap<Id, (f32, usize, Vec<Option<usize>>)> = HashMap::new();
     for (branch_index, (entries, weight)) in normalized.into_iter().zip(weights).enumerate() {
@@ -257,27 +292,23 @@ where
 /// Fuse scored branches using [`FusionStrategy`].
 pub fn fuse_scored<Id>(
     strategy: FusionStrategy,
-    rrf_k: f32,
     branches: Vec<ScoredBranch<Id>>,
 ) -> Vec<FusionResult<Id>>
 where
     Id: Eq + Hash + Clone + Ord,
 {
     match strategy {
-        FusionStrategy::ReciprocalRank => {
+        FusionStrategy::ReciprocalRank { k } => {
             let rankings = branches
                 .into_iter()
                 .map(|b| {
                     WeightedRanking::new(b.weight, b.entries.into_iter().map(|e| e.id).collect())
                 })
                 .collect();
-            ReciprocalRankFusion::new(rrf_k).fuse_ranked(rankings)
+            ReciprocalRankFusion::new(k).fuse_ranked(rankings)
         }
-        FusionStrategy::AdaptiveReciprocalRank => {
-            let priors: Vec<f32> = branches.iter().map(|b| b.weight.max(0.0)).collect();
-            let normalized: Vec<Vec<(Id, usize, f32)>> =
-                branches.iter().map(tmm_normalize).collect();
-            let weights = adaptive_weights(&priors, &normalized);
+        FusionStrategy::AdaptiveReciprocalRank { k } => {
+            let (_normalized, weights) = prepare_weighted_branches(&branches, true);
             let rankings = branches
                 .into_iter()
                 .zip(weights)
@@ -285,7 +316,7 @@ where
                     WeightedRanking::new(w, b.entries.into_iter().map(|e| e.id).collect())
                 })
                 .collect();
-            ReciprocalRankFusion::new(rrf_k).fuse_ranked(rankings)
+            ReciprocalRankFusion::new(k).fuse_ranked(rankings)
         }
         FusionStrategy::ConvexCombination => fuse_convex(branches, false),
         FusionStrategy::AdaptiveConvexCombination => fuse_convex(branches, true),
@@ -337,14 +368,12 @@ mod tests {
 
         let adaptive_cc = fuse_scored(
             FusionStrategy::AdaptiveConvexCombination,
-            10.0,
             vec![dense.clone(), lexical.clone()],
         );
         assert_eq!(adaptive_cc[0].id, "exact_id");
 
         let adaptive_rrf = fuse_scored(
-            FusionStrategy::AdaptiveReciprocalRank,
-            10.0,
+            FusionStrategy::AdaptiveReciprocalRank { k: 10.0 },
             vec![dense, lexical],
         );
         assert_eq!(adaptive_rrf[0].id, "exact_id");
@@ -376,9 +405,9 @@ mod tests {
         for strategy in [
             FusionStrategy::ConvexCombination,
             FusionStrategy::AdaptiveConvexCombination,
-            FusionStrategy::AdaptiveReciprocalRank,
+            FusionStrategy::AdaptiveReciprocalRank { k: 10.0 },
         ] {
-            let fused = fuse_scored(strategy, 10.0, vec![dense.clone(), lexical.clone()]);
+            let fused = fuse_scored(strategy, vec![dense.clone(), lexical.clone()]);
             assert_eq!(fused[0].id, "paraphrase", "failed for {strategy:?}");
         }
     }
@@ -386,7 +415,7 @@ mod tests {
     #[test]
     fn deterministic_tie_breaking_and_non_finite_safety() {
         let b = branch(1.0, &[("b", f32::NAN), ("a", 0.5), ("c", 0.5)]);
-        let fused = fuse_scored(FusionStrategy::ConvexCombination, 10.0, vec![b]);
+        let fused = fuse_scored(FusionStrategy::ConvexCombination, vec![b]);
         assert_eq!(fused[0].id, "a");
         assert_eq!(fused[1].id, "c");
         assert_eq!(fused[2].id, "b");

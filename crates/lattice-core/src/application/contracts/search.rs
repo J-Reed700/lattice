@@ -1,7 +1,7 @@
 //! Search records exchanged through application ports, the search DTOs the
 //! frontend, chat and the tool executor send, the library search's ranked
-//! branches and reranked lists, and the one weighted reciprocal-rank fusion
-//! every rank-fusing path in the app shares.
+//! branches and reranked lists, and the shared rank- and score-aware fusion
+//! primitives.
 
 use crate::domain::entities::search_result::SearchResult;
 use serde::{Deserialize, Serialize};
@@ -16,8 +16,8 @@ pub use dto::{
     SearchRequestDto, SearchResponseDto, SearchResultDto,
 };
 pub use fusion::{
-    fuse_convex, fuse_scored, FusionResult, FusionStrategy, ReciprocalRankFusion, ScoredBranch,
-    ScoredEntry, WeightedRanking,
+    fuse_scored, FusionResult, FusionStrategy, ReciprocalRankFusion, ScoredBranch, ScoredEntry,
+    WeightedRanking,
 };
 pub use ranking::{BranchKind, QueryBranches, RankedBranch, RerankOptions, Reranked};
 
