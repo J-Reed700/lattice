@@ -54,3 +54,25 @@ it('confirms with the latest onConfirm after a re-render while open', async () =
   expect(second).toHaveBeenCalledOnce();
   expect(first).not.toHaveBeenCalled();
 });
+
+it('confirms on Ctrl+Enter as well as Cmd+Enter', async () => {
+  const onConfirm = vi.fn();
+  const onCancel = vi.fn();
+  render(<ConfirmDialog isOpen title="Delete?" message="Delete item?" onConfirm={onConfirm} onCancel={onCancel} />);
+  await act(async () => { fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true }); });
+  expect(onConfirm).toHaveBeenCalledOnce();
+  expect(onCancel).toHaveBeenCalledOnce();
+});
+
+it('stops Escape keydown from bubbling to a parent dock or card', () => {
+  const onParentEscape = vi.fn();
+  const onCancel = vi.fn();
+  render(
+    <div onKeyDown={(event) => { if (event.key === 'Escape') onParentEscape(); }}>
+      <ConfirmDialog isOpen title="Delete tangent?" message="Delete this tangent?" onConfirm={vi.fn()} onCancel={onCancel} />
+    </div>
+  );
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Cancel' }), { key: 'Escape' });
+  expect(onCancel).toHaveBeenCalledOnce();
+  expect(onParentEscape).not.toHaveBeenCalled();
+});

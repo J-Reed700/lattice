@@ -116,10 +116,11 @@ export function ConfirmDialog({
 
   // Keyboard shortcuts
   const handleKeyDown = useEffectEvent((e: KeyboardEvent) => {
+    if (e.defaultPrevented) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       if (!pendingRef.current || allowCancelWhileLoading) onCancel();
-    } else if (e.key === 'Enter' && e.metaKey) {
+    } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       // Cmd/Ctrl+Enter to confirm
       e.preventDefault();
       if (canConfirm) {
@@ -152,7 +153,14 @@ export function ConfirmDialog({
         className="block w-full max-w-sm rounded-2xl border border-border-default bg-surface-overlay p-5 shadow-lg"
         // Focus the cancel button by default (safer).
         onOpenAutoFocus={(event) => { event.preventDefault(); cancelButtonRef.current?.focus(); }}
-        // Escape is handled with the other keyboard shortcuts above.
+        // Handle Escape inside the dialog and stop React portal bubbling so
+        // Escape only dismisses this dialog, never a parent dock or card.
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (!pendingRef.current || allowCancelWhileLoading) onCancel();
+        }}
         onEscapeKeyDown={(event) => event.preventDefault()}
       >
         <DialogTitle asChild>

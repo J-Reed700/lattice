@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ExternalLink, GitBranch, Pencil, Trash2, X } from 'lucide-react';
 
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { IconButton } from '@/components/ui/IconButton';
 import { InlineTitleEditor } from '@/components/ui/InlineTitleEditor';
 import { useRenameConversation } from '@/features/chat';
@@ -51,6 +52,8 @@ export function CourseTangentChat({
   const renameConversation = useRenameConversation();
   const [mutating, setMutating] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const deletePendingRef = useRef(false);
 
   const handleOpenInChat = async () => {
     try {
@@ -64,9 +67,14 @@ export function CourseTangentChat({
     }
   };
 
+  const requestDelete = () => {
+    if (isSending || mutating || deletePendingRef.current) return;
+    setConfirmingDelete(true);
+  };
+
   const handleDelete = async () => {
-    if (isSending || mutating) return;
-    if (!window.confirm('Delete this tangent and its messages?')) return;
+    if (isSending || deletePendingRef.current) return;
+    deletePendingRef.current = true;
     setMutating(true);
     try {
       const deleted = await deleteConversation(id);
@@ -79,6 +87,7 @@ export function CourseTangentChat({
         message: error instanceof Error ? error.message : String(error),
       });
     } finally {
+      deletePendingRef.current = false;
       setMutating(false);
     }
   };
@@ -166,7 +175,7 @@ export function CourseTangentChat({
             <IconButton
               label="Delete tangent"
               disabled={isSending || mutating}
-              onClick={() => void handleDelete()}
+              onClick={requestDelete}
               className="h-6 w-6"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -181,6 +190,17 @@ export function CourseTangentChat({
       <TangentConversation conversationId={id} inheritedCount={Math.max(1, tangent.contextMessageCount)}>
         <ChatPanel embedded autoFocus starters={STARTER_PROMPTS} startersNote={STARTERS_NOTE} />
       </TangentConversation>
+
+      <ConfirmDialog
+        isOpen={confirmingDelete}
+        variant="danger"
+        title="Delete tangent?"
+        message="Delete this tangent and its messages? This can’t be undone."
+        confirmLabel="Delete"
+        confirmDisabled={isSending}
+        onConfirm={handleDelete}
+        onCancel={() => setConfirmingDelete(false)}
+      />
     </div>
   );
 }

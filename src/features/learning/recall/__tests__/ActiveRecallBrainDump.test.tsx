@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -219,9 +219,9 @@ describe('ActiveRecallBrainDump', () => {
     })).toBeInTheDocument();
   });
 
-  it('prompts confirmation on clear and resets dump only when confirmed', async () => {
+  it('prompts confirmation in a themed dialog on clear and resets dump only when confirmed', async () => {
     const user = userEvent.setup();
-    const confirmSpy = vi.spyOn(window, 'confirm');
+    const nativeConfirm = vi.spyOn(window, 'confirm');
 
     renderWithClient(
       <ActiveRecallBrainDump program={mockProgram} lesson={mockLesson} />,
@@ -235,13 +235,19 @@ describe('ActiveRecallBrainDump', () => {
     const clearButton = screen.getByRole('button', { name: 'Clear' });
 
     // Cancelled confirmation
-    confirmSpy.mockReturnValueOnce(false);
     await user.click(clearButton);
+    expect(nativeConfirm).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Clear brain dump?')).toBeInTheDocument();
+    expect(within(dialog).getByText('Clear your brain dump for this lesson?')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByDisplayValue('Some text to be cleared.')).toBeInTheDocument();
 
     // Accepted confirmation
-    confirmSpy.mockReturnValueOnce(true);
     await user.click(clearButton);
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Clear/ }));
+    expect(nativeConfirm).not.toHaveBeenCalled();
     expect(screen.queryByDisplayValue('Some text to be cleared.')).not.toBeInTheDocument();
   });
 

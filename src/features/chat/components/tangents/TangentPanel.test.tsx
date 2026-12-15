@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -247,31 +247,51 @@ describe('TangentPanel', () => {
       expect(onPromoted).not.toHaveBeenCalled();
     });
 
-    it('deletes only after confirmation', async () => {
-      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    it('deletes only after confirmation in the themed dialog', async () => {
+      const nativeConfirm = vi.spyOn(window, 'confirm');
       const { onPromoted } = renderPanel();
       await ready();
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete tangent' })); });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Delete tangent' }));
+      expect(nativeConfirm).not.toHaveBeenCalled();
       expect(h.base.deleteConversation).not.toHaveBeenCalled();
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete tangent' })); });
-      expect(confirm).toHaveBeenCalledWith('Delete this tangent and its messages?');
+
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText('Delete tangent?')).toBeInTheDocument();
+      expect(within(dialog).getByText(/Delete this tangent and its messages\?/)).toBeInTheDocument();
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(h.base.deleteConversation).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Delete tangent' }));
+      const reopen = screen.getByRole('dialog');
+      await act(async () => {
+        fireEvent.click(within(reopen).getByRole('button', { name: /^Delete/ }));
+      });
+      expect(nativeConfirm).not.toHaveBeenCalled();
       expect(h.base.deleteConversation).toHaveBeenCalledWith('t1');
       expect(onPromoted).toHaveBeenCalled();
     });
 
     it('reports a delete the store refused, with its reason', async () => {
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
       h.base.deleteConversation.mockImplementationOnce(async () => {
         conversationUiStore.setState({ error: 'conversation is locked' } as never);
         return false;
       });
       renderPanel();
       await ready();
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete tangent' })); });
+      fireEvent.click(screen.getByRole('button', { name: 'Delete tangent' }));
+      await act(async () => {
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Delete/ }));
+      });
       expect(h.toast.error).toHaveBeenCalledWith("Couldn't delete the tangent", { message: 'conversation is locked' });
       conversationUiStore.setState({ error: null } as never);
       h.base.deleteConversation.mockResolvedValueOnce(false);
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete tangent' })); });
+      fireEvent.click(screen.getByRole('button', { name: 'Delete tangent' }));
+      await act(async () => {
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Delete/ }));
+      });
       expect(h.toast.error).toHaveBeenLastCalledWith("Couldn't delete the tangent", { message: 'Please try again.' });
     });
 
