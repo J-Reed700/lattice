@@ -3,6 +3,7 @@ import { batchApi } from '@/features/batch/api/client';
 import { cacheApi } from '@/features/cache/api/client';
 import { chatApi } from '@/features/chat/api/client';
 import { compareApi } from '@/features/compare/api/client';
+import { corpusVaultClient } from '@/features/corpus/api/client';
 import { corpusShapeApi } from '@/features/corpus-shape/api/client';
 import { downloadApi } from '@/features/download/api/client';
 import { embeddingsApi } from '@/features/embeddings/api/client';
@@ -54,6 +55,7 @@ export const vaultClients = {
   ...huggingfaceApi,
   ...batchApi,
   ...mentionApi,
+  ...corpusVaultClient,
   ...corpusShapeApi,
   ...embeddingsApi,
   ...extractionApi,

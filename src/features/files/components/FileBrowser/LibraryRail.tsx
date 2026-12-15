@@ -1,9 +1,10 @@
 import { useState } from 'react';
 
-import { MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
 
 import { IconButton } from '@/components/ui/IconButton';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useCorpusSourcesQuery, type CorpusSourceDto } from '@/features/corpus';
 import { useIndexedFoldersQuery } from '@/features/files/hooks/useIndexedFoldersQuery';
 import { formatFolderDisplayName } from '@/features/files/model/documentMetadata';
 import { type ClusterDto, type ClusterProgressPayload } from '@/types';
@@ -16,6 +17,7 @@ import {
 interface LibraryRailProps {
   scope: LibraryScope;
   onScopeChange: (_scope: LibraryScope) => void;
+  onOpenInExplorer?: (_rootPath: string) => void;
   collections: CustomCollection[];
   onCreateCollection: (_name: string) => void;
   onRenameCollection?: (_collection: CustomCollection) => void;
@@ -68,6 +70,7 @@ export function isFallbackLabel(theme: ClusterDto): boolean {
 export function LibraryRail({
   scope,
   onScopeChange,
+  onOpenInExplorer,
   collections,
   onCreateCollection,
   onRenameCollection,
@@ -87,6 +90,44 @@ export function LibraryRail({
 }: LibraryRailProps) {
   const foldersQuery = useIndexedFoldersQuery();
   const folders = foldersQuery.data ?? [];
+  const corpusSourcesQuery = useCorpusSourcesQuery();
+  const [retryingSources, setRetryingSources] = useState<{
+    isError: boolean;
+    detail: string;
+  } | null>(null);
+  const corpusSources = corpusSourcesQuery.data?.sources ?? [];
+  const providerErrors = corpusSourcesQuery.data?.providerErrors ?? [];
+  const workspaceProviderErrors = providerErrors.filter((err) => err.provider !== 'library');
+  const externalSources = corpusSources.filter(
+    (source) => !source.capabilities.inVaultSearch && source.capabilities.browseable,
+  );
+  const liveHasWorkspaceWarning = corpusSourcesQuery.isError || workspaceProviderErrors.length > 0;
+  const liveWorkspaceWarningDetail = corpusSourcesQuery.isError
+    ? corpusSourcesQuery.error instanceof Error
+      ? corpusSourcesQuery.error.message
+      : 'Workspaces couldn\u2019t be loaded.'
+    : Array.from(new Set(workspaceProviderErrors.map((err) => err.message).filter(Boolean))).join(
+        '; ',
+      );
+  const isRetryingWorkspaceWarning = retryingSources !== null || corpusSourcesQuery.isRefetching;
+  const hasWorkspaceWarning = liveHasWorkspaceWarning || retryingSources !== null;
+  const workspaceWarningIsError = liveHasWorkspaceWarning
+    ? corpusSourcesQuery.isError
+    : (retryingSources?.isError ?? false);
+  const workspaceWarningDetail = liveHasWorkspaceWarning
+    ? liveWorkspaceWarningDetail
+    : (retryingSources?.detail ?? 'Workspaces couldn\u2019t be loaded.');
+
+  const handleRetrySources = () => {
+    if (corpusSourcesQuery.isFetching) return;
+    setRetryingSources({
+      isError: workspaceWarningIsError,
+      detail: workspaceWarningDetail,
+    });
+    void corpusSourcesQuery.refetch().finally(() => {
+      setRetryingSources(null);
+    });
+  };
 
   return (
     <aside className="flex h-full w-[236px] shrink-0 flex-col gap-6 overflow-y-auto border-r border-border-subtle bg-surface-sunken/70 px-3 py-5">
@@ -107,6 +148,45 @@ export function LibraryRail({
           />
         ))}
       </RailSection>
+
+      {externalSources.length > 0 || hasWorkspaceWarning ? (
+        <RailSection heading="Workspaces">
+          {externalSources.map((source) => (
+            <WorkspaceRow
+              key={source.id}
+              source={source}
+              isActive={scope.kind === 'corpus' && scope.sourceId === source.id}
+              onClick={() => onScopeChange({ kind: 'corpus', sourceId: source.id })}
+              onOpenInExplorer={
+                source.capabilities.openInExplorer && source.rootPath && onOpenInExplorer
+                  ? () => onOpenInExplorer(source.rootPath!)
+                  : undefined
+              }
+            />
+          ))}
+          {hasWorkspaceWarning ? (
+            <div
+              role={workspaceWarningIsError ? 'alert' : 'status'}
+              title={workspaceWarningDetail}
+              className="mt-1 flex items-start justify-between gap-2 rounded-lg border border-border-subtle bg-surface/80 px-2.5 py-1.5 text-xs text-text-secondary"
+            >
+              <span className="min-w-0 leading-snug">
+                {workspaceWarningIsError
+                  ? 'Workspaces couldn\u2019t be loaded.'
+                  : 'Couldn\u2019t load all workspaces.'}
+              </span>
+              <button
+                type="button"
+                disabled={isRetryingWorkspaceWarning || corpusSourcesQuery.isFetching}
+                onClick={handleRetrySources}
+                className="shrink-0 font-medium text-text-primary underline underline-offset-2 transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isRetryingWorkspaceWarning ? 'Retrying…' : 'Retry'}
+              </button>
+            </div>
+          ) : null}
+        </RailSection>
+      ) : null}
 
       <RailSection
         heading="Collections"
@@ -181,6 +261,69 @@ export function LibraryRail({
         ))}
       </RailSection>
     </aside>
+  );
+}
+
+function formatWorkspaceTrailing(source: CorpusSourceDto): string | undefined {
+  if (!source.exists) return 'missing';
+  if (source.indexStatus.state === 'indexing') return 'indexing';
+  if (source.entryCount > 0) return source.entryCount.toLocaleString();
+  if (source.indexStatus.state === 'notIndexed') return 'unindexed';
+  return undefined;
+}
+
+function WorkspaceRow({
+  source,
+  isActive,
+  onClick,
+  onOpenInExplorer,
+}: {
+  source: CorpusSourceDto;
+  isActive: boolean;
+  onClick: () => void;
+  onOpenInExplorer?: () => void;
+}) {
+  const trailing = formatWorkspaceTrailing(source);
+
+  return (
+    <div
+      className={`group relative flex items-center rounded-lg transition-[background-color,box-shadow] duration-fast ${
+        isActive
+          ? 'bg-surface shadow-sm ring-1 ring-border-subtle'
+          : 'hover:bg-surface/65'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={onClick}
+        aria-current={isActive ? 'page' : undefined}
+        className={`flex h-8 min-w-0 flex-1 items-center gap-2 px-2.5 text-left text-ui transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
+          isActive
+            ? 'font-semibold text-text-primary'
+            : 'text-text-secondary hover:text-text-primary'
+        }`}
+      >
+        <span className="min-w-0 flex-1 truncate" title={source.displayPath || source.name}>
+          {source.name}
+        </span>
+        {trailing ? (
+          <span className="shrink-0 text-xs font-normal tabular-nums text-text-muted">
+            {trailing}
+          </span>
+        ) : null}
+      </button>
+      {onOpenInExplorer ? (
+        <button
+          type="button"
+          aria-label={`Open ${source.name} in Explorer`}
+          title="Open in Explorer"
+          onClick={onOpenInExplorer}
+          className="mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-text-muted opacity-0 transition-[opacity,background-color,color] duration-fast hover:bg-surface-sunken hover:text-text-primary group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+        </button>
+      ) : null}
+    </div>
   );
 }
 

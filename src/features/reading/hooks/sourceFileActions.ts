@@ -11,3 +11,10 @@ export const openSourcePath = (path: string, api: ApiClient = VaultAPI) => api.o
 
 /** Reveals the file at `path` in Finder or Explorer. */
 export const revealSourcePath = (path: string, api: ApiClient = VaultAPI) => api.showInFolder(path);
+
+/** Reveals a corpus entry in Finder or Explorer through the corpus plugin. */
+export const revealCorpusEntry = (
+  sourceId: string,
+  entryPath: string,
+  api: ApiClient = VaultAPI,
+) => api.corpusRevealEntry(sourceId, entryPath);

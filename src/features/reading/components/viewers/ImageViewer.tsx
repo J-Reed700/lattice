@@ -2,19 +2,39 @@ import { type FC, useEffect, useState } from 'react';
 
 import DOMPurify from 'dompurify';
 
+import { useApi } from '@/contexts/ApiContext';
+import { readSourceBytes } from '@/features/reading/hooks/readSourceFile';
+import type { CorpusSourceRef } from '@/types/corpus';
 import { assetUrl } from '@/utils/assetUrl';
-
 
 interface ImageViewerProps {
   filePath: string;
+  corpusRef?: CorpusSourceRef;
+  mimeType?: string;
 }
 
-export const ImageViewer: FC<ImageViewerProps> = ({ filePath }) => {
+const SVG_SANITIZE_CONFIG = {
+  USE_PROFILES: { svg: true, svgFilters: true },
+  ADD_TAGS: ['use'], // Allow safe SVG tags
+  FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'foreignObject'],
+  FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
+};
+
+function sanitizeSvgToObjectUrl(svgText: string): string {
+  const clean = DOMPurify.sanitize(svgText, SVG_SANITIZE_CONFIG);
+  const blob = new Blob([clean], { type: 'image/svg+xml' });
+  return URL.createObjectURL(blob);
+}
+
+export const ImageViewer: FC<ImageViewerProps> = ({ filePath, corpusRef, mimeType }) => {
+  const api = useApi();
   const [safeSrc, setSafeSrc] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const isSVG = filePath.toLowerCase().endsWith('.svg');
+  const isSVG = filePath.toLowerCase().endsWith('.svg') || mimeType === 'image/svg+xml';
+  const corpusSourceId = corpusRef?.sourceId;
+  const corpusEntryPath = corpusRef?.entryPath;
 
   useEffect(() => {
     const abortController = new AbortController();
@@ -23,7 +43,37 @@ export const ImageViewer: FC<ImageViewerProps> = ({ filePath }) => {
 
     setError(null);
 
-    if (!isSVG) {
+    if (corpusSourceId && corpusEntryPath) {
+      setIsLoading(true);
+      setSafeSrc('');
+      void readSourceBytes(filePath, api, { sourceId: corpusSourceId, entryPath: corpusEntryPath })
+        .then((result) => {
+          if (!active) return;
+          if (!result.ok) {
+            setError(result.error || 'Failed to load image');
+            setIsLoading(false);
+            return;
+          }
+          const bytes = result.data;
+          const url = isSVG
+            ? sanitizeSvgToObjectUrl(new TextDecoder().decode(bytes))
+            : URL.createObjectURL(
+                new Blob(
+                  [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
+                  { type: mimeType || 'application/octet-stream' },
+                ),
+              );
+          ownedObjectUrl = url;
+          setSafeSrc(url);
+          setIsLoading(false);
+        })
+        .catch((err) => {
+          if (!active) return;
+          console.error('[ImageViewer] Corpus image load failed:', err);
+          setError('Failed to load image');
+          setIsLoading(false);
+        });
+    } else if (!isSVG) {
       // Non-SVG images are safe to load directly
       const src = assetUrl(filePath);
       setSafeSrc(src);
@@ -32,8 +82,10 @@ export const ImageViewer: FC<ImageViewerProps> = ({ filePath }) => {
       // SVG requires sanitization
       setIsLoading(true);
       setSafeSrc('');
-      sanitizeSVG(filePath, abortController.signal)
-        .then(url => {
+      fetch(assetUrl(filePath), { signal: abortController.signal })
+        .then((response) => response.text())
+        .then((svgText) => sanitizeSvgToObjectUrl(svgText))
+        .then((url) => {
           if (!active) {
             URL.revokeObjectURL(url);
             return;
@@ -43,7 +95,7 @@ export const ImageViewer: FC<ImageViewerProps> = ({ filePath }) => {
           setSafeSrc(url);
           setIsLoading(false);
         })
-        .catch(err => {
+        .catch((err) => {
           if (!active) return;
 
           console.error('[ImageViewer] SVG sanitization failed:', err);
@@ -57,23 +109,7 @@ export const ImageViewer: FC<ImageViewerProps> = ({ filePath }) => {
       abortController.abort();
       if (ownedObjectUrl) URL.revokeObjectURL(ownedObjectUrl);
     };
-  }, [filePath, isSVG]);
-
-  async function sanitizeSVG(path: string, signal: AbortSignal): Promise<string> {
-    const response = await fetch(assetUrl(path), { signal });
-    const svgText = await response.text();
-
-    // Sanitize with DOMPurify
-    const clean = DOMPurify.sanitize(svgText, {
-      USE_PROFILES: { svg: true, svgFilters: true },
-      ADD_TAGS: ['use'], // Allow safe SVG tags
-      FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'foreignObject'],
-      FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
-    });
-
-    const blob = new Blob([clean], { type: 'image/svg+xml' });
-    return URL.createObjectURL(blob);
-  }
+  }, [api, corpusEntryPath, corpusSourceId, filePath, isSVG, mimeType]);
 
   if (isLoading) {
     return (

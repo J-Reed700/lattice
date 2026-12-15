@@ -24,6 +24,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod browse;
+pub use browse::{
+    DirectoryChildRow, DirectoryPage, DocumentPage, FtsPassageHit, FtsPassagePage,
+    IndexedDocumentRow,
+};
+
 pub const DB_FILE: &str = "passages.db";
 /// The tables' shape. A store recorded under another version is rebuilt.
 const SCHEMA_VERSION: &str = "2";
@@ -223,6 +229,96 @@ pub(super) async fn read_document_keys_of(dir: &Path) -> Result<Vec<String>> {
     let keys = read_document_keys(&mut connection).await;
     let _ = connection.close().await;
     keys.map_err(db_error("read the index's documents"))
+}
+
+/// Opens a short-lived strictly read-only connection to `dir`'s `passages.db`
+/// (`read_only(true)` + 2s busy timeout) without touching any open write pool
+/// or mutating/migrating the database.
+async fn connect_read_only(dir: &Path) -> Result<SqliteConnection> {
+    let db = dir.join(DB_FILE);
+    let options = SqliteConnectOptions::new()
+        .filename(&db)
+        .read_only(true)
+        .busy_timeout(Duration::from_secs(2));
+    SqliteConnection::connect_with(&options)
+        .await
+        .map_err(db_error("open passages.db read-only"))
+}
+
+/// Keyset-paginated read of `index_documents` in `dir`'s store under `prefix`.
+pub async fn read_documents_page_of(
+    dir: &Path,
+    prefix: &str,
+    query_substring: Option<&str>,
+    extension: Option<&str>,
+    cursor: Option<&str>,
+    page_size: u32,
+) -> Result<DocumentPage> {
+    let mut connection = connect_read_only(dir).await?;
+    let page = browse::query_documents_page(
+        &mut connection,
+        prefix,
+        query_substring,
+        extension,
+        cursor,
+        page_size,
+    )
+    .await;
+    let _ = connection.close().await;
+    page.map_err(db_error("list indexed documents"))
+}
+
+#[cfg(test)]
+pub(super) async fn read_documents_page_of_with_batch_size(
+    dir: &Path,
+    prefix: &str,
+    query_substring: Option<&str>,
+    extension: Option<&str>,
+    cursor: Option<&str>,
+    page_size: u32,
+    batch_size: usize,
+) -> Result<DocumentPage> {
+    let mut connection = connect_read_only(dir).await?;
+    let page = browse::query_documents_page_with_batch_size(
+        &mut connection,
+        prefix,
+        query_substring,
+        extension,
+        cursor,
+        page_size,
+        batch_size,
+    )
+    .await;
+    let _ = connection.close().await;
+    page.map_err(db_error("list indexed documents"))
+}
+
+/// Two-phase keyset-paginated read of immediate child directories (`"d:<name>"`)
+/// and immediate child files (`"f:<key>"`) under `prefix` in `dir`'s store.
+pub async fn read_directory_page_of(
+    dir: &Path,
+    prefix: &str,
+    cursor: Option<&str>,
+    page_size: u32,
+) -> Result<DirectoryPage> {
+    let mut connection = connect_read_only(dir).await?;
+    let page = browse::query_directory_page(&mut connection, prefix, cursor, page_size).await;
+    let _ = connection.close().await;
+    page
+}
+
+/// Read-only BM25 FTS5 passage search over `dir`'s closed store under `prefix`.
+pub async fn search_passages_fts_of(
+    dir: &Path,
+    prefix: &str,
+    query: &str,
+    offset: u32,
+    page_size: u32,
+) -> Result<FtsPassagePage> {
+    let mut connection = connect_read_only(dir).await?;
+    let page = browse::query_passages_fts(&mut connection, prefix, query, offset, page_size).await;
+    let _ = connection.close().await;
+    page.map_err(db_error("search indexed passages"))
 }
 
 /// The store file of the index layout before this one, which a rebuild

@@ -89,15 +89,15 @@ impl FolderSearch {
         self.store.has_passages(&self.offset).await.unwrap_or(false)
     }
 
-    /// The best `top_k` passages for `query`, optionally only under
-    /// `path_prefix` (relative to the picked folder). Under a prefix, both
-    /// halves keep to the files under it, inside USearch and inside FTS5.
-    pub async fn search(
+    /// Runs hybrid ranking under `path_prefix` (relative to the picked folder)
+    /// and returns up to `top_k` `(passage_id, score)` pairs in ranked order
+    /// without loading passage text from SQLite.
+    pub async fn search_ranked_ids(
         &self,
         query: &str,
         path_prefix: Option<&str>,
         top_k: usize,
-    ) -> Result<Vec<FolderHit>> {
+    ) -> Result<Vec<(i64, f32)>> {
         if top_k == 0 || query.trim().is_empty() {
             return Ok(Vec::new());
         }
@@ -111,11 +111,29 @@ impl FolderSearch {
             .hybrid
             .execute_scoped(SearchRequestDto::hybrid(query, top_k), None, scope.as_ref())
             .await?;
-        let ranked: Vec<(i64, f32)> = response
-            .results
-            .iter()
-            .filter_map(|result| Some((result.id.parse().ok()?, result.score)))
-            .collect();
+        // Allocate a compact Vec<(i64, f32)> directly instead of collecting
+        // `response.results.into_iter().filter_map(...).collect()`, which can
+        // trigger Rust's in-place Vec reuse and retain the much larger
+        // `Vec<SearchResultDto>` heap buffer inside the cached snapshot.
+        let mut ranked = Vec::with_capacity(response.results.len().min(top_k));
+        for result in response.results {
+            if let Ok(id) = result.id.parse() {
+                ranked.push((id, result.score));
+                if ranked.len() >= top_k {
+                    break;
+                }
+            }
+        }
+        Ok(ranked)
+    }
+
+    /// Loads passage text and metadata from SQLite for ONLY the given ranked
+    /// `(passage_id, score)` pairs, preserving input order and dropping any
+    /// passages deleted since ranking or outside the picked folder's offset.
+    pub async fn hydrate_ranked(&self, ranked: &[(i64, f32)]) -> Result<Vec<FolderHit>> {
+        if ranked.is_empty() {
+            return Ok(Vec::new());
+        }
         let ids: Vec<i64> = ranked.iter().map(|(id, _)| *id).collect();
         let rows: HashMap<i64, Passage> = self
             .store
@@ -124,8 +142,8 @@ impl FolderSearch {
             .into_iter()
             .map(|passage| (passage.id, passage))
             .collect();
-        let mut hits = Vec::new();
-        for (id, score) in ranked {
+        let mut hits = Vec::with_capacity(ranked.len());
+        for &(id, score) in ranked {
             let Some(row) = rows.get(&id) else {
                 continue;
             };
@@ -139,10 +157,22 @@ impl FolderSearch {
                 text: chunker::body_of(&row.text).to_string(),
                 score,
             });
-            if hits.len() >= top_k {
-                break;
-            }
         }
+        Ok(hits)
+    }
+
+    /// The best `top_k` passages for `query`, optionally only under
+    /// `path_prefix` (relative to the picked folder). Under a prefix, both
+    /// halves keep to the files under it, inside USearch and inside FTS5.
+    pub async fn search(
+        &self,
+        query: &str,
+        path_prefix: Option<&str>,
+        top_k: usize,
+    ) -> Result<Vec<FolderHit>> {
+        let ranked = self.search_ranked_ids(query, path_prefix, top_k).await?;
+        let mut hits = self.hydrate_ranked(&ranked).await?;
+        hits.truncate(top_k);
         Ok(hits)
     }
 

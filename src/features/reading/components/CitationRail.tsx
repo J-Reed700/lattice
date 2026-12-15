@@ -31,9 +31,9 @@ export interface CitationRailProps {
   total?: number;
   onPrevious?: () => void;
   onNext?: () => void;
-  onReference: () => void | Promise<void>;
+  onReference?: () => void | Promise<void>;
   onAddToJournal: () => void | Promise<void>;
-  onAskAbout: () => void;
+  onAskAbout?: () => void;
 }
 
 const VERB_CLASS =
@@ -95,18 +95,22 @@ export function CitationRail({
       )}
 
       <div className="flex flex-col items-start gap-3 border-t border-border-subtle pt-4">
-        <button type="button" className={VERB_CLASS} onClick={() => void onReference()}>
-          <Bookmark className="h-3 w-3" strokeWidth={1.75} />
-          Reference
-        </button>
+        {onReference && (
+          <button type="button" className={VERB_CLASS} onClick={() => void onReference()}>
+            <Bookmark className="h-3 w-3" strokeWidth={1.75} />
+            Reference
+          </button>
+        )}
         <button type="button" className={VERB_CLASS} onClick={() => void onAddToJournal()}>
           <NotebookPen className="h-3 w-3" strokeWidth={1.75} />
           Add to journal
         </button>
-        <button type="button" className={VERB_CLASS} onClick={onAskAbout}>
-          <MessageSquare className="h-3 w-3" strokeWidth={1.75} />
-          Ask about this
-        </button>
+        {onAskAbout && (
+          <button type="button" className={VERB_CLASS} onClick={onAskAbout}>
+            <MessageSquare className="h-3 w-3" strokeWidth={1.75} />
+            Ask about this
+          </button>
+        )}
       </div>
     </aside>
   );

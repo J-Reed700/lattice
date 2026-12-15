@@ -4,17 +4,18 @@ import { useQuery } from '@tanstack/react-query';
 import { Loader2, AlertCircle, ExternalLink, Link2 } from 'lucide-react';
 
 import { useApi } from '@/contexts/ApiContext';
-import { readingKeys, readSourceText } from '@/features/reading/hooks/readSourceFile';
+import { readCorpusEntryText, readingKeys, readSourceText } from '@/features/reading/hooks/readSourceFile';
 import { useEffectiveTheme } from '@/hooks/useApplyTheme';
 import type { ApiClient } from '@/lib/api';
 import type { SavedWebArticleDto } from '@/lib/bindings';
+import type { CorpusSourceRef } from '@/types/corpus';
 import { openExternalUrl } from '@/utils/openExternalUrl';
 import { handleAsyncEvent } from '@/utils/promiseHandlers';
 
 import { htmlReadingDocument } from './htmlReadingDocument';
 
 type HTMLViewerProps =
-  | { htmlPath: string; title?: string; showTitle?: boolean }
+  | { htmlPath: string; corpusRef?: CorpusSourceRef; title?: string; showTitle?: boolean }
   | { article: SavedWebArticleDto; showTitle?: boolean };
 
 const EMPTY_LINKS: string[] = [];
@@ -33,7 +34,18 @@ const escapeHtml = (text: string) =>
     .replace(/'/g, '&#39;');
 
 /** An HTML file, read as it is. */
-async function loadHtmlFile(htmlPath: string, api: ApiClient): Promise<LoadedPage> {
+async function loadHtmlFile(
+  htmlPath: string,
+  api: ApiClient,
+  corpusRef?: CorpusSourceRef,
+): Promise<LoadedPage> {
+  if (corpusRef) {
+    const result = await readCorpusEntryText(corpusRef, api);
+    if (!result.ok) throw new Error(result.error || 'Failed to load HTML');
+    if (result.data.tooLarge) throw new Error('HTML file is too large to preview');
+    if (result.data.binary || result.data.text === null) throw new Error('HTML file could not be read as text');
+    return { html: result.data.text, fallbackNotice: null };
+  }
   const result = await readSourceText(htmlPath, api);
   if (!result.ok) throw new Error(result.error || 'Failed to load HTML');
   return { html: result.data, fallbackNotice: null };
@@ -74,11 +86,14 @@ export function HTMLViewer(props: HTMLViewerProps) {
       />
     );
   }
-  const { htmlPath } = props;
+  const { htmlPath, corpusRef } = props;
+  const readKey = corpusRef
+    ? `${corpusRef.sourceId}:${corpusRef.entryPath}`
+    : htmlPath;
   return (
     <ReadingPage
-      readPath={htmlPath}
-      load={() => loadHtmlFile(htmlPath, api)}
+      readPath={readKey}
+      load={() => loadHtmlFile(htmlPath, api, corpusRef)}
       title={props.title ?? null}
       showTitle={props.showTitle}
       originalUrl={null}

@@ -3573,6 +3573,78 @@
           "markdownDescription": "Denies the unminimize command without any pre-configured scope."
         },
         {
+          "description": "Enables the corpus_list_entries command without any pre-configured scope.",
+          "type": "string",
+          "const": "corpus:allow-corpus-list-entries",
+          "markdownDescription": "Enables the corpus_list_entries command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the corpus_list_sources command without any pre-configured scope.",
+          "type": "string",
+          "const": "corpus:allow-corpus-list-sources",
+          "markdownDescription": "Enables the corpus_list_sources command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the corpus_read_entry command without any pre-configured scope.",
+          "type": "string",
+          "const": "corpus:allow-corpus-read-entry",
+          "markdownDescription": "Enables the corpus_read_entry command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the corpus_read_entry_bytes command without any pre-configured scope.",
+          "type": "string",
+          "const": "corpus:allow-corpus-read-entry-bytes",
+          "markdownDescription": "Enables the corpus_read_entry_bytes command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the corpus_reveal_entry command without any pre-configured scope.",
+          "type": "string",
+          "const": "corpus:allow-corpus-reveal-entry",
+          "markdownDescription": "Enables the corpus_reveal_entry command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the corpus_search_source command without any pre-configured scope.",
+          "type": "string",
+          "const": "corpus:allow-corpus-search-source",
+          "markdownDescription": "Enables the corpus_search_source command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the corpus_list_entries command without any pre-configured scope.",
+          "type": "string",
+          "const": "corpus:deny-corpus-list-entries",
+          "markdownDescription": "Denies the corpus_list_entries command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the corpus_list_sources command without any pre-configured scope.",
+          "type": "string",
+          "const": "corpus:deny-corpus-list-sources",
+          "markdownDescription": "Denies the corpus_list_sources command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the corpus_read_entry command without any pre-configured scope.",
+          "type": "string",
+          "const": "corpus:deny-corpus-read-entry",
+          "markdownDescription": "Denies the corpus_read_entry command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the corpus_read_entry_bytes command without any pre-configured scope.",
+          "type": "string",
+          "const": "corpus:deny-corpus-read-entry-bytes",
+          "markdownDescription": "Denies the corpus_read_entry_bytes command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the corpus_reveal_entry command without any pre-configured scope.",
+          "type": "string",
+          "const": "corpus:deny-corpus-reveal-entry",
+          "markdownDescription": "Denies the corpus_reveal_entry command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the corpus_search_source command without any pre-configured scope.",
+          "type": "string",
+          "const": "corpus:deny-corpus-search-source",
+          "markdownDescription": "Denies the corpus_search_source command without any pre-configured scope."
+        },
+        {
           "description": "Enables the cluster_vault_run command without any pre-configured scope.",
           "type": "string",
           "const": "corpus-shape:allow-cluster-vault-run",
