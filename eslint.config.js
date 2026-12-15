@@ -13,11 +13,19 @@ const RAW_INVOKE_MESSAGE =
   'Only src/shared/ipc/transport.ts calls invoke(). Add a wrapper to the owning ' +
   'feature client (src/features/<feature>/api/client.ts) and call that.';
 
+const NATIVE_PROMPT_DIALOG_MESSAGE =
+  'Use the themed ConfirmDialog or toast instead of native OS alert/confirm dialogs. ' +
+  'Only file pickers (open/save) belong in @tauri-apps/plugin-dialog.';
+
 // The transport is the one way into the backend, so it is the one place that
 // wraps invoke(): routing, error normalization and diagnostics live there.
+// Native OS alert/confirm popups are banned too: tauri-plugin-dialog patches
+// window.confirm into an async function (returning a truthy Promise), and
+// in-app prompts must use the themed ConfirmDialog.
 const RAW_INVOKE_IMPORTS = [
   { name: '@tauri-apps/api/core', importNames: ['invoke'], message: RAW_INVOKE_MESSAGE },
   { name: '@tauri-apps/api', importNames: ['core'], message: RAW_INVOKE_MESSAGE },
+  { name: '@tauri-apps/plugin-dialog', importNames: ['ask', 'confirm', 'message'], message: NATIVE_PROMPT_DIALOG_MESSAGE },
 ];
 
 const VIEW_BACKEND_IMPORTS = [
@@ -186,6 +194,10 @@ export default [
       // ===================================
       // Core ESLint Rules
       // ===================================
+      // Native browser alert/confirm/prompt dialogs render unstyled OS sheets,
+      // and tauri-plugin-dialog monkey-patches window.confirm into an async
+      // function (returning a truthy Promise). Use ConfirmDialog or toast.
+      'no-alert': 'error',
       'no-console': 'off', // The application records console errors and warnings in diagnostics.
       'no-debugger': 'warn',
       'no-unused-vars': 'off', // Disabled in favor of TypeScript rule
