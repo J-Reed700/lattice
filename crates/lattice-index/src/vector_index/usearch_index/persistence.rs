@@ -135,6 +135,16 @@ impl USearchVectorIndex {
             self.index.save(&temp_str).map_err(|e| {
                 AppError::FileStorage(format!("Failed to save USearch index: {}", e))
             })?;
+            // Sync the temporary graph file before atomic rename so a sudden
+            // power loss cannot leave a zero-length or half-flushed index.
+            if let Ok(file) = std::fs::File::open(&temp) {
+                if let Err(e) = file.sync_all() {
+                    let _ = std::fs::remove_file(&temp);
+                    return Err(AppError::FileStorage(format!(
+                        "Failed to sync USearch index: {e}"
+                    )));
+                }
+            }
             std::fs::rename(&temp, path).map_err(|e| {
                 let _ = std::fs::remove_file(&temp);
                 AppError::FileStorage(format!("Failed to replace USearch index: {}", e))

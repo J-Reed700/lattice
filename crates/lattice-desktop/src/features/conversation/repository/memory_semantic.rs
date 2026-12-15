@@ -6,8 +6,35 @@ use lattice_core::shared::constants::{
     DEFAULT_KEYWORD_FUSION_WEIGHT, DEFAULT_RRF_K, DEFAULT_VECTOR_FUSION_WEIGHT,
 };
 use lattice_core::shared::error::Result;
-use lattice_core::shared::persistence::embedding_encoding::decode_embedding;
-use std::collections::HashMap;
+use lattice_core::shared::persistence::embedding_encoding::decode_embedding_into;
+use lattice_index::vector_index::vector_ops::cosine_similarity_simd;
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap};
+
+/// Min-heap wrapper ordering the *worst* retained hit at the top so a 64 MiB
+/// scan page never retains more than `limit` candidate excerpts in RAM.
+struct RankedCandidate(RecallCandidate);
+
+impl PartialEq for RankedCandidate {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.score.to_bits() == other.0.score.to_bits() && self.0.sequence == other.0.sequence
+    }
+}
+impl Eq for RankedCandidate {}
+impl PartialOrd for RankedCandidate {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for RankedCandidate {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other
+            .0
+            .score
+            .total_cmp(&self.0.score)
+            .then_with(|| self.0.sequence.cmp(&other.0.sequence))
+    }
+}
 
 impl ConversationRepository {
     pub(super) async fn search_memory_hybrid(
@@ -51,7 +78,9 @@ impl ConversationRepository {
         // `limit` hits are carried between pages.
         let page = (SCAN_PAGE_BYTES / (vector.len().max(1) * 4)).max(1);
         let mut before = i64::MAX;
-        let mut semantic = Vec::new();
+        let mut best: BinaryHeap<RankedCandidate> =
+            BinaryHeap::with_capacity(limit.saturating_add(1));
+        let mut stored = Vec::with_capacity(vector.len());
         let Ok(mut tx) = self.db.begin_read().await else {
             lexical.index_error = Some("semantic_index_unavailable".into());
             return Ok(lexical);
@@ -68,33 +97,46 @@ impl ConversationRepository {
             };
             lexical.semantic_ran = true;
             let read = rows.len();
-            for row in rows {
-                before = before.min(row.sequence);
-                let Ok(stored) = decode_embedding(&row.embedding) else {
-                    continue;
-                };
-                let Some(score) = cosine(&vector, &stored) else {
-                    continue;
-                };
-                if score <= 0.0 {
-                    continue;
+            if limit > 0 {
+                for row in rows {
+                    before = before.min(row.sequence);
+                    if decode_embedding_into(&row.embedding, &mut stored).is_err() {
+                        continue;
+                    }
+                    let Some(score) = cosine_finite_query(&vector, &stored) else {
+                        continue;
+                    };
+                    if score <= 0.0 {
+                        continue;
+                    }
+                    let candidate = RankedCandidate(RecallCandidate {
+                        message_id: row.message_id,
+                        sequence: row.sequence,
+                        role: row.role.parse()?,
+                        excerpt: row.content,
+                        score,
+                        exact_identifier: false,
+                        similarity: Some(score),
+                    });
+                    if best.len() < limit {
+                        best.push(candidate);
+                    } else if best.peek().is_some_and(|worst| candidate < *worst) {
+                        best.pop();
+                        best.push(candidate);
+                    }
                 }
-                semantic.push(RecallCandidate {
-                    message_id: row.message_id,
-                    sequence: row.sequence,
-                    role: row.role.parse()?,
-                    excerpt: row.content,
-                    score,
-                    exact_identifier: false,
-                    similarity: Some(score),
-                });
+            } else {
+                for row in rows {
+                    before = before.min(row.sequence);
+                }
             }
-            keep_best(&mut semantic, limit);
             if read < page {
                 break;
             }
         }
         tx.commit().await?;
+        let mut semantic: Vec<RecallCandidate> = best.into_iter().map(|entry| entry.0).collect();
+        keep_best(&mut semantic, limit);
         lexical.candidates = fuse(lexical.candidates, semantic, limit);
         Ok(lexical)
     }
@@ -113,13 +155,32 @@ fn keep_best(hits: &mut Vec<RecallCandidate>, limit: usize) {
     hits.truncate(limit);
 }
 
-pub(super) fn cosine(a: &[f32], b: &[f32]) -> Option<f32> {
-    if a.len() != b.len() || a.is_empty() || a.iter().chain(b).any(|x| !x.is_finite()) {
+/// Cosine similarity assuming `query` was already validated as non-empty and finite.
+fn cosine_finite_query(query: &[f32], stored: &[f32]) -> Option<f32> {
+    if query.len() != stored.len() || stored.is_empty() || stored.iter().any(|x| !x.is_finite()) {
         return None;
     }
-    let dot: f32 = a.iter().zip(b).map(|(a, b)| a * b).sum();
-    let norm = (a.iter().map(|x| x * x).sum::<f32>() * b.iter().map(|x| x * x).sum::<f32>()).sqrt();
-    (norm > 0.0 && norm.is_finite()).then_some(dot / norm)
+    let sim = cosine_similarity_simd(query, stored);
+    // `cosine_similarity_simd` returns 0.0 for zero-norm vectors; distinguish
+    // an actual orthogonal pair from a zero-norm stored vector only when needed.
+    if !sim.is_finite() {
+        return None;
+    }
+    if sim == 0.0 && stored.iter().all(|&x| x == 0.0) {
+        return None;
+    }
+    Some(sim)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn cosine(a: &[f32], b: &[f32]) -> Option<f32> {
+    if a.len() != b.len() || a.is_empty() || a.iter().any(|x| !x.is_finite()) {
+        return None;
+    }
+    if a.iter().all(|&x| x == 0.0) {
+        return None;
+    }
+    cosine_finite_query(a, b)
 }
 
 /// Lexical and semantic recall fused by the app's one reciprocal rank fusion,

@@ -76,22 +76,28 @@ fn unescape_xml(raw: &str) -> String {
 }
 
 fn leads_from(xml: &str, page: usize) -> Result<Vec<Lead>, FailureCause> {
-    let entry_re = match regex::Regex::new(r"(?s)<entry\b[^>]*>(.*?)</entry>") {
-        Ok(re) => re,
-        Err(e) => return Err(FailureCause::Parse(e.to_string())),
-    };
-    let id_re = match regex::Regex::new(r"(?s)<id\b[^>]*>(.*?)</id>") {
-        Ok(re) => re,
-        Err(e) => return Err(FailureCause::Parse(e.to_string())),
-    };
-    let title_re = match regex::Regex::new(r"(?s)<title\b[^>]*>(.*?)</title>") {
-        Ok(re) => re,
-        Err(e) => return Err(FailureCause::Parse(e.to_string())),
-    };
-    let summary_re = match regex::Regex::new(r"(?s)<summary\b[^>]*>(.*?)</summary>") {
-        Ok(re) => re,
-        Err(e) => return Err(FailureCause::Parse(e.to_string())),
-    };
+    use std::sync::LazyLock;
+    static ENTRY_RE: LazyLock<Option<regex::Regex>> =
+        LazyLock::new(|| regex::Regex::new(r"(?s)<entry\b[^>]*>(.*?)</entry>").ok());
+    static ID_RE: LazyLock<Option<regex::Regex>> =
+        LazyLock::new(|| regex::Regex::new(r"(?s)<id\b[^>]*>(.*?)</id>").ok());
+    static TITLE_RE: LazyLock<Option<regex::Regex>> =
+        LazyLock::new(|| regex::Regex::new(r"(?s)<title\b[^>]*>(.*?)</title>").ok());
+    static SUMMARY_RE: LazyLock<Option<regex::Regex>> =
+        LazyLock::new(|| regex::Regex::new(r"(?s)<summary\b[^>]*>(.*?)</summary>").ok());
+
+    let entry_re = ENTRY_RE
+        .as_ref()
+        .ok_or_else(|| FailureCause::Parse("invalid entry regex".into()))?;
+    let id_re = ID_RE
+        .as_ref()
+        .ok_or_else(|| FailureCause::Parse("invalid id regex".into()))?;
+    let title_re = TITLE_RE
+        .as_ref()
+        .ok_or_else(|| FailureCause::Parse("invalid title regex".into()))?;
+    let summary_re = SUMMARY_RE
+        .as_ref()
+        .ok_or_else(|| FailureCause::Parse("invalid summary regex".into()))?;
 
     let mut leads = Vec::new();
     for cap in entry_re.captures_iter(xml) {

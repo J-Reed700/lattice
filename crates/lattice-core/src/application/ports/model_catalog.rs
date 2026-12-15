@@ -412,9 +412,10 @@ impl ExternalModelMetadata {
 
     /// Extract parameter count from text (e.g., "7b" -> 7.0).
     fn extract_param_count(text: &str) -> Option<f64> {
+        static PARAM_COUNT: std::sync::LazyLock<Option<regex::Regex>> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r"(\d+\.?\d*)\s*b\b").ok());
         // Patterns: "7b", "13b", "70b", "1.1b", "3.8b"
-        let re = regex::Regex::new(r"(\d+\.?\d*)\s*b\b").ok()?;
-        let captures = re.captures(text)?;
+        let captures = PARAM_COUNT.as_ref()?.captures(text)?;
         captures.get(1)?.as_str().parse().ok()
     }
 

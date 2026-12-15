@@ -24,11 +24,41 @@ pub fn vector_key(chunk_id: &str) -> String {
 
 /// Serialize a vector to its canonical on-disk form.
 pub fn encode_embedding(vector: &[f32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(vector.len() * F32_BYTES);
-    for value in vector {
-        out.extend_from_slice(&value.to_le_bytes());
+    #[cfg(target_endian = "little")]
+    {
+        bytemuck::cast_slice(vector).to_vec()
     }
-    out
+    #[cfg(not(target_endian = "little"))]
+    {
+        let mut out = Vec::with_capacity(vector.len() * F32_BYTES);
+        for value in vector {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        out
+    }
+}
+
+/// Deserialize a vector into a caller-supplied buffer (reusing its capacity),
+/// accepting both the canonical layout and the legacy bincode layout.
+///
+/// # Errors
+///
+/// Returns `AppError::Deserialization` if `bytes` matches neither layout.
+pub fn decode_embedding_into(bytes: &[u8], out: &mut Vec<f32>) -> Result<()> {
+    out.clear();
+    if bytes.is_empty() {
+        return Ok(());
+    }
+
+    let payload = if looks_like_bincode(bytes) {
+        bytes.get(BINCODE_LEN_PREFIX..).ok_or_else(|| {
+            AppError::Deserialization("Embedding bincode payload is truncated".to_string())
+        })?
+    } else {
+        bytes
+    };
+
+    decode_raw_into(payload, out)
 }
 
 /// Deserialize a vector, accepting both the canonical layout and the legacy
@@ -38,18 +68,9 @@ pub fn encode_embedding(vector: &[f32]) -> Vec<u8> {
 ///
 /// Returns `AppError::Deserialization` if `bytes` matches neither layout.
 pub fn decode_embedding(bytes: &[u8]) -> Result<Vec<f32>> {
-    if bytes.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    if looks_like_bincode(bytes) {
-        let payload = bytes.get(BINCODE_LEN_PREFIX..).ok_or_else(|| {
-            AppError::Deserialization("Embedding bincode payload is truncated".to_string())
-        })?;
-        return decode_raw(payload);
-    }
-
-    decode_raw(bytes)
+    let mut out = Vec::new();
+    decode_embedding_into(bytes, &mut out)?;
+    Ok(out)
 }
 
 /// True when `bytes` is a bincode-encoded `Vec<f32>` rather than raw floats.
@@ -82,7 +103,7 @@ fn looks_like_bincode(bytes: &[u8]) -> bool {
     declared == (payload_len / F32_BYTES) as u64
 }
 
-fn decode_raw(bytes: &[u8]) -> Result<Vec<f32>> {
+fn decode_raw_into(bytes: &[u8], out: &mut Vec<f32>) -> Result<()> {
     if !bytes.len().is_multiple_of(F32_BYTES) {
         return Err(AppError::Deserialization(format!(
             "Embedding blob length {} is not a multiple of {}",
@@ -92,10 +113,9 @@ fn decode_raw(bytes: &[u8]) -> Result<Vec<f32>> {
     }
 
     let (values, _) = bytes.as_chunks::<F32_BYTES>();
-    Ok(values
-        .iter()
-        .map(|value| f32::from_le_bytes(*value))
-        .collect())
+    out.reserve(values.len());
+    out.extend(values.iter().map(|value| f32::from_le_bytes(*value)));
+    Ok(())
 }
 
 #[cfg(test)]

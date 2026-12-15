@@ -1,15 +1,13 @@
 //! USearch-based vector index implementation.
 //!
-//! Replaces the deprecated `instant-distance` HNSW and in-memory `FlatVectorIndex`
-//! with USearch v2.x — a production-grade, SIMD-accelerated HNSW library with
-//! built-in persistence and mmap support.
-//!
 //! # Architecture
 //!
-//! - USearch owns vectors + integer keys (u64)
+//! - USearch owns the in-RAM HNSW graph + integer keys (`u64`), persisted via
+//!   atomic temp-file + `fsync` + rename
+//! - Full-precision vectors for compressed indexes live in a lock-free `pread`
+//!   [`RescoreVectorStore`] sidecar
 //! - SQLite owns document/chunk metadata
-//! - A bidirectional key map translates between string IDs and u64 keys
-//! - The index persists to disk and can be loaded via mmap for instant startup
+//! - A bidirectional key map translates between string IDs and `u64` keys
 //!
 //! # Thread Safety
 //!

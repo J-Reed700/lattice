@@ -1,5 +1,3 @@
-#![allow(unsafe_code)]
-
 /// True when the two vectors can be compared at all. A runtime check, not
 /// `debug_assert_eq!`: the SIMD paths read `b` at offsets derived from
 /// `a.len()`, so a mismatch would be an out-of-bounds read in release, and
@@ -37,9 +35,7 @@ pub fn cosine_similarity_naive(a: &[f32], b: &[f32]) -> f32 {
     let mut a_norm = 0.0f32;
     let mut b_norm = 0.0f32;
 
-    for i in 0..a.len() {
-        let a_val = a.get(i).unwrap_or(&0.0);
-        let b_val = b.get(i).unwrap_or(&0.0);
+    for (&a_val, &b_val) in a.iter().zip(b.iter()) {
         dot += a_val * b_val;
         a_norm += a_val * a_val;
         b_norm += b_val * b_val;
@@ -54,13 +50,10 @@ pub fn cosine_similarity_naive(a: &[f32], b: &[f32]) -> f32 {
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
+#[allow(unsafe_code)]
 #[inline]
-// SAFETY: This function is unsafe because it uses x86_64 SIMD intrinsics.
-// It must only be called when:
-// 1. CPU feature detection has confirmed AVX2 and FMA are available
-// 2. Input slices have equal length (verified by caller)
-// 3. This code only runs on x86_64 architecture
-// The function uses unaligned loads (_mm256_loadu_ps) so no alignment requirement.
+// SAFETY: Caller has confirmed AVX2+FMA via runtime CPU detection and verified
+// `a.len() == b.len()`. `_mm256_loadu_ps` accepts arbitrary byte alignment.
 unsafe fn cosine_similarity_avx2_impl(a: &[f32], b: &[f32]) -> f32 {
     use std::arch::x86_64::*;
 
@@ -115,20 +108,11 @@ unsafe fn cosine_similarity_avx2_impl(a: &[f32], b: &[f32]) -> f32 {
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
+#[allow(unsafe_code)]
 #[inline]
-// SAFETY: This function is unsafe because it uses x86_64 AVX2 intrinsics.
-// It must only be called when AVX2 is available (enforced by target_feature).
-// The function performs horizontal sum reduction on a __m256 vector,
-// which is always safe as long as AVX2 is supported by the CPU.
 unsafe fn hsum_ps_avx(v: std::arch::x86_64::__m256) -> f32 {
     use std::arch::x86_64::*;
 
-    // SAFETY: All AVX2 intrinsics used here are safe because:
-    // 1. The input __m256 is a valid SIMD register value
-    // 2. All operations (extract, cast, add, move, convert) are pure register ops
-    // 3. No memory access or pointer dereferencing occurs
-    // 4. AVX2 support is guaranteed by the target_feature attribute
-    // 5. This code only compiles and runs on x86_64 with AVX2
     let hi = _mm256_extractf128_ps(v, 1);
     let lo = _mm256_castps256_ps128(v);
     let sum128 = _mm_add_ps(hi, lo);
@@ -141,13 +125,8 @@ unsafe fn hsum_ps_avx(v: std::arch::x86_64::__m256) -> f32 {
     _mm_cvtss_f32(sums)
 }
 
-/// SECURITY FIX: Enhanced CPU feature detection with runtime checks
-///
-/// This function performs runtime CPU feature detection to ensure SIMD operations
-/// are only used on CPUs that support them. This prevents:
-/// 1. Illegal instruction crashes on older CPUs
-/// 2. Undefined behavior from using unsupported SIMD instructions
-/// 3. Silent failures that could lead to incorrect results
+/// SIMD-accelerated cosine similarity using runtime AVX2+FMA feature detection
+/// with scalar fallback.
 #[cfg(target_arch = "x86_64")]
 pub fn cosine_similarity_simd(a: &[f32], b: &[f32]) -> f32 {
     // Hard gate before any SIMD path: the unsafe implementations below index
@@ -156,8 +135,6 @@ pub fn cosine_similarity_simd(a: &[f32], b: &[f32]) -> f32 {
         return 0.0;
     }
 
-    // SECURITY: Runtime CPU feature detection to prevent crashes on older processors
-    // We check for both AVX2 and FMA support before using SIMD acceleration
     if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
         // Log once on first use (in debug builds)
         #[cfg(debug_assertions)]
@@ -170,13 +147,12 @@ pub fn cosine_similarity_simd(a: &[f32], b: &[f32]) -> f32 {
             }
         }
 
-        // SAFETY: Calling AVX2 implementation is safe because:
-        // 1. We've confirmed CPU supports AVX2 and FMA through feature detection
-        // 2. Input slices have equal length (asserted above)
-        // 3. The target_feature attribute ensures the function uses correct instructions
-        // 4. The implementation uses unaligned loads, so no alignment requirement
-        // 5. Falls back to safe naive implementation if CPU features unavailable
-        unsafe { cosine_similarity_avx2_impl(a, b) }
+        // SAFETY: Runtime feature detection confirmed AVX2+FMA, and
+        // `dimensions_match` confirmed `a.len() == b.len()`.
+        #[allow(unsafe_code)]
+        unsafe {
+            cosine_similarity_avx2_impl(a, b)
+        }
     } else {
         // Log fallback reason (in debug builds)
         #[cfg(debug_assertions)]
@@ -200,29 +176,13 @@ pub fn cosine_similarity_simd(a: &[f32], b: &[f32]) -> f32 {
 
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
+#[allow(unsafe_code)]
 #[inline]
-// SAFETY: This function is unsafe because it uses ARM NEON SIMD intrinsics.
-// It must only be called when:
-// 1. CPU feature detection has confirmed NEON is available
-// 2. Input slices have equal length (verified by caller)
-// 3. This code only runs on aarch64 architecture
-// NOTE: NEON loads require 4-byte alignment. Misaligned access will CRASH on ARM.
+// SAFETY: Caller verified `a.len() == b.len()` and NEON support. AArch64
+// `vld1q_f32` (`LD1`) requires only 4-byte (`f32`) element alignment, which
+// `&[f32]` always guarantees — no 16-byte alignment check is needed.
 unsafe fn cosine_similarity_neon_impl(a: &[f32], b: &[f32]) -> f32 {
     use std::arch::aarch64::*;
-
-    // Use a runtime alignment check with a safe fallback.
-    // ARM NEON vld1q_f32 requires 16-byte alignment on many implementations
-    // Vec<f32> from test helpers provides NO such guarantee
-    // Check alignment and fall back to naive if misaligned
-    let a_ptr = a.as_ptr() as usize;
-    let b_ptr = b.as_ptr() as usize;
-    const NEON_ALIGNMENT: usize = 16;
-
-    if !a_ptr.is_multiple_of(NEON_ALIGNMENT) || !b_ptr.is_multiple_of(NEON_ALIGNMENT) {
-        // Unaligned data detected - fall back to scalar implementation
-        // This prevents SIGBUS on ARM while maintaining correctness
-        return cosine_similarity_naive(a, b);
-    }
 
     let len = a.len();
     let mut dot_sum = vdupq_n_f32(0.0);
@@ -234,13 +194,8 @@ unsafe fn cosine_similarity_neon_impl(a: &[f32], b: &[f32]) -> f32 {
 
     for i in 0..chunks {
         let offset = i * 4;
-        // SAFETY: Pointer arithmetic and NEON loads are safe here because:
-        // 1. offset = i * 4 where i < chunks, and chunks = len / 4
-        // 2. Therefore offset + 4 <= len, so all accesses are in bounds
-        // 3. vld1q_f32 loads 4 f32 values (16 bytes) starting at the pointer
-        // 4. 16-byte alignment verified above (via runtime check)
-        // 5. The slices are valid for the duration of this call (borrowed from caller)
-        // 6. f32 data is always valid for SIMD operations (NaN/infinity are ok)
+        // SAFETY: `offset + 4 <= len == a.len() == b.len()`, and `&[f32]`
+        // guarantees 4-byte alignment required by AArch64 `vld1q_f32`.
         let va = vld1q_f32(a.as_ptr().add(offset));
         let vb = vld1q_f32(b.as_ptr().add(offset));
 
@@ -255,9 +210,12 @@ unsafe fn cosine_similarity_neon_impl(a: &[f32], b: &[f32]) -> f32 {
 
     if remainder > 0 {
         let offset = chunks * 4;
-        for i in 0..remainder {
-            let a_val = a.get(offset + i).unwrap_or(&0.0);
-            let b_val = b.get(offset + i).unwrap_or(&0.0);
+        for (&a_val, &b_val) in a
+            .iter()
+            .skip(offset)
+            .zip(b.iter().skip(offset))
+            .take(remainder)
+        {
             dot += a_val * b_val;
             a_norm += a_val * a_val;
             b_norm += b_val * b_val;
@@ -271,12 +229,8 @@ unsafe fn cosine_similarity_neon_impl(a: &[f32], b: &[f32]) -> f32 {
     dot / denominator
 }
 
-/// SECURITY FIX: Enhanced CPU feature detection for ARM processors
-///
-/// ARM processors (M1/M2 Macs) have strict alignment requirements.
-/// This function ensures NEON SIMD is only used when:
-/// 1. CPU supports NEON instructions
-/// 2. Input data is properly aligned (guaranteed by Rust slices)
+/// SIMD-accelerated cosine similarity using AArch64 NEON intrinsics with
+/// scalar fallback.
 #[cfg(target_arch = "aarch64")]
 pub fn cosine_similarity_simd(a: &[f32], b: &[f32]) -> f32 {
     // Hard gate before any SIMD path: the unsafe implementations below index
@@ -285,8 +239,6 @@ pub fn cosine_similarity_simd(a: &[f32], b: &[f32]) -> f32 {
         return 0.0;
     }
 
-    // SECURITY: Runtime CPU feature detection for ARM
-    // NEON is standard on aarch64, but we check anyway for forward compatibility
     if std::arch::is_aarch64_feature_detected!("neon") {
         // Log once on first use (in debug builds)
         #[cfg(debug_assertions)]
@@ -299,16 +251,13 @@ pub fn cosine_similarity_simd(a: &[f32], b: &[f32]) -> f32 {
             }
         }
 
-        // SAFETY: Calling NEON implementation is safe because:
-        // 1. We've confirmed CPU supports NEON through feature detection
-        // 2. Input slices have equal length (asserted above)
-        // 3. Rust f32 slices are guaranteed to be properly aligned (4-byte boundary)
-        // 4. The target_feature attribute ensures function uses correct instructions
-        // 5. Falls back to safe naive implementation if NEON unavailable
-        // 6. CRITICAL: ARM requires proper alignment - Rust slices provide this guarantee
-        unsafe { cosine_similarity_neon_impl(a, b) }
+        // SAFETY: NEON support and `a.len() == b.len()` were checked above, and
+        // Rust `&[f32]` slices satisfy AArch64 `vld1q_f32`'s 4-byte alignment.
+        #[allow(unsafe_code)]
+        unsafe {
+            cosine_similarity_neon_impl(a, b)
+        }
     } else {
-        // This branch should rarely execute on aarch64 since NEON is standard
         #[cfg(debug_assertions)]
         {
             // global-state: says this once per process, as the log is process-wide.
@@ -460,7 +409,25 @@ mod tests {
         assert!((-1.0..=1.0).contains(&result));
     }
 
-    // P0 FIX: Tests for division by zero edge cases
+    #[test]
+    fn test_simd_handles_subslice_4_byte_alignment() {
+        // Subslices offset by 1..4 f32 elements exercise 4/8/12-byte pointer
+        // alignments on AArch64 NEON and x86_64 AVX2 without falling back.
+        let a: Vec<f32> = (0..389).map(|i| ((i as f32) * 0.13).sin()).collect();
+        let b: Vec<f32> = (0..389).map(|i| ((i as f32) * 0.29).cos()).collect();
+        for offset in 0..4 {
+            let sa = &a[offset..offset + 385];
+            let sb = &b[offset..offset + 385];
+            let simd = cosine_similarity_simd(sa, sb);
+            let naive = cosine_similarity_naive(sa, sb);
+            assert!(
+                (simd - naive).abs() < 1e-5,
+                "offset={offset} simd={simd} naive={naive}"
+            );
+        }
+    }
+
+    // Tests for division-by-zero edge cases
     #[test]
     fn test_cosine_similarity_zero_vectors() {
         let a = vec![0.0; 384];

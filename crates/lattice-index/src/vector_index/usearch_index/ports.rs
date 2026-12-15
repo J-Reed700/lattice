@@ -1,4 +1,5 @@
 //! The index as a `VectorSearchPort` and a `SearchServiceTrait`.
+use super::search::RescoreScratch;
 use super::{KeyState, USearchVectorIndex, HNSW_EXPANSION_SEARCH};
 use async_trait::async_trait;
 use lattice_core::application::contracts::search::engine::SearchResult;
@@ -34,6 +35,11 @@ impl USearchVectorIndex {
         let mut results = Vec::new();
         let mut best_seen: Option<f32> = None;
         let mut worst_seen: Option<f32> = None;
+        let mut scratch = RescoreScratch::new(if rescoring && !exact_scope {
+            query_embedding.len()
+        } else {
+            0
+        });
         for (&key, &distance) in keys.iter().zip(distances.iter()) {
             let Some(id) = state.key_to_id.get(&key) else {
                 continue;
@@ -50,7 +56,7 @@ impl USearchVectorIndex {
             let similarity = if exact_scope {
                 1.0 - distance
             } else {
-                self.candidate_similarity(key, query_embedding, distance)
+                self.candidate_similarity_into(key, query_embedding, distance, &mut scratch)
             };
             best_seen = Some(best_seen.map_or(similarity, |best: f32| best.max(similarity)));
             worst_seen = Some(worst_seen.map_or(similarity, |worst: f32| worst.min(similarity)));
@@ -412,12 +418,18 @@ impl SearchServiceTrait for USearchVectorIndex {
             query_embedding,
         )?;
 
+        let mut scratch = RescoreScratch::new(if self.rescore.is_some() {
+            query_embedding.len()
+        } else {
+            0
+        });
         let mut results: Vec<SearchResult> = keys
             .iter()
             .zip(distances.iter())
             .enumerate()
             .filter_map(|(idx, (&key, &distance))| {
-                let similarity = self.candidate_similarity(key, query_embedding, distance);
+                let similarity =
+                    self.candidate_similarity_into(key, query_embedding, distance, &mut scratch);
                 state.key_to_id.get(&key).map(|id| {
                     let (resolved_chunk_id, resolved_document_id) =
                         if let Some(metadata) = state.metadata.get(id) {

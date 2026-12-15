@@ -81,7 +81,9 @@ pub(super) fn append_sources_and_remap_citations(
     } else {
         // A single pass prevents replacement chains such as [1] -> [3] then
         // [3] -> [4] from changing the new citation a second time.
-        if let Ok(pattern) = regex::Regex::new(r"\[(\d+)\]") {
+        static CITATION_NUM_RE: std::sync::LazyLock<Option<regex::Regex>> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r"\[(\d+)\]").ok());
+        if let Some(pattern) = CITATION_NUM_RE.as_ref() {
             pattern
                 .replace_all(snippet, |captures: &regex::Captures<'_>| {
                     captures[1]
@@ -144,10 +146,17 @@ pub(super) fn apply_reference(
     ))
     .map_err(|error| AppError::InternalError(error.to_string()))?;
     let content = pattern.replace_all(&note.content, regex::NoExpand(&request.message_content));
-    let legacy = regex::Regex::new(
-        r"(?s)<!--\s*lattice-capture-start:[^>]+-->\s*(.*?)\s*<!--\s*lattice-capture-end:[^>]+-->",
-    )
-    .map_err(|error| AppError::InternalError(error.to_string()))?;
+    static LEGACY_CAPTURE_RE: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(
+        || {
+            regex::Regex::new(
+                r"(?s)<!--\s*lattice-capture-start:[^>]+-->\s*(.*?)\s*<!--\s*lattice-capture-end:[^>]+-->",
+            )
+            .ok()
+        },
+    );
+    let legacy = LEGACY_CAPTURE_RE
+        .as_ref()
+        .ok_or_else(|| AppError::InternalError("invalid legacy capture regex".into()))?;
     let content = legacy.replace_all(&content, |capture: &regex::Captures<'_>| {
         let inner = capture[1].replace("\r\n", "\n");
         inner

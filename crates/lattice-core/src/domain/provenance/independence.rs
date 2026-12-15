@@ -480,9 +480,11 @@ fn strip_link_targets(text: &str) -> String {
         at = link.end_byte;
     }
     plain.push_str(text.get(at..).unwrap_or_default());
-    match Regex::new(r"https?://\S+") {
-        Ok(urls) => urls.replace_all(&plain, " ").into_owned(),
-        Err(_) => plain,
+    static URLS: std::sync::LazyLock<Option<Regex>> =
+        std::sync::LazyLock::new(|| Regex::new(r"https?://\S+").ok());
+    match URLS.as_ref() {
+        Some(urls) => urls.replace_all(&plain, " ").into_owned(),
+        None => plain,
     }
 }
 
