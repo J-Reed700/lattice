@@ -1,4 +1,6 @@
-# Cargo configuration for snapshot tests
+# Desktop-specific Cargo aliases.
+# Shared `[env]` (`RUST_MIN_STACK`, `SQLX_OFFLINE`) and test rustflags live in
+# the workspace root `.cargo/config.toml` and are inherited automatically.
 
 [alias]
 # Snapshot test aliases
@@ -7,18 +9,3 @@ snap-review = "insta review"
 snap-accept = "insta accept"
 snap-reject = "insta reject"
 snap-check = "insta test --check"
-
-# RUST_MIN_STACK sizes the threads std spawns in processes Cargo runs (tests, `cargo run`).
-# The main thread's stack is set at link time by build_support/main_thread_stack.rs.
-[env]
-RUST_MIN_STACK = "33554432"
-# Enable SQLx offline mode - use pre-generated query metadata from .sqlx/ directory
-# This allows compilation without a database connection
-SQLX_OFFLINE = "true"
-
-[target.'cfg(test)']
-rustflags = [
-    # Allow unwraps in tests
-    "-A", "clippy::unwrap_used",
-    "-A", "clippy::expect_used",
-]

@@ -2,6 +2,21 @@
 name = "lattice-sync"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/J-Reed700/lattice"
+rust-version = "1.99"
+publish = false
+description = "Experimental PostgreSQL-backed sync service for Lattice (standalone workspace)."
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unwrap_in_result = "deny"
+indexing_slicing = "deny"
 
 [dependencies]
 anyhow = "1.0"
@@ -12,6 +27,8 @@ dotenvy = "0.15"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 subtle = "2.6"
+# Upstream SQLx (`launchbadge/sqlx` transferred to `transact-rs/sqlx`), pinned
+# to match the root workspace rev ahead of 0.9.1 (RUSTSEC-2026-0459).
 sqlx = { git = "https://github.com/transact-rs/sqlx", rev = "10462fa4414c6c7f1ed1d39bb31678e3b726878c", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "chrono", "uuid", "json", "migrate", "macros"] }
 thiserror = "2.0"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }

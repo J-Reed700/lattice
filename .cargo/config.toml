@@ -1,0 +1,18 @@
+# Shared Cargo configuration for the workspace root.
+# Keeps `cargo check`, `cargo clippy`, and `cargo test` working out of the box
+# from the repository root as well as from `crates/lattice-desktop`.
+
+# RUST_MIN_STACK sizes the threads std spawns in processes Cargo runs (tests, `cargo run`).
+# The main thread's stack is set at link time by build_support/main_thread_stack.rs.
+[env]
+RUST_MIN_STACK = "33554432"
+# Enable SQLx offline mode - use pre-generated query metadata from .sqlx/
+# so compilation succeeds without a live database connection.
+SQLX_OFFLINE = "true"
+
+[target.'cfg(test)']
+rustflags = [
+    # Allow unwraps in tests
+    "-A", "clippy::unwrap_used",
+    "-A", "clippy::expect_used",
+]

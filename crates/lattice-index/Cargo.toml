@@ -1,9 +1,12 @@
 [package]
 name = "lattice-index"
 version = "1.0.0"
-edition = "2021"
-license = "MIT"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
 publish = false
+description = "Local passage (SQLite FTS5) and vector (USearch HNSW + lock-free full-precision rescore) indexes for Lattice."
 
 [lints]
 workspace = true

@@ -50,7 +50,7 @@ engine/
 4. Every port a role gets is wrapped in `scheduler::ScheduledLlm`, one
    `InferenceScheduler` per backend: per local llama-server (sized from its
    `/props` slots and `--ctx-size`), per remote llama.cpp endpoint, per Ollama
-   endpoint (`RECALL_OLLAMA_MAX_CONCURRENCY`, default 3) and per cloud
+   endpoint (`LATTICE_OLLAMA_MAX_CONCURRENCY`, default 3) and per cloud
    provider (8). It admits by priority, keeps one slot for interactive work,
    pins llama-server requests to a slot by cache key, aborts on cancellation,
    and calibrates the backend's token estimate from reported usage.

@@ -1,8 +1,10 @@
 [package]
 name = "lattice-forge"
 version = "1.0.0"
-edition = "2021"
-license = "MIT"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
 publish = false
 description = "Talks to GitHub and GitLab for Review: implements lattice-core's ForgeRegistryPort and ForgePort over HTTPS."
 

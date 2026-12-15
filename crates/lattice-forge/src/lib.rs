@@ -1,3 +1,4 @@
+#![deny(unsafe_code)]
 // Production code denies these lints in the workspace manifest. Tests may use
 // panics and unwraps as assertion failure signals.
 #![cfg_attr(test, allow(clippy::unwrap_used))]
