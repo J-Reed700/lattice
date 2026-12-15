@@ -1,3 +1,4 @@
+use crate::features::conversation::chat::ports::TangentFocus;
 use lattice_core::application::ports::llm_port::{InferencePriority, SamplingOverride};
 use lattice_core::application::ports::LLMPort;
 use lattice_core::application::services::completion_input::from_context;
@@ -235,6 +236,18 @@ impl IntentClassifier {
     /// own is not dropped: its start goes in, marked as continuing, since the
     /// turn a follow-up follows is the one thing the classifier must see.
     pub fn input_for(&self, message: &str, context: &[String]) -> IntentInput {
+        self.input_for_with_tangent(message, context, None)
+    }
+
+    /// [`Self::input_for`] carrying a tangent's highlighted passage with top
+    /// priority in the classifier's history room so a long parent reply never
+    /// truncates the passage the user is asking about.
+    pub fn input_for_with_tangent(
+        &self,
+        message: &str,
+        context: &[String],
+        tangent_focus: Option<&TangentFocus>,
+    ) -> IntentInput {
         let bare = render_intent_prompt(
             &self.prompt_template,
             &IntentInput {
@@ -242,7 +255,7 @@ impl IntentClassifier {
                 recent_context: Vec::new(),
             },
         );
-        self.input_for_bare(message, context, &bare)
+        self.input_for_bare(message, context, &bare, tangent_focus)
     }
 
     pub fn input_for_recent_document(
@@ -250,6 +263,16 @@ impl IntentClassifier {
         message: &str,
         context: &[String],
         recent_document_title: &str,
+    ) -> IntentInput {
+        self.input_for_recent_document_with_tangent(message, context, recent_document_title, None)
+    }
+
+    pub fn input_for_recent_document_with_tangent(
+        &self,
+        message: &str,
+        context: &[String],
+        recent_document_title: &str,
+        tangent_focus: Option<&TangentFocus>,
     ) -> IntentInput {
         let bare = render_unified_triage_prompt(
             DEFAULT_UNIFIED_TRIAGE_PROMPT_TEMPLATE,
@@ -259,10 +282,16 @@ impl IntentClassifier {
             },
             recent_document_title,
         );
-        self.input_for_bare(message, context, &bare)
+        self.input_for_bare(message, context, &bare, tangent_focus)
     }
 
-    fn input_for_bare(&self, message: &str, context: &[String], bare: &str) -> IntentInput {
+    fn input_for_bare(
+        &self,
+        message: &str,
+        context: &[String],
+        bare: &str,
+        tangent_focus: Option<&TangentFocus>,
+    ) -> IntentInput {
         use lattice_core::application::services::completion_input::is_system_entry;
         use lattice_core::application::services::history_share::{
             auxiliary_history_room, newest_that_fit, omitted_note,
@@ -275,9 +304,21 @@ impl IntentClassifier {
         let context = turns.as_slice();
         let room = auxiliary_history_room(self.llm.as_ref(), bare);
         let turn_cost = |turn: &String| self.llm.count_tokens(turn).saturating_add(1);
-        let (recent, omitted) = newest_that_fit(context, room, turn_cost);
+        let focus_entry = tangent_focus.and_then(|focus| {
+            let entry = focus.classifier_context_entry();
+            if turn_cost(&entry) <= room {
+                Some(entry)
+            } else {
+                self.start_of(&entry, room)
+            }
+        });
+        let history_room = match &focus_entry {
+            Some(entry) => room.saturating_sub(turn_cost(entry)),
+            None => room,
+        };
+        let (recent, omitted) = newest_that_fit(context, history_room, turn_cost);
         let (recent, omitted) = match (recent.is_empty(), context.last()) {
-            (true, Some(newest)) => match self.start_of(newest, room) {
+            (true, Some(newest)) if history_room > 0 => match self.start_of(newest, history_room) {
                 Some(partial) => (vec![partial], omitted.saturating_sub(1)),
                 None => (Vec::new(), omitted),
             },
@@ -285,7 +326,11 @@ impl IntentClassifier {
         };
         IntentInput {
             message: message.to_string(),
-            recent_context: omitted_note(omitted).into_iter().chain(recent).collect(),
+            recent_context: omitted_note(omitted)
+                .into_iter()
+                .chain(recent)
+                .chain(focus_entry)
+                .collect(),
         }
     }
 

@@ -38,6 +38,8 @@ pub(super) struct MessageFrame {
     pub(super) is_greeting: bool,
     /// How the turn treats the source its conversation reads beside the chat.
     pub(super) source: Option<TurnSourcePolicy>,
+    /// Focused passage framing when this turn belongs to a message tangent.
+    pub(super) tangent_focus: Option<String>,
     pub(super) flags: SearchFlags,
     pub(super) deep_research_searches: Option<Vec<String>>,
     pub(super) web_search_error: Option<String>,
@@ -146,6 +148,7 @@ impl TurnMessage {
         )
         .for_source(frame.source)
         .with_source_context(section(Section::Source))
+        .with_tangent_focus(frame.tangent_focus.clone())
         .with_deep_research_searches(frame.deep_research_searches.clone())
         .with_prior_evidence_context(section(Section::PriorEvidence))
         .with_attachment_context(section(Section::Attachments))
@@ -200,6 +203,7 @@ mod tests {
             question: "When does the contract renew?".into(),
             is_greeting: false,
             source: None,
+            tangent_focus: None,
             flags: SearchFlags::from_preferences(None),
             deep_research_searches: None,
             web_search_error: None,

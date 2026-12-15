@@ -1,5 +1,7 @@
 use super::branching_port::BranchRepository;
+use super::fork::BranchMode;
 use super::ConversationRepository;
+use crate::features::conversation::chat::ports::TangentFocus;
 use crate::features::conversation::code_tangent::CodeSurface;
 use crate::features::conversation::tangent_dto::{
     CodeAnchorDto, ConversationTangentDto, CreateTangentRequestDto,
@@ -121,12 +123,14 @@ impl BranchRepository {
             .take(80)
             .collect();
         let id = uuid::Uuid::new_v4().to_string();
-        self.fork_with_tangent(
+        self.branch_conversation(
             &request.conversation_id,
             Some(&request.message_id),
             &id,
-            &title,
-            Some(selected_text),
+            Some(&title),
+            BranchMode::Tangent {
+                selection: selected_text,
+            },
         )
         .await?;
         let mut read = self.repository.db.begin_read().await?;
@@ -140,6 +144,17 @@ impl BranchRepository {
         .into_dto()?;
         read.commit().await?;
         Ok(tangent)
+    }
+
+    /// Deep-copies a tangent (transcript, sources, names, and bindings) into a
+    /// new standalone top-level conversation while leaving the original tangent
+    /// intact on its parent thread. Returns the new conversation's id.
+    pub async fn promote_tangent(&self, id: &str) -> Result<String> {
+        let new_id = uuid::Uuid::new_v4().to_string();
+        let (created_id, _) = self
+            .branch_conversation(id, None, &new_id, None, BranchMode::PromoteCopy)
+            .await?;
+        Ok(created_id)
     }
 }
 
@@ -159,19 +174,40 @@ impl ConversationRepository {
             .collect()
     }
 
-    /// Promotion keeps the same id and transcript, including the fork context.
-    /// Repeating it is harmless; an ordinary conversation remains ordinary.
-    pub async fn promote_tangent(&self, id: &str) -> Result<()> {
-        let mut tx = self.db.begin_write().await?;
-        let result = sqlx::query("UPDATE conversations SET tangent_parent_id = NULL WHERE id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| AppError::Database(format!("Failed to promote tangent: {e}")))?;
-        if result.rows_affected() == 0 {
-            return Err(AppError::NotFound(format!("Tangent {id} not found")));
+    /// The highlighted passage this conversation was opened on, when it is a
+    /// message tangent (or a standalone copy promoted from one). Returns `None`
+    /// for ordinary chats and code tangents (whose lines travel via
+    /// [`Self::code_tangent_focus`]).
+    pub async fn tangent_focus(&self, conversation_id: &str) -> Result<Option<TangentFocus>> {
+        #[derive(sqlx::FromRow)]
+        struct FocusRow {
+            tangent_selection: String,
+            own_message_count: i64,
         }
-        tx.commit().await?;
-        Ok(())
+
+        let mut read = self.db.begin_read().await?;
+        let row = sqlx::query_as::<_, FocusRow>(
+            "SELECT c.tangent_selection,
+                    (SELECT COUNT(*) FROM conversation_messages m
+                      WHERE m.conversation_id = c.id
+                        AND m.sequence > c.tangent_context_message_count
+                        AND m.role IN ('user', 'assistant')
+                        AND m.status = 'completed') AS own_message_count
+             FROM conversations c
+             LEFT JOIN code_tangents t ON t.conversation_id = c.id
+             WHERE c.id = ?
+               AND t.conversation_id IS NULL
+               AND c.tangent_selection IS NOT NULL
+               AND TRIM(c.tangent_selection) != ''",
+        )
+        .bind(conversation_id)
+        .fetch_optional(&mut *read)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to read tangent focus: {e}")))?;
+        read.commit().await?;
+        Ok(row.map(|row| TangentFocus {
+            selected_text: row.tangent_selection.trim().to_string(),
+            is_opening_turn: row.own_message_count == 0,
+        }))
     }
 }

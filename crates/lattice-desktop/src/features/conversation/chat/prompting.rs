@@ -26,6 +26,9 @@ pub(super) struct PromptMessageBuilder<'a> {
     /// What the source shows for the turn, such as an Explorer folder's top
     /// level, open file and selection, and the rule for pointing at lines.
     source_context: Option<String>,
+    /// The highlighted passage a message tangent was opened on, carried in the
+    /// user turn (never the system prompt) so follow-ups stay anchored to it.
+    tangent_focus: Option<String>,
     /// The files the reader attached to this message, already carried whole.
     attachment_context: Option<String>,
     followup_context: Option<String>,
@@ -70,6 +73,7 @@ impl<'a> PromptMessageBuilder<'a> {
             closed_book: search_flags.closed_book,
             source: None,
             source_context: None,
+            tangent_focus: None,
             attachment_context: None,
             followup_context: None,
             prior_evidence_context: None,
@@ -110,6 +114,12 @@ impl<'a> PromptMessageBuilder<'a> {
     /// is looking at, and the library and the web are outside knowledge.
     pub(super) fn with_source_context(mut self, source_context: Option<String>) -> Self {
         self.source_context = source_context;
+        self
+    }
+
+    /// The highlighted passage a message tangent was opened on.
+    pub(super) fn with_tangent_focus(mut self, tangent_focus: Option<String>) -> Self {
+        self.tangent_focus = tangent_focus;
         self
     }
 
@@ -198,6 +208,7 @@ impl<'a> PromptMessageBuilder<'a> {
         if self.attachment_context.is_none()
             && self.source.is_none()
             && self.source_context.is_none()
+            && self.tangent_focus.is_none()
             && self.prior_evidence_context.is_none()
             && self.web_context.is_none()
             && self.linked_web_sources_context.is_none()
@@ -278,7 +289,11 @@ user's own files."
                 context_sections.push(deep_research_instruction(searches));
             }
         }
-        if self.evidence_cut && context_sections.len() > 1 {
+        // Only actual evidence sections switch the turn into the evidence/RAG
+        // template. A tangent focus on its own stays on the general/no-context
+        // path below so the model is not instructed to cite missing passages.
+        let has_evidence = context_sections.len() > 1;
+        if self.evidence_cut && has_evidence {
             context_sections.push(
                 if self.document_tools_available {
                     EVIDENCE_CUT_NOTE
@@ -289,7 +304,14 @@ user's own files."
             );
         }
 
-        if context_sections.len() > 1 {
+        if has_evidence {
+            if let Some(focus) = self.tangent_focus.as_ref() {
+                // Place the highlighted passage right after continuity/source
+                // framing and ahead of retrieved passages so the model reads
+                // what the user is asking about before any background evidence.
+                let insert_at = if self.source_context.is_some() { 2 } else { 1 };
+                context_sections.insert(insert_at, focus.clone());
+            }
             let template = resolved_evidence_template(
                 self.prompt_settings,
                 self.source,
@@ -303,14 +325,19 @@ user's own files."
             );
         }
 
+        let prepend_tangent = |body: String| match self.tangent_focus.as_deref() {
+            Some(focus) => format!("{focus}\n\n{body}"),
+            None => body,
+        };
+
         if self.closed_book {
-            return self.question.to_string();
+            return prepend_tangent(self.question.to_string());
         }
 
         if self.is_greeting {
             return render_prompt_template(
                 &self.prompt_settings.greeting_prompt_template,
-                "",
+                self.tangent_focus.as_deref().unwrap_or(""),
                 self.question,
             );
         }
@@ -327,19 +354,19 @@ user's own files."
                 .as_deref()
                 .unwrap_or("No web results were returned");
             if self.strict_sources {
-                return format!(
+                return prepend_tangent(format!(
                     "The user explicitly requested web search with Sources-only mode on, but live web retrieval failed ({web_failure_note}) and no supporting passages were available. \
 Do not answer from general knowledge. Explain this clearly in one sentence and offer a concrete next step \
 (for example: retry the web search, add documents, or turn off Sources only).\n\nQuestion: {question}",
                     question = self.question
-                );
+                ));
             }
-            return format!(
+            return prepend_tangent(format!(
                 "The user explicitly requested web search, but live web retrieval is currently unavailable ({web_failure_note}). \
 Respond in a natural, personable tone. Give your best-effort answer from your built-in knowledge, clearly stating that live web lookup failed for this turn and citations are unavailable. \
 Do not mention the knowledge base unless asked.\n\nQuestion: {question}",
                 question = self.question
-            );
+            ));
         }
 
         if self.strict_sources && self.evidence_cut {
@@ -348,11 +375,11 @@ Do not mention the knowledge base unless asked.\n\nQuestion: {question}",
             } else {
                 ""
             };
-            return format!(
+            return prepend_tangent(format!(
                 "Sources-only mode is on, and evidence was found for this turn, but the model's context window had no room to carry any of it.{tool_hint} \
 Do not answer from general knowledge.\n\nQuestion: {question}",
                 question = self.question
-            );
+            ));
         }
 
         if self.strict_sources && !self.evidence_cut && self.kb_context.is_none() {
@@ -365,19 +392,23 @@ Do not answer from general knowledge.\n\nQuestion: {question}",
             } else {
                 "Sources-only mode is on, so this answer must come strictly from retrieved sources"
             };
-            return format!(
+            return prepend_tangent(format!(
                 "{scope_hint}, but no supporting passages were available because {kb_reason}. \
 Do not answer from general knowledge. Explain this clearly in one sentence and offer a concrete next step \
 (for example: add documents, adjust the conversation's space or focus, or turn off Sources only).\n\nQuestion: {question}",
                 scope_hint = scope_hint,
                 kb_reason = kb_reason,
                 question = self.question,
-            );
+            ));
         }
 
+        let no_context_note = match self.tangent_focus.as_deref() {
+            Some(focus) => format!("{focus}\n\n{}", self.retrieval_note()),
+            None => self.retrieval_note(),
+        };
         render_prompt_template(
             &self.prompt_settings.no_context_prompt_template,
-            &self.retrieval_note(),
+            &no_context_note,
             self.question,
         )
     }
@@ -469,7 +500,14 @@ pub(super) fn evidence_frame(
     source: Option<TurnSourcePolicy>,
     strict_sources: bool,
 ) -> String {
-    evidence_frame_with_tools(prompt_settings, question, source, strict_sources, true)
+    evidence_frame_with_tools(
+        prompt_settings,
+        question,
+        source,
+        strict_sources,
+        true,
+        None,
+    )
 }
 
 pub(super) fn evidence_frame_with_tools(
@@ -478,6 +516,7 @@ pub(super) fn evidence_frame_with_tools(
     source: Option<TurnSourcePolicy>,
     strict_sources: bool,
     document_tools_available: bool,
+    tangent_focus: Option<&str>,
 ) -> String {
     let template = resolved_evidence_template(
         prompt_settings,
@@ -485,7 +524,11 @@ pub(super) fn evidence_frame_with_tools(
         strict_sources,
         document_tools_available,
     );
-    render_prompt_template(template.as_ref(), CONTINUITY_NOTE, question)
+    let context = match tangent_focus {
+        Some(focus) => Cow::Owned(format!("{CONTINUITY_NOTE}\n\n{focus}")),
+        None => Cow::Borrowed(CONTINUITY_NOTE),
+    };
+    render_prompt_template(template.as_ref(), context.as_ref(), question)
 }
 
 const STRICT_TOOL_DIRECTIVE: &str = "When the supplied excerpts already answer the question, do not call tools. If the excerpts leave any part of the question unanswered — including when excerpts from a matching document omit the section or detail asked about — do not answer yet: call get_document (passing only the bracketed source label, such as [s1], never a filename), read_more (passing the bracketed continuation handle), or semantic_search first. ";
@@ -695,3 +738,93 @@ mod deep_research_prompt_tests;
 
 #[cfg(test)]
 mod source_prompt_tests;
+
+#[cfg(test)]
+mod tangent_prompt_tests {
+    use super::*;
+    use crate::features::conversation::chat::ports::TangentFocus;
+
+    #[test]
+    fn no_context_tangent_turn_includes_highlighted_passage_without_switching_to_rag_template() {
+        let settings = LLMPromptSettingsDto::default();
+        let focus = TangentFocus {
+            selected_text: "Hanseatic kontor privileges in Bruges".to_string(),
+            is_opening_turn: true,
+        };
+        let rendered = PromptMessageBuilder::new(
+            &settings,
+            "Can you go more into this?",
+            false,
+            SearchFlags::default(),
+        )
+        .with_tangent_focus(Some(focus.render_prompt_block(None)))
+        .build();
+
+        assert!(rendered.contains("> Hanseatic kontor privileges in Bruges"));
+        assert!(rendered.contains("Can you go more into this?"));
+        assert!(rendered.contains("Answer naturally from general knowledge"));
+        assert!(!rendered.contains("Knowledge Base Results:"));
+    }
+
+    #[test]
+    fn evidence_and_followup_tangent_turns_place_highlighted_passage_ahead_of_evidence() {
+        let settings = LLMPromptSettingsDto::default();
+        let focus = TangentFocus {
+            selected_text: "Hanseatic kontor privileges in Bruges".to_string(),
+            is_opening_turn: true,
+        };
+        let rendered = PromptMessageBuilder::new(
+            &settings,
+            "Can you go more into this?",
+            false,
+            SearchFlags::default(),
+        )
+        .with_tangent_focus(Some(focus.render_prompt_block(None)))
+        .with_kb_context(Some(
+            "[s1] Document: trade.md\nContent: Baltic trade.".into(),
+        ))
+        .build();
+
+        let focus_pos = rendered
+            .find("> Hanseatic kontor privileges in Bruges")
+            .expect("tangent focus present");
+        let kb_pos = rendered
+            .find("Knowledge Base Results:")
+            .expect("kb section present");
+        assert!(focus_pos < kb_pos);
+
+        // Even on a bare follow-up document turn, the tangent focus is not dropped.
+        let followup_rendered = PromptMessageBuilder::new(
+            &settings,
+            "Can you go more into this?",
+            false,
+            SearchFlags::default(),
+        )
+        .with_tangent_focus(Some(focus.render_prompt_block(None)))
+        .with_followup_context(Some(
+            "[s1] Document: trade.md\nContent: Baltic trade.".into(),
+        ))
+        .build();
+        assert!(followup_rendered.contains("> Hanseatic kontor privileges in Bruges"));
+        assert!(followup_rendered.contains("Document from earlier in this conversation:"));
+    }
+
+    #[test]
+    fn closed_book_tangent_turn_prepends_highlighted_passage() {
+        let settings = LLMPromptSettingsDto::default();
+        let focus = TangentFocus {
+            selected_text: "Hanseatic kontor privileges in Bruges".to_string(),
+            is_opening_turn: true,
+        };
+        let flags = SearchFlags {
+            closed_book: true,
+            ..SearchFlags::default()
+        };
+        let rendered =
+            PromptMessageBuilder::new(&settings, "Can you go more into this?", false, flags)
+                .with_tangent_focus(Some(focus.render_prompt_block(None)))
+                .build();
+        assert!(rendered.contains("> Hanseatic kontor privileges in Bruges"));
+        assert!(rendered.ends_with("Can you go more into this?"));
+    }
+}

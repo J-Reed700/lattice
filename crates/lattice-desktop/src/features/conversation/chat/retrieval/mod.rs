@@ -1,4 +1,4 @@
-use crate::features::conversation::chat::ports::ChatRuntime;
+use crate::features::conversation::chat::ports::{ChatRuntime, TangentFocus};
 use crate::features::conversation::chat::router::RouterAction;
 use lattice_core::application::contracts::search::{SearchResponseDto, SearchResultDto};
 use lattice_core::application::contracts::settings::SettingsDto;
@@ -457,6 +457,7 @@ async fn build_hyde_context_window_for_conversation(
     question: &str,
     planner: &dyn lattice_core::application::ports::LLMPort,
     within_tokens: Option<usize>,
+    tangent_focus: Option<&TangentFocus>,
 ) -> Option<String> {
     build_hyde_context_window_for_conversation_impl(
         conv_service,
@@ -464,6 +465,7 @@ async fn build_hyde_context_window_for_conversation(
         question,
         planner,
         within_tokens,
+        tangent_focus,
     )
     .await
 }
@@ -595,6 +597,7 @@ async fn build_followup_context(
     token_budget: usize,
     llm: &Arc<dyn lattice_core::application::ports::LLMPort>,
     excerpt_chars: usize,
+    tangent_focus: Option<&TangentFocus>,
 ) -> Option<(FollowupDocument, Vec<SourceDto>)> {
     build_followup_context_impl(
         container,
@@ -605,6 +608,7 @@ async fn build_followup_context(
         token_budget,
         llm,
         excerpt_chars,
+        tangent_focus,
     )
     .await
 }
@@ -612,8 +616,9 @@ async fn build_followup_context(
 async fn load_followup_turn_anchor_terms(
     conv_service: &Arc<dyn crate::features::conversation::ConversationServiceTrait>,
     conversation_id: &str,
+    tangent_focus: Option<&TangentFocus>,
 ) -> std::collections::HashSet<String> {
-    load_followup_turn_anchor_terms_impl(conv_service, conversation_id).await
+    load_followup_turn_anchor_terms_impl(conv_service, conversation_id, tangent_focus).await
 }
 
 /// Deduplicate repeated chunks while retaining distinct passages from each document.

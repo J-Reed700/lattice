@@ -49,6 +49,7 @@ pub(super) async fn retrieve_evidence(
             container,
             &turn.conv_id,
             &turn.message,
+            turn.tangent_focus.as_ref(),
             &allowed_prior_documents,
             &carried.attachments.sources(),
             evidence.allowance(EvidenceShare::PRIOR_EVIDENCE),

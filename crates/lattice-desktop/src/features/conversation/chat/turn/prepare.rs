@@ -29,6 +29,9 @@ pub(super) struct PreparedTurn {
     pub(super) scope: ScopeSnapshot,
     pub(super) focus: FocusScope,
     pub(super) source: Option<TurnSource>,
+    /// Highlighted passage this tangent was opened on, when this conversation
+    /// is a message tangent (or a standalone copy made from one).
+    pub(super) tangent_focus: Option<ports::TangentFocus>,
     /// The conversation's scope for this turn; the turn keeps what it mints.
     pub(super) names: Arc<TurnNames>,
     pub(super) conv_service: Arc<dyn ConversationServiceTrait>,
@@ -68,6 +71,7 @@ impl PreparedTurn {
             llm: &self.llm,
             highlight_terms: &self.highlight_terms,
             focus: &self.focus,
+            tangent_focus: self.tangent_focus.as_ref(),
             recorder: &self.recorder,
             names: &self.names,
         }
@@ -221,6 +225,7 @@ pub(super) async fn prepare_turn(
     let source = container
         .turn_source(&conv_id, &turn_focus(tool_preferences), Arc::clone(&names))
         .await?;
+    let tangent_focus = container.chat_records().tangent_focus(&conv_id).await?;
 
     let conv_service = container.conversation_service();
 
@@ -284,6 +289,9 @@ pub(super) async fn prepare_turn(
     // The reader's pictures are read before the budget is planned, so what
     // they cost is paid with the message, before any evidence is sized.
     let pictures = super::pictures::attached_rows(container, &conv_id, image_ids).await;
+    let tangent_focus_block = tangent_focus
+        .as_ref()
+        .map(|focus| focus.render_for_model(llm.as_ref()));
     let budget = TurnBudget::plan(
         &llm,
         &system_prompt,
@@ -293,6 +301,7 @@ pub(super) async fn prepare_turn(
             source.as_ref().map(|source| source.policy()),
             search_flags.strict_sources,
             document_tools_available,
+            tangent_focus_block.as_deref(),
         ),
         &context,
         settings.llm.bounded_conversation_memory,
@@ -314,6 +323,7 @@ pub(super) async fn prepare_turn(
         scope,
         focus,
         source,
+        tangent_focus,
         names,
         conv_service,
         settings,
@@ -436,6 +446,7 @@ pub(super) async fn resume_turn(
         scope: ScopeSnapshot::default(),
         focus,
         source,
+        tangent_focus: None,
         names,
         conv_service: container.conversation_service(),
         settings,
@@ -536,6 +547,7 @@ impl PreparedTurn {
             scope: ScopeSnapshot::default(),
             focus: FocusScope::default(),
             source: None,
+            tangent_focus: None,
             names: Arc::new(TurnNames::unstored()),
             conv_service,
             prompt_settings: normalize_prompt_settings(settings.llm.prompts.clone()),

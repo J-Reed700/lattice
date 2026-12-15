@@ -4,8 +4,7 @@ use std::time::Instant;
 
 use tracing::{info, warn};
 
-use crate::features::conversation::chat::ports::ChatRecords;
-use crate::features::conversation::chat::ports::ChatRuntime;
+use crate::features::conversation::chat::ports::{ChatRecords, ChatRuntime, TangentFocus};
 use crate::features::conversation::chat::turn_record::TurnStepKind;
 use crate::features::conversation::chat::ChatTurn;
 use lattice_core::application::contracts::search::CorpusDocument;
@@ -37,6 +36,7 @@ pub(super) async fn run_kb_retrieval(
         standalone_question,
         highlight_terms,
         focus,
+        tangent_focus,
         recorder,
         ..
     } = turn;
@@ -179,6 +179,7 @@ pub(super) async fn run_kb_retrieval(
                     conv_service,
                     conversation_id,
                     validated_message,
+                    tangent_focus,
                     &catalog,
                     &scope,
                     &summaries.summaries,
@@ -187,8 +188,14 @@ pub(super) async fn run_kb_retrieval(
                     cancel,
                 )
                 .await
-            } else if let Some((plan, anchors)) =
-                planner_skip_plan(conv_service, conversation_id, validated_message, &catalog).await
+            } else if let Some((plan, anchors)) = planner_skip_plan(
+                conv_service,
+                conversation_id,
+                validated_message,
+                tangent_focus,
+                &catalog,
+            )
+            .await
             {
                 timings.kb_planner_skipped = true;
                 info!(
@@ -215,6 +222,7 @@ pub(super) async fn run_kb_retrieval(
                     conv_service,
                     conversation_id,
                     validated_message,
+                    tangent_focus,
                     &catalog,
                     &scope,
                     &summaries.summaries,
@@ -242,6 +250,15 @@ pub(super) async fn run_kb_retrieval(
     };
     if let Some(question) = standalone_question {
         plan.also_search(question);
+    } else if let Some(focus) = tangent_focus.filter(|focus| focus.is_opening_turn) {
+        // Without a rewritten standalone question, a short referential opening
+        // question like "can you go more into this?" carries no subject terms
+        // of its own, so search the highlighted passage too.
+        let message_terms =
+            super::select_informative_terms(super::tokenize_keyword_terms(validated_message), 4);
+        if message_terms.len() < 3 {
+            plan.also_search(&focus.selected_text);
+        }
     }
     summaries.apply(&mut plan, validated_message, &catalog);
     timings.kb_hyde_interpretation_ms = super::elapsed_ms(planning_start);
@@ -583,11 +600,13 @@ fn top_result_titles(results: &[SearchResultDto]) -> Vec<String> {
 
 /// The planner's plan for the first pass, or the local plan when the planner
 /// should not be asked or does not answer.
+#[allow(clippy::too_many_arguments)]
 async fn planned(
     container: &dyn ChatRuntime,
     conv_service: &Arc<dyn crate::features::conversation::ConversationServiceTrait>,
     conversation_id: &str,
     validated_message: &str,
+    tangent_focus: Option<&TangentFocus>,
     utility: &dyn lattice_core::application::ports::LLMPort,
     catalog: &[CorpusDocument],
     scope: &super::SpaceDocumentScope,
@@ -601,6 +620,7 @@ async fn planned(
         validated_message,
         utility,
         Some(planner_turn.history_tokens(utility)),
+        tangent_focus,
     )
     .await;
     super::corpus_plan::shortlist_candidates(
@@ -656,6 +676,7 @@ async fn corrective_pass(
         validated_message,
         utility.as_ref(),
         Some(planner_turn.history_tokens(utility.as_ref())),
+        turn.tangent_focus,
     )
     .await;
     // The shortlist benefits from summaries when escalating, while the correction prompt itself
@@ -714,6 +735,7 @@ async fn planned_or_fallback(
     conv_service: &Arc<dyn crate::features::conversation::ConversationServiceTrait>,
     conversation_id: &str,
     validated_message: &str,
+    tangent_focus: Option<&TangentFocus>,
     catalog: &[CorpusDocument],
     scope: &super::SpaceDocumentScope,
     summaries: &std::collections::HashMap<String, String>,
@@ -728,6 +750,7 @@ async fn planned_or_fallback(
             conv_service,
             conversation_id,
             validated_message,
+            tangent_focus,
             utility.as_ref(),
             catalog,
             scope,
@@ -788,6 +811,7 @@ async fn planner_skip_plan(
     conv_service: &Arc<dyn crate::features::conversation::ConversationServiceTrait>,
     conversation_id: &str,
     validated_message: &str,
+    tangent_focus: Option<&TangentFocus>,
     catalog: &[CorpusDocument],
 ) -> Option<(super::corpus_plan::CorpusSearchPlan, Vec<String>)> {
     // Cheap test first: the anchor terms cost a conversation read, and a long
@@ -795,7 +819,8 @@ async fn planner_skip_plan(
     if !super::corpus_plan::is_short_followup_message(validated_message) {
         return None;
     }
-    let anchors = super::load_followup_turn_anchor_terms(conv_service, conversation_id).await;
+    let anchors =
+        super::load_followup_turn_anchor_terms(conv_service, conversation_id, tangent_focus).await;
     super::corpus_plan::followup_plan(validated_message, &anchors, catalog)
 }
 

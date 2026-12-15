@@ -11,6 +11,17 @@ use lattice_core::shared::persistence::WriteTx;
 /// thread it carries on from.
 const SUMMARY_MESSAGES: u32 = 1;
 
+/// How a branch relates to the conversation it was copied from.
+pub(super) enum BranchMode<'a> {
+    /// Ordinary sibling branch (`fork`).
+    Fork,
+    /// New side thread attached to its parent (or root parent) on `selection`.
+    Tangent { selection: &'a str },
+    /// Standalone top-level deep copy of an existing tangent, leaving the
+    /// tangent itself untouched on its parent thread.
+    PromoteCopy,
+}
+
 impl BranchRepository {
     /// Creates a sibling conversation in the same space and copies messages up to
     /// and including `up_to_message_id` (all when `None`) with fresh ids and a
@@ -28,19 +39,25 @@ impl BranchRepository {
         new_id: &str,
         new_title: &str,
     ) -> Result<(String, u32)> {
-        self.fork_with_tangent(conversation_id, up_to_message_id, new_id, new_title, None)
-            .await
+        self.branch_conversation(
+            conversation_id,
+            up_to_message_id,
+            new_id,
+            Some(new_title),
+            BranchMode::Fork,
+        )
+        .await
     }
 
-    /// Both kinds of branch commit their transcript, sources and ownership
+    /// Commits a branched conversation's transcript, sources and ownership
     /// together. A tangent must never briefly appear as a top-level chat.
-    pub(super) async fn fork_with_tangent(
+    pub(super) async fn branch_conversation(
         &self,
         conversation_id: &str,
         up_to_message_id: Option<&str>,
         new_id: &str,
-        new_title: &str,
-        tangent_selection: Option<&str>,
+        new_title: Option<&str>,
+        mode: BranchMode<'_>,
     ) -> Result<(String, u32)> {
         let mut tx = self
             .repository
@@ -51,6 +68,7 @@ impl BranchRepository {
 
         #[derive(sqlx::FromRow)]
         struct SourceConversationRow {
+            title: String,
             model_choice: Option<String>,
             system_prompt: Option<String>,
             space_id: String,
@@ -59,14 +77,20 @@ impl BranchRepository {
             program_id: Option<String>,
             lesson_id: Option<String>,
             tangent_parent_id: Option<String>,
+            tangent_selection: Option<String>,
+            tangent_context_message_count: i64,
+            is_code_tangent: bool,
         }
 
         let source = sqlx::query_as::<_, SourceConversationRow>(
             r#"
-            SELECT model_choice, system_prompt, space_id, explorer_root, review_id, program_id,
-                   lesson_id, tangent_parent_id
-            FROM conversations
-            WHERE id = ?
+            SELECT c.title, c.model_choice, c.system_prompt, c.space_id, c.explorer_root,
+                   c.review_id, c.program_id, c.lesson_id, c.tangent_parent_id,
+                   c.tangent_selection, c.tangent_context_message_count,
+                   (t.conversation_id IS NOT NULL) AS is_code_tangent
+            FROM conversations c
+            LEFT JOIN code_tangents t ON t.conversation_id = c.id
+            WHERE c.id = ?
             "#,
         )
         .bind(conversation_id)
@@ -135,7 +159,7 @@ impl BranchRepository {
             .map_err(|e| AppError::Database(format!("Failed to read messages to copy: {}", e)))?,
         };
 
-        if let Some(selection) = tangent_selection {
+        if let BranchMode::Tangent { selection } = mode {
             let selected = rows.last_mut().ok_or_else(|| {
                 AppError::InvalidInput("Select a saved assistant reply to start a tangent.".into())
             })?;
@@ -157,6 +181,37 @@ impl BranchRepository {
             selected.content.push_str(&focus);
         }
 
+        let title = new_title.unwrap_or(source.title.as_str());
+        let (target_tangent_parent_id, target_tangent_selection, target_tangent_context_count) =
+            match mode {
+                BranchMode::Fork => (None, None, 0i64),
+                BranchMode::Tangent { selection } => (
+                    Some(
+                        source
+                            .tangent_parent_id
+                            .as_deref()
+                            .unwrap_or(conversation_id),
+                    ),
+                    Some(selection),
+                    rows.len() as i64,
+                ),
+                BranchMode::PromoteCopy => {
+                    // A standalone copy of a code tangent leaves the code lines
+                    // behind (the original tangent keeps them) so its turns
+                    // follow the screen again. A message tangent copy keeps its
+                    // highlighted passage so follow-ups remain anchored to it.
+                    if source.is_code_tangent {
+                        (None, None, 0i64)
+                    } else {
+                        (
+                            None,
+                            source.tangent_selection.as_deref(),
+                            source.tangent_context_message_count,
+                        )
+                    }
+                }
+            };
+
         let now = Utc::now().to_rfc3339();
         sqlx::query(
             r#"
@@ -169,7 +224,7 @@ impl BranchRepository {
             "#,
         )
         .bind(new_id)
-        .bind(new_title)
+        .bind(title)
         .bind(&source.model_choice)
         .bind(&source.system_prompt)
         .bind(&source.space_id)
@@ -185,18 +240,9 @@ impl BranchRepository {
         .bind(&now)
         .bind(conversation_id)
         .bind(forked_from_message_id)
-        .bind(tangent_selection.map(|_| {
-            source
-                .tangent_parent_id
-                .as_deref()
-                .unwrap_or(conversation_id)
-        }))
-        .bind(tangent_selection)
-        .bind(if tangent_selection.is_some() {
-            rows.len() as i64
-        } else {
-            0
-        })
+        .bind(target_tangent_parent_id)
+        .bind(target_tangent_selection)
+        .bind(target_tangent_context_count)
         .execute(&mut *tx)
         .await
         .map_err(|e| AppError::Database(format!("Failed to create branch conversation: {}", e)))?;
@@ -234,7 +280,13 @@ impl BranchRepository {
             total_tokens += row.tokens;
         }
 
-        self.carry_over(&mut tx, conversation_id, new_id, copied)
+        let inherited_for_copies = match mode {
+            BranchMode::PromoteCopy => u32::try_from(target_tangent_context_count)
+                .unwrap_or(copied)
+                .min(copied),
+            BranchMode::Fork | BranchMode::Tangent { .. } => copied,
+        };
+        self.carry_over(&mut tx, conversation_id, new_id, inherited_for_copies)
             .await?;
 
         sqlx::query(

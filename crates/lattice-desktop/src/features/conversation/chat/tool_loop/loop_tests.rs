@@ -426,6 +426,7 @@ async fn run_turn(
             llm: &llm,
             highlight_terms: &[],
             focus: &FocusScope::default(),
+            tangent_focus: None,
             recorder: &recorder,
             names: &names,
         },

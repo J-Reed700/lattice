@@ -123,6 +123,7 @@ async fn infer_turn_intent(
     search_flags: SearchFlags,
     validated_message: &str,
     context: &[String],
+    tangent_focus: Option<&ports::TangentFocus>,
     cancel: tokio_util::sync::CancellationToken,
 ) -> InferredIntent {
     // Resolved the way the grounding judge below resolves its model: the
@@ -143,7 +144,7 @@ async fn infer_turn_intent(
     // As much recent history as the classifier's window gives it, newest
     // first, rather than a fixed number of turns.
     let classifier = IntentClassifier::new(classifier_llm).with_cancellation(cancel);
-    let input = classifier.input_for(validated_message, context);
+    let input = classifier.input_for_with_tangent(validated_message, context, tangent_focus);
     let intent = classifier.classify(&input).await;
 
     let merged = apply_turn_intent(search_flags, &intent);
@@ -284,6 +285,7 @@ pub(super) struct TurnTriageInput<'a> {
     pub(super) document_context: &'a [DocumentReference],
     pub(super) scope: &'a ScopeSnapshot,
     pub(super) source: Option<TurnSourcePolicy>,
+    pub(super) tangent_focus: Option<&'a ports::TangentFocus>,
     pub(super) router_settings: &'a RouterSettingsDto,
     pub(super) recorder: &'a TurnRecorder,
     pub(super) cancel: tokio_util::sync::CancellationToken,
@@ -306,6 +308,7 @@ pub(super) async fn triage_turn_with_scope(
         document_context,
         scope,
         source,
+        tangent_focus,
         router_settings,
         recorder,
         cancel,
@@ -457,8 +460,12 @@ pub(super) async fn triage_turn_with_scope(
             .map(|meta| meta.title.as_str())
             .unwrap_or_default();
         let classifier = IntentClassifier::new(classifier_llm).with_cancellation(cancel.clone());
-        let triage_input =
-            classifier.input_for_recent_document(validated_message, context, recent_title);
+        let triage_input = classifier.input_for_recent_document_with_tangent(
+            validated_message,
+            context,
+            recent_title,
+            tangent_focus,
+        );
         let triage = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(super::cancellation::cancelled_error()),
@@ -592,6 +599,7 @@ pub(super) async fn triage_turn_with_scope(
         requested_flags,
         validated_message,
         context,
+        tangent_focus,
         cancel.clone(),
     )
     .await;
