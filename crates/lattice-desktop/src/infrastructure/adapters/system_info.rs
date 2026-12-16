@@ -23,6 +23,7 @@ use async_trait::async_trait;
 use lattice_core::application::ports::{
     AcceleratorProbe, ComputeType, GpuInfo, SystemInfo, SystemInfoPort,
 };
+use lattice_core::domain::GpuType;
 use lattice_core::shared::error::AppError;
 use lattice_core::shared::process::BoundCommand;
 use std::sync::Arc;
@@ -112,6 +113,7 @@ impl SystemInfoAdapter {
 
             Some(GpuInfo {
                 name,
+                vendor: GpuType::AppleSilicon,
                 vram_gb: None, // Unified memory on Apple Silicon
                 compute_type: ComputeType::Metal,
             })
@@ -146,6 +148,7 @@ impl SystemInfoAdapter {
 
             Some(GpuInfo {
                 name,
+                vendor: GpuType::Nvidia,
                 vram_gb,
                 compute_type: ComputeType::Cuda,
             })
@@ -197,6 +200,7 @@ impl SystemInfoAdapter {
 
         Some(GpuInfo {
             name,
+            vendor: GpuType::Nvidia,
             vram_gb,
             compute_type: ComputeType::Cuda,
         })
@@ -222,6 +226,7 @@ impl SystemInfoAdapter {
 
         Some(GpuInfo {
             name,
+            vendor: GpuType::AMD,
             vram_gb: None, // Cannot detect VRAM via lspci
             compute_type: ComputeType::Rocm,
         })
@@ -265,6 +270,7 @@ impl SystemInfoAdapter {
 
         Some(GpuInfo {
             name: name.trim().to_string(),
+            vendor: GpuType::Nvidia,
             vram_gb,
             compute_type: ComputeType::Cuda,
         })

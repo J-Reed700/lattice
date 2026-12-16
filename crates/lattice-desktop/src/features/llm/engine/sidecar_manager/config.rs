@@ -111,7 +111,8 @@ pub struct SidecarConfig {
     /// Path to the GGUF model file.
     pub model_path: PathBuf,
 
-    /// Number of model layers to offload to GPU. `99` means "all";
+    /// Number of model layers to offload to GPU. [`ALL_GPU_LAYERS`] (`999`)
+    /// means "all" (covering >99-layer models such as Llama 3.1 405B);
     /// `0` means CPU-only. Maps to llama-server's `-ngl` flag.
     pub n_gpu_layers: u32,
 
@@ -213,16 +214,56 @@ pub enum SpeculativeDecoding {
 
 const BYTES_PER_GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
+/// Sentinel passed to `-ngl` to offload every layer of any model (including
+/// >99-layer models like Llama 3.1 405B at 126 layers).
+pub const ALL_GPU_LAYERS: u32 = 999;
+
 /// Threads a pooling server gets on the CPU beside models holding the GPU. A
 /// pool as wide as the machine stalls on the cores they are using.
 pub(super) const BESIDE_GPU_THREADS: u32 = 4;
 
-/// The weights a server of `model_path` holds: the GGUF, plus its catalog
-/// vision projector once that is downloaded. The projector is counted whether
-/// or not a start loads it, so switching Vision never changes what a model is
-/// priced at. `None` when the model file cannot be read.
+/// Effective CPU thread count for a pooling server running beside a GPU model:
+/// respects the measured `BESIDE_GPU_THREADS` cap without oversubscribing
+/// 1–3 core hosts.
+pub(super) fn beside_gpu_threads() -> u32 {
+    let host_cores = std::thread::available_parallelism()
+        .map(|n| n.get() as u32)
+        .unwrap_or(BESIDE_GPU_THREADS);
+    BESIDE_GPU_THREADS.min(host_cores.max(1))
+}
+
+/// Parse a llama.cpp split-GGUF shard suffix (`<stem>-00001-of-0000N.gguf`)
+/// returning `(stem, total_shards)` when `model_path` is a multi-shard file.
+fn split_gguf_parts(model_path: &std::path::Path) -> Option<(&str, usize)> {
+    let file_name = model_path.file_name()?.to_str()?;
+    let without_ext = file_name.strip_suffix(".gguf")?;
+    let (prefix, total_str) = without_ext.rsplit_once("-of-")?;
+    let (stem, index_str) = prefix.rsplit_once('-')?;
+    if index_str.len() != 5 || total_str.len() != 5 {
+        return None;
+    }
+    let index: usize = index_str.parse().ok()?;
+    let total: usize = total_str.parse().ok()?;
+    (index >= 1 && total > 1 && index <= total).then_some((stem, total))
+}
+
+/// The weights a server of `model_path` holds: the GGUF (summing all sibling
+/// shards when `model_path` is part of a split GGUF `*-00001-of-0000N.gguf`),
+/// plus its catalog vision projector once that is downloaded. The projector is
+/// counted whether or not a start loads it, so switching Vision never changes
+/// what a model is priced at. `None` when the model file cannot be read.
 fn resident_weight_bytes(model_path: &std::path::Path) -> Option<u64> {
-    let weights = std::fs::metadata(model_path).ok()?.len();
+    let weights = if let Some((stem, total)) = split_gguf_parts(model_path) {
+        let dir = model_path.parent()?;
+        let mut sum = 0u64;
+        for shard in 1..=total {
+            let shard_path = dir.join(format!("{stem}-{shard:05}-of-{total:05}.gguf"));
+            sum = sum.saturating_add(std::fs::metadata(shard_path).ok()?.len());
+        }
+        sum
+    } else {
+        std::fs::metadata(model_path).ok()?.len()
+    };
     Some(weights + crate::features::llm::engine::vision::projector_bytes_on_disk(model_path))
 }
 
@@ -517,7 +558,7 @@ impl SidecarConfig {
             .unwrap_or(0);
         Self {
             model_path,
-            n_gpu_layers: 99,
+            n_gpu_layers: ALL_GPU_LAYERS,
             context_size,
             cpu_context_size: None,
             auto_window: false,
@@ -609,7 +650,7 @@ impl SidecarConfig {
 
         Self {
             model_path,
-            n_gpu_layers: if has_accelerator { 99 } else { 0 },
+            n_gpu_layers: if has_accelerator { ALL_GPU_LAYERS } else { 0 },
             context_size,
             cpu_context_size: None,
             auto_window: false,

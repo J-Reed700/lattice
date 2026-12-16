@@ -493,27 +493,13 @@ fn map_cpu_architecture() -> lattice_core::domain::CpuArchitecture {
     }
 }
 
-/// Map GPU type from port GpuInfo.
+/// Map GPU type from port GpuInfo (authoritative vendor set by probe/detector).
 fn map_gpu_type(
     gpu_info: &Option<lattice_core::application::ports::GpuInfo>,
 ) -> lattice_core::domain::GpuType {
-    match gpu_info {
-        Some(info) => match info.compute_type {
-            lattice_core::application::ports::ComputeType::Metal => {
-                lattice_core::domain::GpuType::AppleSilicon
-            }
-            lattice_core::application::ports::ComputeType::Cuda => {
-                lattice_core::domain::GpuType::Nvidia
-            }
-            lattice_core::application::ports::ComputeType::Rocm => {
-                lattice_core::domain::GpuType::AMD
-            }
-            lattice_core::application::ports::ComputeType::None => {
-                lattice_core::domain::GpuType::None
-            }
-        },
-        None => lattice_core::domain::GpuType::None,
-    }
+    gpu_info
+        .as_ref()
+        .map_or(lattice_core::domain::GpuType::None, |info| info.vendor)
 }
 
 /// Map GPU acceleration from port GpuInfo.
@@ -530,6 +516,15 @@ fn map_gpu_acceleration(
             }
             lattice_core::application::ports::ComputeType::Rocm => {
                 lattice_core::domain::GpuAcceleration::ROCm
+            }
+            lattice_core::application::ports::ComputeType::Vulkan => {
+                lattice_core::domain::GpuAcceleration::Vulkan
+            }
+            lattice_core::application::ports::ComputeType::Sycl => {
+                lattice_core::domain::GpuAcceleration::SYCL
+            }
+            lattice_core::application::ports::ComputeType::OpenCl => {
+                lattice_core::domain::GpuAcceleration::OpenCL
             }
             lattice_core::application::ports::ComputeType::None => {
                 lattice_core::domain::GpuAcceleration::None

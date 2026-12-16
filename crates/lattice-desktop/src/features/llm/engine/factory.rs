@@ -483,7 +483,8 @@ pub(crate) fn sidecar_config(
     config.speculative_decoding = server.speculative_decoding;
 
     if n_gpu_layers >= 0 {
-        let override_ngl = u32::try_from(n_gpu_layers).unwrap_or(99);
+        let override_ngl = u32::try_from(n_gpu_layers)
+            .unwrap_or(crate::features::llm::engine::sidecar_manager::ALL_GPU_LAYERS);
         if override_ngl != config.n_gpu_layers {
             tracing::info!(
                 "Caller-supplied n_gpu_layers ({}) overrides detected ({})",

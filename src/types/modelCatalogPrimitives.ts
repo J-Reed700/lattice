@@ -11,7 +11,7 @@ export type PerformanceTier = import('../lib/bindings').PerformanceTierDto;
 
 export type GpuType = 'AppleSilicon' | 'Nvidia' | 'AMD' | 'Intel' | 'None';
 
-export type GpuAcceleration = 'Metal' | 'CUDA' | 'ROCm' | 'Vulkan' | 'None';
+export type GpuAcceleration = 'Metal' | 'CUDA' | 'ROCm' | 'Vulkan' | 'SYCL' | 'OpenCL' | 'None';
 
 export type CpuArchitecture = 'ARM64' | 'X86_64';
 
