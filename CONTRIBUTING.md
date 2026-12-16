@@ -8,7 +8,8 @@ behavioral changes, and avoid committing local reports or work-session notes.
 On macOS or Linux, `./setup.sh --dev` installs the toolchains and
 dependencies and starts the app in development mode (`setup.cmd` or
 `setup.ps1 -Dev` on Windows). The README's
-[Getting started](README.md#getting-started) section lists what it installs.
+[Quickstart](README.md#quickstart-zero-experience-required) and
+[Developer setup](README.md#developer-setup) sections list what it installs.
 
 To do it by hand, install Node.js 20.19+ or 22.12+ (CI uses 24), rustup
 (`rust-toolchain.toml` pins the Rust version, and rustup installs it on the
@@ -40,6 +41,11 @@ entry points. Put implementation and operational helpers in their owning folders
 | `crates/lattice-desktop/src/desktop_e2e/` | Helpers compiled only into the instrumented desktop executable |
 | `crates/lattice-desktop/migrations/` | SQLite migrations, one dated file per schema change |
 | `crates/lattice-desktop/scripts/` | Sidecar, migration and SQLx-cache maintenance scripts |
+| `crates/lattice-forge/src/` | GitHub and GitLab HTTPS adapters for Review |
+| `crates/lattice-git/src/` | Pure-Rust read-only git and diff adapters (`gix`, `imara-diff`) |
+| `crates/lattice-index/src/` | SQLite FTS5 passage index and USearch HNSW vector index |
+| `crates/lattice-learning/src/` | Learning Studio engine (curriculum, labs, practice, FSRS recall) |
+| `crates/lattice-store/src/` | Shared SQLite workspace-notes repository adapter |
 | `crates/lattice-sync/src/` | Optional sync service, organized into HTTP, sync, and persistence modules |
 | `scripts/` | Repository checks and evaluation runners |
 | `scripts/build/`, `scripts/dev/` | Build entry points and local development launchers |
@@ -200,9 +206,9 @@ npm run type-check:e2e
 npm run lint
 npm run contracts:check
 npm run test:unit
-(cd crates/lattice-desktop && cargo fmt --all -- --check)
-(cd crates/lattice-desktop && cargo clippy --workspace --all-targets)
-(cd crates/lattice-desktop && cargo test --workspace --lib)
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --lib
 bash scripts/check-repository-barrier.sh
 bash scripts/check-rust-layer-boundaries.sh
 cargo test --locked --manifest-path scripts/rust-architecture-check/Cargo.toml
