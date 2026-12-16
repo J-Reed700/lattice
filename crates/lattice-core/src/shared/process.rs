@@ -129,6 +129,8 @@ impl BoundCommand {
 /// release GPU memory and flush state), and falls back to `SIGKILL` if it does
 /// not stop in time. On Windows it terminates the child directly.
 pub async fn terminate_gracefully(child: &mut Child, grace: Duration) -> io::Result<ExitStatus> {
+    #[cfg(not(unix))]
+    let _ = grace;
     #[cfg(unix)]
     if let Some(pid) = child.id().and_then(|id| libc::pid_t::try_from(id).ok()) {
         if pid > 1 {
