@@ -218,14 +218,11 @@ fn detect_gpu_sysinfo() -> Option<GPUInfo> {
 }
 
 pub(super) fn map_vendor_from_name(name: &str) -> GPUVendor {
-    let lower = name.to_lowercase();
-    if lower.contains("apple")
-        || lower.contains("m1")
-        || lower.contains("m2")
-        || lower.contains("m3")
-    {
-        GPUVendor::Apple
-    } else if lower.contains("nvidia")
+    let lower = name.to_ascii_lowercase();
+    // Check explicit discrete/integrated vendors before Apple Silicon M-series
+    // tokens so cards like "NVIDIA Quadro M2000M", "Tesla M10", or "AMD Radeon
+    // R9 M290X" are never misclassified as Apple Metal.
+    if lower.contains("nvidia")
         || lower.contains("geforce")
         || lower.contains("rtx")
         || lower.contains("gtx")
@@ -235,7 +232,7 @@ pub(super) fn map_vendor_from_name(name: &str) -> GPUVendor {
         GPUVendor::Nvidia
     } else if lower.contains("amd")
         || lower.contains("radeon")
-        || lower.contains("rx")
+        || lower.contains("rx ")
         || lower.contains("vega")
     {
         GPUVendor::AMD
@@ -246,9 +243,17 @@ pub(super) fn map_vendor_from_name(name: &str) -> GPUVendor {
         || lower.contains("xe")
     {
         GPUVendor::Intel
+    } else if lower.contains("apple") || has_apple_m_series_token(&lower) {
+        GPUVendor::Apple
     } else {
         GPUVendor::Unknown
     }
+}
+
+fn has_apple_m_series_token(lower: &str) -> bool {
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| matches!(token, "m1" | "m2" | "m3" | "m4" | "m5"))
 }
 
 fn is_gpu_label(label: &str) -> bool {
@@ -279,6 +284,19 @@ mod tests {
         assert_eq!(GPUVendor::AMD.backend_name(), "gpu");
         assert_eq!(GPUVendor::Intel.backend_name(), "gpu");
         assert_eq!(GPUVendor::Unknown.backend_name(), "cpu");
+    }
+
+    #[test]
+    fn map_vendor_handles_nvidia_amd_m_series_and_apple_m4_m5() {
+        assert_eq!(
+            map_vendor_from_name("NVIDIA Quadro M2000M"),
+            GPUVendor::Nvidia
+        );
+        assert_eq!(map_vendor_from_name("NVIDIA Tesla M10"), GPUVendor::Nvidia);
+        assert_eq!(map_vendor_from_name("AMD Radeon R9 M290X"), GPUVendor::AMD);
+        assert_eq!(map_vendor_from_name("Intel Arc A770"), GPUVendor::Intel);
+        assert_eq!(map_vendor_from_name("Apple M4 Max"), GPUVendor::Apple);
+        assert_eq!(map_vendor_from_name("M5 Pro"), GPUVendor::Apple);
     }
 
     fn gpu(vendor: GPUVendor, name: &str) -> GPUInfo {

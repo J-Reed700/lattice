@@ -1,4 +1,4 @@
-use super::config::BESIDE_GPU_THREADS;
+use super::config::beside_gpu_threads;
 use super::*;
 use lattice_core::domain::models::fit::CHAT_CTX_CHECKPOINTS;
 use lattice_core::shared::error::WithCauses;
@@ -115,7 +115,12 @@ pub(crate) fn build_server_args(config: &SidecarConfig, port: u16) -> Vec<String
         args.extend(["-s".to_string(), seed.to_string()]);
     }
     if config.kv_cache_quantization {
+        // V-cache quantization relies on Flash Attention; `-fa auto` is already
+        // llama-server's default and is named explicitly here (matching pooling
+        // servers) so the requirement stays self-documenting.
         args.extend([
+            "-fa".to_string(),
+            "auto".to_string(),
             "-ctk".to_string(),
             "q8_0".to_string(),
             "-ctv".to_string(),
@@ -174,7 +179,7 @@ fn pooling_server_args(config: &SidecarConfig, serving: &PoolingServing, port: u
         args.extend(["--device".to_string(), device.to_string()]);
     }
     if serving.device == PoolingDevice::Cpu {
-        let threads = BESIDE_GPU_THREADS.to_string();
+        let threads = beside_gpu_threads().to_string();
         args.extend([
             "-t".to_string(),
             threads.clone(),

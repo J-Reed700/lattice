@@ -34,6 +34,7 @@ impl GetSystemCapabilitiesUseCase {
 mod tests {
     use super::*;
     use lattice_core::application::ports::system_info::{ComputeType, GpuInfo, MockSystemInfoPort};
+    use lattice_core::domain::GpuType;
 
     #[tokio::test]
     async fn test_get_system_capabilities_default() {
@@ -101,6 +102,7 @@ mod tests {
         let mock_info = Arc::new(MockSystemInfoPort::new());
         mock_info.set_gpu(Some(GpuInfo {
             name: "NVIDIA RTX 4090".to_string(),
+            vendor: GpuType::Nvidia,
             vram_gb: Some(24.0),
             compute_type: ComputeType::Cuda,
         }));
@@ -123,6 +125,7 @@ mod tests {
         let mock_info = Arc::new(MockSystemInfoPort::new());
         mock_info.set_gpu(Some(GpuInfo {
             name: "AMD Radeon RX 7900 XTX".to_string(),
+            vendor: GpuType::AMD,
             vram_gb: Some(24.0),
             compute_type: ComputeType::Rocm,
         }));
@@ -172,6 +175,7 @@ mod tests {
         let mock_info = Arc::new(MockSystemInfoPort::new());
         mock_info.set_gpu(Some(GpuInfo {
             name: "Integrated Graphics".to_string(),
+            vendor: GpuType::None,
             vram_gb: None, // VRAM not detectable
             compute_type: ComputeType::None,
         }));
