@@ -108,6 +108,29 @@ See the [Getting Started Guide](docs/user/getting-started.md) and [User Manual](
 - **Voice, on-device.** Whisper transcribes speech and Kokoro reads answers and lessons aloud locally; imported audio becomes searchable timestamped transcripts.
 - **Explorer, Review & Journal.** Browse local folders alongside a code-aware chat, read a repository's git changes in columns beside a chat that sees both versions and can hand your comments to a coding agent, review a GitHub pull request or GitLab merge request in the same view and reply to it, or write in a journal linked to your sources and conversations.
 
+## Architecture & under the hood
+
+Lattice is built with a **Rust backend** (Tauri v2, multi-crate workspace) and a **React + TypeScript** frontend with generated end-to-end IPC bindings (`specta` / `tauri-specta`).
+
+```text
+React + TypeScript Renderer  ──(typed Tauri IPC)──▶  lattice-desktop (Tauri v2 shell, features, DI)
+                                                          │
+        ┌─────────────────────┬───────────────────────────┼───────────────────────────┐
+        ▼                     ▼                           ▼                           ▼
+  lattice-index        lattice-learning             lattice-git /               llama-server sidecar
+  SQLite FTS5 +        Curriculum, labs             lattice-forge               (Metal / Vulkan / CPU,
+  USearch HNSW +       (Wasmtime/QuickJS),          Pure-Rust gix +             128-bit OsRng bearer
+  pread rescoring      FSRS flashcards              imara-diff; GitHub/GitLab   auth, SHA-256 locked)
+        └─────────────────────┴───────────────────────────┘
+                                        ▼
+                       lattice-core (domain, ports, contracts, SQLite RW lanes)
+```
+
+- **Local inference runtime:** Bundled `llama-server` sidecars run chat, embeddings, and cross-encoder reranking locally (Metal on Apple Silicon, Vulkan/CPU on Windows and Linux; NVIDIA/ROCm users can also point Settings → AI at an external CUDA/ROCm `llama-server` or Ollama instance). Pre-download HTTP Range probes validate GGUF headers and KV-cache footprint before downloading gigabytes. On-device Whisper STT and Kokoro TTS run in pure Rust via `candle`.
+- **Hybrid local retrieval:** SQLite WAL with dedicated reader/writer pools and a fair write-turn queue (`lattice-core`) paired with FTS5 BM25, `USearch` HNSW vector indexes, and lock-free `pread` full-precision rescoring (`lattice-index`).
+- **Pure-Rust git & sandboxed labs:** `lattice-git` reads repositories strictly read-only through `gix` + `imara-diff` (no `git` subprocess, in-memory lockdown of `.gitattributes` filter/diff drivers). Coding labs execute in isolated Wasmtime / QuickJS runtimes.
+- **Safety & boundary enforcement:** Workspace-wide `#![deny(unsafe_code)]` plus `clippy::unwrap_used`, `expect_used`, `panic`, `unwrap_in_result`, and `indexing_slicing` denied in production code, backed by a custom `syn`-based architecture checker (`scripts/rust-architecture-check`) enforcing feature isolation, zero raw process spawns outside `BoundCommand`, and transactional SQL boundaries.
+
 ## Developer setup
 
 ### What the setup scripts install
@@ -141,13 +164,15 @@ The frontend can run on its own with `npx vite` (port 5173), but anything that t
 ```text
 .
 ├── crates/
-│   ├── lattice-core/      # Domain, application ports and contracts; no Tauri
+│   ├── lattice-core/      # Domain, application ports, contracts and shared runtime; no Tauri
 │   ├── lattice-desktop/   # The Tauri app: features, infrastructure, commands,
 │   │                      # migrations, sidecar binaries and app configuration
-│   ├── lattice-index/     # Passage and vector indexes
+│   ├── lattice-forge/     # GitHub and GitLab HTTPS adapters for Review
+│   ├── lattice-git/       # Read-only pure-Rust git & diff adapter (gix, imara-diff)
+│   ├── lattice-index/     # Passage (FTS5) and vector (USearch HNSW) indexes
 │   ├── lattice-learning/  # Learning Studio's engine; its plugin stays in the app
-│   ├── lattice-store/     # Workspace notes
-│   ├── lattice-sync/      # Experimental sync service (its own workspace)
+│   ├── lattice-store/     # Shared workspace notes repository adapter
+│   ├── lattice-sync/      # Experimental PostgreSQL sync service (its own workspace)
 │   └── vendor/            # Vendored third-party crates, outside the workspace
 ├── src/                   # React and TypeScript frontend
 ├── e2e/                   # Playwright renderer journeys and native desktop tests
@@ -179,10 +204,9 @@ npx playwright install --with-deps chromium webkit
 npm run test:e2e
 ```
 
-Desktop backend (run from `crates/lattice-desktop`):
+Desktop backend (run from the repository root — `.cargo/config.toml` enables offline SQLx and test stack sizing automatically; run `npx vite build` or `mkdir -p dist` once so the desktop binary target compiles):
 
 ```bash
-cd crates/lattice-desktop
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --lib

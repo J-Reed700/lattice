@@ -7,10 +7,13 @@ The core layers (`domain`, `application` and `shared`) are their own crate,
 does not depend on Tauri or on the desktop crate, so the compiler rejects any
 core import of features, infrastructure or interfaces. The desktop crate
 (`lattice-desktop`, lib `lattice`) names core items as `lattice_core::…`.
-Three library crates sit between them, and none depends on Tauri or on the
-desktop crate: `lattice-index` (the passage and vector indexes),
-`lattice-store` (workspace notes) and `lattice-learning` (Learning Studio's
-engine, on core, index and store). The desktop crate keeps the learning
+Five library and adapter crates sit between them: `lattice-index` (the passage
+and vector indexes), `lattice-store` (workspace notes), `lattice-learning`
+(Learning Studio's engine, on core, index and store), `lattice-git` (read-only
+pure-Rust git and diff adapters over `gix` and `imara-diff`), and
+`lattice-forge` (GitHub and GitLab HTTPS adapters). None depends on the desktop
+crate; `lattice-git` and `lattice-forge` are named only by the desktop crate's
+composition root (`interfaces/di`). The desktop crate keeps the learning
 plugin, its commands and the live evals, and reaches the engine through
 `features::learning`, which re-exports `lattice_learning`.
 Test doubles that the other crates' tests use sit behind core's
@@ -18,9 +21,9 @@ Test doubles that the other crates' tests use sit behind core's
 lattice-learning's own `test-support` feature holds the fixtures that the
 desktop crate's learning evals call.
 Shared dependency pins, lints and build profiles live in the workspace
-manifest, the root `Cargo.toml`. Run cargo from `crates/lattice-desktop`:
-its `.cargo/config.toml` sets offline SQLx and the larger thread stack the
-tests need.
+manifest, the root `Cargo.toml`. Root `.cargo/config.toml` sets offline SQLx
+and the larger thread stack so `cargo check`, `cargo clippy`, and `cargo test`
+work directly from the repository root (as well as from `crates/lattice-desktop`).
 
 The desktop application owns persistence and runtime ports under
 `crates/lattice-core/src/application/ports`. Domain values do not
@@ -209,11 +212,8 @@ snapshot, including operation replays, without starting processes inside a
 repository read. Tests inject capability snapshots for unavailable runtimes,
 disabled profiles, and activities pinned to an older runtime. Chat streams use a
 typed event sink, with the Tauri window adapter confined to `chat/desktop.rs`. Chat workflows depend on the feature's model, storage, retrieval, and policy
-contracts, which the desktop composition adapter implements. The ratchet counts
-`Container` imports outside plugin, command, DI, desktop, bootstrap and
-interfaces files; the baseline still lists 16 (in compare, conversation branching,
-compaction, handoff and synthesis, Explorer folders, Learning packs and sources,
-QA starters, reranker setup and vault writeback).
+contracts, which the desktop composition adapter implements. The ratchet counts `Container` imports outside plugin, command, DI, desktop,
+bootstrap and interfaces files; that baseline is now down to zero.
 
 The serializable `DomainError`, `ApplicationError`, and `AppError` contracts live
 in `shared/error`. Existing domain/application imports re-export those types.

@@ -1,8 +1,10 @@
 [package]
 name = "lattice-git"
 version = "1.0.0"
-edition = "2021"
-license = "MIT"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
 publish = false
 description = "Reads git repositories for Review: implements lattice-core's GitOpenerPort, GitRepositoryPort and TextDiffPort with gix and imara-diff. Read-only; runs no program."
 

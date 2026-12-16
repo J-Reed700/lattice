@@ -1,9 +1,12 @@
 [package]
 name = "lattice-core"
 version = "1.0.0"
-edition = "2021"
-license = "MIT"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
 publish = false
+description = "Core domain types, application ports, contracts, and shared runtime primitives for Lattice."
 
 [lints]
 workspace = true
@@ -28,7 +31,6 @@ mockall = { workspace = true, optional = true }
 once_cell = { workspace = true }
 parking_lot = { workspace = true }
 psl = { workspace = true }
-rand = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true }
 rust-stemmers = { workspace = true }
