@@ -18,6 +18,28 @@ import { isCloudProvider } from '@/utils/chatModelSelection';
 
 export type ServerProtocol = 'openai_compat' | 'ollama';
 
+/** Authentication methods supported for self-hosted model servers. */
+export type ServerAuthMode = 'none' | 'api_key' | 'basic' | 'custom_header';
+
+export const SERVER_AUTH_MODE_OPTIONS: ReadonlyArray<{
+  value: ServerAuthMode;
+  label: string;
+}> = [
+  { value: 'none', label: 'None' },
+  { value: 'api_key', label: 'API key' },
+  { value: 'basic', label: 'Basic auth' },
+  { value: 'custom_header', label: 'Custom header' },
+];
+
+export const OPENAI_COMPAT_URL_PRESETS: ReadonlyArray<{
+  label: string;
+  url: string;
+}> = [
+  { label: 'llama.cpp', url: 'http://localhost:8080' },
+  { label: 'LM Studio', url: 'http://localhost:1234' },
+  { label: 'vLLM', url: 'http://localhost:8000' },
+];
+
 /** Top-level default chat source shown in `Settings -> Connections`. */
 export type DefaultChatSource =
   | 'auto'
@@ -299,6 +321,34 @@ export function buildServerSaveUpdates(
     updates.model = model;
   }
   return updates;
+}
+
+/**
+ * Infer the initial authentication editor mode from the saved header name and
+ * whether a secret value is stored in Keychain.
+ */
+export function inferServerAuthMode(
+  headerName: string,
+  headerValueStored: boolean,
+): ServerAuthMode {
+  const trimmed = headerName.trim();
+  if (!trimmed && !headerValueStored) return 'none';
+  if (trimmed.toLowerCase() === 'authorization') return 'api_key';
+  return 'custom_header';
+}
+
+/**
+ * Format an API key / bearer token into an `Authorization` header value without
+ * double-prefixing `Bearer ` when the user pastes a full header value.
+ */
+export function formatBearerAuthHeader(token: string): string {
+  const trimmed = token.trim();
+  if (!trimmed) return '';
+  if (/^bearer(?:\s+|$)/i.test(trimmed)) {
+    const rest = trimmed.replace(/^bearer\s*/i, '').trim();
+    return rest ? `Bearer ${rest}` : '';
+  }
+  return `Bearer ${trimmed}`;
 }
 
 /**

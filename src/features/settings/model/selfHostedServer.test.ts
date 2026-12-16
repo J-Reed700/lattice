@@ -7,6 +7,8 @@ import {
   DEFAULT_OLLAMA_URL,
   DEFAULT_OPENAI_COMPAT_URL,
   encodeBasicAuthHeader,
+  formatBearerAuthHeader,
+  inferServerAuthMode,
   isOllamaConnectionSaved,
   isOllamaModelSharedWithCloud,
   isOpenAiCompatConnectionSaved,
@@ -242,5 +244,22 @@ describe('selfHostedServer domain adapter', () => {
     expect(isServerDraftDirty(saved, { ...saved, url: 'http://localhost:9090' }, '')).toBe(true);
     expect(isServerDraftDirty(saved, { ...saved }, 'Bearer tok')).toBe(true);
     expect(encodeBasicAuthHeader('ada', 'lovelace')).toBe(`Basic ${btoa('ada:lovelace')}`);
+  });
+
+  it('infers server auth mode from saved header name and Keychain state', () => {
+    expect(inferServerAuthMode('', false)).toBe('none');
+    expect(inferServerAuthMode('Authorization', false)).toBe('api_key');
+    expect(inferServerAuthMode('authorization', true)).toBe('api_key');
+    expect(inferServerAuthMode('X-API-Key', true)).toBe('custom_header');
+    expect(inferServerAuthMode('', true)).toBe('custom_header');
+  });
+
+  it('formats Bearer tokens without double-prefixing Bearer', () => {
+    expect(formatBearerAuthHeader('')).toBe('');
+    expect(formatBearerAuthHeader('   ')).toBe('');
+    expect(formatBearerAuthHeader('sk-test-123')).toBe('Bearer sk-test-123');
+    expect(formatBearerAuthHeader('Bearer sk-test-123')).toBe('Bearer sk-test-123');
+    expect(formatBearerAuthHeader('bearer   sk-test-123 ')).toBe('Bearer sk-test-123');
+    expect(formatBearerAuthHeader('Bearer   ')).toBe('');
   });
 });
