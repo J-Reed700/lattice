@@ -9,6 +9,8 @@ use lattice_core::application::ports::model_storage::{DownloadedModel, ModelStor
 use lattice_core::domain::models::validation::ModelFileValidator;
 use lattice_core::domain::ports::file_access::{ChecksumService, FileSystemAccess};
 use lattice_core::shared::error::AppError;
+use lattice_core::shared::runtime::try_blocking;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -48,12 +50,16 @@ impl FilesystemModelStorage {
     }
 }
 
-/// Calculate total size of a model directory in bytes without following
-/// directory symlinks (avoids symlink cycles).
+/// Calculate total size of a model directory in bytes, following valid symlinks
+/// (consistent with `list_models`) while tracking canonical directory paths to
+/// guard against symlink cycles.
 fn dir_size_bytes(path: &Path) -> Result<u64, AppError> {
-    let mut total_bytes = 0u64;
+    let mut visited = HashSet::new();
+    dir_size_bytes_inner(path, &mut visited)
+}
 
-    let meta = match std::fs::symlink_metadata(path) {
+fn dir_size_bytes_inner(path: &Path, visited: &mut HashSet<PathBuf>) -> Result<u64, AppError> {
+    let meta = match std::fs::metadata(path) {
         Ok(meta) => meta,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(err) => return Err(err.into()),
@@ -66,14 +72,20 @@ fn dir_size_bytes(path: &Path) -> Result<u64, AppError> {
         return Ok(0);
     }
 
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if !visited.insert(canonical) {
+        return Ok(0);
+    }
+
+    let mut total_bytes = 0u64;
     if let Ok(entries) = std::fs::read_dir(path) {
         for entry in entries.flatten() {
             let entry_path = entry.path();
-            if let Ok(file_type) = entry.file_type() {
-                if file_type.is_file() {
-                    total_bytes += entry.metadata()?.len();
-                } else if file_type.is_dir() {
-                    total_bytes += dir_size_bytes(&entry_path)?;
+            if let Ok(entry_meta) = std::fs::metadata(&entry_path) {
+                if entry_meta.is_file() {
+                    total_bytes += entry_meta.len();
+                } else if entry_meta.is_dir() {
+                    total_bytes += dir_size_bytes_inner(&entry_path, visited)?;
                 }
             }
         }
@@ -93,7 +105,7 @@ fn modified_time(path: &Path) -> Result<DateTime<Utc>, AppError> {
 impl ModelStoragePort for FilesystemModelStorage {
     async fn list_models(&self) -> Result<Vec<DownloadedModel>, AppError> {
         let models_dir = self.models_dir.clone();
-        tokio::task::spawn_blocking(move || {
+        try_blocking("model list", move || {
             let mut models = Vec::new();
             if !models_dir.exists() {
                 return Ok(models);
@@ -119,7 +131,6 @@ impl ModelStoragePort for FilesystemModelStorage {
             Ok(models)
         })
         .await
-        .map_err(|error| AppError::InternalError(format!("Model list task failed: {error}")))?
     }
 
     async fn is_model_downloaded(&self, model_id: &str) -> Result<bool, AppError> {
@@ -150,7 +161,7 @@ impl ModelStoragePort for FilesystemModelStorage {
         let target = paths.unified_path().to_path_buf();
         let model_id = model_id.to_owned();
 
-        tokio::task::spawn_blocking(move || {
+        try_blocking("model delete", move || {
             if target.exists() {
                 std::fs::remove_dir_all(&target)?;
                 return Ok(());
@@ -158,6 +169,5 @@ impl ModelStoragePort for FilesystemModelStorage {
             Err(AppError::NotFound(format!("Model not found: {}", model_id)))
         })
         .await
-        .map_err(|error| AppError::InternalError(format!("Model delete task failed: {error}")))?
     }
 }

@@ -62,6 +62,13 @@ impl OwnerResolver {
         )
     }
 
+    fn cache_insert(&self, key: String, entry: CachedOwnerEntry, now: DateTime<Utc>) {
+        let mut cache = self.cache.lock();
+        let ttl = self.policy.owner_ttl;
+        cache.retain(|_, (ts, _, _)| cache_policy::is_fresh(*ts, now, ttl));
+        cache.insert(key, entry);
+    }
+
     pub(crate) async fn resolve(&self, subject: &SubjectHint, _budget: &Budget) -> OwnerResolution {
         // 1. Direct identifiers short-circuit
         for id in &subject.identifiers {
@@ -123,10 +130,11 @@ impl OwnerResolver {
                                 Some("github") => Some(OwnerSource::GitHub),
                                 _ => None,
                             };
-                            let mut cache = self.cache.lock();
-                            let ttl = self.policy.owner_ttl;
-                            cache.retain(|_, (ts, _, _)| cache_policy::is_fresh(*ts, now, ttl));
-                            cache.insert(key.clone(), (stored_at, origins.clone(), source));
+                            self.cache_insert(
+                                key.clone(),
+                                (stored_at, origins.clone(), source),
+                                now,
+                            );
                             return OwnerResolution {
                                 origins,
                                 resolved_by: source,
@@ -147,12 +155,7 @@ impl OwnerResolver {
         };
 
         if let Some(source) = source {
-            {
-                let mut cache = self.cache.lock();
-                let ttl = self.policy.owner_ttl;
-                cache.retain(|_, (ts, _, _)| cache_policy::is_fresh(*ts, now, ttl));
-                cache.insert(key.clone(), (now, origins.clone(), Some(source)));
-            }
+            self.cache_insert(key.clone(), (now, origins.clone(), Some(source)), now);
             if let Some(ref database) = self.database {
                 let origin_strs: Vec<String> = origins.iter().map(|o| o.to_string()).collect();
                 if let Ok(json) = serde_json::to_string(&origin_strs) {

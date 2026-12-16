@@ -15,7 +15,8 @@ use lattice_core::application::ports::summary_search::SummaryHit;
 use lattice_core::application::ports::summary_search::SummarySearchPort;
 use lattice_core::application::ports::vector_search_port::VectorSearchPort;
 use lattice_core::application::ports::EmbeddingPort;
-use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::error::Result;
+use lattice_core::shared::runtime::try_blocking;
 
 /// Over-fetch factor: scoped search filters after retrieval, and one document
 /// can own several section summaries, so the window has to be wider than the
@@ -70,13 +71,10 @@ impl SummarySearchPort for SummarySearch {
         let index = Arc::clone(&self.index);
         let search_limit = limit.saturating_mul(CANDIDATE_FACTOR).max(limit);
         let owned_scope = scope.clone();
-        let candidates = tokio::task::spawn_blocking(move || {
+        let candidates = try_blocking("summary search", move || {
             index.search_scoped(&embedding, search_limit, 0.0, Some(&owned_scope))
         })
-        .await
-        .map_err(|error| {
-            AppError::InternalError(format!("summary search task failed: {error}"))
-        })??;
+        .await?;
         if candidates.is_empty() {
             return Ok(Vec::new());
         }

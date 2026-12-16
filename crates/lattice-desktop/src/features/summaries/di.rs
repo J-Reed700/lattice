@@ -23,6 +23,7 @@ use crate::interfaces::di::Container;
 use lattice_core::application::ports::vector_search_port::VectorSearchPort;
 use lattice_core::application::ports::{EmbeddingPort, LLMPort};
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::runtime::try_blocking;
 
 /// Summary index file for one embedding identity.
 pub fn summary_index_path(data_dir: &Path, identity: &str) -> PathBuf {
@@ -47,6 +48,15 @@ impl SummaryTier {
         &self.trigger
     }
 
+    /// Prune dead cache entries and return a live index for `path` if present.
+    fn lookup_cached(
+        cache: &mut HashMap<PathBuf, Weak<USearchVectorIndex>>,
+        path: &Path,
+    ) -> Option<Arc<USearchVectorIndex>> {
+        cache.retain(|_, index| index.strong_count() > 0);
+        cache.get(path).and_then(Weak::upgrade)
+    }
+
     /// The one summary index for `path`, opened on first use off the async
     /// worker thread.
     async fn shared_index(
@@ -56,24 +66,19 @@ impl SummaryTier {
     ) -> Result<Arc<dyn VectorSearchPort>> {
         {
             let mut cache = self.indexes.lock();
-            cache.retain(|_, index| index.strong_count() > 0);
-            if let Some(index) = cache.get(&path).and_then(Weak::upgrade) {
+            if let Some(index) = Self::lookup_cached(&mut cache, &path) {
                 return Ok(index as Arc<dyn VectorSearchPort>);
             }
         }
         let open_path = path.clone();
-        let opened = tokio::task::spawn_blocking(move || {
+        let opened = try_blocking("summary index open", move || {
             USearchVectorIndex::open_or_create(dimension, open_path)
                 .map(USearchVectorIndex::with_coalesced_saves)
         })
-        .await
-        .map_err(|error| {
-            AppError::InternalError(format!("summary index open failed: {error}"))
-        })??;
+        .await?;
 
         let mut cache = self.indexes.lock();
-        cache.retain(|_, index| index.strong_count() > 0);
-        if let Some(existing) = cache.get(&path).and_then(Weak::upgrade) {
+        if let Some(existing) = Self::lookup_cached(&mut cache, &path) {
             return Ok(existing as Arc<dyn VectorSearchPort>);
         }
         let index = Arc::new(opened);
@@ -100,7 +105,7 @@ impl SummaryTier {
         if dirty.is_empty() {
             return Ok(0);
         }
-        tokio::task::spawn_blocking(move || {
+        try_blocking("summary index flush", move || {
             let mut flushed = 0usize;
             for index in dirty {
                 index.save_to_disk()?;
@@ -109,7 +114,6 @@ impl SummaryTier {
             Ok(flushed)
         })
         .await
-        .map_err(|error| AppError::InternalError(format!("summary index flush failed: {error}")))?
     }
 }
 

@@ -63,7 +63,6 @@ impl IndexingState {
 
     /// Reset state for a new indexing job
     pub fn reset(&self) {
-        let _tracker = self.tracker.write();
         self.cancellation_requested.store(false, Ordering::SeqCst);
         self.failures.write().clear();
         // A new run never starts paused.

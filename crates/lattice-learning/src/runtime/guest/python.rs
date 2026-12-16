@@ -61,8 +61,7 @@ pub(super) async fn execute(
     let worker_token = CancellationToken::new();
     let worker_stop = worker_token.clone();
     let worker = tokio::task::spawn_blocking(move || {
-        let engine = engine().map_err(|error| AppError::InternalError(error.to_string()))?;
-        let module = load_module(&engine, &worker_bundle).map_err(|error| {
+        let (engine, module) = load_engine_and_module(&worker_bundle).map_err(|error| {
             AppError::InternalError(format!(
                 "The bundled Python module could not be loaded: {error}"
             ))
@@ -264,9 +263,9 @@ fn materialize_lab_files(workspace: &Path, spec: &BuiltinLabExecutionSpec) -> Re
     Ok(())
 }
 
-/// The engine for one run. A runner process serves a single run, so the
-/// engine and the module below are built per run; the compiled module cached
-/// on disk is what spares a run the compile.
+/// Construct the Wasmtime engine used for Python guest runs. Reused across
+/// runs in the same process via `LOADED_MODULE` so the compiled module is only
+/// deserialized and verified once per process.
 fn engine() -> std::result::Result<Engine, String> {
     let mut config = Config::new();
     config
@@ -277,8 +276,31 @@ fn engine() -> std::result::Result<Engine, String> {
     Engine::new(&config).map_err(|error| error.to_string())
 }
 
-/// The compiled interpreter: from the cache when an artifact for this exact
-/// bundle and engine is there and passes SHA-256 verification, otherwise
+/// Process-local cache of the verified Wasmtime `Engine` + `Module` pair (keyed
+/// by bundle root) so repeated runs within one process reuse the same engine
+/// and clone the `Arc`-backed `Module` rather than re-reading and re-hashing
+/// tens of MB from disk. Both `Engine` and `Module` must match because Wasmtime
+/// binds every compiled `Module` to the `Engine` that produced it.
+// global-state: caches the immutable compiled Wasmtime Engine/Module pair across calls in one process
+static LOADED_MODULE: parking_lot::Mutex<Option<(PathBuf, Engine, Module)>> =
+    parking_lot::Mutex::new(None);
+
+/// Return the cached `(Engine, Module)` for `bundle`, or initialize it once
+/// from the verified disk cache / `.wasm` source.
+fn load_engine_and_module(bundle: &PythonBundle) -> std::result::Result<(Engine, Module), String> {
+    if let Some((cached_root, engine, module)) = LOADED_MODULE.lock().as_ref() {
+        if *cached_root == bundle.root {
+            return Ok((engine.clone(), module.clone()));
+        }
+    }
+    let engine = engine()?;
+    let module = load_module(&engine, bundle)?;
+    *LOADED_MODULE.lock() = Some((bundle.root.clone(), engine.clone(), module.clone()));
+    Ok((engine, module))
+}
+
+/// The compiled interpreter: from the disk cache when an artifact for this
+/// exact bundle and engine is there and passes SHA-256 verification, otherwise
 /// compiled and cached for later runs.
 fn load_module(engine: &Engine, bundle: &PythonBundle) -> std::result::Result<Module, String> {
     let wasm = bundle.root.join(WASM_NAME);
@@ -287,11 +309,13 @@ fn load_module(engine: &Engine, bundle: &PythonBundle) -> std::result::Result<Mo
     };
     if let Some(bytes) = read_verified_compiled_module(&cached) {
         // SAFETY: `bytes` was written by this executable's own Wasmtime engine
-        // from the digest-verified Python bundle under a filename bound to that
-        // bundle digest and engine compatibility hash, and its SHA-256 digest
-        // was verified in memory immediately above (eliminating disk-corruption
-        // UB and file-swap TOCTOU). Wasmtime still validates engine/config
-        // compatibility and rejects mismatches, which fall through to recompile.
+        // from the digest-verified Python bundle into the user-owned app cache
+        // directory under a filename bound to that bundle digest and engine
+        // compatibility hash. The companion SHA-256 sidecar verified in memory
+        // above guards against disk corruption and truncated writes (security
+        // against local tampering rests on OS permissions on the cache dir,
+        // since anyone who can overwrite `.cwasm` can also rewrite `.sha256`).
+        // Wasmtime still validates engine/config compatibility on deserialize.
         #[allow(unsafe_code)]
         let loaded = unsafe { Module::deserialize(engine, &bytes) };
         if let Ok(module) = loaded {

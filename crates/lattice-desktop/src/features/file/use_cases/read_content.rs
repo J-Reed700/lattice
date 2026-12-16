@@ -9,6 +9,7 @@ use crate::infrastructure::services::memory_admission::{
 };
 use lattice_core::application::ports::{ContentExtractionPort, FileStoragePort};
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::runtime::try_blocking;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,17 +32,17 @@ impl Drop for TempFileGuard {
     }
 }
 
-enum PreparedPreview {
-    Text {
-        validated_path: PathBuf,
-        size_bytes: u64,
-        content: String,
-    },
+struct PreparedPreview {
+    validated_path: PathBuf,
+    size_bytes: u64,
+    body: PreparedBody,
+}
+
+enum PreparedBody {
+    Text(String),
     NeedsExtraction {
-        validated_path: PathBuf,
-        size_bytes: u64,
         read_error: String,
-        validated_file: ValidatedFile,
+        validated_file: Box<ValidatedFile>,
     },
 }
 
@@ -102,7 +103,7 @@ impl ReadFileContentUseCase {
         let memory_probe = Arc::clone(&self.memory_probe);
         let req_path = request.path;
 
-        let prepared = tokio::task::spawn_blocking(move || -> Result<PreparedPreview> {
+        let prepared = try_blocking("file preview", move || -> Result<PreparedPreview> {
             // Validation and open happen as one operation. All metadata and bytes
             // below come from this same handle, so a path cannot be swapped to an
             // out-of-scope symlink between validation and reading.
@@ -142,40 +143,34 @@ impl ReadFileContentUseCase {
             check_read_content_admission(size_bytes, memory_probe.available_memory_bytes())
                 .into_result(MemoryOperation::Preview, &validated_path, size_bytes)?;
 
-            match validated_file.read_to_string() {
-                Ok(content) => Ok(PreparedPreview::Text {
-                    validated_path,
-                    size_bytes,
-                    content,
-                }),
-                Err(read_error) => Ok(PreparedPreview::NeedsExtraction {
-                    validated_path,
-                    size_bytes,
+            let body = match validated_file.read_to_string() {
+                Ok(content) => PreparedBody::Text(content),
+                Err(read_error) => PreparedBody::NeedsExtraction {
                     read_error: read_error.to_string(),
-                    validated_file,
-                }),
-            }
+                    validated_file: Box::new(validated_file),
+                },
+            };
+            Ok(PreparedPreview {
+                validated_path,
+                size_bytes,
+                body,
+            })
         })
-        .await
-        .map_err(|error| AppError::InternalError(format!("File preview task failed: {error}")))??;
+        .await?;
 
-        let (validated_path, size_bytes, content) = match prepared {
-            PreparedPreview::Text {
-                validated_path,
-                size_bytes,
-                content,
-            } => (validated_path, size_bytes, content),
-            PreparedPreview::NeedsExtraction {
-                validated_path,
-                size_bytes,
+        let validated_path = prepared.validated_path;
+        let size_bytes = prepared.size_bytes;
+        let content = match prepared.body {
+            PreparedBody::Text(content) => content,
+            PreparedBody::NeedsExtraction {
                 read_error,
                 validated_file,
             } => {
                 // Fall back to structured extraction using a private copy made from
                 // the already-open handle. The extractor never re-opens the original
                 // user-controlled path.
-                if let Some(extracted) = self.try_extract_preview_content(validated_file).await {
-                    (validated_path, size_bytes, extracted)
+                if let Some(extracted) = self.try_extract_preview_content(*validated_file).await {
+                    extracted
                 } else {
                     return Err(AppError::FileRead {
                         path: validated_path.display().to_string(),
