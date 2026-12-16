@@ -412,10 +412,8 @@ impl ExternalModelMetadata {
 
     /// Extract parameter count from text (e.g., "7b" -> 7.0).
     fn extract_param_count(text: &str) -> Option<f64> {
-        static PARAM_COUNT: std::sync::LazyLock<Option<regex::Regex>> =
-            std::sync::LazyLock::new(|| regex::Regex::new(r"(\d+\.?\d*)\s*b\b").ok());
         // Patterns: "7b", "13b", "70b", "1.1b", "3.8b"
-        let captures = PARAM_COUNT.as_ref()?.captures(text)?;
+        let captures = PARAM_COUNT_RE.as_ref()?.captures(text)?;
         captures.get(1)?.as_str().parse().ok()
     }
 
@@ -556,6 +554,20 @@ pub trait ModelCatalogPort: Send + Sync {
         &self,
         model_id: &str,
     ) -> Result<Option<ExternalModelMetadata>, AppError>;
+}
+
+// global-state: compiled constant regex verified by unit test below
+static PARAM_COUNT_RE: std::sync::LazyLock<Option<regex::Regex>> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"(\d+\.?\d*)\s*b\b").ok());
+
+#[cfg(test)]
+mod regex_tests {
+    use super::PARAM_COUNT_RE;
+
+    #[test]
+    fn param_count_regex_compiles() {
+        assert!(PARAM_COUNT_RE.is_some());
+    }
 }
 
 #[cfg(test)]
