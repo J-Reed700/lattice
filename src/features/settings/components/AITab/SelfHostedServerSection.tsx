@@ -37,10 +37,17 @@ import {
   providerForProtocol,
   readServerDraft,
   remoteServerForProtocol,
+  savedServerAuth,
   SERVER_PROTOCOL_OPTIONS,
+  serverAuthHeader,
+  serverAuthProblem,
   type SelfHostedServerDraft,
+  type ServerAuthDraft,
   type ServerProtocol,
 } from '../../model/selfHostedServer';
+
+/** The connection fields edited directly; the header name comes from the auth draft. */
+type ConnectionDraft = Omit<SelfHostedServerDraft, 'authHeaderName'>;
 
 export interface SelfHostedServerSectionProps {
   protocol: ServerProtocol;
@@ -60,10 +67,9 @@ export function SelfHostedServerSection({
     saveAuthHeaderValue,
   } = useLlmSettings();
 
-  const [draft, setDraft] = useState<SelfHostedServerDraft>(() =>
-    readServerDraft(llmSettings, protocol),
-  );
-  const [headerValueDraft, setHeaderValueDraft] = useState('');
+  const [draft, setDraft] = useState<ConnectionDraft>(() => readServerDraft(llmSettings, protocol));
+  /** Unsaved authentication edits; `null` shows what is saved. */
+  const [authDraft, setAuthDraft] = useState<ServerAuthDraft | null>(null);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
   const [discoveredEndpoint, setDiscoveredEndpoint] = useState('');
   const [isTesting, setIsTesting] = useState(false);
@@ -76,7 +82,7 @@ export function SelfHostedServerSection({
       return;
     }
     setDraft(readServerDraft(llmSettings, protocol));
-    setHeaderValueDraft('');
+    setAuthDraft(null);
     setDiscoveredModels([]);
     setDiscoveredEndpoint('');
   }, [llmSettings, protocol]);
@@ -86,21 +92,23 @@ export function SelfHostedServerSection({
   const remoteServer = remoteServerForProtocol(protocol);
   const savedForProtocol = readServerDraft(llmSettings, protocol);
   const savedHeaderName = savedForProtocol.authHeaderName;
-  const hasSavedHeaderName = Boolean(savedHeaderName.trim());
-  const headerValueStored =
+  const storedScheme =
     protocol === 'openai_compat' ? authValueSet.llamaCpp : authValueSet.ollama;
-  const authStatusKnown = authValueStatus === 'ready';
-  const typedHeaderValue = headerValueDraft.trim();
+  const headerValueStored = storedScheme !== null;
+  const savedAuth = savedServerAuth(savedHeaderName, storedScheme);
+  const auth = authDraft ?? savedAuth;
+  const authHeader = serverAuthHeader(auth);
+  // Until Keychain answers, an unchanged saved header name is assumed to have its value.
+  const keepsExistingSavedHeader =
+    authValueStatus !== 'ready' &&
+    Boolean(authHeader.name) &&
+    authHeader.name === savedHeaderName.trim();
+  const keepsStoredValue =
+    (headerValueStored || keepsExistingSavedHeader) && auth.mode === savedAuth.mode;
+  const authProblem = serverAuthProblem(auth, keepsStoredValue);
 
   const trimmedUrl = draft.url.trim();
   const trimmedModel = draft.model.trim();
-  const trimmedHeaderName = draft.authHeaderName.trim();
-
-  const keepsExistingSavedHeader =
-    !authStatusKnown && hasSavedHeaderName && trimmedHeaderName === savedHeaderName.trim();
-  const hasConfiguredHeaderValue =
-    Boolean(typedHeaderValue) || headerValueStored || keepsExistingSavedHeader;
-  const hasHeaderMismatch = Boolean(trimmedHeaderName) !== hasConfiguredHeaderValue;
 
   const hasSavedOpenAi =
     isOpenAiCompatConnectionSaved(llmSettings) || Boolean(authValueSet.llamaCpp);
@@ -115,19 +123,28 @@ export function SelfHostedServerSection({
     isSelfHostedChatSource &&
     !isActiveChatProtocol &&
     hasSavedConnectionDetails(llmSettings, protocol);
-  const dirty = isServerDraftDirty(savedForProtocol, draft, headerValueDraft);
+  const connection: SelfHostedServerDraft = {
+    ...draft,
+    protocol,
+    authHeaderName: authHeader.name,
+  };
+  const dirty = isServerDraftDirty(savedForProtocol, connection, authHeader.value);
   const protocolMeta =
     SERVER_PROTOCOL_OPTIONS.find((item) => item.value === protocol) ?? SERVER_PROTOCOL_OPTIONS[0];
 
-  const updateField = (
-    field: keyof Omit<SelfHostedServerDraft, 'protocol'>,
-    value: string,
-  ) => {
+  const clearDiscovery = () => {
+    setDiscoveredModels([]);
+    setDiscoveredEndpoint('');
+  };
+
+  const updateField = (field: keyof Omit<ConnectionDraft, 'protocol'>, value: string) => {
     setDraft((current) => ({ ...current, [field]: value }));
-    if (field === 'url' || field === 'authHeaderName') {
-      setDiscoveredModels([]);
-      setDiscoveredEndpoint('');
-    }
+    if (field === 'url') clearDiscovery();
+  };
+
+  const handleAuthChange = (next: ServerAuthDraft) => {
+    setAuthDraft(next);
+    clearDiscovery();
   };
 
   const handleProtocolSelect = (nextValue: string) => {
@@ -141,21 +158,21 @@ export function SelfHostedServerSection({
       toast.error('Enter a server URL first');
       return;
     }
-    if (hasHeaderMismatch) {
-      toast.error('Set both authentication header fields, or clear both');
+    if (authProblem) {
+      toast.error(authProblem);
       return;
     }
 
     setIsTesting(true);
     try {
-      const canFallbackAcrossProtocols = !headerValueStored || Boolean(typedHeaderValue);
+      const canFallbackAcrossProtocols = !headerValueStored || Boolean(authHeader.value);
       const result = await probeSelfHostedServer(
         {
           protocol,
           url: trimmedUrl,
           model: trimmedModel,
-          authHeaderName: trimmedHeaderName,
-          authHeaderValue: typedHeaderValue,
+          authHeaderName: authHeader.name,
+          authHeaderValue: authHeader.value,
           allowProtocolFallback: canFallbackAcrossProtocols,
         },
         api,
@@ -234,30 +251,24 @@ export function SelfHostedServerSection({
       toast.error('Enter a server URL first');
       return;
     }
-    if (hasHeaderMismatch) {
-      toast.error('Set both authentication header fields, or clear both');
+    if (authProblem) {
+      toast.error(authProblem);
       return;
     }
 
     setIsSaving(true);
     try {
-      if (typedHeaderValue) {
-        if (!(await saveAuthHeaderValue(remoteServer, typedHeaderValue))) return;
-        setHeaderValueDraft('');
+      // The value goes in before the name and comes out after it, so a saved
+      // header name never points at a missing value.
+      if (authHeader.value && !(await saveAuthHeaderValue(remoteServer, authHeader.value))) return;
+      if (!(await saveLlmUpdates(buildServerSaveUpdates(llmSettings, connection, options)))) return;
+      if (!authHeader.name && headerValueStored && !(await saveAuthHeaderValue(remoteServer, null))) {
+        return;
       }
-      const updates = buildServerSaveUpdates(
-        llmSettings,
-        {
-          ...draft,
-          protocol,
-        },
-        options,
+      setAuthDraft(null);
+      toast.success(
+        options?.activateForChat ? 'Server saved and set for chat' : 'Server connection saved',
       );
-      if (await saveLlmUpdates(updates)) {
-        toast.success(
-          options?.activateForChat ? 'Server saved and set for chat' : 'Server connection saved',
-        );
-      }
     } finally {
       setIsSaving(false);
     }
@@ -282,23 +293,6 @@ export function SelfHostedServerSection({
     }
   };
 
-  const handleApplyBasicAuth = async (encodedHeaderValue: string) => {
-    if (!(await saveAuthHeaderValue(remoteServer, encodedHeaderValue))) return;
-    setDraft((current) => ({ ...current, authHeaderName: 'Authorization' }));
-    setHeaderValueDraft('');
-    if (protocol === 'openai_compat') {
-      await saveLlmUpdates({
-        llamaCpp: {
-          url: trimmedUrl || savedForProtocol.url,
-          model: trimmedModel || savedForProtocol.model,
-          authHeaderName: 'Authorization',
-        },
-      });
-    } else {
-      await saveLlmUpdates({ ollamaAuthHeaderName: 'Authorization' });
-    }
-  };
-
   const handleClearHeader = async () => {
     const clearedHeaderUpdate =
       protocol === 'openai_compat'
@@ -311,10 +305,7 @@ export function SelfHostedServerSection({
           }
         : { ollamaAuthHeaderName: '' };
     if (!(await saveLlmUpdates(clearedHeaderUpdate))) return;
-    if (await saveAuthHeaderValue(remoteServer, null)) {
-      setDraft((current) => ({ ...current, authHeaderName: '' }));
-      setHeaderValueDraft('');
-    }
+    if (await saveAuthHeaderValue(remoteServer, null)) setAuthDraft(null);
   };
 
   const busy = isTesting || isSaving;
@@ -370,6 +361,7 @@ export function SelfHostedServerSection({
                   <button
                     key={preset.label}
                     type="button"
+                    aria-pressed={matches}
                     disabled={busy}
                     onClick={() => updateField('url', preset.url)}
                     className={cn(
@@ -486,20 +478,14 @@ export function SelfHostedServerSection({
       </SettingsRow>
 
       <ServerAuthSection
-        key={protocol}
-        headerNameDraft={draft.authHeaderName}
-        headerValueDraft={headerValueDraft}
+        auth={auth}
         savedHeaderName={savedHeaderName}
         headerValueStored={headerValueStored}
+        keepsStoredValue={keepsStoredValue}
         authValueStatus={authValueStatus}
+        problem={authProblem}
         disabled={busy}
-        onHeaderNameChange={(next) => updateField('authHeaderName', next)}
-        onHeaderValueChange={(next) => {
-          setHeaderValueDraft(next);
-          setDiscoveredModels([]);
-          setDiscoveredEndpoint('');
-        }}
-        onApplyBasicAuth={handleApplyBasicAuth}
+        onChange={handleAuthChange}
         onClearHeader={handleClearHeader}
       />
 

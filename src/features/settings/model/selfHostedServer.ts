@@ -12,7 +12,7 @@
  * compatibility when either (or both) backend slots are saved.
  */
 
-import type { RemoteAuthStatusDto, RemoteServer } from '@/lib/bindings';
+import type { RemoteAuthStatusDto, RemoteServer, StoredAuthScheme } from '@/lib/bindings';
 import type { LLMSettings } from '@/types/api/settings';
 import { isCloudProvider } from '@/utils/chatModelSelection';
 
@@ -29,15 +29,6 @@ export const SERVER_AUTH_MODE_OPTIONS: ReadonlyArray<{
   { value: 'api_key', label: 'API key' },
   { value: 'basic', label: 'Basic auth' },
   { value: 'custom_header', label: 'Custom header' },
-];
-
-export const OPENAI_COMPAT_URL_PRESETS: ReadonlyArray<{
-  label: string;
-  url: string;
-}> = [
-  { label: 'llama.cpp', url: 'http://localhost:8080' },
-  { label: 'LM Studio', url: 'http://localhost:1234' },
-  { label: 'vLLM', url: 'http://localhost:8000' },
 ];
 
 /** Top-level default chat source shown in `Settings -> Connections`. */
@@ -59,6 +50,16 @@ export interface SelfHostedServerDraft {
 
 export const DEFAULT_OPENAI_COMPAT_URL = 'http://localhost:8080';
 export const DEFAULT_OLLAMA_URL = 'http://localhost:11434';
+
+/** Default local addresses of common OpenAI-compatible servers. */
+export const OPENAI_COMPAT_URL_PRESETS: ReadonlyArray<{
+  label: string;
+  url: string;
+}> = [
+  { label: 'llama.cpp', url: DEFAULT_OPENAI_COMPAT_URL },
+  { label: 'LM Studio', url: 'http://localhost:1234' },
+  { label: 'vLLM', url: 'http://localhost:8000' },
+];
 
 export const DEFAULT_CHAT_SOURCE_OPTIONS: ReadonlyArray<{
   value: DefaultChatSource;
@@ -324,17 +325,94 @@ export function buildServerSaveUpdates(
 }
 
 /**
- * Infer the initial authentication editor mode from the saved header name and
- * whether a secret value is stored in Keychain.
+ * What the authentication editor holds for one server. Only the method and
+ * what the user has typed live here: a stored value is write-only, so every
+ * input starts empty.
  */
-export function inferServerAuthMode(
+export type ServerAuthDraft =
+  | { mode: 'none' }
+  | { mode: 'api_key'; key: string }
+  | { mode: 'basic'; username: string; password: string }
+  | { mode: 'custom_header'; name: string; value: string };
+
+/** The header a `ServerAuthDraft` sends. */
+export interface ServerAuthHeader {
+  /** Header name to save; empty for no header. */
+  name: string;
+  /** Newly typed value to store; empty keeps the stored value, if any. */
+  value: string;
+}
+
+const AUTHORIZATION = 'Authorization';
+
+/** An editor for `mode` with nothing typed; a custom header starts from the saved name. */
+export function blankServerAuth(mode: ServerAuthMode, savedHeaderName: string): ServerAuthDraft {
+  switch (mode) {
+    case 'none':
+      return { mode };
+    case 'api_key':
+      return { mode, key: '' };
+    case 'basic':
+      return { mode, username: '', password: '' };
+    case 'custom_header':
+      return { mode, name: savedHeaderName.trim(), value: '' };
+  }
+}
+
+/**
+ * The editor showing what is saved: an `Authorization` header is an API key or
+ * Basic auth by the scheme of its stored value; any other header is custom.
+ */
+export function savedServerAuth(
   headerName: string,
-  headerValueStored: boolean,
-): ServerAuthMode {
-  const trimmed = headerName.trim();
-  if (!trimmed && !headerValueStored) return 'none';
-  if (trimmed.toLowerCase() === 'authorization') return 'api_key';
-  return 'custom_header';
+  storedScheme: StoredAuthScheme | null,
+): ServerAuthDraft {
+  const name = headerName.trim();
+  if (!name && !storedScheme) return blankServerAuth('none', name);
+  if (name.toLowerCase() === AUTHORIZATION.toLowerCase()) {
+    if (storedScheme === 'basic') return blankServerAuth('basic', name);
+    if (storedScheme !== 'other') return blankServerAuth('api_key', name);
+  }
+  return blankServerAuth('custom_header', name);
+}
+
+export function serverAuthHeader(auth: ServerAuthDraft): ServerAuthHeader {
+  switch (auth.mode) {
+    case 'none':
+      return { name: '', value: '' };
+    case 'api_key':
+      return { name: AUTHORIZATION, value: formatBearerAuthHeader(auth.key) };
+    case 'basic':
+      return {
+        name: AUTHORIZATION,
+        value: auth.username.trim() ? encodeBasicAuthHeader(auth.username, auth.password) : '',
+      };
+    case 'custom_header':
+      return { name: auth.name.trim(), value: auth.value.trim() };
+  }
+}
+
+/**
+ * Why `auth` can't be tested or saved yet, or `null` when it can.
+ * `keepsStoredValue` says whether the stored value stands in for an empty
+ * input, which holds only while the method is the saved one.
+ */
+export function serverAuthProblem(auth: ServerAuthDraft, keepsStoredValue: boolean): string | null {
+  const { name, value } = serverAuthHeader(auth);
+  switch (auth.mode) {
+    case 'none':
+      return null;
+    case 'api_key':
+      return value || keepsStoredValue ? null : 'Enter an API key, or choose None.';
+    case 'basic':
+      if (value) return null;
+      if (auth.password) return 'Enter a username for Basic auth.';
+      return keepsStoredValue ? null : 'Enter a username and password, or choose None.';
+    case 'custom_header':
+      if (value && !name) return 'Enter the header name.';
+      if (name && !value && !keepsStoredValue) return 'Enter the header value.';
+      return null;
+  }
 }
 
 /**
@@ -342,13 +420,8 @@ export function inferServerAuthMode(
  * double-prefixing `Bearer ` when the user pastes a full header value.
  */
 export function formatBearerAuthHeader(token: string): string {
-  const trimmed = token.trim();
-  if (!trimmed) return '';
-  if (/^bearer(?:\s+|$)/i.test(trimmed)) {
-    const rest = trimmed.replace(/^bearer\s*/i, '').trim();
-    return rest ? `Bearer ${rest}` : '';
-  }
-  return `Bearer ${trimmed}`;
+  const credentials = token.trim().replace(/^bearer(?:\s+|$)/i, '');
+  return credentials ? `Bearer ${credentials}` : '';
 }
 
 /**

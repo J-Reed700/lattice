@@ -9,7 +9,7 @@ use lattice_core::application::contracts::settings::{
     UpdateSettingsRequestDto,
 };
 use lattice_core::application::ports::llm_port::{InvalidationCause, RemoteHeader, RemoteServer};
-use lattice_core::application::services::credentials::remote_auth;
+use lattice_core::application::services::credentials::remote_auth::{self, StoredAuthScheme};
 use lattice_core::domain::models::model_ref::CloudProvider;
 use lattice_core::shared::error::AppError;
 use lattice_core::shared::error::WithCauses;
@@ -328,13 +328,14 @@ pub async fn get_settings(container: State<'_, Container>) -> Result<SettingsDto
     Ok(settings)
 }
 
-/// Whether each remote server has an authentication header value stored.
-/// The values themselves never leave the keyring.
+/// The scheme of each remote server's stored authentication header value,
+/// or `None` where nothing is stored. The values themselves never leave the
+/// keyring.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteAuthStatusDto {
-    pub ollama: bool,
-    pub llama_cpp: bool,
+    pub ollama: Option<StoredAuthScheme>,
+    pub llama_cpp: Option<StoredAuthScheme>,
 }
 
 #[tauri::command]
@@ -344,8 +345,8 @@ pub async fn get_remote_auth_header_status(
 ) -> Result<RemoteAuthStatusDto, ApiError> {
     let credentials = container.credentials();
     Ok(RemoteAuthStatusDto {
-        ollama: remote_auth::is_set(credentials.as_ref(), RemoteServer::Ollama).await?,
-        llama_cpp: remote_auth::is_set(credentials.as_ref(), RemoteServer::LlamaCpp).await?,
+        ollama: remote_auth::stored_scheme(credentials.as_ref(), RemoteServer::Ollama).await?,
+        llama_cpp: remote_auth::stored_scheme(credentials.as_ref(), RemoteServer::LlamaCpp).await?,
     })
 }
 

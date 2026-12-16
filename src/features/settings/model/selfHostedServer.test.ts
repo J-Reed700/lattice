@@ -8,7 +8,6 @@ import {
   DEFAULT_OPENAI_COMPAT_URL,
   encodeBasicAuthHeader,
   formatBearerAuthHeader,
-  inferServerAuthMode,
   isOllamaConnectionSaved,
   isOllamaModelSharedWithCloud,
   isOpenAiCompatConnectionSaved,
@@ -16,6 +15,9 @@ import {
   preferredServerProtocol,
   providerUpdatesForChatSource,
   readServerDraft,
+  savedServerAuth,
+  serverAuthHeader,
+  serverAuthProblem,
   shouldShowSelfHostedServer,
   toDefaultChatSource,
 } from './selfHostedServer';
@@ -83,7 +85,7 @@ describe('selfHostedServer domain adapter', () => {
     expect(
       preferredServerProtocol(
         { ...base, provider: 'auto' },
-        { ollama: true, llamaCpp: false },
+        { ollama: 'bearer', llamaCpp: null },
       ),
     ).toBe('ollama');
   });
@@ -246,12 +248,74 @@ describe('selfHostedServer domain adapter', () => {
     expect(encodeBasicAuthHeader('ada', 'lovelace')).toBe(`Basic ${btoa('ada:lovelace')}`);
   });
 
-  it('infers server auth mode from saved header name and Keychain state', () => {
-    expect(inferServerAuthMode('', false)).toBe('none');
-    expect(inferServerAuthMode('Authorization', false)).toBe('api_key');
-    expect(inferServerAuthMode('authorization', true)).toBe('api_key');
-    expect(inferServerAuthMode('X-API-Key', true)).toBe('custom_header');
-    expect(inferServerAuthMode('', true)).toBe('custom_header');
+  it('shows a saved header by its name and the scheme of its stored value', () => {
+    expect(savedServerAuth('', null)).toEqual({ mode: 'none' });
+    expect(savedServerAuth('Authorization', 'bearer')).toEqual({ mode: 'api_key', key: '' });
+    expect(savedServerAuth('authorization', 'basic')).toEqual({
+      mode: 'basic',
+      username: '',
+      password: '',
+    });
+    // Nothing stored yet (or Keychain unanswered): an Authorization header reads as an API key.
+    expect(savedServerAuth('Authorization', null)).toEqual({ mode: 'api_key', key: '' });
+    expect(savedServerAuth('Authorization', 'other')).toEqual({
+      mode: 'custom_header',
+      name: 'Authorization',
+      value: '',
+    });
+    expect(savedServerAuth(' X-API-Key ', 'other')).toEqual({
+      mode: 'custom_header',
+      name: 'X-API-Key',
+      value: '',
+    });
+    expect(savedServerAuth('', 'other')).toEqual({ mode: 'custom_header', name: '', value: '' });
+  });
+
+  it('builds the header each method sends', () => {
+    expect(serverAuthHeader({ mode: 'none' })).toEqual({ name: '', value: '' });
+    expect(serverAuthHeader({ mode: 'api_key', key: ' sk-1 ' })).toEqual({
+      name: 'Authorization',
+      value: 'Bearer sk-1',
+    });
+    expect(serverAuthHeader({ mode: 'api_key', key: 'Bearer' })).toEqual({
+      name: 'Authorization',
+      value: '',
+    });
+    expect(serverAuthHeader({ mode: 'basic', username: 'ada', password: 'lovelace' })).toEqual({
+      name: 'Authorization',
+      value: `Basic ${btoa('ada:lovelace')}`,
+    });
+    expect(serverAuthHeader({ mode: 'basic', username: ' ', password: 'lovelace' })).toEqual({
+      name: 'Authorization',
+      value: '',
+    });
+    expect(serverAuthHeader({ mode: 'custom_header', name: ' X-Key ', value: ' v ' })).toEqual({
+      name: 'X-Key',
+      value: 'v',
+    });
+  });
+
+  it('lets a stored value stand in for an empty input only under the saved method', () => {
+    expect(serverAuthProblem({ mode: 'none' }, false)).toBeNull();
+    expect(serverAuthProblem({ mode: 'api_key', key: '' }, true)).toBeNull();
+    expect(serverAuthProblem({ mode: 'api_key', key: '' }, false)).toBe(
+      'Enter an API key, or choose None.',
+    );
+    expect(serverAuthProblem({ mode: 'basic', username: '', password: 'pw' }, true)).toBe(
+      'Enter a username for Basic auth.',
+    );
+    expect(serverAuthProblem({ mode: 'basic', username: '', password: '' }, false)).toBe(
+      'Enter a username and password, or choose None.',
+    );
+    expect(serverAuthProblem({ mode: 'basic', username: 'ada', password: '' }, false)).toBeNull();
+    expect(serverAuthProblem({ mode: 'custom_header', name: '', value: 'v' }, false)).toBe(
+      'Enter the header name.',
+    );
+    expect(serverAuthProblem({ mode: 'custom_header', name: 'X-Key', value: '' }, false)).toBe(
+      'Enter the header value.',
+    );
+    expect(serverAuthProblem({ mode: 'custom_header', name: 'X-Key', value: '' }, true)).toBeNull();
+    expect(serverAuthProblem({ mode: 'custom_header', name: '', value: '' }, false)).toBeNull();
   });
 
   it('formats Bearer tokens without double-prefixing Bearer', () => {

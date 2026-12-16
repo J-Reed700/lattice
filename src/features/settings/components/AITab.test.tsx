@@ -69,7 +69,7 @@ const mockLlmSettings: LlmSettingsContextValue = {
   } as never,
   isLoading: false,
   saveLlmUpdates: vi.fn().mockResolvedValue(true),
-  authValueSet: { ollama: false, llamaCpp: false },
+  authValueSet: { ollama: null, llamaCpp: null },
   authValueStatus: 'ready',
   saveAuthHeaderValue: vi.fn().mockResolvedValue(true),
   reload: vi.fn(),

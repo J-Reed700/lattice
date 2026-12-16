@@ -1,12 +1,12 @@
-//! Empty conversation-record store used when a chat test supplies neither
-//! `vault` nor `records`.
+//! The conversation records of a chat test that supplies neither `vault` nor
+//! `records`.
 //!
-//! Non-tangent queries fail as unavailable databases while `tangent_focus`
-//! inherits the trait default (`Ok(None)`), so ordinary and resumed turns run
-//! without needing a SQLite schema.
+//! Every read and write fails as an unavailable database, except
+//! `tangent_focus`, which reports an ordinary chat: resuming a turn asks for
+//! it, so resumed turns run without a SQLite schema.
 
 use super::UNUSED;
-use crate::features::conversation::chat::ports::{ChatRecords, MemoryVector};
+use crate::features::conversation::chat::ports::{ChatRecords, MemoryVector, TangentFocus};
 use crate::features::conversation::workspace_dto::ConversationWebSourceSnapshotDto;
 use lattice_core::application::contracts::search::{CorpusDocument, CorpusPassage};
 use lattice_core::application::ports::conversation_memory::{
@@ -25,10 +25,14 @@ use std::sync::Arc;
 
 pub(super) struct NoRecords;
 
+fn unavailable<T>() -> Result<T> {
+    Err(AppError::Database(UNUSED.into()))
+}
+
 #[async_trait::async_trait]
 impl ConversationMemoryPort for NoRecords {
     async fn load_snapshot(&self, _conversation_id: &str) -> Result<MemorySnapshot> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn page_source_messages(
         &self,
@@ -37,7 +41,7 @@ impl ConversationMemoryPort for NoRecords {
         _through_sequence: i64,
         _limits: SourceReadLimits,
     ) -> Result<SourcePage> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn page_recent_source_messages(
         &self,
@@ -46,7 +50,7 @@ impl ConversationMemoryPort for NoRecords {
         _through_sequence: i64,
         _limits: SourceReadLimits,
     ) -> Result<SourcePage> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn read_source_spans(
         &self,
@@ -54,32 +58,30 @@ impl ConversationMemoryPort for NoRecords {
         _spans: &[SourceSpanRef],
         _limits: SourceReadLimits,
     ) -> Result<Vec<ResolvedSpan>> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn suppressed_spans(
         &self,
         _conversation_id: &str,
         _message_ids: &[String],
     ) -> Result<Vec<SuppressedSpan>> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn forgotten_labels(&self, _conversation_id: &str) -> Result<Vec<String>> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn commit_memory(
         &self,
         _preconditions: &MemoryCommitPreconditions,
         _candidate: &MemoryCommitCandidate,
     ) -> std::result::Result<CommittedMemorySnapshot, MemoryCommitError> {
-        Err(MemoryCommitError::Database(AppError::Database(
-            UNUSED.into(),
-        )))
+        unavailable().map_err(MemoryCommitError::Database)
     }
     async fn record_memory_error(&self, _conversation_id: &str, _code: &str) -> Result<()> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn mark_rebuild_required(&self, _conversation_id: &str, _code: &str) -> Result<()> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn page_inactive_items(
         &self,
@@ -87,10 +89,10 @@ impl ConversationMemoryPort for NoRecords {
         _offset: i64,
         _limit: i64,
     ) -> Result<Vec<MemoryItem>> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn load_state(&self, _conversation_id: &str) -> Result<ConversationMemoryState> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
 }
 
@@ -103,7 +105,7 @@ impl ConversationMemoryReadPort for NoRecords {
         _exact_terms: &[String],
         _limit: usize,
     ) -> Result<RecallCandidates> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn read_adjacent_turns(
         &self,
@@ -113,7 +115,7 @@ impl ConversationMemoryReadPort for NoRecords {
         _after: usize,
         _limits: SourceReadLimits,
     ) -> Result<Vec<SourceMessage>> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn read_messages(
         &self,
@@ -121,7 +123,7 @@ impl ConversationMemoryReadPort for NoRecords {
         _message_ids: &[String],
         _limits: SourceReadLimits,
     ) -> Result<Vec<SourceMessage>> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn read_sequence_range(
         &self,
@@ -130,39 +132,39 @@ impl ConversationMemoryReadPort for NoRecords {
         _to_sequence: i64,
         _limits: SourceReadLimits,
     ) -> Result<SourcePage> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
 }
 
 #[async_trait::async_trait]
 impl ChatRecords for NoRecords {
     async fn model_choice(&self, _conversation_id: &str) -> Result<ChatModelChoice> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn set_model_choice(
         &self,
         _conversation_id: &str,
         _choice: &ChatModelChoice,
     ) -> Result<()> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn retrieval_document_scope(
         &self,
         _conversation_id: &str,
     ) -> Result<Option<(String, HashSet<String>)>> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn retrieval_catalog(
         &self,
         _allowed_ids: &HashSet<String>,
     ) -> Result<Vec<CorpusDocument>> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn retrieval_mean_chunk_chars(
         &self,
         _allowed_ids: &HashSet<String>,
     ) -> Result<Option<usize>> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn retrieval_openings(
         &self,
@@ -170,34 +172,34 @@ impl ChatRecords for NoRecords {
         _allowed_ids: &HashSet<String>,
         _chunks_per_document: usize,
     ) -> Result<Vec<CorpusPassage>> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn retrieval_section_passages(
         &self,
         _identifiers: &[String],
         _allowed: &HashSet<String>,
     ) -> Result<Vec<CorpusPassage>> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn retrieval_locations(
         &self,
         _chunk_ids: &[String],
     ) -> Result<HashMap<String, (Option<String>, Option<u32>, bool)>> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn retrieval_neighbors(
         &self,
         _chunk_id: &str,
         _allowed: &HashSet<String>,
     ) -> Result<Vec<CorpusPassage>> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn web_source_snapshot(
         &self,
         _conversation_id: &str,
         _url: &str,
     ) -> Result<Option<ConversationWebSourceSnapshotDto>> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn store_web_source_snapshot(
         &self,
@@ -207,7 +209,7 @@ impl ChatRecords for NoRecords {
         _content: String,
         _truncated: bool,
     ) -> Result<()> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn add_cited_web_source(
         &self,
@@ -217,10 +219,13 @@ impl ChatRecords for NoRecords {
         _excerpt: Option<String>,
         _score: Option<f32>,
     ) -> Result<()> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
     }
     async fn persist_memory_vector(&self, _vector: MemoryVector<'_>) -> Result<u64> {
-        Err(AppError::Database(UNUSED.into()))
+        unavailable()
+    }
+    async fn tangent_focus(&self, _conversation_id: &str) -> Result<Option<TangentFocus>> {
+        Ok(None)
     }
     fn with_recall_embedding(
         &self,
