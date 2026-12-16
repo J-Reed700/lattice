@@ -132,9 +132,10 @@ fn resume_thread(thread_id: u32) -> io::Result<()> {
         let thread = OpenThread(THREAD_SUSPEND_RESUME, false, thread_id)
             .map_err(|e| windows_error("OpenThread", e))?;
         let previous = ResumeThread(thread);
+        let resume_err = (previous == u32::MAX).then(io::Error::last_os_error);
         let _ = CloseHandle(thread);
-        if previous == u32::MAX {
-            return Err(io::Error::last_os_error());
+        if let Some(err) = resume_err {
+            return Err(err);
         }
     }
     Ok(())

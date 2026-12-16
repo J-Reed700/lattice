@@ -1,8 +1,13 @@
 use super::background_workers::BackgroundWorkers;
 use crate::interfaces::di::Container;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::Manager;
 use tokio_util::sync::CancellationToken;
+
+// global-state: process-wide idempotency guard so macOS WindowEvent::Destroyed
+// followed by ExitRequested never runs graceful_shutdown twice.
+static SHUTDOWN_STARTED: AtomicBool = AtomicBool::new(false);
 
 // Extended timeouts to handle SQLite busy conditions
 const DB_CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -22,6 +27,12 @@ const JOBS_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct SidecarSweep(pub fn(&tauri::AppHandle) -> Option<usize>);
 
 pub fn graceful_shutdown(app_handle: &tauri::AppHandle) {
+    if SHUTDOWN_STARTED.swap(true, Ordering::AcqRel) {
+        tracing::debug!(
+            "Graceful shutdown already completed or in progress; skipping duplicate call"
+        );
+        return;
+    }
     let started = std::time::Instant::now();
     tracing::info!("Exit requested, starting graceful shutdown");
 
@@ -116,6 +127,25 @@ pub fn graceful_shutdown(app_handle: &tauri::AppHandle) {
                             tracing::warn!(%error, "Could not flush the vector index; it will be rebuilt on next launch")
                         }
                     }
+                }
+
+                match tokio::time::timeout(
+                    INDEX_CLOSE_TIMEOUT,
+                    container.summary_tier().flush_all(),
+                )
+                .await
+                {
+                    Ok(Ok(0)) => {}
+                    Ok(Ok(count)) => {
+                        tracing::info!(count, "Summary vector index(es) flushed before shutdown")
+                    }
+                    Ok(Err(error)) => {
+                        tracing::warn!(%error, "Could not flush summary vector index before shutdown")
+                    }
+                    Err(_) => tracing::warn!(
+                        timeout_secs = INDEX_CLOSE_TIMEOUT.as_secs(),
+                        "Summary vector index flush timed out"
+                    ),
                 }
 
                 if let Some(folder_index) = container.folder_index() {

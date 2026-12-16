@@ -121,18 +121,26 @@ impl SemanticChunker {
                     end_token_idx
                 };
 
-            let start_char = offsets.get(start_token_idx).map(|o| o.0).unwrap_or(0);
-            let end_char = if actual_end_idx < offsets.len() {
-                offsets
-                    .get(actual_end_idx - 1)
+            let raw_start = offsets
+                .get(start_token_idx)
+                .map(|o| o.0)
+                .unwrap_or(0)
+                .min(text.len());
+            let start_char = text.floor_char_boundary(raw_start);
+            let raw_end = if actual_end_idx < offsets.len() {
+                actual_end_idx
+                    .checked_sub(1)
+                    .and_then(|idx| offsets.get(idx))
                     .map(|o| o.1)
                     .unwrap_or(text.len())
             } else {
                 text.len()
-            };
+            }
+            .min(text.len());
+            let end_char = text.ceil_char_boundary(raw_end).max(start_char);
 
-            let chunk_text = text[start_char..end_char].to_string();
-            let token_count = actual_end_idx - start_token_idx;
+            let chunk_text = text.get(start_char..end_char).unwrap_or("").to_string();
+            let token_count = actual_end_idx.saturating_sub(start_token_idx);
 
             chunks.push(TextChunk {
                 text: chunk_text,
@@ -213,10 +221,10 @@ impl SemanticChunker {
             let byte_end = offsets.get(i).map(|o| o.1).unwrap_or(0);
             if byte_end > 0 && byte_end <= text.len() && text.is_char_boundary(byte_end) {
                 // Last character *ending* at this byte offset.
-                let char_at_pos = text[..byte_end].chars().next_back();
+                let char_at_pos = text.get(..byte_end).and_then(|s| s.chars().next_back());
                 if let Some(ch) = char_at_pos {
                     if self.is_sentence_ending(ch) {
-                        let next_char = text[byte_end..].chars().next();
+                        let next_char = text.get(byte_end..).and_then(|s| s.chars().next());
                         if next_char.is_none_or(|c| c.is_whitespace()) {
                             let boundary = i + 1;
                             // Only accept boundaries that result in valid chunk sizes
