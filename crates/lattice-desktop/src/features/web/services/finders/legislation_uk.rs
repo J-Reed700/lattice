@@ -5,8 +5,8 @@ use std::time::Instant;
 use async_trait::async_trait;
 use lattice_core::application::ports::{Budget, SourceFinder};
 use lattice_core::domain::sourcing::{
-    Auth, Cost, Destination, FailureCause, FinderDescriptor, FinderId, FinderOutcome, Identity,
-    Lead, NeedKind, Origin, Privacy, RatePolicy, Reach, Role, SourceNeed, WaveSlot,
+    Auth, Cost, Destination, FinderDescriptor, FinderId, FinderOutcome, Identity, Lead, NeedKind,
+    Origin, Privacy, RatePolicy, Reach, Role, SourceNeed, WaveSlot,
 };
 use url::Url;
 
@@ -75,23 +75,11 @@ fn unescape_xml(raw: &str) -> String {
         .to_string()
 }
 
-fn leads_from(xml: &str, page: usize) -> Result<Vec<Lead>, FailureCause> {
-    let entry_re = match regex::Regex::new(r"(?s)<entry\b[^>]*>(.*?)</entry>") {
-        Ok(re) => re,
-        Err(e) => return Err(FailureCause::Parse(e.to_string())),
-    };
-    let id_re = match regex::Regex::new(r"(?s)<id\b[^>]*>(.*?)</id>") {
-        Ok(re) => re,
-        Err(e) => return Err(FailureCause::Parse(e.to_string())),
-    };
-    let title_re = match regex::Regex::new(r"(?s)<title\b[^>]*>(.*?)</title>") {
-        Ok(re) => re,
-        Err(e) => return Err(FailureCause::Parse(e.to_string())),
-    };
-    let summary_re = match regex::Regex::new(r"(?s)<summary\b[^>]*>(.*?)</summary>") {
-        Ok(re) => re,
-        Err(e) => return Err(FailureCause::Parse(e.to_string())),
-    };
+fn leads_from(xml: &str, page: usize) -> Vec<Lead> {
+    let entry_re = lazy_regex::regex!(r"(?s)<entry\b[^>]*>(.*?)</entry>");
+    let id_re = lazy_regex::regex!(r"(?s)<id\b[^>]*>(.*?)</id>");
+    let title_re = lazy_regex::regex!(r"(?s)<title\b[^>]*>(.*?)</title>");
+    let summary_re = lazy_regex::regex!(r"(?s)<summary\b[^>]*>(.*?)</summary>");
 
     let mut leads = Vec::new();
     for cap in entry_re.captures_iter(xml) {
@@ -125,7 +113,7 @@ fn leads_from(xml: &str, page: usize) -> Result<Vec<Lead>, FailureCause> {
             ..Lead::page(url, ID, rank)
         });
     }
-    Ok(leads)
+    leads
 }
 
 #[async_trait]
@@ -148,9 +136,6 @@ impl SourceFinder for LegislationUk {
             other => return failed(&self.descriptor, cause_of(other), started),
         };
 
-        match leads_from(&body, page) {
-            Ok(leads) => answered(&self.descriptor, leads, started),
-            Err(cause) => failed(&self.descriptor, cause, started),
-        }
+        answered(&self.descriptor, leads_from(&body, page), started)
     }
 }

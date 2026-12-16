@@ -119,6 +119,9 @@ pub(crate) struct StreamBudget {
     backend: &'static str,
     budget: ResponseBudget,
     buffer: Vec<u8>,
+    /// Read cursor into `buffer` so multi-line chunks split in O(N) instead of
+    /// O(N²) front-draining `memmove`s.
+    cursor: usize,
     received_bytes: usize,
     token_events: usize,
 }
@@ -129,6 +132,7 @@ impl StreamBudget {
             backend,
             budget,
             buffer: Vec::new(),
+            cursor: 0,
             received_bytes: 0,
             token_events: 0,
         }
@@ -136,6 +140,23 @@ impl StreamBudget {
 
     pub(crate) fn budget(&self) -> ResponseBudget {
         self.budget
+    }
+
+    fn pending(&self) -> &[u8] {
+        self.buffer.get(self.cursor..).unwrap_or_default()
+    }
+
+    fn compact_if_needed(&mut self) {
+        if self.cursor == 0 {
+            return;
+        }
+        if self.cursor >= self.buffer.len() {
+            self.buffer.clear();
+            self.cursor = 0;
+        } else if self.cursor >= 4096 && self.cursor.saturating_mul(2) >= self.buffer.len() {
+            self.buffer.drain(..self.cursor);
+            self.cursor = 0;
+        }
     }
 
     pub(crate) fn push_bytes(&mut self, bytes: &[u8]) -> Result<()> {
@@ -146,26 +167,31 @@ impl StreamBudget {
                 self.backend
             )));
         }
+        self.compact_if_needed();
         self.buffer.extend_from_slice(bytes);
         Ok(())
     }
 
-    /// Drains the next newline-terminated line if complete, failing if the line
-    /// exceeds `max_event_bytes`.
+    /// Consumes the next newline-terminated line if complete, failing if the
+    /// line exceeds `max_event_bytes`.
     pub(crate) fn next_line(&mut self) -> Result<Option<Vec<u8>>> {
-        let Some(end) = self.buffer.iter().position(|b| *b == b'\n') else {
+        let pending = self.pending();
+        let Some(end) = pending.iter().position(|b| *b == b'\n') else {
             return Ok(None);
         };
         if end + 1 > self.budget.max_event_bytes {
             return Err(self.event_over_budget());
         }
-        Ok(Some(self.buffer.drain(..=end).collect()))
+        let line = pending.get(..=end).unwrap_or_default().to_vec();
+        self.cursor += end + 1;
+        self.compact_if_needed();
+        Ok(Some(line))
     }
 
     /// Checks that any buffered incomplete line (plus optional accumulated SSE
     /// `extra_bytes`) stays within `max_event_bytes`.
     pub(crate) fn check_pending_event(&self, extra_bytes: usize) -> Result<()> {
-        self.check_event_bytes(self.buffer.len().saturating_add(extra_bytes))
+        self.check_event_bytes(self.pending().len().saturating_add(extra_bytes))
     }
 
     /// Checks that an accumulated event payload length stays within `max_event_bytes`.
@@ -180,11 +206,14 @@ impl StreamBudget {
     /// they fit within `max_event_bytes`.
     pub(crate) fn take_remainder(&mut self) -> Result<Vec<u8>> {
         self.check_pending_event(0)?;
-        Ok(std::mem::take(&mut self.buffer))
+        let out = self.pending().to_vec();
+        self.buffer.clear();
+        self.cursor = 0;
+        Ok(out)
     }
 
     pub(crate) fn has_buffered(&self) -> bool {
-        !self.buffer.is_empty()
+        !self.pending().is_empty()
     }
 
     /// Records one token-bearing event and checks `max_token_events`.

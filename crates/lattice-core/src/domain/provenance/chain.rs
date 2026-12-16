@@ -153,9 +153,12 @@ fn published_by(link: &OutboundLink, citing: &[OriginKey]) -> bool {
     Origin::of_url(&link.url).is_ok_and(|origin| citing.contains(&origin.key))
 }
 
+static FOOTNOTE_MARKER_PATTERN: std::sync::LazyLock<Option<Regex>> =
+    std::sync::LazyLock::new(|| Regex::new(r"\[\^?([0-9]{1,3}|[a-z])\]").ok());
+
 /// The footnote markers in a passage: `[3]`, `[^3]`, `[a]`.
 fn footnote_markers(passage: &str) -> Vec<String> {
-    let Ok(pattern) = Regex::new(r"\[\^?([0-9]{1,3}|[a-z])\]") else {
+    let Some(pattern) = FOOTNOTE_MARKER_PATTERN.as_ref() else {
         return Vec::new();
     };
     pattern

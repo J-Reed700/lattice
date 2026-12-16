@@ -34,6 +34,22 @@ impl Ord for ScopedCandidate {
     }
 }
 
+/// Reusable scratch buffers for lock-free full-precision vector rescoring,
+/// avoiding a heap allocation per candidate across `top_k * rescore_factor`.
+pub(super) struct RescoreScratch {
+    full_vector: Vec<f32>,
+    full_vector_bytes: Vec<u8>,
+}
+
+impl RescoreScratch {
+    pub(super) fn new(dimension: usize) -> Self {
+        Self {
+            full_vector: vec![0.0f32; dimension],
+            full_vector_bytes: vec![0u8; dimension.saturating_mul(4)],
+        }
+    }
+}
+
 impl USearchVectorIndex {
     /// The `count` stored vectors nearest to `query`, nearest first, as
     /// parallel key and distance lists.
@@ -41,11 +57,10 @@ impl USearchVectorIndex {
     /// A small index is scanned exactly; see [`EXACT_SEARCH_MAX_VECTORS`]. The
     /// scan has no predicate, so a scoped query ranks every vector and keeps the
     /// in-scope ones. Past that size the graph answers, and the scope runs as a
-    /// predicate inside the traversal: the filter costs a hash lookup per
-    /// visited node instead of a discarded candidate per hit. The predicate
-    /// sees only the USearch key, and it must not panic, because USearch calls
-    /// it back through a plain `extern "C"` trampoline that unwinding would
-    /// cross.
+    /// direct `key_to_document` lookup inside the traversal (one integer lookup
+    /// plus a scope check per visited node, with no per-query allocation). The
+    /// predicate must not panic because USearch calls it through an `extern "C"`
+    /// trampoline.
     pub(super) fn nearest(
         &self,
         state: &KeyState,
@@ -54,19 +69,6 @@ impl USearchVectorIndex {
         scope: Option<&HashSet<String>>,
         full_query: &[f32],
     ) -> Result<(Vec<u64>, Vec<f32>, bool)> {
-        let in_scope = |key: u64, scope: &HashSet<String>| {
-            state
-                .key_to_id
-                .get(&key)
-                .map(|id| {
-                    let doc_id = state
-                        .metadata
-                        .get(id)
-                        .map_or(id.as_str(), |m| &*m.document_id);
-                    scope.contains(doc_id)
-                })
-                .unwrap_or(false)
-        };
         let failed = |e| AppError::InternalError(format!("USearch search failed: {}", e));
 
         let index_size = self.index.size();
@@ -81,23 +83,27 @@ impl USearchVectorIndex {
                     self.exact_scoped(state, query, full_query, count.min(eligible), scope)?;
                 return Ok((keys, distances, true));
             }
-        }
-        if index_size <= self.exact_search_max {
-            let Some(scope) = scope else {
-                let matches = self.index.exact_search(query, count).map_err(failed)?;
-                return Ok((matches.keys, matches.distances, false));
-            };
-            let (keys, distances) = self.exact_scoped(state, query, full_query, count, scope)?;
-            return Ok((keys, distances, true));
+            // `eligible > exact_search_max` implies `index_size > exact_search_max`,
+            // so walk the HNSW graph directly using `key_to_document` without
+            // allocating an O(|scope|) HashSet on every query.
+            let matches = self
+                .index
+                .filtered_search(query, count, |key| {
+                    state
+                        .key_to_document
+                        .get(&key)
+                        .is_some_and(|doc_id| scope.contains(doc_id.as_ref()))
+                })
+                .map_err(failed)?;
+            return Ok((matches.keys, matches.distances, false));
         }
 
-        let matches = match scope {
-            None => self.index.search(query, count),
-            Some(scope) => self
-                .index
-                .filtered_search(query, count, |key| in_scope(key, scope)),
+        if index_size <= self.exact_search_max {
+            let matches = self.index.exact_search(query, count).map_err(failed)?;
+            return Ok((matches.keys, matches.distances, false));
         }
-        .map_err(failed)?;
+
+        let matches = self.index.search(query, count).map_err(failed)?;
         Ok((matches.keys, matches.distances, false))
     }
 
@@ -180,45 +186,43 @@ impl USearchVectorIndex {
             .min(index_size)
     }
 
-    /// Score actually reported for a candidate.
-    ///
-    /// With compression off this is just USearch's cosine distance inverted.
-    /// With compression on, USearch's distance was measured in the lossy space
-    /// and is only a ranking hint, so the authoritative score is the exact
-    /// cosine between the full-precision query and the full-precision stored
-    /// vector. A candidate whose full vector is missing — an index rebuilt by
-    /// an older build, a truncated side store — falls back to the approximate
-    /// score rather than disappearing from the result set.
-    pub(super) fn candidate_similarity(
+    /// Score actually reported for a candidate, reusing caller-owned scratch
+    /// buffers to avoid a heap allocation per candidate during rescoring.
+    pub(super) fn candidate_similarity_into(
         &self,
         key: u64,
         query: &[f32],
         approximate_distance: f32,
+        scratch: &mut RescoreScratch,
     ) -> f32 {
         let approximate = 1.0 - approximate_distance;
         let Some(store) = self.rescore.as_ref() else {
             return approximate;
         };
-        match store.get(key) {
-            // The rescore runs `top_k * rescore_factor` times per query over
-            // full-width vectors, so it gets the SIMD kernel rather than the
-            // scalar one. Both agree to within f32 reassociation noise; see
-            // the property test in `vector_ops`.
-            Some(full) => cosine_similarity_simd(query, &full),
-            None => {
-                tracing::debug!(key, "no full vector to rescore against; using ANN score");
-                approximate
-            }
+        if store.get_into(
+            key,
+            &mut scratch.full_vector,
+            &mut scratch.full_vector_bytes,
+        ) {
+            cosine_similarity_simd(query, &scratch.full_vector)
+        } else {
+            tracing::debug!(key, "no full vector to rescore against; using ANN score");
+            approximate
         }
     }
 
     /// Order results by descending score. Only meaningful after rescoring —
-    /// USearch already returns its own matches sorted.
+    /// USearch already returns its own matches sorted. Non-finite scores (such
+    /// as a NaN distance from a zero vector) sort below every finite hit.
     pub(super) fn sort_by_score_desc<T>(results: &mut [T], score: impl Fn(&T) -> f32) {
-        results.sort_by(|a, b| {
-            score(b)
-                .partial_cmp(&score(a))
-                .unwrap_or(CmpOrdering::Equal)
-        });
+        let finite_or_floor = |item: &T| {
+            let s = score(item);
+            if s.is_finite() {
+                s
+            } else {
+                f32::NEG_INFINITY
+            }
+        };
+        results.sort_by(|a, b| finite_or_floor(b).total_cmp(&finite_or_floor(a)));
     }
 }

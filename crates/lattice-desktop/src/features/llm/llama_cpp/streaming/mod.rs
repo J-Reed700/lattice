@@ -30,7 +30,7 @@ pub(crate) struct Decoder {
     content: String,
     content_loop_checked_at: usize,
     content_filter: ContentFilter,
-    reasoning: BTreeMap<String, String>,
+    reasoning: BTreeMap<&'static str, String>,
     reasoning_loop_checked_at: usize,
     /// Reasoning received since the caller last drained it. The aggregate
     /// above becomes the response's displayable reasoning (it is not
@@ -228,7 +228,7 @@ impl Decoder {
                     self.generated = true;
                 }
                 self.reasoning_delta.push_str(value);
-                let entry = self.reasoning.entry(key.into()).or_default();
+                let entry = self.reasoning.entry(key).or_default();
                 entry.push_str(value);
                 if check_loop(entry, &mut self.reasoning_loop_checked_at, "reasoning") {
                     self.repetition_loop = true;
@@ -303,13 +303,11 @@ impl Decoder {
                         .ok_or_else(|| {
                             AppError::InvalidState("Invalid llama.cpp tool function".into())
                         })?;
-                    let mut value = function
-                        .get(key)
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned();
-                    value.push_str(fragment);
-                    function.insert(key.into(), json!(value));
+                    if let Some(Value::String(existing)) = function.get_mut(key) {
+                        existing.push_str(fragment);
+                    } else {
+                        function.insert(key.into(), Value::String(fragment.to_owned()));
+                    }
                 }
             }
         }
@@ -341,7 +339,7 @@ impl Decoder {
             ("content".into(), json!(content)),
         ]);
         for (key, value) in self.reasoning {
-            message.insert(key, json!(value));
+            message.insert(key.into(), json!(value));
         }
         let has_tools = !self.tool_calls.is_empty();
         if has_tools {

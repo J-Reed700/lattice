@@ -81,20 +81,16 @@ pub(super) fn append_sources_and_remap_citations(
     } else {
         // A single pass prevents replacement chains such as [1] -> [3] then
         // [3] -> [4] from changing the new citation a second time.
-        if let Ok(pattern) = regex::Regex::new(r"\[(\d+)\]") {
-            pattern
-                .replace_all(snippet, |captures: &regex::Captures<'_>| {
-                    captures[1]
-                        .parse::<u32>()
-                        .ok()
-                        .and_then(|id| remapped.get(&id).copied())
-                        .map(|id| format!("[{id}]"))
-                        .unwrap_or_else(|| captures[0].to_string())
-                })
-                .into_owned()
-        } else {
-            snippet.to_string()
-        }
+        lazy_regex::regex!(r"\[(\d+)\]")
+            .replace_all(snippet, |captures: &regex::Captures<'_>| {
+                captures[1]
+                    .parse::<u32>()
+                    .ok()
+                    .and_then(|id| remapped.get(&id).copied())
+                    .map(|id| format!("[{id}]"))
+                    .unwrap_or_else(|| captures[0].to_string())
+            })
+            .into_owned()
     };
 
     let incoming_sources = incoming_sources
@@ -144,10 +140,9 @@ pub(super) fn apply_reference(
     ))
     .map_err(|error| AppError::InternalError(error.to_string()))?;
     let content = pattern.replace_all(&note.content, regex::NoExpand(&request.message_content));
-    let legacy = regex::Regex::new(
-        r"(?s)<!--\s*lattice-capture-start:[^>]+-->\s*(.*?)\s*<!--\s*lattice-capture-end:[^>]+-->",
-    )
-    .map_err(|error| AppError::InternalError(error.to_string()))?;
+    let legacy = lazy_regex::regex!(
+        r"(?s)<!--\s*lattice-capture-start:[^>]+-->\s*(.*?)\s*<!--\s*lattice-capture-end:[^>]+-->"
+    );
     let content = legacy.replace_all(&content, |capture: &regex::Captures<'_>| {
         let inner = capture[1].replace("\r\n", "\n");
         inner
