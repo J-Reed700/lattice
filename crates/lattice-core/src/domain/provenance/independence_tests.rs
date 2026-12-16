@@ -157,3 +157,11 @@ fn passage_merges_find_syndicated_paragraphs() {
     );
     assert_eq!(merges, vec![("a".to_string(), "b".to_string())]);
 }
+
+#[test]
+fn static_bare_url_regex_compiles() {
+    assert!(
+        BARE_URL_PATTERN.is_some(),
+        "bare URL stripping regex must compile cleanly"
+    );
+}

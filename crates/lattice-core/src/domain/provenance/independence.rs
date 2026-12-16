@@ -467,6 +467,10 @@ fn splitmix64(state: u64) -> u64 {
 }
 
 /// Markdown links become their anchors and bare URLs go: a link target is
+static BARE_URL_PATTERN: std::sync::LazyLock<Option<Regex>> =
+    std::sync::LazyLock::new(|| Regex::new(r"https?://\S+").ok());
+
+/// Strip markdown link targets and bare URLs so resemblance compares prose, not
 /// where text points, not text it shares. Links are read by the one link
 /// reader (`markdown_links`).
 fn strip_link_targets(text: &str) -> String {
@@ -480,9 +484,9 @@ fn strip_link_targets(text: &str) -> String {
         at = link.end_byte;
     }
     plain.push_str(text.get(at..).unwrap_or_default());
-    match Regex::new(r"https?://\S+") {
-        Ok(urls) => urls.replace_all(&plain, " ").into_owned(),
-        Err(_) => plain,
+    match BARE_URL_PATTERN.as_ref() {
+        Some(urls) => urls.replace_all(&plain, " ").into_owned(),
+        None => plain,
     }
 }
 
