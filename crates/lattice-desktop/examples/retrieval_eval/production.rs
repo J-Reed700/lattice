@@ -47,6 +47,7 @@ use lattice::features::indexing::engine::chunker::{
     context_prefix, ChunkerConfig, SemanticChunker,
 };
 use lattice::features::indexing::engine::metadata_extractor::extract_metadata;
+use lattice::features::indexing::use_cases::prepare_structured;
 use lattice::features::search::engine::reranker::Reranker;
 use lattice::features::search::engine::text_search::SqliteTextSearch;
 use lattice::features::search::use_cases::HybridSearchUseCase;
@@ -54,13 +55,17 @@ use lattice::infrastructure::ml::tokenizer::load_tokenizer;
 use lattice::infrastructure::persistence::repositories::ChunkRepository;
 use lattice::infrastructure::vector_index::{USearchVectorIndex, VectorIndexCompression};
 use lattice_core::application::contracts::search::{
-    BranchKind, RerankOptions, SearchModeDto, SearchRequestDto,
+    BranchKind, FusionStrategy, RerankOptions, SearchModeDto, SearchRequestDto,
 };
 use lattice_core::application::contracts::settings::RetrievalTuningSettingsDto;
 use lattice_core::application::ports::vector_search_port::VectorIndexEntry;
 use lattice_core::application::ports::{EmbeddingPort, VectorSearchPort};
-use lattice_core::domain::value_objects::ContextualizedChunk;
+use lattice_core::domain::entities::Document as DomainDocument;
+use lattice_core::domain::value_objects::{
+    Checksum, ChunkingStrategy, ContextualizedChunk, FileMetadata,
+};
 use lattice_core::shared::persistence::Database;
+use lattice_core::shared::types::ValidatedFilePath;
 use sqlx::sqlite::SqlitePoolOptions;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
@@ -226,6 +231,27 @@ pub struct Ranking {
     pub reranked: bool,
 }
 
+/// Which chunker prepares fixture documents in production mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ChunkerMode {
+    /// The shipped desktop chunker (`embedding_input::prepare_structured`):
+    /// structure-aware heading spans + embedder `InputPolicy` splitting.
+    #[default]
+    Structured,
+    /// Historical `SemanticChunker` (800-token sliding window), retained so
+    /// older baselines remain reproducible.
+    Legacy,
+}
+
+impl ChunkerMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            ChunkerMode::Structured => "structured",
+            ChunkerMode::Legacy => "legacy",
+        }
+    }
+}
+
 /// Index and fusion settings for one production run.
 #[derive(Debug, Clone)]
 pub struct IndexOptions {
@@ -235,6 +261,8 @@ pub struct IndexOptions {
     /// Branch weights of the hybrid request; the application uses 0.7 / 0.3.
     pub vector_weight: f32,
     pub keyword_weight: f32,
+    pub fusion_strategy: FusionStrategy,
+    pub chunker: ChunkerMode,
     pub fts_header: FtsHeader,
     /// Candidates the cross-encoder scores, with the fused pool widened to at least that many.
     /// `None` keeps chat's default cap over the default pool.
@@ -255,6 +283,8 @@ impl ProductionIndex {
             rrf_k,
             vector_weight,
             keyword_weight,
+            fusion_strategy,
+            chunker: chunker_mode,
             fts_header,
             rerank_depth,
         } = options;
@@ -272,8 +302,13 @@ impl ProductionIndex {
         sqlx::raw_sql(SCHEMA).execute(&pool).await?;
         sqlx::raw_sql(fts_header.trigger()).execute(&pool).await?;
 
-        let tokenizer = Arc::new(load_tokenizer(tokenizer)?);
-        let chunker = SemanticChunker::new(tokenizer, ChunkerConfig::default())?;
+        let legacy_chunker = match chunker_mode {
+            ChunkerMode::Legacy => {
+                let tokenizer = Arc::new(load_tokenizer(tokenizer)?);
+                Some(SemanticChunker::new(tokenizer, ChunkerConfig::default())?)
+            }
+            ChunkerMode::Structured => None,
+        };
         let dimension = EmbeddingPort::dimension(&*model);
         // `VectorIndexCompression::None` is what `USearchVectorIndex::new` passes, so an
         // uncompressed run builds byte-for-byte the index it built before this flag existed.
@@ -304,8 +339,12 @@ impl ProductionIndex {
             .execute(&pool)
             .await?;
 
-            let prepared =
-                prepare_chunks(&model, &chunker, &title, &file_name, &document.text).await?;
+            let prepared = match legacy_chunker.as_ref() {
+                Some(chunker) => {
+                    prepare_chunks(&model, chunker, &title, &file_name, &document.text).await?
+                }
+                None => prepare_structured_chunks(&model, &title, &document.text).await?,
+            };
             // The texts `IndexingActor` hands the embedder: prefix plus chunk, once each.
             let contextualized: Vec<ContextualizedChunk> =
                 prepared.iter().map(|p| p.chunk.clone()).collect();
@@ -375,7 +414,8 @@ impl ProductionIndex {
             Arc::new(SqliteTextSearch::new(db.clone()).with_header_weight(fts_header.weight())),
         )
         .with_chunk_repository(Arc::new(ChunkRepository::new(db.clone())))
-        .with_rrf_k(rrf_k);
+        .with_rrf_k(rrf_k)
+        .with_fusion_strategy(fusion_strategy);
         let reranks = reranker.is_some();
         if let Some(reranker) = reranker {
             search = search.with_reranker(reranker);
@@ -706,7 +746,63 @@ async fn embed_chunks(
     model.embed_batch(&texts).await
 }
 
-/// `IndexingActor::process_file`'s chunk preparation, over an in-memory document.
+/// Shipped desktop chunk preparation (`embedding_input::prepare_structured`),
+/// over an in-memory document. Uses the fixture's `title` as the file stem so
+/// headers carry realistic document names rather than dataset ids.
+async fn prepare_structured_chunks(
+    model: &LlamaEmbeddingService,
+    title: &str,
+    text: &str,
+) -> Result<Vec<PreparedChunk>, Box<dyn std::error::Error>> {
+    use sha2::{Digest, Sha256};
+
+    let display_name = if title.ends_with(".md") {
+        title.to_owned()
+    } else {
+        format!("{title}.md")
+    };
+    let hash = hex::encode(Sha256::digest(text.as_bytes()));
+    let now = chrono::Utc::now();
+    let metadata = FileMetadata::new(
+        display_name.clone(),
+        "text/markdown".to_owned(),
+        i64::try_from(text.len())?,
+        now,
+    )?;
+    let domain_doc = DomainDocument::from_file(
+        ValidatedFilePath::new(PathBuf::from(format!("/eval/{display_name}")))?,
+        metadata,
+        Checksum::new(hash)?,
+        text.to_owned(),
+        ChunkingStrategy::default(),
+    )?;
+    let prepared_doc = prepare_structured(domain_doc, model, &[]).await?;
+    Ok(prepared_doc
+        .chunks()
+        .iter()
+        .enumerate()
+        .map(|(index, chunk)| {
+            let prefix = chunk
+                .context_prefix()
+                .map(|p| p.trim_end_matches('\n').to_owned())
+                .unwrap_or_default();
+            PreparedChunk {
+                chunk: ContextualizedChunk {
+                    contextualized_content: chunk.embedding_text(),
+                    original_content: chunk.content().to_owned(),
+                    context_prefix: prefix,
+                    chunk_index: index,
+                    token_count: chunk.token_count().max(0) as usize,
+                    start_idx: chunk.start_char().unwrap_or(0),
+                    end_idx: chunk.end_char().unwrap_or(chunk.content().len()),
+                },
+                section: chunk.section().map(str::to_owned),
+            }
+        })
+        .collect())
+}
+
+/// `IndexingActor::process_file`'s legacy chunk preparation, over an in-memory document.
 async fn prepare_chunks(
     model: &LlamaEmbeddingService,
     chunker: &SemanticChunker,

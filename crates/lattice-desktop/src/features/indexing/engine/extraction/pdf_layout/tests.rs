@@ -12,6 +12,7 @@ fn run(x: f32, y: f32, size: f32, text: &str) -> Run {
         size,
         bold: false,
         measured: false,
+        rotated: false,
         text: text.into(),
     }
 }
@@ -33,7 +34,7 @@ fn body_size_is_the_size_that_sets_the_most_characters() {
         run(50.0, 640.0, 10.0, "another paragraph of body text here"),
     ]))];
 
-    assert_eq!(body_size(&pages), 10.0);
+    assert_eq!(DocumentTypography::analyze(&pages).body, 10.0);
 }
 
 #[test]
@@ -255,4 +256,143 @@ fn a_font_without_metrics_falls_back_to_estimates() {
 fn bold_names_are_recognised_through_subset_prefixes() {
     assert!(looks_bold(b"ABCDEF+Helvetica-Bold"));
     assert!(!looks_bold(b"Helvetica"));
+}
+
+#[test]
+fn rotated_margin_stamp_does_not_steal_top_heading_tier() {
+    let mut stamp = run(20.0, 300.0, 24.0, "arXiv:2407.21783v3 [cs.AI]");
+    stamp.rotated = true;
+    let pages = vec![page(group_lines(vec![
+        stamp,
+        run(50.0, 700.0, 18.0, "The Llama 3 Herd of Models"),
+        run(50.0, 660.0, 13.0, "1 Introduction"),
+        run(
+            50.0,
+            640.0,
+            10.0,
+            "Body text establishing the upright document body size clearly.",
+        ),
+        run(
+            50.0,
+            620.0,
+            10.0,
+            "More upright body text so rotated watermarks never dominate.",
+        ),
+    ]))];
+
+    let rendered = render(&pages).first().cloned().unwrap_or_default();
+
+    assert!(
+        rendered.contains("arXiv:2407.21783v3 [cs.AI]"),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("# arXiv:2407.21783v3"),
+        "rotated margin stamp must not become a heading: {rendered}"
+    );
+    assert!(
+        rendered.contains("## The Llama 3 Herd of Models"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("### 1 Introduction"), "{rendered}");
+}
+
+#[test]
+fn landscape_pdf_keeps_rotated_headings_when_rotated_text_dominates() {
+    let rotated_run = |y: f32, size: f32, text: &str| {
+        let mut r = run(50.0, y, size, text);
+        r.rotated = true;
+        r
+    };
+    let pages = vec![page(group_lines(vec![
+        rotated_run(700.0, 18.0, "Quarterly Landscape Report"),
+        rotated_run(660.0, 14.0, "1 Revenue Breakdown"),
+        rotated_run(
+            640.0,
+            10.0,
+            "Every line on this landscape page is rotated ninety degrees in the PDF stream.",
+        ),
+        rotated_run(
+            620.0,
+            10.0,
+            "Because rotated text dominates the document, headings and body size must stay intact.",
+        ),
+    ]))];
+
+    let rendered = render(&pages).first().cloned().unwrap_or_default();
+
+    assert!(
+        rendered.contains("## Quarterly Landscape Report"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("### 1 Revenue Breakdown"), "{rendered}");
+    assert!(!rendered.contains("# Every line"), "{rendered}");
+}
+
+#[test]
+fn same_tier_numbered_pdf_headings_nest_monotonically() {
+    let pages = vec![page(group_lines(vec![
+        run(50.0, 720.0, 20.0, "Technical Paper"),
+        run(50.0, 680.0, 13.0, "3 Pre-Training"),
+        run(50.0, 660.0, 13.0, "3.1 Pre-Training Data"),
+        run(50.0, 640.0, 13.0, "3.1.1 Web Data Curation"),
+        run(50.0, 620.0, 13.0, "References"),
+        run(
+            50.0,
+            580.0,
+            10.0,
+            "Ordinary body text establishing ten point as the document body size.",
+        ),
+        run(
+            50.0,
+            560.0,
+            10.0,
+            "More body text so the ten point bucket clearly dominates character count.",
+        ),
+    ]))];
+
+    let rendered = render(&pages).first().cloned().unwrap_or_default();
+
+    assert!(rendered.contains("## Technical Paper\n"), "{rendered}");
+    assert!(rendered.contains("### 3 Pre-Training\n"), "{rendered}");
+    assert!(
+        rendered.contains("#### 3.1 Pre-Training Data\n"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("##### 3.1.1 Web Data Curation\n"),
+        "{rendered}"
+    );
+    // Unnumbered sibling at the same font tier stays at the base tier.
+    assert!(rendered.contains("### References"), "{rendered}");
+}
+
+#[test]
+fn distinct_tier_numbered_pdf_headings_preserve_unnumbered_child_nesting() {
+    let mut bold_child = run(50.0, 630.0, 10.0, "Sources");
+    bold_child.bold = true;
+    let pages = vec![page(group_lines(vec![
+        run(50.0, 720.0, 20.0, "Report"),
+        run(50.0, 680.0, 14.0, "3 Pre-Training"),
+        run(50.0, 655.0, 12.0, "3.1 Data"),
+        bold_child,
+        run(
+            50.0,
+            600.0,
+            10.0,
+            "Ordinary body text establishing ten point as the document body size.",
+        ),
+        run(
+            50.0,
+            580.0,
+            10.0,
+            "More ordinary body text so bold stands out and body size is ten point.",
+        ),
+    ]))];
+
+    let rendered = render(&pages).first().cloned().unwrap_or_default();
+
+    assert!(rendered.contains("### 3 Pre-Training\n"), "{rendered}");
+    assert!(rendered.contains("#### 3.1 Data\n"), "{rendered}");
+    assert!(rendered.contains("##### Sources\n"), "{rendered}");
 }

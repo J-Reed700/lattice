@@ -736,3 +736,40 @@ async fn compressed_pdf_page_cannot_exceed_decoded_stream_budget() {
         .await
         .is_err());
 }
+
+#[test]
+fn assemble_normalizes_ligatures_across_layout_fallback_and_ocr_pages_with_exact_ranges() {
+    let pages = vec![
+        PageText {
+            page: 1,
+            text: "Modern artiﬁcial ﬂagship efﬁcient".into(),
+            needs_ocr: false,
+            from_ocr: false,
+        },
+        PageText {
+            page: 2,
+            text: "diﬀerent baﬄe trans\u{00AD}former\u{00A0}weights".into(),
+            needs_ocr: false,
+            from_ocr: true,
+        },
+    ];
+
+    let (text, ranges) = assemble(&pages);
+
+    assert_eq!(
+        text,
+        "Modern artificial flagship efficient\ndifferent baffle transformer weights"
+    );
+    assert_eq!(ranges.len(), 2);
+    assert_eq!(
+        &text[ranges[0].1..ranges[0].2],
+        "Modern artificial flagship efficient"
+    );
+    assert_eq!(
+        &text[ranges[1].1..ranges[1].2],
+        "\ndifferent baffle transformer weights"
+    );
+    assert_eq!(ranges[0].1, 0);
+    assert_eq!(ranges[0].2, ranges[1].1);
+    assert_eq!(ranges[1].2, text.len());
+}

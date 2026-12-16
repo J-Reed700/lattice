@@ -56,6 +56,15 @@ impl Matrix {
             1.0
         }
     }
+
+    /// Whether the linear part rotates the baseline significantly away from
+    /// horizontal (e.g. a 90° vertical margin stamp or 45° diagonal watermark),
+    /// while leaving typical italic/oblique shears (~12° → 0.21) upright.
+    fn is_rotated(&self) -> bool {
+        let diag = self.a.abs().max(self.d.abs());
+        let off_diag = self.b.abs().max(self.c.abs());
+        off_diag > diag * 0.25
+    }
 }
 
 fn number(operands: &[Object], index: usize) -> f32 {
@@ -301,8 +310,61 @@ fn show_text(
             size: state.size * scale,
             bold: font.bold,
             measured: font.widths.measured,
+            rotated: render_matrix.is_rotated(),
             text,
         },
         advance,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Matrix;
+
+    #[test]
+    fn matrix_is_rotated_distinguishes_italic_shear_from_real_rotation() {
+        // Upright identity and uniformly scaled text are not rotated.
+        assert!(!Matrix::IDENTITY.is_rotated());
+        let scaled = Matrix {
+            a: 12.0,
+            b: 0.0,
+            c: 0.0,
+            d: 12.0,
+            e: 72.0,
+            f: 700.0,
+        };
+        assert!(!scaled.is_rotated());
+
+        // Typical italic/oblique slant (~12°, tan(12°) ≈ 0.2126) stays upright.
+        let oblique = Matrix {
+            a: 10.0,
+            b: 0.0,
+            c: 2.13,
+            d: 10.0,
+            e: 72.0,
+            f: 680.0,
+        };
+        assert!(!oblique.is_rotated());
+
+        // 90° vertical margin stamp and 45° diagonal watermark are rotated.
+        let vertical = Matrix {
+            a: 0.0,
+            b: 1.0,
+            c: -1.0,
+            d: 0.0,
+            e: 20.0,
+            f: 300.0,
+        };
+        assert!(vertical.is_rotated());
+
+        let diagonal = Matrix {
+            a: 0.707,
+            b: 0.707,
+            c: -0.707,
+            d: 0.707,
+            e: 100.0,
+            f: 400.0,
+        };
+        assert!(diagonal.is_rotated());
+    }
 }

@@ -241,6 +241,7 @@ mod tests {
         RankedBranch {
             kind,
             weight,
+            score_floor: 0.0,
             results: passages
                 .iter()
                 .map(|(id, document)| passage(id, document))
