@@ -61,6 +61,7 @@ impl KeptNames {
         }
         let mine = Arc::new(TurnNames::open(Arc::clone(&self.store), conversation_id).await?);
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.retain(|_, weak| weak.strong_count() > 0);
         if let Some(live) = open.get(conversation_id).and_then(Weak::upgrade) {
             return Ok(live);
         }

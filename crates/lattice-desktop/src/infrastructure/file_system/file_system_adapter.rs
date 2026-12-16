@@ -176,11 +176,13 @@ impl FileSystemAdapter {
         use std::process::Command;
 
         let path_buf = path.to_path_buf();
-        tokio::task::spawn_blocking(move || {
+        let status = tokio::task::spawn_blocking(move || {
+            // `open -R` hands off to LaunchServices and exits promptly; `.status()`
+            // reaps the child so no `<defunct>` zombie is left behind.
             Command::new("open")
                 .arg("-R")
                 .arg(path_buf.as_os_str())
-                .spawn()
+                .status()
         })
         .await
         .map_err(|e| {
@@ -198,6 +200,13 @@ impl FileSystemAdapter {
             }
         })?;
 
+        if !status.success() {
+            return Err(AppError::Io {
+                message: format!("Finder reveal exited with status {}", status),
+                kind: format!("{:?}", std::io::ErrorKind::Other),
+            });
+        }
+
         debug!("Revealed file in Finder: {:?}", path);
         Ok(())
     }
@@ -205,24 +214,19 @@ impl FileSystemAdapter {
     // detached-process: the file manager keeps running after Lattice quits
     #[cfg(all(not(target_os = "windows"), not(target_os = "macos"), not(test)))]
     async fn reveal_with_system(path: &Path) -> Result<()> {
-        use std::process::Command;
-
-        // On Linux, most file managers don't support file selection
-        // Open the containing directory instead
+        // On Linux, most file managers don't support file selection.
+        // Open the containing directory instead. `tokio::process::Command`
+        // registers dropped children with Tokio's SIGCHLD orphan reaper so
+        // `xdg-open` never leaves a `<defunct>` zombie while keeping the
+        // file manager detached (`kill_on_drop` defaults to `false`).
         let dir = path
             .parent()
             .ok_or_else(|| AppError::InvalidInput("Cannot get parent directory".to_string()))?
             .to_path_buf();
 
-        tokio::task::spawn_blocking(move || Command::new("xdg-open").arg(dir.as_os_str()).spawn())
-            .await
-            .map_err(|e| {
-                error!("Failed to spawn blocking task for reveal: {}", e);
-                AppError::Io {
-                    message: e.to_string(),
-                    kind: format!("{:?}", std::io::ErrorKind::Other),
-                }
-            })?
+        let _child = tokio::process::Command::new("xdg-open")
+            .arg(dir.as_os_str())
+            .spawn()
             .map_err(|e| {
                 error!("Failed to open directory: {}", e);
                 AppError::Io {

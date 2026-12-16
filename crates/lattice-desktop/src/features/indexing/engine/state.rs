@@ -1,8 +1,9 @@
 use super::progress::{IndexProgress, ProgressTracker};
+use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use tokio::sync::{broadcast, Notify};
 
 /// One file that failed during the current indexing run.
@@ -62,19 +63,8 @@ impl IndexingState {
 
     /// Reset state for a new indexing job
     pub fn reset(&self) {
-        if let Ok(_tracker) = self.tracker.write() {
-            // Re-create tracker to clear state but keep subscribers?
-            // ProgressTracker doesn't have reset(), but start_scanning() resets state.
-            // Let's rely on start_scanning for now, or add reset to ProgressTracker.
-            // For now, we'll just ensure it's in a clean state.
-            // Ideally we'd replace the tracker but keep the channel...
-            // ProgressTracker::new creates a NEW channel. We don't want that if we have subscribers.
-            // We should use start_scanning() to reset for a new job.
-        }
         self.cancellation_requested.store(false, Ordering::SeqCst);
-        if let Ok(mut failures) = self.failures.write() {
-            failures.clear();
-        }
+        self.failures.write().clear();
         // A new run never starts paused.
         self.resume();
     }
@@ -82,9 +72,7 @@ impl IndexingState {
     /// Signal cancellation
     pub fn cancel(&self) {
         self.cancellation_requested.store(true, Ordering::SeqCst);
-        if let Ok(mut tracker) = self.tracker.write() {
-            tracker.cancel();
-        }
+        self.tracker.write().cancel();
         // Wake a paused run so it can observe the cancellation instead of
         // parking forever on the resume notification.
         self.resume();
@@ -108,33 +96,23 @@ impl IndexingState {
             failed_at: chrono::Utc::now().to_rfc3339(),
         };
 
-        if let Ok(mut failures) = self.failures.write() {
-            failures.push_front(failure);
-        }
+        self.failures.write().push_front(failure);
     }
 
     /// Newest first. Empty when nothing has failed since the last `reset()`.
     pub fn failures(&self) -> Vec<IndexingFailure> {
-        self.failures
-            .read()
-            .map(|f| f.iter().cloned().collect())
-            .unwrap_or_default()
+        self.failures.read().iter().cloned().collect()
     }
 
     /// Up to `limit` most recent failures (newest first) for bounded IPC polling
     /// snapshots, without discarding older failures held in memory.
     pub fn recent_failures(&self, limit: usize) -> Vec<IndexingFailure> {
-        self.failures
-            .read()
-            .map(|f| f.iter().take(limit).cloned().collect())
-            .unwrap_or_default()
+        self.failures.read().iter().take(limit).cloned().collect()
     }
 
     /// Drop one failure once the user has retried or removed it.
     pub fn clear_failure(&self, path: &str) {
-        if let Ok(mut failures) = self.failures.write() {
-            failures.retain(|f| f.path != path);
-        }
+        self.failures.write().retain(|f| f.path != path);
     }
 
     /// Pause the directory-index loop.
@@ -182,71 +160,49 @@ impl IndexingState {
 
     /// Update progress: start scanning
     pub fn start_scanning(&self) {
-        if let Ok(mut tracker) = self.tracker.write() {
-            tracker.start_scanning();
-        }
+        self.tracker.write().start_scanning();
     }
 
     /// Update progress: set total files and switch to processing
     pub fn set_total_files(&self, total: usize) {
-        if let Ok(mut tracker) = self.tracker.write() {
-            tracker.set_total(total);
-        }
+        self.tracker.write().set_total(total);
     }
 
     /// Update progress: current file being processed
     pub fn set_current_file(&self, path: String) {
-        if let Ok(mut tracker) = self.tracker.write() {
-            tracker.update_current_file(std::path::PathBuf::from(path));
-        }
+        self.tracker
+            .write()
+            .update_current_file(std::path::PathBuf::from(path));
     }
 
     /// Update progress: file processed successfully
     pub fn file_processed(&self) {
-        if let Ok(mut tracker) = self.tracker.write() {
-            tracker.increment_processed();
-        }
+        self.tracker.write().increment_processed();
     }
 
     /// Update progress: file failed
     pub fn file_failed(&self) {
-        if let Ok(mut tracker) = self.tracker.write() {
-            tracker.increment_failed();
-        }
+        self.tracker.write().increment_failed();
     }
 
     /// Update progress: job complete
     pub fn complete(&self) {
-        if let Ok(mut tracker) = self.tracker.write() {
-            tracker.complete();
-        }
+        self.tracker.write().complete();
     }
 
     /// Update progress: error occurred
     pub fn error(&self, message: String) {
-        if let Ok(mut tracker) = self.tracker.write() {
-            tracker.error(message);
-        }
+        self.tracker.write().error(message);
     }
 
     /// Get current progress snapshot
     pub fn get_snapshot(&self) -> IndexProgress {
-        self.tracker
-            .read()
-            .map(|t| t.get_current())
-            .unwrap_or_else(|_| IndexProgress::new())
+        self.tracker.read().get_current()
     }
 
     /// Subscribe to progress events
     pub fn subscribe(&self) -> broadcast::Receiver<IndexProgress> {
-        self.tracker
-            .read()
-            .map(|t| t.subscribe())
-            .unwrap_or_else(|_| {
-                // Fallback if lock fails (shouldn't happen)
-                let (_tx, rx) = broadcast::channel(1);
-                rx
-            })
+        self.tracker.read().subscribe()
     }
 }
 

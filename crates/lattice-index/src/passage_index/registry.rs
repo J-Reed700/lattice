@@ -35,15 +35,21 @@ pub struct Inspected {
 
 /// Every index directory under `base`.
 pub async fn list(base: &Path) -> Vec<Entry> {
-    let Ok(entries) = std::fs::read_dir(base) else {
-        return Vec::new();
-    };
-    let mut indexes = Vec::new();
-    for entry in entries.filter_map(|entry| entry.ok()) {
-        let dir = entry.path();
-        if !dir.is_dir() {
-            continue;
-        }
+    let base = base.to_path_buf();
+    let dirs = tokio::task::spawn_blocking(move || {
+        let Ok(entries) = std::fs::read_dir(&base) else {
+            return Vec::new();
+        };
+        entries
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|dir| dir.is_dir())
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    let mut indexes = Vec::with_capacity(dirs.len());
+    for dir in dirs {
         let meta = read_meta_of(&dir).await;
         indexes.push(Entry { dir, meta });
     }

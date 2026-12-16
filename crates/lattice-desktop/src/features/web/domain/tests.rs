@@ -359,3 +359,19 @@ fn test_to_absolute_prevents_path_traversal() {
 
     std::fs::remove_dir_all(&temp_dir).ok();
 }
+
+#[test]
+fn test_archive_path_handles_short_and_non_ascii_doc_ids_without_panicking() {
+    let url = Url::parse("https://example.com/article").unwrap();
+
+    let short_id = DocumentId::from_string("abc".to_string()).unwrap();
+    let short_path = WebArchivePath::new(&url, "Test Title", &short_id).unwrap();
+    assert!(short_path.as_str().ends_with("-abc.md"));
+
+    let unicode_id = DocumentId::from_string("éééé1234".to_string()).unwrap();
+    let unicode_path = WebArchivePath::new(&url, "Test Title", &unicode_id).unwrap();
+    assert!(unicode_path.as_str().ends_with("-1234.md"));
+
+    let no_ascii_id = DocumentId::from_string("éééé".to_string()).unwrap();
+    assert!(WebArchivePath::new(&url, "Test Title", &no_ascii_id).is_err());
+}

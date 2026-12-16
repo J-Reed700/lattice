@@ -77,11 +77,12 @@ pub async fn download_reranker_impl(
         return Ok(RerankerStatusDto::new(true, &gguf));
     }
 
-    // The old downloader's partial file is never resumed; drop it.
-    match std::fs::remove_file(gguf.with_extension("tmp")) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => tracing::warn!(%error, "Could not remove the old reranker partial file"),
+    // The old downloader's partial file is never resumed; drop it off the async worker.
+    let old_tmp = gguf.with_extension("tmp");
+    if let Err(error) = tokio::fs::remove_file(&old_tmp).await {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(%error, "Could not remove the old reranker partial file");
+        }
     }
 
     let request = DownloadRequest::pinned(
@@ -136,7 +137,7 @@ pub async fn remove_reranker_impl(
     }
 
     for leftover in [part_path(&gguf), gguf.with_extension("tmp")] {
-        match std::fs::remove_file(&leftover) {
+        match tokio::fs::remove_file(&leftover).await {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => tracing::warn!(
@@ -149,7 +150,7 @@ pub async fn remove_reranker_impl(
 
     // The GGUF goes last: while it exists `download_reranker_impl` refuses to
     // start a download, so no new `.part` can appear while the leftovers go.
-    match std::fs::remove_file(&gguf) {
+    match tokio::fs::remove_file(&gguf).await {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {

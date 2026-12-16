@@ -128,7 +128,17 @@ impl WebArchivePath {
         // Sanitize title
         let sanitized_title = sanitize_title(title);
 
-        let short_uuid = &doc_id.as_str()[..8];
+        let short_uuid: String = doc_id
+            .as_str()
+            .chars()
+            .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-')
+            .take(8)
+            .collect();
+        if short_uuid.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Document ID must contain at least one ASCII alphanumeric character".to_string(),
+            ));
+        }
 
         // Format: {domain}/{sanitized-title}-{short-uuid}.md
         let filename = format!("{}-{}.md", sanitized_title, short_uuid);

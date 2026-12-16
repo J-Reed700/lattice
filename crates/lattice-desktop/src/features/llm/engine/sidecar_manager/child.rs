@@ -6,9 +6,10 @@
 //! dropped (runtime shutdown) the `Child` drops and `kill_on_drop` ends the
 //! process.
 
-use lattice_core::shared::process::BoundCommand;
+use lattice_core::shared::process::{terminate_gracefully, BoundCommand};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::sync::mpsc::{channel, Receiver, Sender};
 use tokio::sync::Notify;
@@ -16,6 +17,13 @@ use tokio::sync::Notify;
 /// Output is read as fast as the consumer drains it; one slot keeps a stalled
 /// consumer from letting the pipes buffer without bound.
 const EVENT_CHANNEL_CAPACITY: usize = 1;
+/// Graceful shutdown window before escalating `SIGTERM` to `SIGKILL`, so
+/// `llama-server` can release GPU allocations cleanly.
+const GRACEFUL_KILL_TIMEOUT: Duration = Duration::from_secs(2);
+/// OOM protection against a crashing or misbehaving child emitting newline-free
+/// or binary output: emit a chunk once a single line reaches 1 MiB rather than
+/// letting `Vec<u8>` grow without bound.
+const MAX_LINE_BYTES: usize = 1024 * 1024;
 
 /// How a process ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,8 +106,7 @@ async fn wait_or_kill(
     let status = tokio::select! {
         status = child.wait() => status?,
         () = kill.notified() => {
-            let _ = child.start_kill();
-            child.wait().await?
+            terminate_gracefully(child, GRACEFUL_KILL_TIMEOUT).await?
         }
     };
     Ok(ExitReport {
@@ -130,7 +137,9 @@ async fn read_pipe<R: AsyncRead + Unpin>(
         match read_line(&mut reader, &mut line).await {
             Ok(0) => break,
             Ok(_) => {
-                let _ = tx.send(wrap(line)).await;
+                if tx.send(wrap(line)).await.is_err() {
+                    break;
+                }
             }
             Err(err) => {
                 let _ = tx.send(ServerEvent::Error(err.to_string())).await;
@@ -141,29 +150,37 @@ async fn read_pipe<R: AsyncRead + Unpin>(
 }
 
 /// Reads up to and including the first `\n` in the buffered data; failing
-/// that, up to and including the first `\r`; failing that, everything buffered,
-/// continuing until one of those or EOF. The log readers trim the terminator.
+/// that, up to and including the first `\r`; failing that, up to
+/// `MAX_LINE_BYTES` bytes per emitted chunk so newline-free output cannot OOM
+/// the host. The log readers trim the terminator.
 async fn read_line<R: AsyncBufRead + Unpin>(
     reader: &mut R,
     line: &mut Vec<u8>,
 ) -> std::io::Result<usize> {
     let mut read = 0;
     loop {
+        let remaining = MAX_LINE_BYTES.saturating_sub(line.len());
+        if remaining == 0 {
+            return Ok(read);
+        }
         let (done, used) = {
             let available = reader.fill_buf().await?;
-            let end = available
+            let capped = available
+                .get(..available.len().min(remaining))
+                .unwrap_or(available);
+            let end = capped
                 .iter()
                 .position(|byte| *byte == b'\n')
-                .or_else(|| available.iter().position(|byte| *byte == b'\r'))
+                .or_else(|| capped.iter().position(|byte| *byte == b'\r'))
                 .map(|index| index + 1);
             match end {
                 Some(end) => {
-                    line.extend_from_slice(available.get(..end).unwrap_or_default());
+                    line.extend_from_slice(capped.get(..end).unwrap_or_default());
                     (true, end)
                 }
                 None => {
-                    line.extend_from_slice(available);
-                    (false, available.len())
+                    line.extend_from_slice(capped);
+                    (line.len() >= MAX_LINE_BYTES, capped.len())
                 }
             }
         };
