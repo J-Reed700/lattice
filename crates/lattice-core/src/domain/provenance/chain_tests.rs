@@ -92,3 +92,11 @@ fn a_chain_goes_on_only_through_new_non_primary_clusters() {
         &seen
     ));
 }
+
+#[test]
+fn static_footnote_marker_regex_compiles() {
+    assert!(
+        FOOTNOTE_MARKER_PATTERN.is_some(),
+        "footnote marker regex must compile cleanly"
+    );
+}

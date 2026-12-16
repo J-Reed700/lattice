@@ -682,6 +682,12 @@ impl ConversationRepository {
         let (Some(embedder), Some(vector)) = (&self.memory_embedding, vector) else {
             return scores;
         };
+        if vector.is_empty()
+            || vector.iter().any(|v| !v.is_finite())
+            || vector.iter().all(|&v| v == 0.0)
+        {
+            return scores;
+        }
         #[derive(sqlx::FromRow)]
         struct VectorRow {
             item_id: String,
@@ -697,6 +703,7 @@ impl ConversationRepository {
         // Every applicable item's evidence is scored, a page at a time, each
         // page sized so its vectors stay within a fixed amount of memory.
         let page = (32 * 1024 * 1024 / (vector.len().max(1) * 4)).max(1) as i64;
+        let mut stored = Vec::with_capacity(vector.len());
         let mut offset = 0i64;
         loop {
             let sql = format!("SELECT e.item_id,v.embedding FROM conversation_memory_evidence e JOIN conversation_memory_items i ON i.id=e.item_id JOIN conversations c ON c.id=i.conversation_id JOIN conversation_messages m ON m.id=e.message_id AND m.conversation_id=i.conversation_id JOIN conversation_memory_vectors v ON v.message_id=m.id AND v.content=m.content LEFT JOIN conversation_memory_attributes a ON a.item_id=i.id WHERE {readable} AND i.state='active' AND COALESCE(a.forgotten,0)=0 AND v.embedding_model=? AND v.dimension=? ORDER BY i.updated_at DESC, e.item_id, e.ordinal LIMIT ? OFFSET ?");
@@ -714,12 +721,15 @@ impl ConversationRepository {
             let Ok(rows) = rows else { break };
             let read = rows.len() as i64;
             for row in rows {
-                if let Ok(stored) =
-                    lattice_core::shared::persistence::embedding_encoding::decode_embedding(
-                        &row.embedding,
-                    )
+                if lattice_core::shared::persistence::embedding_encoding::decode_embedding_into(
+                    &row.embedding,
+                    &mut stored,
+                )
+                .is_ok()
                 {
-                    if let Some(score) = super::memory_semantic::cosine(vector, &stored) {
+                    if let Some(score) =
+                        super::memory_semantic::cosine_finite_query(vector, &stored)
+                    {
                         let previous = scores.entry(row.item_id).or_insert(0.0_f32);
                         *previous = previous.max(score);
                     }

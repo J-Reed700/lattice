@@ -26,6 +26,7 @@ pub mod stored_references;
 pub mod testing;
 pub mod text;
 pub mod types;
+pub mod vector_ops;
 
 pub use constants::*;
 pub use encoding::canonical_json;

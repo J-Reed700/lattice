@@ -41,9 +41,9 @@ fn has_shingle_collapse(window: &[u8]) -> bool {
         return false;
     };
     let words: Vec<String> = text
-        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .split(|ch: char| !ch.is_alphanumeric())
         .filter(|word| !word.is_empty())
-        .map(str::to_ascii_lowercase)
+        .map(str::to_lowercase)
         .collect();
     if words.len() < SHINGLE_MIN_WORDS {
         return false;
