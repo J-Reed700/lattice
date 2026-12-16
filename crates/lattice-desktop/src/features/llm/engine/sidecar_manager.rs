@@ -100,7 +100,7 @@ mod startup;
 pub(crate) use config::{memory_hint, resident_bytes_of};
 pub use config::{
     MemoryHint, MemoryRoom, MemorySource, PoolingDevice, PoolingServing, PoolingTask,
-    SidecarBinary, SidecarConfig, SpeculativeDecoding,
+    SidecarBinary, SidecarConfig, SpeculativeDecoding, ALL_GPU_LAYERS,
 };
 pub use preflight::spawn_binary_preflight;
 pub use process::SidecarHandle;

@@ -157,6 +157,9 @@ pub struct WhisperTranscriptionService {
     loaded: Arc<parking_lot::Mutex<Option<LoadedWhisper>>>,
     last_used: Arc<parking_lot::Mutex<Instant>>,
     idle_timer_active: Arc<AtomicBool>,
+    /// Persistent Rayon pool built lazily on first transcription so we do not
+    /// spawn and tear down OS threads on every utterance.
+    inference_pool: Arc<std::sync::OnceLock<rayon::ThreadPool>>,
     /// Where the idle-unload timer runs, so shutdown stops it.
     background: Arc<BackgroundTasks>,
 }
@@ -174,6 +177,7 @@ impl WhisperTranscriptionService {
             loaded: Arc::new(parking_lot::Mutex::new(None)),
             last_used: Arc::new(parking_lot::Mutex::new(Instant::now())),
             idle_timer_active: Arc::new(AtomicBool::new(false)),
+            inference_pool: Arc::new(std::sync::OnceLock::new()),
         }
     }
 
@@ -310,6 +314,7 @@ impl WhisperTranscriptionService {
 
         let loaded_slot = Arc::clone(&self.loaded);
         let last_used = Arc::clone(&self.last_used);
+        let inference_pool = Arc::clone(&self.inference_pool);
         self.schedule_idle_unload();
 
         let outcome = tokio::task::spawn_blocking(move || -> Result<Transcript, AppError> {
@@ -331,10 +336,20 @@ impl WhisperTranscriptionService {
                     AppError::ModelLoadFailed("transcription model was not loaded".to_string())
                 })?;
 
-                let threads = rayon::ThreadPoolBuilder::new()
-                    .num_threads(INFERENCE_THREADS)
-                    .build()
-                    .map_err(|e| AppError::Other(format!("transcription threads failed: {e}")))?;
+                let threads = if let Some(pool) = inference_pool.get() {
+                    pool
+                } else {
+                    let built = rayon::ThreadPoolBuilder::new()
+                        .num_threads(INFERENCE_THREADS)
+                        .build()
+                        .map_err(|e| {
+                            AppError::Other(format!("transcription threads failed: {e}"))
+                        })?;
+                    let _ = inference_pool.set(built);
+                    inference_pool.get().ok_or_else(|| {
+                        AppError::Other("transcription thread pool failed to initialize".into())
+                    })?
+                };
                 let (segments, language) = threads
                     .install(|| with_autorelease_pool(|| transcribe_pcm(loaded, &samples)))?;
                 *last_used.lock() = Instant::now();
