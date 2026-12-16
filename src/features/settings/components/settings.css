@@ -29,7 +29,7 @@
 .settings-workspace .settings-section-body {
   padding-inline: 1.25rem;
   border: 1px solid hsl(var(--border-subtle));
-  border-radius: var(--radius-xl, 0.75rem);
+  border-radius: var(--radius-xl);
   background: hsl(var(--surface) / 0.72);
   box-shadow: 0 1px 2px hsl(0 0% 0% / 0.04);
 }

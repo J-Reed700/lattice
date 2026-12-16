@@ -143,9 +143,11 @@ Measured on the shipped first-stage hybrid pipeline (`Qwen3-Embedding-0.6B` on-d
 | --- | ---: | ---: | ---: | ---: | --- |
 | `synthetic-library-v3` (Split B) | 88 | `0.8902` | `0.7974` | `0.8028` | `0.7557` / `0.9205` |
 | `synthetic-library-v3-terse` | 163 | `0.8466` | `0.7621` | `0.7752` | `0.6871` / `0.7975` |
-| `section-context-v1` (structured headings) | 24 | `1.0000` | `1.0000` | `1.0000` | `0.8750` / `1.0000` (@20) |
+| `section-context-v1` (structured headings) | 24 | `1.0000` | `1.0000` | `1.0000` | `0.8750` / `1.0000`\* |
 
-See [`evals/retrieval/`](evals/retrieval/) for the datasets, scoring scripts, and commands to reproduce locally.
+\* `section-context-v1` is scored at `--k 10` and `--k 20` ([protocol](evals/retrieval/SECTION_CONTEXT_V1.md)), so its figures are Passage@10 / @20.
+
+The fusion method was chosen on Split B, so that row is not a held-out result. See [`evals/retrieval/`](evals/retrieval/) for the datasets, scoring scripts, and commands to reproduce locally.
 
 ## Developer setup
 

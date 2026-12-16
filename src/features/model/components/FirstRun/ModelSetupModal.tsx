@@ -45,6 +45,9 @@ interface ModelSetupModalProps {
   onDismiss: () => void;
 }
 
+const FOOTER_LINK =
+  'rounded-sm font-medium text-text-secondary transition-colors duration-fast hover:text-text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
+
 function formatGb(bytes: number): string {
   const gb = bytes / 1_073_741_824;
   if (gb >= 1) return `${gb.toFixed(1)} GB`;
@@ -100,21 +103,12 @@ export function ModelSetupModal({
     onComplete();
   };
 
-  const handleConnectServer = () => {
+  /** Hand setup over to a Settings tab; dismissing keeps the modal from reopening there. */
+  const openSettingsTab = (tab: 'chat' | 'models') => {
     onDismiss();
     onOpenChange(false);
     // Mounted outside RouterProvider, so useNavigate() is unavailable here.
-    void router.navigate('/settings?tab=chat');
-    onComplete();
-  };
-
-  const handleSeeAll = () => {
-    // Dismissing prevents a re-open in Settings, but don't mark complete —
-    // user is choosing manually.
-    onDismiss();
-    onOpenChange(false);
-    // Mounted outside RouterProvider, so useNavigate() is unavailable here.
-    void router.navigate('/settings?tab=models');
+    void router.navigate(`/settings?tab=${tab}`);
     onComplete();
   };
 
@@ -247,23 +241,23 @@ export function ModelSetupModal({
             <button
               type="button"
               onClick={() => setUseKey(true)}
-              className="rounded-sm font-medium text-text-secondary transition-colors duration-fast hover:text-text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              className={FOOTER_LINK}
             >
               Use an API key instead
             </button>
             <span aria-hidden="true" className="text-text-muted">·</span>
             <button
               type="button"
-              onClick={handleConnectServer}
-              className="rounded-sm font-medium text-text-secondary transition-colors duration-fast hover:text-text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => openSettingsTab('chat')}
+              className={FOOTER_LINK}
             >
               Connect local server
             </button>
             <span aria-hidden="true" className="text-text-muted">·</span>
             <button
               type="button"
-              onClick={handleSeeAll}
-              className="rounded-sm font-medium text-text-secondary transition-colors duration-fast hover:text-text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => openSettingsTab('models')}
+              className={FOOTER_LINK}
             >
               See all models
             </button>

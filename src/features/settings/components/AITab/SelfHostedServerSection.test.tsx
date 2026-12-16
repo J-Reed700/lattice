@@ -1,5 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { RemoteAuthStatusDto } from '@/lib/bindings';
 
 import { SelfHostedServerSection } from './SelfHostedServerSection';
 
@@ -9,7 +12,7 @@ const h = vi.hoisted(() => ({
   llm: {
     llmSettings: null as null | Record<string, unknown>,
     isLoading: false,
-    authValueSet: { ollama: false, llamaCpp: false },
+    authValueSet: { ollama: null, llamaCpp: null } as RemoteAuthStatusDto,
     authValueStatus: 'ready' as 'loading' | 'error' | 'ready',
     saveLlmUpdates: vi.fn(),
     saveAuthHeaderValue: vi.fn(),
@@ -31,7 +34,7 @@ const renderSection = (protocol: ServerProtocol = 'openai_compat', onProtocolCha
 describe('SelfHostedServerSection', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    h.llm.authValueSet = { ollama: false, llamaCpp: false };
+    h.llm.authValueSet = { ollama: null, llamaCpp: null };
     h.llm.authValueStatus = 'ready';
     h.llm.saveLlmUpdates.mockResolvedValue(true);
     h.llm.saveAuthHeaderValue.mockResolvedValue(true);
@@ -60,7 +63,7 @@ describe('SelfHostedServerSection', () => {
         authHeaderName: 'Authorization',
       },
     };
-    h.llm.authValueSet = { ollama: false, llamaCpp: false };
+    h.llm.authValueSet = { ollama: null, llamaCpp: null };
 
     renderSection('openai_compat');
 
@@ -100,7 +103,7 @@ describe('SelfHostedServerSection', () => {
         authHeaderName: 'Authorization',
       },
     };
-    h.llm.authValueSet = { ollama: false, llamaCpp: false };
+    h.llm.authValueSet = { ollama: null, llamaCpp: null };
     h.llm.authValueStatus = 'loading';
 
     const onProtocolChange = vi.fn();
@@ -154,7 +157,7 @@ describe('SelfHostedServerSection', () => {
         authHeaderName: 'Authorization',
       },
     };
-    h.llm.authValueSet = { ollama: false, llamaCpp: true };
+    h.llm.authValueSet = { ollama: null, llamaCpp: 'bearer' };
     h.probe.mockResolvedValueOnce({
       ok: true,
       data: {
@@ -323,43 +326,46 @@ describe('SelfHostedServerSection', () => {
     );
   });
 
-  it('defaults to None authentication with no credential inputs and supports API key Bearer auth + URL quick-fill presets', async () => {
-    h.probe.mockResolvedValueOnce({
-      ok: true,
-      data: {
-        protocol: 'openai_compat',
-        endpoint: '/v1/models',
-        models: ['qwen3-14b'],
-        autoDetected: false,
-      },
-    });
+  const savedLlamaHeader = (authHeaderName: string) => {
+    h.llm.llmSettings = {
+      ...h.llm.llmSettings,
+      llamaCpp: { url: 'http://localhost:8080', model: 'qwen', authHeaderName },
+    };
+  };
+
+  it('defaults an unconfigured server to None with no credential inputs', () => {
     renderSection('openai_compat');
 
-    // Unconfigured server defaults to None with no credential fields shown
     expect(screen.getByRole('tab', { name: 'None' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByLabelText('Server API key')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Basic auth username')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Auth header name')).not.toBeInTheDocument();
+  });
 
-    // Quick-fill preset updates URL
+  it('fills the URL from a quick-fill preset and marks the matching preset pressed', () => {
+    renderSection('openai_compat');
+
+    expect(screen.getByRole('button', { name: 'llama.cpp' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'LM Studio' }));
+
     expect(screen.getByLabelText('Server URL')).toHaveValue('http://localhost:1234');
+    expect(screen.getByRole('button', { name: 'LM Studio' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'llama.cpp' })).toHaveAttribute('aria-pressed', 'false');
+  });
 
-    // API key mode formats Bearer token automatically for both Test and Save
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'API key' }));
-    fireEvent.change(screen.getByLabelText('Server API key'), {
-      target: { value: 'sk-local-secret' },
+  it('sends an API key as a Bearer header for Test and Save', async () => {
+    h.probe.mockResolvedValueOnce({
+      ok: true,
+      data: { protocol: 'openai_compat', endpoint: '/v1/models', models: ['qwen3-14b'], autoDetected: false },
     });
+    renderSection('openai_compat');
 
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'API key' }));
+    fireEvent.change(screen.getByLabelText('Server API key'), { target: { value: 'sk-local-secret' } });
     fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
     await waitFor(() =>
       expect(h.probe).toHaveBeenCalledWith(
-        expect.objectContaining({
-          protocol: 'openai_compat',
-          url: 'http://localhost:1234',
-          authHeaderName: 'Authorization',
-          authHeaderValue: 'Bearer sk-local-secret',
-        }),
+        expect.objectContaining({ authHeaderName: 'Authorization', authHeaderValue: 'Bearer sk-local-secret' }),
         expect.anything(),
       ),
     );
@@ -369,11 +375,85 @@ describe('SelfHostedServerSection', () => {
       expect(h.llm.saveAuthHeaderValue).toHaveBeenCalledWith('llamaCpp', 'Bearer sk-local-secret'),
     );
     expect(h.llm.saveLlmUpdates).toHaveBeenCalledWith({
-      llamaCpp: {
-        url: 'http://localhost:1234',
-        model: 'qwen3-14b',
-        authHeaderName: 'Authorization',
-      },
+      llamaCpp: { url: 'http://localhost:8080', model: 'qwen3-14b', authHeaderName: 'Authorization' },
     });
+  });
+
+  it('keeps a typed "Bearer " prefix in the API key field', async () => {
+    const user = userEvent.setup();
+    renderSection('openai_compat');
+
+    await user.click(screen.getByRole('tab', { name: 'API key' }));
+    await user.type(screen.getByLabelText('Server API key'), 'Bearer sk-typed');
+    expect(screen.getByLabelText('Server API key')).toHaveValue('Bearer sk-typed');
+
+    await user.click(screen.getByRole('button', { name: 'Save connection' }));
+    expect(h.llm.saveAuthHeaderValue).toHaveBeenCalledWith('llamaCpp', 'Bearer sk-typed');
+  });
+
+  it('saves Basic auth only through Save connection', async () => {
+    renderSection('openai_compat');
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Basic auth' }));
+    expect(screen.queryByRole('button', { name: 'Set header' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Basic auth username'), { target: { value: 'ada' } });
+    fireEvent.change(screen.getByLabelText('Basic auth password'), { target: { value: 'lovelace' } });
+    expect(h.llm.saveAuthHeaderValue).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save connection' }));
+    await waitFor(() =>
+      expect(h.llm.saveAuthHeaderValue).toHaveBeenCalledWith('llamaCpp', `Basic ${btoa('ada:lovelace')}`),
+    );
+    expect(h.llm.saveLlmUpdates).toHaveBeenCalledWith({
+      llamaCpp: { url: 'http://localhost:8080', model: 'qwen', authHeaderName: 'Authorization' },
+    });
+  });
+
+  it('shows each saved Authorization header by the scheme of its stored value', () => {
+    savedLlamaHeader('Authorization');
+    h.llm.authValueSet = { ollama: null, llamaCpp: 'basic' };
+    const { unmount } = renderSection('openai_compat');
+    expect(screen.getByRole('tab', { name: 'Basic auth' })).toHaveAttribute('aria-selected', 'true');
+    unmount();
+
+    h.llm.authValueSet = { ollama: null, llamaCpp: 'bearer' };
+    renderSection('openai_compat');
+    expect(screen.getByRole('tab', { name: 'API key' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByLabelText('Server API key')).toHaveAttribute(
+      'placeholder',
+      'Value is set. Type to replace it',
+    );
+  });
+
+  it('asks for new credentials when switching away from the saved method', async () => {
+    savedLlamaHeader('Authorization');
+    h.llm.authValueSet = { ollama: null, llamaCpp: 'bearer' };
+    renderSection('openai_compat');
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Basic auth' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save connection' }));
+
+    expect(h.toast.error).toHaveBeenCalledWith('Enter a username and password, or choose None.');
+    expect(h.llm.saveLlmUpdates).not.toHaveBeenCalled();
+  });
+
+  it('removes the saved header when None is saved', async () => {
+    savedLlamaHeader('Authorization');
+    h.llm.authValueSet = { ollama: null, llamaCpp: 'bearer' };
+    renderSection('openai_compat');
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'None' }));
+    expect(
+      screen.getByText('Save the connection to stop sending the saved header.'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save connection' }));
+
+    await waitFor(() => expect(h.llm.saveAuthHeaderValue).toHaveBeenCalledWith('llamaCpp', null));
+    expect(h.llm.saveLlmUpdates).toHaveBeenCalledWith({
+      llamaCpp: { url: 'http://localhost:8080', model: 'qwen', authHeaderName: '' },
+    });
+    expect(h.llm.saveLlmUpdates.mock.invocationCallOrder[0]).toBeLessThan(
+      h.llm.saveAuthHeaderValue.mock.invocationCallOrder[0],
+    );
   });
 });
