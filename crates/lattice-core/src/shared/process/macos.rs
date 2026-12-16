@@ -48,8 +48,12 @@ fn watch(lattice: libc::pid_t, child: libc::pid_t) -> ! {
         // Bound the post-fork close loop to 65,536 descriptors: when a parent
         // raises RLIMIT_NOFILE into the millions on macOS, iterating up to
         // `getdtablesize()` spends hundreds of milliseconds per child spawn
-        // closing unused fds. Any fd at or above the cap stays subject to
-        // `O_CLOEXEC` (set by Rust std on all its fds).
+        // closing unused fds. The watcher never calls `exec`, so `O_CLOEXEC`
+        // never fires and any fd >= 65,536 stays open until the watcher exits.
+        // The cap is safe because the pipes `spawn` creates for this child
+        // (including the exec-error pipe, which would block `spawn()` if left
+        // open) receive the lowest free fd numbers just before `fork` and sit
+        // well below 65,536 unless the app already holds 65,536 open fds.
         const MAX_CLOSE_FDS: libc::c_int = 65_536;
         let limit = libc::getdtablesize().clamp(0, MAX_CLOSE_FDS);
         let mut fd = 0;

@@ -61,7 +61,8 @@ pub(super) async fn execute(
     let worker_token = CancellationToken::new();
     let worker_stop = worker_token.clone();
     let worker = tokio::task::spawn_blocking(move || {
-        let (engine, module) = load_engine_and_module(&worker_bundle).map_err(|error| {
+        let engine = engine().map_err(|error| AppError::InternalError(error.to_string()))?;
+        let module = load_module(&engine, &worker_bundle).map_err(|error| {
             AppError::InternalError(format!(
                 "The bundled Python module could not be loaded: {error}"
             ))
@@ -263,9 +264,9 @@ fn materialize_lab_files(workspace: &Path, spec: &BuiltinLabExecutionSpec) -> Re
     Ok(())
 }
 
-/// Construct the Wasmtime engine used for Python guest runs. Reused across
-/// runs in the same process via `LOADED_MODULE` so the compiled module is only
-/// deserialized and verified once per process.
+/// The engine for one run. A runner process serves a single run, so the
+/// engine and the module below are built per run; the compiled module cached
+/// on disk is what spares a run the compile.
 fn engine() -> std::result::Result<Engine, String> {
     let mut config = Config::new();
     config
@@ -274,29 +275,6 @@ fn engine() -> std::result::Result<Engine, String> {
         .cranelift_opt_level(wasmtime::OptLevel::None)
         .max_wasm_stack(1_048_576);
     Engine::new(&config).map_err(|error| error.to_string())
-}
-
-/// Process-local cache of the verified Wasmtime `Engine` + `Module` pair (keyed
-/// by bundle root) so repeated runs within one process reuse the same engine
-/// and clone the `Arc`-backed `Module` rather than re-reading and re-hashing
-/// tens of MB from disk. Both `Engine` and `Module` must match because Wasmtime
-/// binds every compiled `Module` to the `Engine` that produced it.
-// global-state: caches the immutable compiled Wasmtime Engine/Module pair across calls in one process
-static LOADED_MODULE: parking_lot::Mutex<Option<(PathBuf, Engine, Module)>> =
-    parking_lot::Mutex::new(None);
-
-/// Return the cached `(Engine, Module)` for `bundle`, or initialize it once
-/// from the verified disk cache / `.wasm` source.
-fn load_engine_and_module(bundle: &PythonBundle) -> std::result::Result<(Engine, Module), String> {
-    if let Some((cached_root, engine, module)) = LOADED_MODULE.lock().as_ref() {
-        if *cached_root == bundle.root {
-            return Ok((engine.clone(), module.clone()));
-        }
-    }
-    let engine = engine()?;
-    let module = load_module(&engine, bundle)?;
-    *LOADED_MODULE.lock() = Some((bundle.root.clone(), engine.clone(), module.clone()));
-    Ok((engine, module))
 }
 
 /// The compiled interpreter: from the disk cache when an artifact for this
