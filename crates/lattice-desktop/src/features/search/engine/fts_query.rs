@@ -19,6 +19,7 @@
 //! [`BM25Search`]: super::bm25::BM25Search
 //! [`SqliteTextSearch`]: super::text_search::SqliteTextSearch
 
+use lattice_core::shared::text::{is_stopword, normalize_typographic_text};
 use once_cell::sync::Lazy;
 use rust_stemmers::{Algorithm, Stemmer};
 use std::collections::HashSet;
@@ -87,7 +88,8 @@ pub struct FtsQuery {
 /// passed through unchanged so a deliberate phrase or boolean query still
 /// works — except when it contains CJK, which has to reach the trigram index.
 pub fn normalize(query: &str) -> Option<FtsQuery> {
-    let trimmed = query.trim();
+    let normalized = normalize_typographic_text(query);
+    let trimmed = normalized.trim();
     if trimmed.is_empty() {
         return None;
     }
@@ -105,6 +107,8 @@ pub fn normalize(query: &str) -> Option<FtsQuery> {
 /// The fallback [`normalize`] retries with: never passes input through, so it
 /// cannot reproduce a syntax error raised by the caller's own operators.
 pub fn strict_tokenize(query: &str) -> Option<FtsQuery> {
+    let normalized = normalize_typographic_text(query);
+    let query = normalized.as_ref();
     let index = if contains_cjk(query) {
         FtsIndex::Trigram
     } else {
@@ -277,7 +281,49 @@ fn term_salience(term: &str) -> f32 {
     entropy * (0.65 + 0.35 * length_factor)
 }
 
+/// Extract exact FTS5 adjacency phrases for compound alphanumeric identifiers
+/// such as `TCK-4246`, `ERR-4012`, `PO-14767`, or `ViT-H/14`.
+///
+/// FTS5 splits `-` and `/` into adjacent tokens, so an unphrased OR query
+/// matches every document containing the prefix (`TCK`) or digits separately.
+/// Emitting the quoted phrase `"tck 4246"` gives the unique matching document
+/// maximal BM25 IDF while keeping the individual numeric token for OCR fallback.
+fn compound_identifier_phrases(query: &str) -> Vec<String> {
+    let mut phrases = Vec::new();
+    let mut seen = HashSet::new();
+    for raw in query.split_whitespace() {
+        let trimmed = raw.trim_matches(|c: char| !c.is_alphanumeric());
+        if !trimmed.contains(['-', '/']) {
+            continue;
+        }
+        let segments: Vec<String> = trimmed
+            .split(['-', '/'])
+            .filter(|seg| !seg.is_empty() && seg.chars().all(char::is_alphanumeric))
+            .map(|seg| seg.to_lowercase())
+            .collect();
+        if segments.len() < 2 {
+            continue;
+        }
+        let has_alpha = segments
+            .iter()
+            .any(|seg| seg.chars().any(char::is_alphabetic));
+        let has_digit = segments.iter().any(|seg| seg.chars().any(char::is_numeric));
+        if has_alpha && has_digit {
+            let phrase = segments.join(" ");
+            if seen.insert(phrase.clone()) {
+                phrases.push(phrase);
+            }
+        }
+    }
+    phrases
+}
+
 /// Rank the query's terms by salience and keep the band near the best one.
+///
+/// Closed-class English function words (`which`, `when`, `that`, `from`, …) are
+/// filtered using `lattice_core::shared::text::is_stopword` whenever content
+/// terms exist so they neither dilute BM25 scoring nor raise the relative
+/// salience cutoff above short high-signal identifiers.
 fn select_informative_terms(terms: Vec<String>, max_terms: usize, index: FtsIndex) -> Vec<String> {
     let mut deduped = Vec::new();
     let mut seen = HashSet::new();
@@ -290,7 +336,18 @@ fn select_informative_terms(terms: Vec<String>, max_terms: usize, index: FtsInde
         return Vec::new();
     }
 
-    let mut ranked: Vec<(String, f32)> = deduped
+    let content_only: Vec<String> = deduped
+        .iter()
+        .filter(|term| carries_a_number(term) || !is_stopword(term))
+        .cloned()
+        .collect();
+    let candidates = if content_only.is_empty() {
+        deduped
+    } else {
+        content_only
+    };
+
+    let mut ranked: Vec<(String, f32)> = candidates
         .into_iter()
         .map(|term| {
             let score = term_salience(&term);
@@ -336,7 +393,17 @@ fn selected_terms(query: &str, index: FtsIndex) -> Vec<String> {
         .filter(|term| !term.is_empty() && seen.insert(term.clone()))
         .collect();
 
-    let mut selected = select_informative_terms(deduped, MAX_TERMS, index);
+    let mut phrases = if index == FtsIndex::Words {
+        compound_identifier_phrases(query)
+    } else {
+        Vec::new()
+    };
+    // Reserve at least half of `MAX_TERMS` for regular content terms/stems
+    // even if a query lists many hyphenated identifiers.
+    phrases.truncate(MAX_TERMS / 2);
+    let budget = MAX_TERMS.saturating_sub(phrases.len());
+    let mut selected = phrases;
+    selected.extend(select_informative_terms(deduped, budget, index));
     if selected.is_empty() || index == FtsIndex::Trigram {
         // Trigram matching is on raw character windows; an English stem is not
         // a substring of the inflected form often enough to be worth a term.
@@ -345,14 +412,14 @@ fn selected_terms(query: &str, index: FtsIndex) -> Vec<String> {
 
     let mut seen: HashSet<String> = selected.iter().cloned().collect();
     for term in selected.clone() {
+        if selected.len() >= MAX_TERMS {
+            break;
+        }
         let Some(stem) = stem_term(&term) else {
             continue;
         };
         if stem != term && stem.chars().count() >= MIN_TERM_CHARS && seen.insert(stem.clone()) {
             selected.push(stem);
-            if selected.len() >= MAX_TERMS {
-                break;
-            }
         }
     }
     selected
@@ -538,5 +605,45 @@ mod tests {
     fn entropy_does_not_punish_multibyte_terms() {
         assert!((term_entropy("abcd") - term_entropy("абвг")).abs() < 1e-5);
         assert!((term_entropy("abcd") - 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn compound_alphanumeric_identifiers_emit_exact_phrases() {
+        let terms = terms_of("Which runbook owns TCK-4246, and who gets paged when it fires?");
+        assert!(terms.contains(&"tck 4246".to_string()), "{terms:?}");
+        assert!(terms.contains(&"4246".to_string()), "{terms:?}");
+        assert!(!terms.contains(&"which".to_string()), "{terms:?}");
+        assert!(!terms.contains(&"when".to_string()), "{terms:?}");
+
+        let vision = terms_of("ViT-H/14 encoder");
+        assert!(vision.contains(&"vit h 14".to_string()), "{vision:?}");
+    }
+
+    #[test]
+    fn ligature_queries_normalize_to_ascii_terms() {
+        let terms = terms_of("ﬂagship safety classiﬁcation");
+        assert!(terms.contains(&"flagship".to_string()), "{terms:?}");
+        assert!(terms.contains(&"classification".to_string()), "{terms:?}");
+    }
+
+    #[test]
+    fn stopword_only_query_falls_back_instead_of_returning_none() {
+        let terms = terms_of("which where there");
+        assert!(!terms.is_empty(), "{terms:?}");
+    }
+
+    #[test]
+    fn many_compound_identifiers_never_exceed_max_terms() {
+        let many: String = (0..25)
+            .map(|i| format!("ERR-{i:04}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let terms = terms_of(&format!("{many} retention"));
+        assert!(
+            terms.len() <= MAX_TERMS,
+            "got {} terms: {terms:?}",
+            terms.len()
+        );
+        assert!(terms.contains(&"retention".to_string()), "{terms:?}");
     }
 }

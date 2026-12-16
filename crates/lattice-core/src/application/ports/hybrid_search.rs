@@ -49,6 +49,14 @@ pub trait HybridSearchTrait: Send + Sync {
 
     fn fuse(&self, branches: Vec<RankedBranch>, limit: usize) -> Vec<SearchResultDto>;
 
+    /// Fuse ranked lists strictly by reciprocal rank, ignoring per-entry score
+    /// magnitudes. Used when combining already-fused passes whose scores live
+    /// on incompatible scales (such as cross-encoder probabilities and RRF
+    /// weights).
+    fn fuse_ranked(&self, branches: Vec<RankedBranch>, limit: usize) -> Vec<SearchResultDto> {
+        self.fuse(branches, limit)
+    }
+
     async fn rerank(&self, response: SearchResponseDto, options: &RerankOptions) -> Reranked;
 }
 

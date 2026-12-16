@@ -1,12 +1,15 @@
-//! Weighted reciprocal-rank fusion.
+//! Retrieval branch fusion: weighted reciprocal-rank fusion and score-aware
+//! adaptive variants.
 //!
-//! This is the one implementation. The library search orchestrator
-//! (`HybridSearchUseCase`) fuses through it, for single queries, multi-query
-//! plans and chat's two-pass union alike, and so do the folder index and the
-//! conversation-memory recall. Separate copies of the same six lines are how
-//! one path once came to ignore its branch weights entirely, how two came to
-//! return a nondeterministic order for tied scores, and how two kept the flat
-//! `k = 60` curve after the library search had moved to `DEFAULT_RRF_K`.
+//! [`ReciprocalRankFusion`] is the shared rank-only primitive used by
+//! conversation-memory recall, chat's two-pass merge, and any caller fusing
+//! lists whose scores cannot be meaningfully normalized (such as cross-encoder
+//! relevance mixed with earlier RRF weights).
+//!
+//! [`fuse_scored`] builds on it for hybrid library and passage-index search
+//! ([`FusionStrategy`]): callers pass each branch's scores alongside its
+//! theoretical score floor so per-query score dispersion (NQC) can modulate
+//! branch weights, or combine TMM-normalized scores directly (`TM2C2`).
 //!
 //! The lesson reference collection's merge is deliberately not fusion: its
 //! library and keyword lists come from disjoint sources, so there is no
@@ -19,11 +22,13 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
-/// One branch's ranked ids and the weight its ranks carry in the fusion.
+mod convex;
+pub use convex::{fuse_scored, FusionStrategy, ScoredBranch, ScoredEntry};
+
+/// One branch's ranked ids and the weight its ranks carry in rank-only fusion.
 ///
-/// Only rank is fused. Branch scores are on incomparable scales — cosine
-/// similarity, BM25, a cross-encoder's relevance — which is the reason to fuse
-/// by rank in the first place, so they are not carried here.
+/// Only rank is fused here; callers that want score-distribution-adaptive
+/// weights or score-based combination pass [`ScoredBranch`] to [`fuse_scored`].
 #[derive(Debug, Clone)]
 pub struct WeightedRanking<Id> {
     pub weight: f32,

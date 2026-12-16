@@ -1,5 +1,8 @@
 //! Shared types for content extraction.
 
+use std::borrow::Cow;
+
+use lattice_core::shared::text::normalize_typographic_text;
 use serde::{Deserialize, Serialize};
 
 /// Extracted content from a document with metadata.
@@ -25,6 +28,43 @@ pub struct ExtractedContent {
     /// recognition errors. Empty for every non-paged format.
     #[serde(default)]
     pub ocr_pages: Vec<u32>,
+}
+
+impl ExtractedContent {
+    /// Decompose Unicode typographic presentation-form ligatures, strip soft
+    /// hyphens, and normalize non-breaking spaces across the extracted text,
+    /// keeping `page_ranges` byte offsets and text counts exact.
+    ///
+    /// Zero-allocation fast path when `self.text` is already normalized.
+    pub(super) fn normalize_typographic_text(&mut self) {
+        if self.page_ranges.is_empty() {
+            if let Cow::Owned(cleaned) = normalize_typographic_text(&self.text) {
+                self.metadata.word_count = cleaned.split_whitespace().count();
+                self.metadata.char_count = cleaned.chars().count();
+                self.text = cleaned;
+            }
+            return;
+        }
+
+        if matches!(normalize_typographic_text(&self.text), Cow::Borrowed(_)) {
+            return;
+        }
+
+        let mut rebuilt = String::with_capacity(self.text.len());
+        let mut updated_ranges = Vec::with_capacity(self.page_ranges.len());
+        for &(page, start, end) in &self.page_ranges {
+            let Some(slice) = self.text.get(start..end) else {
+                return;
+            };
+            let new_start = rebuilt.len();
+            rebuilt.push_str(&normalize_typographic_text(slice));
+            updated_ranges.push((page, new_start, rebuilt.len()));
+        }
+        self.metadata.word_count = rebuilt.split_whitespace().count();
+        self.metadata.char_count = rebuilt.chars().count();
+        self.text = rebuilt;
+        self.page_ranges = updated_ranges;
+    }
 }
 
 /// Metadata about extracted content.

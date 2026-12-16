@@ -30,8 +30,9 @@ use std::sync::Arc;
 use crate::features::search::engine::reranker::Reranker;
 use crate::features::search::mapper::SearchMapper;
 use lattice_core::application::contracts::search::{
-    BranchKind, QueryBranches, RankedBranch, ReciprocalRankFusion, SearchModeDto, SearchRequestDto,
-    SearchResponseDto, SearchResultDto, SearchResultRecord, WeightedRanking,
+    fuse_scored, BranchKind, FusionStrategy, QueryBranches, RankedBranch, ScoredBranch,
+    ScoredEntry, SearchModeDto, SearchRequestDto, SearchResponseDto, SearchResultDto,
+    SearchResultRecord,
 };
 use lattice_core::application::ports::{
     ChunkRepositoryPort, EmbeddingPort, TextSearchPort, VectorSearchPort,
@@ -65,6 +66,7 @@ pub struct HybridSearchUseCase {
     chunk_repository: Option<Arc<dyn ChunkRepositoryPort>>,
     reranker: Option<Arc<dyn Reranker>>,
     rrf_k: f32,
+    fusion_strategy: FusionStrategy,
 }
 
 impl HybridSearchUseCase {
@@ -81,6 +83,7 @@ impl HybridSearchUseCase {
             chunk_repository: None,
             reranker: None,
             rrf_k: lattice_core::shared::constants::DEFAULT_RRF_K,
+            fusion_strategy: FusionStrategy::default(),
         }
     }
 
@@ -105,6 +108,19 @@ impl HybridSearchUseCase {
     #[must_use]
     pub fn with_rrf_k(mut self, rrf_k: f32) -> Self {
         self.rrf_k = rrf_k;
+        self.fusion_strategy = self.fusion_strategy.with_rrf_k(rrf_k);
+        self
+    }
+
+    /// Select the branch fusion strategy.
+    #[must_use]
+    pub fn with_fusion_strategy(mut self, strategy: FusionStrategy) -> Self {
+        self.fusion_strategy = strategy;
+        if let FusionStrategy::ReciprocalRank { k } | FusionStrategy::AdaptiveReciprocalRank { k } =
+            strategy
+        {
+            self.rrf_k = k;
+        }
         self
     }
 
@@ -321,9 +337,14 @@ impl HybridSearchUseCase {
         );
 
         let mut query_branches = QueryBranches::default();
-        for (kind, weight, outcome) in [
-            (BranchKind::Vector, vector_weight, vector),
-            (BranchKind::Lexical, lexical_weight, lexical),
+        for (kind, weight, score_floor, outcome) in [
+            (
+                BranchKind::Vector,
+                vector_weight,
+                HYBRID_VECTOR_FLOOR,
+                vector,
+            ),
+            (BranchKind::Lexical, lexical_weight, 0.0, lexical),
         ] {
             match outcome {
                 Ok(port_dtos) => {
@@ -336,6 +357,7 @@ impl HybridSearchUseCase {
                     query_branches.branches.push(RankedBranch {
                         kind,
                         weight,
+                        score_floor,
                         results: result_dtos(port_dtos),
                     });
                 }
@@ -345,27 +367,47 @@ impl HybridSearchUseCase {
         query_branches
     }
 
-    /// Fuse ranked lists into one of at most `limit` results.
+    /// Fuse ranked lists into one of at most `limit` results using the
+    /// configured [`FusionStrategy`].
     ///
-    /// Weighted reciprocal rank decides the order; branch scores are on
-    /// incomparable scales and are never mixed. The first list to return a
-    /// passage supplies it, with the fused score. A passage whose text is the
-    /// same text as one already placed ([`identity_form`]: the same file
-    /// indexed twice, a template block repeated on chunk boundaries) is
-    /// dropped, so the better-ranked copy is the one cited; a passage that
-    /// differs by a single character is kept, since which of two near
-    /// copies answers is the query's question, not fusion's. Each result
-    /// reports its best rank, and the score at that rank, in the vector and
-    /// BM25 lists it appeared in.
+    /// The first list to return a passage supplies it, with the fused score. A
+    /// passage whose text is the same text as one already placed
+    /// ([`identity_form`]: the same file indexed twice, a template block
+    /// repeated on chunk boundaries) is dropped, so the better-ranked copy is
+    /// the one cited; a passage that differs by a single character is kept,
+    /// since which of two near copies answers is the query's question, not
+    /// fusion's. Each result reports its best rank, and the score at that rank,
+    /// in the vector and BM25 lists it appeared in.
     pub fn fuse(&self, branches: Vec<RankedBranch>, limit: usize) -> Vec<SearchResultDto> {
+        self.fuse_with_strategy(branches, limit, self.fusion_strategy)
+    }
+
+    /// Fuse ranked lists strictly by weighted reciprocal rank, ignoring entry
+    /// score magnitudes. Used for merging already-fused passes whose scores
+    /// sit on incompatible scales (e.g. cross-encoder probabilities and RRF
+    /// weights).
+    pub fn fuse_ranked(&self, branches: Vec<RankedBranch>, limit: usize) -> Vec<SearchResultDto> {
+        self.fuse_with_strategy(
+            branches,
+            limit,
+            FusionStrategy::ReciprocalRank { k: self.rrf_k },
+        )
+    }
+
+    fn fuse_with_strategy(
+        &self,
+        branches: Vec<RankedBranch>,
+        limit: usize,
+        strategy: FusionStrategy,
+    ) -> Vec<SearchResultDto> {
         let mut payloads: HashMap<String, SearchResultDto> = HashMap::new();
         let mut signals: HashMap<String, BranchSignals> = HashMap::new();
-        let mut rankings = Vec::with_capacity(branches.len());
+        let mut scored_branches = Vec::with_capacity(branches.len());
         for branch in branches {
-            let mut ids = Vec::with_capacity(branch.results.len());
+            let mut entries = Vec::with_capacity(branch.results.len());
             let mut seen = HashSet::new();
             for (rank, result) in branch.results.into_iter().enumerate() {
-                ids.push(result.id.clone());
+                entries.push(ScoredEntry::new(result.id.clone(), result.score));
                 if !seen.insert(result.id.clone()) {
                     continue;
                 }
@@ -376,12 +418,16 @@ impl HybridSearchUseCase {
                 );
                 payloads.entry(result.id.clone()).or_insert(result);
             }
-            rankings.push(WeightedRanking::new(branch.weight, ids));
+            scored_branches.push(ScoredBranch::new(
+                branch.weight,
+                branch.score_floor,
+                entries,
+            ));
         }
 
         let mut placed_texts = HashSet::new();
         let mut fused = Vec::new();
-        for entry in ReciprocalRankFusion::new(self.rrf_k).fuse_ranked(rankings) {
+        for entry in fuse_scored(strategy, scored_branches) {
             if fused.len() >= limit {
                 break;
             }

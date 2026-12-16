@@ -15,7 +15,7 @@ not a claim that each target is comprehensive):
 
 | Area | Targets |
 |------|---------|
-| Search and retrieval | `hybrid_search_integration_test`, `test_search_enrichment_service_integration`, `hyde_phase2_tests` |
+| Search and retrieval | `test_search_enrichment_service_integration`, `hyde_phase2_tests`, `shipped_path_proxy_test`, `shipped_path_reply_test` (hybrid search orchestration unit tests live in `features::search::use_cases::hybrid_search`) |
 | Indexing and extraction | `indexing_output_test`, `extractor_integration_test`, `test_metadata_extraction_integration`, `test_embedding_persistence_integration`, `article_extraction_demo` |
 | Downloads | `download_manager_tests`, `download_progress_tests`, `download_redirect_test`, `download_engine_validation_test`, `test_download_helpers` |
 | Commands and plugins | `plugins_tests` (includes `tests/plugins/`) |
@@ -56,7 +56,7 @@ cd crates/lattice-desktop
 
 cargo test --lib                                   # unit tests
 cargo test --lib infrastructure::persistence        # database, mappers and repositories
-cargo test --test hybrid_search_integration_test   # one integration target
+cargo test --test test_search_enrichment_service_integration  # one integration target
 cargo test --tests                                 # every integration target
 cargo test --test learning_studio_evals -- --ignored --nocapture   # opt-in eval
 ```

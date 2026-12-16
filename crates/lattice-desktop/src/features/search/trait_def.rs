@@ -51,6 +51,10 @@ impl HybridSearchTrait for HybridSearchUseCase {
         HybridSearchUseCase::fuse(self, branches, limit)
     }
 
+    fn fuse_ranked(&self, branches: Vec<RankedBranch>, limit: usize) -> Vec<SearchResultDto> {
+        HybridSearchUseCase::fuse_ranked(self, branches, limit)
+    }
+
     async fn rerank(&self, response: SearchResponseDto, options: &RerankOptions) -> Reranked {
         HybridSearchUseCase::rerank(self, response, options).await
     }

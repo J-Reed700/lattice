@@ -38,6 +38,13 @@ async fn real_pdf_context_and_vectors_keep_source_pages() -> anyhow::Result<()> 
     let doc = prepare_structured(doc, &model, &extracted.page_ranges).await?;
     assert!(!doc.chunks().is_empty());
     let mut covered = vec![false; extracted.text.len()];
+    assert!(
+        !extracted
+            .text
+            .chars()
+            .any(|ch| matches!(ch, '\u{FB00}'..='\u{FB06}')),
+        "PDF extraction must decompose Unicode presentation-form ligatures"
+    );
     for chunk in doc.chunks() {
         let (start, end) = (chunk.start_char().unwrap(), chunk.end_char().unwrap());
         assert_eq!(&extracted.text[start..end], chunk.content());
@@ -47,10 +54,16 @@ async fn real_pdf_context_and_vectors_keep_source_pages() -> anyhow::Result<()> 
             .any(|(page, a, b)| Some(*page as u32) == chunk.page_number()
                 && start >= *a
                 && end <= *b));
+        // `token_count` measures `document_prefix + context_prefix + passage`
+        // (and `InputPolicy::merge_trailing_fragment` may merge a <15% tail up
+        // to `MAX_PASSAGE_TOKENS`), so the hard ceiling is `MAX_PASSAGE_TOKENS`.
         assert!(
             chunk.token_count() > 0
                 && chunk.token_count() as usize
-                    <= crate::features::embedding::input_policy::RETRIEVAL_CHUNK_TARGET_TOKENS
+                    <= crate::features::embedding::input_policy::MAX_PASSAGE_TOKENS,
+            "chunk {} had out-of-range token_count {}",
+            chunk.chunk_index(),
+            chunk.token_count()
         );
         assert!(chunk.embedding_text().contains("Manual of Patent"));
         covered[start..end].fill(true);
