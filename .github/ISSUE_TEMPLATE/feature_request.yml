@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an improvement, new capability, or workflow enhancement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem or workflow does this solve?
+      description: Describe the use case you're trying to accomplish.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should this work in Lattice?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context (optional)
+      description: Screenshots, benchmarks, related issues, or examples.

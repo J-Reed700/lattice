@@ -84,17 +84,21 @@ When you open Lattice for the first time, a **Set up AI** window opens. You have
 
 Chats and Learning Studio courses now use that model with zero downloads.
 
-> **Important if you want to import PDFs or files later:** Using an API key downloads nothing, so **chat and topic-based courses work right away**. If you later want to import PDFs, textbooks, or notes for semantic search or source-backed courses, open **Settings → AI → Models**, download an embedding model, and click **Set as Embedding** under **Settings → AI → Downloaded**.
+> **Important if you want to import PDFs or files later:** Using an API key downloads nothing, so **chat and topic-based courses work right away**. If you later want to import PDFs, textbooks, or notes for semantic search or source-backed courses, open **Settings → Models & AI → Catalog**, download an embedding model, and assign it under **Settings → Models & AI → Models & Roles**.
 
 #### Option 2: Download local offline models (no API key needed)
 
 The dialog checks your computer's memory and recommends a **chat** model plus an **embedding** model (for searching your files by meaning), showing the total size before anything downloads.
 
 - Click **Install** to download both in the background. You can keep using the app while they download, and both activate automatically when finished.
-- Click **See all models** to pick different models in **Settings → AI → Models**.
-- Click **Not now** to skip and set up models later under **Settings → AI**.
+- Click **See all models** to pick different models in **Settings → Models & AI → Catalog**.
+- Click **Not now** to skip and set up models later under **Settings → Models & AI**.
 
-Once local models finish downloading, Lattice runs offline. It uses the network only when you import a web page, turn on web/Wikipedia search, research course references, download models, check for updates, or use a cloud/remote provider you configured.
+#### Option 3: Connect an existing local server (`llama-server`, Ollama, or OpenAI-compatible)
+
+If you already run `llama-server`, Ollama, vLLM, or LM Studio locally or on your LAN, click **Not now**, open **Settings → Models & AI → Connections**, add your server endpoint (with optional custom auth headers), and assign its models under **Settings → Models & AI → Models & Roles**.
+
+Once local models finish downloading (or a local server is connected), Lattice runs offline. It uses the network only when you import a web page, turn on web/Wikipedia search, research course references, download models, check for updates, or use a cloud/remote provider you configured.
 
 ---
 
@@ -143,6 +147,7 @@ Press **Ctrl+Shift+N** (**⌘⇧N** on macOS) for **Quick capture**, type a note
 - **References** (**Ctrl+5** / **⌘5**) holds saved passages and bookmarked answers.
 - **Explorer** (**Ctrl+6** / **⌘6**) opens a folder on disk next to a chat that can read it.
 - **Studio** (**Ctrl+7** / **⌘7**) builds learning programs and holds your flashcards.
+- **Review** (**Ctrl+8** / **⌘8**) reviews Git changes, GitHub PRs, GitLab MRs, standalone documents, and folders side by side with domain Lenses and inline Edit mode.
 
 The [User Manual](user-manual.md) covers each of these in detail.
 
@@ -157,7 +162,7 @@ The [User Manual](user-manual.md) covers each of these in detail.
 | Downloaded models | `%USERPROFILE%\.cache\lattice\models\` | `~/.cache/lattice/models/` | `~/.cache/lattice/models/` |
 | Logs | `%LOCALAPPDATA%\lattice\logs\` | `~/Library/Application Support/lattice/logs/` | `~/.local/share/lattice/logs/` |
 
-The database file is `lattice.db`. If you turn on **Mirror notes to disk** in **Settings → Vault**, your notes are also written as Markdown files to a folder you choose (`~/Lattice` by default).
+The database file is `lattice.db`. If you turn on **Mirror notes to disk** in **Settings → Storage & Backups → Vault**, your notes are also written as Markdown files to a folder you choose (`~/Lattice` by default).
 
 ---
 
@@ -174,14 +179,14 @@ The database file is `lattice.db`. If you turn on **Mirror notes to disk** in **
 
 ## If Something Goes Wrong
 
-- **The setup dialog says there isn't enough disk.** Free up space, use a cloud API key instead, or pick a smaller model in **Settings → AI → Models**.
-- **A model download failed.** Retry it in **Settings → AI → Models**. Gated Hugging Face models need a token, which you can add in the **Hugging Face** section of the same page.
-- **Chat or Studio says there's no model.** Open **Settings → AI → Chat** to check your cloud provider/model (or **Settings → AI → Downloaded** to click **Set as Chat** on a local model).
-- **Import says the embedding model is not ready.** Install an embedding model in **Settings → AI → Models**, click **Set as Embedding** under **Settings → AI → Downloaded**, then import again.
+- **The setup dialog says there isn't enough disk.** Free up space, use a cloud API key instead, or pick a smaller model in **Settings → Models & AI → Catalog**.
+- **A model download failed.** Retry it in **Settings → Models & AI → Catalog**. Gated Hugging Face models need a token, which you can add in the **Hugging Face** section of the same page.
+- **Chat or Studio says there's no model.** Open **Settings → Models & AI → Connections** to check your server or cloud provider, or **Settings → Models & AI → Models & Roles** to assign a model to Chat or Learning.
+- **Import says the embedding model is not ready.** Install an embedding model in **Settings → Models & AI → Catalog**, assign it to **Embedding** under **Settings → Models & AI → Models & Roles**, then import again.
 - **Search finds nothing.** Check that your import finished in **Import → History**.
 - **The app won't start because the database won't open.** Quit Lattice, move `lattice.db` out of the data folder (keep it in case you need it), and start again with a fresh database. Don't delete the models folder; it has nothing to do with database problems.
 
-For more, see the [Troubleshooting](troubleshooting.md) guide and the [FAQ](faq.md). **Settings → Logs** shows recent log messages.
+For more, see the [Troubleshooting](troubleshooting.md) guide and the [FAQ](faq.md). **Settings → System → Logs** shows recent log messages.
 
 ---
 
