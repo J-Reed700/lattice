@@ -194,7 +194,7 @@ describe('Connections (ChatTab)', () => {
     await user.clear(url);
     await user.type(url, 'https://llama.example.com');
 
-    await user.click(screen.getByRole('button', { name: 'Authentication' }));
+    await user.click(screen.getByRole('tab', { name: 'Custom header' }));
     await user.type(screen.getByLabelText('Auth header name'), 'Authorization');
 
     // Partial header pair is rejected

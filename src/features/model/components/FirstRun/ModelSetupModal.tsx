@@ -100,6 +100,14 @@ export function ModelSetupModal({
     onComplete();
   };
 
+  const handleConnectServer = () => {
+    onDismiss();
+    onOpenChange(false);
+    // Mounted outside RouterProvider, so useNavigate() is unavailable here.
+    void router.navigate('/settings?tab=chat');
+    onComplete();
+  };
+
   const handleSeeAll = () => {
     // Dismissing prevents a re-open in Settings, but don't mark complete —
     // user is choosing manually.
@@ -242,6 +250,14 @@ export function ModelSetupModal({
               className="rounded-sm font-medium text-text-secondary transition-colors duration-fast hover:text-text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             >
               Use an API key instead
+            </button>
+            <span aria-hidden="true" className="text-text-muted">·</span>
+            <button
+              type="button"
+              onClick={handleConnectServer}
+              className="rounded-sm font-medium text-text-secondary transition-colors duration-fast hover:text-text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Connect local server
             </button>
             <span aria-hidden="true" className="text-text-muted">·</span>
             <button

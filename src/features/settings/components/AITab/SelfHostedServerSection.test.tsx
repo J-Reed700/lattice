@@ -322,4 +322,58 @@ describe('SelfHostedServerSection', () => {
       }),
     );
   });
+
+  it('defaults to None authentication with no credential inputs and supports API key Bearer auth + URL quick-fill presets', async () => {
+    h.probe.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        protocol: 'openai_compat',
+        endpoint: '/v1/models',
+        models: ['qwen3-14b'],
+        autoDetected: false,
+      },
+    });
+    renderSection('openai_compat');
+
+    // Unconfigured server defaults to None with no credential fields shown
+    expect(screen.getByRole('tab', { name: 'None' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByLabelText('Server API key')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Basic auth username')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Auth header name')).not.toBeInTheDocument();
+
+    // Quick-fill preset updates URL
+    fireEvent.click(screen.getByRole('button', { name: 'LM Studio' }));
+    expect(screen.getByLabelText('Server URL')).toHaveValue('http://localhost:1234');
+
+    // API key mode formats Bearer token automatically for both Test and Save
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'API key' }));
+    fireEvent.change(screen.getByLabelText('Server API key'), {
+      target: { value: 'sk-local-secret' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+    await waitFor(() =>
+      expect(h.probe).toHaveBeenCalledWith(
+        expect.objectContaining({
+          protocol: 'openai_compat',
+          url: 'http://localhost:1234',
+          authHeaderName: 'Authorization',
+          authHeaderValue: 'Bearer sk-local-secret',
+        }),
+        expect.anything(),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save connection' }));
+    await waitFor(() =>
+      expect(h.llm.saveAuthHeaderValue).toHaveBeenCalledWith('llamaCpp', 'Bearer sk-local-secret'),
+    );
+    expect(h.llm.saveLlmUpdates).toHaveBeenCalledWith({
+      llamaCpp: {
+        url: 'http://localhost:1234',
+        model: 'qwen3-14b',
+        authHeaderName: 'Authorization',
+      },
+    });
+  });
 });

@@ -315,7 +315,8 @@ describe('ChatTab (Connections)', () => {
         ),
       ).toBeInTheDocument();
 
-      // Build Basic Auth header
+      // Switch to Basic auth mode and build Basic Auth header
+      fireEvent.mouseDown(screen.getByRole('tab', { name: 'Basic auth' }));
       fireEvent.click(screen.getByRole('button', { name: 'Set header' }));
       expect(h.toast.error).toHaveBeenCalledWith('Enter a username for basic auth');
       fireEvent.change(screen.getByLabelText('Basic auth username'), { target: { value: 'ada' } });

@@ -56,7 +56,7 @@ The first time you open Lattice, a **Set up AI** window appears. Pick whichever 
 
 #### Path B — Connect an existing local server (`llama-server`, Ollama, or OpenAI-compatible)
 
-Already running a local or LAN model server? Click **Not now** on first launch, open **Settings → Models & AI → Connections**, add your OpenAI-compatible (`llama-server`, vLLM, LM Studio) or Ollama endpoint (with optional custom auth headers), and assign models to **Chat**, **Utility**, **Embedding**, **Learning**, and **Verifier** roles under **Settings → Models & AI → Models & Roles**.
+Already running a local or LAN model server? Click **Connect local server** in the **Set up AI** window (or open **Settings → Models & AI → Connections**), pick **OpenAI-compatible** (`llama-server`, vLLM, LM Studio, mlx_lm) or **Ollama**, choose your authentication method if needed (**None**, **API key**, **Basic auth**, or **Custom header**), and assign models to **Chat**, **Utility**, **Embedding**, **Learning**, and **Verifier** roles under **Settings → Models & AI → Models & Roles**.
 
 #### Path C — Use a cloud API key (Claude, OpenAI, or Google) — fastest, no downloads
 

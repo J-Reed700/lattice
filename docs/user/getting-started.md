@@ -96,7 +96,7 @@ The dialog checks your computer's memory and recommends a **chat** model plus an
 
 #### Option 3: Connect an existing local server (`llama-server`, Ollama, or OpenAI-compatible)
 
-If you already run `llama-server`, Ollama, vLLM, or LM Studio locally or on your LAN, click **Not now**, open **Settings → Models & AI → Connections**, add your server endpoint (with optional custom auth headers), and assign its models under **Settings → Models & AI → Models & Roles**.
+If you already run `llama-server`, Ollama, vLLM, or LM Studio locally or on your LAN, click **Connect local server** in the **Set up AI** window (or open **Settings → Models & AI → Connections**), enter your server URL, choose an authentication method if required (**None**, **API key**, **Basic auth**, or **Custom header**), and assign its models under **Settings → Models & AI → Models & Roles**.
 
 Once local models finish downloading (or a local server is connected), Lattice runs offline. It uses the network only when you import a web page, turn on web/Wikipedia search, research course references, download models, check for updates, or use a cloud/remote provider you configured.
 

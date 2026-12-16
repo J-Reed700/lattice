@@ -32,6 +32,7 @@ import {
   isOllamaModelSharedWithCloud,
   isOpenAiCompatConnectionSaved,
   isServerDraftDirty,
+  OPENAI_COMPAT_URL_PRESETS,
   protocolDefaultUrl,
   providerForProtocol,
   readServerDraft,
@@ -346,15 +347,45 @@ export function SelfHostedServerSection({
         </Tabs>
       </SettingsRow>
 
-      <SettingsRow label="Server URL" htmlFor="serverUrl">
-        <Input
-          id="serverUrl"
-          type="text"
-          value={draft.url}
-          placeholder={protocolDefaultUrl(protocol)}
-          onChange={(event) => updateField('url', event.target.value)}
-          disabled={busy}
-        />
+      <SettingsRow
+        label="Server URL"
+        htmlFor="serverUrl"
+        stacked={protocol === 'openai_compat'}
+      >
+        <div className="w-full min-w-0 space-y-2">
+          <Input
+            id="serverUrl"
+            type="text"
+            value={draft.url}
+            placeholder={protocolDefaultUrl(protocol)}
+            onChange={(event) => updateField('url', event.target.value)}
+            disabled={busy}
+          />
+          {protocol === 'openai_compat' ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-text-muted">Quick fill:</span>
+              {OPENAI_COMPAT_URL_PRESETS.map((preset) => {
+                const matches = trimmedUrl.replace(/\/+$/, '') === preset.url;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => updateField('url', preset.url)}
+                    className={cn(
+                      'rounded-md border px-2 py-0.5 text-xs transition-colors duration-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                      matches
+                        ? 'border-accent/35 bg-accent-muted font-medium text-accent'
+                        : 'border-border-subtle bg-bg/60 text-text-secondary hover:border-border-default hover:text-text-primary',
+                    )}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
       </SettingsRow>
 
       <SettingsRow
@@ -455,6 +486,7 @@ export function SelfHostedServerSection({
       </SettingsRow>
 
       <ServerAuthSection
+        key={protocol}
         headerNameDraft={draft.authHeaderName}
         headerValueDraft={headerValueDraft}
         savedHeaderName={savedHeaderName}
