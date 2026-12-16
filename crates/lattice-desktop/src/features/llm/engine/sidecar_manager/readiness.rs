@@ -115,8 +115,9 @@ pub(crate) fn build_server_args(config: &SidecarConfig, port: u16) -> Vec<String
         args.extend(["-s".to_string(), seed.to_string()]);
     }
     if config.kv_cache_quantization {
-        // V-cache quantization requires Flash Attention; pass `-fa auto`
-        // explicitly so llama-server enables FA whenever the backend supports it.
+        // V-cache quantization relies on Flash Attention; `-fa auto` is already
+        // llama-server's default and is named explicitly here (matching pooling
+        // servers) so the requirement stays self-documenting.
         args.extend([
             "-fa".to_string(),
             "auto".to_string(),

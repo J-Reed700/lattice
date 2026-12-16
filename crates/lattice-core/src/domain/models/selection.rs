@@ -139,6 +139,10 @@ pub enum GpuAcceleration {
     ROCm,
     /// Vulkan API (cross-platform)
     Vulkan,
+    /// Intel oneAPI SYCL
+    SYCL,
+    /// OpenCL
+    OpenCL,
     /// No GPU acceleration (CPU only)
     None,
 }
@@ -150,6 +154,8 @@ impl fmt::Display for GpuAcceleration {
             GpuAcceleration::CUDA => write!(f, "CUDA"),
             GpuAcceleration::ROCm => write!(f, "ROCm"),
             GpuAcceleration::Vulkan => write!(f, "Vulkan"),
+            GpuAcceleration::SYCL => write!(f, "SYCL"),
+            GpuAcceleration::OpenCL => write!(f, "OpenCL"),
             GpuAcceleration::None => write!(f, "None"),
         }
     }

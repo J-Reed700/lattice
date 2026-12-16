@@ -55,7 +55,6 @@ fn make_caps(
     use crate::features::llm::engine::system::{GPUInfo, Platform};
     SystemCapabilities {
         total_ram_gb: ram_gb,
-        available_ram_gb: ram_gb,
         available_memory_bytes: None,
         gpu: gpu_vendor.map(|vendor| GPUInfo {
             vendor,

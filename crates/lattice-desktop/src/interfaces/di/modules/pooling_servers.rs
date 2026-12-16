@@ -113,7 +113,7 @@ impl PoolingServers {
             return (config, turn);
         }
         let devices = self.runtime.devices.detect(app).await;
-        let spare = spare_device(&devices).map(|device| device.id.as_str());
+        let spare = spare_device(devices).map(|device| device.id.as_str());
         (config.off_the_gpu(spare), None)
     }
 }

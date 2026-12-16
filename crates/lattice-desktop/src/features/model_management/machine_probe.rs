@@ -32,7 +32,7 @@ impl SidecarMachineProfileProbe {
         }
     }
 
-    async fn listed_devices(&self) -> Vec<BackendDevice> {
+    async fn listed_devices(&self) -> &[BackendDevice] {
         match &self.app {
             Some(app) => self.devices.detect(app).await,
             None => {
@@ -40,7 +40,7 @@ impl SidecarMachineProfileProbe {
                 if cached.is_none() {
                     tracing::warn!("machine profile asked before the device probe ran");
                 }
-                cached.unwrap_or_default()
+                cached.unwrap_or(&[])
             }
         }
     }
@@ -64,7 +64,7 @@ impl MachineProfileProbe for SidecarMachineProfileProbe {
                     tracing::warn!(%error, "host facts could not be read");
                     (0, 0)
                 });
-        machine_profile(&devices, system_ram_bytes, free_bytes, std::env::consts::OS)
+        machine_profile(devices, system_ram_bytes, free_bytes, std::env::consts::OS)
     }
 }
 

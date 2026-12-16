@@ -7,6 +7,7 @@
 //! - **Production**: Uses `sysinfo` crate for real hardware detection
 //! - **Mock**: Configurable mock for testing different hardware profiles
 
+use crate::domain::models::selection::GpuType;
 use crate::shared::error::AppError;
 use async_trait::async_trait;
 #[cfg(any(test, feature = "test-support"))]
@@ -32,6 +33,8 @@ pub struct SystemInfo {
 pub struct GpuInfo {
     /// GPU name/model
     pub name: String,
+    /// Hardware vendor determined by the authoritative probe/detector
+    pub vendor: GpuType,
     /// VRAM in gigabytes (if detectable)
     pub vram_gb: Option<f64>,
     /// Compute type
@@ -47,8 +50,12 @@ pub enum ComputeType {
     Cuda,
     /// AMD ROCm
     Rocm,
-    /// Vulkan / SYCL / OpenCL (cross-platform GPU offload)
+    /// Vulkan (cross-platform GPU offload)
     Vulkan,
+    /// Intel oneAPI SYCL
+    Sycl,
+    /// OpenCL
+    OpenCl,
     /// No GPU acceleration
     None,
 }
@@ -61,6 +68,8 @@ impl ComputeType {
             ComputeType::Cuda => "CUDA",
             ComputeType::Rocm => "ROCm",
             ComputeType::Vulkan => "Vulkan",
+            ComputeType::Sycl => "SYCL",
+            ComputeType::OpenCl => "OpenCL",
             ComputeType::None => "None",
         }
     }
@@ -153,6 +162,7 @@ impl MockSystemInfoPort {
                 cpu_model: "Mock CPU - High End".to_string(),
                 gpu_info: Some(GpuInfo {
                     name: "Mock GPU".to_string(),
+                    vendor: GpuType::AppleSilicon,
                     vram_gb: Some(8.0),
                     compute_type: ComputeType::Metal,
                 }),
@@ -248,6 +258,7 @@ mod tests {
         let mock = MockSystemInfoPort::new();
         mock.set_gpu(Some(GpuInfo {
             name: "NVIDIA RTX 4090".to_string(),
+            vendor: GpuType::Nvidia,
             vram_gb: Some(24.0),
             compute_type: ComputeType::Cuda,
         }));
@@ -257,6 +268,7 @@ mod tests {
 
         let gpu = info.gpu_info.unwrap();
         assert_eq!(gpu.name, "NVIDIA RTX 4090");
+        assert_eq!(gpu.vendor, GpuType::Nvidia);
         assert_eq!(gpu.vram_gb, Some(24.0));
         assert_eq!(gpu.compute_type, ComputeType::Cuda);
     }
@@ -266,6 +278,9 @@ mod tests {
         assert_eq!(ComputeType::Metal.as_str(), "Metal");
         assert_eq!(ComputeType::Cuda.as_str(), "CUDA");
         assert_eq!(ComputeType::Rocm.as_str(), "ROCm");
+        assert_eq!(ComputeType::Vulkan.as_str(), "Vulkan");
+        assert_eq!(ComputeType::Sycl.as_str(), "SYCL");
+        assert_eq!(ComputeType::OpenCl.as_str(), "OpenCL");
         assert_eq!(ComputeType::None.as_str(), "None");
     }
 }

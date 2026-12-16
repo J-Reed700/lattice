@@ -14,9 +14,6 @@ pub struct SystemCapabilities {
     /// Total system RAM in GB
     pub total_ram_gb: f64,
 
-    /// Currently available RAM in GB
-    pub available_ram_gb: f64,
-
     /// System memory available at detection, as the OS counts it (on macOS
     /// free, inactive and purgeable pages less what the compressor holds).
     /// Swap in use is not subtracted: macOS keeps swap allocated long after
@@ -57,11 +54,6 @@ impl SystemCapabilities {
         self.gpu.as_ref().and_then(|gpu| gpu.vram_gb)
     }
 
-    /// Check if system has sufficient RAM for a given requirement (in GB).
-    pub fn has_sufficient_ram(&self, required_gb: f64) -> bool {
-        self.available_ram_gb >= required_gb
-    }
-
     /// Get a human-readable summary of capabilities.
     pub fn summary(&self) -> String {
         let gpu_str = if let Some(ref gpu) = self.gpu {
@@ -80,10 +72,9 @@ impl SystemCapabilities {
         };
 
         format!(
-            "Platform: {}\nRAM: {:.1}GB total, {:.1}GB available\nCPU: {} cores ({} threads){}\nGPU: {}",
+            "Platform: {}\nRAM: {:.1}GB total\nCPU: {} cores ({} threads){}\nGPU: {}",
             self.platform,
             self.total_ram_gb,
-            self.available_ram_gb,
             self.cpu_cores,
             self.cpu_threads,
             self.cpu_model
@@ -132,14 +123,7 @@ async fn detect_capabilities_inner(
 
     // Detect RAM
     let total_ram_gb = SystemCapabilities::bytes_to_gb(sys.total_memory());
-
-    // Measured available memory from the OS; fall back to total RAM only when
-    // the platform reports 0.
     let available_memory_bytes = Some(sys.available_memory()).filter(|bytes| *bytes > 0);
-    let available_ram_gb = available_memory_bytes
-        .map(SystemCapabilities::bytes_to_gb)
-        .unwrap_or(total_ram_gb)
-        .min(total_ram_gb);
 
     // Detect CPU
     let cpu_cores = sys.physical_core_count().unwrap_or(1);
@@ -171,7 +155,6 @@ async fn detect_capabilities_inner(
 
     SystemCapabilities {
         total_ram_gb,
-        available_ram_gb,
         available_memory_bytes,
         gpu,
         cpu_cores,
@@ -193,19 +176,8 @@ mod tests {
 
         // Basic sanity checks
         assert!(caps.total_ram_gb > 0.0);
-        assert!(caps.available_ram_gb > 0.0);
-        assert!(caps.available_ram_gb <= caps.total_ram_gb);
         assert!(caps.cpu_cores > 0);
         assert!(caps.cpu_threads >= caps.cpu_cores);
-    }
-
-    #[tokio::test]
-    async fn test_has_sufficient_ram() {
-        let caps = detect_capabilities().await;
-
-        assert!(caps.has_sufficient_ram(1.0));
-
-        assert!(!caps.has_sufficient_ram(1000.0));
     }
 
     #[tokio::test]

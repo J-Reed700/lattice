@@ -3,12 +3,12 @@
 //! (CUDA, ROCm, Vulkan, SYCL, Metal) with free VRAM and lists a device only
 //! when it is usable for inference.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use lattice_core::application::ports::{AcceleratorProbe, ComputeType, GpuInfo};
-use parking_lot::RwLock;
+use lattice_core::domain::GpuType;
 use tauri::AppHandle;
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::OnceCell;
 
 use super::gpu::{is_integrated_gpu, map_vendor_from_name, GPUVendor};
 
@@ -16,10 +16,6 @@ use super::gpu::{is_integrated_gpu, map_vendor_from_name, GPUVendor};
 /// `--version` but still bounded. Past this the answer is not worth waiting for
 /// and the heuristics take over.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
-/// Refresh `llama-server --list-devices` after this interval so `free_mib`
-/// reflects external GPU workloads opening or closing during a session without
-/// paying a backend-init probe on back-to-back calls.
-const DEVICE_PROBE_TTL: Duration = Duration::from_secs(30);
 
 /// One compute device as ggml reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,17 +167,18 @@ fn parse_mib(field: &str) -> Option<u64> {
     }
 }
 
-/// What the sidecar reported it can run on, refreshed with a short TTL so
-/// `free_mib` stays accurate as external GPU workloads come and go, while
-/// single-flight gating prevents redundant concurrent probes.
+/// What the sidecar reported it can run on, probed once per app at startup:
+/// enumeration costs a backend init, the set of installed GPUs does not change
+/// while the app runs, and the memory fit check subtracts Lattice's own
+/// running servers from this startup baseline `free_mib` (re-probing after
+/// models load would double-subtract resident models on discrete GPUs).
 ///
 /// The container owns one. The model loads and the startup preflight probe
 /// through it; the system-info adapter, which has no `AppHandle`, reads what
 /// they found.
 #[derive(Debug, Default)]
 pub struct BackendDevices {
-    probed: RwLock<Option<(Instant, Vec<BackendDevice>)>>,
-    probe_gate: AsyncMutex<()>,
+    probed: OnceCell<Vec<BackendDevice>>,
 }
 
 impl BackendDevices {
@@ -189,38 +186,22 @@ impl BackendDevices {
         Self::default()
     }
 
-    /// Ask the sidecar what it can run on, refreshing when the cached probe
-    /// expires past [`DEVICE_PROBE_TTL`].
+    /// Ask the sidecar what it can run on, caching the startup baseline answer.
     ///
     /// An empty slice means the probe ran and found nothing, or could not run
     /// at all; both leave the caller on its fallback path rather than asserting
     /// a machine has no GPU.
-    pub async fn detect(&self, app: &AppHandle) -> Vec<BackendDevice> {
-        if let Some(devices) = self.fresh_cached(Instant::now()) {
-            return devices;
-        }
-        let _gate = self.probe_gate.lock().await;
-        if let Some(devices) = self.fresh_cached(Instant::now()) {
-            return devices;
-        }
-        let devices = probe(app).await.unwrap_or_default();
-        *self.probed.write() = Some((Instant::now(), devices.clone()));
-        devices
-    }
-
-    fn fresh_cached(&self, now: Instant) -> Option<Vec<BackendDevice>> {
-        let guard = self.probed.read();
-        let (at, devices) = guard.as_ref()?;
-        (now.saturating_duration_since(*at) < DEVICE_PROBE_TTL).then(|| devices.clone())
-    }
-
-    /// The last cached answer for callers with no `AppHandle`. `None` means
-    /// nothing has probed yet, which is different from "no devices".
-    pub fn cached(&self) -> Option<Vec<BackendDevice>> {
+    pub async fn detect(&self, app: &AppHandle) -> &[BackendDevice] {
         self.probed
-            .read()
-            .as_ref()
-            .map(|(_, devices)| devices.clone())
+            .get_or_init(|| async { probe(app).await.unwrap_or_default() })
+            .await
+            .as_slice()
+    }
+
+    /// The cached answer for callers with no `AppHandle`. `None` means nothing
+    /// has probed yet, which is different from "no devices".
+    pub fn cached(&self) -> Option<&[BackendDevice]> {
+        self.probed.get().map(Vec::as_slice)
     }
 }
 
@@ -228,14 +209,24 @@ impl BackendDevices {
 /// sidecar listed, or `None` before anything has probed.
 impl AcceleratorProbe for BackendDevices {
     fn probed_gpu(&self) -> Option<GpuInfo> {
-        let devices = self.cached()?;
-        let device = offload_device(&devices)?;
+        let device = offload_device(self.cached()?)?;
 
         Some(GpuInfo {
             name: device.name.clone(),
+            vendor: gpu_type_for_vendor(device.vendor()),
             vram_gb: (device.total_mib > 0).then(|| device.total_gb()),
             compute_type: compute_type_for_device(device),
         })
+    }
+}
+
+fn gpu_type_for_vendor(vendor: GPUVendor) -> GpuType {
+    match vendor {
+        GPUVendor::Apple => GpuType::AppleSilicon,
+        GPUVendor::Nvidia => GpuType::Nvidia,
+        GPUVendor::AMD => GpuType::AMD,
+        GPUVendor::Intel => GpuType::Intel,
+        GPUVendor::Unknown => GpuType::None,
     }
 }
 
@@ -244,7 +235,9 @@ fn compute_type_for_device(device: &BackendDevice) -> ComputeType {
         "mtl" | "metal" => ComputeType::Metal,
         "cuda" => ComputeType::Cuda,
         "rocm" | "hip" => ComputeType::Rocm,
-        "vulkan" | "sycl" | "opencl" => ComputeType::Vulkan,
+        "vulkan" => ComputeType::Vulkan,
+        "sycl" => ComputeType::Sycl,
+        "opencl" => ComputeType::OpenCl,
         _ => match device.vendor() {
             GPUVendor::Apple => ComputeType::Metal,
             GPUVendor::Nvidia => ComputeType::Cuda,
@@ -516,22 +509,43 @@ Available devices:
     }
 
     #[test]
-    fn probed_gpu_maps_vulkan_and_intel_arc_accurately() {
+    fn probed_gpu_maps_backends_and_vendors_accurately() {
         let vulkan_nvidia =
             parse_device_line("Vulkan0: NVIDIA GeForce RTX 4090 (24210 MiB, 23486 MiB free)")
                 .unwrap();
         assert_eq!(compute_type_for_device(&vulkan_nvidia), ComputeType::Vulkan);
+        assert_eq!(gpu_type_for_vendor(vulkan_nvidia.vendor()), GpuType::Nvidia);
 
-        let intel_arc =
+        let intel_arc_vulkan =
             parse_device_line("Vulkan0: Intel Arc A770 (16384 MiB, 16000 MiB free)").unwrap();
-        assert_eq!(compute_type_for_device(&intel_arc), ComputeType::Vulkan);
+        assert_eq!(
+            compute_type_for_device(&intel_arc_vulkan),
+            ComputeType::Vulkan
+        );
+        assert_eq!(
+            gpu_type_for_vendor(intel_arc_vulkan.vendor()),
+            GpuType::Intel
+        );
+
+        let intel_sycl =
+            parse_device_line("SYCL0: Intel Arc A770 (16384 MiB, 16000 MiB free)").unwrap();
+        assert_eq!(compute_type_for_device(&intel_sycl), ComputeType::Sycl);
+        assert_eq!(gpu_type_for_vendor(intel_sycl.vendor()), GpuType::Intel);
+
+        let opencl_amd =
+            parse_device_line("OpenCL0: AMD Radeon RX 7900 XTX (24576 MiB, 24000 MiB free)")
+                .unwrap();
+        assert_eq!(compute_type_for_device(&opencl_amd), ComputeType::OpenCl);
+        assert_eq!(gpu_type_for_vendor(opencl_amd.vendor()), GpuType::AMD);
 
         let cuda = parse_device_line("CUDA0: NVIDIA GeForce RTX 4090 (24210 MiB, 23486 MiB free)")
             .unwrap();
         assert_eq!(compute_type_for_device(&cuda), ComputeType::Cuda);
+        assert_eq!(gpu_type_for_vendor(cuda.vendor()), GpuType::Nvidia);
 
         let metal = parse_device_line("MTL0: Apple M4 Max (48000 MiB, 46000 MiB free)").unwrap();
         assert_eq!(compute_type_for_device(&metal), ComputeType::Metal);
+        assert_eq!(gpu_type_for_vendor(metal.vendor()), GpuType::AppleSilicon);
     }
 
     /// The parser fixtures above are hand-written; this one runs the real
