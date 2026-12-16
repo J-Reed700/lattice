@@ -109,3 +109,17 @@ async fn a_line_ends_at_a_newline_else_a_carriage_return_else_the_end() {
         [&b"ab\n"[..], b"cd\r", b"ef\r", b"\n", b"last"].map(<[u8]>::to_vec)
     );
 }
+
+#[tokio::test]
+async fn newline_free_stream_is_chunked_at_max_line_bytes_without_dropping_data() {
+    let payload = vec![b'x'; MAX_LINE_BYTES + 128];
+    let mut reader = BufReader::new(payload.as_slice());
+    let mut first = Vec::new();
+    let n1 = read_line(&mut reader, &mut first).await.unwrap();
+    let mut second = Vec::new();
+    let n2 = read_line(&mut reader, &mut second).await.unwrap();
+    assert_eq!(n1, MAX_LINE_BYTES);
+    assert_eq!(first.len(), MAX_LINE_BYTES);
+    assert_eq!(n2, 128);
+    assert_eq!(second.len(), 128);
+}

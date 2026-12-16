@@ -136,6 +136,7 @@ fn run_app() -> Result<(), Box<dyn std::error::Error>> {
                     });
                     if !user_windows_left {
                         tracing::info!("Last window destroyed on macOS; triggering app shutdown");
+                        setup::renderer_shutdown::mark_unready(app_handle);
                         bootstrap::graceful_shutdown(app_handle);
                         app_handle.exit(0);
                     }

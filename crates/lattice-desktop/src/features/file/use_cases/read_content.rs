@@ -9,8 +9,42 @@ use crate::infrastructure::services::memory_admission::{
 };
 use lattice_core::application::ports::{ContentExtractionPort, FileStoragePort};
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::runtime::try_blocking;
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::PathBuf;
 use std::sync::Arc;
+
+/// Removes the temporary preview copy on drop so task cancellation during
+/// structured extraction never leaks a plaintext copy of a user file in temp.
+struct TempFileGuard(PathBuf);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_file(&self.0) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::debug!(
+                    path = %self.0.display(),
+                    error = %error,
+                    "Failed to remove secure preview copy"
+                );
+            }
+        }
+    }
+}
+
+struct PreparedPreview {
+    validated_path: PathBuf,
+    size_bytes: u64,
+    body: PreparedBody,
+}
+
+enum PreparedBody {
+    Text(String),
+    NeedsExtraction {
+        read_error: String,
+        validated_file: Box<ValidatedFile>,
+    },
+}
 
 /// Use case for reading file content as text.
 ///
@@ -65,58 +99,82 @@ impl ReadFileContentUseCase {
     /// - `AppError::InsufficientMemory` if file exceeds available-memory headroom
     /// - `AppError::Io` if file cannot be read or is not valid UTF-8
     pub async fn execute(&self, request: ReadFileContentRequestDto) -> Result<FileContentDto> {
-        // Validation and open happen as one operation. All metadata and bytes
-        // below come from this same handle, so a path cannot be swapped to an
-        // out-of-scope symlink between validation and reading.
-        let mut validated_file = match self.file_access_config.open_file(&request.path) {
-            Ok(file) => file,
-            // Windows cannot open a directory as a file at all: `CreateFile`
-            // without FILE_FLAG_BACKUP_SEMANTICS fails with "Access is
-            // denied", so the `is_dir()` rejection below is unreachable there
-            // and callers would get an opaque `FileRead` instead of the
-            // "that's a folder" message Unix produces. Re-classify only the
-            // post-scope-check IO failure, so an out-of-scope path still
-            // reports `Security` and reveals nothing about what it points at.
-            Err(AppError::FileRead { path, reason }) => {
-                // repository-barrier-allow: classifying an error about this very
-                // file resource, after the scope check already granted access.
-                return Err(if std::path::Path::new(&request.path).is_dir() {
-                    AppError::InvalidInput(format!("Cannot read directory as file: {}", path))
-                } else {
-                    AppError::FileRead { path, reason }
-                });
+        let file_access_config = Arc::clone(&self.file_access_config);
+        let memory_probe = Arc::clone(&self.memory_probe);
+        let req_path = request.path;
+
+        let prepared = try_blocking("file preview", move || -> Result<PreparedPreview> {
+            // Validation and open happen as one operation. All metadata and bytes
+            // below come from this same handle, so a path cannot be swapped to an
+            // out-of-scope symlink between validation and reading.
+            let mut validated_file = match file_access_config.open_file(&req_path) {
+                Ok(file) => file,
+                // Windows cannot open a directory as a file at all: `CreateFile`
+                // without FILE_FLAG_BACKUP_SEMANTICS fails with "Access is
+                // denied", so the `is_dir()` rejection below is unreachable there
+                // and callers would get an opaque `FileRead` instead of the
+                // "that's a folder" message Unix produces. Re-classify only the
+                // post-scope-check IO failure, so an out-of-scope path still
+                // reports `Security` and reveals nothing about what it points at.
+                Err(AppError::FileRead { path, reason }) => {
+                    // repository-barrier-allow: classifying an error about this very
+                    // file resource, after the scope check already granted access.
+                    return Err(if std::path::Path::new(&req_path).is_dir() {
+                        AppError::InvalidInput(format!("Cannot read directory as file: {}", path))
+                    } else {
+                        AppError::FileRead { path, reason }
+                    });
+                }
+                Err(other) => return Err(other),
+            };
+            let validated_path = validated_file.path().to_path_buf();
+            // repository-barrier-allow: metadata comes from the already-open user file resource.
+            let is_directory = validated_file.metadata().is_dir();
+            let size_bytes = validated_file.metadata().len();
+
+            if is_directory {
+                return Err(AppError::InvalidInput(format!(
+                    "Cannot read directory as file: {}",
+                    validated_path.display()
+                )));
             }
-            Err(other) => return Err(other),
-        };
-        let validated_path = validated_file.path().to_path_buf();
-        // repository-barrier-allow: metadata comes from the already-open user file resource.
-        let is_directory = validated_file.metadata().is_dir();
-        let size_bytes = validated_file.metadata().len();
 
-        if is_directory {
-            return Err(AppError::InvalidInput(format!(
-                "Cannot read directory as file: {}",
-                validated_path.display()
-            )));
-        }
+            // Check memory admission against measured available OS memory (security: prevent DoS)
+            check_read_content_admission(size_bytes, memory_probe.available_memory_bytes())
+                .into_result(MemoryOperation::Preview, &validated_path, size_bytes)?;
 
-        // Check memory admission against measured available OS memory (security: prevent DoS)
-        check_read_content_admission(size_bytes, self.memory_probe.available_memory_bytes())
-            .into_result(MemoryOperation::Preview, &validated_path, size_bytes)?;
+            let body = match validated_file.read_to_string() {
+                Ok(content) => PreparedBody::Text(content),
+                Err(read_error) => PreparedBody::NeedsExtraction {
+                    read_error: read_error.to_string(),
+                    validated_file: Box::new(validated_file),
+                },
+            };
+            Ok(PreparedPreview {
+                validated_path,
+                size_bytes,
+                body,
+            })
+        })
+        .await?;
 
-        // Fall back to structured extraction using a private copy made from
-        // the already-open handle. The extractor never re-opens the original
-        // user-controlled path.
-        let content = match validated_file.read_to_string() {
-            Ok(content) => content,
-            Err(read_error) => {
-                if let Some(extracted) = self.try_extract_preview_content(&mut validated_file).await
-                {
+        let validated_path = prepared.validated_path;
+        let size_bytes = prepared.size_bytes;
+        let content = match prepared.body {
+            PreparedBody::Text(content) => content,
+            PreparedBody::NeedsExtraction {
+                read_error,
+                validated_file,
+            } => {
+                // Fall back to structured extraction using a private copy made from
+                // the already-open handle. The extractor never re-opens the original
+                // user-controlled path.
+                if let Some(extracted) = self.try_extract_preview_content(*validated_file).await {
                     extracted
                 } else {
                     return Err(AppError::FileRead {
                         path: validated_path.display().to_string(),
-                        reason: read_error.to_string(),
+                        reason: read_error,
                     });
                 }
             }
@@ -130,7 +188,7 @@ impl ReadFileContentUseCase {
         })
     }
 
-    async fn try_extract_preview_content(&self, file: &mut ValidatedFile) -> Option<String> {
+    async fn try_extract_preview_content(&self, mut file: ValidatedFile) -> Option<String> {
         let path = file.path().to_path_buf();
         let extractor = &self.preview_extractor;
 
@@ -138,42 +196,47 @@ impl ReadFileContentUseCase {
             return None;
         }
 
-        if file.handle_mut().seek(SeekFrom::Start(0)).is_err() {
-            return None;
-        }
-        let mut bytes = Vec::with_capacity(file.metadata().len() as usize);
-        if file.handle_mut().read_to_end(&mut bytes).is_err() {
-            return None;
-        }
+        let temp_guard = tokio::task::spawn_blocking(move || -> Option<TempFileGuard> {
+            if file.handle_mut().seek(SeekFrom::Start(0)).is_err() {
+                return None;
+            }
+            let mut bytes = Vec::with_capacity(file.metadata().len() as usize);
+            if file.handle_mut().read_to_end(&mut bytes).is_err() {
+                return None;
+            }
 
-        let extension = path
-            .extension()
-            .and_then(|value| value.to_str())
-            .filter(|value| value.chars().all(|ch| ch.is_ascii_alphanumeric()))
-            .map(|value| format!(".{value}"))
-            .unwrap_or_default();
-        let temp_path = std::env::temp_dir().join(format!(
-            "lattice-secure-preview-{}{}",
-            uuid::Uuid::new_v4(),
-            extension
-        ));
-        let write_result = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp_path)
-            .and_then(|mut temp_file| {
-                temp_file.write_all(&bytes)?;
-                temp_file.sync_all()
-            });
-        if let Err(error) = write_result {
-            tracing::debug!(error = %error, "Failed to create secure preview copy");
-            return None;
-        }
+            let extension = file
+                .path()
+                .extension()
+                .and_then(|value| value.to_str())
+                .filter(|value| value.chars().all(|ch| ch.is_ascii_alphanumeric()))
+                .map(|value| format!(".{value}"))
+                .unwrap_or_default();
+            let temp_path = std::env::temp_dir().join(format!(
+                "lattice-secure-preview-{}{}",
+                uuid::Uuid::new_v4(),
+                extension
+            ));
+            let write_result = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp_path)
+                .and_then(|mut temp_file| {
+                    temp_file.write_all(&bytes)?;
+                    temp_file.sync_all()
+                });
+            if let Err(error) = write_result {
+                let _ = std::fs::remove_file(&temp_path);
+                tracing::debug!(error = %error, "Failed to create secure preview copy");
+                return None;
+            }
+            Some(TempFileGuard(temp_path))
+        })
+        .await
+        .ok()??;
 
-        let result = extractor.extract_content(&temp_path).await;
-        if let Err(error) = std::fs::remove_file(&temp_path) {
-            tracing::debug!(path = %temp_path.display(), error = %error, "Failed to remove secure preview copy");
-        }
+        let result = extractor.extract_content(&temp_guard.0).await;
+        drop(temp_guard);
 
         match result {
             Ok(extracted) => Some(extracted.text),

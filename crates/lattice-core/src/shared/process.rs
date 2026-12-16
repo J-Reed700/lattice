@@ -10,7 +10,8 @@
 use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
-use std::process::{Output, Stdio};
+use std::process::{ExitStatus, Output, Stdio};
+use std::time::Duration;
 
 use tokio::process::{Child, Command};
 
@@ -119,6 +120,32 @@ impl BoundCommand {
             .wait_with_output()
             .await
     }
+}
+
+/// Ask an owned child process to exit cleanly before escalating to a forced kill.
+///
+/// On Unix this sends `SIGTERM` while the unreaped PID still belongs to `child`,
+/// waits up to `grace` for an orderly exit (so sidecars like `llama-server` can
+/// release GPU memory and flush state), and falls back to `SIGKILL` if it does
+/// not stop in time. On Windows it terminates the child directly.
+pub async fn terminate_gracefully(child: &mut Child, grace: Duration) -> io::Result<ExitStatus> {
+    #[cfg(not(unix))]
+    let _ = grace;
+    #[cfg(unix)]
+    if let Some(pid) = child.id().and_then(|id| libc::pid_t::try_from(id).ok()) {
+        if pid > 1 {
+            // SAFETY: `child` is exclusively borrowed and unreaped (`child.id()` returns
+            // `Some` only before `wait`/`try_wait` reaps it), so `pid` cannot have been
+            // recycled by the OS.
+            #[allow(unsafe_code)]
+            let _ = unsafe { libc::kill(pid, libc::SIGTERM) };
+            if let Ok(result) = tokio::time::timeout(grace, child.wait()).await {
+                return result;
+            }
+        }
+    }
+    let _ = child.start_kill();
+    child.wait().await
 }
 
 #[cfg(test)]
