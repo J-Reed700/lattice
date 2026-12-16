@@ -21,6 +21,11 @@ pub enum BranchKind {
 pub struct RankedBranch {
     pub kind: BranchKind,
     pub weight: f32,
+    /// Theoretical score floor of this branch's scoring function (for example
+    /// the configured cosine similarity cutoff for dense search, or `0.0` for
+    /// BM25). Score-aware and dispersion-adaptive fusion normalizes each
+    /// branch's scores against its own floor rather than assuming `0.0`.
+    pub score_floor: f32,
     pub results: Vec<SearchResultDto>,
 }
 

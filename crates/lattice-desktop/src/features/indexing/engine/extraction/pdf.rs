@@ -240,7 +240,9 @@ fn collect_pdf_pages<T>(
         .collect()
 }
 
-/// Join the pages into one document, recording each page's byte range.
+/// Join the pages into one document, normalizing typographic presentation forms
+/// (ligatures, soft hyphens, non-breaking spaces) across layout-reconstructed,
+/// plain-fallback, and OCR pages alike before recording each page's byte range.
 ///
 /// The ranges are contiguous and cover the text exactly — `embedding_input`
 /// rejects an extraction whose pages leave a gap, because a gap means a
@@ -253,7 +255,9 @@ fn assemble(pages: &[PageText]) -> (String, Vec<PageRange>) {
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push_str(&page.text);
+        text.push_str(&lattice_core::shared::text::normalize_typographic_text(
+            &page.text,
+        ));
         page_ranges.push((page.page as usize, start_pos, text.len()));
     }
     (text, page_ranges)

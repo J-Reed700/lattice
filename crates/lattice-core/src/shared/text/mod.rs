@@ -1,4 +1,5 @@
 mod claim_sentence;
+mod ligatures;
 mod quotes;
 mod salience;
 pub mod same_text;
@@ -9,6 +10,7 @@ mod source_chrome;
 mod value_terms;
 
 pub use claim_sentence::claim_sentence;
+pub use ligatures::normalize_typographic_text;
 pub use quotes::{
     is_case_edit_bracket, quotation_inner, quotation_spans, split_bracketed_edits,
     unwrap_case_edits, QUOTE_MARKS,

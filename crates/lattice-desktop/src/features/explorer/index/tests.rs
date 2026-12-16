@@ -747,6 +747,10 @@ mod search {
             self.inner.fuse(branches, limit)
         }
 
+        fn fuse_ranked(&self, branches: Vec<RankedBranch>, limit: usize) -> Vec<SearchResultDto> {
+            self.inner.fuse_ranked(branches, limit)
+        }
+
         async fn rerank(&self, response: SearchResponseDto, options: &RerankOptions) -> Reranked {
             self.inner.rerank(response, options).await
         }

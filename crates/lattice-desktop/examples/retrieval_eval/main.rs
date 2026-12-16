@@ -50,6 +50,7 @@ use lattice::features::search::engine::llama_reranker::LlamaReranker;
 use lattice::features::search::engine::reranker::{fuse_rerank_order, Reranker};
 use lattice::infrastructure::vector_index::{VectorIndexCompression, VectorQuantization};
 use lattice::interfaces::di::modules::standalone::{open_gguf, StandaloneServers};
+use lattice_core::application::contracts::search::FusionStrategy;
 use lattice_core::application::ports::EmbeddingPort;
 use serde::Deserialize;
 use std::{
@@ -122,12 +123,62 @@ impl CompressionSpec {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum FusionKind {
+    ReciprocalRank,
+    #[default]
+    AdaptiveReciprocalRank,
+    ConvexCombination,
+    AdaptiveConvexCombination,
+}
+
+const FUSION_KINDS: &[(&str, FusionKind)] = &[
+    ("rrf", FusionKind::ReciprocalRank),
+    ("adaptive-rrf", FusionKind::AdaptiveReciprocalRank),
+    ("cc", FusionKind::ConvexCombination),
+    ("adaptive-cc", FusionKind::AdaptiveConvexCombination),
+];
+
+impl FusionKind {
+    fn parse(value: &str) -> Result<Self, String> {
+        FUSION_KINDS
+            .iter()
+            .find_map(|(name, kind)| (*name == value).then_some(*kind))
+            .ok_or_else(|| {
+                let choices = FUSION_KINDS
+                    .iter()
+                    .map(|(name, _)| format!("'{name}'"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("unknown fusion '{value}'; expected one of {choices}")
+            })
+    }
+
+    pub fn label(self) -> &'static str {
+        FUSION_KINDS
+            .iter()
+            .find_map(|(name, kind)| (*kind == self).then_some(*name))
+            .unwrap_or("unknown")
+    }
+
+    pub fn into_strategy(self, rrf_k: f32) -> FusionStrategy {
+        match self {
+            Self::ReciprocalRank => FusionStrategy::ReciprocalRank { k: rrf_k },
+            Self::AdaptiveReciprocalRank => FusionStrategy::AdaptiveReciprocalRank { k: rrf_k },
+            Self::ConvexCombination => FusionStrategy::ConvexCombination,
+            Self::AdaptiveConvexCombination => FusionStrategy::AdaptiveConvexCombination,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Args {
     pub mode: Mode,
     pub top_k: usize,
     pub compression: CompressionSpec,
     pub fusion: FusionSpec,
+    pub fusion_kind: FusionKind,
+    pub chunker: production::ChunkerMode,
     pub fts_header: production::FtsHeader,
     pub rerank_depth: Option<usize>,
     pub dataset: PathBuf,
@@ -137,6 +188,8 @@ pub struct Args {
 const USAGE: &str = "usage: LATTICE_EMBED_GGUF=MODEL_GGUF retrieval_eval \
                      [--mode embedding|production] [--top-k N] \
                      [--compression none|i8|mrl<DIMS>|mrl<DIMS>-i8] \
+                     [--fusion rrf|adaptive-rrf|cc|adaptive-cc] \
+                     [--chunker structured|legacy] \
                      [--rrf-k K] [--weights VECTOR,KEYWORD] \
                      [--fts-header column|concat] [--fts-header-weight W] [--rerank-depth N] \
                      DATASET_JSON [RERANKER]";
@@ -223,6 +276,8 @@ pub fn parse_args<I: IntoIterator<Item = String>>(raw: I) -> Result<Args, String
     // Left unset until the whole line is read: `--mode` may follow the flag it
     // constrains, so "production only" cannot be decided inside the loop.
     let mut compression: Option<CompressionSpec> = None;
+    let mut fusion_kind: Option<FusionKind> = None;
+    let mut chunker: Option<production::ChunkerMode> = None;
     let mut rrf_k: Option<f32> = None;
     let mut weights: Option<(f32, f32)> = None;
     let mut fts_concat: Option<bool> = None;
@@ -268,6 +323,26 @@ pub fn parse_args<I: IntoIterator<Item = String>>(raw: I) -> Result<Args, String
                     .or_else(|| remaining.next())
                     .ok_or_else(|| "--compression requires a value".to_owned())?;
                 compression = Some(parse_compression(&value)?);
+            }
+            "--fusion" => {
+                let value = inline
+                    .or_else(|| remaining.next())
+                    .ok_or_else(|| "--fusion requires a value".to_owned())?;
+                fusion_kind = Some(FusionKind::parse(&value)?);
+            }
+            "--chunker" => {
+                let value = inline
+                    .or_else(|| remaining.next())
+                    .ok_or_else(|| "--chunker requires a value".to_owned())?;
+                chunker = Some(match value.as_str() {
+                    "structured" => production::ChunkerMode::Structured,
+                    "legacy" => production::ChunkerMode::Legacy,
+                    other => {
+                        return Err(format!(
+                            "unknown chunker '{other}'; expected 'structured' or 'legacy'"
+                        ))
+                    }
+                });
             }
             "--rrf-k" => {
                 let value = inline
@@ -341,6 +416,11 @@ pub fn parse_args<I: IntoIterator<Item = String>>(raw: I) -> Result<Args, String
         if compression.is_some() {
             return Err("--compression is only available in --mode production".to_owned());
         }
+        if fusion_kind.is_some() || chunker.is_some() {
+            return Err(
+                "--fusion and --chunker are only available in --mode production".to_owned(),
+            );
+        }
         if rrf_k.is_some() || weights.is_some() {
             return Err("--rrf-k and --weights are only available in --mode production".to_owned());
         }
@@ -381,6 +461,8 @@ pub fn parse_args<I: IntoIterator<Item = String>>(raw: I) -> Result<Args, String
             vector_weight,
             keyword_weight,
         },
+        fusion_kind: fusion_kind.unwrap_or_default(),
+        chunker: chunker.unwrap_or_default(),
         fts_header,
         rerank_depth,
         dataset: PathBuf::from(dataset),
@@ -568,6 +650,8 @@ async fn run_production(
             rrf_k: args.fusion.rrf_k,
             vector_weight: args.fusion.vector_weight,
             keyword_weight: args.fusion.keyword_weight,
+            fusion_strategy: args.fusion_kind.into_strategy(args.fusion.rrf_k),
+            chunker: args.chunker,
             fts_header: args.fts_header,
             rerank_depth: args.rerank_depth,
         },
@@ -617,6 +701,8 @@ async fn run_production(
             "reranked": reranked,
             "compression": compression_token,
             "rrf_k": args.fusion.rrf_k,
+            "fusion_strategy": args.fusion_kind.label(),
+            "chunker": args.chunker.label(),
             "fusion_weights": [args.fusion.vector_weight, args.fusion.keyword_weight],
             "fts_header": args.fts_header.label(),
             "fts_header_weight": args.fts_header.weight(),

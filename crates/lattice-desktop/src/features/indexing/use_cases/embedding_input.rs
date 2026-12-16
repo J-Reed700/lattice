@@ -4,9 +4,11 @@ use crate::features::indexing::engine::extraction::is_code_mime;
 use crate::infrastructure::services::metadata_extraction::MetadataExtractor;
 use lattice_core::application::ports::EmbeddingPort;
 use lattice_core::domain::entities::{chunk::Chunk, document::Document};
-use lattice_core::domain::value_objects::section_identifier::SectionIdentifier;
 use lattice_core::domain::value_objects::source_context::StructureMode;
 use lattice_core::shared::error::{AppError, Result};
+
+mod headings;
+use headings::parse_heading;
 
 /// Prepare a document's chunks along its structure spans, each chunk carrying
 /// the span's context prefix.
@@ -108,12 +110,44 @@ fn short(text: &str, count: usize) -> String {
         .collect()
 }
 
+/// Fit up to the last two hierarchy levels (`Parent > Leaf`) into `max_chars`,
+/// always preserving the leaf heading first and truncating the parent to
+/// whatever room remains so sibling subsections under a long parent never
+/// collide into identical prefixes.
+fn compact_breadcrumb(heading: &str, max_chars: usize) -> String {
+    const SEP: &str = " > ";
+    let mut levels = heading.rsplit(SEP);
+    let leaf = short(levels.next().unwrap_or(heading), max_chars);
+    let Some(parent_raw) = levels.next() else {
+        return leaf;
+    };
+    let parent_clean = short(parent_raw, max_chars);
+    if parent_clean.is_empty() {
+        return leaf;
+    }
+    let leaf_len = leaf.chars().count();
+    let sep_len = SEP.chars().count();
+    let parent_budget = max_chars.saturating_sub(leaf_len.saturating_add(sep_len));
+    let parent_len = parent_clean.chars().count();
+    // Skip adding a truncated parent if fewer than 4 characters fit, while still
+    // allowing naturally short parents (e.g. `3` or `§ 7`).
+    if parent_budget == 0 || (parent_len > parent_budget && parent_budget < 4) {
+        return leaf;
+    }
+    let parent: String = parent_clean.chars().take(parent_budget).collect();
+    format!("{parent}{SEP}{leaf}")
+}
+
 fn context_prefix(document: &Document, heading: Option<&str>) -> String {
     // Deliberately compact for small embedding windows. Never include arbitrary
     // generated summaries or treat a user's description as source evidence.
+    // Carry up to the last two hierarchy levels (`Parent > Leaf`) when available
+    // so repeated subsection titles (e.g. `7 Vision Experiments > 7.2 Model
+    // Architecture` vs `8 Speech Experiments > 8.2 Model Architecture`) stay
+    // distinct in both vector embeddings and the FTS5 header column.
     let mut parts = Vec::new();
     if let Some(heading) = heading {
-        parts.push(short(heading.rsplit(" > ").next().unwrap_or(heading), 100));
+        parts.push(compact_breadcrumb(heading, 100));
     }
     if let Some(context) = document.source_context() {
         parts.push(short(&context.group.title, 64));
@@ -175,7 +209,7 @@ fn structure_spans(
                 continue;
             }
             if sections {
-                if let Some((level, title)) = heading(line) {
+                if let Some((level, title)) = parse_heading(line) {
                     if level == 1
                         && headings
                             .first()
@@ -268,48 +302,6 @@ impl CodeFence {
     }
 }
 
-/// Conservative structural headings. Ordinary prose and numbered list sentences
-/// are not promoted into headings. A heading's text always comes from the source.
-fn heading(line: &str) -> Option<(usize, String)> {
-    let line = line.trim();
-    if line.is_empty() || line.chars().count() > 140 {
-        return None;
-    }
-    let hashes = line.chars().take_while(|c| *c == '#').count();
-    if (1..=6).contains(&hashes) && line.as_bytes().get(hashes) == Some(&b' ') {
-        return Some((hashes, line[hashes..].trim().to_owned()));
-    }
-    let lower = line.to_lowercase();
-    if ["chapter ", "part ", "volume ", "book "]
-        .iter()
-        .any(|p| lower.starts_with(p))
-    {
-        return Some((1, line.to_owned()));
-    }
-    if ["introduction", "foreword", "preface", "table of contents"].contains(&lower.as_str()) {
-        return Some((1, line.to_owned()));
-    }
-    let numbered = line
-        .strip_prefix("Section ")
-        .or_else(|| line.strip_prefix("SECTION "))
-        .or_else(|| line.strip_prefix("section "))
-        .unwrap_or(line)
-        .trim_start_matches('§')
-        .trim_start();
-    let mut words = numbered.split_whitespace();
-    let identifier = words.next()?.trim_start_matches('§');
-    // Section identifiers (101, 706.07, 1.2), not "1." list bullets.
-    let identifier = SectionIdentifier::parse(identifier)?;
-    if words.clone().count() >= 1
-        && words.count() <= 16
-        && !line.ends_with(['.', ';', ','])
-        && !line.contains("....")
-    {
-        return Some((identifier.depth, line.to_owned()));
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,8 +330,8 @@ mod tests {
         let text = "# One\nText\n## Two\nMore";
         assert_eq!(structure_spans(text, &[], false).unwrap().len(), 1);
         assert!(structure_spans(text, &[(1, 1, text.len())], true).is_err());
-        assert!(heading("1. Do this first.").is_none());
-        assert!(heading("706.07 Rejection on Prior Art").is_some());
+        assert!(parse_heading("1. Do this first.").is_none());
+        assert!(parse_heading("706.07 Rejection on Prior Art").is_some());
     }
 
     #[test]
@@ -364,7 +356,37 @@ mod tests {
         );
         assert_eq!(spans.last().unwrap().heading.as_deref(), Some("Chapter 700 Examination > 706 Rejection > 706.07 Actions > § 706.07(b) Second action"));
         assert!(spans.iter().any(|s| s.heading.as_deref() == Some("Chapter 700 Examination > 706 Rejection > 706.07 Actions > 706.07(a) First action > 706.07(a)(1) Exception")));
-        assert!(heading("706..07 Broken heading").is_none());
+        assert!(parse_heading("706..07 Broken heading").is_none());
+    }
+
+    #[test]
+    fn hand_written_markdown_numbered_heading_keeps_child_subheading_nested() {
+        let text = "# Report\n## 3.1 Data\nIntro.\n### Sources\nDetails.\n";
+        let spans = structure_spans(text, &[], true).unwrap();
+        let headings: Vec<_> = spans.iter().map(|s| s.heading.as_deref()).collect();
+        assert_eq!(
+            headings,
+            vec![
+                Some("Report > 3.1 Data"),
+                Some("Report > 3.1 Data > Sources"),
+            ]
+        );
+    }
+
+    #[test]
+    fn compact_breadcrumb_preserves_leaf_under_long_parent() {
+        let long_parent = "§ 706.07 Final Rejection Practice and Procedure Under 35 U.S.C. 132 When Prior Art Is Newly Cited After Amendment";
+        let a = compact_breadcrumb(&format!("{long_parent} > 706.07(a) First action"), 100);
+        let b = compact_breadcrumb(&format!("{long_parent} > 706.07(b) Second action"), 100);
+        assert!(a.chars().count() <= 100, "{a}");
+        assert!(b.chars().count() <= 100, "{b}");
+        assert!(a.ends_with(" > 706.07(a) First action"), "{a}");
+        assert!(b.ends_with(" > 706.07(b) Second action"), "{b}");
+        assert_ne!(a, b);
+
+        let long_leaf = "A".repeat(98);
+        let only_leaf = compact_breadcrumb(&format!("Parent Section > {long_leaf}"), 100);
+        assert_eq!(only_leaf, long_leaf);
     }
 
     #[test]
