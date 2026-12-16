@@ -2,6 +2,13 @@
 //! registration. Each test gets an isolated sqlx test database.
 //! Run with DATABASE_URL set and
 //! `cargo test --test sync_repository_reads -- --ignored`.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::unwrap_in_result,
+    clippy::indexing_slicing,
+    clippy::panic
+)]
 use lattice_sync::{
     error::AppError,
     persistence::{db::Database, sync_repository::PgSyncRepository},

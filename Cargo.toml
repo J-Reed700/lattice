@@ -13,6 +13,12 @@ members = ["crates/lattice-core", "crates/lattice-desktop", "crates/lattice-forg
 # Vendored third-party crates stay out of workspace lints, fmt and tests.
 exclude = ["crates/vendor"]
 
+[workspace.package]
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/J-Reed700/lattice"
+rust-version = "1.100.0"
+
 # One pin and one feature set for every crate the core and the app share, so
 # a core-only build resolves the same features as the app.
 [workspace.dependencies]
@@ -48,6 +54,9 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 sha2 = "0.10"
 specta = { version = "=2.0.0-rc.20", features = ["derive", "serde", "chrono", "uuid", "serde_json"] }
+# Upstream SQLx (`launchbadge/sqlx` transferred to `transact-rs/sqlx`), pinned
+# ahead of 0.9.1 to pick up `libsqlite3-sys` 0.39 (SQLite >= 3.54), mitigating
+# RUSTSEC-2026-0459. Switch back to a crates.io semver pin once 0.9.1 ships.
 sqlx = { git = "https://github.com/transact-rs/sqlx", rev = "10462fa4414c6c7f1ed1d39bb31678e3b726878c", features = ["runtime-tokio", "tls-rustls-ring-webpki", "sqlite", "uuid", "chrono", "macros", "migrate"], default-features = false }
 tempfile = "3.8"
 thiserror = "1.0"
@@ -64,6 +73,7 @@ urlencoding = "2.1.3"
 uuid = { version = "1.6", features = ["v4", "v5", "serde"] }
 
 [workspace.lints.rust]
+unsafe_code = "deny"
 # Public APIs are not fully documented yet.
 missing_docs = "allow"
 
@@ -90,7 +100,7 @@ split-debuginfo = "unpacked"
 [profile.dev.package.sha2]
 opt-level = 3
 
-# Local embedding, reranking, and BPE tokenization run on every chat turn.
+# On-device Whisper/Kokoro Candle kernels and BPE chunking run in hot paths.
 # Unoptimized tensor kernels and tokenizer loops run 10-50x slower in `tauri dev`.
 [profile.dev.package.candle-core]
 opt-level = 3

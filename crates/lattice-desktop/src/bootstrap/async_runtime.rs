@@ -64,12 +64,12 @@ mod tests {
 
     #[test]
     fn the_app_threads_get_at_least_the_stack_the_tests_run_with() {
-        let config = include_str!("../../.cargo/config.toml");
+        let config = include_str!("../../../../.cargo/config.toml");
         let tests: usize = config
             .lines()
             .find_map(|line| line.trim().strip_prefix("RUST_MIN_STACK = "))
             .map(|value| value.trim_matches('"').parse().expect("a byte count"))
-            .expect("RUST_MIN_STACK in .cargo/config.toml");
+            .expect("RUST_MIN_STACK in root .cargo/config.toml");
         assert!(
             THREAD_STACK_BYTES >= tests,
             "the app's threads get {THREAD_STACK_BYTES} bytes and its tests {tests}"

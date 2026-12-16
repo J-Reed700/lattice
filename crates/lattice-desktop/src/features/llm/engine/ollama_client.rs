@@ -47,8 +47,10 @@ use lattice_core::shared::http::{auth_header_map, reqwest_client_builder};
 const DEFAULT_OLLAMA_MAX_CONCURRENCY: usize = 3;
 
 /// Requests in flight to Ollama at once; its scheduler admits no more.
+/// Configured via `LATTICE_OLLAMA_MAX_CONCURRENCY` (legacy alias: `RECALL_OLLAMA_MAX_CONCURRENCY`).
 pub(crate) fn ollama_max_concurrency() -> usize {
-    std::env::var("RECALL_OLLAMA_MAX_CONCURRENCY")
+    std::env::var("LATTICE_OLLAMA_MAX_CONCURRENCY")
+        .or_else(|_| std::env::var("RECALL_OLLAMA_MAX_CONCURRENCY"))
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
         .filter(|value| *value > 0)

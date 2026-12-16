@@ -231,14 +231,17 @@ pub fn search_headers(profile: &BrowserProfile, search_engine_referer: Option<&s
 // ─── Random Delay ───────────────────────────────────────────────────────────
 
 /// Random delay between requests to mimic human browsing cadence.
-/// Bounds can be overridden via `RECALL_STEALTH_MIN_DELAY_MS` / `RECALL_STEALTH_MAX_DELAY_MS`.
+/// Bounds can be overridden via `LATTICE_STEALTH_MIN_DELAY_MS` / `LATTICE_STEALTH_MAX_DELAY_MS`
+/// (legacy aliases: `RECALL_STEALTH_MIN_DELAY_MS` / `RECALL_STEALTH_MAX_DELAY_MS`).
 pub async fn random_delay(default_min_ms: u64, default_max_ms: u64) {
     let delay_ms = {
-        let min_ms = std::env::var("RECALL_STEALTH_MIN_DELAY_MS")
+        let min_ms = std::env::var("LATTICE_STEALTH_MIN_DELAY_MS")
+            .or_else(|_| std::env::var("RECALL_STEALTH_MIN_DELAY_MS"))
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(default_min_ms);
-        let max_ms = std::env::var("RECALL_STEALTH_MAX_DELAY_MS")
+        let max_ms = std::env::var("LATTICE_STEALTH_MAX_DELAY_MS")
+            .or_else(|_| std::env::var("RECALL_STEALTH_MAX_DELAY_MS"))
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(default_max_ms)

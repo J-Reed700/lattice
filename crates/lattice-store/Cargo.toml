@@ -1,9 +1,12 @@
 [package]
 name = "lattice-store"
 version = "1.0.0"
-edition = "2021"
-license = "MIT"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
 publish = false
+description = "Shared SQLite workspace-notes repository adapter used by lattice-desktop and lattice-learning."
 
 [lints]
 workspace = true
