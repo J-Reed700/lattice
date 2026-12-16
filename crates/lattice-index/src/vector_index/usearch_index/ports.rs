@@ -344,6 +344,7 @@ impl VectorSearchPort for USearchVectorIndex {
             }
             state.id_to_key.remove(id);
             state.key_to_id.remove(&key);
+            state.key_to_document.remove(&key);
             let document_id: Arc<str> = state
                 .metadata
                 .remove(id)
@@ -375,6 +376,7 @@ impl VectorSearchPort for USearchVectorIndex {
         }
         state.id_to_key.clear();
         state.key_to_id.clear();
+        state.key_to_document.clear();
         state.metadata.clear();
         state.document_to_keys.clear();
         self.next_key.store(1, Ordering::SeqCst);

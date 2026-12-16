@@ -124,6 +124,9 @@ struct KeyState {
     id_to_key: HashMap<String, u64>,
     /// Reverse map: u64 key → string ID
     key_to_id: HashMap<u64, String>,
+    /// Direct map: u64 key → interned document ID for O(1) scoped HNSW filtering
+    /// without per-query scope-set allocation or chained string-map lookups.
+    key_to_document: HashMap<u64, Arc<str>>,
     /// Metadata map: string ID → chunk metadata
     metadata: HashMap<String, VectorMeta>,
     /// Reverse scope index so a narrow document filter can visit just its keys.
@@ -237,7 +240,31 @@ pub fn write_file_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     std::fs::rename(&temp, path).map_err(|e| {
         let _ = std::fs::remove_file(&temp);
         AppError::FileStorage(format!("Failed to replace {}: {e}", path.display()))
-    })
+    })?;
+    sync_parent_dir(path)
+}
+
+/// Sync the directory containing `path` after an atomic rename so the updated
+/// directory entry survives a sudden power loss on POSIX filesystems.
+pub(super) fn sync_parent_dir(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let dir = std::fs::File::open(parent).map_err(|e| {
+            AppError::FileStorage(format!(
+                "Failed to open directory {} for sync: {e}",
+                parent.display()
+            ))
+        })?;
+        dir.sync_all().map_err(|e| {
+            AppError::FileStorage(format!(
+                "Failed to sync directory {}: {e}",
+                parent.display()
+            ))
+        })?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
 }
 
 /// USearch scalar kind for a compression configuration.
@@ -299,6 +326,7 @@ impl USearchVectorIndex {
             state: RwLock::new(KeyState {
                 id_to_key: HashMap::new(),
                 key_to_id: HashMap::new(),
+                key_to_document: HashMap::new(),
                 metadata: HashMap::new(),
                 document_to_keys: HashMap::new(),
             }),

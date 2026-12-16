@@ -62,10 +62,8 @@ fn extract_celex(need: &SourceNeed) -> Option<String> {
         }
     }
 
-    static CELEX_RE: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)\b([0-9]{5}[A-Za-z]{1,2}[0-9]{4})\b").ok()
-    });
-    let captures = CELEX_RE.as_ref()?.captures(&need.query)?;
+    let captures =
+        lazy_regex::regex!(r"(?i)\b([0-9]{5}[A-Za-z]{1,2}[0-9]{4})\b").captures(&need.query)?;
     captures.get(1).map(|m| m.as_str().to_ascii_uppercase())
 }
 

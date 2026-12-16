@@ -1007,3 +1007,19 @@ fn scoped_search_stops_without_exact_scan_when_partial_hits_exhaust_threshold() 
         "when a full HNSW beam already drops below threshold, search must stop without an exact_scoped scan"
     );
 }
+
+#[test]
+fn sort_by_score_desc_ranks_non_finite_scores_below_all_finite_hits() {
+    let mut rows = vec![
+        ("nan", f32::NAN),
+        ("neg", -0.25_f32),
+        ("pos", 0.75_f32),
+        ("inf", f32::INFINITY),
+        ("mid", 0.1_f32),
+    ];
+    USearchVectorIndex::sort_by_score_desc(&mut rows, |(_, score)| *score);
+    let labels: Vec<&str> = rows.iter().map(|(label, _)| *label).collect();
+    assert_eq!(&labels[..3], &["pos", "mid", "neg"]);
+    assert!(rows[3].1.is_nan() || rows[3].1.is_infinite());
+    assert!(rows[4].1.is_nan() || rows[4].1.is_infinite());
+}

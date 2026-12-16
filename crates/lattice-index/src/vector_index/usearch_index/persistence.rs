@@ -137,18 +137,23 @@ impl USearchVectorIndex {
             })?;
             // Sync the temporary graph file before atomic rename so a sudden
             // power loss cannot leave a zero-length or half-flushed index.
-            if let Ok(file) = std::fs::File::open(&temp) {
-                if let Err(e) = file.sync_all() {
-                    let _ = std::fs::remove_file(&temp);
-                    return Err(AppError::FileStorage(format!(
-                        "Failed to sync USearch index: {e}"
-                    )));
-                }
+            let file = std::fs::File::open(&temp).map_err(|e| {
+                let _ = std::fs::remove_file(&temp);
+                AppError::FileStorage(format!("Failed to open USearch index for sync: {e}"))
+            })?;
+            if let Err(e) = file.sync_all() {
+                drop(file);
+                let _ = std::fs::remove_file(&temp);
+                return Err(AppError::FileStorage(format!(
+                    "Failed to sync USearch index: {e}"
+                )));
             }
+            drop(file);
             std::fs::rename(&temp, path).map_err(|e| {
                 let _ = std::fs::remove_file(&temp);
                 AppError::FileStorage(format!("Failed to replace USearch index: {}", e))
             })?;
+            super::sync_parent_dir(path)?;
 
             tracing::debug!(path = %path.display(), "USearch index saved to disk");
         }
@@ -235,7 +240,8 @@ impl USearchVectorIndex {
         std::fs::rename(&temp, path).map_err(|e| {
             let _ = std::fs::remove_file(&temp);
             AppError::FileStorage(format!("Failed to replace {}: {e}", path.display()))
-        })
+        })?;
+        super::sync_parent_dir(path)
     }
 
     /// Check membership for a bounded page of authoritative chunk IDs. The
@@ -268,10 +274,14 @@ impl USearchVectorIndex {
             .into_iter()
             .map(|(id, key)| (key, id))
             .collect();
+        state.key_to_document.clear();
+        state.metadata.clear();
+        state.document_to_keys.clear();
 
         for (id, m) in data.metadata {
             let doc_id = state.intern_document_id(&m.document_id);
             if let Some(&key) = state.id_to_key.get(&id) {
+                state.key_to_document.insert(key, Arc::clone(&doc_id));
                 state
                     .document_to_keys
                     .entry(Arc::clone(&doc_id))
@@ -288,6 +298,7 @@ impl USearchVectorIndex {
         }
         let KeyState {
             id_to_key,
+            key_to_document,
             metadata,
             document_to_keys,
             ..
@@ -298,6 +309,7 @@ impl USearchVectorIndex {
                     .get_key_value(id.as_str())
                     .map(|(existing, _)| Arc::clone(existing))
                     .unwrap_or_else(|| Arc::from(id.as_str()));
+                key_to_document.insert(*key, Arc::clone(&doc_id));
                 document_to_keys.entry(doc_id).or_default().insert(*key);
             }
         }

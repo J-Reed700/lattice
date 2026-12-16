@@ -7,7 +7,7 @@ use lattice_core::shared::constants::{
 };
 use lattice_core::shared::error::Result;
 use lattice_core::shared::persistence::embedding_encoding::decode_embedding_into;
-use lattice_index::vector_index::vector_ops::cosine_similarity_simd;
+use lattice_core::shared::vector_ops::cosine_similarity_simd;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
@@ -47,6 +47,9 @@ impl ConversationRepository {
         let mut lexical = self
             .search_memory_source_messages(conversation, query, exact, limit)
             .await?;
+        if limit == 0 {
+            return Ok(lexical);
+        }
         let Some(embedder) = &self.memory_embedding else {
             return Ok(lexical);
         };
@@ -57,7 +60,13 @@ impl ConversationRepository {
         )
         .await
         {
-            Ok(Ok(vector)) if !vector.is_empty() && vector.iter().all(|v| v.is_finite()) => vector,
+            Ok(Ok(vector))
+                if !vector.is_empty()
+                    && vector.iter().all(|v| v.is_finite())
+                    && vector.iter().any(|&v| v != 0.0) =>
+            {
+                vector
+            }
             _ => {
                 lexical.index_error = Some("semantic_query_unavailable".into());
                 return Ok(lexical);
@@ -97,37 +106,31 @@ impl ConversationRepository {
             };
             lexical.semantic_ran = true;
             let read = rows.len();
-            if limit > 0 {
-                for row in rows {
-                    before = before.min(row.sequence);
-                    if decode_embedding_into(&row.embedding, &mut stored).is_err() {
-                        continue;
-                    }
-                    let Some(score) = cosine_finite_query(&vector, &stored) else {
-                        continue;
-                    };
-                    if score <= 0.0 {
-                        continue;
-                    }
-                    let candidate = RankedCandidate(RecallCandidate {
-                        message_id: row.message_id,
-                        sequence: row.sequence,
-                        role: row.role.parse()?,
-                        excerpt: row.content,
-                        score,
-                        exact_identifier: false,
-                        similarity: Some(score),
-                    });
-                    if best.len() < limit {
-                        best.push(candidate);
-                    } else if best.peek().is_some_and(|worst| candidate < *worst) {
-                        best.pop();
-                        best.push(candidate);
-                    }
+            for row in rows {
+                before = before.min(row.sequence);
+                if decode_embedding_into(&row.embedding, &mut stored).is_err() {
+                    continue;
                 }
-            } else {
-                for row in rows {
-                    before = before.min(row.sequence);
+                let Some(score) = cosine_finite_query(&vector, &stored) else {
+                    continue;
+                };
+                if score <= 0.0 {
+                    continue;
+                }
+                let candidate = RankedCandidate(RecallCandidate {
+                    message_id: row.message_id,
+                    sequence: row.sequence,
+                    role: row.role.parse()?,
+                    excerpt: row.content,
+                    score,
+                    exact_identifier: false,
+                    similarity: Some(score),
+                });
+                if best.len() < limit {
+                    best.push(candidate);
+                } else if best.peek().is_some_and(|worst| candidate < *worst) {
+                    best.pop();
+                    best.push(candidate);
                 }
             }
             if read < page {
@@ -155,8 +158,9 @@ fn keep_best(hits: &mut Vec<RecallCandidate>, limit: usize) {
     hits.truncate(limit);
 }
 
-/// Cosine similarity assuming `query` was already validated as non-empty and finite.
-fn cosine_finite_query(query: &[f32], stored: &[f32]) -> Option<f32> {
+/// Cosine similarity assuming `query` was already validated as non-empty,
+/// finite, and non-zero.
+pub(super) fn cosine_finite_query(query: &[f32], stored: &[f32]) -> Option<f32> {
     if query.len() != stored.len() || stored.is_empty() || stored.iter().any(|x| !x.is_finite()) {
         return None;
     }
@@ -170,17 +174,6 @@ fn cosine_finite_query(query: &[f32], stored: &[f32]) -> Option<f32> {
         return None;
     }
     Some(sim)
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-pub(super) fn cosine(a: &[f32], b: &[f32]) -> Option<f32> {
-    if a.len() != b.len() || a.is_empty() || a.iter().any(|x| !x.is_finite()) {
-        return None;
-    }
-    if a.iter().all(|&x| x == 0.0) {
-        return None;
-    }
-    cosine_finite_query(a, b)
 }
 
 /// Lexical and semantic recall fused by the app's one reciprocal rank fusion,
@@ -233,10 +226,11 @@ mod tests {
     use super::*;
     #[test]
     fn incompatible_or_corrupt_vectors_are_not_evidence() {
-        assert_eq!(cosine(&[1.0], &[1.0, 0.0]), None);
-        assert_eq!(cosine(&[0.0], &[0.0]), None);
-        assert_eq!(cosine(&[f32::NAN], &[1.0]), None);
-        assert_eq!(cosine(&[1.0, 0.0], &[1.0, 0.0]), Some(1.0));
+        assert_eq!(cosine_finite_query(&[1.0], &[1.0, 0.0]), None);
+        assert_eq!(cosine_finite_query(&[1.0], &[0.0]), None);
+        assert_eq!(cosine_finite_query(&[1.0], &[f32::NAN]), None);
+        assert_eq!(cosine_finite_query(&[1.0, 0.0], &[0.0, 1.0]), Some(0.0));
+        assert_eq!(cosine_finite_query(&[1.0, 0.0], &[1.0, 0.0]), Some(1.0));
     }
 
     fn hit(id: &str, sequence: i64, exact_identifier: bool) -> RecallCandidate {

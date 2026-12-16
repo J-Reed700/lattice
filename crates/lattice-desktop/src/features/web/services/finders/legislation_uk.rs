@@ -5,8 +5,8 @@ use std::time::Instant;
 use async_trait::async_trait;
 use lattice_core::application::ports::{Budget, SourceFinder};
 use lattice_core::domain::sourcing::{
-    Auth, Cost, Destination, FailureCause, FinderDescriptor, FinderId, FinderOutcome, Identity,
-    Lead, NeedKind, Origin, Privacy, RatePolicy, Reach, Role, SourceNeed, WaveSlot,
+    Auth, Cost, Destination, FinderDescriptor, FinderId, FinderOutcome, Identity, Lead, NeedKind,
+    Origin, Privacy, RatePolicy, Reach, Role, SourceNeed, WaveSlot,
 };
 use url::Url;
 
@@ -75,29 +75,11 @@ fn unescape_xml(raw: &str) -> String {
         .to_string()
 }
 
-fn leads_from(xml: &str, page: usize) -> Result<Vec<Lead>, FailureCause> {
-    use std::sync::LazyLock;
-    static ENTRY_RE: LazyLock<Option<regex::Regex>> =
-        LazyLock::new(|| regex::Regex::new(r"(?s)<entry\b[^>]*>(.*?)</entry>").ok());
-    static ID_RE: LazyLock<Option<regex::Regex>> =
-        LazyLock::new(|| regex::Regex::new(r"(?s)<id\b[^>]*>(.*?)</id>").ok());
-    static TITLE_RE: LazyLock<Option<regex::Regex>> =
-        LazyLock::new(|| regex::Regex::new(r"(?s)<title\b[^>]*>(.*?)</title>").ok());
-    static SUMMARY_RE: LazyLock<Option<regex::Regex>> =
-        LazyLock::new(|| regex::Regex::new(r"(?s)<summary\b[^>]*>(.*?)</summary>").ok());
-
-    let entry_re = ENTRY_RE
-        .as_ref()
-        .ok_or_else(|| FailureCause::Parse("invalid entry regex".into()))?;
-    let id_re = ID_RE
-        .as_ref()
-        .ok_or_else(|| FailureCause::Parse("invalid id regex".into()))?;
-    let title_re = TITLE_RE
-        .as_ref()
-        .ok_or_else(|| FailureCause::Parse("invalid title regex".into()))?;
-    let summary_re = SUMMARY_RE
-        .as_ref()
-        .ok_or_else(|| FailureCause::Parse("invalid summary regex".into()))?;
+fn leads_from(xml: &str, page: usize) -> Vec<Lead> {
+    let entry_re = lazy_regex::regex!(r"(?s)<entry\b[^>]*>(.*?)</entry>");
+    let id_re = lazy_regex::regex!(r"(?s)<id\b[^>]*>(.*?)</id>");
+    let title_re = lazy_regex::regex!(r"(?s)<title\b[^>]*>(.*?)</title>");
+    let summary_re = lazy_regex::regex!(r"(?s)<summary\b[^>]*>(.*?)</summary>");
 
     let mut leads = Vec::new();
     for cap in entry_re.captures_iter(xml) {
@@ -131,7 +113,7 @@ fn leads_from(xml: &str, page: usize) -> Result<Vec<Lead>, FailureCause> {
             ..Lead::page(url, ID, rank)
         });
     }
-    Ok(leads)
+    leads
 }
 
 #[async_trait]
@@ -154,9 +136,6 @@ impl SourceFinder for LegislationUk {
             other => return failed(&self.descriptor, cause_of(other), started),
         };
 
-        match leads_from(&body, page) {
-            Ok(leads) => answered(&self.descriptor, leads, started),
-            Err(cause) => failed(&self.descriptor, cause, started),
-        }
+        answered(&self.descriptor, leads_from(&body, page), started)
     }
 }

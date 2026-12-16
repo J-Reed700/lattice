@@ -57,8 +57,8 @@ impl USearchVectorIndex {
     /// A small index is scanned exactly; see [`EXACT_SEARCH_MAX_VECTORS`]. The
     /// scan has no predicate, so a scoped query ranks every vector and keeps the
     /// in-scope ones. Past that size the graph answers, and the scope runs as a
-    /// precomputed `HashSet<u64>` predicate inside the traversal (one integer
-    /// hash lookup per visited node instead of chained string lookups). The
+    /// direct `key_to_document` lookup inside the traversal (one integer lookup
+    /// plus a scope check per visited node, with no per-query allocation). The
     /// predicate must not panic because USearch calls it through an `extern "C"`
     /// trampoline.
     pub(super) fn nearest(
@@ -83,22 +83,17 @@ impl USearchVectorIndex {
                     self.exact_scoped(state, query, full_query, count.min(eligible), scope)?;
                 return Ok((keys, distances, true));
             }
-            if index_size <= self.exact_search_max {
-                let (keys, distances) =
-                    self.exact_scoped(state, query, full_query, count, scope)?;
-                return Ok((keys, distances, true));
-            }
-            // Precompute allowed integer keys once so every visited HNSW node
-            // pays a single `u64` HashSet lookup instead of 3 chained String maps.
-            let mut allowed_keys = HashSet::with_capacity(eligible);
-            for document_id in scope {
-                if let Some(keys) = state.document_to_keys.get(document_id.as_str()) {
-                    allowed_keys.extend(keys.iter().copied());
-                }
-            }
+            // `eligible > exact_search_max` implies `index_size > exact_search_max`,
+            // so walk the HNSW graph directly using `key_to_document` without
+            // allocating an O(|scope|) HashSet on every query.
             let matches = self
                 .index
-                .filtered_search(query, count, |key| allowed_keys.contains(&key))
+                .filtered_search(query, count, |key| {
+                    state
+                        .key_to_document
+                        .get(&key)
+                        .is_some_and(|doc_id| scope.contains(doc_id.as_ref()))
+                })
                 .map_err(failed)?;
             return Ok((matches.keys, matches.distances, false));
         }
@@ -217,8 +212,17 @@ impl USearchVectorIndex {
     }
 
     /// Order results by descending score. Only meaningful after rescoring —
-    /// USearch already returns its own matches sorted.
+    /// USearch already returns its own matches sorted. Non-finite scores (such
+    /// as a NaN distance from a zero vector) sort below every finite hit.
     pub(super) fn sort_by_score_desc<T>(results: &mut [T], score: impl Fn(&T) -> f32) {
-        results.sort_by(|a, b| score(b).total_cmp(&score(a)));
+        let finite_or_floor = |item: &T| {
+            let s = score(item);
+            if s.is_finite() {
+                s
+            } else {
+                f32::NEG_INFINITY
+            }
+        };
+        results.sort_by(|a, b| finite_or_floor(b).total_cmp(&finite_or_floor(a)));
     }
 }
