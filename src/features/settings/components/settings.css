@@ -2,9 +2,9 @@
   container: settings-content / inline-size;
 }
 
-/* Hairline editorial sections — no boxed card chrome or shaded headers. */
+/* Grouped surface cards with clear section titles above each group. */
 .settings-workspace .settings-section {
-  margin-bottom: 2.25rem;
+  margin-bottom: 1.75rem;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -14,21 +14,29 @@
 .settings-workspace .settings-section-heading {
   align-items: flex-end;
   flex-wrap: wrap;
-  padding: 0 0 0.625rem 0;
+  padding: 0 0.25rem 0.625rem 0.25rem;
   border-radius: 0;
   background: transparent;
 }
 
 .settings-workspace .settings-section-heading h2 {
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   font-weight: 600;
-  letter-spacing: 0.01em;
+  letter-spacing: -0.005em;
   color: hsl(var(--text-primary));
 }
 
 .settings-workspace .settings-section-body {
-  padding: 0;
-  border-top: 1px solid hsl(var(--border-subtle));
+  padding-inline: 1.25rem;
+  border: 1px solid hsl(var(--border-subtle));
+  border-radius: var(--radius-xl);
+  background: hsl(var(--surface) / 0.72);
+  box-shadow: 0 1px 2px hsl(0 0% 0% / 0.04);
+}
+
+.settings-workspace details .settings-section-body {
+  background: hsl(var(--bg) / 0.65);
+  box-shadow: none;
 }
 
 .settings-workspace .settings-row {
@@ -37,6 +45,10 @@
   align-items: stretch;
   gap: 0.75rem;
   padding-block: 0.9rem;
+}
+
+.settings-workspace .settings-section-body > .settings-row:last-child {
+  border-bottom: 0;
 }
 
 .settings-workspace .settings-row-control {

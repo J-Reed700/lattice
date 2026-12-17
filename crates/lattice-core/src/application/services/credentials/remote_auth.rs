@@ -2,6 +2,8 @@
 //! settings; its value lives in the keyring and is read here, at the moment a
 //! connection is made. Nothing else holds the value.
 
+use serde::{Deserialize, Serialize};
+
 use super::CredentialKey;
 use crate::application::ports::credentials_port::CredentialsPort;
 use crate::application::ports::llm_port::{RemoteHeader, RemoteServer};
@@ -43,9 +45,44 @@ pub async fn header(
     }
 }
 
-/// Whether `server` has a header value stored.
-pub async fn is_set(credentials: &dyn CredentialsPort, server: RemoteServer) -> Result<bool> {
-    Ok(stored_value(credentials, server).await?.is_some())
+/// How a stored header value authenticates, read from the scheme token that
+/// opens an `Authorization` credential (RFC 9110 §11.4). A scheme is not
+/// secret, so settings can say how a server signs in without reading the
+/// value back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StoredAuthScheme {
+    /// `Bearer <token>`: an API key.
+    Bearer,
+    /// `Basic <base64>`: a username and password.
+    Basic,
+    /// Anything else, such as the bare value of a custom header.
+    Other,
+}
+
+impl StoredAuthScheme {
+    fn of(value: &str) -> Self {
+        let scheme = value.split_whitespace().next().unwrap_or_default();
+        if scheme.eq_ignore_ascii_case("bearer") {
+            Self::Bearer
+        } else if scheme.eq_ignore_ascii_case("basic") {
+            Self::Basic
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// The scheme of the header value stored for `server`, or `None` when no
+/// value is stored.
+pub async fn stored_scheme(
+    credentials: &dyn CredentialsPort,
+    server: RemoteServer,
+) -> Result<Option<StoredAuthScheme>> {
+    Ok(stored_value(credentials, server)
+        .await?
+        .as_deref()
+        .map(StoredAuthScheme::of))
 }
 
 /// The header for a connection test. A typed value is used as given. A blank
@@ -103,6 +140,40 @@ mod tests {
             .await
             .unwrap();
         credentials
+    }
+
+    #[tokio::test]
+    async fn the_stored_scheme_names_how_the_value_authenticates() {
+        for (value, scheme) in [
+            ("Bearer sk-1", StoredAuthScheme::Bearer),
+            ("  bearer sk-1", StoredAuthScheme::Bearer),
+            ("Basic dTpw", StoredAuthScheme::Basic),
+            ("BASIC dTpw", StoredAuthScheme::Basic),
+            ("Token abc", StoredAuthScheme::Other),
+            ("Bearerish abc", StoredAuthScheme::Other),
+            ("sk-raw-key", StoredAuthScheme::Other),
+        ] {
+            let credentials = stored(value).await;
+            assert_eq!(
+                stored_scheme(&credentials, RemoteServer::Ollama)
+                    .await
+                    .unwrap(),
+                Some(scheme),
+                "{value}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn nothing_stored_has_no_scheme() {
+        for credentials in [InMemoryCredentials::default(), stored("   ").await] {
+            assert_eq!(
+                stored_scheme(&credentials, RemoteServer::Ollama)
+                    .await
+                    .unwrap(),
+                None
+            );
+        }
     }
 
     #[tokio::test]

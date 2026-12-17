@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Review for documents, folders, and Lenses**: Review now works on standalone documents and local folder baselines in addition to Git diffs, GitHub PRs, and GitLab MRs, with domain Lenses (Code, Prose/Redline, General, and custom rubrics)
+- **Full flashcard CRUD & schedule controls**: create, edit, convert, pause, reset, and organize decks and cards directly inside Learning Studio Recall
+- **NQC-adaptive hybrid retrieval & hardened PDF structure extraction**: unified PDF/document ligature and soft-hyphen normalization, rotated-overlay filtering, resilient typographic heading detection with leaf-first breadcrumbs, FTS5 identifier phrase matching, and NQC-adaptive hybrid rank fusion
+- **Reorganized Settings**: grouped into 6 domains (**General**, **Models & AI**, **Search & Indexing**, **Storage & Backups**, **Studio & Review**, **System**) with unified self-hosted server management under **Connections**, **Catalog**, and **Models & Roles**
 - **Every English Kokoro voice in Read aloud**: all 28 American and British voices, grouped by accent with hexgrad's grade for each. American voices read with American phonemes. They come as a second download of about 21 MB, **Kokoro 82M: more voices**; an install that has the first download keeps working and does not fetch it again
 - **Conversation outline**: a collapsible rail on the right of chat shows your current message, opens numbered previews for jumping through long conversations, and provides previous, next, and latest-message controls. Its expanded preference is remembered.
 - **Voice conversations**: a mic beside Send in every chat, in Conversation, Explorer and the Tutor. Press it and talk: Whisper hears you, the turn goes out as an ordinary message, Kokoro says the reply as it is written, and it listens again. Talking over a reply stops it. Whisper Tiny downloads from the Read aloud settings, and on an x86 PC Whisper now hears a short sentence in a few seconds rather than half a minute.
@@ -46,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Studio navigation grouped into five tabs
 
 ### Changed
+- **Performance & hot-path hardening**: NEON/AVX SIMD cosine similarity on unaligned slices, O(N) SSE stream buffering, compiled static regexes, split-GGUF memory estimation, persistent Whisper thread pool, and removal of arbitrary internal truncation caps in favor of pagination/streaming
+- **Rust safety & lifecycle hardening**: workspace-wide `#![deny(unsafe_code)]` and clippy panic/indexing denials, safe UTF-8 char-boundary chunking, durable shutdown flushing, and cleaner process/Wasmtime lifecycle boundaries
 - The navigation rail can be collapsed to icons on a wide window (**Collapse** at its bottom); the choice is remembered
 - **Study left the rail**: flashcard decks moved into Learning Studio; the `study` backend stays and powers Recall
   - Explorer took Study's ⌘6 slot
@@ -259,20 +265,6 @@ Special thanks to:
 
 ---
 
-## [Unreleased]
-
-### Planned for v1.1.0
-- [ ] Cloud sync (optional, encrypted)
-- [ ] Mobile apps (iOS, Android)
-- [ ] Plugin system
-- [ ] Custom themes
-- [ ] Graph view
-- [ ] Vim mode improvements
-- [ ] More export formats
-- [ ] Collaborative editing
-
----
-
 ## Version History
 
 ### How to Read This Changelog
@@ -299,5 +291,5 @@ We follow Semantic Versioning:
 
 ---
 
-[1.0.0]: https://github.com/J-Reed700/Lattice/releases/tag/v1.0.0
-[Unreleased]: https://github.com/J-Reed700/Lattice/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/J-Reed700/lattice/releases/tag/v1.0.0
+[Unreleased]: https://github.com/J-Reed700/lattice/compare/v1.0.0...HEAD

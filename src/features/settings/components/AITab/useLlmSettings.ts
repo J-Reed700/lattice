@@ -26,11 +26,11 @@ export type LlmSettingsContextValue = {
   llmSettings: ApiLLMSettings | null;
   isLoading: boolean;
   saveLlmUpdates: (updates: Partial<ApiLLMSettings>) => Promise<boolean>;
-  /** Whether the keyring holds an auth header value for each remote server. */
+  /** The scheme of each remote server's stored auth header value (`null` when none is stored). */
   authValueSet: RemoteAuthStatusDto;
   /** Whether `authValueSet` is still loading, failed to load, or resolved cleanly. */
   authValueStatus: RemoteAuthStatusState;
-  /** Store (or with null, delete) a remote server's auth header value. Write-only: `authValueSet` reports whether one is set. */
+  /** Store (or with null, delete) a remote server's auth header value. Write-only: `authValueSet` reports only its scheme. */
   saveAuthHeaderValue: (server: RemoteServer, value: string | null) => Promise<boolean>;
   /** Re-read the settings after a failed load. Backs the "Retry" affordance. */
   reload: () => void;

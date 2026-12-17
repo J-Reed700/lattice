@@ -206,7 +206,7 @@ export function createVaultAPIMock() {
         path: '/models/reranker/qwen3-reranker-0.6b.gguf',
       },
     }),
-    getRemoteAuthHeaderStatus: vi.fn().mockResolvedValue({ ok: true, data: { ollama: false, llamaCpp: false } }),
+    getRemoteAuthHeaderStatus: vi.fn().mockResolvedValue({ ok: true, data: { ollama: null, llamaCpp: null } }),
     saveRemoteAuthHeaderValue: vi.fn().mockResolvedValue({ ok: true, data: null }),
     testLlamaCppConnection: vi.fn().mockResolvedValue({ ok: true, data: { endpoint: '/v1/chat/completions', models: ['test-model'] } }),
   testOllamaConnection: vi.fn().mockResolvedValue({

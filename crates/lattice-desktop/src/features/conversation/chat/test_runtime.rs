@@ -1,9 +1,11 @@
 //! The narrow runtime a chat test needs, and nothing behind it: no database,
 //! no model and no container unless the test hands one in. A dependency the
 //! test did not provide fails the test if it is reached.
+mod no_records;
+
+use self::no_records::NoRecords;
 use super::ports::*;
 use crate::features::conversation::mocks::MockConversationService;
-use crate::features::conversation::repository::ConversationRepository;
 use lattice_core::application::contracts::images::{
     ChatImageDto, FindImageInput, FindImageOutput, FoundImage,
 };
@@ -577,14 +579,7 @@ impl ChatStorage for FakeRuntime {
         if let Some(records) = &self.records {
             return Arc::clone(records);
         }
-        // Never queried unless the model calls a history tool.
-        Arc::new(ConversationRepository::new(
-            lattice_core::shared::persistence::Database::new(
-                sqlx::sqlite::SqlitePoolOptions::new()
-                    .connect_lazy("sqlite::memory:")
-                    .unwrap(),
-            ),
-        ))
+        Arc::new(NoRecords)
     }
     fn chat_starter_cache(&self) -> Arc<dyn ChatStarterCache> {
         unreachable!("{UNUSED}")
