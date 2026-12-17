@@ -149,6 +149,16 @@ describe('ModelSetupModal', () => {
     expect(router.navigate).not.toHaveBeenCalled();
   });
 
+  it('sends the user to Connections when clicking Connect local server', async () => {
+    const props = renderModal();
+    await install();
+    fireEvent.click(screen.getByRole('button', { name: 'Connect local server' }));
+    expect(props.onDismiss).toHaveBeenCalled();
+    expect(props.onOpenChange).toHaveBeenCalledWith(false);
+    expect(router.navigate).toHaveBeenCalledWith('/settings?tab=chat');
+    expect(props.onComplete).toHaveBeenCalled();
+  });
+
   it('sends the user to see all models in Settings', async () => {
     const props = renderModal();
     await install();

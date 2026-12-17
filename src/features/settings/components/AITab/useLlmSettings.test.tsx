@@ -159,7 +159,7 @@ describe('useLlmSettings', () => {
       const { result } = renderHook(() => useLlmSettings(), { wrapper: Wrapper });
       await waitFor(() => expect(result.current.llmSettings).not.toBeNull());
       expect(result.current.authValueStatus).toBe('loading');
-      expect(result.current.authValueSet).toEqual({ ollama: false, llamaCpp: false });
+      expect(result.current.authValueSet).toEqual({ ollama: null, llamaCpp: null });
 
       render(
         <Wrapper>
@@ -182,7 +182,7 @@ describe('useLlmSettings', () => {
 
       const { result } = renderHook(() => useLlmSettings(), { wrapper: Wrapper });
       await waitFor(() => expect(result.current.authValueStatus).toBe('error'));
-      expect(result.current.authValueSet).toEqual({ ollama: false, llamaCpp: false });
+      expect(result.current.authValueSet).toEqual({ ollama: null, llamaCpp: null });
 
       render(
         <Wrapper>
@@ -200,13 +200,13 @@ describe('useLlmSettings', () => {
       const Wrapper = wrapperWithApi({
         getRemoteAuthHeaderStatus: vi.fn().mockResolvedValue({
           ok: true,
-          data: { ollama: true, llamaCpp: true },
+          data: { ollama: 'other', llamaCpp: 'other' },
         }),
       });
 
       const { result } = renderHook(() => useLlmSettings(), { wrapper: Wrapper });
       await waitFor(() => expect(result.current.authValueStatus).toBe('ready'));
-      expect(result.current.authValueSet).toEqual({ ollama: true, llamaCpp: true });
+      expect(result.current.authValueSet).toEqual({ ollama: 'other', llamaCpp: 'other' });
 
       render(
         <Wrapper>
@@ -222,13 +222,13 @@ describe('useLlmSettings', () => {
       const Wrapper = wrapperWithApi({
         getRemoteAuthHeaderStatus: vi.fn().mockResolvedValue({
           ok: true,
-          data: { ollama: false, llamaCpp: false },
+          data: { ollama: null, llamaCpp: null },
         }),
       });
 
       const { result } = renderHook(() => useLlmSettings(), { wrapper: Wrapper });
       await waitFor(() => expect(result.current.authValueStatus).toBe('ready'));
-      expect(result.current.authValueSet).toEqual({ ollama: false, llamaCpp: false });
+      expect(result.current.authValueSet).toEqual({ ollama: null, llamaCpp: null });
 
       render(
         <Wrapper>

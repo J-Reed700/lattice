@@ -12426,10 +12426,11 @@ export type Relation =
  */
 "contradicts"
 /**
- * Whether each remote server has an authentication header value stored.
- * The values themselves never leave the keyring.
+ * The scheme of each remote server's stored authentication header value,
+ * or `None` where nothing is stored. The values themselves never leave the
+ * keyring.
  */
-export type RemoteAuthStatusDto = { ollama: boolean; llamaCpp: boolean }
+export type RemoteAuthStatusDto = { ollama: StoredAuthScheme | null; llamaCpp: StoredAuthScheme | null }
 /**
  * A model server the user runs and connects to over the network.
  */
@@ -13918,6 +13919,25 @@ export type StopReasonDto = { code: string;
  * A stop of the Verifier audit, which holds a lesson its checks passed.
  */
 audit: boolean; message: string; fix: string; at: number; request: RequestFactsDto | null }
+/**
+ * How a stored header value authenticates, read from the scheme token that
+ * opens an `Authorization` credential (RFC 9110 §11.4). A scheme is not
+ * secret, so settings can say how a server signs in without reading the
+ * value back.
+ */
+export type StoredAuthScheme =
+/**
+ * `Bearer <token>`: an API key.
+ */
+"bearer" |
+/**
+ * `Basic <base64>`: a username and password.
+ */
+"basic" |
+/**
+ * Anything else, such as the bare value of a custom header.
+ */
+"other"
 export type StrongAnswerDto = { approach: string; complexity: string; reference: string }
 export type StructureMode = "sections" | "pages"
 export type StudyCardDto = { id: string; format?: StudyCardFormat;

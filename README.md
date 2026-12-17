@@ -47,9 +47,18 @@ If you cloned this repo (or clicked **Code → Download ZIP** and unzipped it), 
 
 ### Step 2: Set up AI (first launch)
 
-The first time you open Lattice, a **Set up AI** window appears. Pick **one** of these two paths:
+The first time you open Lattice, a **Set up AI** window appears. Pick whichever path fits your setup:
 
-#### Path A — Use an API key (Claude, OpenAI, or Google) — fastest, no downloads
+#### Path A — Run 100% locally and offline (built-in `llama-server`, no API key needed)
+
+1. In the **Set up AI** window, pick one of the recommended chat models sized to your machine's memory (Lattice includes an embedding model automatically and shows the total download size).
+2. Click **Install**. Downloads run in the background and activate automatically when finished.
+
+#### Path B — Connect an existing local server (`llama-server`, Ollama, or OpenAI-compatible)
+
+Already running a local or LAN model server? Click **Connect local server** in the **Set up AI** window (or open **Settings → Models & AI → Connections**), pick **OpenAI-compatible** (`llama-server`, vLLM, LM Studio, mlx_lm) or **Ollama**, choose your authentication method if needed (**None**, **API key**, **Basic auth**, or **Custom header**), and assign models to **Chat**, **Utility**, **Embedding**, **Learning**, and **Verifier** roles under **Settings → Models & AI → Models & Roles**.
+
+#### Path C — Use a cloud API key (Claude, OpenAI, or Google) — fastest, no downloads
 
 1. Click **Use an API key instead**.
 2. Choose your **Provider** (**Anthropic** for Claude is selected by default).
@@ -58,14 +67,9 @@ The first time you open Lattice, a **Set up AI** window appears. Pick **one** of
 
 Both **Chat** and **Learning Studio** courses now use that model immediately, with zero downloads.
 
-> **Using your own PDFs or notes?** Choosing an API key skips local model downloads, so **chat and topic-based courses work right away**. If you later want to import PDFs, textbooks, or notes for semantic search or source-backed courses, open **Settings → AI → Models**, download an **embedding model**, and click **Set as Embedding** under **Downloaded**.
+> **Using your own PDFs or notes?** Choosing an API key skips local model downloads, so **chat and topic-based courses work right away**. If you later want to import PDFs, textbooks, or notes for semantic search or source-backed courses, open **Settings → Models & AI → Catalog**, download an **embedding model**, and assign it under **Settings → Models & AI → Models & Roles**.
 
-#### Path B — Run 100% locally and offline (no API key needed)
-
-1. In the **Set up AI** window, pick one of the recommended chat models sized to your computer's memory (Lattice includes an embedding model automatically and shows the total download size).
-2. Click **Install**. Downloads run in the background and activate automatically when finished.
-
-You can switch providers or models any time under **Settings → AI → Chat** and **Settings → AI → Models**.
+You can switch providers, servers, or role assignments any time under **Settings → Models & AI → Connections**, **Catalog**, and **Models & Roles**.
 
 ---
 
@@ -93,7 +97,7 @@ You can switch providers or models any time under **Settings → AI → Chat** a
 | **References** | `Ctrl+5` | `⌘5` | Saved passages and bookmarked answers |
 | **Explorer** | `Ctrl+6` | `⌘6` | Open a local code/project folder beside a chat that reads the files |
 | **Studio** | `Ctrl+7` | `⌘7` | Courses, lessons, practice sessions, quizzes, and spaced-repetition flashcards |
-| **Review** | `Ctrl+8` | `⌘8` | Read a git repository's changes, one column per file, beside a chat that can read them |
+| **Review** | `Ctrl+8` | `⌘8` | Review Git diffs, GitHub PRs, GitLab MRs, documents, or folders in side-by-side columns with Lenses, inline Edit mode, and AI chat |
 | **Import** | `Ctrl+I` | `⌘I` | Add PDFs, Word docs, Markdown, code files, audio, or web URLs |
 | **Command palette** | `Ctrl+K` | `⌘K` | Jump anywhere or run any action |
 | **Settings** | `Ctrl+,` | `⌘,` | AI providers, API keys, local models, theme, vault mirror, and logs |
@@ -102,15 +106,15 @@ See the [Getting Started Guide](docs/user/getting-started.md) and [User Manual](
 
 ## What Lattice does
 
-- **Learning Studio & Practice.** Build a course from a topic or your own materials: verified outlines, structured lessons, worked examples, exercises, quizzes, hands-on sandboxed labs, coaching/interview practice, and cited spaced-repetition flashcards.
-- **Search that understands meaning.** Indexing runs locally: text is extracted, embedded on-device, and stored in SQLite, blending exact keywords with semantic vector similarity.
-- **Chat with receipts.** Ask questions against your library and get answers with clickable footnoted citations that open the exact source passage beside the chat.
-- **Voice, on-device.** Whisper transcribes speech and Kokoro reads answers and lessons aloud locally; imported audio becomes searchable timestamped transcripts.
-- **Explorer, Review & Journal.** Browse local folders alongside a code-aware chat, read a repository's git changes in columns beside a chat that sees both versions and can hand your comments to a coding agent, review a GitHub pull request or GitLab merge request in the same view and reply to it, or write in a journal linked to your sources and conversations.
+- **Search that understands meaning.** Indexing runs locally: documents are parsed with structure-aware chunking (PDF heading typography, tables, ligature normalization), embedded on-device, and stored in SQLite + `USearch` HNSW, blending exact BM25 keywords with semantic similarity via NQC-adaptive hybrid fusion.
+- **Chat with receipts & tangents.** Ask questions against your library and get answers with clickable footnoted citations that open the exact source passage beside the chat. Highlight any passage or lines of code to spin off an anchored **Tangent** side-thread without derailing the main conversation.
+- **Learning Studio & Practice.** Build a course from a topic or your own materials: verified outlines, structured lessons, worked examples, exercises, quizzes, hands-on sandboxed labs (Wasmtime / QuickJS), coaching/interview practice, and cited FSRS spaced-repetition flashcards with full deck/card editing.
+- **Voice, on-device.** Pure-Rust `candle` Whisper transcribes speech and Kokoro reads answers and lessons aloud locally (28 English voices); imported audio becomes searchable timestamped transcripts.
+- **Explorer, Review & Journal.** Browse local folders alongside a code-aware chat with per-folder semantic indexing; review Git changes, GitHub PRs, GitLab MRs, standalone documents, or folder baselines in zoomable columns with domain **Lenses** (code, prose/redline, custom rubrics) and inline **Edit mode**; or write in a journal linked to your sources and conversations.
 
 ## Architecture & under the hood
 
-Lattice is built with a **Rust backend** (Tauri v2, multi-crate workspace) and a **React + TypeScript** frontend with generated end-to-end IPC bindings (`specta` / `tauri-specta`).
+Lattice is built with a **7-crate Rust workspace** (Tauri v2) and a **React + TypeScript** renderer with generated end-to-end typed IPC bindings (`specta` / `tauri-specta`).
 
 ```text
 React + TypeScript Renderer  ──(typed Tauri IPC)──▶  lattice-desktop (Tauri v2 shell, features, DI)
@@ -126,10 +130,24 @@ React + TypeScript Renderer  ──(typed Tauri IPC)──▶  lattice-desktop (
                        lattice-core (domain, ports, contracts, SQLite RW lanes)
 ```
 
-- **Local inference runtime:** Bundled `llama-server` sidecars run chat, embeddings, and cross-encoder reranking locally (Metal on Apple Silicon, Vulkan/CPU on Windows and Linux; NVIDIA/ROCm users can also point Settings → AI at an external CUDA/ROCm `llama-server` or Ollama instance). Pre-download HTTP Range probes validate GGUF headers and KV-cache footprint before downloading gigabytes. On-device Whisper STT and Kokoro TTS run in pure Rust via `candle`.
-- **Hybrid local retrieval:** SQLite WAL with dedicated reader/writer pools and a fair write-turn queue (`lattice-core`) paired with FTS5 BM25, `USearch` HNSW vector indexes, and lock-free `pread` full-precision rescoring (`lattice-index`).
+- **Local inference runtime:** Bundled `llama-server` sidecars run chat, embeddings, and cross-encoder reranking locally (Metal on Apple Silicon, Vulkan/CPU on Windows and Linux; NVIDIA/ROCm users can also point **Settings → Models & AI → Connections** at an external CUDA/ROCm `llama-server` or Ollama instance). Pre-download HTTP Range probes validate GGUF headers and KV-cache footprint (including split-GGUF shards) before downloading gigabytes. On-device Whisper STT (with a persistent thread pool) and Kokoro TTS run in pure Rust via `candle`.
+- **Hybrid local retrieval:** SQLite WAL with dedicated reader/writer pools and a fair write-turn queue (`lattice-core`) paired with document-level FTS5 BM25 (with identifier phrase matching), `USearch` HNSW vector indexes, NEON/AVX SIMD hot paths, lock-free `pread` full-precision rescoring (`lattice-index`), and NQC-adaptive hybrid rank fusion.
 - **Pure-Rust git & sandboxed labs:** `lattice-git` reads repositories strictly read-only through `gix` + `imara-diff` (no `git` subprocess, in-memory lockdown of `.gitattributes` filter/diff drivers). Coding labs execute in isolated Wasmtime / QuickJS runtimes.
-- **Safety & boundary enforcement:** Workspace-wide `#![deny(unsafe_code)]` plus `clippy::unwrap_used`, `expect_used`, `panic`, `unwrap_in_result`, and `indexing_slicing` denied in production code, backed by a custom `syn`-based architecture checker (`scripts/rust-architecture-check`) enforcing feature isolation, zero raw process spawns outside `BoundCommand`, and transactional SQL boundaries.
+- **Safety, testing & boundary enforcement:** Workspace-wide `#![deny(unsafe_code)]` plus `clippy::unwrap_used`, `expect_used`, `panic`, `unwrap_in_result`, and `indexing_slicing` denied in production code, backed by a custom `syn`-based architecture checker (`scripts/rust-architecture-check`) enforcing feature isolation, zero raw process spawns outside `BoundCommand`, and transactional SQL boundaries, verified by 14,000+ Rust tests and Playwright renderer smoke suites.
+
+### Local retrieval benchmarks
+
+Measured on the shipped first-stage hybrid pipeline (`Qwen3-Embedding-0.6B` on-device, NQC-adaptive RRF, **no cross-encoder reranker and no LLM query rewrites**) using the reproducible harness in [`evals/`](evals/):
+
+| Eval set | Queries | Recall@5 | nDCG@5 | MRR@5 | Passage@5 / @10 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `synthetic-library-v3` (Split B) | 88 | `0.8902` | `0.7974` | `0.8028` | `0.7557` / `0.9205` |
+| `synthetic-library-v3-terse` | 163 | `0.8466` | `0.7621` | `0.7752` | `0.6871` / `0.7975` |
+| `section-context-v1` (structured headings) | 24 | `1.0000` | `1.0000` | `1.0000` | `0.8750` / `1.0000`\* |
+
+\* `section-context-v1` is scored at `--k 10` and `--k 20` ([protocol](evals/retrieval/SECTION_CONTEXT_V1.md)), so its figures are Passage@10 / @20.
+
+The fusion method was chosen on Split B, so that row is not a held-out result. See [`evals/retrieval/`](evals/retrieval/) for the datasets, scoring scripts, and commands to reproduce locally.
 
 ## Developer setup
 
