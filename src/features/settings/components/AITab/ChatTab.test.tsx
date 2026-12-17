@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
   llm: {
     llmSettings: null as null | Record<string, any>,
     isLoading: false,
-    authValueSet: { ollama: false, llamaCpp: false },
+    authValueSet: { ollama: null, llamaCpp: null },
     authValueStatus: 'ready' as 'loading' | 'error' | 'ready',
     saveLlmUpdates: vi.fn(),
     saveAuthHeaderValue: vi.fn(),
@@ -49,7 +49,7 @@ describe('ChatTab (Connections)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     h.llm.isLoading = false;
-    h.llm.authValueSet = { ollama: false, llamaCpp: false };
+    h.llm.authValueSet = { ollama: null, llamaCpp: null };
     h.llm.authValueStatus = 'ready';
     h.llm.llmSettings = settings();
     h.llm.saveLlmUpdates.mockResolvedValue(true);
@@ -304,9 +304,9 @@ describe('ChatTab (Connections)', () => {
   });
 
   describe('unified authentication', () => {
-    it('auto-expands when a header is saved, builds Basic Auth, and handles Keychain half-configured recovery', async () => {
+    it('saves Basic auth with the connection and recovers a half-configured header', async () => {
       h.llm.llmSettings = settings({ ollamaAuthHeaderName: 'Authorization' });
-      h.llm.authValueSet = { ollama: false, llamaCpp: false };
+      h.llm.authValueSet = { ollama: null, llamaCpp: null };
       render(<ChatTab />);
 
       expect(
@@ -315,23 +315,27 @@ describe('ChatTab (Connections)', () => {
         ),
       ).toBeInTheDocument();
 
-      // Build Basic Auth header
-      fireEvent.click(screen.getByRole('button', { name: 'Set header' }));
-      expect(h.toast.error).toHaveBeenCalledWith('Enter a username for basic auth');
-      fireEvent.change(screen.getByLabelText('Basic auth username'), { target: { value: 'ada' } });
+      fireEvent.mouseDown(screen.getByRole('tab', { name: 'Basic auth' }));
       fireEvent.change(screen.getByLabelText('Basic auth password'), {
         target: { value: 'lovelace' },
       });
-      fireEvent.click(screen.getByRole('button', { name: 'Set header' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save connection' }));
+      expect(h.toast.error).toHaveBeenCalledWith('Enter a username for Basic auth.');
+
+      fireEvent.change(screen.getByLabelText('Basic auth username'), { target: { value: 'ada' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save connection' }));
       await waitFor(() =>
         expect(h.llm.saveAuthHeaderValue).toHaveBeenCalledWith(
           'ollama',
           `Basic ${btoa('ada:lovelace')}`,
         ),
       );
-      expect(h.llm.saveLlmUpdates).toHaveBeenCalledWith({ ollamaAuthHeaderName: 'Authorization' });
+      await waitFor(() =>
+        expect(h.llm.saveLlmUpdates).toHaveBeenCalledWith(
+          expect.objectContaining({ ollamaAuthHeaderName: 'Authorization' }),
+        ),
+      );
 
-      // Clear header
       fireEvent.click(screen.getByRole('button', { name: 'Clear header' }));
       await waitFor(() =>
         expect(h.llm.saveLlmUpdates).toHaveBeenCalledWith({ ollamaAuthHeaderName: '' }),
@@ -341,7 +345,7 @@ describe('ChatTab (Connections)', () => {
 
     it('hides broken-header warning and Clear header while Keychain status is loading or errored', async () => {
       h.llm.llmSettings = settings({ ollamaAuthHeaderName: 'Authorization' });
-      h.llm.authValueSet = { ollama: false, llamaCpp: false };
+      h.llm.authValueSet = { ollama: null, llamaCpp: null };
       h.llm.authValueStatus = 'loading';
       const { rerender } = render(<ChatTab />);
       expect(screen.queryByRole('button', { name: 'Clear header' })).not.toBeInTheDocument();

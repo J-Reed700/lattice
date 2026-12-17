@@ -8,7 +8,7 @@ import type { RemoteAuthStatusDto } from '@/lib/bindings';
 
 export const REMOTE_AUTH_STATUS_QUERY_KEY = ['remote-auth-status'] as const;
 
-export const NO_REMOTE_AUTH: RemoteAuthStatusDto = { ollama: false, llamaCpp: false };
+export const NO_REMOTE_AUTH: RemoteAuthStatusDto = { ollama: null, llamaCpp: null };
 
 export const remoteAuthStatusQueryOptions = (api: ApiClient = VaultAPI) =>
   queryOptions<RemoteAuthStatusDto>({
@@ -26,7 +26,7 @@ const fallbackQueryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 });
 
-/** Whether the keyring holds an auth header value for each remote server. Invalidate after saving or clearing one. */
+/** The scheme of each remote server's stored auth header value (`null` when none is stored). Invalidate after saving or clearing one. */
 export function useRemoteAuthStatus() {
   const api = useApi();
   const contextClient = useContext(QueryClientContext);

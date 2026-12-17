@@ -1,0 +1,69 @@
+name: Bug report
+description: Report a bug, crash, or unexpected behavior in Lattice
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please fill out the details below so we can reproduce it quickly.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See error ...
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows 10/11 (x64)
+        - Ubuntu 24.04 (x64)
+        - Other Linux
+    validations:
+      required: true
+  - type: dropdown
+    id: install-method
+    attributes:
+      label: Install method
+      options:
+        - Prebuilt installer (Releases)
+        - Built from source (setup.sh / setup.ps1 / tauri:dev)
+    validations:
+      required: true
+  - type: dropdown
+    id: ai-backend
+    attributes:
+      label: Model backend
+      options:
+        - Built-in llama-server sidecar (GGUF)
+        - External llama-server / OpenAI-compatible server
+        - External Ollama
+        - Cloud API (Anthropic / OpenAI / Google)
+        - None / not applicable
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model / hardware (optional)
+      placeholder: e.g. Qwen3-8B Q4_K_M on M3 Max 36GB / RTX 4090
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs (Settings → System → Logs)
+      description: Paste any relevant log lines or error messages (please redact API keys or personal paths).
+      render: text
