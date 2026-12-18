@@ -39,7 +39,7 @@ fn bundled_binary() -> PathBuf {
     };
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("binaries")
-        .join(format!("llama-server-{triple}"))
+        .join(format!("lattice-llama-server-{triple}"))
 }
 
 /// A llama-server this test spawned with the embedding flags of design §5.1,

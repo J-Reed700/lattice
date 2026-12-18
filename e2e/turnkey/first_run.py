@@ -341,7 +341,7 @@ if args.first_text_only:
             fail("first-text", "the model produced no text in time")
         time.sleep(10)
     screenshot("first-text")
-    sidecars = run("pgrep", "-a", "llama-server", check=False).stdout.strip().splitlines()
+    sidecars = run("pgrep", "-af", "lattice-llama-server", check=False).stdout.strip().splitlines()
     record("first-text", True, sidecars=sidecars)
     log("the chat model is answering (first text received)")
     SUMMARY["passed"] = True
@@ -368,7 +368,7 @@ while True:
         fail("answer", "no completed answer in time", messages=rows[-2:])
     time.sleep(10)
 screenshot("answer")
-sidecars = run("pgrep", "-a", "llama-server", check=False).stdout.strip().splitlines()
+sidecars = run("pgrep", "-af", "lattice-llama-server", check=False).stdout.strip().splitlines()
 record("answer", True, answer=answer[1][:500], sidecars=sidecars)
 log(f"answer: {answer[1][:200]!r}")
 

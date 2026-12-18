@@ -146,7 +146,7 @@ run_setup() {
   docker exec "$SETUP_BOX" dpkg-query -W -f='${Status}\n' "$package" | grep -q 'install ok installed' \
     || fail "package $package is not installed"
   docker exec "$SETUP_BOX" dpkg -L "$package" >"$OUT/installed-files.txt"
-  grep -qx '/usr/bin/llama-server' "$OUT/installed-files.txt" || fail "the package installs no llama-server"
+  grep -qx '/usr/bin/lattice-llama-server' "$OUT/installed-files.txt" || fail "the package installs no lattice-llama-server"
   grep -q 'learning-python/python.wasm$' "$OUT/installed-files.txt" || fail "the package installs no bundled Python"
   log "Installed: $package ($(grep -c . "$OUT/installed-files.txt") paths)"
 

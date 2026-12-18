@@ -1,6 +1,6 @@
 # llama-server sidecar binaries — fetched at build time, not committed.
 # See scripts/llama-server.lock and scripts/fetch-llama-binaries.sh.
-llama-server-*
+*llama-server-*
 SHA256SUMS.txt
 .fetch-*/
 !.gitignore

@@ -14,7 +14,7 @@ BUILD_DIR="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/lattice-intel.XXXXXX")" && pwd -P)
 trap 'rm -rf "$BUILD_DIR"' EXIT
 TAG="$(awk '$1 == "llama_cpp_tag" { print $2 }' "$LOCK")"
 MACOS_MIN="$(awk '$1 == "macos_min" { print $2 }' "$LOCK")"
-FILE=llama-server-x86_64-apple-darwin
+FILE=lattice-llama-server-x86_64-apple-darwin
 BACKEND="$(python3 - "$SCRIPT_DIR" "$FILE" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
