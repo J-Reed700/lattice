@@ -8,7 +8,7 @@ use futures::StreamExt;
 use lattice_core::domain::models::llm_architecture::{
     classify_llm_architecture, LlmArchitectureSupport,
 };
-use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::error::{AppError, Result, WithCauses};
 use std::io::Cursor;
 use std::time::Duration;
 
@@ -23,6 +23,12 @@ const INITIAL_HEADER_RANGE_BYTES: usize = 16 * 1024 * 1024;
 /// (`16 MiB -> 32 MiB -> 64 MiB`) while preventing unbounded in-memory buffering
 /// of multi-gigabyte model weight tensors.
 const MAX_HEADER_RANGE_BYTES: usize = 64 * 1024 * 1024;
+
+/// How long connecting, or a response going silent, may take before the
+/// check gives up. A stall fails it, a slow link does not: the header can be
+/// tens of MiB, so a deadline on the whole response would refuse a model to
+/// anyone on a slow connection.
+const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 const PROGRESSIVE_HEADER_LIMITS: [usize; 3] = [
     INITIAL_HEADER_RANGE_BYTES,
@@ -350,6 +356,15 @@ fn may_forward_compatibility_auth(source: &str, target: &str) -> bool {
     }
 }
 
+/// A request to the model host failed: say which step and why, in the log
+/// and to the user. The URL is dropped first, since a signed CDN link carries
+/// a credential.
+fn request_failed(step: &str, error: reqwest::Error) -> AppError {
+    let error = error.without_url();
+    tracing::warn!(error = %WithCauses(&error), "{step}");
+    AppError::Network(format!("{step}: {}. Please retry.", WithCauses(&error)))
+}
+
 async fn send_range_with_redirects(
     client: &reqwest::Client,
     original_url: &str,
@@ -369,9 +384,10 @@ async fn send_range_with_redirects(
         {
             request = request.bearer_auth(token);
         }
-        let response = request.send().await.map_err(|_| {
-            AppError::Network(
-                "Could not read the model header to check compatibility. Please retry.".into(),
+        let response = request.send().await.map_err(|error| {
+            request_failed(
+                "Could not read the model header to check compatibility",
+                error,
             )
         })?;
         if response.status().is_redirection() {
@@ -386,11 +402,14 @@ async fn send_range_with_redirects(
                             .into(),
                     ));
                 }
-                let base = url::Url::parse(&current_url)
-                    .map_err(|_| AppError::Network("The model download URL is invalid.".into()))?;
+                let base = url::Url::parse(&current_url).map_err(|error| {
+                    AppError::Network(format!("The model download URL is invalid: {error}."))
+                })?;
                 current_url = base
                     .join(location)
-                    .map_err(|_| AppError::Network("The model redirect URL is invalid.".into()))?
+                    .map_err(|error| {
+                        AppError::Network(format!("The model redirect URL is invalid: {error}."))
+                    })?
                     .to_string();
                 continue;
             }
@@ -402,15 +421,16 @@ async fn send_range_with_redirects(
     ))
 }
 
-/// Read a GGUF header prefix progressively (`16 MiB -> 32 MiB -> 64 MiB -> 128 MiB`),
+/// Read a GGUF header prefix progressively (`16 MiB -> 32 MiB -> 64 MiB`),
 /// including when a server ignores `Range`. Never buffer multi-gigabyte model
 /// weights into memory to decide whether downloading is worthwhile.
 pub(crate) async fn check_download(url: &str, token: Option<&str>) -> Result<()> {
     let client = lattice_core::shared::http::reqwest_client_builder()
-        .timeout(Duration::from_secs(30))
+        .connect_timeout(STALL_TIMEOUT)
+        .read_timeout(STALL_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|_| AppError::Network("Could not start the model compatibility check".into()))?;
+        .map_err(|error| request_failed("Could not start the model compatibility check", error))?;
 
     let mut prefix = Vec::new();
     let mut next_check_at = 1usize;
@@ -457,8 +477,8 @@ pub(crate) async fn check_download(url: &str, token: Option<&str>) -> Result<()>
 
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|_| {
-                AppError::Network("The model header download was interrupted. Please retry.".into())
+            let chunk = chunk.map_err(|error| {
+                request_failed("The model header download was interrupted", error)
             })?;
             let slice = if skip_leading > 0 {
                 let skipped = skip_leading.min(chunk.len());
@@ -571,6 +591,25 @@ mod tests {
         assert!(check_architecture("future-unknown-family").is_err());
         assert!(check_architecture("dflash").is_err());
         assert!(check_architecture("eagle3").is_err());
+    }
+
+    /// A failed request says why it failed, and never repeats the URL: a
+    /// signed CDN link carries a credential that must not reach a log or the
+    /// error dialog.
+    #[tokio::test]
+    async fn a_failed_request_names_its_cause_and_never_the_signed_url() {
+        let closed_port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url =
+            format!("http://127.0.0.1:{closed_port}/model.gguf?X-Amz-Signature=signed-secret");
+
+        let message = check_download(&url, None).await.unwrap_err().to_string();
+
+        assert!(message.to_lowercase().contains("connect"), "{message}");
+        assert!(!message.contains("signed-secret"), "{message}");
     }
 
     #[tokio::test]
