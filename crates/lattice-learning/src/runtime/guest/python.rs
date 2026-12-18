@@ -37,6 +37,9 @@ const FUEL_EXHAUSTED_MARKER: &str = "__LATTICE_PYTHON_FUEL_EXHAUSTED__";
 const MAX_TEMP_INPUT_BYTES: usize = lab_runtime::MAX_TOTAL_BYTES;
 const COMPILED_EXTENSION: &str = "cwasm";
 const COMPILED_DIGEST_EXTENSION: &str = "sha256";
+/// Held by the run compiling the interpreter into the module cache. Its
+/// extension is neither of the above, so the stale-artifact sweep keeps it.
+const COMPILE_LOCK_NAME: &str = "compile.lock";
 
 /// Execute a protected `checks.py` entry point under Wasmtime. `ready` is
 /// called once the interpreter module is loaded, when the lab's clock starts.
@@ -280,31 +283,62 @@ fn engine() -> std::result::Result<Engine, String> {
 /// The compiled interpreter: from the disk cache when an artifact for this
 /// exact bundle and engine is there and passes SHA-256 verification, otherwise
 /// compiled and cached for later runs.
+///
+/// Runs that start together on a cold cache, such as a lesson's checks being
+/// verified in parallel, would each compile the interpreter, multiplying the
+/// slowest step of a run by the number of runs. One run compiles under the
+/// cache's lock; the others wait for it and load what it cached. Called from
+/// a blocking thread, so waiting on the lock holds no async worker.
 fn load_module(engine: &Engine, bundle: &PythonBundle) -> std::result::Result<Module, String> {
     let wasm = bundle.root.join(WASM_NAME);
     let Some(cached) = compiled_module_path(engine, bundle) else {
         return Module::from_file(engine, &wasm).map_err(|error| error.to_string());
     };
-    if let Some(bytes) = read_verified_compiled_module(&cached) {
-        // SAFETY: `bytes` was written by this executable's own Wasmtime engine
-        // from the digest-verified Python bundle into the user-owned app cache
-        // directory under a filename bound to that bundle digest and engine
-        // compatibility hash. The companion SHA-256 sidecar verified in memory
-        // above guards against disk corruption and truncated writes (security
-        // against local tampering rests on OS permissions on the cache dir,
-        // since anyone who can overwrite `.cwasm` can also rewrite `.sha256`).
-        // Wasmtime still validates engine/config compatibility on deserialize.
-        #[allow(unsafe_code)]
-        let loaded = unsafe { Module::deserialize(engine, &bytes) };
-        if let Ok(module) = loaded {
-            return Ok(module);
-        }
+    if let Some(module) = load_cached_module(engine, &cached) {
+        return Ok(module);
+    }
+    let _compiling = lock_compile(&cached);
+    if let Some(module) = load_cached_module(engine, &cached) {
+        return Ok(module);
     }
     let module = Module::from_file(engine, &wasm).map_err(|error| error.to_string())?;
     if let Err(error) = store_compiled_module(&module, &cached) {
         tracing::warn!(%error, "The compiled Python module could not be cached");
     }
     Ok(module)
+}
+
+/// The module cached at `cached`, when its digest verifies and this engine
+/// accepts it.
+fn load_cached_module(engine: &Engine, cached: &Path) -> Option<Module> {
+    let bytes = read_verified_compiled_module(cached)?;
+    // SAFETY: `bytes` was written by this executable's own Wasmtime engine
+    // from the digest-verified Python bundle into the user-owned app cache
+    // directory under a filename bound to that bundle digest and engine
+    // compatibility hash. The companion SHA-256 sidecar verified in memory
+    // above guards against disk corruption and truncated writes (security
+    // against local tampering rests on OS permissions on the cache dir,
+    // since anyone who can overwrite `.cwasm` can also rewrite `.sha256`).
+    // Wasmtime still validates engine/config compatibility on deserialize.
+    #[allow(unsafe_code)]
+    let loaded = unsafe { Module::deserialize(engine, &bytes) };
+    loaded.ok()
+}
+
+/// An exclusive lock on the cache directory's compile lock, released when the
+/// returned file drops. `None` when it cannot be taken: the run then compiles
+/// unguarded, as every run did before the lock.
+fn lock_compile(cached: &Path) -> Option<fs::File> {
+    let directory = cached.parent()?;
+    fs::create_dir_all(directory).ok()?;
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(directory.join(COMPILE_LOCK_NAME))
+        .ok()?;
+    file.lock().ok()?;
+    Some(file)
 }
 
 fn compiled_digest_path(compiled: &Path) -> PathBuf {
@@ -747,5 +781,28 @@ mod tests {
         // Tampered binary is rejected.
         fs::write(&cached, b"tampered-module-bytes").unwrap();
         assert!(read_verified_compiled_module(&cached).is_none());
+    }
+
+    #[test]
+    fn a_run_waits_while_another_compiles_into_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let cached = dir.path().join("modules").join("python-test.cwasm");
+        let compiling = lock_compile(&cached).expect("the first run takes the lock");
+
+        let (done, waited) = std::sync::mpsc::channel();
+        let waiter_path = cached.clone();
+        let waiter = std::thread::spawn(move || {
+            let _lock = lock_compile(&waiter_path);
+            done.send(()).unwrap();
+        });
+        assert!(
+            waited.recv_timeout(Duration::from_millis(200)).is_err(),
+            "a second run must wait while the first compiles"
+        );
+        drop(compiling);
+        waited
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the waiting run goes on once the compile is done");
+        waiter.join().unwrap();
     }
 }
