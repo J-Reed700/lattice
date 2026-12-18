@@ -93,4 +93,12 @@ describe('OllamaMetaRow utility status', () => {
     renderRow(active({ utility: [{ kind: 'ollama', model: 'tiny:1b' }], ollama_utility_tag: 'tiny:1b' }));
     expect(screen.getByText(`Chat · ${TAG} · Utility · tiny:1b`)).toBeInTheDocument();
   });
+
+  it('does not display an active cloud provider model ID as the Ollama chat tag', () => {
+    h.settings!.llm.provider = 'openai';
+    h.settings!.llm.model = 'gpt-4o';
+    renderRow(active({ utility: [], ollama_utility_tag: null }), connectionRow({ is_active_for_utility: false }));
+    expect(screen.queryByText(/gpt-4o/)).not.toBeInTheDocument();
+    expect(screen.getByText('Chat tag not set · Utility tag not set')).toBeInTheDocument();
+  });
 });

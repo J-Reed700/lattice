@@ -4,7 +4,7 @@
 
 **Accepted** - Implemented in Phase 1 (2025-11-15)
 
-Status (2026-10-02): HNSW stands, but the crate is superseded - the code uses `usearch` 2.x (cosine, M=32, ef_construction/ef_search 256, optional i8 quantization), persisted as `<app data>/usearch-<generation>.usearch` files with SQLite holding only metadata, not a BLOB; `search/hnsw_index.rs` and `instant-distance` are gone. See `crates/lattice-desktop/src/features/search/engine/vector_search/usearch_index.rs`.
+Status (2026-10-02, updated v1.0): HNSW stands, but the crate is superseded - the code uses `usearch` 2.x (cosine, M=32, ef_construction/ef_search 256, optional i8/Matryoshka compression), persisted as `<app data>/usearch-<generation>.usearch` files with SQLite holding only metadata, not a BLOB; `search/hnsw_index.rs` and `instant-distance` are gone. See `crates/lattice-index/src/vector_index/usearch_index.rs`.
 
 ## Context
 

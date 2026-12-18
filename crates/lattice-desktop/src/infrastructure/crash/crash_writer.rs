@@ -48,7 +48,10 @@ impl CrashWriter {
                     None
                 }
             }
-            Err(_) => None,
+            Err(_) => {
+                let _ = std::fs::remove_file(&temp_path);
+                None
+            }
         }
     }
 

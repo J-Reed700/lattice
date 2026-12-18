@@ -450,3 +450,18 @@ async fn searxng_follows_no_redirect() {
         .iter()
         .all(|request| request.url.path() == "/search"));
 }
+
+#[tokio::test]
+async fn save_key_rejects_invalid_http_header_characters() {
+    let f = fixture(SettingsDto::default());
+    let err = save_key(
+        &f.web,
+        &f.settings,
+        &f.keyring,
+        KeyServiceDto::Brave,
+        "bad-key\r\nX-Injected: 1",
+    )
+    .await
+    .expect_err("control characters in API key must be rejected");
+    assert!(matches!(err, AppError::InvalidInput(_)), "{err:?}");
+}

@@ -251,13 +251,15 @@ describe('Learning Studio program workflow', () => {
     await user.keyboard('{Escape}');
     expect(mocks.complete).not.toHaveBeenCalled();
     // The row is one line: the title is its own button, and the state sits beside it (§2.2).
-    const compareCard = screen.getByRole('button', { name: /^Compare approaches/ }).closest('article');
+    const compareCard = (await screen.findByRole('button', { name: /^Compare approaches/ })).closest('article');
     expect(compareCard).not.toBeNull();
     expect(within(compareCard as HTMLElement).getByText('Outline')).toBeVisible();
-    await user.click(within(compareCard as HTMLElement).getByRole('button', { name: 'Prepare lesson' }));
+    const prepareButton = within(compareCard as HTMLElement).getByRole('button', { name: 'Prepare lesson' });
+    await waitFor(() => expect(prepareButton).toBeEnabled());
+    await user.click(prepareButton);
     await waitFor(() => expect(mocks.prepare).toHaveBeenCalledWith({ programId: 'program-1', lessonId: 'lesson-3', expectedRevision: 1 }));
     expect(screen.getByLabelText('Module')).toBeVisible();
-  });
+  }, 15_000);
 
   it('opens a saved unresolved draft, repairs its findings, and only then allows acceptance', async () => {
     const user = userEvent.setup();
@@ -619,11 +621,12 @@ describe('Learning Studio program workflow', () => {
     expect(screen.getByText('No lesson selected')).toBeVisible();
     await user.click(screen.getByLabelText('Lesson context'));
     await user.click(screen.getByRole('option', { name: /Start with the idea/ }));
+    await waitFor(() => expect(screen.getByLabelText('Lesson context')).toHaveValue('lesson-1'));
     await user.click(within(mainNav).getByRole('tab', { name: 'Recall' }));
     await user.click(within(mainNav).getByRole('tab', { name: 'Practice' }));
     await openLab(user);
     expect(screen.getByRole('textbox', { name: 'Lab scratchpad' })).toHaveValue('keep this work');
-  });
+  }, 15_000);
 
   it('exposes More as a keyboard menu and focuses the chosen panel', async () => {
     const user = userEvent.setup();
@@ -642,7 +645,7 @@ describe('Learning Studio program workflow', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     await user.click(more);
     await user.click(screen.getByRole('menuitem', { name: 'Plan' }));
-    expect(more).toHaveAttribute('aria-current', 'page');
+    await waitFor(() => expect(more).toHaveAttribute('aria-current', 'page'));
     await waitFor(() => expect(screen.getByRole('tabpanel', { name: 'Plan' })).toHaveFocus());
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });

@@ -117,9 +117,13 @@ impl EventDecoder for Events {
         false
     }
 
-    /// Chunks carry no `type`, so no event is a failure.
+    /// Chunks carry no `type`, so failure is signaled by a top-level `error` object.
     fn is_failure(&self, _kind: &str) -> bool {
         false
+    }
+
+    fn is_failure_event(&self, _kind: &str, event: &Value) -> bool {
+        event.get("error").is_some_and(|value| !value.is_null())
     }
 
     fn has_tool_output(&self) -> bool {
@@ -198,5 +202,25 @@ impl EventDecoder for Events {
             set_field(&mut completed, "timings", timings)?;
         }
         Ok(Some(completed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_google_error_frames_without_type_field() {
+        let decoder = Events::default();
+        let error_frame = json!({
+            "error": {
+                "code": 429,
+                "message": "Resource exhausted",
+                "status": "RESOURCE_EXHAUSTED"
+            }
+        });
+        assert!(decoder.is_failure_event("", &error_frame));
+        assert!(!decoder.is_failure_event("", &json!({"choices": []})));
+        assert!(!decoder.is_failure_event("", &json!({"error": null})));
     }
 }
