@@ -209,3 +209,41 @@ async fn custom_tool_probe_appends_the_query_passes_the_limit_through_and_previe
         .as_deref()
         .is_some_and(|details| details.contains("404")));
 }
+
+#[tokio::test]
+async fn custom_tool_probe_does_not_follow_redirects_and_strips_url_credentials() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/redirect"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", format!("{}/target", server.uri())),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/secret"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{\"ok\":true}"))
+        .mount(&server)
+        .await;
+
+    let redirected = test_custom_tool(tool(&format!("{}/redirect", server.uri()), "q", "test"))
+        .await
+        .expect_err("302 redirect must not be followed");
+    assert!(
+        matches!(redirected.code, ErrorCode::NetworkError),
+        "{redirected:?}"
+    );
+    let received = server.received_requests().await.unwrap();
+    assert!(
+        received.iter().all(|req| req.url.path() == "/redirect"),
+        "redirect target must never be requested"
+    );
+
+    let with_creds = server.uri().replacen("http://", "http://alice:hunter2@", 1);
+    let response = test_custom_tool(tool(&format!("{with_creds}/secret"), "q", "test"))
+        .await
+        .unwrap();
+    assert!(!response.final_url.contains("alice"));
+    assert!(!response.final_url.contains("hunter2"));
+}

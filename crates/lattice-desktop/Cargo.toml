@@ -29,7 +29,6 @@ required-features = ["bindings-export"]
 
 [build-dependencies]
 tauri-build = { version = "2.5", features = [] }
-tauri-specta = { version = "2.0.0-rc.14", features = ["derive"] }
 # build_support/sidecar_guard.rs: same versions as [dependencies], so the lock
 # gains nothing.
 serde_json = "1.0"

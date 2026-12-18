@@ -197,13 +197,32 @@ async fn connect_or_fail(dir: &Path) -> Result<SqliteConnection> {
 /// The meta of `dir`'s store, read through a short-lived connection; empty
 /// when it has none or it is unreadable.
 pub(super) async fn read_meta_of(dir: &Path) -> HashMap<String, String> {
+    let db_path = dir.join(DB_FILE);
     match connect(dir).await {
         Some(mut connection) => {
             let meta = read_meta(&mut connection).await;
             let _ = connection.close().await;
-            meta.unwrap_or_default()
+            match meta {
+                Ok(map) => map,
+                Err(error) => {
+                    tracing::warn!(
+                        path = %db_path.display(),
+                        %error,
+                        "Passage index: failed to read store metadata"
+                    );
+                    HashMap::new()
+                }
+            }
         }
-        None => HashMap::new(),
+        None => {
+            if db_path.exists() {
+                tracing::warn!(
+                    path = %db_path.display(),
+                    "Passage index: existing store could not be opened to read metadata"
+                );
+            }
+            HashMap::new()
+        }
     }
 }
 

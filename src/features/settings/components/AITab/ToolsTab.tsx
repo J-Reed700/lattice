@@ -397,7 +397,7 @@ export function ToolsTab() {
             const testKey = `${tool.name || 'custom_tool'}_${index}`;
             const idPrefix = `custom-tool-${index}`;
             return (
-              <div key={testKey} className="border-b border-border-subtle py-4">
+              <div key={idPrefix} className="border-b border-border-subtle py-4">
                 <div className="flex items-center justify-between gap-3 pb-3">
                   <div className="flex min-w-0 items-center gap-3">
                     <Switch

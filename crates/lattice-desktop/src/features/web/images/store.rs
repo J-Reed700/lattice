@@ -186,8 +186,19 @@ impl ImageStore {
             let mut part = target.as_os_str().to_owned();
             part.push(PART_SUFFIX);
             let part = PathBuf::from(part);
-            let copied =
-                std::fs::copy(&source, &part).and_then(|_| std::fs::rename(&part, &target));
+            let copied = std::fs::copy(&source, &part).and_then(|_| {
+                let file = std::fs::OpenOptions::new().write(true).open(&part)?;
+                file.sync_all()?;
+                drop(file);
+                std::fs::rename(&part, &target)?;
+                #[cfg(unix)]
+                if let Some(parent) = target.parent() {
+                    if let Ok(dir) = std::fs::File::open(parent) {
+                        let _ = dir.sync_all();
+                    }
+                }
+                Ok(())
+            });
             if copied.is_err() {
                 let _ = std::fs::remove_file(&part);
             }
@@ -233,8 +244,9 @@ fn write_atomically(root: &Path, path: &Path, bytes: &[u8]) -> Result<(String, u
         file.sync_all()?;
         drop(file);
         std::fs::rename(&part, path)?;
-        // Make the rename durable too; best effort where directories cannot
-        // be opened.
+        // Make the rename durable on POSIX; Windows does not allow opening a
+        // directory handle with `File::open`.
+        #[cfg(unix)]
         if let Ok(dir) = std::fs::File::open(root) {
             let _ = dir.sync_all();
         }

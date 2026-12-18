@@ -137,10 +137,15 @@ impl USearchVectorIndex {
             })?;
             // Sync the temporary graph file before atomic rename so a sudden
             // power loss cannot leave a zero-length or half-flushed index.
-            let file = std::fs::File::open(&temp).map_err(|e| {
-                let _ = std::fs::remove_file(&temp);
-                AppError::FileStorage(format!("Failed to open USearch index for sync: {e}"))
-            })?;
+            // Open with write access because Windows `FlushFileBuffers`
+            // rejects read-only handles with `ERROR_ACCESS_DENIED`.
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&temp)
+                .map_err(|e| {
+                    let _ = std::fs::remove_file(&temp);
+                    AppError::FileStorage(format!("Failed to open USearch index for sync: {e}"))
+                })?;
             if let Err(e) = file.sync_all() {
                 drop(file);
                 let _ = std::fs::remove_file(&temp);

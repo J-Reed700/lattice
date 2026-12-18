@@ -199,13 +199,19 @@ fn search_reads_a_large_file_to_its_last_line() {
     big.extend_from_slice(b"the needle is here\n");
     write(dir.path(), "big.txt", &big);
     let scope = Scope::open(dir.path().to_str().unwrap()).unwrap();
-    let result = fs::search(
+    let result = fs::search_with_bounds(
         &scope,
         &SearchRequest {
             query: "needle",
             regex: false,
             path_prefix: None,
             max_results: 10,
+        },
+        // This test verifies there is no file-size truncation; give slow
+        // unoptimized CI runners enough wall-clock headroom to finish the scan.
+        WalkBounds {
+            max_files: usize::MAX,
+            time_budget: Duration::from_secs(30),
         },
     )
     .unwrap();
@@ -784,13 +790,19 @@ fn search_in_a_very_long_line_reports_the_true_column() {
         format!("{before}needle\n").as_bytes(),
     );
     let scope = Scope::open(dir.path().to_str().unwrap()).unwrap();
-    let result = fs::search(
+    let result = fs::search_with_bounds(
         &scope,
         &SearchRequest {
             query: "needle",
             regex: false,
             path_prefix: None,
             max_results: 10,
+        },
+        // This test verifies there is no file-size truncation; give slow
+        // unoptimized CI runners enough wall-clock headroom to finish the scan.
+        WalkBounds {
+            max_files: usize::MAX,
+            time_budget: Duration::from_secs(30),
         },
     )
     .unwrap();

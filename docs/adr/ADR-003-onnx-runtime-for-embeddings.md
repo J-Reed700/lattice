@@ -2,9 +2,10 @@
 
 ## Status
 
-**Accepted** - Implemented in Phase 1 (2025-11-15)
+**Superseded** - Originally implemented in Phase 1 (2025-11-15)
 
-Status (2026-10-02): superseded - `ort` (and fastembed) were removed; embeddings and the reranker run on Candle (`candle-*` 0.10, Metal on macOS with CPU fallback) from safetensors/PyTorch checkpoints, and the chat LLM runs in the bundled `llama-server` sidecar. See `crates/lattice-desktop/src/features/embedding/candle_service.rs` and `crates/lattice-desktop/src/features/search/engine/reranker.rs`.
+- **2026-10-02:** `ort` (and `fastembed`) were removed in favor of Candle.
+- **Current (v1.0):** Local embeddings, cross-encoder reranking, and local chat generation all run on GGUF models via the bundled `llama-server` sidecar (`crates/lattice-desktop/src/features/embedding/llama_cpp/` and `crates/lattice-desktop/src/features/search/engine/reranker/`), removing the separate Rust ML runtime dependency.
 
 ## Context
 

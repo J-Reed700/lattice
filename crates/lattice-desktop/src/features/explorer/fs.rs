@@ -507,7 +507,7 @@ pub fn search_counting(
         let Ok(file) = std::fs::File::open(path) else {
             return true;
         };
-        let mut reader = std::io::BufReader::with_capacity(BINARY_SNIFF_BYTES, file);
+        let mut reader = std::io::BufReader::with_capacity(LINE_PIECE_BYTES, file);
         match reader.fill_buf() {
             Ok(head) if !looks_binary(head) => {}
             _ => return true,
@@ -547,7 +547,9 @@ pub fn search_counting(
                     more += 1;
                 }
             }
-            column_base += line.chars().count();
+            if continuing {
+                column_base += line.chars().count();
+            }
             if number.is_multiple_of(4096) && Instant::now() >= deadline {
                 truncated = true;
                 return false;
