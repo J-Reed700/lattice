@@ -21,6 +21,7 @@ use crate::features::function_calling::{FunctionExecutorTrait, FunctionRegistryT
 use async_trait::async_trait;
 use jsonschema::JSONSchema;
 use lattice_core::application::contracts::settings::CustomToolSettingsDto;
+use lattice_core::application::contracts::tools::builtin;
 use lattice_core::application::contracts::tools::{FunctionCall, FunctionResult};
 use lattice_core::application::ports::hybrid_search::HybridSearchTrait;
 use lattice_core::application::ports::{
@@ -35,18 +36,6 @@ use std::sync::Arc;
 use std::sync::RwLock;
 use tracing::{error, info};
 
-const TOOL_SEMANTIC_SEARCH: &str = "semantic_search";
-const TOOL_GET_DOCUMENT: &str = "get_document";
-const TOOL_LIST_DOCUMENTS: &str = "list_documents";
-const TOOL_WEB_SEARCH: &str = "web_search";
-const TOOL_FETCH_URL_CONTENT: &str = "fetch_url_content";
-const TOOL_FIND_SOURCES: &str = "find_sources";
-const TOOL_FOLLOW_LINKS: &str = "follow_links";
-/// Runs only inside a chat turn (it stores pictures against the turn's
-/// request); registered here for listing and schema validation.
-const TOOL_FIND_IMAGE: &str = "find_image";
-const TOOL_WIKI_SEARCH: &str = "wiki_search";
-const TOOL_WIKI_SUMMARY: &str = "wiki_summary";
 const WIKIPEDIA_USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
 
 /// Function executor implementation
@@ -121,6 +110,20 @@ pub struct FunctionExecutorServices {
     pub custom_tool_client: Client,
 }
 
+/// The custom tools the executor may run: the enabled ones whose name no
+/// built-in tool has. Settings refuse a built-in's name; this also covers
+/// settings saved before a built-in tool took it.
+fn runnable(
+    custom_tools: HashMap<String, CustomToolSettingsDto>,
+) -> HashMap<String, CustomToolSettingsDto> {
+    custom_tools
+        .into_iter()
+        .filter(|(name, tool)| {
+            tool.enabled && !builtin::is_builtin(name) && !builtin::is_builtin(tool.name.trim())
+        })
+        .collect()
+}
+
 impl FunctionExecutor {
     /// Create a new function executor with no custom tools
     pub fn new(services: FunctionExecutorServices) -> Self {
@@ -161,7 +164,7 @@ impl FunctionExecutor {
             recent_documents_repository,
             file_storage,
             web_service,
-            custom_tools: RwLock::new(custom_tools),
+            custom_tools: RwLock::new(runnable(custom_tools)),
             http_client,
             custom_tool_client,
         }
@@ -206,16 +209,16 @@ impl FunctionExecutorTrait for FunctionExecutor {
 
         // Route to appropriate handler
         let result = match call.name.as_str() {
-            TOOL_SEMANTIC_SEARCH => self.handle_semantic_search(&normalized_arguments).await,
-            TOOL_GET_DOCUMENT => self.handle_get_document(&normalized_arguments).await,
-            TOOL_LIST_DOCUMENTS => self.handle_list_documents(&normalized_arguments).await,
-            TOOL_WEB_SEARCH => self.handle_web_search(&normalized_arguments).await,
-            TOOL_FETCH_URL_CONTENT => self.handle_fetch_url(&normalized_arguments).await,
-            TOOL_FIND_SOURCES => self.handle_find_sources(&normalized_arguments).await,
-            TOOL_FOLLOW_LINKS => self.handle_follow_links(&normalized_arguments).await,
-            TOOL_WIKI_SEARCH => self.handle_wiki_search(&normalized_arguments).await,
-            TOOL_WIKI_SUMMARY => self.handle_wiki_summary(&normalized_arguments).await,
-            TOOL_FIND_IMAGE => Ok(FunctionResult::error(
+            builtin::SEMANTIC_SEARCH => self.handle_semantic_search(&normalized_arguments).await,
+            builtin::GET_DOCUMENT => self.handle_get_document(&normalized_arguments).await,
+            builtin::LIST_DOCUMENTS => self.handle_list_documents(&normalized_arguments).await,
+            builtin::WEB_SEARCH => self.handle_web_search(&normalized_arguments).await,
+            builtin::FETCH_URL_CONTENT => self.handle_fetch_url(&normalized_arguments).await,
+            builtin::FIND_SOURCES => self.handle_find_sources(&normalized_arguments).await,
+            builtin::FOLLOW_LINKS => self.handle_follow_links(&normalized_arguments).await,
+            builtin::WIKI_SEARCH => self.handle_wiki_search(&normalized_arguments).await,
+            builtin::WIKI_SUMMARY => self.handle_wiki_summary(&normalized_arguments).await,
+            builtin::FIND_IMAGE => Ok(FunctionResult::error(
                 "chat_only",
                 "find_image runs inside a chat turn",
             )),
@@ -252,33 +255,13 @@ impl FunctionExecutorTrait for FunctionExecutor {
     }
 
     fn set_custom_tools(&self, custom_tools: HashMap<String, CustomToolSettingsDto>) {
+        let custom_tools = runnable(custom_tools);
         if let Ok(mut guard) = self.custom_tools.write() {
-            let is_builtin = |name: &str| {
-                matches!(
-                    name,
-                    TOOL_SEMANTIC_SEARCH
-                        | TOOL_GET_DOCUMENT
-                        | TOOL_LIST_DOCUMENTS
-                        | "list_attachments"
-                        | TOOL_WEB_SEARCH
-                        | TOOL_FETCH_URL_CONTENT
-                        | TOOL_FIND_SOURCES
-                        | TOOL_FOLLOW_LINKS
-                        | TOOL_FIND_IMAGE
-                        | TOOL_WIKI_SEARCH
-                        | TOOL_WIKI_SUMMARY
-                )
-            };
             for old_name in guard.keys() {
-                if !is_builtin(old_name.as_str()) {
-                    self.registry.unregister(old_name);
-                }
+                self.registry.unregister(old_name);
             }
-            let enabled_tools: Vec<CustomToolSettingsDto> = custom_tools
-                .values()
-                .filter(|tool| tool.enabled && !is_builtin(tool.name.trim()))
-                .cloned()
-                .collect();
+            let enabled_tools: Vec<CustomToolSettingsDto> =
+                custom_tools.values().cloned().collect();
             for tool in &enabled_tools {
                 self.registry.unregister(&tool.name);
             }
@@ -301,7 +284,7 @@ impl FunctionExecutorTrait for FunctionExecutor {
                 ));
             }
             let retired_removed;
-            let arguments = if function_name == TOOL_WEB_SEARCH {
+            let arguments = if function_name == builtin::WEB_SEARCH {
                 retired_removed = Self::without_retired_providers(arguments);
                 &retired_removed
             } else {

@@ -3,6 +3,7 @@ use super::{
     presence_penalty_problem, LLMProvider, SettingsDto, ValidationResult,
     VectorIndexCompressionModeDto, MIN_LLM_STALL_TIMEOUT_SECONDS,
 };
+use crate::application::contracts::tools::builtin;
 use url::Url;
 
 impl SettingsDto {
@@ -440,20 +441,7 @@ impl SettingsDto {
                 if !custom_tool_names.insert(tool_name.to_string()) {
                     result.add_error("llm", format!("Duplicate custom tool name '{}'", tool_name));
                 }
-                if matches!(
-                    tool_name,
-                    "semantic_search"
-                        | "get_document"
-                        | "list_documents"
-                        | "list_attachments"
-                        | "web_search"
-                        | "fetch_url_content"
-                        | "find_sources"
-                        | "follow_links"
-                        | "find_image"
-                        | "wiki_search"
-                        | "wiki_summary"
-                ) {
+                if builtin::is_builtin(tool_name) {
                     result.add_error(
                         "llm",
                         format!(
