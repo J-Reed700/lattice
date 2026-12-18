@@ -228,7 +228,7 @@ BINARY_PREFIX = "lattice-llama-server-"
 # it.
 TARGETS: Dict[str, Target] = {
     f"{BINARY_PREFIX}{_MAC}": Target(
-        _MAC, "macos", "aarch64", "metal", "macos-14",
+        _MAC, "macos", "aarch64", "metal", "macos-15",
         "-DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON"),
     # Intel Macs use CPU inference. Do not require the runner's AVX extensions.
     f"{BINARY_PREFIX}x86_64-apple-darwin": Target(
