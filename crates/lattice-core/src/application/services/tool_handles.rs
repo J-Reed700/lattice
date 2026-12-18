@@ -26,8 +26,7 @@ mod tests;
 
 pub use source_result::{SourceBody, SourceResult};
 
-/// The tool that carries on from where a result stopped.
-pub const READ_MORE: &str = "read_more";
+pub use crate::application::contracts::tools::builtin::READ_MORE;
 
 const GET_DOCUMENT: &str = "get_document";
 const READ_CONVERSATION_HISTORY: &str = "read_conversation_history";
