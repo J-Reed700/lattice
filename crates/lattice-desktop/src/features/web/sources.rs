@@ -79,6 +79,12 @@ pub async fn save_key(
             service.label()
         )));
     }
+    if reqwest::header::HeaderValue::from_str(key).is_err() {
+        return Err(AppError::InvalidInput(format!(
+            "That {} key contains characters that cannot be sent in an HTTP header",
+            service.label()
+        )));
+    }
     credentials.set_api_key(service.keyring_id(), key).await?;
     reload(web, settings, credentials).await;
     Ok(web.sources_status())

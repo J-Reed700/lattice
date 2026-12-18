@@ -107,8 +107,9 @@ fn write_atomically(root: &Path, path: &Path, html: &[u8]) -> Result<(String, u6
         file.sync_all()?;
         drop(file);
         std::fs::rename(&part, path)?;
-        // Make the rename durable too; best effort where directories cannot
-        // be opened.
+        // Make the rename durable on POSIX; Windows does not allow opening a
+        // directory handle with `File::open`.
+        #[cfg(unix)]
         if let Ok(dir) = std::fs::File::open(root) {
             let _ = dir.sync_all();
         }

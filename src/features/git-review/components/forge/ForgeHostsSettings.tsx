@@ -72,8 +72,12 @@ function HostRow({ entry }: { entry: Entry }) {
     );
   };
 
-  // A host with no token is one that is listed ready to connect: nothing is sent to it, and nothing of it is kept.
+  // A built-in host with no token is listed ready to connect with nothing to
+  // remove; a custom saved host can always be removed even if its token was
+  // cleared or failed to save.
   const connected = saved?.hasToken === true;
+  const isWellKnown = WELL_KNOWN_HOSTS.some((known) => known.host === entry.host);
+  const removable = connected || (Boolean(saved) && !isWellKnown);
   const status = !connected
     ? 'Not connected'
     : saved.username
@@ -103,7 +107,7 @@ function HostRow({ entry }: { entry: Entry }) {
             <Button type="button" size="sm" variant={connected ? 'ghost' : 'outline'} onClick={() => setEditing(true)}>
               {connected ? 'Replace token' : 'Connect'}
             </Button>
-            {connected && (
+            {removable && (
               <Button
                 type="button"
                 size="sm"

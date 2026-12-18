@@ -185,7 +185,7 @@ impl Decoder {
         let event: Value =
             serde_json::from_str(&data).map_err(|_| invalid("invalid event JSON"))?;
         let kind = field(&event, "type").as_str().unwrap_or("");
-        if self.events.is_failure(kind) {
+        if self.events.is_failure_event(kind, &event) {
             // Provider error text may contain the user's prompt.
             let explicit_status = event
                 .pointer("/error/code")
@@ -194,6 +194,7 @@ impl Decoder {
                 .and_then(|code| u16::try_from(code).ok());
             let error_kind = event
                 .pointer("/error/type")
+                .or_else(|| event.pointer("/error/status"))
                 .or_else(|| event.pointer("/error/code"))
                 .or_else(|| event.pointer("/response/error/code"))
                 .and_then(Value::as_str)

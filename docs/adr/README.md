@@ -30,7 +30,7 @@ Each ADR follows this structure:
 
 - [ADR-003: Use ONNX Runtime for Embeddings](./ADR-003-onnx-runtime-for-embeddings.md)
   - Decision to use ONNX Runtime for local embedding generation with quantized models
-  - Status: **Superseded** - embeddings and reranking run on Candle; `ort` was removed
+  - Status: **Superseded** - `ort` (and later Candle) were removed; embeddings, reranking, and chat run on GGUF models in the bundled `llama-server` sidecar
 
 ### Application Architecture
 

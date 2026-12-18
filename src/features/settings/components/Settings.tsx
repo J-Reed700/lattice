@@ -169,7 +169,7 @@ export function Settings() {
                     value={activeTab}
                     onValueChange={(value) => selectTab(value as SettingsTab)}
                   >
-                    <div className="overflow-x-auto">
+                    <div className="overflow-x-auto py-1 -my-1 px-0.5 -mx-0.5">
                       <TabsList
                         aria-label={`${activeDomain.label} sections`}
                         className="flex w-max min-w-full justify-start"

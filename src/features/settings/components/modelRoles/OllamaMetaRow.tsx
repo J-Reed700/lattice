@@ -80,7 +80,8 @@ export function OllamaMetaRow() {
   }
 
   const ollamaUrl = settings?.llm.ollamaUrl.trim() ?? '';
-  const chatTag = settings?.llm.model.trim() ?? '';
+  const chatTag =
+    settings && !isCloudProvider(settings.llm.provider) ? settings.llm.model.trim() : '';
   const utilityTag = activeModels?.ollama_utility_tag ?? '';
   const utilityStatus =
     activeModels && isUtilityModel(ollamaRow, settings?.llm)

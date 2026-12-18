@@ -120,7 +120,11 @@ fn validate_and_normalize_ollama_url(raw_url: &str) -> Result<String, AppError> 
 }
 
 fn build_http_client(header: Option<&RemoteHeader>) -> Result<Client, AppError> {
-    let mut builder = reqwest_client_builder().timeout(std::time::Duration::from_secs(15));
+    // Do not follow HTTP redirects on clients carrying custom auth headers:
+    // cross-origin redirects could leak credentials or downgrade POST to GET.
+    let mut builder = reqwest_client_builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none());
     if let Some(header) = header {
         builder = builder.default_headers(auth_header_map(&header.name, &header.value)?);
     }
@@ -203,11 +207,13 @@ pub(crate) async fn probe_ollama_connection(
     let base_url = validate_and_normalize_ollama_url(ollama_url).map_err(ApiError::from)?;
     let client = build_http_client(header.as_ref()).map_err(ApiError::from)?;
 
-    let models = fetch_models_from_tags(&client, &base_url).await.map_err(|_| {
-        ApiError::from(AppError::Network(
-            "Could not list Ollama models from /api/tags. Check the URL and authentication. For a llama.cpp server, select the llama.cpp provider.".into(),
-        ))
-    })?;
+    let models = fetch_models_from_tags(&client, &base_url)
+        .await
+        .map_err(|err| {
+            ApiError::from(AppError::Network(format!(
+                "Could not list Ollama models from /api/tags ({err}). Check the URL and authentication. For a llama.cpp or OpenAI-compatible server, select the OpenAI-compatible format."
+            )))
+        })?;
     Ok(TestOllamaConnectionResponse {
         endpoint: "/api/tags".into(),
         models,
@@ -272,8 +278,11 @@ pub async fn test_custom_tool(
         }
     }
 
+    // Match runtime `custom_tool_client`: disable redirects so probes cannot
+    // follow cross-origin redirects or pass Test only to fail at runtime.
     let client = reqwest_client_builder()
         .timeout(std::time::Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|error| {
             ApiError::from(AppError::Network(format!(
@@ -282,7 +291,7 @@ pub async fn test_custom_tool(
             )))
         })?;
 
-    let response = client.get(url.clone()).send().await.map_err(|error| {
+    let mut response = client.get(url.clone()).send().await.map_err(|error| {
         ApiError::from(AppError::Network(format!(
             "Failed to call custom tool endpoint: {}",
             WithCauses(&error)
@@ -295,9 +304,26 @@ pub async fn test_custom_tool(
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .map(|value| value.to_string());
-    let body = response.text().await.unwrap_or_default();
+    // Physical OOM guard: `test_custom_tool` only displays a 2,000-character
+    // preview, so cap streamed bytes at 64 KiB instead of buffering an
+    // arbitrarily large HTTP response body into memory.
+    const MAX_PREVIEW_READ_BYTES: usize = 64 * 1024;
+    let mut raw_body = Vec::new();
+    let mut truncated_bytes = false;
+    while let Ok(Some(chunk)) = response.chunk().await {
+        let remaining = MAX_PREVIEW_READ_BYTES.saturating_sub(raw_body.len());
+        if chunk.len() > remaining {
+            if let Some(prefix) = chunk.get(..remaining) {
+                raw_body.extend_from_slice(prefix);
+            }
+            truncated_bytes = true;
+            break;
+        }
+        raw_body.extend_from_slice(&chunk);
+    }
+    let body = String::from_utf8_lossy(&raw_body);
     let mut body_preview = body.chars().take(2000).collect::<String>();
-    if body.chars().count() > 2000 {
+    if truncated_bytes || body.chars().count() > 2000 {
         body_preview.push('…');
     }
 
@@ -308,8 +334,12 @@ pub async fn test_custom_tool(
         ))));
     }
 
+    let mut sanitized_url = url;
+    let _ = sanitized_url.set_username("");
+    let _ = sanitized_url.set_password(None);
+
     Ok(TestCustomToolResponse {
-        final_url: url.to_string(),
+        final_url: sanitized_url.to_string(),
         status: status.as_u16(),
         content_type,
         body_preview,

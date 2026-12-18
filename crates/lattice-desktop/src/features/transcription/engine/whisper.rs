@@ -330,6 +330,10 @@ impl WhisperTranscriptionService {
                     .as_ref()
                     .is_none_or(|loaded| loaded.model_id != resolved.model_id);
                 if needs_load {
+                    // Release the previous model's weights/Metal buffers before
+                    // allocating the replacement so model switches do not double
+                    // peak memory usage.
+                    *guard = None;
                     *guard = Some(load_whisper(&resolved)?);
                 }
                 let loaded = guard.as_mut().ok_or_else(|| {

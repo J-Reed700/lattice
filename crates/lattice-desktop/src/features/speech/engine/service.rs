@@ -223,14 +223,17 @@ impl KokoroSpeech {
             *self.last_used.lock() = Instant::now();
             return Ok(Arc::clone(loaded));
         }
+        // Release any previous model weights before allocating the replacement
+        // so switching voice directories does not double peak memory usage.
+        let was_empty = slot.take().is_none();
         let loaded = tokio::task::spawn_blocking(move || Loaded::load(&dir))
             .await
             .map_err(|e| AppError::InternalError(format!("loading the voice failed: {e}")))??;
         let loaded = Arc::new(loaded);
-        let first_load = slot.replace(Arc::clone(&loaded)).is_none();
+        slot.replace(Arc::clone(&loaded));
         *self.last_used.lock() = Instant::now();
         drop(slot);
-        if first_load {
+        if was_empty {
             self.unload_when_idle();
         }
         Ok(loaded)
@@ -249,15 +252,15 @@ impl KokoroSpeech {
                     _ = cancel.cancelled() => return,
                     _ = tokio::time::sleep_until(deadline.into()) => {}
                 }
+                let _permit = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return,
+                    permit = speaking.acquire() => match permit {
+                        Ok(permit) => permit,
+                        Err(_) => return,
+                    },
+                };
                 let mut guard = loaded.lock().await;
-                if speaking.available_permits() == 0 {
-                    drop(guard);
-                    tokio::select! {
-                        biased;
-                        _ = cancel.cancelled() => return,
-                        _ = tokio::time::sleep(SPEECH_IDLE_TTL) => continue,
-                    }
-                }
                 if last_used.lock().elapsed() < SPEECH_IDLE_TTL {
                     continue;
                 }
