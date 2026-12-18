@@ -142,3 +142,28 @@ The candidate launches with `MallocStackLogging=1` so findings include allocatio
 stacks. This instrumentation adds overhead; use a separate ordinary run for RSS.
 This diagnostic is reported separately from the portable RSS/DOM budgets;
 inspect its exit code and output for allocator findings or permission errors.
+
+## Memory soak
+
+`npm run test:desktop:soak` runs the same candidate for an hour of mixed use:
+route changes, Explorer indexing of `crates/` with searches and file reads,
+library indexing of a copy of `docs/` with fast and hybrid search, and an
+Explorer index close/reopen every tenth cycle. Each cycle samples the process
+tree's RSS (sidecars included), on macOS the WebKit processes that appeared
+with the app, the DOM size and indexing progress. It ends with a clean close.
+
+It reports rather than judges: `e2e-results/desktop/soak/<timestamp>/` gets
+`samples.json` (with per-command latency and the RSS trend after warm-up) and
+`samples.tsv`. It first installs the default embedding model (about 1.1 GB)
+the way the first-run dialog does. `SOAK_NO_MODEL=1` skips the model; library
+indexing is then skipped too, and the searches that need the model fail and are
+counted as failures in the report.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `SOAK_MINUTES` | `60` | Length of the workload |
+| `SOAK_EXPLORER_ROOT` | `crates` | Folder the Explorer indexes and reads |
+| `SOAK_LIBRARY_ROOT` | `docs` | Folder copied into the library and indexed |
+| `SOAK_NO_MODEL` | unset | `1` skips the embedding model |
+| `LATTICE_NATIVE_LEAK_SCAN` | unset | `1` adds Apple `leaks` scans at the start and end (macOS) |
+| `SOAK_MALLOC_STACKS` | unset | `1` records allocation stacks for those scans |
