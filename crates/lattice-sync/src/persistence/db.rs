@@ -3,6 +3,14 @@ use std::time::Duration;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
+/// Recycle idle pooled connections before intermediate proxies/load balancers
+/// silently drop stale TCP sockets.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Refresh long-lived connections periodically so backend failover or memory
+/// growth does not pin a stale session indefinitely.
+const MAX_LIFETIME: Duration = Duration::from_secs(1800);
+
 #[derive(Clone, Debug)]
 pub struct Database(PgPool);
 
@@ -11,6 +19,8 @@ impl Database {
         PgPoolOptions::new()
             .max_connections(max_connections)
             .acquire_timeout(Duration::from_secs(10))
+            .idle_timeout(IDLE_TIMEOUT)
+            .max_lifetime(MAX_LIFETIME)
             .connect(database_url)
             .await
             .map(Self)

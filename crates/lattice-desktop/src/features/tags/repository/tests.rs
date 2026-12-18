@@ -222,3 +222,95 @@ async fn test_exists() {
 
     assert!(repo.exists(entity.id().as_str()).await.unwrap());
 }
+
+#[tokio::test]
+async fn concurrent_get_or_create_returns_single_tag_without_conflict() {
+    let dir = tempfile::tempdir().unwrap();
+    let conn = crate::infrastructure::persistence::database::DatabaseConnection::new(
+        dir.path().join("tags.db"),
+    )
+    .await
+    .unwrap();
+    let mut tx = conn.database().begin_write().await.unwrap();
+    sqlx::query(
+        r#"
+        CREATE TABLE tags (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            color TEXT NOT NULL DEFAULT '#6366f1',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        "#,
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let repo = std::sync::Arc::new(TagRepository::new(conn.database().clone()));
+    let names = [
+        "Rust", "rust", "RUST", "rUsT", "rust", "Rust", "RUST", "rust",
+    ];
+    let mut handles = Vec::with_capacity(names.len());
+    for name in names {
+        let repo = std::sync::Arc::clone(&repo);
+        handles.push(tokio::spawn(async move {
+            repo.get_or_create(name, Some("#ff5733")).await
+        }));
+    }
+
+    let mut ids = std::collections::HashSet::new();
+    for handle in handles {
+        let tag = handle.await.unwrap().unwrap();
+        ids.insert(tag.id().as_str().to_string());
+    }
+
+    assert_eq!(
+        ids.len(),
+        1,
+        "all concurrent callers must observe one tag id"
+    );
+    assert_eq!(repo.count().await.unwrap(), 1);
+    conn.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn get_or_create_batch_rolls_back_atomically_on_invalid_name() {
+    let pool = create_test_pool().await;
+    setup_schema(&pool).await;
+    let repo = TagRepository::new(Database::new(pool));
+
+    let err = repo
+        .get_or_create_batch(vec!["valid-tag".to_string(), String::new()])
+        .await
+        .expect_err("empty tag name must fail batch");
+    assert!(matches!(err, AppError::InvalidData(_)));
+    assert_eq!(
+        repo.count().await.unwrap(),
+        0,
+        "earlier tag in failed batch must roll back"
+    );
+}
+
+#[tokio::test]
+async fn update_mutates_tag_and_rejects_missing_id() {
+    let pool = create_test_pool().await;
+    setup_schema(&pool).await;
+    let repo = TagRepository::new(Database::new(pool));
+
+    let created = repo.get_or_create("rust", Some("#111111")).await.unwrap();
+    let updated = repo
+        .update(created.id().as_str(), Some("rust-lang"), Some("#222222"))
+        .await
+        .unwrap();
+    assert_eq!(updated.id().as_str(), created.id().as_str());
+    assert_eq!(updated.name().as_str(), "rust-lang");
+    assert_eq!(updated.color(), "#222222");
+
+    let missing = repo
+        .update("does-not-exist", Some("other"), None)
+        .await
+        .expect_err("missing id must return NotFound");
+    assert!(matches!(missing, AppError::NotFound(_)));
+}

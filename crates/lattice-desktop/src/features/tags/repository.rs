@@ -5,7 +5,7 @@ use crate::features::tags::persistence_mapper::{TagMapper, TagModel};
 use lattice_core::application::ports::RepositoryPort;
 use lattice_core::domain::entities::Tag as TagEntity;
 use lattice_core::shared::error::{AppError, Result};
-use lattice_core::shared::persistence::Database;
+use lattice_core::shared::persistence::{Database, WriteTx};
 use lattice_core::shared::types::TagName;
 use sqlx::{Row, SqliteConnection};
 
@@ -69,7 +69,26 @@ impl TagRepository {
         Ok(tag)
     }
 
-    /// Get or create a tag by name (case-insensitive).
+    async fn get_or_create_in(
+        tx: &mut WriteTx,
+        name: &str,
+        color: Option<&str>,
+    ) -> Result<TagEntity> {
+        if let Some(tag) = tag_by_name(tx, name).await? {
+            return Ok(tag);
+        }
+
+        let tag_name = TagName::new(name.to_string())
+            .map_err(|e| AppError::InvalidData(format!("Invalid tag name: {}", e)))?;
+        let tag_color = color.unwrap_or("#6366f1");
+        let entity = TagEntity::new(tag_name, tag_color.to_string());
+
+        Self::save_in(tx, &entity).await?;
+
+        Ok(entity)
+    }
+
+    /// Get or create a tag by name (case-insensitive) atomically in one write unit.
     ///
     /// If a tag with the given name exists, it is returned. Otherwise, a new
     /// tag is created with the provided name and color.
@@ -79,18 +98,9 @@ impl TagRepository {
     /// - `AppError::Database` if query fails
     /// - `AppError::InvalidData` if name validation fails
     pub async fn get_or_create(&self, name: &str, color: Option<&str>) -> Result<TagEntity> {
-        // Try to find existing tag
-        if let Some(tag) = self.find_by_name(name).await? {
-            return Ok(tag);
-        }
-
-        let tag_name = TagName::new(name.to_string())
-            .map_err(|e| AppError::InvalidData(format!("Invalid tag name: {}", e)))?;
-        let tag_color = color.unwrap_or("#6366f1");
-        let entity = TagEntity::new(tag_name, tag_color.to_string());
-
-        self.save(&entity).await?;
-
+        let mut tx = self.db.begin_write().await?;
+        let entity = Self::get_or_create_in(&mut tx, name, color).await?;
+        tx.commit().await?;
         Ok(entity)
     }
 
@@ -138,7 +148,7 @@ impl TagRepository {
         Ok(result)
     }
 
-    /// Update tag (name and/or color).
+    /// Update tag (name and/or color) atomically in one write unit.
     ///
     /// # Errors
     ///
@@ -151,8 +161,8 @@ impl TagRepository {
         name: Option<&str>,
         color: Option<&str>,
     ) -> Result<TagEntity> {
-        let mut tag = self
-            .find_by_id(tag_id)
+        let mut tx = self.db.begin_write().await?;
+        let mut tag = Self::find_by_id_in(&mut tx, tag_id)
             .await?
             .ok_or_else(|| AppError::NotFound(format!("Tag with id {} not found", tag_id)))?;
 
@@ -166,22 +176,30 @@ impl TagRepository {
             tag = tag.with_color(new_color.to_string());
         }
 
-        self.save(&tag).await?;
+        Self::save_in(&mut tx, &tag).await?;
+        tx.commit().await?;
 
         Ok(tag)
     }
 
-    /// Get or create tags in batch.
+    /// Get or create tags in batch atomically in one write unit.
     ///
     /// # Errors
     ///
     /// - `AppError::Database` if operations fail
+    /// - `AppError::InvalidData` if any tag name is invalid
     pub async fn get_or_create_batch(&self, tag_names: Vec<String>) -> Result<Vec<TagEntity>> {
-        let mut tags = Vec::new();
+        if tag_names.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut tx = self.db.begin_write().await?;
+        let mut tags = Vec::with_capacity(tag_names.len());
         for name in tag_names {
-            let tag = self.get_or_create(&name, None).await?;
+            let tag = Self::get_or_create_in(&mut tx, &name, None).await?;
             tags.push(tag);
         }
+        tx.commit().await?;
         Ok(tags)
     }
 
