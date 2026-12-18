@@ -556,7 +556,7 @@ Available devices:
     #[ignore = "requires the llama-server sidecar to be built"]
     fn live_sidecar_device_list_parses_on_this_machine() {
         let binary = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/debug/llama-server");
+            .join("../../target/debug/lattice-llama-server");
         if !binary.exists() {
             eprintln!("skipping: no sidecar at {}", binary.display());
             return;

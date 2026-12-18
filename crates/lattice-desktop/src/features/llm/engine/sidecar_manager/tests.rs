@@ -292,7 +292,7 @@ fn windows_loader_exit_codes_are_binary_unusable() {
         assert!(err.message.contains(expected), "{}", err.message);
         assert!(err
             .message
-            .starts_with("Lattice's bundled llama-server-cpu can't run on this machine: "));
+            .starts_with("The bundled lattice-llama-server-cpu can't run on this machine: "));
     }
     // A missing DLL is the graphics driver's business on the GPU build and
     // our own on the CPU build, and each gets its own advice.
@@ -566,7 +566,7 @@ fn spawn_failures_are_binary_unusable_and_name_the_path() {
     let expected = resolved_sidecar_path(SidecarBinary::Cpu);
     assert!(
         err.message.starts_with(&format!(
-            "Lattice's bundled llama-server-cpu can't run on this machine: {} does not exist. \
+            "The bundled lattice-llama-server-cpu can't run on this machine: {} does not exist. \
              Reinstall Lattice",
             expected.display()
         )),
@@ -611,7 +611,10 @@ fn resolved_sidecar_path_is_the_installed_name_next_to_the_executable() {
     let suffix = if cfg!(windows) { ".exe" } else { "" };
     for (binary, name) in [
         (SidecarBinary::Primary, format!("llama-server{suffix}")),
-        (SidecarBinary::Cpu, format!("llama-server-cpu{suffix}")),
+        (
+            SidecarBinary::Cpu,
+            format!("lattice-llama-server-cpu{suffix}"),
+        ),
     ] {
         let path = resolved_sidecar_path(binary);
         assert_eq!(path.file_name(), Some(std::ffi::OsStr::new(name.as_str())));
@@ -641,8 +644,8 @@ fn resolved_sidecar_path_is_the_installed_name_next_to_the_executable() {
 fn debug_sidecar_fallback_uses_staged_binary_only_when_installed_copy_is_missing_and_staged_is_non_empty(
 ) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let beside = dir.path().join("llama-server");
-    let staged = dir.path().join("llama-server-aarch64-apple-darwin");
+    let beside = dir.path().join("lattice-llama-server");
+    let staged = dir.path().join("lattice-llama-server-aarch64-apple-darwin");
 
     // Empty placeholder is ignored so error messages still name the expected installed path.
     std::fs::write(&staged, b"").expect("empty staged");
@@ -789,7 +792,7 @@ fn reported_error_prefers_binary_unusable_and_summarizes_the_rest() {
             CPU_BUILD,
             attempt_error(
                 AttemptFailure::BinaryUnusable(UnusableReason::UnsupportedCpu),
-                "Lattice's bundled llama-server-cpu can't run on this machine: AVX2",
+                "The bundled lattice-llama-server-cpu can't run on this machine: AVX2",
             ),
         ),
     ]);
@@ -797,7 +800,7 @@ fn reported_error_prefers_binary_unusable_and_summarizes_the_rest() {
         LLMError::SidecarBinaryUnusable(message) => message,
         other => panic!("expected SidecarBinaryUnusable, got {other:?}"),
     };
-    assert!(message.starts_with("Lattice's bundled llama-server-cpu can't run"));
+    assert!(message.starts_with("The bundled lattice-llama-server-cpu can't run"));
     assert!(message.contains("\n- llama-server (gpu): llama-server crashed\n"));
     assert!(message.ends_with("\n- llama-server (cpu): llama-server crashed again"));
     assert!(

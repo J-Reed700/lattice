@@ -281,14 +281,14 @@ jobs:
           # upload-artifact zips without POSIX modes, so the executable bit the
           # build job set does not survive the round trip. Restore it before
           # verifying: what is published must be spawnable as it is.
-          chmod +x release/llama-server-*
+          chmod +x release/lattice-llama-server-*
           grep -v '^sha256 ' "$LOCK" > "$RUNNER_TEMP/unhashed.lock"
           python "$VERIFY" --lock "$RUNNER_TEMP/unhashed.lock" --expect-all release
 
       - name: Checksums
         working-directory: release
         run: |
-          sha256sum llama-server-* > SHA256SUMS.txt
+          sha256sum lattice-llama-server-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish (never overwrites)

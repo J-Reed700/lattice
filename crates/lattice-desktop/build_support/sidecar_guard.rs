@@ -37,7 +37,7 @@ const LOCK_VERSION_KEYS: [&str; 2] = ["macos_min", "glibc_max"];
 #[derive(Debug)]
 pub struct SidecarLock {
     pub macos_min: String,
-    /// Sidecar file name (e.g. `llama-server-aarch64-apple-darwin`) to its
+    /// Sidecar file name (e.g. `lattice-llama-server-aarch64-apple-darwin`) to its
     /// lowercase hex sha256.
     pub checksums: BTreeMap<String, String>,
 }
@@ -477,8 +477,8 @@ mod tests {
     const WINDOWS: &str = "x86_64-pc-windows-msvc";
     const LINUX: &str = "x86_64-unknown-linux-gnu";
     const HELLO_SHA: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
-    const PRIMARY_BIN: &str = "binaries/llama-server";
-    const CPU_BIN: &str = "binaries/llama-server-cpu";
+    const PRIMARY_BIN: &str = "binaries/lattice-llama-server";
+    const CPU_BIN: &str = "binaries/lattice-llama-server-cpu";
 
     fn lock_text(extra: &str) -> String {
         format!(
@@ -620,11 +620,11 @@ mod tests {
         );
         assert_eq!(
             sidecar_path(CPU_BIN, WINDOWS, Platform::Windows),
-            "binaries/llama-server-cpu-x86_64-pc-windows-msvc.exe"
+            "binaries/lattice-llama-server-cpu-x86_64-pc-windows-msvc.exe"
         );
         assert_eq!(
             sidecar_path(PRIMARY_BIN, LINUX, Platform::Linux),
-            "binaries/llama-server-x86_64-unknown-linux-gnu"
+            "binaries/lattice-llama-server-x86_64-unknown-linux-gnu"
         );
     }
 
@@ -643,15 +643,16 @@ mod tests {
 
     #[test]
     fn config_drift_is_reported() {
-        let lock = lock_pinning(LINUX, &["llama-server", "llama-server-cpu"]);
+        let lock = lock_pinning(LINUX, &["lattice-llama-server", "lattice-llama-server-cpu"]);
         let config = json!({"bundle": {
             "externalBin": [PRIMARY_BIN],
             "macOS": {"minimumSystemVersion": "10.15"}
         }});
         let problems = check_config(&config, LINUX, &lock);
         assert_eq!(problems.len(), 2, "{problems:?}");
-        assert!(problems[0]
-            .contains("expected [\"binaries/llama-server\", \"binaries/llama-server-cpu\"]"));
+        assert!(problems[0].contains(
+            "expected [\"binaries/lattice-llama-server\", \"binaries/lattice-llama-server-cpu\"]"
+        ));
         assert!(problems[1].contains("is \"10.15\" but"));
         assert!(problems[1].contains("macos_min is \"13.3\""));
 
@@ -721,8 +722,8 @@ mod tests {
         let root = dir.path();
         fs::create_dir_all(root.join("scripts")).unwrap();
         fs::create_dir_all(root.join("binaries")).unwrap();
-        let primary = format!("llama-server-{WINDOWS}.exe");
-        let cpu = format!("llama-server-cpu-{WINDOWS}.exe");
+        let primary = format!("lattice-llama-server-{WINDOWS}.exe");
+        let cpu = format!("lattice-llama-server-cpu-{WINDOWS}.exe");
         fs::write(
             root.join(LOCK_PATH),
             lock_text(&format!(

@@ -119,9 +119,9 @@ function Invoke-KillAll {
     Stop-ProcessesByName 'cargo', 'rustc'
 
     Show-Info 'Killing llama-server sidecars...'
-    Stop-ProcessesByName 'llama-server-cpu-x86_64-pc-windows-msvc',
-                         'llama-server-x86_64-pc-windows-msvc',
-                         'llama-server'
+    Stop-ProcessesByName 'lattice-llama-server-cpu-x86_64-pc-windows-msvc',
+                         'lattice-llama-server-x86_64-pc-windows-msvc',
+                         'lattice-llama-server'
 
     Start-Sleep -Seconds 1
     Show-Success 'All processes killed'
@@ -543,7 +543,7 @@ function Invoke-HealthCheck {
     }
 
     $sidecars = Get-Process -ErrorAction SilentlyContinue |
-        Where-Object { $_.ProcessName -like 'llama-server*' }
+        Where-Object { $_.ProcessName -like 'lattice-llama-server*' }
     if ($sidecars) {
         Show-Warn "llama-server sidecars running (PIDs: $(($sidecars | ForEach-Object Id) -join ','))"
     } else {
@@ -577,11 +577,11 @@ function Invoke-HealthCheck {
     Write-Host ''
     $binaries = Join-Path $TauriDir 'binaries'
     $expected = @(
-        'llama-server-aarch64-apple-darwin',
-        'llama-server-x86_64-pc-windows-msvc.exe',
-        'llama-server-cpu-x86_64-pc-windows-msvc.exe',
-        'llama-server-x86_64-unknown-linux-gnu',
-        'llama-server-cpu-x86_64-unknown-linux-gnu'
+        'lattice-llama-server-aarch64-apple-darwin',
+        'lattice-llama-server-x86_64-pc-windows-msvc.exe',
+        'lattice-llama-server-cpu-x86_64-pc-windows-msvc.exe',
+        'lattice-llama-server-x86_64-unknown-linux-gnu',
+        'lattice-llama-server-cpu-x86_64-unknown-linux-gnu'
     )
     $missing = $expected | Where-Object { -not (Test-Path (Join-Path $binaries $_)) }
     if ($missing.Count -eq 0) {

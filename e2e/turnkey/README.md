@@ -43,7 +43,7 @@ The stage passes when:
 
 - `setup.sh` exits 0,
 - the package it built is installed according to `dpkg`,
-- the package installs `/usr/bin/llama-server` and the bundled Python
+- the package installs `/usr/bin/lattice-llama-server` and the bundled Python
   (`learning-python/python.wasm`),
 - `./setup.sh --check` afterwards reports nothing missing.
 

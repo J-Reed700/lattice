@@ -610,7 +610,7 @@ pub(super) fn binary_unusable_message(
             ""
         };
     format!(
-        "Lattice's bundled {} can't run on this machine: {}. {}{developer_hint}{}",
+        "The bundled {} can't run on this machine: {}. {}{developer_hint}{}",
         binary.label(),
         evidence.detail,
         evidence.reason.advice(),

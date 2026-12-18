@@ -158,7 +158,7 @@ fn bundled_binary() -> PathBuf {
     };
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("binaries")
-        .join(format!("llama-server-{triple}"))
+        .join(format!("lattice-llama-server-{triple}"))
 }
 
 #[async_trait]
