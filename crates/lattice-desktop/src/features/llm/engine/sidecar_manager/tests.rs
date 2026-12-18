@@ -202,7 +202,7 @@ fn dyld_library_not_loaded_is_binary_unusable() {
     assert_eq!(err.kind, BROKEN);
     assert!(
         err.message.starts_with(
-            "Lattice's bundled llama-server can't run on this machine: \
+            "The bundled lattice-llama-server can't run on this machine: \
              dyld[1006]: Library not loaded: @rpath/libllama-common.0.dylib. \
              Reinstall Lattice."
         ),
@@ -340,7 +340,7 @@ fn corrupt_model_is_a_startup_failure_not_a_binary_failure() {
     let err = classify(SidecarBinary::Primary, &exited(Some(1), None), &output);
     assert_eq!(err.kind, AttemptFailure::Startup);
     assert!(err.message.starts_with(
-        "llama-server exited during startup (exit code 1). The model file may be corrupt"
+        "lattice-llama-server exited during startup (exit code 1). The model file may be corrupt"
     ));
     assert!(err.message.contains("invalid magic characters"));
     assert!(matches!(
@@ -481,7 +481,7 @@ fn a_context_window_that_does_not_fit_is_out_of_memory_not_a_gpu_init_failure() 
         assert_eq!(err.kind, AttemptFailure::OutOfMemory, "{end:?}");
         assert!(
             err.message.starts_with(
-                "llama-server ran out of memory loading the model at a context window of 262,144 tokens on the GPU."
+                "lattice-llama-server ran out of memory loading the model at a context window of 262,144 tokens on the GPU."
             ),
             "{}",
             err.message
@@ -506,7 +506,7 @@ fn an_out_of_memory_failure_on_the_cpu_names_the_cpu_and_its_window() {
     assert_eq!(err.kind, AttemptFailure::OutOfMemory);
     assert!(
         err.message.starts_with(
-            "llama-server ran out of memory loading the model at a context window of 65,536 tokens on the CPU."
+            "lattice-llama-server ran out of memory loading the model at a context window of 65,536 tokens on the CPU."
         ),
         "{}",
         err.message
@@ -610,7 +610,10 @@ fn resolved_sidecar_path_is_the_installed_name_next_to_the_executable() {
         |path: &std::path::Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let suffix = if cfg!(windows) { ".exe" } else { "" };
     for (binary, name) in [
-        (SidecarBinary::Primary, format!("llama-server{suffix}")),
+        (
+            SidecarBinary::Primary,
+            format!("lattice-llama-server{suffix}"),
+        ),
         (
             SidecarBinary::Cpu,
             format!("lattice-llama-server-cpu{suffix}"),
@@ -801,8 +804,8 @@ fn reported_error_prefers_binary_unusable_and_summarizes_the_rest() {
         other => panic!("expected SidecarBinaryUnusable, got {other:?}"),
     };
     assert!(message.starts_with("The bundled lattice-llama-server-cpu can't run"));
-    assert!(message.contains("\n- llama-server (gpu): llama-server crashed\n"));
-    assert!(message.ends_with("\n- llama-server (cpu): llama-server crashed again"));
+    assert!(message.contains("\n- lattice-llama-server (gpu): llama-server crashed\n"));
+    assert!(message.ends_with("\n- lattice-llama-server (cpu): llama-server crashed again"));
     assert!(
         !message.contains("output"),
         "only first lines are summarized"
