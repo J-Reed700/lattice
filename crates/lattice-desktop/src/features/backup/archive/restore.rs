@@ -342,7 +342,10 @@ impl ArchiveRestorer {
         }
 
         let swapped = match remove_db_wal_sidecars(&self.db_path).await {
-            Ok(()) => tokio::fs::rename(&temp_path, &self.db_path).await,
+            Ok(()) => {
+                crate::features::backup::adapter::rename_db_after_close(&temp_path, &self.db_path)
+                    .await
+            }
             Err(e) => Err(e),
         };
 

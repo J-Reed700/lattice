@@ -2289,10 +2289,11 @@ fn a_pooling_server_kept_off_the_gpu_names_where_it_runs() {
     let cpu = config.off_the_gpu(None);
     assert!(!cpu.on_offload_gpu());
     let args = build_server_args(&cpu, 12345);
+    let expected_threads = super::config::beside_gpu_threads().to_string();
     assert_eq!(flag_value(&args, "--device"), Some("none"));
     assert_eq!(flag_value(&args, "-ngl"), Some("0"));
-    assert_eq!(flag_value(&args, "-t"), Some("4"));
-    assert_eq!(flag_value(&args, "-tb"), Some("4"));
+    assert_eq!(flag_value(&args, "-t"), Some(expected_threads.as_str()));
+    assert_eq!(flag_value(&args, "-tb"), Some(expected_threads.as_str()));
 
     assert_ne!(config, spare, "each placement is a server of its own");
     assert_ne!(config, cpu);

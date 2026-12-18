@@ -87,6 +87,30 @@ pub(crate) async fn remove_db_wal_sidecars(db_path: &Path) -> std::io::Result<()
     Ok(())
 }
 
+/// Rename a SQLite database file right after `database.close().await`.
+///
+/// SQLx closes its underlying SQLite file handles asynchronously on worker
+/// threads; on Windows `rename` can transiently fail with sharing/lock
+/// violations (`ERROR_SHARING_VIOLATION` 32 / `ERROR_LOCK_VIOLATION` 33) until
+/// those handles close.
+pub(crate) async fn rename_db_after_close(from: &Path, to: &Path) -> std::io::Result<()> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut delay = std::time::Duration::from_millis(20);
+    loop {
+        match tokio::fs::rename(from, to).await {
+            Err(error)
+                if cfg!(windows)
+                    && matches!(error.raw_os_error(), Some(32 | 33))
+                    && tokio::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep_until((tokio::time::Instant::now() + delay).min(deadline)).await;
+                delay = (delay * 2).min(std::time::Duration::from_millis(250));
+            }
+            result => return result,
+        }
+    }
+}
+
 /// Put the pre-restore safety copy back as the live database. Returns what to
 /// tell the user when that fails, including the path to inspect for recovery.
 pub(crate) async fn roll_back_database(safety: &Path, db_path: &Path) -> Option<String> {
@@ -102,7 +126,7 @@ pub(crate) async fn roll_back_database(safety: &Path, db_path: &Path) -> Option<
         ));
     }
     // repository-barrier-allow: rolling back the live database file.
-    match tokio::fs::rename(safety, db_path).await {
+    match rename_db_after_close(safety, db_path).await {
         Ok(()) => {
             info!("Rolled back to original database");
             None
@@ -447,7 +471,7 @@ impl BackupPort for BackupAdapter {
         match copied {
             Ok(()) => {
                 let swapped = match remove_db_wal_sidecars(&self.db_path).await {
-                    Ok(()) => tokio::fs::rename(&temp_path, &self.db_path).await,
+                    Ok(()) => rename_db_after_close(&temp_path, &self.db_path).await,
                     Err(e) => Err(e),
                 };
                 // Atomic rename

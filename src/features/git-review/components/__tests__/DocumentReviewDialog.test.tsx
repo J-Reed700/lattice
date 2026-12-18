@@ -63,8 +63,10 @@ describe('DocumentReviewDialog', () => {
         null,
       ),
     );
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('where')).toHaveTextContent('/review?review=r-doc');
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('where')).toHaveTextContent('/review?review=r-doc');
+    });
   });
 
   it('compares two versions from the Lattice Library and blocks identical picks', async () => {
@@ -116,6 +118,8 @@ describe('DocumentReviewDialog', () => {
         null,
       ),
     );
-    expect(screen.getByTestId('where')).toHaveTextContent('/review?review=r-redline');
+    await waitFor(() =>
+      expect(screen.getByTestId('where')).toHaveTextContent('/review?review=r-redline'),
+    );
   });
 });
