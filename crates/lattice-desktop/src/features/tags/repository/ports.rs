@@ -7,10 +7,59 @@ use crate::features::tags::persistence_mapper::{TagMapper, TagModel};
 use lattice_core::application::ports::RepositoryPort;
 use lattice_core::domain::entities::Tag as TagEntity;
 use lattice_core::shared::error::{AppError, Result};
+use lattice_core::shared::persistence::WriteTx;
 
 use super::TagRepository;
 
 impl TagRepository {
+    pub(super) async fn find_by_id_in(
+        connection: &mut SqliteConnection,
+        id: &str,
+    ) -> Result<Option<TagEntity>> {
+        let db_model = sqlx::query_as!(
+            TagModel,
+            r#"
+            SELECT id as "id!", name as "name!", color as "color!", created_at as "created_at!", updated_at as "updated_at!"
+            FROM tags
+            WHERE id = ?
+            "#,
+            id
+        )
+        .fetch_optional(connection)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to find tag by id: {}", e)))?;
+
+        match db_model {
+            Some(model) => Ok(Some(TagMapper::to_entity(&model)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub(super) async fn save_in(tx: &mut WriteTx, entity: &TagEntity) -> Result<()> {
+        let model = TagMapper::to_model(entity);
+
+        sqlx::query!(
+            r#"
+            INSERT INTO tags (id, name, color, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                color = excluded.color,
+                updated_at = excluded.updated_at
+            "#,
+            model.id,
+            model.name,
+            model.color,
+            model.created_at,
+            model.updated_at
+        )
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| AppError::Database(format!("Failed to save tag: {}", e)))?;
+
+        Ok(())
+    }
+
     async fn all_in(connection: &mut SqliteConnection) -> Result<Vec<TagEntity>> {
         let db_models = sqlx::query_as!(
             TagModel,
@@ -32,24 +81,9 @@ impl TagRepository {
 impl RepositoryPort<TagEntity> for TagRepository {
     async fn find_by_id(&self, id: &str) -> Result<Option<TagEntity>> {
         let mut read = self.db.begin_read().await?;
-        let db_model = sqlx::query_as!(
-            TagModel,
-            r#"
-            SELECT id as "id!", name as "name!", color as "color!", created_at as "created_at!", updated_at as "updated_at!"
-            FROM tags
-            WHERE id = ?
-            "#,
-            id
-        )
-        .fetch_optional(&mut *read)
-        .await
-        .map_err(|e| AppError::Database(format!("Failed to find tag by id: {}", e)))?;
+        let tag = Self::find_by_id_in(&mut read, id).await?;
         read.commit().await?;
-
-        match db_model {
-            Some(model) => Ok(Some(TagMapper::to_entity(&model)?)),
-            None => Ok(None),
-        }
+        Ok(tag)
     }
 
     async fn find_all(&self) -> Result<Vec<TagEntity>> {
@@ -64,27 +98,8 @@ impl RepositoryPort<TagEntity> for TagRepository {
     }
 
     async fn save(&self, entity: &TagEntity) -> Result<()> {
-        let model = TagMapper::to_model(entity);
-
         let mut tx = self.db.begin_write().await?;
-        sqlx::query!(
-            r#"
-            INSERT INTO tags (id, name, color, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name,
-                color = excluded.color,
-                updated_at = excluded.updated_at
-            "#,
-            model.id,
-            model.name,
-            model.color,
-            model.created_at,
-            model.updated_at
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| AppError::Database(format!("Failed to save tag: {}", e)))?;
+        Self::save_in(&mut tx, entity).await?;
         tx.commit().await?;
 
         Ok(())
@@ -102,26 +117,7 @@ impl RepositoryPort<TagEntity> for TagRepository {
             .map_err(|e| AppError::Database(format!("Failed to begin transaction: {}", e)))?;
 
         for entity in entities {
-            let model = TagMapper::to_model(entity);
-
-            sqlx::query!(
-                r#"
-                INSERT INTO tags (id, name, color, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    name = excluded.name,
-                    color = excluded.color,
-                    updated_at = excluded.updated_at
-                "#,
-                model.id,
-                model.name,
-                model.color,
-                model.created_at,
-                model.updated_at
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| AppError::Database(format!("Failed to save tag in batch: {}", e)))?;
+            Self::save_in(&mut tx, entity).await?;
         }
 
         tx.commit()

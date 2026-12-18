@@ -172,17 +172,14 @@ async fn read_document_keys(
         .await
 }
 
-/// A short-lived connection to `dir`'s store; `None` when it has none or it
-/// will not open. Reading through one leaves a live store's pool untouched.
+/// A short-lived strictly read-only connection to `dir`'s store; `None` when it
+/// has none or it will not open. Reading through one leaves a live store's pool
+/// untouched and never creates or mutates WAL/SHM files.
 async fn connect(dir: &Path) -> Option<SqliteConnection> {
-    let db = dir.join(DB_FILE);
-    if !db.exists() {
+    if !dir.join(DB_FILE).exists() {
         return None;
     }
-    let options = SqliteConnectOptions::new()
-        .filename(&db)
-        .busy_timeout(Duration::from_secs(2));
-    SqliteConnection::connect_with(&options).await.ok()
+    connect_read_only(dir).await.ok()
 }
 
 async fn connect_or_fail(dir: &Path) -> Result<SqliteConnection> {

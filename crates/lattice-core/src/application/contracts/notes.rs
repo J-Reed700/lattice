@@ -100,8 +100,8 @@ pub struct WorkspaceNoteDto {
 }
 
 /// One `daily_notes_workspace` row as stored: list columns are JSON text.
-/// No `sqlx::FromRow` here, because core does not depend on the database
-/// driver; the repository decodes rows with `try_map`.
+/// No `sqlx::FromRow` here, because application contracts stay independent of
+/// the database driver; the repository decodes rows with `try_map`.
 #[derive(Debug, Clone)]
 pub struct WorkspaceNoteRecord {
     pub revision: i64,
