@@ -1,6 +1,7 @@
 import { type FC, useState, useEffect } from 'react';
 
 import { Files, History, Link, List, type LucideIcon } from 'lucide-react';
+import { useInRouterContext, useLocation } from 'react-router';
 
 import { PageHeader, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
 import { useApi } from '@/contexts/ApiContext';
@@ -46,6 +47,21 @@ const loadCorpusShapeSafe = async (api: ApiClient): Promise<CorpusShapeDto | nul
   }
 };
 
+const readTabFromSearch = (search: string): TabId | null => {
+  const requested = new URLSearchParams(search).get('tab');
+  return TABS.some((tab) => tab.id === requested) ? (requested as TabId) : null;
+};
+
+/** Keeps the active tab synced when navigating to `/ingest?tab=...` while already mounted. */
+const RouterTabSync: FC<{ onSelect: (tab: TabId) => void }> = ({ onSelect }) => {
+  const { search } = useLocation();
+  useEffect(() => {
+    const requested = readTabFromSearch(search);
+    if (requested) onSelect(requested);
+  }, [search, onSelect]);
+  return null;
+};
+
 /**
  * IngestHub
  *
@@ -58,9 +74,10 @@ export const IngestHub: FC<IngestHubProps> = ({
 }) => {
   const api = useApi();
   const { toast } = useToast();
+  const inRouter = useInRouterContext();
   const [activeTab, setActiveTab] = useState<TabId>(() => {
-    const requested = new URLSearchParams(window.location.search).get('tab');
-    if (TABS.some(tab => tab.id === requested)) return requested as TabId;
+    const requested = readTabFromSearch(window.location.search);
+    if (requested) return requested;
     const saved = localStorage.getItem('ingestHub.lastTab');
     return (saved as TabId) || defaultTab;
   });
@@ -94,6 +111,7 @@ export const IngestHub: FC<IngestHubProps> = ({
 
   return (
     <main className="h-full overflow-y-auto bg-bg">
+      {inRouter ? <RouterTabSync onSelect={setActiveTab} /> : null}
       <div className="mx-auto w-full max-w-[820px] px-8 pt-8 pb-16">
         <PageHeader
           title="Import"

@@ -123,9 +123,10 @@ impl ArchiveConfig {
         Ok(Some(config))
     }
 
-    /// Write the config atomically: `.tmp` alongside, then rename. A crash
-    /// mid-write leaves the previous config intact rather than a truncated
-    /// file with half an envelope in it.
+    /// Write the config atomically: sync a unique temp file alongside, rename,
+    /// and sync the parent directory on Unix. A crash mid-write leaves the
+    /// previous config intact rather than a truncated file with half an
+    /// envelope in it.
     pub async fn save(&self, app_data_dir: &Path) -> Result<(), ArchiveError> {
         let path = Self::path(app_data_dir);
         if let Some(parent) = path.parent() {
@@ -133,9 +134,30 @@ impl ArchiveConfig {
         }
         let json = serde_json::to_vec_pretty(self)
             .map_err(|e| ArchiveError::Other(format!("could not serialize archive config: {e}")))?;
-        let tmp = path.with_extension("json.tmp");
-        tokio::fs::write(&tmp, &json).await?;
-        tokio::fs::rename(&tmp, &path).await?;
+        let tmp = path.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4()));
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let written = async {
+            let mut file = options.open(&tmp).await?;
+            tokio::io::AsyncWriteExt::write_all(&mut file, &json).await?;
+            file.sync_all().await?;
+            drop(file);
+            tokio::fs::rename(&tmp, &path).await?;
+            #[cfg(unix)]
+            if let Some(parent) = path.parent() {
+                if let Ok(dir) = tokio::fs::File::open(parent).await {
+                    let _ = dir.sync_all().await;
+                }
+            }
+            Ok::<(), std::io::Error>(())
+        }
+        .await;
+        if let Err(error) = written {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(ArchiveError::Io(error));
+        }
         Ok(())
     }
 

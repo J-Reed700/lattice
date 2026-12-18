@@ -120,16 +120,25 @@ impl GitReviewService {
                 .and_then(|saved| saved.verified_at),
         };
         hub.validate(&settings_of(&record))?;
-        repository::save_host(&self.database, &record).await?;
+        let token_key = token_service(&host);
+        let had_token = hub
+            .credentials()
+            .has_api_key(&token_key)
+            .await
+            .unwrap_or(false);
         if let Some(token) = &token {
-            hub.credentials()
-                .set_api_key(&token_service(&host), token)
-                .await?;
+            hub.credentials().set_api_key(&token_key, token).await?;
+        }
+        if let Err(err) = repository::save_host(&self.database, &record).await {
+            if token.is_some() && !had_token {
+                let _ = hub.credentials().delete_api_key(&token_key).await;
+            }
+            return Err(err);
         }
         hub.rebuild(&self.database).await?;
         let has_token = hub
             .credentials()
-            .has_api_key(&token_service(&host))
+            .has_api_key(&token_key)
             .await
             .unwrap_or(false);
         Ok(host_dto(&record, has_token))

@@ -440,6 +440,28 @@ impl SettingsDto {
                 if !custom_tool_names.insert(tool_name.to_string()) {
                     result.add_error("llm", format!("Duplicate custom tool name '{}'", tool_name));
                 }
+                if matches!(
+                    tool_name,
+                    "semantic_search"
+                        | "get_document"
+                        | "list_documents"
+                        | "list_attachments"
+                        | "web_search"
+                        | "fetch_url_content"
+                        | "find_sources"
+                        | "follow_links"
+                        | "find_image"
+                        | "wiki_search"
+                        | "wiki_summary"
+                ) {
+                    result.add_error(
+                        "llm",
+                        format!(
+                            "custom tool name '{}' is reserved for a built-in tool",
+                            tool_name
+                        ),
+                    );
+                }
             }
 
             if tool.description.trim().is_empty() {

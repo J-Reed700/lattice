@@ -209,9 +209,10 @@ impl SourcingAddress {
 }
 
 /// An email address (see [`is_email`]) or an http(s) URL with a host. The
-/// services that pool by contact accept either; the check is shape only.
+/// services that pool by contact accept either; the check also ensures the
+/// value is printable ASCII so it can be placed in an HTTP `User-Agent` header.
 fn is_contact(contact: &str) -> bool {
-    if contact.is_empty() || contact.chars().any(char::is_whitespace) {
+    if contact.is_empty() || !contact.is_ascii() || contact.bytes().any(|b| b < 0x21 || b == 0x7f) {
         return false;
     }
     is_email(contact) || http_url(contact).is_some()

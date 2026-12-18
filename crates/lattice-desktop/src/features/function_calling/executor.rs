@@ -253,9 +253,9 @@ impl FunctionExecutorTrait for FunctionExecutor {
 
     fn set_custom_tools(&self, custom_tools: HashMap<String, CustomToolSettingsDto>) {
         if let Ok(mut guard) = self.custom_tools.write() {
-            for old_name in guard.keys() {
-                if !matches!(
-                    old_name.as_str(),
+            let is_builtin = |name: &str| {
+                matches!(
+                    name,
                     TOOL_SEMANTIC_SEARCH
                         | TOOL_GET_DOCUMENT
                         | TOOL_LIST_DOCUMENTS
@@ -267,13 +267,16 @@ impl FunctionExecutorTrait for FunctionExecutor {
                         | TOOL_FIND_IMAGE
                         | TOOL_WIKI_SEARCH
                         | TOOL_WIKI_SUMMARY
-                ) {
+                )
+            };
+            for old_name in guard.keys() {
+                if !is_builtin(old_name.as_str()) {
                     self.registry.unregister(old_name);
                 }
             }
             let enabled_tools: Vec<CustomToolSettingsDto> = custom_tools
                 .values()
-                .filter(|tool| tool.enabled)
+                .filter(|tool| tool.enabled && !is_builtin(tool.name.trim()))
                 .cloned()
                 .collect();
             for tool in &enabled_tools {

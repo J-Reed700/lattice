@@ -135,7 +135,9 @@ impl OllamaClient {
         stream_timeout: Duration,
         auth_header: Option<RemoteHeader>,
     ) -> Result<Self> {
-        let mut builder = reqwest_client_builder();
+        // Do not follow HTTP redirects on clients carrying auth headers:
+        // redirects can leak credentials cross-origin or downgrade POST to GET.
+        let mut builder = reqwest_client_builder().redirect(reqwest::redirect::Policy::none());
         if let Some(RemoteHeader { name, value }) = auth_header {
             builder = builder.default_headers(auth_header_map(&name, &value)?);
         }
