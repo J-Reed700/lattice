@@ -4,6 +4,8 @@ Lattice is a local-first desktop knowledge base and study studio. It indexes the
 
 Lattice needs no account or cloud subscription, and sends no product telemetry. Your library stays on your machine. If you choose a cloud AI provider (Anthropic Claude, OpenAI, or Google Gemini) or remote model server, only that turn's prompt and needed passages are sent to that provider; the [privacy FAQ](docs/user/faq.md#what-leaves-my-computer) lists every networked feature.
 
+Lattice has been in development for about two years. It moved to this repository in April 2026, so the commit history here starts there; the [changelog](CHANGELOG.md#before-this-repository-to-2026-04-27) lists what it already did at the move.
+
 ## Screenshots
 
 Screenshots from the desktop app (dark theme). Click any image to view it at full size.

@@ -90,9 +90,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Hybrid search (BM25 + vector) now merges correctly without duplicates
   - BM25 scoring is now calculated per document rather than per chunk, eliminating chunk-level index bloat
 
-## [1.0.0] - 2026-04-27
+## Before this repository (to 2026-04-27)
 
-Initial release of Lattice, a local-first AI knowledge base and study studio.
+Lattice was in development for well over a year before it moved to this repository on 2026-04-27. Its earlier history lives in a previous repository; this section lists what it already did when it moved.
 
 ### Added
 
@@ -291,5 +291,4 @@ We follow Semantic Versioning:
 
 ---
 
-[1.0.0]: https://github.com/J-Reed700/lattice/releases/tag/v1.0.0
-[Unreleased]: https://github.com/J-Reed700/lattice/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/J-Reed700/lattice/commits/main
