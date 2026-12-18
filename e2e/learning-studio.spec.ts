@@ -941,7 +941,10 @@ async function runCanvasJourney(
     "Canvas save response was lost after persistence.",
   );
   await expect(panel).toBeVisible();
-  await panel.getByRole("button", { name: "Retry", exact: true }).click();
+  // By keyboard for the same reason as leaving above: with the canvas open,
+  // CI WebKit can fall behind on frames long enough that a click's wait for
+  // the button to hold still outlasts the action timeout.
+  await panel.getByRole("button", { name: "Retry", exact: true }).press("Enter");
   await expect(panel.locator('[aria-live="polite"]')).toContainText("Saved");
   await expect
     .poll(() =>
