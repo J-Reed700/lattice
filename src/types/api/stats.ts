@@ -19,11 +19,7 @@ export interface MetricDto {
   timestamp: string;
 }
 
-/**
- * Comprehensive snapshot of all application metrics.
- *
- * Includes performance, usage, health, and resource metrics.
- */
+/** Application metrics snapshot returned by the backend. */
 export interface MetricsSnapshotDto {
   // Usage Metrics
   /** Total documents indexed */
