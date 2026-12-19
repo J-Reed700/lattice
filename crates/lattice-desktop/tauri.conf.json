@@ -55,7 +55,7 @@
     ],
     "resources": ["resources/learning-python/"],
     "externalBin": [
-      "binaries/llama-server"
+      "binaries/lattice-llama-server"
     ],
     "copyright": "\u00a9 2026 Lattice",
     "category": "Productivity",

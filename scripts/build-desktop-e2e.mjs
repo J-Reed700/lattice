@@ -118,8 +118,8 @@ if (platform === 'darwin') {
   }
 }
 const fixture = path.join(installed, 'sample notes café.md');
-const sidecar = path.join(path.dirname(binary), platform === 'darwin' ? 'llama-server'
-  : platform === 'win32' ? 'llama-server-cpu.exe' : 'llama-server-cpu');
+const sidecar = path.join(path.dirname(binary), platform === 'darwin' ? 'lattice-llama-server'
+  : platform === 'win32' ? 'lattice-llama-server-cpu.exe' : 'lattice-llama-server-cpu');
 const bindingsBinary = path.join(path.dirname(binary), platform === 'win32'
   ? 'export_bindings.exe' : 'export_bindings');
 await access(binary);

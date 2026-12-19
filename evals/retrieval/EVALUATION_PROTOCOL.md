@@ -224,7 +224,7 @@ The harness only needs an OpenAI-compatible base URL, so the bundled
 shared single-slot remote. Same flags the app uses, plus a fixed port:
 
 ```sh
-crates/lattice-desktop/binaries/llama-server-aarch64-apple-darwin \
+crates/lattice-desktop/binaries/lattice-llama-server-aarch64-apple-darwin \
   -m ~/.cache/lattice/models/qwen3.5-9b-q4_k_m/Qwen3.5-9B-Q4_K_M.gguf \
   --port 8089 --host 127.0.0.1 --no-webui -ngl 99 --ctx-size 16384 --jinja &
 python3 scripts/chat_rag_eval.py evals/retrieval/synthetic-library-v1.json \

@@ -133,12 +133,12 @@ jobs:
         run: |
           mkdir -p dist
           case "${{ runner.os }}" in
-            Linux) touch crates/lattice-desktop/binaries/llama-server-x86_64-unknown-linux-gnu \
-                         crates/lattice-desktop/binaries/llama-server-cpu-x86_64-unknown-linux-gnu ;;
+            Linux) touch crates/lattice-desktop/binaries/lattice-llama-server-x86_64-unknown-linux-gnu \
+                         crates/lattice-desktop/binaries/lattice-llama-server-cpu-x86_64-unknown-linux-gnu ;;
             macOS) triple="$(rustc -vV | awk '/^host:/ {print $2}')"
-                   touch "crates/lattice-desktop/binaries/llama-server-$triple" ;;
-            Windows) touch crates/lattice-desktop/binaries/llama-server-x86_64-pc-windows-msvc.exe \
-                           crates/lattice-desktop/binaries/llama-server-cpu-x86_64-pc-windows-msvc.exe ;;
+                   touch "crates/lattice-desktop/binaries/lattice-llama-server-$triple" ;;
+            Windows) touch crates/lattice-desktop/binaries/lattice-llama-server-x86_64-pc-windows-msvc.exe \
+                           crates/lattice-desktop/binaries/lattice-llama-server-cpu-x86_64-pc-windows-msvc.exe ;;
           esac
 
       - name: cargo fmt --check
@@ -254,12 +254,12 @@ jobs:
         run: |
           mkdir -p dist
           case "${{ runner.os }}" in
-            Linux) touch crates/lattice-desktop/binaries/llama-server-x86_64-unknown-linux-gnu \
-                         crates/lattice-desktop/binaries/llama-server-cpu-x86_64-unknown-linux-gnu ;;
+            Linux) touch crates/lattice-desktop/binaries/lattice-llama-server-x86_64-unknown-linux-gnu \
+                         crates/lattice-desktop/binaries/lattice-llama-server-cpu-x86_64-unknown-linux-gnu ;;
             macOS) triple="$(rustc -vV | awk '/^host:/ {print $2}')"
-                   touch "crates/lattice-desktop/binaries/llama-server-$triple" ;;
-            Windows) touch crates/lattice-desktop/binaries/llama-server-x86_64-pc-windows-msvc.exe \
-                           crates/lattice-desktop/binaries/llama-server-cpu-x86_64-pc-windows-msvc.exe ;;
+                   touch "crates/lattice-desktop/binaries/lattice-llama-server-$triple" ;;
+            Windows) touch crates/lattice-desktop/binaries/lattice-llama-server-x86_64-pc-windows-msvc.exe \
+                           crates/lattice-desktop/binaries/lattice-llama-server-cpu-x86_64-pc-windows-msvc.exe ;;
           esac
 
       # macOS lints here so it takes no extra macOS runner.
@@ -528,7 +528,7 @@ jobs:
           import hashlib
           from pathlib import Path
           root = Path('crates/lattice-desktop')
-          binary = root / 'binaries/llama-server-x86_64-apple-darwin'
+          binary = root / 'binaries/lattice-llama-server-x86_64-apple-darwin'
           lock = root / 'scripts/llama-server.lock'
           lines = [line for line in lock.read_text().splitlines()
                    if not (line.startswith('sha256 ') and line.endswith(' ' + binary.name))]

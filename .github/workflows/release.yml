@@ -171,12 +171,12 @@ jobs:
           $installed = $null
           foreach ($dir in @((Join-Path $env:LOCALAPPDATA 'Lattice'), (Join-Path $env:LOCALAPPDATA 'Programs\Lattice'), (Join-Path $env:ProgramFiles 'Lattice'))) {
             if (-not (Test-Path $dir)) { continue }
-            $exe = Get-ChildItem $dir -Filter '*.exe' | Where-Object { $_.Name -notmatch '^(llama-server|uninstall)' } | Select-Object -First 1
+            $exe = Get-ChildItem $dir -Filter '*.exe' | Where-Object { $_.Name -notmatch '^(lattice-llama-server|uninstall)' } | Select-Object -First 1
             if ($exe) { $installed = $dir; break }
           }
           if (-not $installed) { throw 'The installer finished but the Lattice executable was not found.' }
           Write-Host "Installed $($exe.FullName)"
-          if (-not (Get-ChildItem $installed -Filter 'llama-server*.exe')) { throw "No llama-server*.exe in $installed" }
+          if (-not (Get-ChildItem $installed -Filter 'lattice-llama-server*.exe')) { throw "No lattice-llama-server*.exe in $installed" }
           if (-not (Test-Path (Join-Path $installed 'resources\learning-python'))) { throw "resources\learning-python is missing from $installed" }
           # Every import must resolve beside the binary, or be a Windows system DLL.
           # The runner has the redist installed system-wide, so redist DLLs must sit beside the binary.
@@ -228,7 +228,14 @@ jobs:
           dpkg-deb --info "$INSTALLER"
           dpkg-deb --contents "$INSTALLER" | tee contents.txt
           grep -E ' (\./)?usr/bin/[^/]+$' contents.txt | grep -v llama-server
-          grep -E ' (\./)?usr/bin/llama-server' contents.txt
+          grep -E ' (\./)?usr/bin/lattice-llama-server$' contents.txt
+          grep -E ' (\./)?usr/bin/lattice-llama-server-cpu$' contents.txt
+          # Debian's llama.cpp-tools owns /usr/bin/llama-server; dpkg refuses
+          # two packages that install the same file.
+          if grep -E ' (\./)?usr/bin/llama-server' contents.txt; then
+            echo "::error::The package installs an unprefixed llama-server, which clashes with llama.cpp-tools"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: installer-${{ matrix.name }}
