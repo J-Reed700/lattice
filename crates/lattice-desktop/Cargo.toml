@@ -50,9 +50,11 @@ tauri-plugin-dialog = "2.6.0"
 tauri-plugin-single-instance = "2"
 
 # Type-safe IPC code generation
-specta = { workspace = true }
-specta-typescript = "0.0.7"
-tauri-specta = { version = "2.0.0-rc.14", features = ["derive", "typescript"] }
+# `function` backs the `#[specta::specta]` command attributes.
+specta = { workspace = true, features = ["function"] }
+# Only the export_bindings generator uses these (`bindings-export`).
+specta-typescript = { version = "0.0.7", optional = true }
+tauri-specta = { version = "2.0.0-rc.14", features = ["derive", "typescript"], optional = true }
 
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -87,7 +89,6 @@ usearch = "2.23"
 lru = "0.18.2"
 sha2 = { workspace = true }
 futures = { workspace = true }
-async-stream = "0.3"
 reqwest = { workspace = true }
 hex = { workspace = true }
 # Runs the browser reader's check script in a test, behind the `learning-labs`
@@ -131,7 +132,6 @@ tokio-util = { workspace = true }
 candle-core = "=0.11.1"
 candle-nn = "=0.11.1"
 candle-transformers = "=0.11.1"
-safetensors = "0.4"
 # Rust modernization dependencies
 parking_lot = { workspace = true }
 rand = { workspace = true }
@@ -240,4 +240,4 @@ learning-labs = ["dep:rquickjs", "lattice-learning/learning-labs"]
 
 test-support = []   # Testing utilities and mocks
 desktop-e2e = ["dep:tauri-plugin-wdio-webdriver"] # Explicitly instrumented test bundles only
-bindings-export = [] # Developer-only TypeScript binding generator; never ship it in app bundles
+bindings-export = ["dep:specta-typescript", "dep:tauri-specta"] # Developer-only TypeScript binding generator; never ship it in app bundles
