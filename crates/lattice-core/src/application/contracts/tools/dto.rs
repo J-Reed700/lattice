@@ -1,26 +1,12 @@
-//! # Function Calling DTOs
-//!
-//! Data Transfer Objects for LLM function calling tools.
-//!
-//! These DTOs define the contracts for function calling interfaces that allow
-//! LLMs to interact with the Lattice system through structured tool use.
-//!
-//! ## Design Philosophy (Bricks and Studs)
-//!
-//! - **Minimal**: Only essential fields
-//! - **Clear**: Descriptive names and comprehensive documentation
-//! - **Stable**: Versioned schemas for breaking changes
-//! - **Validated**: Strong typing with serde
+//! Tool input/output DTOs for LLM function calling.
 
 use crate::application::contracts::web::default_max_results;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-/// Input for semantic_search function.
+/// Input for `semantic_search`.
 ///
-/// Searches the user's document lattice using semantic similarity.
-/// Use this when the user asks to find, search, or retrieve information
-/// from their documents.
+/// Searches the user's document library using semantic, keyword, or hybrid ranking.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SemanticSearchInput {
     /// Search query describing what to find

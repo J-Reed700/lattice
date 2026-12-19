@@ -224,15 +224,10 @@ pub struct Container {
 }
 
 impl Container {
-    /// Build Container with hierarchical module initialization
+    /// Builds the DI container by initializing each feature module in turn.
     ///
-    /// This is the "Hollow Container" - it just orchestrates module creation.
-    /// Each module builds its own dependencies, preventing stack overflow.
-    ///
-    /// **Stack Safety**: Each module's constructor allocates on its own stack frame,
-    /// which is freed before the next module starts. This prevents the 2MB overflow.
-    ///
-    /// **Architecture**: Layer 0 (raw params) → Layer 1 (CoreModule) → Layer 2 (Features)
+    /// Initializing modules separately keeps each constructor's stack frame
+    /// bounded instead of placing the entire graph on a single frame.
     pub async fn new(
         database: Database,
         app_handle: Option<tauri::AppHandle>,
@@ -256,7 +251,7 @@ impl Container {
                 .with_evictable(current_embedding.clone())
                 .with_evictable(current_reranker.clone()),
         );
-        tracing::info!("Building Container with modular architecture (Hollow Container Pattern)");
+        tracing::info!("Building DI container modules");
 
         // State more than one feature reaches. Each is built once, here, and
         // handed to whatever uses it, so every user shares the one instance.

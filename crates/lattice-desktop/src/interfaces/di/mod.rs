@@ -1,36 +1,10 @@
-//! Dependency Injection Container
-//!
-//! This module provides the dependency injection container for the application.
-//! It manages the lifecycle and wiring of all repositories and services.
-//!
-//! # Architecture
-//!
-//! - **Container**: the unified DI container, composed from domain modules
-//! - **MockAppContainer**: test container with in-memory mocks
-//!
-//! **Container** supports optional AI models and uses degraded mocks when
-//! models aren't installed.
-//!
-//! ## Testing Usage
-//! ```rust
-//! use crate::di::MockAppContainer;
-//!
-//! #[tokio::test]
-//! async fn test_with_mocks() {
-//!     let container = MockAppContainer::new();
-//!
-//!     // All dependencies are mocked - no database, no ML models
-//!     let doc = container.documents().create(...).await.unwrap();
-//!     assert_eq!(doc.file_name(), "test.txt");
-//! }
-//! ```
+//! Dependency injection container wiring repositories, ports, and feature modules.
 
 #[cfg(test)]
 use std::sync::Arc;
 
 pub(crate) mod allowed_roots;
 mod chat_runtime;
-// DDD Container - Unified DI container for DDD architecture
 pub mod container;
 pub use container::Container;
 

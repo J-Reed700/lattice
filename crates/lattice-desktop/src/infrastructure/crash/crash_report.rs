@@ -2,12 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::panic::PanicHookInfo as StdPanicHookInfo;
 
-/// Structured crash report with all debugging information.
-///
-/// Design Philosophy:
-/// - Immutable after creation (value object)
-/// - Serializable to JSON for storage
-/// - Complete: captures ALL relevant crash context
+/// Immutable JSON-serializable crash report written on panic.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CrashReport {
     /// Crash report format version (for future schema evolution)
