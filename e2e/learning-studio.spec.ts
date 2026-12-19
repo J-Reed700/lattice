@@ -839,6 +839,17 @@ test("Learning Studio programs overview and active workspace visual audit", asyn
   await expectNoUnsupportedIpc(page);
 });
 
+/**
+ * Presses a button by keyboard once it is enabled. With the canvas open, CI
+ * WebKit can fall behind on animation frames for long enough that a click's
+ * wait for the button to hold still outlasts the action timeout; a key press
+ * makes no such wait.
+ */
+async function pressWhenEnabled(button: Locator) {
+  await expect(button).toBeEnabled();
+  await button.press("Enter");
+}
+
 async function runCanvasJourney(
   page: Page,
   width: number,
@@ -1002,7 +1013,7 @@ async function runCanvasJourney(
     savedState.canvasSavedRevisions.slice(saveBaseline.savedRevisionCount),
   ).toEqual([saveBaseline.revision + 1]);
 
-  await page.getByRole("button", { name: "All programs", exact: true }).click();
+  await pressWhenEnabled(page.getByRole("button", { name: "All programs", exact: true }));
   await expect(
     page.getByRole("heading", { name: "Your programs", exact: true }),
   ).toBeVisible();
@@ -1049,9 +1060,9 @@ async function runCanvasJourney(
   await reopened
     .getByLabel("Checkpoint name", { exact: true })
     .fill("Baseline comparison");
-  await reopened
-    .getByRole("button", { name: "Create checkpoint", exact: true })
-    .click();
+  await pressWhenEnabled(
+    reopened.getByRole("button", { name: "Create checkpoint", exact: true }),
+  );
   await expect(
     reopened.getByText("Baseline comparison", { exact: true }),
   ).toBeVisible();
@@ -1075,19 +1086,19 @@ async function runCanvasJourney(
       }),
     )
     .toBe(firstCanvas.revision + 1);
-  await reopened
-    .getByRole("button", {
+  await pressWhenEnabled(
+    reopened.getByRole("button", {
       name: "Restore checkpoint Baseline comparison",
       exact: true,
-    })
-    .click();
+    }),
+  );
   const restoreDialog = page.getByRole("alertdialog", {
     name: /Restore “Baseline comparison”/,
   });
   await expect(restoreDialog).toBeVisible();
-  await restoreDialog
-    .getByRole("button", { name: "Restore checkpoint", exact: true })
-    .click();
+  await pressWhenEnabled(
+    restoreDialog.getByRole("button", { name: "Restore checkpoint", exact: true }),
+  );
   await expect(
     reopened.getByLabel("Canvas title", { exact: true }),
   ).toHaveValue("Field comparison map");
@@ -1143,10 +1154,9 @@ async function runCanvasJourney(
     name: ".excalidraw",
     exact: true,
   });
-  await expect(exportButton).toBeEnabled();
-  await exportButton.scrollIntoViewIfNeeded();
   const jsonDownload = testExport ? page.waitForEvent("download") : undefined;
-  await exportButton.click();
+  // Focusing the button scrolls it into view, so no scroll step that waits on frames.
+  await pressWhenEnabled(exportButton);
   if (jsonDownload) {
     expect((await jsonDownload).suggestedFilename()).toBe(
       "field-comparison-map.excalidraw",
