@@ -15,7 +15,7 @@ use lattice_core::application::ports::ImageTurnScope;
 use lattice_core::shared::error::Result;
 use tracing::warn;
 
-pub(super) const FIND_IMAGE: &str = "find_image";
+pub(super) use lattice_core::application::contracts::tools::builtin::FIND_IMAGE;
 
 /// Run one `find_image` call for this turn.
 ///

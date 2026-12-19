@@ -9,7 +9,7 @@
 //! - **Statistics**: Tracks usage metrics
 
 use crate::features::function_calling::FunctionRegistryTrait;
-use lattice_core::application::contracts::tools::{RegistryStats, ToolDefinition};
+use lattice_core::application::contracts::tools::{builtin, RegistryStats, ToolDefinition};
 use lattice_core::application::services::tool_handles as handles;
 use lattice_core::domain::sourcing::Ecosystem;
 use lattice_core::shared::error::{AppError, Result};
@@ -130,7 +130,7 @@ pub fn init_function_registry() -> Result<FunctionRegistry> {
     let registry = FunctionRegistry::new();
 
     registry.register(ToolDefinition::new(
-        "semantic_search",
+        builtin::SEMANTIC_SEARCH,
         "Search the user's document lattice using semantic, keyword, or hybrid ranking. Returns a ranked subset, not a complete inventory. Scores measure query relevance within the selected algorithm; they are not confidence probabilities or diagnostics of embedding quality. Verify claims from the returned text.",
         json!({
             "type": "object",
@@ -180,7 +180,7 @@ pub fn init_function_registry() -> Result<FunctionRegistry> {
     )?)?;
 
     registry.register(ToolDefinition::new(
-        "get_document",
+        builtin::GET_DOCUMENT,
         "Retrieve content from a specific document. Use this after semantic_search to inspect document text. A long document is read in parts: each result says which characters it holds and, when the document goes on, names the point to read on from. Positions count characters of extracted text, not the original PDF's pages or printed page numbers.",
         json!({
             "type": "object",
@@ -197,7 +197,7 @@ pub fn init_function_registry() -> Result<FunctionRegistry> {
     )?)?;
 
     registry.register(ToolDefinition::new(
-        "list_documents",
+        builtin::LIST_DOCUMENTS,
         "Browse and filter documents in the lattice. Use this to explore what documents exist, filter by type/date/tags, or get recent/favorite documents.",
         json!({
             "type": "object",
@@ -257,7 +257,7 @@ pub fn init_function_registry() -> Result<FunctionRegistry> {
     // it arrives on and then only reachable by search, so without this the
     // model has no way to ask "what did they attach?" several turns later.
     registry.register(ToolDefinition::new(
-        "list_attachments",
+        builtin::LIST_ATTACHMENTS,
         "List the files the reader attached to this conversation. These belong to this chat only — they are not in the library and list_documents will not show them. Use this when the reader refers to a file they attached earlier, then pass its name to get_document to read it.",
         json!({
             "type": "object",
@@ -267,7 +267,7 @@ pub fn init_function_registry() -> Result<FunctionRegistry> {
     )?)?;
 
     registry.register(ToolDefinition::new(
-        "web_search",
+        builtin::WEB_SEARCH,
         "Search the web with pagination and provider enrichment when information isn't in the lattice. Supports DuckDuckGo and optional Wikipedia blending.",
         json!({
             "type": "object",
@@ -332,7 +332,7 @@ pub fn init_function_registry() -> Result<FunctionRegistry> {
     )?)?;
 
     registry.register(ToolDefinition::new(
-        "fetch_url_content",
+        builtin::FETCH_URL_CONTENT,
         "Fetch and extract readable text from a web URL. Use this after web_search to get full content from interesting results, or when the user provides a URL to read/analyze.",
         json!({
             "type": "object",
@@ -351,7 +351,7 @@ pub fn init_function_registry() -> Result<FunctionRegistry> {
     )?)?;
 
     registry.register(ToolDefinition::new(
-        "find_sources",
+        builtin::FIND_SOURCES,
         "Find primary sources for a subject: the owner's official docs, a package's registry record and repo, a paper by title or DOI, a standard (RFC, W3C, ECMA), a law, or a Q&A thread. Routes to the right registries and bodies, then the web. Returns leads with the owner's domain marked.",
         json!({
             "type": "object",
@@ -393,7 +393,7 @@ pub fn init_function_registry() -> Result<FunctionRegistry> {
     )?)?;
 
     registry.register(ToolDefinition::new(
-        "follow_links",
+        builtin::FOLLOW_LINKS,
         "List the links a page you have read makes, with the sentence each sits in, so you can open the page it cites instead of trusting the page that cites it.",
         json!({
             "type": "object",
@@ -408,7 +408,7 @@ pub fn init_function_registry() -> Result<FunctionRegistry> {
     )?)?;
 
     registry.register(ToolDefinition::new(
-        "find_image",
+        builtin::FIND_IMAGE,
         "Find a real photograph or illustration of a concrete subject (an object, place, organism, person, artwork, machine, event) when seeing it would genuinely help the reader. Searches Wikimedia Commons, or takes the main picture of a page you read this turn when from_page_url is given. Each result is already stored; place one by writing its name, like [i2], alone on its own line. Never write an image address yourself: only a name from this result displays.",
         json!({
             "type": "object",
@@ -433,7 +433,7 @@ pub fn init_function_registry() -> Result<FunctionRegistry> {
     )?)?;
 
     registry.register(ToolDefinition::new(
-        "wiki_search",
+        builtin::WIKI_SEARCH,
         "Search Wikipedia titles and snippets. Use this for factual background when broad web search is noisy or blocked.",
         json!({
             "type": "object",
@@ -455,7 +455,7 @@ pub fn init_function_registry() -> Result<FunctionRegistry> {
     )?)?;
 
     registry.register(ToolDefinition::new(
-        "wiki_summary",
+        builtin::WIKI_SUMMARY,
         "Fetch the lead summary for a specific Wikipedia page title. Use this after wiki_search when you need concise, sourced overview text.",
         json!({
             "type": "object",
@@ -486,6 +486,15 @@ pub fn register_custom_query_tools(
 
     for tool in custom_tools {
         if !tool.enabled {
+            continue;
+        }
+        // Registering it would fail, since the built-in holds the name, and
+        // stop every custom tool after it from registering.
+        if builtin::is_builtin(tool.name.trim()) {
+            tracing::warn!(
+                tool = %tool.name,
+                "A custom tool has a built-in tool's name; it is not registered"
+            );
             continue;
         }
 
